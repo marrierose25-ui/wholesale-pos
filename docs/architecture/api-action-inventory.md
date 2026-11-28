@@ -1,6 +1,8 @@
 # Stage 8: Supabase Backend API Action Inventory
 
 **Generated:** 2026-11-21
+
+**Updated (POS inventory, 2026-11-28):** narrow cashier lookup actions and explicit store eligibility.
 **Source:** `supabase/functions/pos-api/` (post-modularization)
 **Updated (Stage 2, 2026-11-24):** the modular router is now the live
 production entry point; see "Production request path" below.
@@ -14,13 +16,14 @@ production entry point; see "Production request path" below.
 | Auth (unauthenticated) | 3 | modules/auth |
 | Auth (authenticated) | 1 | modules/auth |
 | Products / Catalog | 4 | modules/catalog |
+| POS Inventory | 3 | modules/inventory |
 | Sales | 7 | modules/sales |
 | Register / Shifts | 9 | modules/register |
 | Finance | 15 | modules/finance |
 | Warehouse / Picklists | 10 | modules/warehouse |
 | Reporting | 4 | modules/reporting |
 | Users | 7 | modules/users |
-| **Total** | **60** | |
+| **Total** | **63** | |
 
 ## Production request path (Stage 2)
 
@@ -38,7 +41,8 @@ POST /functions/v1/pos-api
 ```
 
 Module ownership: `modules/auth` (session actions), `modules/catalog`
-(products), `modules/sales` (sales + voids), `modules/register` (shifts +
+(products), `modules/inventory` (store eligibility and narrow POS lookup),
+`modules/sales` (sales + voids), `modules/register` (shifts +
 cash), `modules/users` (staff admin), `modules/finance` (money tracking),
 `modules/warehouse` (picklists + customers), `modules/reporting`
 (dashboard/reports/audit). Shared machinery (JWT, PBKDF2, license gate,
@@ -51,7 +55,7 @@ inline handler was removed when the router went live.
 
 ### Test coverage
 
-`pos-api/tests/` — 33 Deno tests against an in-memory PostgREST mock
+`pos-api/tests/` — 69 Deno tests against an in-memory PostgREST mock
 (`mock_db.ts`), no credentials or network required:
 
 - `router_test.ts` — transport guards, auth/JWT/session revocation,
@@ -61,6 +65,8 @@ inline handler was removed when the router went live.
   regression, last-line header tombstone, COMPLETED freeze, 404s.
 - `architecture_test.ts` — guards against the entry point regressing to an
   inline monolithic handler.
+- `pos_inventory_test.ts` — POS-only lookup authorization, tenant/store
+  isolation, purchase-price omission, and refusal of ineligible stores.
 
 Run: `deno test --allow-env --allow-read backend/supabase/functions/pos-api/tests/`
 
@@ -103,6 +109,18 @@ All authenticated actions require a valid JWT in `Authorization: Bearer <token>`
 | `save_product` | `(db, ctx, body) → Response` | Upsert product (insert or update). Handles image upload, serial number tracking. Audit: `PRODUCT_SAVED`. |
 | `update_product` | `(db, ctx, body) → Response` | Update existing product fields without full replace. Audit: `PRODUCT_UPDATED`. |
 | `setProductActive` | `(db, ctx, body, activeFlag) → Response` | Deactivate/reactivate product. Maps to `deactivate_product` (0) and `reactivate_product` (1) actions. |
+
+### inventory — POS lookup and store eligibility
+
+| Action | Signature | Description |
+| -------- | ----------- | ------------- |
+| `list_sellable_stores` | `(db, ctx) → Response` | List live tenant stores explicitly marked `pos_direct_deduction`. Requires `pos`; returns only id and name. |
+| `search_pos_products` | `(db, ctx, body) → Response` | Search active products associated with one eligible store and return that store's on-hand milliunits. Requires `pos`; purchase price is not selected or returned. |
+| `set_store_pos_deduction` | `(db, ctx, body) → Response` | Explicitly enable or disable ordinary direct deduction for a live store. Requires `inventory`; audit: `STORE_POS_DEDUCTION_UPDATED`. |
+
+Historical and newly created stores default to ineligible. This explicit boolean
+is the classification boundary for the future warehouse-connected store; no
+name, identifier, balance, or other heuristic is treated as store type.
 
 ### sales — Point of Sale
 
@@ -194,7 +212,8 @@ All authenticated actions require a valid JWT in `Authorization: Bearer <token>`
 | Action(s) | Required Permission(s) |
 | ----------- | ---------------------- |
 | `dashboard_*` | `dashboard` |
-| `list_products`, `save_product`, `update_product`, `deactivate_product`, `reactivate_product`, `next_receipt_number`, `insert_sale`, `request_void` | `pos` |
+| `list_products`, `save_product`, `update_product`, `deactivate_product`, `reactivate_product`, `next_receipt_number`, `insert_sale`, `request_void`, `list_sellable_stores`, `search_pos_products` | `pos` |
+| `set_store_pos_deduction` and inventory management actions | `inventory` |
 | `get_shift`, `ensure_shift`, `register_snapshot`, `open_shift`, `close_shift`, `add_cash_movement`, `shift_summary` | `register` |
 | `finance_*` | `finance` |
 | `list_picklists`, `get_picklist_items`, `create_picklist`, `update_picklist_items`, `update_picklist_item`, `toggle_picklist_item` | `warehouse`, `warehouse_fill` |
@@ -286,7 +305,7 @@ All write operations emit audit records to `audit_log` table via `audit(db, cust
 
 ### Zero Breaking Changes
 
-- All 60 action handlers maintain identical signatures
+- Existing action handlers maintain identical signatures
 - Request/response shapes unchanged
 - PostgreSQL RPC calls unchanged
 - JWT claims structure unchanged

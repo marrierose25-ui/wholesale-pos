@@ -9,6 +9,11 @@ class Store {
   final String id;
   final String name;
 
+  /// Explicit authorization for ordinary POS stock deduction. Defaults to
+  /// false for historical and newly created stores; names and balances are
+  /// never used to infer warehouse/direct-store behavior.
+  final bool posDirectDeduction;
+
   /// When set, the store is deleted. Reads filter it out; the row stays so
   /// the tombstone can sync to other devices.
   final DateTime? deletedAt;
@@ -18,6 +23,7 @@ class Store {
   Store({
     required this.id,
     required this.name,
+    this.posDirectDeduction = false,
     this.deletedAt,
     required this.createdAt,
     required this.updatedAt,
@@ -29,6 +35,7 @@ class Store {
     return {
       'id': id,
       'name': name,
+      'pos_direct_deduction': posDirectDeduction ? 1 : 0,
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
       'deleted_at': deletedAt?.toIso8601String(),
@@ -39,6 +46,11 @@ class Store {
     return Store(
       id: map['id'] as String,
       name: map['name'] as String,
+      posDirectDeduction:
+          map['pos_direct_deduction'] == true ||
+          map['pos_direct_deduction'] == 1 ||
+          map['pos_direct_deduction'] == 'true' ||
+          map['pos_direct_deduction'] == '1',
       deletedAt: map['deleted_at'] == null
           ? null
           : DateTime.parse(map['deleted_at'] as String),

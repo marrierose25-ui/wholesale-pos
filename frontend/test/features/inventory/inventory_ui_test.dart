@@ -40,6 +40,21 @@ class FakeInventoryRepository implements InventoryRepository {
   }
 
   @override
+  Future<void> setStorePosDirectDeduction(String id, bool enabled) async {
+    final index = stores.indexWhere((store) => store.id == id);
+    if (index < 0) throw Exception('Store not found.');
+    final store = stores[index];
+    stores[index] = Store(
+      id: store.id,
+      name: store.name,
+      posDirectDeduction: enabled,
+      deletedAt: store.deletedAt,
+      createdAt: store.createdAt,
+      updatedAt: DateTime.now(),
+    );
+  }
+
+  @override
   Future<void> deleteStore(String id) async {
     stores.removeWhere((s) => s.id == id);
   }

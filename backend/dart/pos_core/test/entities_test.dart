@@ -92,6 +92,39 @@ void main() {
     });
   });
 
+  group('Store', () {
+    test('historical rows default to POS-ineligible', () {
+      final store = Store.fromMap({
+        'id': 'store-1',
+        'name': 'Historical',
+        'created_at': '2026-01-01T00:00:00Z',
+        'updated_at': '2026-01-01T00:00:00Z',
+      });
+      expect(store.posDirectDeduction, isFalse);
+    });
+
+    test('reads explicit boolean and SQLite eligibility values', () {
+      for (final value in [true, 1, 'true', '1']) {
+        final store = Store.fromMap({
+          'id': 'store-1',
+          'name': 'Direct',
+          'pos_direct_deduction': value,
+          'created_at': '2026-01-01T00:00:00Z',
+          'updated_at': '2026-01-01T00:00:00Z',
+        });
+        expect(store.posDirectDeduction, isTrue);
+      }
+      final disabled = Store.fromMap({
+        'id': 'store-2',
+        'name': 'Warehouse',
+        'pos_direct_deduction': false,
+        'created_at': '2026-01-01T00:00:00Z',
+        'updated_at': '2026-01-01T00:00:00Z',
+      });
+      expect(disabled.posDirectDeduction, isFalse);
+    });
+  });
+
   group('Sale', () {
     test('toMap emits the persisted column names', () {
       final sale = Sale(

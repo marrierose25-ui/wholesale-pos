@@ -1,9 +1,11 @@
 import 'package:sqflite/sqflite.dart';
+
 import 'dart:convert';
 
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/catalog.dart';
@@ -13,7 +15,8 @@ import 'package:pos_core/catalog.dart';
 /// Every write runs in one transaction that also enqueues the sync outbox,
 /// so a store or stock record can never be saved locally without queueing
 /// its cloud copy — and a failure rolls the whole write back.
-class SqfliteInventoryRepository implements InventoryRepository {
+class SqfliteInventoryRepository
+    implements InventoryRepository, PosInventoryRepository {
   final Database _db;
 
   SqfliteInventoryRepository(this._db);
@@ -35,6 +38,77 @@ class SqfliteInventoryRepository implements InventoryRepository {
   }
 
   @override
+  Future<List<PosSellableStore>> getSellableStores() async {
+    final maps = await _db.query(
+      'stores',
+      columns: ['id', 'name'],
+      where: 'deleted_at IS NULL AND pos_direct_deduction = 1',
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    return [
+      for (final row in maps)
+        PosSellableStore(id: row['id'] as String, name: row['name'] as String),
+    ];
+  }
+
+  @override
+  Future<List<PosInventoryProductMatch>> searchProducts({
+    required String storeId,
+    required String query,
+    int limit = 20,
+  }) async {
+    final boundedLimit = limit.clamp(1, 50);
+    final rows = await _db.rawQuery(
+      '''
+      SELECT p.id, p.name, p.code, p.category, p.unit,
+             p.selling_price_minor_units, p.is_active,
+             p.created_at, p.updated_at,
+             si.on_hand_milliunits, s.name AS store_name
+      FROM store_inventory si
+      JOIN stores s ON s.id = si.store_id
+      JOIN products p ON p.id = si.product_id
+      WHERE s.id = ?
+        AND s.deleted_at IS NULL
+        AND s.pos_direct_deduction = 1
+        AND si.deleted_at IS NULL
+        AND p.is_active = 1
+        AND instr(lower(p.name), lower(?)) > 0
+      ORDER BY p.name COLLATE NOCASE ASC
+      LIMIT ?
+      ''',
+      [storeId, query.trim(), boundedLimit],
+    );
+    if (rows.isEmpty) return const [];
+
+    final productIds = rows.map((row) => row['id'] as String).toList();
+    final imageRows = await _db.query(
+      'product_images',
+      columns: ['product_id', 'jpeg_bytes'],
+      where: 'product_id IN (${List.filled(productIds.length, '?').join(',')})',
+      whereArgs: productIds,
+    );
+    final imagesByProduct = {
+      for (final row in imageRows)
+        if ((row['jpeg_bytes'] as List<int>).isNotEmpty)
+          row['product_id'] as String: base64Encode(
+            row['jpeg_bytes'] as List<int>,
+          ),
+    };
+    return [
+      for (final row in rows)
+        PosInventoryProductMatch(
+          product: _withImage(
+            Product.fromMap(row),
+            imagesByProduct[row['id'] as String],
+          ),
+          storeId: storeId,
+          storeName: row['store_name'] as String,
+          onHandMilliunits: (row['on_hand_milliunits'] as num?)?.toInt() ?? 0,
+        ),
+    ];
+  }
+
+  @override
   Future<void> createStore(String name) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
@@ -51,6 +125,28 @@ class SqfliteInventoryRepository implements InventoryRepository {
       await _ensureStoreNameUnique(txn, trimmed);
       await txn.insert('stores', store.toMap());
       await _enqueueStore(txn, store.id);
+    });
+  }
+
+  @override
+  Future<void> setStorePosDirectDeduction(String id, bool enabled) async {
+    await _db.transaction((txn) async {
+      final rows = await txn.query(
+        'stores',
+        columns: ['id'],
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw Exception('Store not found.');
+      final now = DateTime.now().toIso8601String();
+      await txn.update(
+        'stores',
+        {'pos_direct_deduction': enabled ? 1 : 0, 'updated_at': now},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await _enqueueStore(txn, id);
     });
   }
 
@@ -172,8 +268,7 @@ class SqfliteInventoryRepository implements InventoryRepository {
     final imagesByProduct = {
       for (final r in imageRows)
         if ((r['jpeg_bytes'] as List<int>).isNotEmpty)
-          r['product_id'] as String:
-              base64Encode(r['jpeg_bytes'] as List<int>),
+          r['product_id'] as String: base64Encode(r['jpeg_bytes'] as List<int>),
     };
     final productsById = {
       for (final m in productMaps)
@@ -191,24 +286,24 @@ class SqfliteInventoryRepository implements InventoryRepository {
         StoreStock(
           storeId: m['store_id'] as String,
           storeName: m['store_name'] as String,
-          onHandMilliunits:
-              (m['on_hand_milliunits'] as num?)?.toInt() ?? 0,
+          onHandMilliunits: (m['on_hand_milliunits'] as num?)?.toInt() ?? 0,
           reorderMilliunits: (m['reorder_milliunits'] as num?)?.toInt() ?? 0,
         ),
       );
     }
 
-    final items = [
-      for (final entry in stocksByProduct.entries)
-        InventoryItem(
-          product: productsById[entry.key]!,
-          stocks: entry.value,
-        ),
-    ]..sort(
-      (a, b) => a.product.name.toLowerCase().compareTo(
-        b.product.name.toLowerCase(),
-      ),
-    );
+    final items =
+        [
+          for (final entry in stocksByProduct.entries)
+            InventoryItem(
+              product: productsById[entry.key]!,
+              stocks: entry.value,
+            ),
+        ]..sort(
+          (a, b) => a.product.name.toLowerCase().compareTo(
+            b.product.name.toLowerCase(),
+          ),
+        );
     return items;
   }
 

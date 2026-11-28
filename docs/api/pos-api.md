@@ -20,6 +20,18 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | `update_product` | PATCH | ✅ | Partial update |
 | `setProductActive` | POST | ✅ | Toggle active flag |
 
+## Inventory Module
+
+| Action | Method | Requires Auth | Summary |
+| -------- | -------- | -------------- | --------- |
+| `list_sellable_stores` | POST | POS | Live stores explicitly enabled for direct POS deduction |
+| `search_pos_products` | POST | POS | Active products and on-hand stock for one eligible store; excludes purchase prices |
+| `set_store_pos_deduction` | POST | INVENTORY | Explicitly classify a store for ordinary direct POS deduction |
+
+Store eligibility is fail-closed: `stores.pos_direct_deduction` defaults to false,
+and store names, IDs, and balances are never used to infer warehouse behavior.
+The two lookup actions grant no catalogue, stock, or store-management capability.
+
 ## Sales Module
 
 | Action | Method | Requires Auth | Summary |
@@ -109,12 +121,14 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | -------- | -------- | ------ | ------------ | ------- |
 | auth | 3 | 1 | 0 | 4 |
 | catalog | 0 | 4 | 0 | 4 |
+| inventory | 0 | 3 | 0 | 3 |
 | sales | 0 | 4 | 3 | 7 |
 | register | 0 | 8 | 0 | 8 |
 | finance | 0 | 10 | 2 | 12 |
 | warehouse | 0 | 10 | 0 | 10 |
 | reporting | 0 | 4 | 0 | 4 |
 | users | 0 | 1 | 6 | 7 |
-| **Total** | **3** | **42** | **11** | **61** |
+| **Total** | **3** | **45** | **11** | **64** |
 
 OWNER_ONLY actions reject non-owner roles with HTTP 403 `"Owner access required."`.
+POS and INVENTORY denote feature gates rather than authenticated-only access.

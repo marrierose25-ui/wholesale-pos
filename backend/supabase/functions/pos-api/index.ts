@@ -161,7 +161,10 @@ export const ACTIONS: Record<string, Handler> = {
 
   // Inventory foundation: stores + per-store product stock.
   list_stores: inventory.listStores,
+  list_sellable_stores: inventory.listSellableStores,
+  search_pos_products: inventory.searchPosProducts,
   create_store: inventory.createStore,
+  set_store_pos_deduction: inventory.setStorePosDeduction,
   delete_store: inventory.deleteStore,
   list_inventory: inventory.listInventory,
   create_inventory_product: inventory.createInventoryProduct,

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/widgets.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudApiClient;
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
+import 'package:pos_core/inventory.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -163,6 +164,11 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   PicklistRepository? get picklists => _picklists;
   @override
   InventoryRepository? get inventory => _inventory;
+  @override
+  PosInventoryRepository? get posInventory =>
+      _inventory is PosInventoryRepository
+      ? _inventory as PosInventoryRepository
+      : null;
   @override
   SessionStore get session => _session;
 

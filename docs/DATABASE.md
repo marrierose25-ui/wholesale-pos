@@ -1,10 +1,10 @@
-﻿# Database Schema (SQLite, schema version 26)
+﻿# Database Schema (SQLite, schema version 27)
 
-> Current snapshot (2026-11-27): the system has 3 Supabase Edge Functions and 17
-> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v26
-> includes durable sync-outbox quarantine fields, the inventory foundation (stores, per-store stock, product images) and image-sync timestamps. This document is maintained
-> against the current native database source; see the migration notes below.
-# Database Schema (SQLite, schema version 23)
+> Current snapshot (2026-11-28): the system has 3 Supabase Edge Functions and 18
+> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v27
+> includes the inventory foundation, fail-closed direct-POS store eligibility,
+> sale-line store snapshots, and non-negative stock guards. This document is
+> maintained against the current native database source.
 
 This document describes the local SQLite database used by the native app. The
 Flutter application lives in `frontend/`; the database engine and all schema
@@ -43,7 +43,29 @@ Deleting an account is a two-step, owner-only action. An account that never reco
 
 - `id` TEXT PK, `name`, `code` (UNIQUE), `category`, `unit`
 - `selling_price_minor_units` INTEGER
+- `bought_price_minor_units` INTEGER — catalogue cost; never returned by POS lookup
 - `is_active` INTEGER, `created_at`, `updated_at`
+
+### `stores`
+
+- `id` TEXT PK, `name` TEXT NOT NULL
+- `pos_direct_deduction` INTEGER NOT NULL DEFAULT 0 (`0`/`1`) — explicit authorization for ordinary direct POS stock deduction
+- `created_at`, `updated_at`, `deleted_at`
+
+Eligibility defaults to false for historical and newly created stores. Names,
+IDs, and balances are not store-type signals. Only an inventory-authorized actor
+may classify a store; the future warehouse-connected store remains ineligible
+until its separately scoped workflow exists.
+
+### `store_inventory`
+
+- `id` TEXT PK, `store_id`, `product_id`
+- `on_hand_milliunits` INTEGER NOT NULL DEFAULT 0
+- `reorder_milliunits` INTEGER NOT NULL DEFAULT 0
+- `created_at`, `updated_at`, `deleted_at`
+
+Insert and update triggers reject negative on-hand balances. A partial unique
+index permits one live row per store/product pair.
 
 ### `devices`
 
@@ -96,6 +118,7 @@ A pending request leaves the sale `COMPLETED` and does not touch revenue or the 
 
 - `id` TEXT PK, `sale_id` FK -> sales ON DELETE CASCADE
 - `product_id` TEXT (catalog ID, or `MANUAL` for free-form items)
+- `stock_store_id` TEXT nullable — original store selected for an inventory-linked line; null for manual and historical rows
 - `product_name_snapshot`, `unit_price_snapshot_minor_units`
 - `quantity_text` TEXT NOT NULL — the operator's exact wording (e.g. `"2 boxes and 1 piece"), never parsed for billing
 - `billing_quantity_milliunits` INTEGER NULL — the numeric quantity actually charged (milliunits); `NULL` when the line is billed by a manual amount instead of a quantity
@@ -165,10 +188,13 @@ Finance entries are completely separate from sales: completing one never affects
 - `sync_outbox_pending` (on `sync_outbox.synced_at`)
 - `sync_outbox_quarantined` (partial index on `sync_outbox.status = 'quarantined'`, schema v24)
 - `picklist_items_picklist_id` (on `picklist_items.picklist_id`)
+- `stores_pos_direct_deduction` (partial, live eligible stores)
+- `sale_items_stock_store_id`
+- `store_inventory_pair` (partial unique, live store/product rows)
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `26`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `27`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -193,6 +219,9 @@ Finance entries are completely separate from sales: completing one never affects
 - v22: soft-delete tombstones (`deleted_at`) on `picklists` and `picklist_items` so deletes propagate through sync
 - v23: creates `picklist_items_picklist_id` with `CREATE INDEX IF NOT EXISTS`, converging the index onto databases created at v20 or later (fresh installs and v20/v21/v22 upgrades never ran the `<20` branch that introduces it)
 - v24: adds `sync_outbox.status` (default `pending`), `last_error`, and `quarantined_at` so permanently refused synchronization rows can be retained for explicit recovery; creates the partial quarantine index.
+- v25: inventory foundation — `stores`, `store_inventory`, `products.bought_price_minor_units`, and `product_images`
+- v26: `product_images.updated_at` for newest-wins photo synchronization
+- v27: `stores.pos_direct_deduction` (default false), `sale_items.stock_store_id` (nullable), eligibility/store indexes, and non-negative `store_inventory` triggers
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -200,7 +229,7 @@ created the table) was repaired by gating each index on verified table
 existence inside `_createIndexesAndTriggers`; deferred indexes are created by
 the later step that creates their table, all inside the same atomic
 transaction. `frontend/test/core/database/historical_fixture_migration_test.dart`
-exercises every shipped schema version — v2 through v24 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
+exercises every shipped schema version — v2 through v27 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
 
 **Downgrade protection:** if the on-disk `user_version` is newer than this
 build's `schemaVersion`, the open is refused with
@@ -232,11 +261,12 @@ recorded in `docs/architecture/verification-history.md`.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through 26 are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through 27 are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
-- v25: inventory foundation — `stores` + `store_inventory` tables, `products.bought_price_minor_units`, and `product_images` (BLOB JPEG per product, separate from the product row); per-store on-hand/reorder quantities in milliunits
-- v26: `product_images.updated_at` so pulled photos apply newest-wins like every other mutable entity
+Schema v25 added the inventory foundation; v26 added photo update timestamps;
+v27 added explicit POS eligibility and the nullable original-store sale-line
+snapshot without rewriting historical sales.
 
 Note: databases created at schema v2–v5 cannot upgrade to v23 — the `<6` step
 creates indexes on `finance_entries` before the `<7` step creates that table.

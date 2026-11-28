@@ -8,7 +8,8 @@ import '../../api/cloud_api_client.dart';
 /// native contract: stores, per-store stock, and the atomic
 /// product+opening-stock create (one server RPC, since the browser has no
 /// local transaction).
-class CloudInventoryRepository implements InventoryRepository {
+class CloudInventoryRepository
+    implements InventoryRepository, PosInventoryRepository {
   final CloudApiClient _api;
 
   CloudInventoryRepository(this._api);
@@ -23,8 +24,49 @@ class CloudInventoryRepository implements InventoryRepository {
   }
 
   @override
+  Future<List<PosSellableStore>> getSellableStores() async {
+    final res = await _api.call('list_sellable_stores', const {});
+    return [
+      for (final row in (res['stores'] as List? ?? const []))
+        PosSellableStore(
+          id: (row as Map)['id'] as String,
+          name: row['name'] as String,
+        ),
+    ];
+  }
+
+  @override
+  Future<List<PosInventoryProductMatch>> searchProducts({
+    required String storeId,
+    required String query,
+    int limit = 20,
+  }) async {
+    final res = await _api.call('search_pos_products', {
+      'store_id': storeId,
+      'query': query,
+      'limit': limit.clamp(1, 50),
+    });
+    return [
+      for (final row in (res['matches'] as List? ?? const []))
+        PosInventoryProductMatch(
+          product: Product.fromMap(
+            Map<String, dynamic>.from((row as Map)['product'] as Map),
+          ),
+          storeId: row['store_id'] as String,
+          storeName: row['store_name'] as String,
+          onHandMilliunits: ((row)['on_hand_milliunits'] as num?)?.toInt() ?? 0,
+        ),
+    ];
+  }
+
+  @override
   Future<void> createStore(String name) async {
     await _api.call('create_store', {'name': name});
+  }
+
+  @override
+  Future<void> setStorePosDirectDeduction(String id, bool enabled) async {
+    await _api.call('set_store_pos_deduction', {'id': id, 'enabled': enabled});
   }
 
   @override
@@ -34,9 +76,7 @@ class CloudInventoryRepository implements InventoryRepository {
 
   @override
   Future<List<InventoryItem>> getInventory({String? storeId}) async {
-    final res = await _api.call('list_inventory', {
-      'store_id': ?storeId,
-    });
+    final res = await _api.call('list_inventory', {'store_id': ?storeId});
     return [
       for (final item in (res['items'] as List? ?? const []))
         InventoryItem(

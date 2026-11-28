@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 import 'dart:io';
 
@@ -43,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 26;
+  static const int schemaVersion = 27;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -712,11 +711,11 @@ class LocalDatabase {
         'CREATE INDEX IF NOT EXISTS sync_outbox_quarantined '
         "ON sync_outbox(status) WHERE status = 'quarantined'",
       );
-      final entryCols = await db.rawQuery(
-        'PRAGMA table_info(finance_entries)',
-      );
+      final entryCols = await db.rawQuery('PRAGMA table_info(finance_entries)');
       if (!entryCols.any((column) => column['name'] == 'deleted_by')) {
-        await db.execute('ALTER TABLE finance_entries ADD COLUMN deleted_by TEXT');
+        await db.execute(
+          'ALTER TABLE finance_entries ADD COLUMN deleted_by TEXT',
+        );
       }
     }
     if (oldVersion < 25) {
@@ -775,6 +774,25 @@ class LocalDatabase {
         );
       }
     }
+    if (oldVersion < 27) {
+      // POS inventory: explicit, fail-closed direct-deduction eligibility and
+      // the original store snapshot on each sale line. Historical stores and
+      // sales remain valid; no store is classified from its name or balance.
+      final storeCols = await db.rawQuery('PRAGMA table_info(stores)');
+      if (!storeCols.any((c) => c['name'] == 'pos_direct_deduction')) {
+        await db.execute(
+          'ALTER TABLE stores ADD COLUMN pos_direct_deduction '
+          'INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1))',
+        );
+      }
+      final itemCols = await db.rawQuery('PRAGMA table_info(sale_items)');
+      if (!itemCols.any((c) => c['name'] == 'stock_store_id')) {
+        await db.execute(
+          'ALTER TABLE sale_items ADD COLUMN stock_store_id TEXT',
+        );
+      }
+      await _createPosInventoryGuards(db);
+    }
     if (pause != null) await pause('late');
   }
 
@@ -790,6 +808,38 @@ class LocalDatabase {
       'updated_at TEXT, '
       'FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE)',
     );
+  }
+
+  /// POS eligibility indexes and balance guards shared by fresh installs and
+  /// the additive v27 upgrade.
+  static Future<void> _createPosInventoryGuards(DatabaseExecutor db) async {
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS stores_pos_direct_deduction '
+      'ON stores(id) WHERE deleted_at IS NULL AND pos_direct_deduction = 1',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS sale_items_stock_store_id '
+      'ON sale_items(stock_store_id)',
+    );
+    // The table predates POS stock deduction and cannot gain a CHECK through
+    // ALTER TABLE without rebuilding historical rows. Triggers enforce the same
+    // invariant for every writer while keeping the upgrade additive.
+    await db.execute('''
+        CREATE TRIGGER IF NOT EXISTS store_inventory_nonneg_insert
+        BEFORE INSERT ON store_inventory
+        WHEN NEW.on_hand_milliunits < 0
+        BEGIN
+          SELECT RAISE(ABORT, 'Store inventory cannot be negative.');
+        END
+      ''');
+    await db.execute('''
+        CREATE TRIGGER IF NOT EXISTS store_inventory_nonneg_update
+        BEFORE UPDATE OF on_hand_milliunits ON store_inventory
+        WHEN NEW.on_hand_milliunits < 0
+        BEGIN
+          SELECT RAISE(ABORT, 'Store inventory cannot be negative.');
+        END
+      ''');
   }
 
   /// Indexes and the name-uniqueness constraint for the inventory tables.
@@ -965,42 +1015,42 @@ class LocalDatabase {
     await indexOn(
       'audit_logs',
       'CREATE INDEX IF NOT EXISTS audit_logs_created_at '
-      'ON audit_logs(created_at)',
+          'ON audit_logs(created_at)',
     );
     await indexOn(
       'cash_movements',
       'CREATE INDEX IF NOT EXISTS cash_movements_shift_id '
-      'ON cash_movements(shift_id)',
+          'ON cash_movements(shift_id)',
     );
     await indexOn(
       'finance_entries',
       'CREATE INDEX IF NOT EXISTS finance_entries_category_id '
-      'ON finance_entries(category_id)',
+          'ON finance_entries(category_id)',
     );
     await indexOn(
       'finance_entries',
       'CREATE INDEX IF NOT EXISTS finance_entries_status '
-      'ON finance_entries(status)',
+          'ON finance_entries(status)',
     );
     await indexOn(
       'finance_entries',
       'CREATE INDEX IF NOT EXISTS finance_entries_entry_date '
-      'ON finance_entries(entry_date)',
+          'ON finance_entries(entry_date)',
     );
     await indexOn(
       'void_requests',
       'CREATE INDEX IF NOT EXISTS void_requests_sale_id '
-      'ON void_requests(sale_id)',
+          'ON void_requests(sale_id)',
     );
     await indexOn(
       'void_requests',
       'CREATE INDEX IF NOT EXISTS void_requests_status '
-      'ON void_requests(status)',
+          'ON void_requests(status)',
     );
     await indexOn(
       'sync_outbox',
       'CREATE INDEX IF NOT EXISTS sync_outbox_pending '
-      'ON sync_outbox(synced_at)',
+          'ON sync_outbox(synced_at)',
     );
     // The quarantine index needs the v24 `status` column, which does not
     // exist yet on mid-upgrade calls — only create it once the column is
@@ -1011,13 +1061,13 @@ class LocalDatabase {
       await indexOn(
         'sync_outbox',
         'CREATE INDEX IF NOT EXISTS sync_outbox_quarantined '
-        "ON sync_outbox(status) WHERE status = 'quarantined'",
+            "ON sync_outbox(status) WHERE status = 'quarantined'",
       );
     }
     await indexOn(
       'picklist_items',
       'CREATE INDEX IF NOT EXISTS picklist_items_picklist_id '
-      'ON picklist_items(picklist_id)',
+          'ON picklist_items(picklist_id)',
     );
     await _createShiftCashierGuards(db);
   }
@@ -1171,6 +1221,7 @@ class LocalDatabase {
         id TEXT PRIMARY KEY,
         sale_id TEXT NOT NULL,
         product_id TEXT NOT NULL,
+        stock_store_id TEXT,
         product_name_snapshot TEXT NOT NULL,
         unit_price_snapshot_minor_units INTEGER NOT NULL,
         quantity_text TEXT NOT NULL,
@@ -1280,6 +1331,8 @@ class LocalDatabase {
       CREATE TABLE stores (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
+        pos_direct_deduction INTEGER NOT NULL DEFAULT 0
+          CHECK (pos_direct_deduction IN (0, 1)),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         deleted_at TEXT
@@ -1346,5 +1399,6 @@ class LocalDatabase {
     await batch.commit(noResult: true);
     await _createIndexesAndTriggers(db);
     await _createInventoryIndexes(db);
+    await _createPosInventoryGuards(db);
   }
 }

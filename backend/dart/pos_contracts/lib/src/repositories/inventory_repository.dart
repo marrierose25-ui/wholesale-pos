@@ -16,6 +16,12 @@ abstract class InventoryRepository {
   /// constraint as well as this check.
   Future<void> createStore(String name);
 
+  /// Explicitly enables or disables ordinary direct POS stock deduction for a
+  /// live store. This is an inventory-management capability, not a POS lookup
+  /// permission. Existing stores default to disabled until an authorized owner
+  /// classifies them.
+  Future<void> setStorePosDirectDeduction(String id, bool enabled);
+
   /// Deletes a store, but only when no product is stocked in it — including
   /// records whose quantity is zero. Throws with a human-readable reason
   /// when the store still holds inventory; never cascades products away.

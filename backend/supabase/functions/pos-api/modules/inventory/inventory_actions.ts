@@ -13,6 +13,139 @@ export async function listStores(db: any, ctx: Ctx, _body: any) {
   return json({ ok: true, stores: strip(data) });
 }
 
+export async function listSellableStores(db: any, ctx: Ctx, _body: any) {
+  const { data, error } = await db.from("stores")
+    .select("id, name")
+    .eq("customer_id", ctx.customerId)
+    .eq("pos_direct_deduction", true)
+    .is("deleted_at", null)
+    .order("name", { ascending: true });
+  if (error) throw new Error(error.message);
+  return json({
+    ok: true,
+    stores: (data ?? []).map((row: any) => ({ id: row.id, name: row.name })),
+  });
+}
+
+// Narrow POS-authorized lookup. It deliberately selects cashier-safe catalogue
+// columns only: purchase price never leaves this function. The store must be
+// explicitly classified for direct deduction; no name/balance heuristic is used.
+export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
+  const storeId = str(body.store_id);
+  if (!storeId) return json({ ok: false, error: "Missing store id." }, 400);
+  const query = str(body.query).slice(0, 100);
+  const requestedLimit = Number(body.limit);
+  const limit = Number.isInteger(requestedLimit)
+    ? Math.min(50, Math.max(1, requestedLimit))
+    : 20;
+
+  const { data: store, error: storeError } = await db.from("stores")
+    .select("id, name")
+    .eq("customer_id", ctx.customerId)
+    .eq("id", storeId)
+    .eq("pos_direct_deduction", true)
+    .is("deleted_at", null)
+    .maybeSingle();
+  if (storeError) throw new Error(storeError.message);
+  if (!store) {
+    return json({
+      ok: false,
+      error: "Store is not available for POS stock deduction.",
+    }, 404);
+  }
+
+  const { data: stockRows, error: stockError } = await db.from(
+    "store_inventory",
+  )
+    .select("product_id, on_hand_milliunits")
+    .eq("customer_id", ctx.customerId)
+    .eq("store_id", storeId)
+    .is("deleted_at", null);
+  if (stockError) throw new Error(stockError.message);
+  const stock = stockRows ?? [];
+  if (!stock.length) return json({ ok: true, matches: [] });
+
+  const productIds = [...new Set(stock.map((row: any) => row.product_id))];
+  let productQuery = db.from("pos_products")
+    .select(
+      "id, name, code, category, unit, selling_price_minor_units, is_active, created_at, updated_at",
+    )
+    .eq("customer_id", ctx.customerId)
+    .eq("is_active", 1)
+    .in("id", productIds)
+    .order("name", { ascending: true })
+    .limit(limit);
+  if (query) productQuery = productQuery.ilike("name", `%${query}%`);
+  const { data: products, error: productError } = await productQuery;
+  if (productError) throw new Error(productError.message);
+  const rows = products ?? [];
+  if (!rows.length) return json({ ok: true, matches: [] });
+
+  const { data: images, error: imageError } = await db.from("product_images")
+    .select("product_id, image_data")
+    .eq("customer_id", ctx.customerId)
+    .is("deleted_at", null)
+    .in("product_id", rows.map((row: any) => row.id));
+  if (imageError) throw new Error(imageError.message);
+  const imageByProduct = new Map(
+    (images ?? []).map((row: any) => [row.product_id, row.image_data]),
+  );
+  const stockByProduct = new Map(
+    stock.map((row: any) => [row.product_id, row.on_hand_milliunits]),
+  );
+  const matches = rows.map((row: any) => {
+    const image = imageByProduct.get(row.id);
+    return {
+      product: {
+        id: row.id,
+        name: row.name,
+        code: row.code,
+        category: row.category,
+        unit: row.unit,
+        selling_price_minor_units: row.selling_price_minor_units,
+        is_active: row.is_active,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        ...(image ? { image_data: image } : {}),
+      },
+      store_id: store.id,
+      store_name: store.name,
+      on_hand_milliunits: stockByProduct.get(row.id) ?? 0,
+    };
+  });
+  return json({ ok: true, matches });
+}
+
+export async function setStorePosDeduction(db: any, ctx: Ctx, body: any) {
+  const id = str(body.id);
+  if (!id) return json({ ok: false, error: "Missing store id." }, 400);
+  if (typeof body.enabled !== "boolean") {
+    return json({ ok: false, error: "Enabled must be a boolean." }, 400);
+  }
+  const { data, error } = await db.from("stores")
+    .update({
+      pos_direct_deduction: body.enabled,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("customer_id", ctx.customerId)
+    .eq("id", id)
+    .is("deleted_at", null)
+    .select("id")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return json({ ok: false, error: "Store not found." }, 404);
+  await audit(
+    db,
+    ctx.customerId,
+    ctx.userId,
+    "STORE_POS_DEDUCTION_UPDATED",
+    `Store ${id} direct POS deduction ${
+      body.enabled ? "enabled" : "disabled"
+    }.`,
+  );
+  return json({ ok: true });
+}
+
 export async function createStore(db: any, ctx: Ctx, body: any) {
   const name = str(body.name);
   if (!name) {

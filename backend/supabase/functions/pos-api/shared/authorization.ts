@@ -58,6 +58,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   reactivate_product: ["pos"],
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
+  list_sellable_stores: ["pos"],
+  search_pos_products: ["pos"],
   // Register / shifts
   get_shift: ["register"],
   ensure_shift: ["register"],
@@ -123,6 +125,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   list_cash_movements: ["register_history"],
   list_stores: ["inventory"],
   create_store: ["inventory"],
+  set_store_pos_deduction: ["inventory"],
   delete_store: ["inventory"],
   list_inventory: ["inventory"],
   create_inventory_product: ["inventory"],

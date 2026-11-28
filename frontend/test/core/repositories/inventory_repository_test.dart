@@ -48,8 +48,8 @@ void main() {
       onHandMilliunits: 8000,
       reorderMilliunits: 2000,
     );
-    return (await db.query('products', where: "name = 'Eq'"))
-        .single['id'] as String;
+    return (await db.query('products', where: "name = 'Eq'")).single['id']
+        as String;
   }
 
   group('stores', () {
@@ -107,6 +107,89 @@ void main() {
     });
   });
 
+  group('POS inventory lookup', () {
+    test('stores are ineligible until explicitly classified', () async {
+      final id = await makeStore('Future Warehouse');
+      expect(await repository.getSellableStores(), isEmpty);
+      expect(await repository.searchProducts(storeId: id, query: ''), isEmpty);
+
+      await repository.setStorePosDirectDeduction(id, true);
+      expect((await repository.getSellableStores()).single.id, id);
+      await repository.setStorePosDirectDeduction(id, false);
+      expect(await repository.getSellableStores(), isEmpty);
+    });
+
+    test(
+      'search is store-scoped, active-only, and hides purchase price',
+      () async {
+        final direct = await makeStore('Direct');
+        final warehouse = await makeStore('Warehouse');
+        await repository.createProductWithStock(
+          product: draft(name: 'Sugar'),
+          storeId: direct,
+          onHandMilliunits: 12500,
+          reorderMilliunits: 1000,
+        );
+        await repository.createProductWithStock(
+          product: draft(name: 'Rice'),
+          storeId: warehouse,
+          onHandMilliunits: 9000,
+          reorderMilliunits: 1000,
+        );
+        await repository.setStorePosDirectDeduction(direct, true);
+
+        final matches = await repository.searchProducts(
+          storeId: direct,
+          query: 'sUg',
+        );
+        expect(matches, hasLength(1));
+        expect(matches.single.product.id, isNotEmpty);
+        expect(matches.single.product.name, 'Sugar');
+        expect(matches.single.storeId, direct);
+        expect(matches.single.storeName, 'Direct');
+        expect(matches.single.onHandMilliunits, 12500);
+        expect(matches.single.product.boughtPriceMinorUnits, 0);
+        expect(
+          (await db.query(
+            'products',
+            where: "name = 'Sugar'",
+          )).single['bought_price_minor_units'],
+          8000,
+        );
+        expect(
+          await repository.searchProducts(storeId: warehouse, query: ''),
+          isEmpty,
+        );
+
+        await db.update('products', {'is_active': 0}, where: "name = 'Sugar'");
+        expect(
+          await repository.searchProducts(storeId: direct, query: ''),
+          isEmpty,
+        );
+      },
+    );
+
+    test('applies a bounded result limit', () async {
+      final direct = await makeStore('Direct');
+      await repository.setStorePosDirectDeduction(direct, true);
+      for (final name in ['Alpha', 'Alpine', 'Almond']) {
+        await repository.createProductWithStock(
+          product: draft(name: name),
+          storeId: direct,
+          onHandMilliunits: 1000,
+          reorderMilliunits: 0,
+        );
+      }
+      final matches = await repository.searchProducts(
+        storeId: direct,
+        query: 'Al',
+        limit: 2,
+      );
+      expect(matches, hasLength(2));
+      expect(matches.map((match) => match.product.name), ['Almond', 'Alpha']);
+    });
+  });
+
   group('product + opening stock (atomic)', () {
     test('creates product and stock record together', () async {
       final storeId = await makeStore('Main');
@@ -152,12 +235,13 @@ void main() {
         ),
         throwsA(anything),
       );
+      expect(await db.query('products', where: "name = 'Orphan'"), isEmpty);
       expect(
-        await db.query('products', where: "name = 'Orphan'"),
-        isEmpty,
-      );
-      expect(
-        await db.query('store_inventory', where: 'store_id = ?', whereArgs: ['no-such-store']),
+        await db.query(
+          'store_inventory',
+          where: 'store_id = ?',
+          whereArgs: ['no-such-store'],
+        ),
         isEmpty,
       );
     });
@@ -209,8 +293,8 @@ void main() {
       // Stock the same product in store B via a direct row (wizard only
       // creates the first record; future stock ops will add the rest).
       final productId =
-          (await db.query('products', where: "name = 'Flour'"))
-              .single['id'] as String;
+          (await db.query('products', where: "name = 'Flour'")).single['id']
+              as String;
       final now = DateTime.now().toIso8601String();
       await db.insert('store_inventory', {
         'id': 'si-b',
@@ -266,8 +350,8 @@ void main() {
         reorderMilliunits: 2000,
       );
       final productId =
-          (await db.query('products', where: "name = 'Flour'"))
-              .single['id'] as String;
+          (await db.query('products', where: "name = 'Flour'")).single['id']
+              as String;
       final now = DateTime.now().toIso8601String();
       await db.insert('store_inventory', {
         'id': 'si-b2',

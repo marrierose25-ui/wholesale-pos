@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart';
+import 'package:pos_core/inventory.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:uuid/uuid.dart';
 
@@ -70,6 +71,8 @@ class CloudBackend extends AppBackend {
   PicklistRepository? get picklists => _picklists;
   @override
   InventoryRepository? get inventory => _inventory;
+  @override
+  PosInventoryRepository? get posInventory => _inventory;
   @override
   SessionStore get session => _session;
   @override

@@ -1,3 +1,5 @@
+import 'package:pos_core/inventory.dart';
+
 import '../auth/session_store.dart';
 import '../repositories/finance_repository.dart';
 import '../repositories/inventory_repository.dart';
@@ -48,6 +50,11 @@ abstract class AppBackend {
   /// default, same isolation rule as [picklists] — a backend without the
   /// feature simply does not render the Inventory tab.
   InventoryRepository? get inventory => null;
+
+  /// Narrow, read-only POS inventory lookup. The concrete repository may also
+  /// implement [InventoryRepository], but this seam does not expose catalogue or
+  /// stock-management operations to the cashier-facing POS flow.
+  PosInventoryRepository? get posInventory => null;
 
   /// Persists the opaque "stay signed in" session.
   SessionStore get session;
