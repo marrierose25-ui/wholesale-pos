@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 27;
+  static const int schemaVersion = 28;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -793,6 +793,12 @@ class LocalDatabase {
       }
       await _createPosInventoryGuards(db);
     }
+    if (oldVersion < 28) {
+      // Durable POS stock ledger. Movement identities are deterministic per
+      // sale line so local retries, cloud retries and restored backups all
+      // converge on the same deduction/reversal rows.
+      await _createStockMovementSchema(db);
+    }
     if (pause != null) await pause('late');
   }
 
@@ -840,6 +846,86 @@ class LocalDatabase {
           SELECT RAISE(ABORT, 'Store inventory cannot be negative.');
         END
       ''');
+  }
+
+  /// Append-only POS stock movements and the per-stock-row cloud watermark.
+  /// Shared by fresh installs and the additive v28 upgrade.
+  static Future<void> _createStockMovementSchema(DatabaseExecutor db) async {
+    final stockCols = await db.rawQuery('PRAGMA table_info(store_inventory)');
+    if (!stockCols.any((column) => column['name'] == 'movement_sync_seq')) {
+      await db.execute(
+        'ALTER TABLE store_inventory ADD COLUMN '
+        'movement_sync_seq INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS stock_movements (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL,
+        sale_item_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('SALE_DEDUCTION', 'VOID_RESTORATION')),
+        store_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+        occurred_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        created_by TEXT,
+        cloud_seq INTEGER,
+        FOREIGN KEY(sale_id) REFERENCES sales(id),
+        FOREIGN KEY(sale_item_id) REFERENCES sale_items(id),
+        FOREIGN KEY(store_id) REFERENCES stores(id),
+        FOREIGN KEY(product_id) REFERENCES products(id),
+        FOREIGN KEY(created_by) REFERENCES users(id)
+      )
+    ''');
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS stock_movements_sale_line_kind '
+      'ON stock_movements(sale_item_id, kind)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS stock_movements_sale_id '
+      'ON stock_movements(sale_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS stock_movements_store_product '
+      'ON stock_movements(store_id, product_id, cloud_seq)',
+    );
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS stock_movements_cloud_seq '
+      'ON stock_movements(cloud_seq) WHERE cloud_seq IS NOT NULL',
+    );
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS stock_movements_sale_line_match_insert
+      BEFORE INSERT ON stock_movements
+      WHEN NEW.kind = 'SALE_DEDUCTION'
+        AND NOT EXISTS (
+        SELECT 1 FROM sale_items si
+        WHERE si.id = NEW.sale_item_id
+          AND si.sale_id = NEW.sale_id
+          AND si.product_id = NEW.product_id
+          AND si.stock_store_id = NEW.store_id
+        )
+      BEGIN
+        SELECT RAISE(ABORT, 'Stock movement must match its original sale line.');
+      END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS stock_movements_restore_requires_deduction
+      BEFORE INSERT ON stock_movements
+      WHEN NEW.kind = 'VOID_RESTORATION'
+        AND NOT EXISTS (
+          SELECT 1 FROM stock_movements deduction
+          WHERE deduction.sale_item_id = NEW.sale_item_id
+            AND deduction.kind = 'SALE_DEDUCTION'
+            AND deduction.sale_id = NEW.sale_id
+            AND deduction.store_id = NEW.store_id
+            AND deduction.product_id = NEW.product_id
+            AND deduction.quantity_milliunits = NEW.quantity_milliunits
+        )
+      BEGIN
+        SELECT RAISE(ABORT, 'A void restoration requires its original deduction.');
+      END
+    ''');
   }
 
   /// Indexes and the name-uniqueness constraint for the inventory tables.
@@ -1346,6 +1432,7 @@ class LocalDatabase {
         product_id TEXT NOT NULL,
         on_hand_milliunits INTEGER NOT NULL DEFAULT 0,
         reorder_milliunits INTEGER NOT NULL DEFAULT 0,
+        movement_sync_seq INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         deleted_at TEXT,
@@ -1400,5 +1487,6 @@ class LocalDatabase {
     await _createIndexesAndTriggers(db);
     await _createInventoryIndexes(db);
     await _createPosInventoryGuards(db);
+    await _createStockMovementSchema(db);
   }
 }

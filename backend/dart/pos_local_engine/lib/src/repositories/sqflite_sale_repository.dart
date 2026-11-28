@@ -4,8 +4,10 @@ import 'package:uuid/uuid.dart';
 import '../sync/pending_owner_actions.dart';
 import '../sync/sync_outbox.dart';
 import 'feature_gate.dart';
+
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/sales.dart';
+
 import 'sqflite_reporting_repository.dart';
 
 class SqfliteSaleRepository implements SaleRepository {
@@ -25,6 +27,18 @@ class SqfliteSaleRepository implements SaleRepository {
   @override
   Future<void> saveSale(Sale sale) async {
     await _db.transaction((txn) async {
+      // A retried local operation is a no-op. The sale, its movements and its
+      // outbox row committed together, so an existing sale ID also proves the
+      // original deduction was either applied or rolled back with the sale.
+      final existing = await txn.query(
+        'sales',
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [sale.id],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) return;
+
       final shifts = await txn.query(
         'shifts',
         columns: ['id'],
@@ -66,6 +80,12 @@ class SqfliteSaleRepository implements SaleRepository {
 
       for (final item in sale.items) {
         await txn.insert('sale_items', item.toMap());
+        await _deductInventoryForLine(
+          txn,
+          item: item,
+          actorId: sale.cashierId,
+          occurredAt: sale.createdAt,
+        );
       }
 
       await txn.insert('audit_logs', {
@@ -97,6 +117,15 @@ class SqfliteSaleRepository implements SaleRepository {
     }
 
     final milliunits = item.billingQuantityMilliunits;
+    if (item.stockStoreId != null &&
+        (item.productId.trim().isEmpty ||
+            item.productId == 'MANUAL' ||
+            milliunits == null ||
+            milliunits <= 0)) {
+      throw Exception(
+        'Inventory-linked sale lines require a product and positive quantity.',
+      );
+    }
     if (milliunits != null) {
       if (milliunits < 0) {
         throw Exception('Sale contains an invalid line item.');
@@ -118,6 +147,133 @@ class SqfliteSaleRepository implements SaleRepository {
       // Manual totals must be positive; a zero line adds nothing and is
       // almost certainly a mistake.
       throw Exception('A manually entered line amount is required.');
+    }
+  }
+
+  /// Applies one inventory-linked line inside the caller's transaction. The
+  /// conditional UPDATE is the final oversell guard; the movement insert is
+  /// the durable, deterministic identity of this exact deduction.
+  Future<void> _deductInventoryForLine(
+    Transaction txn, {
+    required SaleItem item,
+    required String actorId,
+    required DateTime occurredAt,
+  }) async {
+    final storeId = item.stockStoreId;
+    if (storeId == null) return;
+    final quantity = item.billingQuantityMilliunits!;
+    final rows = await txn.rawQuery(
+      '''
+      SELECT si.id, si.on_hand_milliunits
+      FROM store_inventory si
+      JOIN stores s ON s.id = si.store_id
+      JOIN products p ON p.id = si.product_id
+      WHERE si.store_id = ?
+        AND si.product_id = ?
+        AND si.deleted_at IS NULL
+        AND s.deleted_at IS NULL
+        AND s.pos_direct_deduction = 1
+        AND p.is_active = 1
+      LIMIT 1
+      ''',
+      [storeId, item.productId],
+    );
+    if (rows.isEmpty) {
+      throw Exception(
+        'The selected product is not available for direct sale in this store.',
+      );
+    }
+    final onHand = (rows.first['on_hand_milliunits'] as num).toInt();
+    if (onHand < quantity) {
+      throw Exception('Insufficient stock in the selected store.');
+    }
+
+    final now = DateTime.now().toIso8601String();
+    final updated = await txn.rawUpdate(
+      '''
+      UPDATE store_inventory
+      SET on_hand_milliunits = on_hand_milliunits - ?, updated_at = ?
+      WHERE id = ?
+        AND deleted_at IS NULL
+        AND on_hand_milliunits >= ?
+      ''',
+      [quantity, now, rows.first['id'], quantity],
+    );
+    if (updated != 1) {
+      throw Exception('Insufficient stock in the selected store.');
+    }
+    await txn.insert('stock_movements', {
+      'id': 'stock:${item.id}:deduct',
+      'sale_id': item.saleId,
+      'sale_item_id': item.id,
+      'kind': 'SALE_DEDUCTION',
+      'store_id': storeId,
+      'product_id': item.productId,
+      'quantity_milliunits': quantity,
+      'occurred_at': occurredAt.toIso8601String(),
+      'created_at': now,
+      'created_by': actorId,
+    });
+  }
+
+  /// Restores only movements that were actually deducted. This is deliberately
+  /// driven by the ledger's original store/product/quantity, not by mutable
+  /// catalogue or store-selection state. Missing deductions (for example a
+  /// cloud-rejected offline sale) never inflate stock.
+  Future<void> _restoreInventoryForSale(
+    Transaction txn, {
+    required String saleId,
+    required String actorId,
+    required String now,
+  }) async {
+    final deductions = await txn.query(
+      'stock_movements',
+      where: "sale_id = ? AND kind = 'SALE_DEDUCTION'",
+      whereArgs: [saleId],
+      orderBy: 'rowid ASC',
+    );
+    for (final deduction in deductions) {
+      final itemId = deduction['sale_item_id'] as String;
+      final restored = await txn.query(
+        'stock_movements',
+        columns: ['id'],
+        where: "sale_item_id = ? AND kind = 'VOID_RESTORATION'",
+        whereArgs: [itemId],
+        limit: 1,
+      );
+      if (restored.isNotEmpty) continue;
+
+      final quantity = deduction['quantity_milliunits'] as int;
+      final updated = await txn.rawUpdate(
+        '''
+        UPDATE store_inventory
+        SET on_hand_milliunits = on_hand_milliunits + ?, updated_at = ?
+        WHERE id = (
+          SELECT id FROM store_inventory
+          WHERE store_id = ? AND product_id = ? AND deleted_at IS NULL
+          ORDER BY rowid DESC
+          LIMIT 1
+        )
+        ''',
+        [quantity, now, deduction['store_id'], deduction['product_id']],
+      );
+      if (updated != 1) {
+        throw Exception(
+          'The original stock row is missing; void was rolled back.',
+        );
+      }
+      await txn.insert('stock_movements', {
+        'id': 'stock:$itemId:restore',
+        'sale_id': saleId,
+        'sale_item_id': itemId,
+        'kind': 'VOID_RESTORATION',
+        'store_id': deduction['store_id'],
+        'product_id': deduction['product_id'],
+        'quantity_milliunits': quantity,
+        'occurred_at': now,
+        'created_at': now,
+        'created_by': actorId,
+      });
     }
   }
 
@@ -212,12 +368,13 @@ class SqfliteSaleRepository implements SaleRepository {
         limit: 1,
       );
 
+      final now = DateTime.now().toIso8601String();
       final updated = await txn.update(
         'sales',
         {
           'status': 'VOIDED',
           'void_reason': reason.trim(),
-          'voided_at': DateTime.now().toIso8601String(),
+          'voided_at': now,
           'voided_by': userId,
           'voided_shift_id': activeShifts.isEmpty
               ? null
@@ -229,6 +386,12 @@ class SqfliteSaleRepository implements SaleRepository {
       if (updated != 1) {
         throw Exception('Sale is no longer voidable');
       }
+      await _restoreInventoryForSale(
+        txn,
+        saleId: saleId,
+        actorId: userId,
+        now: now,
+      );
 
       // A direct owner void also settles any pending cashier request for the
       // same sale so it stops showing up in the approval queue. The rows are
@@ -558,6 +721,12 @@ class SqfliteSaleRepository implements SaleRepository {
         whereArgs: [saleId],
       );
       if (updated != 1) throw Exception('Sale is no longer voidable');
+      await _restoreInventoryForSale(
+        txn,
+        saleId: saleId,
+        actorId: ownerId,
+        now: now,
+      );
 
       await txn.update(
         'void_requests',

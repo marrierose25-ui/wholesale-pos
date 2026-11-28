@@ -1,5 +1,5 @@
 {
-  "user_version": 26,
+  "user_version": 28,
   "tables": {
     "audit_logs": {
       "sql": "CREATE TABLE audit_logs (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)",
@@ -791,7 +791,7 @@
       ]
     },
     "sale_items": {
-      "sql": "CREATE TABLE sale_items (id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, product_id TEXT NOT NULL, product_name_snapshot TEXT NOT NULL, unit_price_snapshot_minor_units INTEGER NOT NULL, quantity_text TEXT NOT NULL, billing_quantity_milliunits INTEGER, line_discount_minor_units INTEGER NOT NULL DEFAULT 0, line_total_minor_units INTEGER NOT NULL, notes TEXT, FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE)",
+      "sql": "CREATE TABLE sale_items (id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, product_id TEXT NOT NULL, product_name_snapshot TEXT NOT NULL, unit_price_snapshot_minor_units INTEGER NOT NULL, quantity_text TEXT NOT NULL, billing_quantity_milliunits INTEGER, line_discount_minor_units INTEGER NOT NULL DEFAULT 0, line_total_minor_units INTEGER NOT NULL, notes TEXT, stock_store_id TEXT, FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE)",
       "columns": [
         {
           "name": "id",
@@ -862,6 +862,13 @@
           "not_null": 0,
           "default": null,
           "primary_key": 0
+        },
+        {
+          "name": "stock_store_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
         }
       ],
       "foreign_keys": [
@@ -885,6 +892,15 @@
             "sale_id"
           ],
           "sql": "CREATE INDEX sale_items_sale_id ON sale_items(sale_id)"
+        },
+        {
+          "name": "sale_items_stock_store_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "stock_store_id"
+          ],
+          "sql": "CREATE INDEX sale_items_stock_store_id ON sale_items(stock_store_id)"
         }
       ],
       "unique_constraints": []
@@ -1170,8 +1186,184 @@
       ],
       "unique_constraints": []
     },
+    "stock_movements": {
+      "sql": "CREATE TABLE stock_movements (id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, sale_item_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('SALE_DEDUCTION', 'VOID_RESTORATION')), store_id TEXT NOT NULL, product_id TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), occurred_at TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT, cloud_seq INTEGER, FOREIGN KEY(sale_id) REFERENCES sales(id), FOREIGN KEY(sale_item_id) REFERENCES sale_items(id), FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(product_id) REFERENCES products(id), FOREIGN KEY(created_by) REFERENCES users(id))",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "sale_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "sale_item_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "store_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "product_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "quantity_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "occurred_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_by",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "cloud_seq",
+          "type": "INTEGER",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "created_by",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "products",
+          "from": "product_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 2,
+          "seq": 0,
+          "table": "stores",
+          "from": "store_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 3,
+          "seq": 0,
+          "table": "sale_items",
+          "from": "sale_item_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 4,
+          "seq": 0,
+          "table": "sales",
+          "from": "sale_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "stock_movements_cloud_seq",
+          "unique": true,
+          "partial": true,
+          "columns": [
+            "cloud_seq"
+          ],
+          "sql": "CREATE UNIQUE INDEX stock_movements_cloud_seq ON stock_movements(cloud_seq) WHERE cloud_seq IS NOT NULL"
+        },
+        {
+          "name": "stock_movements_sale_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "sale_id"
+          ],
+          "sql": "CREATE INDEX stock_movements_sale_id ON stock_movements(sale_id)"
+        },
+        {
+          "name": "stock_movements_sale_line_kind",
+          "unique": true,
+          "partial": false,
+          "columns": [
+            "sale_item_id",
+            "kind"
+          ],
+          "sql": "CREATE UNIQUE INDEX stock_movements_sale_line_kind ON stock_movements(sale_item_id, kind)"
+        },
+        {
+          "name": "stock_movements_store_product",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "store_id",
+            "product_id",
+            "cloud_seq"
+          ],
+          "sql": "CREATE INDEX stock_movements_store_product ON stock_movements(store_id, product_id, cloud_seq)"
+        }
+      ],
+      "unique_constraints": []
+    },
     "store_inventory": {
-      "sql": "CREATE TABLE store_inventory (id TEXT PRIMARY KEY, store_id TEXT NOT NULL, product_id TEXT NOT NULL, on_hand_milliunits INTEGER NOT NULL DEFAULT 0, reorder_milliunits INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(product_id) REFERENCES products(id))",
+      "sql": "CREATE TABLE store_inventory (id TEXT PRIMARY KEY, store_id TEXT NOT NULL, product_id TEXT NOT NULL, on_hand_milliunits INTEGER NOT NULL DEFAULT 0, reorder_milliunits INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, movement_sync_seq INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(product_id) REFERENCES products(id))",
       "columns": [
         {
           "name": "id",
@@ -1227,6 +1419,13 @@
           "type": "TEXT",
           "not_null": 0,
           "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "movement_sync_seq",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
           "primary_key": 0
         }
       ],
@@ -1285,7 +1484,7 @@
       "unique_constraints": []
     },
     "stores": {
-      "sql": "CREATE TABLE stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)",
+      "sql": "CREATE TABLE stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, pos_direct_deduction INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1)))",
       "columns": [
         {
           "name": "id",
@@ -1321,6 +1520,13 @@
           "not_null": 0,
           "default": null,
           "primary_key": 0
+        },
+        {
+          "name": "pos_direct_deduction",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
+          "primary_key": 0
         }
       ],
       "foreign_keys": [],
@@ -1331,6 +1537,15 @@
           "partial": true,
           "columns": [],
           "sql": "CREATE UNIQUE INDEX stores_name_unique ON stores(LOWER(TRIM(name))) WHERE deleted_at IS NULL"
+        },
+        {
+          "name": "stores_pos_direct_deduction",
+          "unique": false,
+          "partial": true,
+          "columns": [
+            "id"
+          ],
+          "sql": "CREATE INDEX stores_pos_direct_deduction ON stores(id) WHERE deleted_at IS NULL AND pos_direct_deduction = 1"
         }
       ],
       "unique_constraints": []
@@ -1654,6 +1869,10 @@
     "prevent_second_open_shift_insert": "CREATE TRIGGER prevent_second_open_shift_insert BEFORE INSERT ON shifts WHEN NEW.status = 'OPEN' AND EXISTS (SELECT 1 FROM shifts WHERE status = 'OPEN') BEGIN SELECT RAISE(ABORT, 'A shift is already open'); END",
     "prevent_second_open_shift_update": "CREATE TRIGGER prevent_second_open_shift_update BEFORE UPDATE OF status ON shifts WHEN NEW.status = 'OPEN' AND EXISTS (SELECT 1 FROM shifts WHERE status = 'OPEN' AND id != NEW.id) BEGIN SELECT RAISE(ABORT, 'A shift is already open'); END",
     "shifts_cashier_must_exist_insert": "CREATE TRIGGER shifts_cashier_must_exist_insert BEFORE INSERT ON shifts WHEN NEW.cashier_id != '' AND NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.cashier_id) BEGIN SELECT RAISE(ABORT, 'shifts.cashier_id must reference a known user'); END",
-    "shifts_cashier_must_exist_update": "CREATE TRIGGER shifts_cashier_must_exist_update BEFORE UPDATE OF cashier_id ON shifts WHEN NEW.cashier_id != '' AND NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.cashier_id) BEGIN SELECT RAISE(ABORT, 'shifts.cashier_id must reference a known user'); END"
+    "shifts_cashier_must_exist_update": "CREATE TRIGGER shifts_cashier_must_exist_update BEFORE UPDATE OF cashier_id ON shifts WHEN NEW.cashier_id != '' AND NOT EXISTS (SELECT 1 FROM users WHERE id = NEW.cashier_id) BEGIN SELECT RAISE(ABORT, 'shifts.cashier_id must reference a known user'); END",
+    "stock_movements_restore_requires_deduction": "CREATE TRIGGER stock_movements_restore_requires_deduction BEFORE INSERT ON stock_movements WHEN NEW.kind = 'VOID_RESTORATION' AND NOT EXISTS (SELECT 1 FROM stock_movements deduction WHERE deduction.sale_item_id = NEW.sale_item_id AND deduction.kind = 'SALE_DEDUCTION' AND deduction.sale_id = NEW.sale_id AND deduction.store_id = NEW.store_id AND deduction.product_id = NEW.product_id AND deduction.quantity_milliunits = NEW.quantity_milliunits) BEGIN SELECT RAISE(ABORT, 'A void restoration requires its original deduction.'); END",
+    "stock_movements_sale_line_match_insert": "CREATE TRIGGER stock_movements_sale_line_match_insert BEFORE INSERT ON stock_movements WHEN NEW.kind = 'SALE_DEDUCTION' AND NOT EXISTS (SELECT 1 FROM sale_items si WHERE si.id = NEW.sale_item_id AND si.sale_id = NEW.sale_id AND si.product_id = NEW.product_id AND si.stock_store_id = NEW.store_id) BEGIN SELECT RAISE(ABORT, 'Stock movement must match its original sale line.'); END",
+    "store_inventory_nonneg_insert": "CREATE TRIGGER store_inventory_nonneg_insert BEFORE INSERT ON store_inventory WHEN NEW.on_hand_milliunits < 0 BEGIN SELECT RAISE(ABORT, 'Store inventory cannot be negative.'); END",
+    "store_inventory_nonneg_update": "CREATE TRIGGER store_inventory_nonneg_update BEFORE UPDATE OF on_hand_milliunits ON store_inventory WHEN NEW.on_hand_milliunits < 0 BEGIN SELECT RAISE(ABORT, 'Store inventory cannot be negative.'); END"
   }
 }

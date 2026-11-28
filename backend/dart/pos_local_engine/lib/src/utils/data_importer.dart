@@ -76,6 +76,20 @@ class DataImporter {
     final storeInventory = data['store_inventory'] is List
         ? data['store_inventory'] as List
         : <dynamic>[];
+    // The stock ledger arrived in schema 28. Older backups contain no POS
+    // deductions and restore with an empty ledger; a v28 backup must carry it
+    // or restoring would silently discard movement identities.
+    final stockMovements = data['stock_movements'] is List
+        ? data['stock_movements'] as List
+        : <dynamic>[];
+    if (backupVersion >= 28 && data['stock_movements'] is! List) {
+      throw Exception('Backup is missing the stock_movements table.');
+    }
+    if (backupVersion < 28 && data.containsKey('stock_movements')) {
+      throw Exception(
+        'Backup version predates stock movements but contains movement data.',
+      );
+    }
 
     // Warehouse tables were introduced in schema v20 (picklists/items) and
     // v21 (reusable customer directory). The first v20-v24 JSON exporters did
@@ -209,6 +223,23 @@ class DataImporter {
         }
       }
     }
+    const stockMovementRequired = [
+      'id',
+      'sale_id',
+      'sale_item_id',
+      'kind',
+      'store_id',
+      'product_id',
+      'quantity_milliunits',
+      'occurred_at',
+      'created_at',
+    ];
+    for (final row in stockMovements) {
+      if (row is! Map ||
+          stockMovementRequired.any((field) => !row.containsKey(field))) {
+        throw Exception('Backup has an invalid stock_movements record.');
+      }
+    }
     // void_requests is optional (introduced in schema 8). When present its
     // rows reference sales and users, so they are validated here and restored
     // after those parents.
@@ -301,6 +332,7 @@ class DataImporter {
       await txn.delete('cash_movements');
       await txn.delete('cash_movement_photos');
       await txn.delete('void_requests');
+      await txn.delete('stock_movements');
       await txn.delete('sale_items');
       await txn.delete('sales');
       await txn.delete('shifts');
@@ -412,6 +444,12 @@ class DataImporter {
       for (var row in saleItems) {
         await txn.insert('sale_items', Map<String, dynamic>.from(row));
       }
+      for (var row in stockMovements) {
+        await txn.insert(
+          'stock_movements',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
       for (var row in voidRequests) {
         await txn.insert('void_requests', Map<String, dynamic>.from(row));
       }
@@ -498,6 +536,7 @@ class DataImporter {
       'id': row['id'],
       'sale_id': row['sale_id'],
       'product_id': row['product_id'] ?? 'MANUAL',
+      'stock_store_id': row['stock_store_id'],
       'product_name_snapshot': row['product_name_snapshot'],
       'unit_price_snapshot_minor_units': row['unit_price_snapshot_minor_units'],
       'quantity_text': isLegacy ? '$legacyQuantity' : row['quantity_text'],

@@ -48,7 +48,7 @@ void main() {
       );
 
       final tables = (fresh['tables'] as Map).keys.toSet();
-      expect(tables, hasLength(21));
+      expect(tables, hasLength(22));
       expect(
         tables,
         containsAll([
@@ -68,6 +68,7 @@ void main() {
           'picklist_customers',
           'stores',
           'store_inventory',
+          'stock_movements',
           'product_images',
           'audit_logs',
           'counters',

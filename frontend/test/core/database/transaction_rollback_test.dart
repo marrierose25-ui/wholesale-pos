@@ -363,6 +363,7 @@ void main() {
         ],
         'sales': <dynamic>[],
         'sale_items': <dynamic>[],
+        'stock_movements': <dynamic>[],
         'shifts': <dynamic>[],
         'cash_movements': <dynamic>[],
         'audit_logs': <dynamic>[],
