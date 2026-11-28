@@ -23,6 +23,7 @@ void main() {
       final map = item.toMap();
       expect(map['quantity_text'], '2 boxes and 1 piece');
       expect(map['billing_quantity_milliunits'], isNull);
+      expect(map['stock_store_id'], isNull);
       expect(map['line_total_minor_units'], 95000);
       expect(map['notes'], 'negotiated price');
     });
@@ -42,8 +43,31 @@ void main() {
 
       expect(item.unitPriceSnapshotMinorUnits, 11000);
       expect(item.billingQuantityMilliunits, 3000);
+      expect(item.stockStoreId, isNull);
       expect(item.hasManualLineTotal, isFalse);
       expect(item.lineTotalMinorUnits, 33000);
+    });
+
+    test('round-trips the selected inventory store', () {
+      final original = SaleItem(
+        id: 'i3',
+        saleId: 's3',
+        productId: 'product-1',
+        stockStoreId: 'store-1',
+        productNameSnapshot: 'Sugar 1kg',
+        unitPriceSnapshotMinorUnits: 11000,
+        quantityText: '3',
+        billingQuantityMilliunits: 3000,
+        lineTotalMinorUnits: 33000,
+      );
+
+      final restored = SaleItem.fromMap(original.toMap());
+      expect(restored.productId, 'product-1');
+      expect(restored.stockStoreId, 'store-1');
+      expect(restored.productNameSnapshot, 'Sugar 1kg');
+      expect(restored.quantityText, '3');
+      expect(restored.unitPriceSnapshotMinorUnits, 11000);
+      expect(restored.billingQuantityMilliunits, 3000);
     });
 
     test('round-trips through toMap/fromMap', () {

@@ -8,6 +8,7 @@ library;
 export 'src/modules/catalog/domain/entities/product.dart';
 export 'src/modules/finance/domain/entities/finance_category.dart';
 export 'src/modules/finance/domain/entities/finance_entry.dart';
+export 'src/modules/inventory/domain/contracts/pos_inventory_repository.dart';
 export 'src/modules/inventory/domain/entities/inventory_item.dart';
 export 'src/modules/inventory/domain/entities/store.dart';
 export 'src/modules/inventory/domain/entities/store_inventory.dart';

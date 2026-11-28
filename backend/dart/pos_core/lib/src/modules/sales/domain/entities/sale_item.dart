@@ -2,6 +2,10 @@ class SaleItem {
   final String id;
   final String saleId;
   final String productId;
+
+  /// Store whose stock backs this line. Null for manual and historical rows.
+  final String? stockStoreId;
+
   final String productNameSnapshot;
   final int unitPriceSnapshotMinorUnits;
 
@@ -22,6 +26,7 @@ class SaleItem {
     required this.id,
     required this.saleId,
     required this.productId,
+    this.stockStoreId,
     required this.productNameSnapshot,
     required this.unitPriceSnapshotMinorUnits,
     required this.quantityText,
@@ -38,6 +43,7 @@ class SaleItem {
       'id': id,
       'sale_id': saleId,
       'product_id': productId,
+      'stock_store_id': stockStoreId,
       'product_name_snapshot': productNameSnapshot,
       'unit_price_snapshot_minor_units': unitPriceSnapshotMinorUnits,
       'quantity_text': quantityText,
@@ -57,6 +63,7 @@ class SaleItem {
       id: map['id'] as String,
       saleId: map['sale_id'] as String,
       productId: map['product_id'] as String,
+      stockStoreId: map['stock_store_id'] as String?,
       productNameSnapshot: map['product_name_snapshot'] as String,
       unitPriceSnapshotMinorUnits:
           (map['unit_price_snapshot_minor_units'] as num?)?.toInt() ?? 0,
