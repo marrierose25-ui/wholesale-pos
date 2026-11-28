@@ -19,7 +19,8 @@ import 'package:pos_core/pos_core.dart';
 abstract class AppBackend extends pos_contracts.AppBackend {
   /// Alias for the contract's settings key so shell call sites can keep using
   /// `AppBackend.themeSettingKey` (statics are not inherited).
-  static const String themeSettingKey = pos_contracts.AppBackend.themeSettingKey;
+  static const String themeSettingKey =
+      pos_contracts.AppBackend.themeSettingKey;
 
   @override
   pos_contracts.ReportingRepository? get reporting => null;

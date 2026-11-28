@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
+
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 
@@ -14,6 +17,11 @@ import '../../core/theme/app_theme.dart';
 class SalesScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final ShiftRepository shiftRepository;
+
+  /// Direct-deduction inventory lookup for the New Sale dialog. Null on
+  /// backends without the inventory foundation — the dialog then stays
+  /// manual-only, exactly as before.
+  final PosInventoryRepository? inventoryRepository;
   final String deviceId;
   final User currentUser;
   final VoidCallback onSaleCompleted;
@@ -22,6 +30,7 @@ class SalesScreen extends StatefulWidget {
     super.key,
     required this.saleRepository,
     required this.shiftRepository,
+    this.inventoryRepository,
     required this.deviceId,
     required this.currentUser,
     required this.onSaleCompleted,
@@ -132,7 +141,9 @@ class SalesScreenState extends State<SalesScreen> {
 
   Future<void> _newSale() async {
     if (_isProcessing) return;
-    final draft = await _showSaleSheet<_SaleDraft>(const _SaleDialog());
+    final draft = await _showSaleSheet<_SaleDraft>(
+      _SaleDialog(inventoryRepository: widget.inventoryRepository),
+    );
     if (draft == null) return;
     if (!mounted) return;
 
@@ -161,7 +172,8 @@ class SalesScreenState extends State<SalesScreen> {
       final item = SaleItem(
         id: const Uuid().v4(),
         saleId: saleId,
-        productId: 'MANUAL',
+        productId: draft.productId,
+        stockStoreId: draft.stockStoreId,
         productNameSnapshot: draft.name,
         unitPriceSnapshotMinorUnits: draft.unitPriceMinorUnits,
         quantityText: draft.quantityText,
@@ -347,6 +359,18 @@ class SalesScreenState extends State<SalesScreen> {
 /// minor-unit / milliunit space the repositories expect.
 class _SaleDraft {
   final String name;
+
+  /// The catalogue product id for an inventory-linked line, or `'MANUAL'`
+  /// for a freely typed one. Manual lines never carry [stockStoreId].
+  final String productId;
+
+  /// The direct-deduction store the stock comes out of. Null for manual
+  /// items and whenever no store was picked.
+  final String? stockStoreId;
+
+  /// Store display name for the payment-step summary; null on manual lines.
+  final String? storeName;
+  final String unit;
   final String quantityText;
   final int? billingQuantityMilliunits;
   final int unitPriceMinorUnits;
@@ -354,6 +378,10 @@ class _SaleDraft {
 
   const _SaleDraft({
     required this.name,
+    required this.productId,
+    required this.stockStoreId,
+    required this.storeName,
+    required this.unit,
     required this.quantityText,
     required this.billingQuantityMilliunits,
     required this.unitPriceMinorUnits,
@@ -371,14 +399,17 @@ class _SaleSettlement {
   const _SaleSettlement({required this.paymentMethod, required this.reason});
 }
 
-/// Units offered in the New Sale dialog's Unit dropdown.
-const List<String> _saleUnits = ['Karton', 'Kuntal', 'Derzen', 'Fre'];
-
-/// A focused one-item sale dialog: Name, Unit, Quantity, Price with a live
-/// Total. The payment method is chosen on the following screen, so this dialog
+/// A focused one-item sale dialog: store picker, Name, Unit, Quantity, Price
+/// with a live Total. When a direct-deduction store is picked, typing a name
+/// searches that store's stock and tapping a suggestion locks the line to the
+/// catalogue product (name/unit read-only, catalogue price prefilled but
+/// editable); anything typed without picking a suggestion stays a manual
+/// item. The payment method is chosen on the following screen, so this dialog
 /// stays short enough to remain fully visible above the on-screen keyboard.
 class _SaleDialog extends StatefulWidget {
-  const _SaleDialog();
+  final PosInventoryRepository? inventoryRepository;
+
+  const _SaleDialog({this.inventoryRepository});
 
   @override
   State<_SaleDialog> createState() => _SaleDialogState();
@@ -386,20 +417,264 @@ class _SaleDialog extends StatefulWidget {
 
 class _SaleDialogState extends State<_SaleDialog> {
   final _nameController = TextEditingController();
+  final _unitController = TextEditingController();
   // Starts empty on purpose: the cashier must type the quantity, so a stray
   // "1" can never be posted by accident.
   final _quantityController = TextEditingController();
   final _priceController = TextEditingController();
 
-  String _unit = _saleUnits.first;
+  List<PosSellableStore> _stores = const [];
+  bool _storesLoading = false;
+  PosSellableStore? _selectedStore;
+  PosInventoryProductMatch? _selectedMatch;
+  List<PosInventoryProductMatch> _matches = const [];
+  bool _searching = false;
+  Timer? _searchDebounce;
+
+  /// Bumped on every input that invalidates an in-flight search so a slow
+  /// earlier response can never overwrite newer results.
+  int _searchSeq = 0;
+
   String? _error;
+
+  bool get _inventoryEnabled => widget.inventoryRepository != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStores();
+  }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _nameController.dispose();
+    _unitController.dispose();
     _quantityController.dispose();
     _priceController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadStores() async {
+    final repo = widget.inventoryRepository;
+    if (repo == null) return;
+    setState(() => _storesLoading = true);
+    try {
+      final stores = await repo.getSellableStores();
+      if (mounted) {
+        setState(() {
+          _stores = stores;
+          _storesLoading = false;
+        });
+      }
+    } catch (_) {
+      // A failed store read must not block the sale: the dialog simply stays
+      // manual-only, same as a backend without the inventory foundation.
+      if (mounted) setState(() => _storesLoading = false);
+    }
+  }
+
+  void _onStoreChanged(PosSellableStore? store) {
+    setState(() {
+      _selectedStore = store;
+      // A different store means different stock: drop any picked product and
+      // stale suggestions, and unlock the fields back to manual entry.
+      _selectedMatch = null;
+      _matches = const [];
+      _searching = false;
+      _searchSeq++;
+      _searchDebounce?.cancel();
+      _unitController.clear();
+      _error = null;
+    });
+    _maybeSearch();
+  }
+
+  void _onNameChanged(String _) {
+    setState(() => _error = null);
+    _maybeSearch();
+  }
+
+  /// Debounced product search, scoped to the explicitly selected store. With
+  /// no store picked (or a suggestion already chosen) nothing is searched —
+  /// inventory linking can only happen through an explicit store + tap.
+  void _maybeSearch() {
+    _searchDebounce?.cancel();
+    final repo = widget.inventoryRepository;
+    final store = _selectedStore;
+    final query = _nameController.text.trim();
+    _searchSeq++;
+    if (repo == null ||
+        store == null ||
+        _selectedMatch != null ||
+        query.length < 2) {
+      if (_matches.isNotEmpty || _searching) {
+        setState(() {
+          _matches = const [];
+          _searching = false;
+        });
+      }
+      return;
+    }
+    setState(() => _searching = true);
+    final seq = _searchSeq;
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () async {
+      try {
+        final results = await repo.searchProducts(
+          storeId: store.id,
+          query: query,
+        );
+        if (!mounted || seq != _searchSeq) return;
+        setState(() {
+          _matches = results;
+          _searching = false;
+        });
+      } catch (_) {
+        if (!mounted || seq != _searchSeq) return;
+        setState(() {
+          _matches = const [];
+          _searching = false;
+        });
+      }
+    });
+  }
+
+  void _selectMatch(PosInventoryProductMatch match) {
+    setState(() {
+      _selectedMatch = match;
+      _matches = const [];
+      _searching = false;
+      _searchSeq++;
+      _searchDebounce?.cancel();
+      _nameController.text = match.product.name;
+      _unitController.text = match.product.unit;
+      // Catalogue price is only a starting point — the cashier can still
+      // negotiate it in the price field before tapping Next.
+      _priceController.text = MoneyUtils.minorUnitsToString(
+        match.product.sellingPriceMinorUnits,
+      );
+      _error = null;
+    });
+  }
+
+  /// Drops the catalogue link so the line goes back to a freely editable
+  /// manual item. The typed name and negotiated price are kept.
+  void _clearMatch() {
+    setState(() {
+      _selectedMatch = null;
+      _matches = const [];
+      _searching = false;
+      _searchSeq++;
+      _unitController.clear();
+      _error = null;
+    });
+    _maybeSearch();
+  }
+
+  /// Context hint under the Name field, explaining how the line will be
+  /// recorded: catalogue-linked, manual, or waiting on a store pick.
+  String? get _nameHelperText {
+    if (!_inventoryEnabled) return null;
+    final match = _selectedMatch;
+    if (match != null) {
+      final stock = MoneyUtils.milliunitsToString(match.onHandMilliunits);
+      final unit = match.product.unit;
+      final stockLabel = unit.isEmpty ? stock : '$stock $unit';
+      return 'Catalogue item — $stockLabel in stock. '
+          'Name and unit are locked.';
+    }
+    if (_selectedStore == null) {
+      return 'Pick a store to search stock — or keep typing for a manual item.';
+    }
+    return 'Pick a suggestion to deduct stock — or keep typing for a manual item.';
+  }
+
+  /// The store picker. Nothing is pre-selected — even a single store must be
+  /// chosen explicitly before inventory suggestions appear. Manual sales do
+  /// not depend on it at all.
+  Widget _storeField() {
+    final hint = _storesLoading
+        ? 'Loading stores…'
+        : _stores.isEmpty
+        ? 'No stores — manual sales only'
+        : 'Select a store (optional)';
+    return DropdownButtonFormField<PosSellableStore>(
+      initialValue: _selectedStore,
+      isDense: true,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: 'Sell from store', hintText: hint),
+      items: [
+        for (final store in _stores)
+          DropdownMenuItem(value: store, child: Text(store.name)),
+      ],
+      onChanged: _storesLoading || _stores.isEmpty ? null : _onStoreChanged,
+    );
+  }
+
+  /// Debounced-search feedback plus the suggestion list. Each row shows the
+  /// product name, unit, catalogue selling price, and the stock on hand in
+  /// the selected store — never the purchase/cost price.
+  Widget _matchResults() {
+    if (_searching && _matches.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 6),
+        child: SizedBox(
+          height: 18,
+          width: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 220),
+      decoration: BoxDecoration(
+        color: AppDesign.card,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: ListView.separated(
+        shrinkWrap: true,
+        padding: EdgeInsets.zero,
+        itemCount: _matches.length,
+        separatorBuilder: (_, _) =>
+            Divider(height: 1, color: AppTheme.border),
+        itemBuilder: (context, index) => _matchTile(_matches[index]),
+      ),
+    );
+  }
+
+  Widget _matchTile(PosInventoryProductMatch match) {
+    final product = match.product;
+    final stock = MoneyUtils.milliunitsToString(match.onHandMilliunits);
+    final stockLabel = product.unit.isEmpty
+        ? '$stock in stock'
+        : '$stock ${product.unit} in stock';
+    return InkWell(
+      onTap: () => _selectMatch(match),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              product.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              '${product.unit} · '
+              '${MoneyUtils.formatBr(product.sellingPriceMinorUnits)} · '
+              '$stockLabel',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: AppTheme.muted, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   int? get _quantityMilliunits =>
@@ -417,7 +692,8 @@ class _SaleDialogState extends State<_SaleDialog> {
 
   String get _quantityText {
     final quantity = _quantityController.text.trim();
-    return '$quantity $_unit';
+    final unit = _selectedMatch?.product.unit ?? _unitController.text.trim();
+    return unit.isEmpty ? quantity : '$quantity $unit';
   }
 
   void _submit() {
@@ -441,11 +717,16 @@ class _SaleDialogState extends State<_SaleDialog> {
       setState(() => _error = 'The calculated total is too large.');
       return;
     }
+    final match = _selectedMatch;
     // Payment method is chosen on the next screen, so the fields here stay
     // fully visible even while the on-screen keyboard is up.
     Navigator.of(context).pop(
       _SaleDraft(
         name: name,
+        productId: match?.product.id ?? 'MANUAL',
+        stockStoreId: match == null ? null : _selectedStore?.id,
+        storeName: match == null ? null : _selectedStore?.name,
+        unit: match?.product.unit ?? _unitController.text.trim(),
         quantityText: _quantityText,
         billingQuantityMilliunits: quantity,
         unitPriceMinorUnits: price,
@@ -508,16 +789,39 @@ class _SaleDialogState extends State<_SaleDialog> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (_inventoryEnabled) ...[
+                          _storeField(),
+                          const SizedBox(height: 12),
+                        ],
                         TextField(
                           controller: _nameController,
                           autofocus: true,
+                          // Locked once a catalogue suggestion is picked: the
+                          // product name is the inventory identity, not free
+                          // text. The clear button below unlocks manual entry.
+                          readOnly: _selectedMatch != null,
                           textCapitalization: TextCapitalization.sentences,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'Name',
                             hintText: 'What was sold',
+                            helperText: _nameHelperText,
+                            helperMaxLines: 2,
+                            suffixIcon: _selectedMatch == null
+                                ? null
+                                : IconButton(
+                                    icon: const Icon(
+                                      CupertinoIcons.clear_circled,
+                                    ),
+                                    tooltip: 'Enter item manually',
+                                    onPressed: _clearMatch,
+                                  ),
                           ),
-                          onChanged: (_) => setState(() => _error = null),
+                          onChanged: _onNameChanged,
                         ),
+                        if (_searching || _matches.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          _matchResults(),
+                        ],
                         const SizedBox(height: 12),
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -538,23 +842,19 @@ class _SaleDialogState extends State<_SaleDialog> {
                             ),
                             const SizedBox(width: 12),
                             Expanded(
-                              child: DropdownButtonFormField<String>(
-                                initialValue: _unit,
-                                isDense: true,
-                                isExpanded: true,
-                                decoration: const InputDecoration(
+                              child: TextField(
+                                controller: _unitController,
+                                // Catalogue units are the product's own —
+                                // read-only once a suggestion is picked.
+                                // Manual items keep a freely typed unit.
+                                readOnly: _selectedMatch != null,
+                                decoration: InputDecoration(
                                   labelText: 'Unit',
+                                  hintText: _selectedMatch == null
+                                      ? 'e.g. kg, piece, box'
+                                      : null,
                                 ),
-                                items: [
-                                  for (final unit in _saleUnits)
-                                    DropdownMenuItem(
-                                      value: unit,
-                                      child: Text(unit),
-                                    ),
-                                ],
-                                onChanged: (value) => setState(
-                                  () => _unit = value ?? _saleUnits.first,
-                                ),
+                                onChanged: (_) => setState(() => _error = null),
                               ),
                             ),
                           ],
@@ -739,6 +1039,16 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                           widget.draft.name,
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
+                        if (widget.draft.storeName != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            'Store: ${widget.draft.storeName}',
+                            style: TextStyle(
+                              color: AppTheme.muted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 4),
                         Row(
                           children: [

@@ -104,13 +104,9 @@ void main() {
       );
       await tester.pump();
 
-      // Unit is a fixed-choice dropdown (Karton / Kuntal / Derzen / Fre);
-      // swap the default for Derzen and carry on.
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
-      await pumpFrames();
-      // .last - the offstage menu-measurement copy matches find.text too.
-      await tester.tap(find.text('Derzen').last);
-      await pumpFrames();
+      // Unit is free text on a manual line — type it like any other field.
+      await tester.enterText(find.widgetWithText(TextField, 'Unit'), 'Derzen');
+      await tester.pump();
 
       // Total = quantity x price, shown live before committing.
       expect(find.text('1,000.00 Br'), findsWidgets);

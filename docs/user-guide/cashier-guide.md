@@ -10,12 +10,11 @@
 
 ## Processing a Sale
 
-1. Tap **New Sale** (or press `F2`).
-2. Search or scan products. Add quantities; the price shown is your negotiated wholesale rate.
-3. Apply discounts if authorized (percentage or fixed-amount). Discounts above your threshold require manager approval.
-4. Review the cart, then tap **Complete Sale**.
-5. Choose payment method (cash, mobile money, bank transfer) and enter amount tendered. Change is calculated automatically.
-6. Print or email the receipt. A copy is saved to **History → Today**.
+1. Tap the **+** button on the **Point of Sale** tab.
+2. To sell a stocked catalogue item, first pick the store under **Sell from store** — nothing is chosen for you. Then type the product name and tap a suggestion; the name and unit lock to the catalogue item, its price is prefilled (you can still negotiate it), and its stock is shown. Picking no suggestion keeps the line **manual**: name, unit, quantity, and price are all typed freely and no stock is deducted.
+3. Enter the quantity and price. The line total updates live.
+4. Tap **Next**, choose the payment method (**Cash**, **Bank**, or **Loan** — Loan records the sale on credit), enter a reason/reference, and tap **Complete**.
+5. A confirmation shows the receipt number; the Register tab updates with the drawer movement.
 
 ## Voiding a Sale
 

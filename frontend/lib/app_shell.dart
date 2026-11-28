@@ -435,6 +435,7 @@ class _MainScaffoldState extends State<MainScaffold>
       key: _salesKey,
       saleRepository: backend.sales,
       shiftRepository: backend.shifts,
+      inventoryRepository: backend.posInventory,
       deviceId: backend.deviceId,
       currentUser: user,
       onSaleCompleted: onSaleCompleted,

@@ -12,6 +12,7 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'core/auth/features.dart';
 
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
+import 'package:pos_core/pos_core.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart'
     show CloudApiClient, SyncGatewayBackend;
 
@@ -939,6 +940,14 @@ class _MainLayoutState extends State<MainLayout> {
   late final InventoryRepository _inventoryRepository =
       SqfliteInventoryRepository(widget.db);
 
+  /// POS direct-deduction inventory lookup for the New Sale dialog. The
+  /// inventory repository implements [PosInventoryRepository]; the cast keeps
+  /// manual-only behaviour if a backend ever supplies one that does not.
+  PosInventoryRepository? get _posInventory =>
+      _inventoryRepository is PosInventoryRepository
+      ? _inventoryRepository as PosInventoryRepository
+      : null;
+
   /// Silent background refreshes so every data screen shows the latest
   /// figures. Each loader is guarded by its GlobalKey, so a screen the account
   /// can't open (null currentState) is simply skipped.
@@ -1011,6 +1020,7 @@ class _MainLayoutState extends State<MainLayout> {
       key: _salesKey,
       saleRepository: widget.saleRepository,
       shiftRepository: widget.shiftRepository,
+      inventoryRepository: _posInventory,
       deviceId: widget.deviceId,
       currentUser: user,
       onSaleCompleted: onSaleCompleted,
