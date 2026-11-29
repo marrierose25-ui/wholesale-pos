@@ -488,7 +488,12 @@ BEGIN
         AND sale_id = 'sale-offline-conflict' AND status = 'RESOLVED')
     AND EXISTS (SELECT 1 FROM public.stock_movements
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-        AND sale_item_id = 'item-offline-conflict' AND status = 'REJECTED'));
+        AND sale_item_id = 'item-offline-conflict' AND status = 'REJECTED')
+    AND EXISTS (SELECT 1 FROM public.sync_mirror
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND entity_type = 'sale'
+        AND entity_id = 'sale-offline-conflict'
+        AND apply_status = 'APPLIED' AND apply_error IS NULL));
 END $$;
 
 -- A void after a rejected deduction must not manufacture inventory --------------
