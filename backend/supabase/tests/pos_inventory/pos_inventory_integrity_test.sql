@@ -349,8 +349,8 @@ SELECT pg_temp.expect_true('P18 warehouse refusal left no sale or movement',
 
 -- POS-only authorization and tenant-aware conflict visibility ------------------
 SELECT pg_temp.expect_error('P19 cashier cannot resolve owner conflicts',
-  $$SELECT public.pos_resolve_inventory_conflict(
-    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-cashier', 'missing', 'note')$$,
+  $SELECT public.pos_resolve_inventory_conflict(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-cashier', 'missing', 0, 'note')$,
   'owner authorization');
 SELECT pg_temp.expect_error('P20 cashier cannot void',
   $$SELECT public.pos_void_sale('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
@@ -509,15 +509,29 @@ BEGIN
   PERFORM public.pos_resolve_inventory_conflict(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-owner',
     'inventory-conflict:stock:item-offline-conflict:deduct',
-    'Owner acknowledged; stock reconciliation required.');
-  PERFORM pg_temp.expect_true('P35 resolution records decision without fabricating stock',
-    pg_temp.stock('store-direct', 'p-offline') = 400
+    250, 'Physical stock counted and reconciled by owner.');
+  PERFORM pg_temp.expect_true('P35 owner reconciliation applies physical stock count',
+    pg_temp.stock('store-direct', 'p-offline') = 250
     AND EXISTS (SELECT 1 FROM public.inventory_sync_conflicts
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-        AND sale_id = 'sale-offline-conflict' AND status = 'RESOLVED')
+        AND sale_id = 'sale-offline-conflict' AND status = 'RESOLVED'
+        AND counted_on_hand_milliunits = 250)
+    AND EXISTS (SELECT 1 FROM public.inventory_stock_adjustments
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND conflict_id = 'inventory-conflict:stock:item-offline-conflict:deduct'
+        AND previous_on_hand_milliunits = 400
+        AND counted_on_hand_milliunits = 250
+        AND adjustment_seq > 0)
     AND EXISTS (SELECT 1 FROM public.stock_movements
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND sale_item_id = 'item-offline-conflict' AND status = 'REJECTED')
+    AND EXISTS (SELECT 1 FROM public.store_inventory
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND store_id = 'store-direct' AND product_id = 'p-offline'
+        AND movement_sync_seq = (
+          SELECT adjustment_seq FROM public.inventory_stock_adjustments
+          WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+            AND conflict_id = 'inventory-conflict:stock:item-offline-conflict:deduct'))
     AND EXISTS (SELECT 1 FROM public.sync_mirror
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND entity_type = 'sale'
