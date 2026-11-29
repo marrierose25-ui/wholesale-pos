@@ -1734,30 +1734,66 @@ class SyncPullApplier {
       if (stock.isEmpty) {
         throw StateError('Inventory conflict $id is missing its stock row.');
       }
-      await txn.insert(
+      final conflictValues = <String, Object?>{
+        'id': id,
+        'movement_id': movementId,
+        'sale_id': saleId,
+        'sale_item_id': saleItemId,
+        'kind': kind,
+        'store_id': storeId,
+        'product_id': productId,
+        'requested_milliunits': requested,
+        'available_milliunits': _nullableInt(row['available_milliunits']),
+        'reason_code': _str(row['reason_code']) ?? 'UNKNOWN',
+        'details': _str(row['details']) ?? '',
+        'status': status,
+        'resolution_note': _str(row['resolution_note']),
+        'resolved_by': _str(row['resolved_by']),
+        'resolved_at': _localIso(row['resolved_at']),
+        'counted_on_hand_milliunits': _nullableInt(
+          row['counted_on_hand_milliunits'],
+        ),
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'received_at': _localIso(row['received_at']) ?? _nowIso(),
+      };
+      final existingConflict = await txn.query(
         'inventory_sync_conflicts',
-        {
-          'id': id,
-          'movement_id': movementId,
-          'sale_id': saleId,
-          'sale_item_id': saleItemId,
-          'kind': kind,
-          'store_id': storeId,
-          'product_id': productId,
-          'requested_milliunits': requested,
-          'available_milliunits': _nullableInt(row['available_milliunits']),
-          'reason_code': _str(row['reason_code']) ?? 'UNKNOWN',
-          'details': _str(row['details']) ?? '',
-          'status': status,
-          'resolution_note': _str(row['resolution_note']),
-          'resolved_by': _str(row['resolved_by']),
-          'resolved_at': _localIso(row['resolved_at']),
-          'counted_on_hand_milliunits': _nullableInt(row['counted_on_hand_milliunits']),
-          'created_at': _localIso(row['created_at']) ?? _nowIso(),
-          'received_at': _localIso(row['received_at']) ?? _nowIso(),
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
       );
+      if (existingConflict.isEmpty) {
+        await txn.insert('inventory_sync_conflicts', conflictValues);
+        count++;
+      } else {
+        final local = existingConflict.single;
+        for (final key in [
+          'movement_id',
+          'sale_id',
+          'sale_item_id',
+          'kind',
+          'store_id',
+          'product_id',
+          'requested_milliunits',
+        ]) {
+          if (local[key] != conflictValues[key]) {
+            throw StateError('Inventory conflict $id changed immutable data.');
+          }
+        }
+        final changed = local['status'] != conflictValues['status'] ||
+            local['resolution_note'] != conflictValues['resolution_note'] ||
+            local['resolved_by'] != conflictValues['resolved_by'] ||
+            local['resolved_at'] != conflictValues['resolved_at'] ||
+            local['counted_on_hand_milliunits'] !=
+                conflictValues['counted_on_hand_milliunits'];
+        await txn.update(
+          'inventory_sync_conflicts',
+          conflictValues..remove('id'),
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        if (changed) count++;
+      }
       final localMovement = await txn.query(
         'stock_movements',
         columns: const ['status'],
