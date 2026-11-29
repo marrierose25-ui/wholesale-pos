@@ -520,6 +520,115 @@ void main() {
     },
   );
 
+  test(
+    'physical stock reconciliation advances baseline without overwriting another pending local sale',
+    () async {
+      await seedLineAndStock(onHand: 300, cloudOnHand: 400);
+
+      // The rejected movement and conflict are already known to this till.
+      await db.insert('stock_movements', {
+        ..._movement(quantity: 600, sequence: 1),
+        'cloud_seq': null,
+        'status': 'REJECTED',
+      });
+      await db.insert('inventory_sync_conflicts', {
+        'id': 'conflict-physical-count',
+        'movement_id': 'stock:item-1:deduct',
+        'sale_id': _saleId,
+        'sale_item_id': _itemId,
+        'kind': 'SALE_DEDUCTION',
+        'store_id': _storeId,
+        'product_id': _productId,
+        'requested_milliunits': 600,
+        'available_milliunits': 400,
+        'reason_code': 'INVENTORY_INSUFFICIENT_STOCK',
+        'details': 'Another device consumed stock first.',
+        'status': 'RESOLVED',
+        'resolution_note': 'Physical count completed.',
+        'resolved_by': _actorId,
+        'resolved_at': DateTime.now().toIso8601String(),
+        'counted_on_hand_milliunits': 250,
+        'created_at': DateTime.now().toIso8601String(),
+        'received_at': DateTime.now().toIso8601String(),
+      });
+
+      // A separate 100-unit sale is still provisional on this till. The
+      // authoritative physical count must become 250 while the local pending
+      // deduction remains projected, leaving 150 visible.
+      final now = DateTime.now().toIso8601String();
+      await db.insert('sales', {
+        'id': 'sale-pending-local',
+        'receipt_number': 'REC-PENDING',
+        'cashier_id': _actorId,
+        'device_id': 'device-1',
+        'shift_id': 'shift-1',
+        'payment_method': 'CASH',
+        'subtotal_minor_units': 500,
+        'discount_minor_units': 0,
+        'total_minor_units': 500,
+        'amount_paid_minor_units': 500,
+        'change_minor_units': 0,
+        'status': 'COMPLETED',
+        'created_at': now,
+      });
+      await db.insert(
+        'sale_items',
+        _saleItem(id: 'item-pending-local', saleId: 'sale-pending-local')
+          ..['billing_quantity_milliunits'] = 100,
+      );
+      await db.insert('stock_movements', {
+        ..._movement(
+          id: 'stock:item-pending-local:deduct',
+          saleId: 'sale-pending-local',
+          saleItemId: 'item-pending-local',
+          quantity: 100,
+        ),
+        'cloud_seq': null,
+        'status': 'PENDING',
+      });
+
+      final adjustment = <String, Object?>{
+        'id': 'reconcile:conflict-physical-count',
+        'conflict_id': 'conflict-physical-count',
+        'movement_id': 'stock:item-1:deduct',
+        'sale_id': _saleId,
+        'sale_item_id': _itemId,
+        'store_id': _storeId,
+        'product_id': _productId,
+        'previous_on_hand_milliunits': 400,
+        'counted_on_hand_milliunits': 250,
+        'adjustment_seq': 20,
+        'resolution_note': 'Physical count completed.',
+        'created_by': _actorId,
+        'created_at': now,
+        'received_at': now,
+      };
+
+      final applier = SyncPullApplier(db);
+      final first = await applier.apply(
+        _page({'inventory_stock_adjustments': [adjustment]}),
+      );
+      final second = await applier.apply(
+        _page({'inventory_stock_adjustments': [adjustment]}),
+      );
+
+      expect(first.inventoryStockAdjustments, 1);
+      expect(second.inventoryStockAdjustments, 0);
+      final stockRow = await stock();
+      expect(stockRow['cloud_on_hand_milliunits'], 250);
+      expect(stockRow['movement_sync_seq'], 20);
+      expect(stockRow['on_hand_milliunits'], 150);
+
+      final movements = await db.query(
+        'stock_movements',
+        where: 'id = ?',
+        whereArgs: ['stock:item-1:deduct'],
+      );
+      expect(movements.single['status'], 'REJECTED');
+      expect(await db.query('inventory_stock_adjustments'), hasLength(1));
+    },
+  );
+
   test('movement pull resumes from a persisted sequence cursor', () async {
     await seedLineAndStock();
     final backend = _SequenceBackend([_movement(sequence: 2)]);
