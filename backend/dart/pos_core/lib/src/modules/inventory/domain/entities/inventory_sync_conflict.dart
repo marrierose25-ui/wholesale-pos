@@ -54,6 +54,7 @@ class InventorySyncConflict {
       receiptNumber: map['receipt_number'] as String? ?? '',
       storeName: map['store_name'] as String? ?? '',
       productName: map['product_name'] as String? ?? '',
+      productUnit: map['product_unit'] as String? ?? '',
     );
   }
 }
