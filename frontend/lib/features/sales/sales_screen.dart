@@ -156,6 +156,7 @@ class SalesScreenState extends State<SalesScreen> {
     if (settlement == null) return;
 
     setState(() => _isProcessing = true);
+    String? attemptedReceiptNumber;
     try {
       final shift =
           _activeShift ??
@@ -166,6 +167,7 @@ class SalesScreenState extends State<SalesScreen> {
       final receiptNumber = await widget.saleRepository.nextReceiptNumber(
         userId: widget.currentUser.id,
       );
+      attemptedReceiptNumber = receiptNumber;
       final now = DateTime.now();
       final saleId = const Uuid().v4();
       final lineTotal = draft.lineTotalMinorUnits;
@@ -220,8 +222,8 @@ class SalesScreenState extends State<SalesScreen> {
     } on CloudInventoryConflictException {
       if (!mounted) return;
       _showMessage(
-        'Sale $receiptNumber was recorded, but its stock deduction needs '
-        'owner review. Do not enter this sale again.',
+        'Sale ${attemptedReceiptNumber ?? 'recorded'} was recorded, but its '
+        'stock deduction needs owner review. Do not enter this sale again.',
       );
       widget.onSaleCompleted();
       _loadTodayStats();
