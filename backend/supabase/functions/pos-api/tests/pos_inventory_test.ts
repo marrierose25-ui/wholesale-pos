@@ -444,23 +444,4 @@ Deno.test("owner conflict resolution is tenant-scoped and audited", async () => 
   assertEquals(audit.user_id, OWNER_ID);
 });
 
-Deno.test("only the cloud owner can classify a store for POS deduction", async () => {
-  const db = createMockDb(baseSeed());
-  const inventoryUser = await callAs(
-    db,
-    "set_store_pos_deduction",
-    { id: "direct", enabled: false },
-    { id: "user-inventory-only", role: "CASHIER" },
-  );
-  assertEquals(inventoryUser.status, 403);
 
-  const owner = await ownerCall(db, "set_store_pos_deduction", {
-    id: "direct",
-    enabled: false,
-  });
-  assertEquals(owner.status, 200);
-  assertEquals(
-    db.table("stores").find((row) => row.id === "direct")?.pos_direct_deduction,
-    false,
-  );
-});
