@@ -1796,13 +1796,32 @@ class SyncPullApplier {
       }
       final localMovement = await txn.query(
         'stock_movements',
-        columns: const ['status'],
+        columns: const [
+          'sale_id',
+          'sale_item_id',
+          'kind',
+          'store_id',
+          'product_id',
+          'quantity_milliunits',
+          'status',
+        ],
         where: 'id = ?',
         whereArgs: [movementId],
         limit: 1,
       );
       if (localMovement.isNotEmpty) {
-        if (localMovement.single['status'] == 'APPLIED') {
+        final local = localMovement.single;
+        if (local['sale_id'] != saleId ||
+            local['sale_item_id'] != saleItemId ||
+            local['kind'] != kind ||
+            local['store_id'] != storeId ||
+            local['product_id'] != productId ||
+            _int(local['quantity_milliunits']) != requested) {
+          throw StateError(
+            'Inventory conflict $id does not match its local movement.',
+          );
+        }
+        if (local['status'] == 'APPLIED') {
           throw StateError('Cloud rejected movement $movementId after it was applied.');
         }
         await txn.update(
