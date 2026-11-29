@@ -1511,7 +1511,8 @@ class SyncPullApplier {
       if (lines.isEmpty ||
           lines.single['sale_id'] != saleId ||
           lines.single['product_id'] != productId ||
-          lines.single['stock_store_id'] != storeId) {
+          (kind == 'SALE_DEDUCTION' &&
+              lines.single['stock_store_id'] != storeId)) {
         throw StateError('Stock movement $id does not match its sale line.');
       }
       final stock = await txn.query(
@@ -1708,7 +1709,8 @@ class SyncPullApplier {
       if (line.isEmpty ||
           line.single['sale_id'] != saleId ||
           line.single['product_id'] != productId ||
-          line.single['stock_store_id'] != storeId) {
+          (kind == 'SALE_DEDUCTION' &&
+              line.single['stock_store_id'] != storeId)) {
         throw StateError('Inventory conflict $id does not match its sale line.');
       }
       final stock = await txn.query(
