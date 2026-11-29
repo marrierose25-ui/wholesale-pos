@@ -555,7 +555,7 @@ BEGIN
         AND user_id = 'pos-owner'
         AND action = 'INVENTORY_STOCK_RECONCILED'
         AND details LIKE '%physical count 250%'));
-END $;
+END $$;
 
 -- Online sales cannot consume balances under an open offline conflict ----------
 DELETE FROM public.sync_mirror
@@ -564,7 +564,7 @@ SELECT pg_temp.seed_product('p-block-open-conflict', 'store-direct', 500);
 SELECT pg_temp.stage_sale('sale-block-open-conflict', jsonb_build_array(
   pg_temp.line('item-block-open-conflict', 'p-block-open-conflict',
     'store-direct', 600)));
-DO $
+DO $$
 DECLARE v_result jsonb;
 BEGIN
   -- This is an offline sync replay, so it is allowed to land as a durable
@@ -588,7 +588,7 @@ BEGIN
     AND NOT EXISTS (SELECT 1 FROM public.sales
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND id = 'sale-blocked-online'));
-END $;
+END $$;
 
 -- A void after a rejected deduction must not manufacture inventory --------------
 DO $$
