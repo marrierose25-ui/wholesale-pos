@@ -1102,6 +1102,7 @@ class _MainLayoutState extends State<MainLayout> {
       'inventory',
       InventoryScreen(
         repository: _inventoryRepository,
+        currentUser: user,
         onDataChanged: _wakeSync,
       ),
     );
