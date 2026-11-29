@@ -595,7 +595,7 @@ DO $$
 BEGIN
   PERFORM public.pos_void_sale('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
     'pos-owner', 'sale-offline-conflict', 'void conflicted sale');
-  PERFORM pg_temp.expect_true('P36 rejected-deduction void created no stock',
+  PERFORM pg_temp.expect_true('P40 rejected-deduction void created no stock',
     pg_temp.stock('store-direct', 'p-offline') = 400
     AND EXISTS (SELECT 1 FROM public.stock_movements
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
@@ -608,7 +608,7 @@ DO $$
 DECLARE v_result jsonb;
 BEGIN
   v_result := pg_temp.create_sale('sale-offline-conflict', '[]'::jsonb, 'ignored-retry');
-  PERFORM pg_temp.expect_true('P37 duplicate conflict response includes movement ids',
+  PERFORM pg_temp.expect_true('P41 duplicate conflict response includes movement ids',
     (v_result->>'duplicate')::boolean
     AND v_result->>'inventory_status' = 'CONFLICT'
     AND v_result->'conflict_ids' ? 'stock:item-offline-conflict:deduct');
@@ -625,7 +625,7 @@ DO $$
 DECLARE v_result jsonb;
 BEGIN
   v_result := public.pos_sync_apply('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P38 historical null-store sale synced without deduction',
+  PERFORM pg_temp.expect_true('P42 historical null-store sale synced without deduction',
     (v_result->>'applied')::integer = 1
     AND pg_temp.stock('store-direct', 'p-history') = 1000
     AND EXISTS (SELECT 1 FROM public.sales
@@ -640,17 +640,17 @@ BEGIN
   v_result := public.pos_apply_stock_movement(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'sale-history', 'item-history',
     'SALE_DEDUCTION', 'pos-cashier');
-  PERFORM pg_temp.expect_true('P39 historical movement replay is not applicable',
+  PERFORM pg_temp.expect_true('P43 historical movement replay is not applicable',
     v_result->>'status' = 'NOT_APPLICABLE'
     AND pg_temp.stock('store-direct', 'p-history') = 1000);
 END $$;
 
-SELECT pg_temp.expect_error('P40 new direct inventory sale still requires a store',
+SELECT pg_temp.expect_error('P44 new direct inventory sale still requires a store',
   $$SELECT pg_temp.create_sale('sale-missing-store', jsonb_build_array(
     pg_temp.line('item-missing-store', 'p-history', 'store-direct', 100)
     || jsonb_build_object('stock_store_id', NULL)))$$,
   'INVENTORY_STORE_REQUIRED');
-SELECT pg_temp.expect_true('P41 rejected new sale left no rows or stock change',
+SELECT pg_temp.expect_true('P45 rejected new sale left no rows or stock change',
   NOT EXISTS (SELECT 1 FROM public.sales WHERE customer_id =
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' AND id = 'sale-missing-store')
   AND pg_temp.stock('store-direct', 'p-history') = 1000
@@ -668,7 +668,7 @@ BEGIN
     AND id = 'item-null-selection';
   PERFORM public.pos_void_sale('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
     'pos-owner', 'sale-null-selection', 'clear snapshot after sale');
-  PERFORM pg_temp.expect_true('P42 void uses deduction after store snapshot is cleared',
+  PERFORM pg_temp.expect_true('P46 void uses deduction after store snapshot is cleared',
     pg_temp.stock('store-direct', 'p-sync') = 2000
     AND EXISTS (SELECT 1 FROM public.stock_movements
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
@@ -687,7 +687,7 @@ BEGIN
     '2030-01-01T00:00:00Z');
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P43 native numeric eligibility propagated',
+  PERFORM pg_temp.expect_true('P47 native numeric eligibility propagated',
     (v_result->>'applied')::integer = 1
     AND (SELECT pos_direct_deduction FROM public.stores
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
@@ -697,7 +697,7 @@ BEGIN
     '2030-01-02T00:00:00Z');
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P44 native numeric ineligibility propagated',
+  PERFORM pg_temp.expect_true('P48 native numeric ineligibility propagated',
     NOT (SELECT pos_direct_deduction FROM public.stores
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND id = 'store-native-classification'));
@@ -706,7 +706,7 @@ BEGIN
     '2030-01-03T00:00:00Z');
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P45 invalid numeric eligibility failed closed',
+  PERFORM pg_temp.expect_true('P49 invalid numeric eligibility failed closed',
     NOT (SELECT pos_direct_deduction FROM public.stores
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND id = 'store-native-classification'));
@@ -715,7 +715,7 @@ BEGIN
     '2030-01-04T00:00:00Z');
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P46 string eligibility failed closed',
+  PERFORM pg_temp.expect_true('P50 string eligibility failed closed',
     NOT (SELECT pos_direct_deduction FROM public.stores
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND id = 'store-native-classification'));
@@ -735,7 +735,7 @@ BEGIN
     pg_temp.line('item-same-batch', 'p-same-batch', 'store-same-batch', 250)));
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P47 same-batch classification defers first sale',
+  PERFORM pg_temp.expect_true('P51 same-batch classification defers first sale',
     (v_result->>'applied')::integer = 1
     AND (v_result->>'rejected')::integer = 0
     AND (v_result->>'deferred')::integer = 1
@@ -749,7 +749,7 @@ BEGIN
 
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P48 deferred same-batch sale applies once',
+  PERFORM pg_temp.expect_true('P52 deferred same-batch sale applies once',
     (v_result->>'applied')::integer = 1
     AND pg_temp.stock('store-same-batch', 'p-same-batch') = 750
     AND (SELECT count(*) = 1 FROM public.stock_movements
@@ -769,7 +769,7 @@ BEGIN
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
 
-  PERFORM pg_temp.expect_true('P49 inventory staff cannot enable direct POS deduction',
+  PERFORM pg_temp.expect_true('P53 inventory staff cannot enable direct POS deduction',
     (v_result->>'applied')::integer = 0
     AND (v_result->>'rejected')::integer = 1
     AND NOT (SELECT pos_direct_deduction FROM public.stores
@@ -786,7 +786,7 @@ BEGIN
     'store-staff-classification', 'true'::jsonb, '2032-01-03T00:00:00Z');
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P50 owner can enable direct POS deduction through sync',
+  PERFORM pg_temp.expect_true('P54 owner can enable direct POS deduction through sync',
     (v_result->>'applied')::integer = 1
     AND (SELECT pos_direct_deduction FROM public.stores
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
