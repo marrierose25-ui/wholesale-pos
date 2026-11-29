@@ -123,6 +123,18 @@ BEGIN
     RAISE EXCEPTION 'A resolution note of 1-2000 characters is required.';
   END IF;
 
+  -- Use the same lock order as pos_sync_apply and the stock movement helper:
+  -- tenant sync lock first, then the shared stock sequence lock. This makes
+  -- the pending-sale check and physical count atomic with any upload or online
+  -- sale already entering the server.
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963)
+  );
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtext('pos_stock_movement_sequence'),
+    0
+  );
+
   SELECT * INTO v_conflict
   FROM public.inventory_sync_conflicts
   WHERE customer_id = p_customer AND id = p_conflict_id
