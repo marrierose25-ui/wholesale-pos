@@ -110,6 +110,7 @@ class DataExporter {
     // Schema 28: the append-only ledger is part of the backup alongside the
     // balances it produced, so restoring never replays a sale into stock.
     final stockMovements = await db.query('stock_movements');
+    final inventorySyncConflicts = await db.query('inventory_sync_conflicts');
     // Product photos are BLOBs (schema 25); export them base64-encoded like
     // the proof photos above so a JSON backup round-trips the image bytes.
     final productImages = <Map<String, dynamic>>[
@@ -144,6 +145,7 @@ class DataExporter {
       'stores': stores,
       'store_inventory': storeInventory,
       'stock_movements': stockMovements,
+      'inventory_sync_conflicts': inventorySyncConflicts,
       'product_images': productImages,
     };
 
