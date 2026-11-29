@@ -525,32 +525,10 @@ void main() {
     () async {
       await seedLineAndStock(onHand: 300, cloudOnHand: 400);
 
-      // The rejected movement and conflict are already known to this till.
-      await db.insert('stock_movements', {
-        ..._movement(quantity: 600, sequence: 1),
-        'cloud_seq': null,
-        'status': 'REJECTED',
-      });
-      await db.insert('inventory_sync_conflicts', {
-        'id': 'conflict-physical-count',
-        'movement_id': 'stock:item-1:deduct',
-        'sale_id': _saleId,
-        'sale_item_id': _itemId,
-        'kind': 'SALE_DEDUCTION',
-        'store_id': _storeId,
-        'product_id': _productId,
-        'requested_milliunits': 600,
-        'available_milliunits': 400,
-        'reason_code': 'INVENTORY_INSUFFICIENT_STOCK',
-        'details': 'Another device consumed stock first.',
-        'status': 'RESOLVED',
-        'resolution_note': 'Physical count completed.',
-        'resolved_by': _actorId,
-        'resolved_at': DateTime.now().toIso8601String(),
-        'counted_on_hand_milliunits': 250,
-        'created_at': DateTime.now().toIso8601String(),
-        'received_at': DateTime.now().toIso8601String(),
-      });
+      // This till did not originate the rejected sale, so it has no local
+      // movement row yet. The conflict feed must materialize that rejected
+      // identity before the physical adjustment row arrives.
+      final now = DateTime.now().toIso8601String();
 
       // A separate 100-unit sale is still provisional on this till. The
       // authoritative physical count must become 250 while the local pending
@@ -586,6 +564,37 @@ void main() {
         'cloud_seq': null,
         'status': 'PENDING',
       });
+
+      final conflict = <String, Object?>{
+        'id': 'conflict-physical-count',
+        'movement_id': 'stock:item-1:deduct',
+        'sale_id': _saleId,
+        'sale_item_id': _itemId,
+        'kind': 'SALE_DEDUCTION',
+        'store_id': _storeId,
+        'product_id': _productId,
+        'requested_milliunits': 600,
+        'available_milliunits': 400,
+        'reason_code': 'INVENTORY_INSUFFICIENT_STOCK',
+        'details': 'Another device consumed stock first.',
+        'status': 'RESOLVED',
+        'resolution_note': 'Physical count completed.',
+        'resolved_by': _actorId,
+        'resolved_at': now,
+        'counted_on_hand_milliunits': 250,
+        'created_at': now,
+        'received_at': now,
+      };
+      final conflictReport = await SyncPullApplier(db).apply(
+        _page({'inventory_sync_conflicts': [conflict]}),
+      );
+      expect(conflictReport.inventoryConflicts, 1);
+      final rejectedBeforeAdjustment = await db.query(
+        'stock_movements',
+        where: 'id = ?',
+        whereArgs: ['stock:item-1:deduct'],
+      );
+      expect(rejectedBeforeAdjustment.single['status'], 'REJECTED');
 
       final adjustment = <String, Object?>{
         'id': 'reconcile:conflict-physical-count',
