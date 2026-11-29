@@ -460,7 +460,10 @@ class SqfliteInventoryRepository
           },
         );
       }
-      await txn.insert('store_inventory', stock.toMap());
+      await txn.insert('store_inventory', {
+        ...stock.toMap(),
+        'cloud_on_hand_milliunits': onHandMilliunits,
+      });
 
       // Queue the product first, then its stock record: the server applies
       // master data before dependents anyway, but keeping the order honest
