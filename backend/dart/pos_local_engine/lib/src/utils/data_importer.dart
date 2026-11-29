@@ -481,6 +481,12 @@ class DataImporter {
           Map<String, dynamic>.from(row as Map),
         );
       }
+      for (var row in inventoryStockAdjustments) {
+        await txn.insert(
+          'inventory_stock_adjustments',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
       if (backupVersion < 29) {
         await txn.execute('''
           UPDATE store_inventory
