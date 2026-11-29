@@ -32,6 +32,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
       NativeInventoryConflictRepository(
         db: _db,
         apiUrl: const String.fromEnvironment('WHOLESALE_POS_API_URL'),
+        deviceId: deviceId,
       );
   late final SessionStore _session;
   late final SqliteLocalDataOps _localDataOps;
