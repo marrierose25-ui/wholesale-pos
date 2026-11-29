@@ -539,7 +539,23 @@ BEGIN
         AND entity_type = 'sale'
         AND entity_id = 'sale-offline-conflict'
         AND apply_status = 'APPLIED' AND apply_error IS NULL));
-END $$;
+
+  v_result := public.pos_resolve_inventory_conflict(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-owner',
+    'inventory-conflict:stock:item-offline-conflict:deduct',
+    999, 'Duplicate request must not overwrite original count.');
+  PERFORM pg_temp.expect_true('P36 repeated reconciliation is idempotent',
+    (v_result->>'duplicate')::boolean
+    AND pg_temp.stock('store-direct', 'p-offline') = 250
+    AND (SELECT count(*) = 1 FROM public.inventory_stock_adjustments
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND conflict_id = 'inventory-conflict:stock:item-offline-conflict:deduct')
+    AND EXISTS (SELECT 1 FROM public.pos_audit_logs
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND user_id = 'pos-owner'
+        AND action = 'INVENTORY_STOCK_RECONCILED'
+        AND details LIKE '%physical count 250%'));
+END $;
 
 -- A void after a rejected deduction must not manufacture inventory --------------
 DO $$
