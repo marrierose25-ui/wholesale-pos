@@ -161,6 +161,31 @@ BEGIN
     RAISE EXCEPTION 'The conflicted store/product stock row no longer exists.';
   END IF;
 
+  -- A physical count must not absorb another register's already-pushed but
+  -- still-pending sale and then deduct that sale again when its outbox retries.
+  -- The conflicted sale itself is excluded: its rejected lines are exactly
+  -- what this owner reconciliation is settling.
+  IF EXISTS (
+    SELECT 1
+    FROM public.sync_mirror sm
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE
+        WHEN jsonb_typeof(sm.payload->'items') = 'array'
+          THEN sm.payload->'items'
+        ELSE '[]'::jsonb
+      END
+    ) AS item(value)
+    WHERE sm.customer_id = p_customer
+      AND sm.entity_type = 'sale'
+      AND sm.entity_id <> v_conflict.sale_id
+      AND sm.apply_status = 'PENDING'
+      AND item.value->>'product_id' = v_conflict.product_id
+      AND item.value->>'stock_store_id' = v_conflict.store_id
+  ) THEN
+    RAISE EXCEPTION
+      'Other offline sales for this stock item are still pending. Sync or reconcile every register before counting stock.';
+  END IF;
+
   -- This is a stock snapshot boundary, not a fabricated SALE_DEDUCTION or
   -- VOID_RESTORATION. Later accepted movements receive higher sequence values.
   v_adjustment_seq := nextval('public.stock_movements_cloud_seq_seq');
