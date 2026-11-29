@@ -78,7 +78,7 @@ class InventoryScreenState extends State<InventoryScreen> {
 
   void _openConflicts() async {
     final repository = widget.conflictRepository;
-    if (repository == null || widget.currentUser.role != 'OWNER') return;
+    if (repository == null || widget.currentUser?.role != 'OWNER') return;
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => InventoryConflictsScreen(
