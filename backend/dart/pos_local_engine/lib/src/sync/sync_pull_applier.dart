@@ -40,6 +40,8 @@ class SyncApplyReport {
 
   /// Applied cloud stock movements newly recorded on this device.
   final int stockMovements;
+  /// Inventory conflict records synchronized from the cloud.
+  final int inventoryConflicts;
 
   /// Product photos applied from the cloud (insert or replace). A cloud
   /// tombstone removes the local row and is not counted here.
@@ -62,6 +64,7 @@ class SyncApplyReport {
     this.stores = 0,
     this.storeInventory = 0,
     this.stockMovements = 0,
+    this.inventoryConflicts = 0,
     this.productImages = 0,
     this.skipped = 0,
   });
@@ -84,6 +87,7 @@ class SyncApplyReport {
       stores +
       storeInventory +
       stockMovements +
+      inventoryConflicts +
       productImages;
 
   SyncApplyReport operator +(SyncApplyReport other) => SyncApplyReport(
@@ -102,6 +106,7 @@ class SyncApplyReport {
     stores: stores + other.stores,
     storeInventory: storeInventory + other.storeInventory,
     stockMovements: stockMovements + other.stockMovements,
+    inventoryConflicts: inventoryConflicts + other.inventoryConflicts,
     productImages: productImages + other.productImages,
     skipped: skipped + other.skipped,
   );
@@ -116,7 +121,7 @@ class SyncApplyReport {
       'persons: $financeCategories, entries: $financeEntries, '
       'picklists: $picklists, picklistItems: $picklistItems, '
       'stores: $stores, storeInventory: $storeInventory, '
-      'stockMovements: $stockMovements, productImages: $productImages, '
+      'stockMovements: $stockMovements, inventoryConflicts: $inventoryConflicts, productImages: $productImages, '
       'skipped: $skipped)';
 }
 
@@ -179,6 +184,7 @@ class SyncPullApplier {
         stores = 0,
         storeInventory = 0,
         stockMovements = 0,
+        inventoryConflicts = 0,
         productImages = 0,
         skipped = 0;
 
@@ -237,6 +243,10 @@ class SyncPullApplier {
         txn,
         page.changes['stock_movements'] ?? const [],
       );
+      inventoryConflicts = await _applyInventoryConflicts(
+        txn,
+        page.changes['inventory_sync_conflicts'] ?? const [],
+      );
       cash = await _applyCashMovements(
         txn,
         page.changes['cash_movements'] ?? const [],
@@ -270,6 +280,7 @@ class SyncPullApplier {
       stores: stores,
       storeInventory: storeInventory,
       stockMovements: stockMovements,
+      inventoryConflicts: inventoryConflicts,
       productImages: productImages,
       skipped: skipped,
     );
@@ -2017,6 +2028,7 @@ class CloudSyncPuller {
     'sales',
     'sale_items',
     'stock_movements',
+    'inventory_sync_conflicts',
     'cash_movements',
     'void_requests',
     'finance_categories',
