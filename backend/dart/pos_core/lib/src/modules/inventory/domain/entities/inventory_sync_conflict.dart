@@ -33,6 +33,7 @@ class InventorySyncConflict {
     required this.receiptNumber,
     required this.storeName,
     required this.productName,
+    required this.productUnit,
   });
 
   factory InventorySyncConflict.fromMap(Map<String, dynamic> map) {
