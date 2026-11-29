@@ -1832,7 +1832,6 @@ class SyncPullApplier {
         });
       }
       touched.add('$storeId|$productId');
-      count++;
     }
     for (final key in touched) {
       final parts = key.split('|');
