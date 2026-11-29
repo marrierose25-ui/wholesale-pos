@@ -351,8 +351,8 @@ SELECT pg_temp.expect_true('P18 warehouse refusal left no sale or movement',
 
 -- POS-only authorization and tenant-aware conflict visibility ------------------
 SELECT pg_temp.expect_error('P19 cashier cannot resolve owner conflicts',
-  $SELECT public.pos_resolve_inventory_conflict(
-    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-cashier', 'missing', 0, 'note')$,
+  $$SELECT public.pos_resolve_inventory_conflict(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-cashier', 'missing', 0, 'note')$$,
   'owner authorization');
 SELECT pg_temp.expect_error('P20 cashier cannot void',
   $$SELECT public.pos_void_sale('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
