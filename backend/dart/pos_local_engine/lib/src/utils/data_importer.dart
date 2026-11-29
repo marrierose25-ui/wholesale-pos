@@ -355,6 +355,7 @@ class DataImporter {
       await txn.delete('cash_movements');
       await txn.delete('cash_movement_photos');
       await txn.delete('void_requests');
+      await txn.delete('inventory_stock_adjustments');
       await txn.delete('stock_movements');
       await txn.delete('inventory_sync_conflicts');
       await txn.delete('sale_items');
