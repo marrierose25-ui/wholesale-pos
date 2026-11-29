@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 29;
+  static const int schemaVersion = 30;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -823,6 +823,10 @@ class LocalDatabase {
         ), 0)
       ''');
     }
+    if (oldVersion < 30) {
+      // Adds the audit-grade physical stock reconciliation feed.
+      await _createStockMovementSchema(db);
+    }
     if (pause != null) await pause('late');
   }
 
@@ -997,9 +1001,59 @@ class LocalDatabase {
       'CREATE INDEX IF NOT EXISTS inventory_sync_conflicts_store_product '
       'ON inventory_sync_conflicts(store_id, product_id, status)',
     );
+    final conflictCols = await db.rawQuery(
+      'PRAGMA table_info(inventory_sync_conflicts)',
+    );
+    if (!conflictCols.any((column) =>
+        column['name'] == 'counted_on_hand_milliunits')) {
+      await db.execute(
+        'ALTER TABLE inventory_sync_conflicts ADD COLUMN '
+        'counted_on_hand_milliunits INTEGER',
+      );
+    }
     await db.execute(
       'CREATE INDEX IF NOT EXISTS inventory_sync_conflicts_sale '
       'ON inventory_sync_conflicts(sale_id, status)',
+    );
+    await _createInventoryStockAdjustmentsTable(db);
+  }
+
+  /// Immutable record of a physical count used to reconcile an offline sale.
+  /// The adjustment sequence fences older stock snapshots and composes with
+  /// pending local sales without overwriting their provisional projection.
+  static Future<void> _createInventoryStockAdjustmentsTable(
+    DatabaseExecutor db,
+  ) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS inventory_stock_adjustments (
+        id TEXT PRIMARY KEY,
+        conflict_id TEXT NOT NULL UNIQUE,
+        movement_id TEXT NOT NULL,
+        sale_id TEXT NOT NULL,
+        sale_item_id TEXT NOT NULL,
+        store_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        previous_on_hand_milliunits INTEGER NOT NULL
+          CHECK (previous_on_hand_milliunits >= 0),
+        counted_on_hand_milliunits INTEGER NOT NULL
+          CHECK (counted_on_hand_milliunits >= 0),
+        adjustment_seq INTEGER NOT NULL UNIQUE CHECK (adjustment_seq > 0),
+        resolution_note TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        FOREIGN KEY(conflict_id) REFERENCES inventory_sync_conflicts(id),
+        FOREIGN KEY(movement_id) REFERENCES stock_movements(id),
+        FOREIGN KEY(sale_id) REFERENCES sales(id),
+        FOREIGN KEY(sale_item_id) REFERENCES sale_items(id),
+        FOREIGN KEY(store_id) REFERENCES stores(id),
+        FOREIGN KEY(product_id) REFERENCES products(id),
+        FOREIGN KEY(created_by) REFERENCES users(id)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS inventory_stock_adjustments_store_product_seq '
+      'ON inventory_stock_adjustments(store_id, product_id, adjustment_seq)',
     );
   }
 
