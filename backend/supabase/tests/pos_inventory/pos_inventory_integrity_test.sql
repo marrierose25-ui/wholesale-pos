@@ -142,6 +142,27 @@ BEGIN
     apply_error = NULL, applied_at = NULL, received_at = now();
 END $$;
 
+CREATE OR REPLACE FUNCTION pg_temp.stage_store_as_inventory_staff(
+  p_id text, p_direct jsonb, p_updated text
+) RETURNS void LANGUAGE plpgsql AS $
+DECLARE v_grant text;
+BEGIN
+  SELECT token INTO v_grant FROM pg_temp.grants WHERE label = 'inventory';
+  INSERT INTO public.sync_mirror
+    (customer_id, entity_type, entity_id, operation, device_id, payload,
+     actor_grant_hash, apply_status)
+  VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'store', p_id, 'UPSERT',
+          'dev-pos', jsonb_build_object('store', jsonb_build_object(
+            'id', p_id, 'name', p_id, 'pos_direct_deduction', p_direct,
+            'created_at', '2032-01-01T00:00:00Z',
+            'updated_at', p_updated, 'deleted_at', NULL)),
+          public.pos_actor_grant_hash(v_grant), 'PENDING')
+  ON CONFLICT (customer_id, entity_type, entity_id) DO UPDATE SET
+    payload = EXCLUDED.payload, actor_grant_hash = EXCLUDED.actor_grant_hash,
+    device_id = EXCLUDED.device_id, apply_status = 'PENDING',
+    apply_error = NULL, applied_at = NULL, received_at = now();
+END $;
+
 -- Fixture --------------------------------------------------------------------
 DELETE FROM public.inventory_sync_conflicts
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -188,7 +209,9 @@ VALUES
   ('pos-owner', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-owner',
    'OWNER', 's', 'h', true, '[]'::jsonb),
   ('pos-cashier', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-cashier',
-   'CASHIER', 's', 'h', true, '["pos"]'::jsonb);
+   'CASHIER', 's', 'h', true, '["pos"]'::jsonb),
+  ('pos-inventory-staff', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+   'pos-inventory-staff', 'CASHIER', 's', 'h', true, '["inventory"]'::jsonb);
 INSERT INTO public.shifts
   (id, customer_id, cashier_id, opening_cash_minor_units, status, opened_at,
    device_id)
@@ -200,7 +223,9 @@ INSERT INTO grants VALUES
   ('pos', (public.pos_issue_actor_grant(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-cashier', 'dev-pos', 3600)->>'grant')),
   ('owner', (public.pos_issue_actor_grant(
-    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-owner', 'dev-pos', 3600)->>'grant'));
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-owner', 'dev-pos', 3600)->>'grant')),
+  ('inventory', (public.pos_issue_actor_grant(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-inventory-staff', 'dev-pos', 3600)->>'grant'));
 
 SELECT pg_temp.seed_store('store-direct');
 SELECT pg_temp.seed_store('store-other');
@@ -663,5 +688,40 @@ BEGIN
         AND sale_item_id = 'item-same-batch' AND kind = 'SALE_DEDUCTION'
         AND status = 'APPLIED'));
 END $$;
+
+-- Store POS deduction classification is OWNER-only even on offline sync. --
+DELETE FROM public.sync_mirror
+WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+DO $
+DECLARE v_result jsonb;
+BEGIN
+  PERFORM pg_temp.stage_store_as_inventory_staff(
+    'store-staff-classification', 'true'::jsonb, '2032-01-02T00:00:00Z');
+  v_result := public.pos_sync_apply(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
+
+  PERFORM pg_temp.expect_true('P49 inventory staff cannot enable direct POS deduction',
+    (v_result->>'applied')::integer = 0
+    AND (v_result->>'rejected')::integer = 1
+    AND NOT (SELECT pos_direct_deduction FROM public.stores
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND id = 'store-staff-classification')
+    AND EXISTS (SELECT 1 FROM public.sync_mirror
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND entity_type = 'store'
+        AND entity_id = 'store-staff-classification'
+        AND apply_status = 'REJECTED'
+        AND apply_error LIKE 'OWNER_AUTH_REQUIRED:%'));
+
+  PERFORM pg_temp.stage_store(
+    'store-staff-classification', 'true'::jsonb, '2032-01-03T00:00:00Z');
+  v_result := public.pos_sync_apply(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
+  PERFORM pg_temp.expect_true('P50 owner can enable direct POS deduction through sync',
+    (v_result->>'applied')::integer = 1
+    AND (SELECT pos_direct_deduction FROM public.stores
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND id = 'store-staff-classification'));
+END $;
 
 SELECT 'pos_inventory_integrity_test: ALL PASSED' AS result;
