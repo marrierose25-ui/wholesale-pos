@@ -164,6 +164,8 @@ BEGIN
 END $$;
 
 -- Fixture --------------------------------------------------------------------
+DELETE FROM public.inventory_stock_adjustments
+WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 DELETE FROM public.inventory_sync_conflicts
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 DELETE FROM public.stock_movements
