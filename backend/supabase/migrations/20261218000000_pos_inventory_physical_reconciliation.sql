@@ -181,6 +181,19 @@ BEGIN
       AND sm.apply_status = 'PENDING'
       AND item.value->>'product_id' = v_conflict.product_id
       AND item.value->>'stock_store_id' = v_conflict.store_id
+      -- Another queued sale that already has a durable OPEN inventory conflict
+      -- for this exact stock pair belongs to the same reconciliation batch.
+      -- Allow the owner to settle those conflicts one by one; otherwise two
+      -- rejected offline sales would block each other's reconciliation forever.
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.inventory_sync_conflicts c
+        WHERE c.customer_id = sm.customer_id
+          AND c.sale_id = sm.entity_id
+          AND c.store_id = v_conflict.store_id
+          AND c.product_id = v_conflict.product_id
+          AND c.status = 'OPEN'
+      )
   ) THEN
     RAISE EXCEPTION
       'Other offline sales for this stock item are still pending. Sync or reconcile every register before counting stock.';
