@@ -402,6 +402,23 @@ BEGIN
     IF v_product.is_active IS DISTINCT FROM 1 THEN
       RAISE EXCEPTION 'INVENTORY_PRODUCT_INACTIVE: product is not active.';
     END IF;
+
+    -- While an offline stock discrepancy is awaiting physical reconciliation,
+    -- prevent a new online sale from consuming the same uncertain balance.
+    -- Offline sync is deliberately allowed through this gate: all queued tills
+    -- must first be synchronized so the owner can count once with the complete
+    -- set of applied sales and durable rejected conflicts.
+    IF NOT v_sync AND EXISTS (
+      SELECT 1
+      FROM public.inventory_sync_conflicts c
+      WHERE c.customer_id = p_customer
+        AND c.store_id = v_store_id
+        AND c.product_id = v_product_id
+        AND c.status = 'OPEN'
+    ) THEN
+      RAISE EXCEPTION
+        'INVENTORY_RECONCILIATION_REQUIRED: online sales are paused for this item until the owner completes physical stock reconciliation.';
+    END IF;
   END IF;
 
   IF p_kind = 'VOID_RESTORATION' AND NOT v_has_applied_deduction THEN
