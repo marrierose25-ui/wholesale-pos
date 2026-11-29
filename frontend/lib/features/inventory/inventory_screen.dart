@@ -15,6 +15,7 @@ import 'stores_screen.dart';
 /// only the products stocked there with that store's numbers.
 class InventoryScreen extends StatefulWidget {
   final InventoryRepository repository;
+  final User currentUser;
 
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
@@ -22,6 +23,7 @@ class InventoryScreen extends StatefulWidget {
   const InventoryScreen({
     super.key,
     required this.repository,
+    required this.currentUser,
     this.onDataChanged,
   });
 
@@ -76,6 +78,8 @@ class InventoryScreenState extends State<InventoryScreen> {
       MaterialPageRoute(
         builder: (_) => StoresScreen(
           repository: widget.repository,
+          canManagePosDeduction: widget.currentUser.role == 'OWNER',
+          currentUserId: widget.currentUser.id,
           onDataChanged: widget.onDataChanged,
         ),
       ),
