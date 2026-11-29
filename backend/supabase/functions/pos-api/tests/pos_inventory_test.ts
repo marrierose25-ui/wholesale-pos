@@ -444,7 +444,6 @@ Deno.test("owner conflict resolution is tenant-scoped and audited", async () => 
   assertEquals(audit.user_id, OWNER_ID);
 });
 
-
 Deno.test("only the cloud owner can classify a store for POS deduction", async () => {
   const db = createMockDb(baseSeed());
   const inventoryUser = await callAs(
