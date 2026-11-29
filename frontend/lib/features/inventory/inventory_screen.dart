@@ -16,7 +16,7 @@ import 'inventory_conflicts_screen.dart';
 /// only the products stocked there with that store's numbers.
 class InventoryScreen extends StatefulWidget {
   final InventoryRepository repository;
-  final User currentUser;
+  final User? currentUser;
   final InventoryConflictRepository? conflictRepository;
 
   /// Fired after a local write so the shell can nudge the sync engine.
@@ -25,7 +25,7 @@ class InventoryScreen extends StatefulWidget {
   const InventoryScreen({
     super.key,
     required this.repository,
-    required this.currentUser,
+    this.currentUser,
     this.conflictRepository,
     this.onDataChanged,
   });
@@ -83,7 +83,7 @@ class InventoryScreenState extends State<InventoryScreen> {
       MaterialPageRoute(
         builder: (_) => InventoryConflictsScreen(
           repository: repository,
-          currentUser: widget.currentUser,
+          currentUser: widget.currentUser!,
         ),
       ),
     );
@@ -96,8 +96,8 @@ class InventoryScreenState extends State<InventoryScreen> {
       MaterialPageRoute(
         builder: (_) => StoresScreen(
           repository: widget.repository,
-          canManagePosDeduction: widget.currentUser.role == 'OWNER',
-          currentUserId: widget.currentUser.id,
+          canManagePosDeduction: widget.currentUser?.role == 'OWNER',
+          currentUserId: widget.currentUser?.id ?? '',
           onDataChanged: widget.onDataChanged,
         ),
       ),
