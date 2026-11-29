@@ -144,7 +144,7 @@ END $$;
 
 CREATE OR REPLACE FUNCTION pg_temp.stage_store_as_inventory_staff(
   p_id text, p_direct jsonb, p_updated text
-) RETURNS void LANGUAGE plpgsql AS $
+) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE v_grant text;
 BEGIN
   SELECT token INTO v_grant FROM pg_temp.grants WHERE label = 'inventory';
@@ -161,7 +161,7 @@ BEGIN
     payload = EXCLUDED.payload, actor_grant_hash = EXCLUDED.actor_grant_hash,
     device_id = EXCLUDED.device_id, apply_status = 'PENDING',
     apply_error = NULL, applied_at = NULL, received_at = now();
-END $;
+END $$;
 
 -- Fixture --------------------------------------------------------------------
 DELETE FROM public.inventory_sync_conflicts
@@ -692,7 +692,7 @@ END $$;
 -- Store POS deduction classification is OWNER-only even on offline sync. --
 DELETE FROM public.sync_mirror
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
-DO $
+DO $$
 DECLARE v_result jsonb;
 BEGIN
   PERFORM pg_temp.stage_store_as_inventory_staff(
@@ -722,6 +722,6 @@ BEGIN
     AND (SELECT pos_direct_deduction FROM public.stores
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND id = 'store-staff-classification'));
-END $;
+END $$;
 
 SELECT 'pos_inventory_integrity_test: ALL PASSED' AS result;
