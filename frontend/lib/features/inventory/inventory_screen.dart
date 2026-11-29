@@ -142,7 +142,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                       ],
                     ),
                   ),
-                  if (widget.currentUser.role == 'OWNER' &&
+                  if (widget.currentUser?.role == 'OWNER' &&
                       widget.conflictRepository != null) ...[
                     Pressable(
                       onTap: _openConflicts,
