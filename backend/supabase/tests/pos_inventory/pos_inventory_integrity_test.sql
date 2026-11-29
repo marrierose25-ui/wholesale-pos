@@ -579,9 +579,9 @@ BEGIN
     AND pg_temp.stock('store-direct', 'p-block-open-conflict') = 500);
 
   PERFORM pg_temp.expect_error('P38 online sale paused while reconciliation is open',
-    $SELECT pg_temp.create_sale('sale-blocked-online', jsonb_build_array(
+    $q$SELECT pg_temp.create_sale('sale-blocked-online', jsonb_build_array(
       pg_temp.line('item-blocked-online', 'p-block-open-conflict',
-        'store-direct', 100)))$,
+        'store-direct', 100)))$q$,
     'INVENTORY_RECONCILIATION_REQUIRED');
   PERFORM pg_temp.expect_true('P39 blocked online sale leaves balance and sales untouched',
     pg_temp.stock('store-direct', 'p-block-open-conflict') = 500
