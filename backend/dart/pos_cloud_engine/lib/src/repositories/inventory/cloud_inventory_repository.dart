@@ -117,10 +117,12 @@ class CloudInventoryRepository
   @override
   Future<void> resolveConflict({
     required String conflictId,
+    required int countedOnHandMilliunits,
     required String note,
   }) async {
     await _api.call('resolve_inventory_conflict', {
       'conflict_id': conflictId,
+      'counted_on_hand_milliunits': countedOnHandMilliunits,
       'note': note,
     });
   }
