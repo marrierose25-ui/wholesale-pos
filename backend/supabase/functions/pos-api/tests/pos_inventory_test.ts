@@ -429,13 +429,15 @@ Deno.test("owner conflict resolution is tenant-scoped and audited", async () => 
   });
   const result = await ownerCall(db, "resolve_inventory_conflict", {
     conflict_id: "conflict-1",
-    note: "Stock corrected by owner",
+    counted_on_hand_milliunits: 2750,
+    note: "Physical stock counted and corrected by owner",
   });
   assertEquals(result.status, 200);
   assertEquals(result.json.status, "RESOLVED");
   assertEquals(captured.p_customer, CID);
   assertEquals(captured.p_user, OWNER_ID);
   assertEquals(captured.p_conflict_id, "conflict-1");
+  assertEquals(captured.p_counted_on_hand_milliunits, 2750);
   const audit = db.table("pos_audit_logs").find((row) =>
     row.action === "INVENTORY_CONFLICT_RESOLVED"
   );
