@@ -33,6 +33,9 @@ abstract class AppBackend extends pos_contracts.AppBackend {
   @override
   pos_contracts.PicklistRepository? get picklists => null;
 
+  /// Owner-only review of cloud inventory synchronization conflicts.
+  InventoryConflictRepository? get inventoryConflicts;
+
   /// Whether this backend offers the native-only local data tools (backup /
   /// restore / device seat management). The browser build returns false, so the
   /// shared settings UI hides them without importing any `dart:io` code.
