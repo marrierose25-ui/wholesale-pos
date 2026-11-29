@@ -127,53 +127,106 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
     }
   }
 
-  Future<void> _acknowledge(InventorySyncConflict conflict) async {
+  Future<void> _reconcile(InventorySyncConflict conflict) async {
+    final countController = TextEditingController();
     final noteController = TextEditingController();
-    final note = await showDialog<String>(
+    String? dialogError;
+    final result = await showDialog<({int counted, String note})>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Acknowledge stock discrepancy'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Sale ${conflict.receiptNumber} · ${conflict.productName}\n'
-              'Store: ${conflict.storeName}\n'
-              'Requested: ${conflict.requestedMilliunits} milliunits · '
-              'Cloud available: ${conflict.availableMilliunits ?? 0}.',
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Reconcile physical stock'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Sale ${conflict.receiptNumber} · ${conflict.productName}\\n'
+                  'Store: ${conflict.storeName}\\n'
+                  'Rejected quantity: '
+                  '${MoneyUtils.milliunitsToString(conflict.requestedMilliunits)} '
+                  '${conflict.productUnit}.\\n'
+                  'Cloud balance before reconciliation: '
+                  '${MoneyUtils.milliunitsToString(conflict.availableMilliunits ?? 0)} '
+                  '${conflict.productUnit}.',
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Count the stock physically present in this store now. '
+                  'The system will set the stock balance to this count and '
+                  'record an audited adjustment. The rejected sale movement '
+                  'remains rejected; it is not silently posted as a deduction.',
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: countController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText:
+                        'Actual on-hand quantity (${conflict.productUnit})',
+                    hintText: 'Enter the physical count',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: noteController,
+                  minLines: 2,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: 'Reconciliation note (required)',
+                  ),
+                ),
+                if (dialogError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    dialogError!,
+                    style: const TextStyle(color: AppTheme.danger),
+                  ),
+                ],
+              ],
             ),
-            const SizedBox(height: 12),
-            const Text(
-              'This records the owner decision and releases the sync hold. '
-              'It does not change the stock balance or mark the rejected '
-              'movement as applied. Verify and correct physical stock separately.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: noteController,
-              minLines: 2,
-              maxLines: 4,
-              decoration: const InputDecoration(
-                labelText: 'Resolution note (required)',
-              ),
+            FilledButton(
+              onPressed: () {
+                final counted = MoneyUtils.stringToMilliunits(
+                  countController.text,
+                );
+                final note = noteController.text.trim();
+                if (counted == null) {
+                  setDialogState(
+                    () => dialogError =
+                        'Enter a non-negative quantity with up to 3 decimals.',
+                  );
+                  return;
+                }
+                if (note.isEmpty) {
+                  setDialogState(
+                    () => dialogError = 'A reconciliation note is required.',
+                  );
+                  return;
+                }
+                Navigator.pop(
+                  dialogContext,
+                  (counted: counted, note: note),
+                );
+              },
+              child: const Text('Reconcile stock'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, noteController.text.trim()),
-            child: const Text('Acknowledge'),
-          ),
-        ],
       ),
     );
+    countController.dispose();
     noteController.dispose();
-    if (note == null || note.isEmpty || !mounted) return;
+    if (result == null || !mounted) return;
 
     setState(() {
       _busy = true;
@@ -182,7 +235,8 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
     try {
       await widget.repository.resolveConflict(
         conflictId: conflict.id,
-        note: note,
+        countedOnHandMilliunits: result.counted,
+        note: result.note,
       );
       final remaining = await widget.repository.listConflicts();
       if (mounted) setState(() => _conflicts = remaining);
@@ -245,8 +299,8 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
                         Align(
                           alignment: Alignment.centerRight,
                           child: FilledButton.tonal(
-                            onPressed: () => _acknowledge(conflict),
-                            child: const Text('Review and acknowledge'),
+                            onPressed: () => _reconcile(conflict),
+                            child: const Text('Count and reconcile stock'),
                           ),
                         ),
                       ],
