@@ -252,3 +252,65 @@ REVOKE ALL ON FUNCTION public.pos_resolve_inventory_conflict(
 GRANT EXECUTE ON FUNCTION public.pos_resolve_inventory_conflict(
   uuid, text, text, bigint, text
 ) TO service_role, postgres;
+
+
+-- Enrich the owner queue with unit labels and the recorded physical count.
+CREATE OR REPLACE FUNCTION public.pos_list_inventory_conflicts(
+  p_customer uuid,
+  p_user     text,
+  p_status   text DEFAULT 'OPEN',
+  p_limit    integer DEFAULT 100
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_status text := upper(COALESCE(NULLIF(btrim(p_status), ''), 'OPEN'));
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.pos_users
+    WHERE customer_id = p_customer
+      AND id = p_user
+      AND role = 'OWNER'
+      AND active = true
+      AND deleted_at IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Inventory conflicts require owner authorization.';
+  END IF;
+  IF v_status NOT IN ('OPEN', 'RESOLVED', 'ALL') THEN
+    RAISE EXCEPTION 'Invalid inventory conflict status.';
+  END IF;
+
+  RETURN COALESCE((
+    SELECT jsonb_agg(row_to_json(v) ORDER BY v.created_at DESC, v.id)
+    FROM (
+      SELECT
+        c.id, c.movement_id, c.sale_id, c.sale_item_id, c.kind,
+        c.store_id, c.product_id, c.requested_milliunits,
+        c.available_milliunits, c.reason_code, c.details, c.status,
+        c.resolution_note, c.resolved_by, c.resolved_at,
+        c.counted_on_hand_milliunits, c.created_at,
+        s.receipt_number, st.name AS store_name,
+        p.name AS product_name, p.unit AS product_unit
+      FROM public.inventory_sync_conflicts c
+      JOIN public.sales s
+        ON s.customer_id = c.customer_id AND s.id = c.sale_id
+      JOIN public.stores st
+        ON st.customer_id = c.customer_id AND st.id = c.store_id
+      JOIN public.pos_products p
+        ON p.customer_id = c.customer_id AND p.id = c.product_id
+      WHERE c.customer_id = p_customer
+        AND (v_status = 'ALL' OR c.status = v_status)
+      ORDER BY c.created_at DESC, c.id
+      LIMIT LEAST(GREATEST(COALESCE(p_limit, 100), 1), 500)
+    ) v
+  ), '[]'::jsonb);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.pos_list_inventory_conflicts(uuid, text, text, integer)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_list_inventory_conflicts(uuid, text, text, integer)
+  TO service_role, postgres;
