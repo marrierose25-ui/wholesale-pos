@@ -132,6 +132,11 @@ const PULL_TABLES: Record<string, { from: string; select: string }> = {
     select:
       "id, sale_id, sale_item_id, kind, store_id, product_id, quantity_milliunits, occurred_at, created_at, created_by, cloud_seq, status, received_at",
   },
+  inventory_sync_conflicts: {
+    from: "inventory_sync_conflicts",
+    select:
+      "id, movement_id, sale_id, sale_item_id, kind, store_id, product_id, requested_milliunits, available_milliunits, reason_code, details, status, resolution_note, resolved_by, resolved_at, created_at, received_at",
+  },
   cash_movements: { from: "cash_movements", select: "*" },
   void_requests: { from: "void_requests", select: "*" },
   finance_categories: {
