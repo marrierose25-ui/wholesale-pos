@@ -8,6 +8,7 @@ import 'package:pos_core/inventory.dart';
 import '../../core/theme/app_design.dart';
 import 'product_wizard.dart';
 import 'stores_screen.dart';
+import 'inventory_conflicts_screen.dart';
 
 /// The Inventory tab: every product that holds stock, once each, with its
 /// per-store quantities and a risk-first status dot. The store filter
@@ -16,6 +17,7 @@ import 'stores_screen.dart';
 class InventoryScreen extends StatefulWidget {
   final InventoryRepository repository;
   final User currentUser;
+  final InventoryConflictRepository? conflictRepository;
 
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
@@ -24,6 +26,7 @@ class InventoryScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.currentUser,
+    this.conflictRepository,
     this.onDataChanged,
   });
 
@@ -68,6 +71,21 @@ class InventoryScreenState extends State<InventoryScreen> {
       context,
       repository: widget.repository,
       stores: stores,
+    );
+    widget.onDataChanged?.call();
+    refresh();
+  }
+
+  void _openConflicts() async {
+    final repository = widget.conflictRepository;
+    if (repository == null || widget.currentUser.role != 'OWNER') return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => InventoryConflictsScreen(
+          repository: repository,
+          currentUser: widget.currentUser,
+        ),
+      ),
     );
     widget.onDataChanged?.call();
     refresh();
@@ -124,6 +142,27 @@ class InventoryScreenState extends State<InventoryScreen> {
                       ],
                     ),
                   ),
+                  if (widget.currentUser.role == 'OWNER' &&
+                      widget.conflictRepository != null) ...[
+                    Pressable(
+                      onTap: _openConflicts,
+                      child: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppDesign.cardSoft,
+                          border: Border.all(color: AppDesign.stroke),
+                        ),
+                        child: Icon(
+                          CupertinoIcons.exclamationmark_triangle,
+                          size: 18,
+                          color: AppDesign.warning,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
                   // Store management lives one tap away; keeps the list
                   // screen focused on stock.
                   Pressable(
