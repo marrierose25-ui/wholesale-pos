@@ -16,7 +16,7 @@ import 'package:pos_core/catalog.dart';
 /// so a store or stock record can never be saved locally without queueing
 /// its cloud copy — and a failure rolls the whole write back.
 class SqfliteInventoryRepository
-    implements InventoryRepository, PosInventoryRepository {
+    implements InventoryRepository, PosInventoryRepository, StorePosConfigurationRepository {
   final Database _db;
 
   SqfliteInventoryRepository(this._db);
@@ -130,7 +130,30 @@ class SqfliteInventoryRepository
 
   @override
   Future<void> setStorePosDirectDeduction(String id, bool enabled) async {
+    throw Exception(
+      'Owner authorization is required to change a store POS setting.',
+    );
+  }
+
+  @override
+  Future<void> setStorePosDirectDeductionAsOwner(
+    String id,
+    bool enabled, {
+    required String userId,
+  }) async {
     await _db.transaction((txn) async {
+      final actor = await txn.query(
+        'users',
+        columns: const ['role', 'is_active'],
+        where: 'id = ?',
+        whereArgs: [userId],
+        limit: 1,
+      );
+      if (actor.isEmpty ||
+          actor.single['role'] != 'OWNER' ||
+          actor.single['is_active'] != 1) {
+        throw Exception('Only an active owner can classify a POS store.');
+      }
       final rows = await txn.query(
         'stores',
         columns: ['id'],
