@@ -153,10 +153,12 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
                 ),
                 const SizedBox(height: 14),
                 const Text(
-                  'Count the stock physically present in this store now. '
-                  'The system will set the stock balance to this count and '
-                  'record an audited adjustment. The rejected sale movement '
-                  'remains rejected; it is not silently posted as a deduction.',
+                  'Before counting, pause sales on all tills and sync every '
+                  'register. The server blocks reconciliation while another '
+                  'pushed sale for this item is still pending. Then count the '
+                  'physical stock in this store. The balance will be set to '
+                  'that count in a separate audited adjustment; the rejected '
+                  'sale movement remains rejected.',
                 ),
                 const SizedBox(height: 12),
                 TextField(
