@@ -20,7 +20,7 @@ class NativeInventoryConflictRepository implements InventoryConflictRepository {
     if (_api != null) return _api!;
     final code = await LocalDatabase.getSetting(
       db,
-      'activation_code',
+      DeviceActivation.activationCodeKey,
     );
     if (code == null || code.isEmpty) {
       throw Exception('This device has not been activated for cloud sync.');
