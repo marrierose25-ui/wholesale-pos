@@ -528,8 +528,6 @@ void main() {
       // This till did not originate the rejected sale, so it has no local
       // movement row yet. The conflict feed must materialize that rejected
       // identity before the physical adjustment row arrives.
-      final now = DateTime.now().toIso8601String();
-
       // A separate 100-unit sale is still provisional on this till. The
       // authoritative physical count must become 250 while the local pending
       // deduction remains projected, leaving 150 visible.
