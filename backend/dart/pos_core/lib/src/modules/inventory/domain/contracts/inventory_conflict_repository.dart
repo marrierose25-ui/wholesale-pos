@@ -10,8 +10,8 @@ abstract interface class InventoryConflictRepository {
 
   Future<List<InventorySyncConflict>> listConflicts({String status = 'OPEN'});
 
-  /// Acknowledges the discrepancy without changing stock or rewriting the
-  /// rejected movement as applied. The note remains in the audit record.
+  /// Reconciles the conflict to a physical stock count. The server writes a
+  /// separate audited adjustment; the rejected sale movement remains rejected.
   Future<void> resolveConflict({
     required String conflictId,
     required int countedOnHandMilliunits,
