@@ -18,8 +18,10 @@ is the main risk in the original roadmap. Remote *viewing* is a
 **single-writer** problem: one till writes, the cloud only receives and displays.
 There are no concurrent edits to merge. True multi-device *selling* is a
 **multi-writer** problem and is the only case that needs conflict resolution.
-We build for the first now and stay ready for the second, without paying its
-cost today.
+The original outbox work built the single-writer foundation. The POS inventory
+increment now adds explicit multi-device stock deduction, idempotent movements,
+and persisted offline-stock conflicts; it still does not attempt general CRDT
+merging or warehouse integration.
 
 ## 2. What was built (the safe, reversible core)
 
@@ -30,9 +32,11 @@ still needs pushing."
 
 ```text
 SaleRepository.saveSale()  ──►  BEGIN TRANSACTION
-   insert sales row                │
-   insert sale_items rows          │
-   append sync_outbox row  ◄───────┘   all-or-nothing
+   validate eligible store/product │
+   conditional stock deduction     │
+   append stock_movement           │
+   insert sales + sale_items       │
+append sync_outbox row  ◄───────┘   all-or-nothing
                               COMMIT
 ```
 
@@ -59,9 +63,9 @@ Wired into: `SaleRepository` (`saveSale`, `voidSale`, `requestVoid`,
   for a sale that rolled back.
 * **Durable.** Queue rows live in the SQLite file, so they survive app crashes
   and restarts. Nothing is lost between sessions.
-* **Idempotent replay.** The server applies by `entity_id` (see
-  `docs/postgres_schema.sql`), so a retry after a dropped connection cannot
-  double-count a sale.
+* **Idempotent replay.** The server applies sales by `entity_id` and inventory by
+  deterministic sale-line movement identity, so a retry after a dropped
+  connection cannot double-count a sale or a stock deduction.
 * **Pluggable, and provably inert today.** The app ships with
   `NoopSyncBackend` (`isConfigured = false`), so `syncNow()` is a no-op. The
   feature cannot alter production data until someone deliberately supplies a
@@ -131,9 +135,10 @@ would create risk, not value:
 * **A real `SyncBackend` + Supabase/Postgres deployment** — needs a provisioned
   project and credentials. The server DDL is drafted (`docs/postgres_schema.sql`)
   so this is a "connect", not a "design", when the account exists.
-* **Conflict resolution / CRDTs / row versioning** — unnecessary under the
-  single-writer model. Introduced only if/when a second device *edits* the same
-  rows. Deferring this is the correct call, not an omission.
+* **General conflict resolution / CRDTs / row versioning** — still out of scope.
+  POS inventory implements the narrower guarantee it needs: a stale offline
+  deduction is preserved as an explicit inventory conflict instead of merging
+  arbitrary business rows or allowing negative stock.
 * **Push notifications (FCM)** — needs Google/Firebase project setup; purely an
   add-on once there is a backend to notify from.
 * **Web dashboard / mobile clients / expanded RBAC** — downstream of the data
@@ -299,12 +304,11 @@ client (no keys)                    sync Edge Function (service role)
 
 ## 9. What still remains before the phone/dashboard view
 
-The write path is now sellable. The remaining work is the **read side**: the
-`pull` endpoint exists server-side (delta cursor on `received_at`), but no
-client screen consumes it yet — the phone viewer / web dashboard showing a
-shop's live sales is the next phase. Multi-register *selling* (two tills, same
-shop) additionally needs the outbox to start pulling reference data, which
-stays deliberately out of scope under the single-writer rule (§1).
+The write path and POS stock movement feed are implemented. General dashboard
+clients and broader reference-data workflows remain future work. Multi-register
+inventory selling is supported only for stores explicitly classified for direct
+POS deduction; warehouse-connected stores and warehouse synchronization remain
+out of scope.
 
 ## 10. Multi-device rules (two or more tills on one shop)
 
@@ -527,15 +531,86 @@ enforced in code and covered by a test.
   exhausted, instead of pulling `sale_items` while `sales` still has a backlog
   and refusing every orphan.
 
+## 11. POS inventory stock integrity
+
+Inventory-linked sales use `sale_items.stock_store_id` to retain the cashier's
+original store selection. Manual lines keep `productId = 'MANUAL'` and a null
+store; historical real-product rows with no store remain inventory-free.
+
+### Local transaction and movement identity
+
+`SqfliteSaleRepository` validates the live store, its explicit
+`pos_direct_deduction` flag, the product association, positive whole milliunit
+quantity, and available balance inside the sale transaction. A conditional
+`UPDATE ... WHERE on_hand_milliunits >= quantity` prevents concurrent local
+oversell. Sale rows, line snapshots, stock, audit, outbox, and the movement commit
+or roll back together. Manual lines never touch inventory.
+
+Each inventory line has stable movement ids:
+
+```text
+stock:<sale_item_id>:deduct
+stock:<sale_item_id>:restore
+```
+
+SQLite and PostgreSQL enforce one movement per sale line and kind. The movement
+stores the original store, product, quantity, sale, and line identity. The balance
+stays only in `store_inventory`; the ledger is the audit/replay record, not a
+second mutable balance. A v28 backup carries both balance and movement identity,
+so restore/device re-registration cannot replay a deduction.
+
+### Cloud application and offline conflicts
+
+The licensed sync gateway applies sales through inventory-aware PostgreSQL
+wrappers. `pos_apply_stock_movement` locks the relevant rows, validates tenant,
+store, product, and actor permissions, and changes stock plus movement sequence in
+one transaction. Sync takes the same tenant advisory lock as direct sales and voids
+before touching store/stock rows, preventing lock-order deadlocks. If a validated
+store classification and its first inventory sale arrive in one batch, the sale is
+deferred after the classification lands and applied once on the next pass; a store
+that remains ineligible is still rejected. Legacy direct PostgREST sale sync fails
+closed for inventory lines; those operations require the gateway.
+
+When cloud stock is insufficient during offline synchronization, the sale is
+preserved, the movement is recorded as `REJECTED`, and an
+`inventory_sync_conflicts` row retains the reason and durable movement id. The
+sync result is `deferred`, not `applied`, so the outbox entry is not acknowledged.
+`pos_create_sale` reports `CONFLICT` or `UNRECONCILED`, and pos-api returns HTTP
+409 with the sale id and conflict ids. Only an owner can list or record a
+resolution. Resolution does not invent stock or relabel a rejected movement as
+applied; physical/financial reconciliation remains an explicit operator process.
+
+The pull feed sends only `APPLIED` movements, ordered by `cloud_seq`. Clients
+page with a `{seq}` cursor, attach cloud sequence to an existing local movement
+without applying its delta twice, and refuse snapshots that would overwrite a
+newer movement-adjusted balance or an unsynchronized local movement.
+
+### Void restoration
+
+Owner-authorized direct and approved voids call the same idempotent restoration
+helper in the sale transaction. Restoration follows the original applied
+deduction's store, product, and quantity even if the sale line's current store
+snapshot is later changed or cleared. Manual and historical null-store lines are
+no-ops. A missing original deduction records a conflict instead of manufacturing
+stock.
+
+### Store and warehouse boundary
+
+`stores.pos_direct_deduction` is an explicit fail-closed classification. Existing
+and new stores default to false; only an inventory-authorized actor may enable
+it. Names, ids, balances, and stock levels are never treated as store type. The
+future warehouse-connected store must remain ineligible until its separately
+scoped workflow exists. No receiving, dispatch, reservation, transfer,
+replenishment, or warehouse synchronization is implemented here.
+
 ## Summary for the auditor
 
-The team converted a single-writer offline POS into a **sync-ready** system by
-adding the one thing that is provably safe in that direction — a transactional,
-durable, idempotent, currently-inert outbox — plus an opt-in session layer behind
-a swappable interface. Every hard, irreversible, or externally-dependent piece
-(real cloud, conflict merging, push, new clients, new roles) was consciously
-deferred until the prerequisites and accounts exist. The live POS behaviour is
-unchanged and un-risked by this increment.
+The team converted a single-writer offline POS into a sync-ready system with a
+transactional, durable outbox and then added the narrower multi-device guarantee
+required for POS stock: atomic local deduction, deterministic movement replay,
+concurrency-safe cloud application, explicit offline conflicts, and original-store
+void restoration. General CRDT merging, warehouse integration, deployment, and
+production migration remain deliberately out of scope.
 
 ## Rate Limiting — Best Effort Only
 

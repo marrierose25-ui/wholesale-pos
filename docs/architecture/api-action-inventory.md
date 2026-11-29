@@ -3,7 +3,7 @@
 **Generated:** 2026-11-21
 
 **Updated (POS inventory, 2026-11-28):** narrow cashier lookup actions and explicit store eligibility.
-**Source:** `supabase/functions/pos-api/` (post-modularization)
+**Source:** `backend/supabase/functions/pos-api/` (post-modularization)
 **Updated (Stage 2, 2026-11-24):** the modular router is now the live
 production entry point; see "Production request path" below.
 
@@ -13,17 +13,18 @@ production entry point; see "Production request path" below.
 
 | Category | Actions | Module |
 | ---------- | --------- | -------- |
-| Auth (unauthenticated) | 3 | modules/auth |
+| Auth (unauthenticated) | 4 | shared/auth |
 | Auth (authenticated) | 1 | modules/auth |
-| Products / Catalog | 4 | modules/catalog |
-| POS Inventory | 3 | modules/inventory |
-| Sales | 7 | modules/sales |
+| Products / Catalog | 5 | modules/catalog |
+| Inventory / POS lookup / conflicts | 11 | modules/inventory |
+| Sales | 8 | modules/sales |
 | Register / Shifts | 9 | modules/register |
-| Finance | 15 | modules/finance |
+| Finance | 14 | modules/finance |
 | Warehouse / Picklists | 10 | modules/warehouse |
 | Reporting | 4 | modules/reporting |
 | Users | 7 | modules/users |
-| **Total** | **63** | |
+| Devices / Licensing | 2 | modules/licensing |
+| **Total** | **75** | |
 
 ## Production request path (Stage 2)
 
@@ -36,7 +37,7 @@ POST /functions/v1/pos-api
   -> verifyJwt (HMAC-SHA256, POS_API_JWT_SECRET)
   -> checkAuthorization (shared/authorization.ts):
        loadActiveUser -> token_version revocation -> OWNER_ONLY -> ACTION_FEATURES
-  -> ctx { customerId, userId, role, canSeePicklistMoney, deviceId }
+  -> ctx { customerId, userId, role, canSeePicklistMoney, canSeePurchasePrice, deviceId }
   -> ACTIONS dispatch table -> modules/<domain> handler -> PostgREST/RPC
 ```
 
@@ -55,7 +56,7 @@ inline handler was removed when the router went live.
 
 ### Test coverage
 
-`pos-api/tests/` — 69 Deno tests against an in-memory PostgREST mock
+`pos-api/tests/` — Deno tests against an in-memory PostgREST mock
 (`mock_db.ts`), no credentials or network required:
 
 - `router_test.ts` — transport guards, auth/JWT/session revocation,
@@ -66,7 +67,8 @@ inline handler was removed when the router went live.
 - `architecture_test.ts` — guards against the entry point regressing to an
   inline monolithic handler.
 - `pos_inventory_test.ts` — POS-only lookup authorization, tenant/store
-  isolation, purchase-price omission, and refusal of ineligible stores.
+  isolation, purchase-price omission, catalogue-mutation denial, applied/conflicted
+  sale responses, and owner-only conflict resolution.
 
 Run: `deno test --allow-env --allow-read backend/supabase/functions/pos-api/tests/`
 
@@ -81,6 +83,7 @@ Run: `deno test --allow-env --allow-read backend/supabase/functions/pos-api/test
 | `has_users` | `(db, body) → Response` | Check if any users exist for activation code. Returns `{ ok, has_users }`. |
 | `login` | `(db, body) → Response` | Authenticate user by phone/username + password. Returns JWT token, role, permissions. Includes demo password rotation for first OWNER login. |
 | `setup_owner` | `(db, body) → Response` | Bootstrap owner account from activation code. Validates phone number, creates owner user via RPC `pos_setup_owner`. Sets up demo cashier account. |
+| `issue_actor_grant` | `(db, body) → Response` | Re-verify the user's password and signed device license, then mint a short-lived device-bound grant for sync. Public transport, but never a bypass of credential or license checks. |
 
 **Behavior notes:**
 
@@ -105,10 +108,10 @@ All authenticated actions require a valid JWT in `Authorization: Bearer <token>`
 
 | Action | Signature | Description |
 | -------- | ----------- | ------------- |
-| `list_products` | `(db, ctx, body) → Response` | List products with optional category filter, search, pagination. Supports "name only" lightweight mode. |
-| `save_product` | `(db, ctx, body) → Response` | Upsert product (insert or update). Handles image upload, serial number tracking. Audit: `PRODUCT_SAVED`. |
-| `update_product` | `(db, ctx, body) → Response` | Update existing product fields without full replace. Audit: `PRODUCT_UPDATED`. |
-| `setProductActive` | `(db, ctx, body, activeFlag) → Response` | Deactivate/reactivate product. Maps to `deactivate_product` (0) and `reactivate_product` (1) actions. |
+| `list_products` | `(db, ctx, body) → Response` | List products with optional category filter, search, pagination. Requires `pos`. POS-only responses project out `bought_price_minor_units`; owners/inventory users retain the full row. |
+| `save_product` | `(db, ctx, body) → Response` | Upsert product (insert or update). Requires `inventory`. Handles image upload, serial number tracking. Audit: `PRODUCT_SAVED`. |
+| `update_product` | `(db, ctx, body) → Response` | Update existing product fields without full replace. Requires `inventory`. Audit: `PRODUCT_UPDATED`. |
+| `deactivate_product` / `reactivate_product` | `(db, ctx, body) → Response` | Set product active state. Both require `inventory`. |
 
 ### inventory — POS lookup and store eligibility
 
@@ -117,6 +120,9 @@ All authenticated actions require a valid JWT in `Authorization: Bearer <token>`
 | `list_sellable_stores` | `(db, ctx) → Response` | List live tenant stores explicitly marked `pos_direct_deduction`. Requires `pos`; returns only id and name. |
 | `search_pos_products` | `(db, ctx, body) → Response` | Search active products associated with one eligible store and return that store's on-hand milliunits. Requires `pos`; purchase price is not selected or returned. |
 | `set_store_pos_deduction` | `(db, ctx, body) → Response` | Explicitly enable or disable ordinary direct deduction for a live store. Requires `inventory`; audit: `STORE_POS_DEDUCTION_UPDATED`. |
+
+| `list_inventory_conflicts` | `(db, ctx, body) → Response` | Owner-only list of persisted stock conflicts and their durable movement ids. |
+| `resolve_inventory_conflict` | `(db, ctx, body) → Response` | Owner-only audited reconciliation decision. Records the decision without fabricating stock or converting a rejected movement to applied. |
 
 Historical and newly created stores default to ineligible. This explicit boolean
 is the classification boundary for the future warehouse-connected store; no
@@ -127,12 +133,17 @@ name, identifier, balance, or other heuristic is treated as store type.
 | Action | Signature | Description |
 | -------- | ----------- | ------------- |
 | `next_receipt_number` | `(db, ctx) → Response` | Get next receipt number from counter. Atomic increment via row-level lock. |
-| `insert_sale` | `(db, ctx, body) → Response` | Create sale with line items. Handles discount, tax, payment method splitting. Updates stock. Generates receipt PDF reference. Audit: `SALE_INSERTED`. |
+| `insert_sale` | `(db, ctx, body) → Response` | Create sale with line items. Handles discount, tax, payment method splitting. Inventory lines atomically deduct their selected eligible store through `pos_create_sale` + `pos_apply_stock_movement`; manual lines do not touch stock. Audit: `SALE_INSERTED`. |
 | `search_sales` | `(db, ctx, body) → Response` | Search sales by date range, receipt number, customer, payment method. Paginated. Excludes demo user sales when flag set. |
 | `voidSale` | `(db, ctx, body) → Response` | Void entire sale (owner-only). Restocks items. Audit: `SALE_VOIDED`. |
 | `requestVoid` | `(db, ctx, body) → Response` | Request void from cashier (non-owner). Creates void request record for owner approval. |
 | `listVoidRequests` | `(db, ctx, body) → Response` | List pending void requests. Owner only feature-gated but callable by any authenticated user with feature access. |
-| `decideVoid` | `(db, ctx, body, decision) → Response` | Approve/reject a void request. Owner-only (`OWNER_ONLY` gate). Updates request status, restocks if approved. |
+| `decideVoid` | `(db, ctx, body, decision) → Response` | Approve/reject a void request. Owner-only (`OWNER_ONLY` gate). Updates request status and, when approved, restores each inventory line exactly once from its original deduction. |
+
+Inventory sale responses include `inventory_status` (`MANUAL`, `APPLIED`,
+`CONFLICT`, or `UNRECONCILED`). A preserved sale whose deduction was rejected or
+is incomplete returns HTTP 409 with the sale id and durable `conflict_ids`; it
+must not be presented as successfully synchronized.
 
 ### register — Shift Management
 
@@ -203,6 +214,13 @@ name, identifier, balance, or other heuristic is treated as store type.
 | `setUserActive` | `(db, ctx, body) → Response` | Activate/deactivate user account. OWNER_ONLY. Logs reason in audit. Audit: `USER_ACTIVATED` / `USER_DEACTIVATED`. |
 | `deleteUser` | `(db, ctx, body) → Response` | Hard delete user account. OWNER_ONLY. Cascade-deletes related rows. Audit: `USER_DELETED`. |
 
+### licensing — Device administration (owner-only)
+
+| Action | Signature | Description |
+| -------- | ----------- | ------------- |
+| `list_devices` | `(db, ctx, body) → Response` | List tenant device seats and license status. |
+| `deactivate_device` | `(db, ctx, body) → Response` | Revoke a device seat. Requires an owner session. |
+
 ---
 
 ## Authorization Model
@@ -211,30 +229,28 @@ name, identifier, balance, or other heuristic is treated as store type.
 
 | Action(s) | Required Permission(s) |
 | ----------- | ---------------------- |
-| `dashboard_*` | `dashboard` |
-| `list_products`, `save_product`, `update_product`, `deactivate_product`, `reactivate_product`, `next_receipt_number`, `insert_sale`, `request_void`, `list_sellable_stores`, `search_pos_products` | `pos` |
-| `set_store_pos_deduction` and inventory management actions | `inventory` |
+| `dashboard_summary`, `revenue_trend` | `dashboard` |
+| `list_products`, `next_receipt_number`, `insert_sale`, `request_void`, `list_sellable_stores`, `search_pos_products` | `pos` |
+| `save_product`, `update_product`, `deactivate_product`, `reactivate_product`, `set_store_pos_deduction`, and inventory management actions | `inventory` |
 | `get_shift`, `ensure_shift`, `register_snapshot`, `open_shift`, `close_shift`, `add_cash_movement`, `shift_summary` | `register` |
 | `finance_*` | `finance` |
 | `list_picklists`, `get_picklist_items`, `create_picklist`, `update_picklist_items`, `update_picklist_item`, `toggle_picklist_item` | `warehouse`, `warehouse_fill` |
 | `delete_picklist_item`, `delete_picklist`, `get_customers`, `add_customer` | `warehouse`, `warehouse_fill` |
-| `search_sales`, `void_sale`, `list_void_requests`, `approve_void`, `reject_void` | `history`, `register_history` |
-| `report_summary`, `revenue_trend` | `reports` |
-| `list_users`, `create_user`, `set_user_permissions`, `set_user_phone`, `reset_password`, `set_user_active`, `delete_user` | `users` |
+| `search_sales` | `history`, `register_history` |
+| `request_void` | `pos`, `history`, `register_history` |
+| `report_summary` | `reports` |
+| `list_users` | `users` |
 | `list_audit` | `audit` |
 | `shift_history`, `list_cash_movements` | `register_history` |
 
 ### Owner-Only Actions (`OWNER_ONLY`)
 
-These actions reject any non-Olney role with HTTP 403 regardless of feature permissions:
+These 14 actions reject any non-owner role with HTTP 403 regardless of feature permissions:
 
-- `void_sale` (and approve/reject variants)
-- `reset_password`
-- `set_user_active`
-- `create_user`
-- `set_user_permissions`
-- `set_user_phone`
-- `delete_user`
+- `void_sale`, `approve_void`, `reject_void`, `list_void_requests`
+- `list_inventory_conflicts`, `resolve_inventory_conflict`
+- `reset_password`, `set_user_active`, `create_user`, `set_user_permissions`, `set_user_phone`, `delete_user`
+- `list_devices`, `deactivate_device`
 
 ---
 
@@ -261,6 +277,7 @@ Known error patterns:
 - `"Not permitted for this account."` — 403 (cashier missing feature permission)
 - `"POST required"` — 405 (wrong HTTP method)
 - `"Unknown action: <action>"` — 400 (unrecognized action name)
+- Preserved sale + `inventory_status: CONFLICT|UNRECONCILED` — 409 with sale `id` and `conflict_ids`; the sale exists, but inventory synchronization is not successful
 
 ---
 
@@ -287,6 +304,7 @@ Known error patterns:
 - All queries include `.eq('customer_id', ctx.customerId)` or equivalent
 - `customer_id` extracted from JWT, never from request body
 - Service role key used for database access (bypasses RLS)
+- POS-only catalogue projections omit purchase price; inventory mutations require the separate `inventory` feature
 - No cross-tenant data leakage possible from application logic
 
 ### Audit Trail
@@ -303,13 +321,13 @@ All write operations emit audit records to `audit_log` table via `audit(db, cust
 
 ## Migration Impact Assessment
 
-### Zero Breaking Changes
+### Compatibility Posture
 
-- Existing action handlers maintain identical signatures
-- Request/response shapes unchanged
-- PostgreSQL RPC calls unchanged
-- JWT claims structure unchanged
-- Error codes and messages preserved
+- Existing public action names and JWT claims remain compatible
+- Historical/manual sale rows without a store reference remain inventory-free
+- New direct inventory sales require an explicit original store
+- PostgreSQL public RPC signatures are preserved through wrappers
+- Preserved-but-conflicted inventory sales add an explicit HTTP 409 outcome
 
 ### Behavioral Equivalents
 

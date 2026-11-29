@@ -106,7 +106,7 @@ void main() {
         SaleItem(
           id: 'item-$id',
           saleId: id,
-          productId: 'prod-1',
+          productId: 'MANUAL',
           productNameSnapshot: 'Sugar',
           unitPriceSnapshotMinorUnits: 5000,
           quantityText: '1',

@@ -117,3 +117,12 @@ class CloudInventoryRepository
     });
   }
 }
+
+/// POS-facing compatibility name for the finalized cloud implementation.
+///
+/// The cashier UI was published against this constructor name while the
+/// backend repository was still being integrated. This subclass keeps that
+/// wiring on the real POS-authorized lookup instead of a temporary empty stub.
+class CloudPosInventoryRepository extends CloudInventoryRepository {
+  CloudPosInventoryRepository(CloudApiClient api) : super(api);
+}

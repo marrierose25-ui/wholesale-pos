@@ -47,13 +47,31 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
   });
   if (error) return rpcFailure(error.message);
   const res = typeof data === "string" ? JSON.parse(data) : (data ?? {});
+  const inventoryStatus = String(res.inventory_status ?? "MANUAL");
+  if (
+    inventoryStatus === "CONFLICT" || inventoryStatus === "UNRECONCILED"
+  ) {
+    return json({
+      ok: false,
+      error: inventoryStatus === "CONFLICT"
+        ? "The sale was preserved, but its inventory deduction is conflicted."
+        : "The sale was preserved, but its inventory synchronization is incomplete.",
+      id: res.id,
+      inventory_status: inventoryStatus,
+      conflict_ids: res.conflict_ids ?? [],
+    }, 409);
+  }
   return json({
     ok: true,
     id: res.id,
     receipt_number: res.receipt_number,
     subtotal_minor_units: res.subtotal_minor_units,
     total_minor_units: res.total_minor_units,
+    amount_paid_minor_units: res.amount_paid_minor_units,
+    change_minor_units: res.change_minor_units,
     duplicate: res.duplicate === true,
+    inventory_status: inventoryStatus,
+    conflict_ids: res.conflict_ids ?? [],
   });
 }
 

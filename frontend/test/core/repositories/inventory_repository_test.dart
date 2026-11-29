@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
@@ -117,6 +119,23 @@ void main() {
       expect((await repository.getSellableStores()).single.id, id);
       await repository.setStorePosDirectDeduction(id, false);
       expect(await repository.getSellableStores(), isEmpty);
+    });
+
+    test('store eligibility outbox payload uses JSON booleans', () async {
+      final id = await makeStore('Direct');
+      for (final enabled in [true, false]) {
+        await repository.setStorePosDirectDeduction(id, enabled);
+        final outbox = (await db.query(
+          'sync_outbox',
+          where: 'entity_type = ? AND entity_id = ?',
+          whereArgs: ['store', id],
+          orderBy: 'rowid DESC',
+          limit: 1,
+        )).single;
+        final payload =
+            jsonDecode(outbox['payload'] as String) as Map<String, dynamic>;
+        expect(payload['store']['pos_direct_deduction'], enabled);
+      }
     });
 
     test(

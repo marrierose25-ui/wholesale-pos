@@ -82,7 +82,7 @@ void main() {
           SaleItem(
             id: 'item-1',
             saleId: 'sale-1',
-            productId: 'prod-1',
+            productId: 'MANUAL',
             productNameSnapshot: 'Super Sugar 1kg (bulk carton pack)',
             unitPriceSnapshotMinorUnits: 5000,
             quantityText: '1',
@@ -157,14 +157,20 @@ void main() {
   testWidgets('Dashboard lays out at phone width', (tester) async {
     await pumpAtPhone(
       tester,
-      DashboardScreen(saleRepository: SqfliteSaleRepository(db), currentUser: owner),
+      DashboardScreen(
+        saleRepository: SqfliteSaleRepository(db),
+        currentUser: owner,
+      ),
     );
   });
 
   testWidgets('Reports lays out at phone width', (tester) async {
     await pumpAtPhone(
       tester,
-      ReportsScreen(saleRepository: SqfliteSaleRepository(db), currentUser: owner),
+      ReportsScreen(
+        saleRepository: SqfliteSaleRepository(db),
+        currentUser: owner,
+      ),
     );
   });
 
@@ -181,7 +187,10 @@ void main() {
   testWidgets('Audit log lays out at phone width', (tester) async {
     await pumpAtPhone(
       tester,
-      AuditLogScreen(saleRepository: SqfliteSaleRepository(db), currentUser: owner),
+      AuditLogScreen(
+        saleRepository: SqfliteSaleRepository(db),
+        currentUser: owner,
+      ),
     );
   });
 

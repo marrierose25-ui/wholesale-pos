@@ -1,5 +1,7 @@
 # Authentication API
 
+All actions use `POST /functions/v1/pos-api` with a JSON body. Success fields are top-level alongside `ok: true`; there is no nested `data` envelope.
+
 ## Actions
 
 ### `login`
@@ -10,6 +12,7 @@ Authenticate with username/password. Returns a JWT.
 
 ```json
 {
+  "activation_code": "shop-activation-code",
   "username": "admin",
   "password": "secret123"
 }
@@ -20,20 +23,21 @@ Authenticate with username/password. Returns a JWT.
 ```json
 {
   "ok": true,
-  "data": {
-    "token": "eyJhbGciOiJIUzI1NiIs...",
-    "userId": "uuid",
-    "customerId": "uuid",
-    "role": "owner"
-  }
+  "token": "eyJhbGciOiJIUzI1NiIs...",
+  "user_id": "uuid",
+  "username": "admin",
+  "customer_id": "uuid",
+  "role": "owner",
+  "permissions": [],
+  "expires_at": "2026-11-28T11:00:00Z"
 }
 ```
 
 **Errors:**
 
-- `"User not found."` — 404
-- `"Invalid password."` — 401
-- `"Account locked."` — 423 (after 10 failed attempts in 1 min)
+- `"Invalid credentials."` — 401 (unknown, inactive, or wrong-password accounts are deliberately indistinguishable)
+- `"Too many attempts. Retry in Ns."` — 429, with `retry_after_seconds`
+- Invalid or revoked activation/license proof — 403
 
 ### `setup_owner`
 
@@ -43,31 +47,74 @@ Bootstrap the first owner account on a fresh shop. Idempotent — safe to call r
 
 ```json
 {
-  "username": "owner",
-  "password": "strongPassword123!",
-  "phoneNumber": "0912345678"
+  "activation_code": "shop-activation-code",
+  "username": "0912345678",
+  "password": "strongPassword123!"
+}
+```
+
+A native first-owner bootstrap may instead send `user_id`, `pw_salt`, and `pw_hash` without a plaintext password. That path proves possession of a replayable verifier, so it returns a session-less `created` or `reconciled` result and never issues an owner JWT.
+
+**Response (plaintext success):**
+
+```json
+{ "ok": true, "token": "...", "user_id": "uuid", "customer_id": "uuid", "role": "owner" }
+```
+
+**Response (pre-hashed create or same-owner reconcile):**
+
+```json
+{ "ok": true, "created": true, "user_id": "uuid", "customer_id": "uuid", "role": "owner" }
+```
+
+**Errors:**
+
+- `"Owner already exists."` — 409 (call `login` instead)
+
+### `has_users`
+
+Check whether the tenant has any registered users. Used by the provisioning flow.
+
+**Body:**
+
+```json
+{ "activation_code": "shop-activation-code" }
+```
+
+**Response:**
+
+```json
+{ "ok": true, "has_users": false }
+```
+
+### `issue_actor_grant`
+
+Mint a short-lived, device-bound grant for native synchronization after verifying both the signed device license and the user's password. This is a public transport action but requires both credentials; it does not accept a session JWT as a substitute for the password.
+
+**Body:**
+
+```json
+{
+  "license": "<signedLicenseCode>",
+  "username": "0912345678",
+  "password": "userPassword"
 }
 ```
 
 **Response (success):**
 
 ```json
-{ "ok": true, "data": { "userId": "uuid" } }
+{
+  "ok": true,
+  "grant": "<opaqueGrant>",
+  "expires_at": "2026-11-28T11:00:00Z",
+  "user_id": "uuid",
+  "role": "cashier",
+  "customer_id": "uuid"
+}
 ```
 
-**Errors:**
-
-- `"Shop already has users."` — 409 (call `login` instead)
-
-### `has_users`
-
-Check whether the tenant has any registered users. Used by the provisioning flow.
-
-**Response:**
-
-```json
-{ "ok": true, "data": { "hasUsers": false } }
-```
+Send the raw grant as `actorGrant` on sync outbox entries. The gateway stores only its SHA-256 digest. Password or token-version changes, user deactivation, and device deactivation invalidate grants. Invalid credentials return 401; repeated failures return 429.
 
 ---
 

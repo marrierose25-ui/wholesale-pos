@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' show sqfliteFfiInit;
 import 'package:pos_local_engine/pos_local_engine.dart';
+
 import 'schema_snapshot.dart';
 
 /// Freezes the schema of a freshly created database and records every
@@ -36,9 +37,7 @@ void main() {
   });
 
   test('fresh schema matches its snapshot', () async {
-    final db = await LocalDatabase.openAt(
-      p.join(tempDir.path, 'fresh.db'),
-    );
+    final db = await LocalDatabase.openAt(p.join(tempDir.path, 'fresh.db'));
     try {
       final fresh = await SchemaSnapshot.capture(db);
       expect(fresh['user_version'], LocalDatabase.schemaVersion);
@@ -94,7 +93,15 @@ void main() {
     // And so does every historical upgrade path, including the v20/v21/v22
     // files that previously never received it.
     for (final version in <String>[
-      'v2', 'v3', 'v4', 'v5', 'v12', 'v19', 'v20', 'v21', 'v22',
+      'v2',
+      'v3',
+      'v4',
+      'v5',
+      'v12',
+      'v19',
+      'v20',
+      'v21',
+      'v22',
     ]) {
       final upgraded = await _upgrade(version, tempDir);
       expect(
@@ -109,9 +116,7 @@ void main() {
         (fromV19['tables'] as Map)['picklist_items'] as Map<String, dynamic>;
     final upgradedIndex = (upgradedTable['indexes'] as List)
         .cast<Map<String, dynamic>>()
-        .firstWhere(
-          (index) => index['name'] == 'picklist_items_picklist_id',
-        );
+        .firstWhere((index) => index['name'] == 'picklist_items_picklist_id');
     expect(upgradedIndex['columns'], ['picklist_id']);
     expect(upgradedIndex['unique'], isFalse);
     expect(upgradedIndex['partial'], isFalse);
@@ -140,17 +145,21 @@ void main() {
         // version, so it can never appear in the diff list.
         expect(
           diffs,
-          isNot(contains(
-            'picklist_items.index.picklist_items_picklist_id: '
-            'only in upgraded',
-          )),
+          isNot(
+            contains(
+              'picklist_items.index.picklist_items_picklist_id: '
+              'only in upgraded',
+            ),
+          ),
         );
         expect(
           diffs,
-          isNot(contains(
-            'picklist_items.index.picklist_items_picklist_id: '
-            'only in fresh',
-          )),
+          isNot(
+            contains(
+              'picklist_items.index.picklist_items_picklist_id: '
+              'only in fresh',
+            ),
+          ),
         );
         // v22 is no longer the newest fixture: it upgrades to v25 and
         // legitimately differs (inventory tables + the ALTER-appended product
@@ -160,14 +169,10 @@ void main() {
   });
 }
 
-Future<Map<String, dynamic>> _upgrade(
-  String version,
-  Directory tempDir,
-) async {
+Future<Map<String, dynamic>> _upgrade(String version, Directory tempDir) async {
   final copy = File(p.join(tempDir.path, 'upgrade_from_$version.db'));
-  await File(
-    'test/fixtures/database/$version/wholesale_pos.db',
-  ).copy(copy.path);
+  await File('test/fixtures/database/$version/wholesale_pos.db')
+      .copy(copy.path);
   final db = await LocalDatabase.openAt(copy.path);
   try {
     return await SchemaSnapshot.capture(db);

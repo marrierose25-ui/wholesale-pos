@@ -108,7 +108,7 @@ void main() {
           SaleItem(
             id: 'item-1',
             saleId: 'sale-local-1',
-            productId: 'prod-1',
+            productId: 'MANUAL',
             productNameSnapshot: 'Sugar',
             unitPriceSnapshotMinorUnits: 5000,
             quantityText: '1',

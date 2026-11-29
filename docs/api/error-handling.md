@@ -2,12 +2,12 @@
 
 ## Response envelope
 
-Every API response wraps the result:
+Every `pos-api` response places result fields directly alongside `ok`:
 
 ```json
 {
   "ok": true,
-  "data": { ... }
+  "id": "uuid"
 }
 ```
 
@@ -19,7 +19,7 @@ Every API response wraps the result:
 }
 ```
 
-Client code should branch on `ok` first; `code` is a programmatic hint for automation.
+Client code should branch on `ok` first. Action-specific fields such as `inventory_status` and `conflict_ids` carry structured recovery information. The sync gateway uses the same top-level convention but is authenticated by a signed license rather than a JWT.
 
 ## Business-error codes
 
@@ -45,7 +45,7 @@ Returned with HTTP 400–403:
 | 401 | Unauthorized | Missing or invalid JWT |
 | 403 | Forbidden | Wrong role, owner-only action, demo-user restriction |
 | 405 | Method Not Allowed | Used GET on POST-only action |
-| 409 | Conflict | Duplicate unique key |
+| 409 | Conflict | Duplicate unique key, or sale preserved with conflicted/unreconciled inventory |
 | 423 | Locked | Login throttle lockout |
 | 500 | Internal Server Error | Unexpected exception in Edge Function |
 
@@ -56,10 +56,29 @@ Returned with HTTP 400–403:
 | Network timeout / 500 | Exponential backoff, max 3 retries |
 | 401 / 403 | Invalidate cached credentials; prompt re-login |
 | 423 (throttle) | Back off for the stated lockout window (usually 5 min) |
-| 409 (conflict) | Refresh the entity and re-apply the mutation |
+| 409 (ordinary conflict) | Refresh the entity and resolve the collision before retrying |
+| 409 (`inventory_status: CONFLICT` / `UNRECONCILED`) | Keep the recorded sale visible; do not treat inventory as synchronized; route durable `conflict_ids` to an owner |
 | `LICENSE_EXPIRED` | Block write path; show renewal UI |
 
-Never retry 4xx errors blindly — they indicate client mistakes, not transient faults.
+## Preserved POS inventory conflicts
+
+`insert_sale` may return HTTP 409 while still successfully recording the sale. This occurs when a synchronized offline sale lacks cloud stock, or when its inventory synchronization remains incomplete:
+
+```json
+{
+  "ok": false,
+  "error": "The sale was preserved, but its inventory deduction is conflicted.",
+  "id": "sale-uuid",
+  "inventory_status": "CONFLICT",
+  "conflict_ids": ["stock:sale-item-uuid:deduct"]
+}
+```
+
+Inventory status values are `MANUAL`, `APPLIED`, `CONFLICT`, and `UNRECONCILED`. Only `MANUAL` and `APPLIED` mean no inventory deduction is pending. The client must retain the sale ID and conflict IDs, surface the unresolved state, and avoid a generic retry loop that assumes the sale was refused. Owner resolution records a reconciliation decision; it does not create stock.
+
+Ordinary validation failures such as `INVENTORY_STORE_REQUIRED`, `INVENTORY_PRODUCT_INACTIVE`, and `INVENTORY_INSUFFICIENT_STOCK` reject a new direct sale transaction. The preserved-conflict response applies specifically to synchronization of an already-recorded offline sale.
+
+Never retry 4xx errors blindly — most indicate invalid input or authorization. The preserved inventory conflict is an explicit exception requiring reconciliation rather than blind mutation replay.
 
 ## Null-safety convention
 

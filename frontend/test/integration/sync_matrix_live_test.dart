@@ -464,7 +464,7 @@ void main() {
             SaleItem(
               id: const Uuid().v4(),
               saleId: saleId,
-              productId: 'matrix-harness',
+              productId: 'MANUAL',
               productNameSnapshot: 'Matrix Teff',
               unitPriceSnapshotMinorUnits: _br100,
               quantityText: '1 kg',

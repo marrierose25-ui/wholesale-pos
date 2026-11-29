@@ -87,7 +87,7 @@ void main() {
     String id,
     int total, {
     required String cashierId,
-    String productId = 'prod-1',
+    String productId = 'MANUAL',
     String productName = 'Sugar',
   }) {
     return sales.saveSale(
@@ -258,7 +258,7 @@ void main() {
         'demo-1',
         900000,
         cashierId: 'demo-1',
-        productId: 'prod-2',
+        productId: 'MANUAL',
         productName: 'Flour',
       );
     });

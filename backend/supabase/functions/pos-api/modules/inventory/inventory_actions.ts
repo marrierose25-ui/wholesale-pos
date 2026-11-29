@@ -116,6 +116,48 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
   return json({ ok: true, matches });
 }
 
+export async function listInventoryConflicts(db: any, ctx: Ctx, body: any) {
+  const requestedLimit = Number(body.limit);
+  const limit = Number.isInteger(requestedLimit)
+    ? Math.min(500, Math.max(1, requestedLimit))
+    : 100;
+  const status = str(body.status).toUpperCase() || "OPEN";
+  const { data, error } = await db.rpc("pos_list_inventory_conflicts", {
+    p_customer: ctx.customerId,
+    p_user: ctx.userId,
+    p_status: status,
+    p_limit: limit,
+  });
+  if (error) return json({ ok: false, error: error.message }, 400);
+  return json({ ok: true, conflicts: data ?? [] });
+}
+
+export async function resolveInventoryConflict(db: any, ctx: Ctx, body: any) {
+  const conflictId = str(body.conflict_id);
+  const note = str(body.note);
+  if (!conflictId || !note) {
+    return json({
+      ok: false,
+      error: "Conflict id and resolution note required.",
+    }, 400);
+  }
+  const { data, error } = await db.rpc("pos_resolve_inventory_conflict", {
+    p_customer: ctx.customerId,
+    p_user: ctx.userId,
+    p_conflict_id: conflictId,
+    p_note: note,
+  });
+  if (error) return json({ ok: false, error: error.message }, 400);
+  await audit(
+    db,
+    ctx.customerId,
+    ctx.userId,
+    "INVENTORY_CONFLICT_RESOLVED",
+    `Inventory conflict ${conflictId} marked resolved.`,
+  );
+  return json({ ok: true, ...(data ?? {}) });
+}
+
 export async function setStorePosDeduction(db: any, ctx: Ctx, body: any) {
   const id = str(body.id);
   if (!id) return json({ ok: false, error: "Missing store id." }, 400);

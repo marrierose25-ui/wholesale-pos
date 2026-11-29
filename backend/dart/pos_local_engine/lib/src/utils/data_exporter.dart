@@ -68,8 +68,9 @@ class DataExporter {
     for (final movement in cashMovements) {
       final bytes = photosByMovement[movement['id']];
       if (bytes is List<int> && bytes.isNotEmpty) {
-        cashMovementsWithPhotos.add(Map<String, dynamic>.from(movement)
-          ..['photo'] = base64Encode(bytes));
+        cashMovementsWithPhotos.add(
+          Map<String, dynamic>.from(movement)..['photo'] = base64Encode(bytes),
+        );
       } else {
         cashMovementsWithPhotos.add(movement);
       }

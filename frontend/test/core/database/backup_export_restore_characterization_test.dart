@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
+
 /// Stage 6.0 characterisation of the three backup/restore paths.
 ///
 /// These tests freeze existing behaviour. In particular they record that a
@@ -41,10 +42,7 @@ void main() {
   });
 
   Future<void> setReadOnly(String path, bool readOnly) async {
-    final result = await Process.run('attrib', [
-      readOnly ? '+R' : '-R',
-      path,
-    ]);
+    final result = await Process.run('attrib', [readOnly ? '+R' : '-R', path]);
     expect(result.exitCode, 0, reason: '${result.stderr}');
   }
 
@@ -157,10 +155,7 @@ void main() {
         'sync_cursor.sales_by_day':
             '{"received_at":"2026-01-01T00:00:00Z","id":"row-1"}',
       }.entries) {
-        await db.insert('settings', {
-          'key': entry.key,
-          'value': entry.value,
-        });
+        await db.insert('settings', {'key': entry.key, 'value': entry.value});
       }
 
       final exportedPath = await DataExporter.exportToJson(
@@ -181,18 +176,25 @@ void main() {
       ]) {
         expect(exportedKeys, isNot(contains(secret)));
       }
-      expect(exportedKeys, containsAll(<String>[
-        'theme_mode',
-        'remember_login',
-        'demo_password_version',
-        'sync_cursor.sales',
-      ]));
+      expect(
+        exportedKeys,
+        containsAll(<String>[
+          'theme_mode',
+          'remember_login',
+          'demo_password_version',
+          'sync_cursor.sales',
+        ]),
+      );
 
       // Change live state after the backup was taken. The restore must keep
       // the owner's live credential but replace preferences with the backup's
       // values and never resurrect a stripped secret.
-      await db.update('settings', {'value': 'light'}, where: 'key = ?',
-          whereArgs: ['theme_mode']);
+      await db.update(
+        'settings',
+        {'value': 'light'},
+        where: 'key = ?',
+        whereArgs: ['theme_mode'],
+      );
       await db.insert('settings', {
         'key': 'license_code',
         'value': 'LIVE-LICENSE-AFTER-BACKUP',
@@ -240,87 +242,89 @@ void main() {
     }
   });
 
-  test('restore writes a recovery snapshot and re-registers this device',
-      () async {
-    final deviceFile = File(p.join(tempDir.path, LocalDatabase.deviceIdFileName));
-    await deviceFile.writeAsString('this-machine-device');
-
-    final db = await LocalDatabase.openAt(dbPath);
-    try {
-      await seedOwner(db);
-      await db.insert('products', {
-        'id': 'local-product',
-        'name': 'Local Before Restore',
-        'code': 'LOCAL-1',
-        'unit': 'kg',
-        'selling_price_minor_units': 1000,
-        'is_active': 1,
-        'created_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
-      });
-
-      final backupPath = await writeBackup(
-        buildBackup(
-          products: [
-            {
-              'id': 'restored-product',
-              'name': 'Restored Sugar',
-              'code': 'RESTORED-1',
-              'unit': 'kg',
-              'selling_price_minor_units': 2000,
-              'is_active': 1,
-              'created_at': DateTime.now().toIso8601String(),
-              'updated_at': DateTime.now().toIso8601String(),
-            },
-          ],
-        ),
+  test(
+    'restore writes a recovery snapshot and re-registers this device',
+    () async {
+      final deviceFile = File(
+        p.join(tempDir.path, LocalDatabase.deviceIdFileName),
       );
+      await deviceFile.writeAsString('this-machine-device');
 
-      await SqliteLocalDataOps(db).restoreBackup(
-        backupPath,
-        userId: 'owner-1',
-      );
+      final db = await LocalDatabase.openAt(dbPath);
+      try {
+        await seedOwner(db);
+        await db.insert('products', {
+          'id': 'local-product',
+          'name': 'Local Before Restore',
+          'code': 'LOCAL-1',
+          'unit': 'kg',
+          'selling_price_minor_units': 1000,
+          'is_active': 1,
+          'created_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toIso8601String(),
+        });
 
-      // Backup contents landed.
-      expect((await db.query('products')).single['id'], 'restored-product');
+        final backupPath = await writeBackup(
+          buildBackup(
+            products: [
+              {
+                'id': 'restored-product',
+                'name': 'Restored Sugar',
+                'code': 'RESTORED-1',
+                'unit': 'kg',
+                'selling_price_minor_units': 2000,
+                'is_active': 1,
+                'created_at': DateTime.now().toIso8601String(),
+                'updated_at': DateTime.now().toIso8601String(),
+              },
+            ],
+          ),
+        );
 
-      // This machine still has a device row, taken from device_id.txt rather
-      // than from another till's backup. The backup's own device row remains
-      // because it is real history from another register.
-      final devices = await db.query('devices', orderBy: 'id');
-      expect(
-        devices.map((row) => row['id']),
-        containsAll(<String>['restored-device', 'this-machine-device']),
-      );
+        await SqliteLocalDataOps(db)
+            .restoreBackup(backupPath, userId: 'owner-1');
 
-      // A pre-restore export was written, and the audit row points at it.
-      final recoveryFiles = tempDir
-          .listSync()
-          .whereType<File>()
-          .where((file) =>
-              file.uri.pathSegments.last.startsWith('wholesale_pos_backup_'))
-          .toList();
-      expect(recoveryFiles, hasLength(1));
-      final recovery =
-          jsonDecode(recoveryFiles.single.readAsStringSync()) as Map;
-      expect(
-        ((recovery['products'] as List).single as Map)['id'],
-        'local-product',
-      );
+        // Backup contents landed.
+        expect((await db.query('products')).single['id'], 'restored-product');
 
-      final audit = await db.query(
-        'audit_logs',
-        where: 'action = ?',
-        whereArgs: ['BACKUP_RESTORED'],
-      );
-      expect(audit, hasLength(1));
-      expect(audit.single['details'], contains('recovery copy saved at'));
-      expect(
-        audit.single['details'],
-        contains(recoveryFiles.single.path),
-      );
-    } finally {
-      await db.close();
-    }
-  });
+        // This machine still has a device row, taken from device_id.txt rather
+        // than from another till's backup. The backup's own device row remains
+        // because it is real history from another register.
+        final devices = await db.query('devices', orderBy: 'id');
+        expect(
+          devices.map((row) => row['id']),
+          containsAll(<String>['restored-device', 'this-machine-device']),
+        );
+
+        // A pre-restore export was written, and the audit row points at it.
+        final recoveryFiles = tempDir
+            .listSync()
+            .whereType<File>()
+            .where(
+              (file) => file.uri.pathSegments.last.startsWith(
+                'wholesale_pos_backup_',
+              ),
+            )
+            .toList();
+        expect(recoveryFiles, hasLength(1));
+        final recovery =
+            jsonDecode(recoveryFiles.single.readAsStringSync()) as Map;
+        expect(
+          ((recovery['products'] as List).single as Map)['id'],
+          'local-product',
+        );
+
+        final audit = await db.query(
+          'audit_logs',
+          where: 'action = ?',
+          whereArgs: ['BACKUP_RESTORED'],
+        );
+        expect(audit, hasLength(1));
+        expect(audit.single['details'], contains('recovery copy saved at'));
+        expect(audit.single['details'], contains(recoveryFiles.single.path));
+      } finally {
+        await db.close();
+      }
+    },
+  );
 }

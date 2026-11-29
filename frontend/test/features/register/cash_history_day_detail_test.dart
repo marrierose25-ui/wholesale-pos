@@ -77,7 +77,7 @@ void main() {
           SaleItem(
             id: 'item-aug8',
             saleId: 'sale-aug8',
-            productId: 'prod-1',
+            productId: 'MANUAL',
             productNameSnapshot: 'Sugar 50kg',
             unitPriceSnapshotMinorUnits: 12000,
             quantityText: '1 bag',

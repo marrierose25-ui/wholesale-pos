@@ -2,8 +2,8 @@
 
 **Purpose:** Map every feature to its owning module/repository, showing database table ownership, feature-gate vs owner-only action mapping, layering violations, and duplicated shell/navigation implementations.
 
-**Date:** 2026-11-21
-**Status:** Updated to reflect current architecture (Stages 1-8 complete); historical violations documented separately.
+**Date:** 2026-11-28
+**Status:** Updated for the POS inventory backend, SQLite v28, and the current cloud authorization surface; historical violations documented separately.
 
 ---
 
@@ -30,23 +30,23 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 
 ---
 
-## Table Ownership Map (SQLite) — As of Schema v22
+## Table Ownership Map (SQLite) — As of Schema v28
 
 | Table(s) | Owning Repository | Cross-Module Access | Sync Applicable | Export/Import Status |
 | --- | --- | --- | --- | --- |
 | `users` | `UserRepository` (`SqfliteUserRepository` in `pos_local_engine`) | `session_store` (settings), `sync_pull_applier` (all three), `sync_outbox` (demo check) | ✅ Yes | ✅ Exported/Imported (except pw_hash/salt stripped) |
 | `products` | `ProductRepository` (`SqfliteProductRepository`) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
-| `sales`, `sale_items`, `counters` | `SaleRepository` (`SqfliteSaleRepository`) | `shift_repository` (summary), `finance_repository` (joins), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `sales`, `sale_items`, `counters` | `SaleRepository` (`SqfliteSaleRepository`) | `shift_repository` (summary), `finance_repository` (joins), inventory deduction/void restoration inside the sale transaction, `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `shifts`, `cash_movements`, `cash_movement_photos` | `ShiftRepository` (`SqfliteShiftRepository`) | `sale_repository` (summary), `finance_repository` (reads), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `finance_categories`, `finance_entries` | `FinanceRepository` (`SqfliteFinanceRepository`) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `picklists`, `picklist_items`, `picklist_customers` | `PicklistRepository` (`SqflitePicklistRepository`) | `sync_pull_applier` | ✅ Yes | ✅ Exported/Imported |
-| `stores`, `store_inventory` | `InventoryRepository` (`SqfliteInventoryRepository`) | `sync_pull_applier` | ✅ Yes | ✅ Exported/Imported |
+| `stores`, `store_inventory`, `stock_movements` | `InventoryRepository` (`SqfliteInventoryRepository`) for balances/lookup; `SaleRepository` writes sale-linked movements atomically | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `devices` | `LocalDatabase.registerCurrentDevice()` | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes (device id only) | ✅ Exported/Imported |
 | `audit_logs` | `SaleRepository`, `ShiftRepository`, `FinanceRepository` (write via audit helper) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `settings` | `SettingsSessionStore` (wraps `LocalDatabase` KV helpers) | All features (read), owner only (write) | ❌ No | ✅ Exported/Imported (excluding 5 stripped keys) |
 | `sync_outbox` | `SyncOutbox` (enqueue from all repos) | `SyncOutboxRepository`, `SyncPullApplier` | ✅ Yes | ❌ Not in export (plumbing table) |
 
-**Business Tables:** users, products, sales, sale_items, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, devices, audit_logs, counters
+**Business Tables:** users, products, sales, sale_items, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, devices, audit_logs, counters
 
 **Infrastructure Tables:** settings, sync_outbox
 
@@ -109,16 +109,17 @@ Contrary to earlier documentation, there is **ONE shared shell** with **TWO entr
 
 | Action(s) | Required Permission | Feature | API Module |
 | --- | --- | --- | --- |
-| `dashboard_*` | `dashboard` | Dashboard | pos-api |
-| `list_products`, `save_product`, `update_product`, `deactivate_product`, `reactivate_product`, `next_receipt_number`, `insert_sale`, `request_void` | `pos` | Products / Sales | pos-api |
+| `dashboard_summary`, `revenue_trend` | `dashboard` | Dashboard | pos-api |
+| `list_products`, `next_receipt_number`, `insert_sale`, `request_void`, `list_sellable_stores`, `search_pos_products` | `pos` | Cashier catalogue lookup / Sales | pos-api |
+| `save_product`, `update_product`, `deactivate_product`, `reactivate_product` | `inventory` | Catalogue management | pos-api |
 | `get_shift`, `ensure_shift`, `register_snapshot`, `open_shift`, `close_shift`, `add_cash_movement`, `shift_summary` | `register` | Shift / Register | pos-api |
 | `finance_*` | `finance` | Finance | pos-api |
-| `list_picklists`, `get_picklist_items`, `create_picklist`, `update_picklist_items`, `update_picklist_item`, `toggle_picklist_item` | `warehouse` | Picklists/Customers | pos-api |
-| `delete_picklist_item`, `delete_picklist`, `get_customers`, `add_customer` | `warehouse_fill` | Picklists/Customers | pos-api |
-| `list_stores`, `create_store`, `delete_store`, `list_inventory`, `create_inventory_product`, `save_product_image` | `inventory` | Inventory | pos-api |
-| `search_sales`, `void_sale`, `list_void_requests`, `approve_void`, `reject_void` | `history`, `register_history` | Sales history | pos-api |
-| `report_summary`, `revenue_trend` | `reports` | Reporting | pos-api |
-| `list_users`, `create_user`, `set_user_permissions`, `set_user_phone`, `reset_password`, `set_user_active`, `delete_user` | `users` | Staff management | pos-api |
+| `list_picklists`, `get_picklist_items`, `create_picklist`, `update_picklist_items`, `update_picklist_item`, `toggle_picklist_item` | `warehouse`, `warehouse_fill` | Picklists/Customers | pos-api |
+| `delete_picklist_item`, `delete_picklist`, `get_customers`, `add_customer` | `warehouse`, `warehouse_fill` | Picklists/Customers | pos-api |
+| `list_stores`, `create_store`, `set_store_pos_deduction`, `delete_store`, `list_inventory`, `create_inventory_product`, `save_product_image` | `inventory` | Inventory management | pos-api |
+| `search_sales` | `history`, `register_history` | Sales history | pos-api |
+| `report_summary` | `reports` | Reporting | pos-api |
+| `list_users` | `users` | Staff management | pos-api |
 | `list_audit` | `audit` | Audit log | pos-api |
 | `shift_history`, `list_cash_movements` | `register_history` | Shift history / Cash movements | pos-api |
 
@@ -131,7 +132,9 @@ Actions that reject any non-owner role with HTTP 403:
 | Action(s) | Description | Enforced By |
 | --- | --- | --- |
 | `create_user`, `set_user_permissions`, `set_user_phone`, `reset_password`, `set_user_active`, `delete_user` | User management | pos-api middleware |
-| `void_sale`, `approve_void`, `reject_void` | Void sales | pos-api middleware |
+| `void_sale`, `approve_void`, `reject_void`, `list_void_requests` | Void sales and hydrated void-review data | pos-api middleware |
+| `list_inventory_conflicts`, `resolve_inventory_conflict` | Inventory reconciliation | pos-api middleware |
+| `list_devices`, `deactivate_device` | Device/license administration | pos-api middleware |
 
 ---
 
@@ -162,8 +165,8 @@ Actions that reject any non-owner role with HTTP 403:
 
 ## Export/Restore Behavior Summary
 
-- **JSON export** (`frontend/lib/core/sync/data_exporter.dart`): Reads all settings keys, deliberately strips 5 keys (license_code, activation_code, device_hw_uuid, device_install_uuid, auth_session). Password hashes and salts are also stripped.
-- **JSON restore** (`frontend/lib/core/sync/data_importer.dart`): Writes all non-stripped keys. sync_cursor keys are deleted on restore. Known losses: license_code and activation_code (B-5).
+- **JSON export** (`backend/dart/pos_local_engine/lib/src/utils/data_exporter.dart`): Reads all settings keys, deliberately strips 5 keys (license_code, activation_code, device_hw_uuid, device_install_uuid, auth_session). Password hashes and salts are also stripped. Schema v28 includes `stock_movements` with their balances.
+- **JSON restore** (`backend/dart/pos_local_engine/lib/src/utils/data_importer.dart`): Writes all non-stripped keys. sync_cursor keys are deleted on restore. Known losses: license_code and activation_code (B-5). Movement identities are restored so a replayed sale cannot deduct twice.
 - **Migration-safety backup**: Automatic `.bak` created in `onConfigure` before any migration.
 
 ---
@@ -177,6 +180,7 @@ Actions that reject any non-owner role with HTTP 403:
 | **Dashboard** | Multiple repos read | `SaleRepository`, `FinanceRepository`, `PicklistRepository`, `ShiftRepository` | Register, Audit |
 | **Finance** | `FinanceRepository` | `SaleRepository` (via joins) | Settings |
 | **Warehouse/Picklists** | `PicklistRepository` | None (local-only) | — |
+| **Inventory/POS stock** | `InventoryRepository` + `PosInventoryRepository` | `ProductRepository`, `SaleRepository`, sync pull | Sales, Dashboard, Audit |
 | **Users/Staff** | `UserRepository` | `SessionStore`, `LocalDatabase` | pos-api, settings |
 | **Settings** | `LocalDatabase` KV | All features (read) | All features (write via owner) |
 | **Auth** | `UserRepository` + `SessionStore` | pos-api (JWT verification) | All features |
@@ -186,9 +190,9 @@ Actions that reject any non-owner role with HTTP 403:
 
 ## Notes
 
-1. **Single source of truth for server schema:** `supabase/migrations/` (10 timestamped files). `docs/postgres_schema.sql` is reference only.
+1. **Single source of truth for server schema:** `backend/supabase/migrations/` (21 timestamped files). `docs/postgres_schema.sql` is reference only.
 2. **Domain entities in pos_core:** `Sale`, `SaleItem`, `VoidRequest`, `Shift`, `Product`, `User`, `FinanceEntry`, `FinanceCategory`, `Picklist`, `PicklistItem`, `PicklistCustomer`, `Device` — all in `backend/dart/pos_core/lib/src/modules/`.
 3. **No active layering violations:** All 5 previously-documented violations were from deleted pre-migration files; resolved in Stages 1-3.
-4. **Feature-gate vs owner-only:** `ACTION_FEATURES` controls feature-based access; `OWNER_ONLY` actions (6 actions) always reject non-owners.
+4. **Feature-gate vs owner-only:** `ACTION_FEATURES` controls feature-based access; the 14 `OWNER_ONLY` actions always reject non-owners. POS lookup permission does not grant catalogue, stock, store, or conflict-management mutations.
 5. **Shell convergence:** `app_shell.dart` is shared; entry points differ only in backend construction. Full seam convergence deferred.
 6. **Settings export:** 5 keys stripped from JSON export; password hashes/salts also stripped.

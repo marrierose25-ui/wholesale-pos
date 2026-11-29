@@ -9,6 +9,7 @@ import 'package:pos_core/sales.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+
 /// Stage 6.0 characterisation of the write transactions in the repository
 /// layer.
 ///
@@ -118,7 +119,7 @@ void main() {
     return SaleItem(
       id: id,
       saleId: saleId,
-      productId: 'product-1',
+      productId: 'MANUAL',
       productNameSnapshot: 'Sugar',
       unitPriceSnapshotMinorUnits: unitPrice,
       quantityText: '1',
@@ -150,69 +151,70 @@ void main() {
       expect(await count('sync_outbox'), 0);
     });
 
-    test('voidSale rolls back the sale update when the audit insert fails',
-        () async {
-      await SqfliteSaleRepository(db).saveSale(
-        buildSale(items: [line()]),
-      );
-      await db.insert('void_requests', {
-        'id': 'request-1',
-        'sale_id': 'sale-1',
-        'requested_by': 'cashier-1',
-        'reason': 'wrong item',
-        'status': 'PENDING',
-        'created_at': DateTime.now().toIso8601String(),
-      });
-      final outboxBefore = await count('sync_outbox');
+    test(
+      'voidSale rolls back the sale update when the audit insert fails',
+      () async {
+        await SqfliteSaleRepository(db).saveSale(buildSale(items: [line()]));
+        await db.insert('void_requests', {
+          'id': 'request-1',
+          'sale_id': 'sale-1',
+          'requested_by': 'cashier-1',
+          'reason': 'wrong item',
+          'status': 'PENDING',
+          'created_at': DateTime.now().toIso8601String(),
+        });
+        final outboxBefore = await count('sync_outbox');
 
-      await failOn('''
+        await failOn('''
         CREATE TRIGGER fail_sale_void
         BEFORE INSERT ON audit_logs
         WHEN NEW.action = 'SALE_VOIDED'
         BEGIN SELECT RAISE(ABORT, 'induced audit failure'); END;
       ''');
 
-      await expectLater(
-        SqfliteSaleRepository(db).voidSale('sale-1', 'owner-1', 'mistake'),
-        throwsA(isA<DatabaseException>()),
-      );
+        await expectLater(
+          SqfliteSaleRepository(db).voidSale('sale-1', 'owner-1', 'mistake'),
+          throwsA(isA<DatabaseException>()),
+        );
 
-      final sale = (await db.query('sales')).single;
-      expect(sale['status'], 'COMPLETED');
-      expect(sale['void_reason'], isNull);
-      expect(sale['voided_at'], isNull);
-      final request = (await db.query('void_requests')).single;
-      expect(request['status'], 'PENDING');
-      expect(request['decided_by'], isNull);
-      expect(await count('sync_outbox'), outboxBefore);
-    });
+        final sale = (await db.query('sales')).single;
+        expect(sale['status'], 'COMPLETED');
+        expect(sale['void_reason'], isNull);
+        expect(sale['voided_at'], isNull);
+        final request = (await db.query('void_requests')).single;
+        expect(request['status'], 'PENDING');
+        expect(request['decided_by'], isNull);
+        expect(await count('sync_outbox'), outboxBefore);
+      },
+    );
 
-    test('approveVoidRequest rolls back both the sale and the decision',
-        () async {
-      await SqfliteSaleRepository(db).saveSale(buildSale(items: [line()]));
-      await SqfliteSaleRepository(db).requestVoid('sale-1', 'cashier-1', 'duplicate');
-      final request = (await db.query('void_requests')).single;
+    test(
+      'approveVoidRequest rolls back both the sale and the decision',
+      () async {
+        await SqfliteSaleRepository(db).saveSale(buildSale(items: [line()]));
+        await SqfliteSaleRepository(db)
+            .requestVoid('sale-1', 'cashier-1', 'duplicate');
+        final request = (await db.query('void_requests')).single;
 
-      await failOn('''
+        await failOn('''
         CREATE TRIGGER fail_void_approval
         BEFORE INSERT ON audit_logs
         WHEN NEW.action = 'VOID_REQUEST_APPROVED'
         BEGIN SELECT RAISE(ABORT, 'induced approval failure'); END;
       ''');
 
-      await expectLater(
-        SqfliteSaleRepository(db).approveVoidRequest(
-          request['id'] as String,
-          'owner-1',
-        ),
-        throwsA(isA<DatabaseException>()),
-      );
+        await expectLater(
+          SqfliteSaleRepository(db)
+              .approveVoidRequest(request['id'] as String, 'owner-1'),
+          throwsA(isA<DatabaseException>()),
+        );
 
-      expect((await db.query('sales')).single['status'], 'COMPLETED');
-      final after = (await db.query('void_requests')).single;
-      expect(after['status'], 'PENDING');
-      expect(after['decided_by'], isNull);
-    });
+        expect((await db.query('sales')).single['status'], 'COMPLETED');
+        final after = (await db.query('void_requests')).single;
+        expect(after['status'], 'PENDING');
+        expect(after['decided_by'], isNull);
+      },
+    );
   });
 
   group('finance', () {
@@ -230,58 +232,62 @@ void main() {
       );
     }
 
-    test('markCompleted rolls back the status and outbox when the deposit fails',
-        () async {
-      final repository = SqfliteFinanceRepository(db);
-      final entry = await addCashEntry(repository);
-      final outboxBefore = await count('sync_outbox');
+    test(
+      'markCompleted rolls back the status and outbox when the deposit fails',
+      () async {
+        final repository = SqfliteFinanceRepository(db);
+        final entry = await addCashEntry(repository);
+        final outboxBefore = await count('sync_outbox');
 
-      await failOn('''
+        await failOn('''
         CREATE TRIGGER fail_cash_deposit
         BEFORE INSERT ON cash_movements
         BEGIN SELECT RAISE(ABORT, 'induced deposit failure'); END;
       ''');
 
-      await expectLater(
-        repository.markCompleted(ownerId: 'owner-1', entryId: entry.id),
-        throwsA(isA<DatabaseException>()),
-      );
+        await expectLater(
+          repository.markCompleted(ownerId: 'owner-1', entryId: entry.id),
+          throwsA(isA<DatabaseException>()),
+        );
 
-      final row = (await db.query('finance_entries')).single;
-      expect(row['status'], FinanceEntry.statusPending);
-      expect(row['completed_at'], isNull);
-      expect(row['completed_by'], isNull);
-      expect(await count('cash_movements'), 0);
-      expect(await count('sync_outbox'), outboxBefore);
-    });
+        final row = (await db.query('finance_entries')).single;
+        expect(row['status'], FinanceEntry.statusPending);
+        expect(row['completed_at'], isNull);
+        expect(row['completed_by'], isNull);
+        expect(await count('cash_movements'), 0);
+        expect(await count('sync_outbox'), outboxBefore);
+      },
+    );
 
-    test('deleteEntry rolls back the reversal when the tombstone update fails',
-        () async {
-      final repository = SqfliteFinanceRepository(db);
-      final entry = await addCashEntry(repository);
-      await repository.markCompleted(ownerId: 'owner-1', entryId: entry.id);
-      expect(await count('cash_movements'), 1);
+    test(
+      'deleteEntry rolls back the reversal when the tombstone update fails',
+      () async {
+        final repository = SqfliteFinanceRepository(db);
+        final entry = await addCashEntry(repository);
+        await repository.markCompleted(ownerId: 'owner-1', entryId: entry.id);
+        expect(await count('cash_movements'), 1);
 
-      await failOn('''
+        await failOn('''
         CREATE TRIGGER fail_entry_tombstone
         BEFORE UPDATE ON finance_entries
         WHEN NEW.status = 'DELETED'
         BEGIN SELECT RAISE(ABORT, 'induced tombstone failure'); END;
       ''');
 
-      await expectLater(
-        repository.deleteEntry(ownerId: 'owner-1', entryId: entry.id),
-        throwsA(isA<DatabaseException>()),
-      );
+        await expectLater(
+          repository.deleteEntry(ownerId: 'owner-1', entryId: entry.id),
+          throwsA(isA<DatabaseException>()),
+        );
 
-      // The WITHDRAWAL inserted before the update is gone, and the entry is
-      // still COMPLETED rather than half-deleted.
-      final movements = await db.query('cash_movements');
-      expect(movements, hasLength(1));
-      expect(movements.single['type'], 'DEPOSIT');
-      final row = (await db.query('finance_entries')).single;
-      expect(row['status'], FinanceEntry.statusCompleted);
-    });
+        // The WITHDRAWAL inserted before the update is gone, and the entry is
+        // still COMPLETED rather than half-deleted.
+        final movements = await db.query('cash_movements');
+        expect(movements, hasLength(1));
+        expect(movements.single['type'], 'DEPOSIT');
+        final row = (await db.query('finance_entries')).single;
+        expect(row['status'], FinanceEntry.statusCompleted);
+      },
+    );
   });
 
   group('register', () {
@@ -381,76 +387,81 @@ void main() {
       return path;
     }
 
-    test('a failure mid-restore rolls back the deletes and re-inserts',
-        () async {
-      // Pre-restore trading data that must still be there afterwards.
-      await db.insert('products', {
-        'id': 'local-product',
-        'name': 'Local Sugar',
-        'code': 'LOCAL-1',
-        'unit': 'kg',
-        'selling_price_minor_units': 2000,
-        'is_active': 1,
-        'created_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
-      });
+    test(
+      'a failure mid-restore rolls back the deletes and re-inserts',
+      () async {
+        // Pre-restore trading data that must still be there afterwards.
+        await db.insert('products', {
+          'id': 'local-product',
+          'name': 'Local Sugar',
+          'code': 'LOCAL-1',
+          'unit': 'kg',
+          'selling_price_minor_units': 2000,
+          'is_active': 1,
+          'created_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toIso8601String(),
+        });
 
-      await failOn('''
+        await failOn('''
         CREATE TRIGGER fail_restore_sales
         BEFORE INSERT ON sales
         BEGIN SELECT RAISE(ABORT, 'induced restore failure'); END;
       ''');
 
-      final backup = buildBackup()
-        ..['sales'] = [
-          {
-            'id': 'restored-sale',
-            'receipt_number': 'REC-R',
-            'cashier_id': 'owner-1',
-            'device_id': 'restored-device',
-            'payment_method': 'CASH',
-            'subtotal_minor_units': 1000,
-            'discount_minor_units': 0,
-            'total_minor_units': 1000,
-            'amount_paid_minor_units': 1000,
-            'change_minor_units': 0,
-            'status': 'COMPLETED',
-            'created_at': DateTime.now().toIso8601String(),
-          },
-        ];
+        final backup = buildBackup()
+          ..['sales'] = [
+            {
+              'id': 'restored-sale',
+              'receipt_number': 'REC-R',
+              'cashier_id': 'owner-1',
+              'device_id': 'restored-device',
+              'payment_method': 'CASH',
+              'subtotal_minor_units': 1000,
+              'discount_minor_units': 0,
+              'total_minor_units': 1000,
+              'amount_paid_minor_units': 1000,
+              'change_minor_units': 0,
+              'status': 'COMPLETED',
+              'created_at': DateTime.now().toIso8601String(),
+            },
+          ];
 
-      await expectLater(
-        DataImporter.importFromJson(
-          db,
-          await writeBackup(backup),
-          requestingUserId: 'owner-1',
-        ),
-        throwsA(anything),
-      );
+        await expectLater(
+          DataImporter.importFromJson(
+            db,
+            await writeBackup(backup),
+            requestingUserId: 'owner-1',
+          ),
+          throwsA(anything),
+        );
 
-      final products = await db.query('products');
-      expect(products, hasLength(1));
-      expect(products.single['id'], 'local-product');
-      expect(await count('sales'), 0);
-      expect(await count('devices'), 1);
-      expect((await db.query('devices')).single['id'], 'device-1');
+        final products = await db.query('products');
+        expect(products, hasLength(1));
+        expect(products.single['id'], 'local-product');
+        expect(await count('sales'), 0);
+        expect(await count('devices'), 1);
+        expect((await db.query('devices')).single['id'], 'device-1');
 
-      // The recovery snapshot is written before the replacement transaction,
-      // so it survives a failed restore and contains the pre-restore row.
-      final recoveryFiles = tempDir
-          .listSync()
-          .whereType<File>()
-          .where((file) =>
-              file.uri.pathSegments.last.startsWith('wholesale_pos_backup_'))
-          .toList();
-      expect(recoveryFiles, isNotEmpty);
-      final recovery =
-          jsonDecode(recoveryFiles.first.readAsStringSync()) as Map;
-      expect(
-        ((recovery['products'] as List).single as Map)['id'],
-        'local-product',
-      );
-    });
+        // The recovery snapshot is written before the replacement transaction,
+        // so it survives a failed restore and contains the pre-restore row.
+        final recoveryFiles = tempDir
+            .listSync()
+            .whereType<File>()
+            .where(
+              (file) => file.uri.pathSegments.last.startsWith(
+                'wholesale_pos_backup_',
+              ),
+            )
+            .toList();
+        expect(recoveryFiles, isNotEmpty);
+        final recovery =
+            jsonDecode(recoveryFiles.first.readAsStringSync()) as Map;
+        expect(
+          ((recovery['products'] as List).single as Map)['id'],
+          'local-product',
+        );
+      },
+    );
 
     test('a foreign-key violation also rolls the whole restore back', () async {
       await db.insert('products', {

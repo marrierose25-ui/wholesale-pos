@@ -1,7 +1,8 @@
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/sales.dart';
+
 import '../../api/cloud_api_client.dart';
 import '../reporting/cloud_reporting_repository.dart';
-import 'package:pos_core/sales.dart';
 
 /// Web/PWA [SaleRepository] over the `pos-api` Edge Function.
 ///
@@ -31,10 +32,25 @@ class CloudSaleRepository implements SaleRepository {
   /// this check catches any remaining mismatch at the client boundary.
   @override
   Future<void> saveSale(Sale sale) async {
-    final json = await _api.call('insert_sale', {
-      'sale': sale.toMap(),
-      'items': sale.items.map((item) => item.toMap()).toList(),
-    });
+    final Map<String, dynamic> json;
+    try {
+      json = await _api.call('insert_sale', {
+        'sale': sale.toMap(),
+        'items': sale.items.map((item) => item.toMap()).toList(),
+      });
+    } on CloudApiException catch (error) {
+      final response = error.response;
+      if (response != null && _isInventoryConflict(response)) {
+        throw CloudInventoryConflictException(
+          saleId: (response['id'] as String?) ?? sale.id,
+          inventoryStatus:
+              response['inventory_status'] as String? ?? 'CONFLICT',
+          conflictIds: _conflictIds(response['conflict_ids']),
+          statusCode: error.statusCode,
+        );
+      }
+      rethrow;
+    }
     final booked = json['id'];
     if (booked is! String || booked != sale.id) {
       throw CloudApiException(
@@ -42,7 +58,21 @@ class CloudSaleRepository implements SaleRepository {
         'Nothing was recorded — check the receipt number and try again.',
       );
     }
+    if (_isInventoryConflict(json)) {
+      throw CloudInventoryConflictException(
+        saleId: sale.id,
+        inventoryStatus: json['inventory_status'] as String? ?? 'CONFLICT',
+        conflictIds: _conflictIds(json['conflict_ids']),
+      );
+    }
   }
+
+  static bool _isInventoryConflict(Map<String, dynamic> json) =>
+      json['inventory_status'] == 'CONFLICT' ||
+      json['inventory_status'] == 'UNRECONCILED';
+
+  static List<String> _conflictIds(Object? value) =>
+      value is List ? value.whereType<String>().toList() : const [];
 
   @override
   Future<String> nextReceiptNumber({String? userId}) async {
@@ -220,4 +250,24 @@ class CloudSaleRepository implements SaleRepository {
   }
 
   static int _asInt(Object? value) => (value as num?)?.toInt() ?? 0;
+}
+
+/// The server preserved the sale, but its inventory deduction is not fully
+/// applied. Callers must surface this as a reconciliation issue, not as a
+/// successfully synchronized inventory sale.
+class CloudInventoryConflictException extends CloudApiException {
+  final String saleId;
+  final String inventoryStatus;
+  final List<String> conflictIds;
+
+  CloudInventoryConflictException({
+    required this.saleId,
+    required this.inventoryStatus,
+    required this.conflictIds,
+    int? statusCode,
+  }) : super(
+         'The sale was preserved, but its inventory deduction is conflicted. '
+         'An owner must reconcile it before it can be treated as synchronized.',
+         statusCode: statusCode,
+       );
 }

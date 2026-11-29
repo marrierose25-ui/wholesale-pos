@@ -1,21 +1,20 @@
 # SQL File Inventory — Wholesale POS
 
-**Purpose:** Classify every SQL file outside `supabase/migrations/` as the single source of truth for server schema, resolving the ambiguity between `docs/postgres_schema.sql` and `supabase/migrations/`.
+**Purpose:** Classify every SQL file outside `backend/supabase/migrations/` as the single source of truth for server schema, resolving the ambiguity between `docs/postgres_schema.sql` and `backend/supabase/migrations/`.
 
-**Date:** 2026-11-21
+**Date:** 2026-11-28
 
 ---
 
-## Authoritative Source: `supabase/migrations/`
+## Authoritative Source: `backend/supabase/migrations/`
 
 | Property | Value |
 | --- | --- |
-| **Location** | `supabase/migrations/` |
-| **File count** | 10 timestamped migration files |
-| **Filenames** | `20261031000000`, `20261031010000`, `20261031020000`, `20261031030000`, `20261031040000`, `20261031050000`, `20261031060000`, `20261031070000`, `20261111000000`, `20261111000001` |
-| **Newest file** | `20261111000000` (2026-11-11) |
-| **Authority** | **Authoritative** — these are the deployed Supabase migration history. All schema changes to the live Supabase project must go through these files. |
-| **Modification policy** | **Never modify, never delete.** Part of Supabase migration history. |
+| **Location** | `backend/supabase/migrations/` |
+| **File count** | 21 forward-only timestamped migration files |
+| **Newest file** | `20261215000000_pos_inventory_sync_void.sql` |
+| **Authority** | **Authoritative** — all server schema changes must go through these files. Remote deployment state must be verified independently. |
+| **Modification policy** | Never rewrite applied migration history. Add a new migration for every schema change. |
 
 **How to use:** When adding a new table, column, or constraint, create a new timestamped migration file in this directory using the Supabase CLI (`supabase migration add <name>`). Do not edit existing files.
 
@@ -27,9 +26,9 @@
 | --- | --- |
 | **Location** | `docs/postgres_schema.sql` |
 | **File count** | 1 file |
-| **Authority** | **Reference only** — manually maintained DDL script, **not deployed** to Supabase. Stale compared to `supabase/migrations/`. |
+| **Authority** | **Reference only** — manually maintained DDL script, **not deployed** to Supabase. Stale compared to `backend/supabase/migrations/`. |
 | **Purpose** | Historical reference; snapshot of schema at a point in time. Useful for understanding schema evolution, but not for deploying changes. |
-| **Modification policy** | May be updated to reflect the current schema, but must always direct readers to `supabase/migrations/` as the authoritative source. |
+| **Modification policy** | May be updated for reference, but must always direct readers to `backend/supabase/migrations/` as the authoritative source. |
 
 **Note:** This file exists in parallel with `supabase/migrations/` because schema changes were historically applied both via the Supabase dashboard/manual SQL and via migration files. This is the root cause of the "two sources of truth" ambiguity.
 
@@ -70,15 +69,15 @@
 
 ---
 
-## Stray Temp Directory: `supabase/supabase/.temp/`
+## Local Supabase Temp Directory: `backend/supabase/.temp/`
 
 | Property | Value |
 | --- | --- |
-| **Location** | `supabase/supabase/.temp/` |
-| **Authority** | **Document only** — stray nested temp directory inside the supabase folder. |
-| **Contents** | Not applicable — directory exists but should not be modified. |
-| **Purpose** | Documented as a historical artifact; do not modify, move, or delete. |
-| **Modification policy** | **Do not modify.** Document its existence but treat as unrelated to the authoritative schema. |
+| **Location** | `backend/supabase/.temp/` |
+| **Authority** | **Local tooling only** — generated Supabase CLI state, not schema authority. |
+| **Contents** | Local project/runtime metadata. |
+| **Purpose** | Scratch state for local Supabase commands. |
+| **Modification policy** | Do not commit or treat it as migration history. |
 
 ---
 
@@ -86,10 +85,10 @@
 
 | Category | Path Pattern | File Count | Authority | Action |
 | --- | --- | --- | --- | --- |
-| **Authoritative migrations** | `supabase/migrations/*` | 9 | **Supreme** — deployed schema; never modify/delete | Use Supabase CLI for changes |
+| **Authoritative migrations** | `backend/supabase/migrations/*` | 21 | **Supreme** — schema source; never rewrite applied history | Add a forward-only migration |
 | **Manual DDL snapshot** | `docs/postgres_schema.sql` | 1 | **Reference only** — not deployed | Update to reference migrations dir; add note |
 | **Historical scripts** | `docs/*.sql` (16 files) | 16 | **Historical reference** | Do not delete; may update for accuracy |
-| **Stray temp dir** | `supabase/supabase/.temp/` | 1 dir | **Document only** | Do not modify; document existence |
+| **Local temp dir** | `backend/supabase/.temp/` | 1 dir | **Local tooling only** | Do not commit or treat as migration history |
 
 ---
 
@@ -97,19 +96,19 @@
 
 **Problem:** The server schema has two documented sources:
 
-1. `supabase/migrations/` — 9 timestamped migration files (authoritative, deployed)
+1. `backend/supabase/migrations/` — 21 forward-only timestamped migration files (authoritative; remote application state is separate)
 2. `docs/postgres_schema.sql` — 1 manual DDL script (reference only, not deployed)
 
-**Resolution:** `supabase/migrations/` is the **single source of truth** for the live Supabase schema. All documentation, deployment scripts, and reader queries must reference `supabase/migrations/` as authoritative.
+**Resolution:** `backend/supabase/migrations/` is the **single source of truth** for the Supabase schema. All documentation, deployment scripts, and reader queries must reference it as authoritative.
 
 **Required updates to other docs:**
 
-- `docs/DATABASE.md`: Add note directing readers to `supabase/migrations/` as the authoritative source for server schema
-- `docs/architecture/current-state.md`: Reference `supabase/migrations/` for schema version and table inventory
+- `docs/DATABASE.md`: Direct readers to `backend/supabase/migrations/` for server schema
+- `docs/architecture/current-state.md`: Reference `backend/supabase/migrations/` for schema and migration state
 - Any other doc mentioning `docs/postgres_schema.sql` as the server DDL source must be updated
 
 **What NOT to do:**
 
-- Do not move schema changes from `docs/postgres_schema.sql` to `supabase/migrations/` retroactively — this would alter migration history
-- Do not delete any SQL files in `docs/` or `supabase/migrations/`
-- Do not modify the content of `supabase/migrations/` files
+- Do not move schema changes from `docs/postgres_schema.sql` to `backend/supabase/migrations/` retroactively — this would alter migration history
+- Do not delete any SQL files in `docs/` or `backend/supabase/migrations/`
+- Do not rewrite applied migration history

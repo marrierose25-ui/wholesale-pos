@@ -462,11 +462,16 @@ class SqfliteInventoryRepository
       limit: 1,
     );
     if (rows.isEmpty) return;
+    final row = Map<String, Object?>.from(rows.first);
+    // SQLite stores booleans as 0/1, while PostgREST and the cloud schema use
+    // JSON booleans. Normalize at the outbox boundary so store eligibility has
+    // the same representation in both sync directions.
+    row['pos_direct_deduction'] = row['pos_direct_deduction'] == 1;
     await SyncOutbox.upsertRow(
       txn,
       entityType: SyncEntities.store,
       entityId: storeId,
-      row: rows.first,
+      row: row,
     );
   }
 
@@ -507,4 +512,14 @@ class SqfliteInventoryRepository
       row: rows.first,
     );
   }
+}
+
+/// POS-facing compatibility name for the finalized SQLite implementation.
+///
+/// The cashier UI was published against this constructor name while the
+/// backend repository was still being integrated. This subclass keeps that
+/// wiring on the same tested lookup and stock implementation instead of a
+/// temporary empty repository stub.
+class SqflitePosInventoryRepository extends SqfliteInventoryRepository {
+  SqflitePosInventoryRepository(Database db) : super(db);
 }

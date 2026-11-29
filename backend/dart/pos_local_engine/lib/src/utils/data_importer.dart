@@ -72,7 +72,9 @@ class DataImporter {
         ? data['void_requests'] as List
         : <dynamic>[];
     // Inventory tables arrived in schema 23; older backups simply start empty.
-    final stores = data['stores'] is List ? data['stores'] as List : <dynamic>[];
+    final stores = data['stores'] is List
+        ? data['stores'] as List
+        : <dynamic>[];
     final storeInventory = data['store_inventory'] is List
         ? data['store_inventory'] as List
         : <dynamic>[];
@@ -107,18 +109,20 @@ class DataImporter {
         .toList();
     if (presentPicklistTables.isNotEmpty &&
         presentPicklistTables.length != expectedPicklistTables.length) {
-      throw Exception(
-        'Backup contains an incomplete set of warehouse tables.',
-      );
+      throw Exception('Backup contains an incomplete set of warehouse tables.');
     }
     if (backupVersion < 20 &&
-        const ['picklists', 'picklist_items', 'picklist_customers']
-            .any(data.containsKey)) {
+        const [
+          'picklists',
+          'picklist_items',
+          'picklist_customers',
+        ].any(data.containsKey)) {
       throw Exception(
         'Backup version predates warehouse tables but contains warehouse data.',
       );
     }
-    final replacePicklistTables = backupVersion < 20 ||
+    final replacePicklistTables =
+        backupVersion < 20 ||
         presentPicklistTables.length == expectedPicklistTables.length;
     List<dynamic> readPicklistTable(String table) {
       if (!data.containsKey(table)) return <dynamic>[];
@@ -300,9 +304,9 @@ class DataImporter {
     final users = data['users'] as List;
     if (!users.any(
       (row) =>
-            row['id'] == requestingUserId &&
-            row['role'] == 'OWNER' &&
-            row['is_active'] == 1,
+          row['id'] == requestingUserId &&
+          row['role'] == 'OWNER' &&
+          row['is_active'] == 1,
     )) {
       throw Exception(
         'Backup must retain the active owner performing the restore.',
@@ -464,7 +468,10 @@ class DataImporter {
       }
       if (replacePicklistTables) {
         for (var row in picklistCustomers) {
-          await txn.insert('picklist_customers', Map<String, dynamic>.from(row));
+          await txn.insert(
+            'picklist_customers',
+            Map<String, dynamic>.from(row),
+          );
         }
         for (var row in picklists) {
           await txn.insert('picklists', Map<String, dynamic>.from(row));

@@ -1,5 +1,5 @@
 -- ⚠️ HISTORICAL / SUPERSEDED snapshot. Do NOT apply this file to production.
--- Current source of truth: backend/supabase/migrations/ (14 timestamped files).
+-- Current source of truth: backend/supabase/migrations/ (21 timestamped files).
 -- This snapshot contains pre-fix function bodies and predates the current
 -- Request 2 / Request 3 migration chain. Production migration state must be
 -- checked from the linked project's remote schema_migrations table; this file

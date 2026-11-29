@@ -29,6 +29,9 @@ const OWNER_ONLY = new Set([
   // request (items, totals, customer). That is an owner surface: a cashier
   // could otherwise read every other operator's sales from the Register tab.
   "list_void_requests",
+  // Inventory conflicts expose sale, store, product, and reconciliation data.
+  "list_inventory_conflicts",
+  "resolve_inventory_conflict",
   // Account administration + credential/status mutations.
   "reset_password",
   "set_user_active",
@@ -52,10 +55,10 @@ const ACTION_FEATURES: Record<string, string[]> = {
   revenue_trend: ["dashboard"],
   // POS / products
   list_products: ["pos"],
-  save_product: ["pos"],
-  update_product: ["pos"],
-  deactivate_product: ["pos"],
-  reactivate_product: ["pos"],
+  save_product: ["inventory"],
+  update_product: ["inventory"],
+  deactivate_product: ["inventory"],
+  reactivate_product: ["inventory"],
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
   list_sellable_stores: ["pos"],
@@ -161,6 +164,8 @@ async function checkAuthorization(
       canSeePicklistMoney: actor.role === OWNER ||
         actor.permissions.includes("warehouse") ||
         actor.permissions.includes("warehouse_fill"),
+      canSeePurchasePrice: actor.role === OWNER ||
+        actor.permissions.includes("inventory"),
       deviceId: null, // set by caller
     },
   };

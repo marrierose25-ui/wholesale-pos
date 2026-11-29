@@ -3,6 +3,7 @@ export interface Ctx {
   userId: string;
   role: string;
   canSeePicklistMoney: boolean;
+  canSeePurchasePrice: boolean;
   deviceId: string | null;
 }
 

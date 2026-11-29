@@ -559,6 +559,8 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "set_store_pos_deduction",
   "delete_store",
   "list_inventory",
+  "list_inventory_conflicts",
+  "resolve_inventory_conflict",
   "create_inventory_product",
   "save_product_image",
   "dashboard_summary",

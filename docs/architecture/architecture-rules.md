@@ -35,29 +35,17 @@
 
 | Detail | Enforcement |
 | --- | --- |
-| **`backend/supabase/migrations/` is the single authoritative source for the live Supabase schema** | 6 timestamped migration files (newest: `20261128000001`; production baseline `20261030000000` + H1 void hardening `20261125`–`20261127` + Request 2 licensing/rate-limit `20261128`); all schema changes must go through these files |
-| **`docs/postgres_schema.sql` is reference only** | Manually maintained DDL script; not deployed to Supabase; stale compared to `backend/supabase/migrations/` |
-| **`docs/*.sql` (17 files) are historical reference only** | Parallel set to `backend/supabase/migrations/`; not deployed; do not delete per Stage 9 constraint |
-| **Documentation must reference `backend/supabase/migrations/` as authoritative** | All docs referencing server schema must direct readers to `backend/supabase/migrations/` |
-| **Schema version:** | `schemaVersion = 26` defined in `backend/dart/pos_local_engine/lib/src/database/local_database.dart` — one definition only |
-| **`supabase/migrations/` is the single authoritative source for the live Supabase schema** | 9 timestamped migration files (newest: `20261111000000`); all schema changes must go through these files |
-| **`docs/postgres_schema.sql` is reference only** | Manually maintained DDL script; not deployed to Supabase; stale compared to `supabase/migrations/` |
-| **`docs/*.sql` (16 files) are historical reference only** | Parallel set to `supabase/migrations/`; not deployed; do not delete per Stage 9 constraint |
-| **Documentation must reference `supabase/migrations/` as authoritative** | All docs referencing server schema must direct readers to `supabase/migrations/` |
-| **Schema version:** | `schemaVersion = 26` defined in `backend/dart/pos_local_engine/lib/src/database/local_database.dart` — one definition only |
+| **`backend/supabase/migrations/` is the single authoritative source for the live Supabase schema** | 21 forward-only timestamped migrations; newest POS inventory migration: `20261215000000_pos_inventory_sync_void.sql` |
+| **`docs/postgres_schema.sql` and `docs/*.sql` are historical reference only** | Not deployed; never rewrite migration history to hide a schema change |
+| **Documentation must reference `backend/supabase/migrations/` as authoritative** | Cold replay and SQL integrity/concurrency gates run against the replayed schema |
 
-### Rule L4: One `schemaVersion = 26` definition only
+### Rule L4: One `schemaVersion = 28` definition only
 
 | Detail | Enforcement |
 | --- | --- |
-| **The single source of truth for SQLite schema version is `backend/dart/pos_local_engine/lib/src/database/local_database.dart`** | `LocalDatabase.schemaVersion = 26` (defined once in `pos_local_engine`) |
-| **No other file should define or override `schemaVersion`** | All documentation claims must align with v23 |
-| **DATABASE.md claims must be corrected:** | Title: "schema version 23"; Body: "currently 23" |
-| **Other docs referencing schema versions must be updated** | Any doc claiming v9, v14, or any version ≠ 23 must be corrected |
-| **The single source of truth for SQLite schema version is `frontend/lib/core/database/local_database.dart`** | `LocalDatabase.schemaVersion = 26` |
-| **No other file should define or override `schemaVersion`** | All documentation claims must align with v22 |
-| **DATABASE.md claims must be corrected:** | Title: "schema version 22" (was "9"); Body: "currently 22" (was "14") |
-| **Other docs referencing schema versions must be updated** | Any doc claiming v9, v14, or any version ≠ 22 must be corrected |
+| **The single source of truth for SQLite schema version is `backend/dart/pos_local_engine/lib/src/database/local_database.dart`** | `LocalDatabase.schemaVersion = 28` (defined once in `pos_local_engine`) |
+| **No other file should define or override `schemaVersion`** | Documentation and schema snapshots must align with v28 |
+| **Migrations are forward-only and atomic** | Preserve manual/historical sales, inventory, backups, and movement identities |
 
 ### Rule L5: Transaction inventory must remain 38
 
@@ -136,6 +124,17 @@
 | **Per-shop random password** | Each shop gets a unique random password at onboarding; never the same across installations |
 | **Do not modify demo account behavior** | Per STRICT SOURCE PROTECTION |
 
+### Rule S6: POS stock movement integrity
+
+| Detail | Enforcement |
+| --- | --- |
+| **One balance source of truth** | `store_inventory.on_hand_milliunits`; movements are append-only audit/replay records |
+| **Stable identity per sale line and kind** | `stock:<sale_item_id>:deduct` and `stock:<sale_item_id>:restore`; local and cloud uniqueness enforced |
+| **No negative stock** | Conditional local updates, PostgreSQL row locks/checks, and rollback on insufficient direct-sale stock |
+| **Offline shortage is explicit** | Preserve the sale, record a rejected movement + persisted conflict, and defer rather than acknowledge sync |
+| **Void uses original deduction** | Restore exact store/product/quantity once; manual/historical null-store lines are no-ops |
+| **Warehouse boundary** | Only `stores.pos_direct_deduction = true` may use ordinary POS deduction; no inferred store type |
+
 ---
 
 ## Security Rules
@@ -197,6 +196,14 @@
 | **Audit records include customer_id partitioning** | Enables cross-tenant audit queries |
 | **Do not remove or modify audit emission** | Per STRICT SOURCE PROTECTION |
 
+### Rule Sc7: Narrow POS inventory authorization
+
+| Detail | Enforcement |
+| --- | --- |
+| **POS users may search sellable stock** | `list_sellable_stores` and `search_pos_products` require only `pos` and remain tenant/store scoped |
+| **POS permission grants no management mutation** | Catalogue mutations, stock changes, store classification, and conflict resolution require `inventory` or owner-only authorization |
+| **Purchase price is not cashier-facing** | `Ctx.canSeePurchasePrice` controls SQL projection and defensive response stripping |
+
 ---
 
 ## Files That Must NOT Be Modified
@@ -205,16 +212,13 @@ Per STRICT SOURCE PROTECTION, the following must remain unchanged:
 
 | Category | Files | Reason |
 | --- | --- | --- |
-| **SQL migrations** | `backend/supabase/migrations/` (6 files) | Append-only once applied to a shared environment; the Stage 5 chain (baseline + H1 + Request 2) is still unmerged branch work |
-| **Database schema** | `backend/dart/pos_local_engine/lib/src/database/local_database.dart` | Actual schema v22; only documentation may change |
-| **TypeScript handlers** | `backend/supabase/functions/{pos-api,sync,licensing}/` | Modular router + `modules/*`/`shared/*`; the public action contract must not change, but Stage 5 legitimately hardened licensing/device-management internals (owner-gated device actions, durable rate limits, device-license proofs) — earlier "handlers are frozen" wording was a Stage-9-era constraint, now superseded |
-| **SQL migrations** | `supabase/migrations/` (9 files) | Never modify, never delete; part of Supabase migration history |
-| **Database schema** | `frontend/lib/core/database/local_database.dart` | Actual schema v22; only documentation may change |
-| **TypeScript handlers** | `supabase/functions/pos-api/` | All Stage 8 changes already made; no further edits |
-| **API contracts** | pos-api action signatures | Verified unchanged by Stage 8 |
-| **Sync implementation** | sync backends, pull applier | Verified unchanged by Stage 7 |
-| **Licensing implementation** | Ed25519 license validator, device activation | Verified unchanged by Stage 7 |
-| **Business logic** | All `frontend/lib/core/` production code | No production code changes allowed |
+| **Applied SQL migrations** | `backend/supabase/migrations/` | Never rewrite applied history; add a forward-only migration and never apply it to production without approval |
+| **Database schema** | `backend/dart/pos_local_engine/lib/src/database/local_database.dart` | Schema v28 changes require an atomic `_onUpgrade` step, compatibility tests, and backup/restore coverage |
+| **TypeScript handlers** | `backend/supabase/functions/{pos-api,sync,licensing}/` | Changes require authorization review, Deno checks/tests, and documentation; public contracts remain compatible |
+| **API contracts** | pos-api action signatures | No breaking rename or reinterpretation; additive conflict/lookup fields are allowed |
+| **Sync implementation** | sync backends, pull applier | Changes must preserve outbox, idempotency, cursor, and no-data-loss guarantees |
+| **Licensing implementation** | Ed25519 license validator, device activation | Out of scope unless separately authorized |
+| **Agent 1 UI files** | `frontend/lib/features/sales/sales_screen.dart` and POS screen widget tests | Owned by the independent cashier-interface agent; backend work must not modify them |
 | **Secrets** | Any actual secrets/credentials | Never document actual secrets |
 | **Shell implementations** | `main.dart`, `app_shell.dart` | Duplicated navigation preserved as-is; convergence deferred |
 | **Layering violations** | 5 files where core → features imports | Pre-existing findings; preserved as-is per Stage 9 constraints |
@@ -257,9 +261,11 @@ Before any code change or stage progression, verify:
 - [ ] `flutter test` — PASS (see verification-history.md for current counts)
 - [ ] `flutter build web --release -t lib/main_web.dart` — PASS
 - [ ] Windows build — PASS
-- [ ] `deno check backend/supabase/functions/{licensing,pos-api,sync}/index.ts` — exit code 0
+- [ ] `deno fmt --check backend/supabase/functions` and `deno check` for all three functions — exit code 0
+- [ ] All licensing, pos-api, and sync Deno tests pass
+- [ ] PostgreSQL cold replay, POS inventory integrity, and two-session concurrency pass
 - [ ] Web graph has zero sqflite/dart:io/path_provider/LocalDatabase imports from `main_web.dart` entry point
-- [ ] `schemaVersion = 26` is the only definition in the codebase
+- [ ] `schemaVersion = 28` is the only definition in the codebase
 - [ ] `backend/supabase/migrations/` is the authoritative source for server schema references
 - [ ] Transaction inventory count = 38 (verified against risk register)
 - [ ] No new shims added since Stage 6.7

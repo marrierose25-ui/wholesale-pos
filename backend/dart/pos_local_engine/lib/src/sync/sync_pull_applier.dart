@@ -38,6 +38,9 @@ class SyncApplyReport {
   final int stores;
   final int storeInventory;
 
+  /// Applied cloud stock movements newly recorded on this device.
+  final int stockMovements;
+
   /// Product photos applied from the cloud (insert or replace). A cloud
   /// tombstone removes the local row and is not counted here.
   final int productImages;
@@ -58,6 +61,7 @@ class SyncApplyReport {
     this.picklistItems = 0,
     this.stores = 0,
     this.storeInventory = 0,
+    this.stockMovements = 0,
     this.productImages = 0,
     this.skipped = 0,
   });
@@ -79,6 +83,7 @@ class SyncApplyReport {
       picklistItems +
       stores +
       storeInventory +
+      stockMovements +
       productImages;
 
   SyncApplyReport operator +(SyncApplyReport other) => SyncApplyReport(
@@ -96,6 +101,7 @@ class SyncApplyReport {
     picklistItems: picklistItems + other.picklistItems,
     stores: stores + other.stores,
     storeInventory: storeInventory + other.storeInventory,
+    stockMovements: stockMovements + other.stockMovements,
     productImages: productImages + other.productImages,
     skipped: skipped + other.skipped,
   );
@@ -110,7 +116,7 @@ class SyncApplyReport {
       'persons: $financeCategories, entries: $financeEntries, '
       'picklists: $picklists, picklistItems: $picklistItems, '
       'stores: $stores, storeInventory: $storeInventory, '
-      'productImages: $productImages, '
+      'stockMovements: $stockMovements, productImages: $productImages, '
       'skipped: $skipped)';
 }
 
@@ -172,6 +178,7 @@ class SyncPullApplier {
         picklistItems = 0,
         stores = 0,
         storeInventory = 0,
+        stockMovements = 0,
         productImages = 0,
         skipped = 0;
 
@@ -224,6 +231,12 @@ class SyncPullApplier {
       );
       saleItems = lines.$1;
       skipped += lines.$2;
+      // Movements foreign-key their sale line. Applying them after sale_items
+      // also guarantees an ordered restoration always sees its deduction.
+      stockMovements = await _applyStockMovements(
+        txn,
+        page.changes['stock_movements'] ?? const [],
+      );
       cash = await _applyCashMovements(
         txn,
         page.changes['cash_movements'] ?? const [],
@@ -256,6 +269,7 @@ class SyncPullApplier {
       picklistItems: picklistItems,
       stores: stores,
       storeInventory: storeInventory,
+      stockMovements: stockMovements,
       productImages: productImages,
       skipped: skipped,
     );
@@ -849,6 +863,7 @@ class SyncPullApplier {
         'id': id,
         'sale_id': saleId,
         'product_id': _str(row['product_id']) ?? '',
+        'stock_store_id': _str(row['stock_store_id']),
         'product_name_snapshot': _str(row['product_name_snapshot']) ?? '',
         'unit_price_snapshot_minor_units': _int(
           row['unit_price_snapshot_minor_units'],
@@ -1302,6 +1317,8 @@ class SyncPullApplier {
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
         'deleted_at': _localIso(row['deleted_at']),
+        // Missing classification on an older cloud row fails closed.
+        'pos_direct_deduction': _int(row['pos_direct_deduction']),
       };
 
       if (!await _exists(txn, 'stores', id)) {
@@ -1349,6 +1366,10 @@ class SyncPullApplier {
           !await _exists(txn, 'products', productId)) {
         continue;
       }
+      final incomingSeq = _int(row['movement_sync_seq']);
+      if (incomingSeq < 0) {
+        throw StateError('Cloud stock has an invalid movement sequence.');
+      }
       final values = <String, Object?>{
         'id': id,
         'store_id': storeId,
@@ -1358,6 +1379,7 @@ class SyncPullApplier {
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
         'deleted_at': _localIso(row['deleted_at']),
+        'movement_sync_seq': incomingSeq,
       };
 
       if (!await _exists(txn, 'store_inventory', id)) {
@@ -1367,14 +1389,51 @@ class SyncPullApplier {
       if (await _hasPending(txn, 'store_inventory', id)) continue;
       final local = await txn.query(
         'store_inventory',
-        columns: const ['updated_at'],
+        columns: const ['updated_at', 'movement_sync_seq'],
         where: 'id = ?',
         whereArgs: [id],
         limit: 1,
       );
-      if (local.isEmpty ||
-          !_outdated(local.first['updated_at'], values['updated_at'])) {
-        continue;
+      if (local.isEmpty) continue;
+      final localSeq = _int(local.first['movement_sync_seq']);
+      final pendingMovements = await txn.query(
+        'stock_movements',
+        columns: const ['id'],
+        where: 'store_id = ? AND product_id = ? AND cloud_seq IS NULL',
+        whereArgs: [storeId, productId],
+        limit: 1,
+      );
+      final anyMovements = await txn.query(
+        'stock_movements',
+        columns: const ['id'],
+        where: 'store_id = ? AND product_id = ?',
+        whereArgs: [storeId, productId],
+        limit: 1,
+      );
+      final hasLocalMovements =
+          pendingMovements.isNotEmpty || anyMovements.isNotEmpty;
+
+      // Before any movement exists, sequence-zero opening-stock snapshots keep
+      // their legacy newest-wins behavior. Afterwards the balance is changed
+      // only by the movement feed or a strictly newer cloud snapshot that has no
+      // unsynchronized local movement which it could already contain.
+      final acceptSnapshot = incomingSeq > localSeq
+          ? pendingMovements.isEmpty
+          : incomingSeq == 0 &&
+                localSeq == 0 &&
+                !hasLocalMovements &&
+                _outdated(local.first['updated_at'], values['updated_at']);
+      final metadataNewer = _outdated(
+        local.first['updated_at'],
+        values['updated_at'],
+      );
+      if (!acceptSnapshot && !metadataNewer) continue;
+
+      if (!acceptSnapshot) {
+        values.remove('on_hand_milliunits');
+        values.remove('movement_sync_seq');
+      } else if (_int(values['on_hand_milliunits']) < 0) {
+        throw StateError('Cloud stock cannot be negative.');
       }
       await _safely(txn, () async {
         await txn.update(
@@ -1387,6 +1446,169 @@ class SyncPullApplier {
       count++;
     }
     return count;
+  }
+
+  /// Applies the ordered, applied-only cloud movement feed exactly once.
+  /// Invalid rows or a projected negative balance abort the page transaction so
+  /// its cursor is not advanced past data that was not safely applied.
+  Future<int> _applyStockMovements(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final saleId = _str(row['sale_id']);
+      final saleItemId = _str(row['sale_item_id']);
+      final kind = _str(row['kind']);
+      final storeId = _str(row['store_id']);
+      final productId = _str(row['product_id']);
+      final quantity = _nullableInt(row['quantity_milliunits']);
+      final cloudSeq = _nullableInt(row['cloud_seq']);
+      final suffix = kind == 'SALE_DEDUCTION'
+          ? 'deduct'
+          : kind == 'VOID_RESTORATION'
+          ? 'restore'
+          : null;
+      if (id == null ||
+          saleId == null ||
+          saleItemId == null ||
+          storeId == null ||
+          productId == null ||
+          suffix == null ||
+          id != 'stock:$saleItemId:$suffix' ||
+          quantity == null ||
+          quantity <= 0 ||
+          cloudSeq == null ||
+          cloudSeq <= 0 ||
+          _str(row['status']) != 'APPLIED') {
+        throw StateError('Cloud returned an invalid applied stock movement.');
+      }
+
+      final lines = await txn.query(
+        'sale_items',
+        columns: const ['sale_id', 'product_id', 'stock_store_id'],
+        where: 'id = ?',
+        whereArgs: [saleItemId],
+        limit: 1,
+      );
+      if (lines.isEmpty ||
+          lines.single['sale_id'] != saleId ||
+          lines.single['product_id'] != productId ||
+          (kind == 'SALE_DEDUCTION' &&
+              lines.single['stock_store_id'] != storeId)) {
+        throw StateError('Stock movement $id does not match its sale line.');
+      }
+      final stock = await txn.query(
+        'store_inventory',
+        columns: const ['id', 'on_hand_milliunits', 'movement_sync_seq'],
+        where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
+        whereArgs: [storeId, productId],
+        limit: 1,
+      );
+      if (stock.isEmpty) {
+        throw StateError('Stock movement $id is missing its live stock row.');
+      }
+      final stockId = stock.single['id'] as String;
+      final watermark = _int(stock.single['movement_sync_seq']);
+      final existing = await txn.query(
+        'stock_movements',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      final values = <String, Object?>{
+        'id': id,
+        'sale_id': saleId,
+        'sale_item_id': saleItemId,
+        'kind': kind,
+        'store_id': storeId,
+        'product_id': productId,
+        'quantity_milliunits': quantity,
+        'occurred_at': _localIso(row['occurred_at']) ?? _nowIso(),
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'created_by': _str(row['created_by']),
+        'cloud_seq': cloudSeq,
+      };
+      final actor = values['created_by'] as String?;
+      if (actor != null) await _ensureUser(txn, actor);
+
+      if (existing.isNotEmpty) {
+        final local = existing.single;
+        final localSeq = _nullableInt(local['cloud_seq']);
+        if (local['sale_id'] != saleId ||
+            local['sale_item_id'] != saleItemId ||
+            local['kind'] != kind ||
+            local['store_id'] != storeId ||
+            local['product_id'] != productId ||
+            _int(local['quantity_milliunits']) != quantity ||
+            (localSeq != null && localSeq != cloudSeq)) {
+          throw StateError(
+            'Stock movement $id has conflicting immutable data.',
+          );
+        }
+        if (localSeq == null) {
+          await txn.update(
+            'stock_movements',
+            {'cloud_seq': cloudSeq},
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        }
+        await _advanceMovementWatermark(txn, stockId, watermark, cloudSeq);
+        continue;
+      }
+
+      if (cloudSeq > watermark) {
+        final onHand = _int(stock.single['on_hand_milliunits']);
+        final next = kind == 'SALE_DEDUCTION'
+            ? onHand - quantity
+            : onHand + quantity;
+        if (next < 0 ||
+            (kind == 'VOID_RESTORATION' &&
+                onHand > 9223372036854775807 - quantity)) {
+          throw StateError('Stock movement $id would corrupt local stock.');
+        }
+        final changed = await txn.update(
+          'store_inventory',
+          {
+            'on_hand_milliunits': next,
+            'movement_sync_seq': cloudSeq,
+            'updated_at': _nowIso(),
+          },
+          where: 'id = ? AND movement_sync_seq = ? AND deleted_at IS NULL',
+          whereArgs: [stockId, watermark],
+        );
+        if (changed != 1) {
+          throw StateError('Local stock changed while applying movement $id.');
+        }
+      }
+      // A sequence already covered by a cloud snapshot needs only its durable
+      // identity locally; applying the delta again would double-deduct.
+      await txn.insert('stock_movements', values);
+      count++;
+    }
+    return count;
+  }
+
+  Future<void> _advanceMovementWatermark(
+    Transaction txn,
+    String stockId,
+    int watermark,
+    int cloudSeq,
+  ) async {
+    if (cloudSeq <= watermark) return;
+    final changed = await txn.update(
+      'store_inventory',
+      {'movement_sync_seq': cloudSeq, 'updated_at': _nowIso()},
+      where: 'id = ? AND movement_sync_seq = ? AND deleted_at IS NULL',
+      whereArgs: [stockId, watermark],
+    );
+    if (changed != 1) {
+      throw StateError(
+        'Local stock changed while advancing its movement cursor.',
+      );
+    }
   }
 
   /// Product photos: one BLOB row per product, applied newest-wins on
@@ -1410,7 +1632,8 @@ class SyncPullApplier {
         if (await _hasPending(txn, 'product_image', productId)) continue;
         // Newest-wins like the upload path: a stale tombstone must not
         // delete a newer local/cloud image.
-        final tombUpdated = _localIso(row['updated_at']) ??
+        final tombUpdated =
+            _localIso(row['updated_at']) ??
             _localIso(row['created_at']) ??
             deletedAt;
         final local = await txn.query(
@@ -1458,7 +1681,8 @@ class SyncPullApplier {
         continue; // malformed payload — skip the row, never the page
       }
       if (bytes.isEmpty) continue;
-      final updatedAt = _localIso(row['updated_at']) ??
+      final updatedAt =
+          _localIso(row['updated_at']) ??
           _localIso(row['created_at']) ??
           _nowIso();
       final createdAt = _localIso(row['created_at']) ?? _nowIso();
@@ -1614,6 +1838,7 @@ class SyncPullApplier {
 
   static int? _nullableInt(Object? value) {
     if (value == null) return null;
+    if (value is bool) return value ? 1 : 0;
     if (value is int) return value;
     if (value is num) return value.toInt();
     return int.tryParse('$value');
@@ -1641,6 +1866,7 @@ class CloudSyncPuller {
     'shifts',
     'sales',
     'sale_items',
+    'stock_movements',
     'cash_movements',
     'void_requests',
     'finance_categories',
@@ -1755,6 +1981,9 @@ class CloudSyncPuller {
     if (raw is! String || raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
+      if (decoded is Map && decoded['seq'] != null) {
+        return {'seq': '${decoded['seq']}'};
+      }
       if (decoded is Map &&
           decoded['received_at'] != null &&
           decoded['id'] != null) {

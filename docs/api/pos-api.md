@@ -1,6 +1,6 @@
 # pos-api Endpoint Inventory
 
-All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{...}}`. Three actions (`login`, `setup_owner`, `has_users`) accept unauthenticated POSTs.
+All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{...}}`. Four actions (`login`, `setup_owner`, `has_users`, `issue_actor_grant`) accept unauthenticated transport; `issue_actor_grant` still requires password and signed-license verification.
 
 ## Auth Module
 
@@ -8,17 +8,19 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | -------- | -------- | -------------- | --------- |
 | `login` | POST | ❌ | Issue JWT |
 | `setup_owner` | POST | ❌ | Bootstrap first user |
-| `has_users` | GET | ❌ | Tenant probe |
-| `change_password` | POST | ✅ | Rotate secret |
+| `has_users` | POST | ❌ | Tenant probe |
+| `issue_actor_grant` | POST | ❌ | Password + license verified device grant for sync |
+| `change_password` | POST | AUTH | Rotate own secret |
 
 ## Catalog Module
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `list_products` | GET | ✅ | Paginated catalog |
-| `save_product` | POST | ✅ | Upsert product |
-| `update_product` | PATCH | ✅ | Partial update |
-| `setProductActive` | POST | ✅ | Toggle active flag |
+| `list_products` | POST | POS | Paginated catalogue; POS-only rows omit purchase price |
+| `save_product` | POST | INVENTORY | Upsert product |
+| `update_product` | POST | INVENTORY | Partial update |
+| `deactivate_product` | POST | INVENTORY | Deactivate product |
+| `reactivate_product` | POST | INVENTORY | Reactivate product |
 
 ## Inventory Module
 
@@ -26,7 +28,15 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | -------- | -------- | -------------- | --------- |
 | `list_sellable_stores` | POST | POS | Live stores explicitly enabled for direct POS deduction |
 | `search_pos_products` | POST | POS | Active products and on-hand stock for one eligible store; excludes purchase prices |
+| `list_stores` | POST | INVENTORY | Manageable tenant stores |
+| `create_store` | POST | INVENTORY | Create a store |
 | `set_store_pos_deduction` | POST | INVENTORY | Explicitly classify a store for ordinary direct POS deduction |
+| `delete_store` | POST | INVENTORY | Delete an empty store |
+| `list_inventory` | POST | INVENTORY | Per-store inventory balances |
+| `create_inventory_product` | POST | INVENTORY | Create a product with initial store stock |
+| `save_product_image` | POST | INVENTORY | Save a product image |
+| `list_inventory_conflicts` | POST | OWNER_ONLY | List persisted inventory conflicts |
+| `resolve_inventory_conflict` | POST | OWNER_ONLY | Record an audited reconciliation decision |
 
 Store eligibility is fail-closed: `stores.pos_direct_deduction` defaults to false,
 and store names, IDs, and balances are never used to infer warehouse behavior.
@@ -36,99 +46,115 @@ The two lookup actions grant no catalogue, stock, or store-management capability
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `insert_sale` | POST | ✅ | Record a sale (+ items) |
-| `search_sales` | GET | ✅ | Filtered history query |
-| `next_receipt_number` | GET | ✅ | Atomic counter increment |
-| `voidSale` | POST | OWNER_ONLY | Finalize void |
-| `requestVoid` | POST | ✅ | Cashier submits void request |
-| `listVoidRequests` | GET | ✅ | Pending requests for owner |
-| `decideVoid` | POST | OWNER_ONLY | Approve/reject request |
+| `insert_sale` | POST | POS | Record a sale; inventory lines deduct atomically |
+| `search_sales` | POST | HISTORY / REGISTER_HISTORY | Filtered history query |
+| `next_receipt_number` | POST | POS | Atomic counter increment |
+| `void_sale` | POST | OWNER_ONLY | Finalize void and restore original-store stock once |
+| `request_void` | POST | POS / HISTORY / REGISTER_HISTORY | Cashier submits void request |
+| `list_void_requests` | POST | OWNER_ONLY | Hydrated pending requests for owner |
+| `approve_void` | POST | OWNER_ONLY | Approve request and restore stock |
+| `reject_void` | POST | OWNER_ONLY | Reject request without stock changes |
+
+`insert_sale` reports `inventory_status` as `MANUAL`, `APPLIED`, `CONFLICT`,
+or `UNRECONCILED`. If the sale was preserved but its stock deduction was rejected
+or remains incomplete, the response is HTTP 409 with the sale `id` and durable
+`conflict_ids`; callers must not report inventory synchronization as successful.
 
 ## Register Module
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `openShift` | POST | ✅ | Start a shift |
-| `closeShift` | POST | ✅ | End a shift with cash count |
-| `getActiveShift` | GET | ✅ | Current shift status |
-| `ensureShift` | POST | ✅ | Auto-open if closed |
-| `addCashMovement` | POST | ✅ | Record deposit/withdrawal |
-| `listCashMovements` | GET | ✅ | Shift cash ledger |
-| `registerSnapshot` | GET | ✅ | Mid-shift snapshot |
-| `shiftSummary` | GET | ✅ | End-of-shift reconciliation |
+| `open_shift` | POST | REGISTER | Start a shift |
+| `close_shift` | POST | REGISTER | End a shift with cash count |
+| `get_shift` | POST | REGISTER | Current shift status |
+| `ensure_shift` | POST | REGISTER | Auto-open if closed |
+| `add_cash_movement` | POST | REGISTER | Record deposit/withdrawal |
+| `list_cash_movements` | POST | REGISTER_HISTORY | Shift cash ledger |
+| `register_snapshot` | POST | REGISTER | Mid-shift snapshot |
+| `shift_summary` | POST | REGISTER | End-of-shift reconciliation |
+| `shift_history` | POST | REGISTER_HISTORY | Cross-shift history |
 
 ## Finance Module
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `createCategory` | POST | ✅ | Add income/expense bucket |
-| `renameCategory` | POST | ✅ | Update name |
-| `deleteCategory` | POST | ✅ | Soft-delete (recycle bin) |
-| `restoreCategory` | POST | ✅ | Restore from recycle bin |
-| `permanentlyDeleteCategory` | POST | OWNER_ONLY | Hard-delete |
-| `addEntry` | POST | ✅ | Create PENDING entry |
-| `updateEntry` | POST | ✅ | Edit amount/note |
-| `markCompleted` | POST | ✅ | Move to COMPLETED |
-| `deleteEntry` | POST | ✅ | Soft-delete entry |
-| `listEntries` | GET | ✅ | Paginated list with filters |
-| `listCategories` | GET | ✅ | All categories incl. recycled |
-| `categorySummary` | GET | ✅ | Per-category totals |
-| `monthlySummary` | GET | ✅ | Monthly income/expense |
-| `reverseEntry` | POST | ✅ | Create offsetting entry |
-| `purgeRecycleBin` | POST | OWNER_ONLY | Clear recycled categories |
+| `finance_categories` | POST | FINANCE | All categories |
+| `finance_deleted_categories` | POST | FINANCE | Recycled categories |
+| `finance_summaries` | POST | FINANCE | Category summaries |
+| `finance_create_category` | POST | FINANCE | Add income/expense bucket |
+| `finance_rename_category` | POST | FINANCE | Update name |
+| `finance_delete_category` | POST | FINANCE | Soft-delete |
+| `finance_restore_category` | POST | FINANCE | Restore from recycle bin |
+| `finance_permanently_delete_category` | POST | FINANCE | Hard-delete category |
+| `finance_add_entry` | POST | FINANCE | Create PENDING entry |
+| `finance_update_entry` | POST | FINANCE | Edit pending entry |
+| `finance_mark_completed` | POST | FINANCE | Move to COMPLETED |
+| `finance_delete_entry` | POST | FINANCE | Soft-delete entry |
+| `finance_search_entries` | POST | FINANCE | Paginated filtered list |
+| `finance_person_totals` | POST | FINANCE | Per-person totals |
 
 ## Warehouse Module
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `createPicklist` | POST | ✅ | New picklist with items |
-| `updatePicklistItems` | POST | ✅ | Bulk update quantities |
-| `updatePicklistItem` | POST | ✅ | Single-line edit |
-| `deletePicklistItem` | POST | ✅ | Remove a line |
-| `deletePicklist` | POST | ✅ | Cancel entire picklist |
-| `toggleItemTaken` | POST | ✅ | Mark single line received |
-| `listPicklists` | GET | ✅ | Paginated, filterable |
-| `getPicklist` | GET | ✅ | Detail + items |
-| `listCustomers` | GET | ✅ | Supplier/customer directory |
-| `upsertCustomer` | POST | ✅ | Add/edit contact |
+| `create_picklist` | POST | WAREHOUSE | New picklist with items |
+| `update_picklist_items` | POST | WAREHOUSE | Bulk update quantities |
+| `update_picklist_item` | POST | WAREHOUSE / WAREHOUSE_FILL | Single-line edit |
+| `delete_picklist_item` | POST | WAREHOUSE / WAREHOUSE_FILL | Remove a line |
+| `delete_picklist` | POST | WAREHOUSE / WAREHOUSE_FILL | Cancel entire picklist |
+| `toggle_picklist_item` | POST | WAREHOUSE / WAREHOUSE_FILL | Toggle received state |
+| `list_picklists` | POST | WAREHOUSE / WAREHOUSE_FILL | Paginated, filterable |
+| `get_picklist_items` | POST | WAREHOUSE / WAREHOUSE_FILL | Detail + items |
+| `get_customers` | POST | WAREHOUSE | Supplier/customer directory |
+| `add_customer` | POST | WAREHOUSE | Add contact |
 
 ## Reporting Module
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `dashboardSummary` | GET | ✅ | KPI tiles |
-| `revenueTrend` | GET | ✅ | Time-series chart data |
-| `reportSummary` | GET | ✅ | Detailed report |
-| `listAudit` | GET | ✅ | Audit log with filters |
+| `dashboard_summary` | POST | DASHBOARD | KPI tiles |
+| `revenue_trend` | POST | DASHBOARD | Time-series chart data |
+| `report_summary` | POST | REPORTS | Detailed report |
+| `list_audit` | POST | AUDIT | Audit log with filters |
 
 ## Users Module
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `listUsers` | GET | ✅ | Tenant users |
-| `createUser` | POST | OWNER_ONLY | Add staff member |
-| `updateUser` | POST | OWNER_ONLY | Edit role/name |
-| `setUserPermissions` | POST | OWNER_ONLY | Toggle feature access |
-| `setUserPhone` | POST | OWNER_ONLY | Update contact number |
-| `setUserActive` | POST | OWNER_ONLY | Activate/deactivate |
-| `deleteUser` | POST | OWNER_ONLY | Soft-delete user |
+| `list_users` | POST | USERS | Tenant users |
+| `create_user` | POST | OWNER_ONLY | Add staff member |
+| `set_user_permissions` | POST | OWNER_ONLY | Toggle feature access |
+| `set_user_phone` | POST | OWNER_ONLY | Update contact number |
+| `reset_password` | POST | OWNER_ONLY | Reset credentials |
+| `set_user_active` | POST | OWNER_ONLY | Activate/deactivate |
+| `delete_user` | POST | OWNER_ONLY | Delete or retain user history |
+
+## Licensing Module
+
+| Action | Method | Requires Auth | Summary |
+| -------- | ------ | ------------ | ------- |
+| `list_devices` | POST | OWNER_ONLY | List device seats |
+| `deactivate_device` | POST | OWNER_ONLY | Revoke a device seat |
 
 ---
 
 ## Action Count Summary
 
-| Module | Unauth | Auth | Owner-only | Total |
-| -------- | -------- | ------ | ------------ | ------- |
-| auth | 3 | 1 | 0 | 4 |
-| catalog | 0 | 4 | 0 | 4 |
-| inventory | 0 | 3 | 0 | 3 |
-| sales | 0 | 4 | 3 | 7 |
-| register | 0 | 8 | 0 | 8 |
-| finance | 0 | 10 | 2 | 12 |
+| Module | Public | Feature/self-service | Owner-only | Total |
+| -------- | ------ | -------------------- | ------------ | ----- |
+| auth | 4 | 1 | 0 | 5 |
+| catalog | 0 | 5 | 0 | 5 |
+| inventory | 0 | 9 | 2 | 11 |
+| sales | 0 | 4 | 4 | 8 |
+| register | 0 | 9 | 0 | 9 |
+| finance | 0 | 14 | 0 | 14 |
 | warehouse | 0 | 10 | 0 | 10 |
 | reporting | 0 | 4 | 0 | 4 |
 | users | 0 | 1 | 6 | 7 |
-| **Total** | **3** | **45** | **11** | **64** |
+| licensing | 0 | 0 | 2 | 2 |
+| **Total** | **4** | **57** | **14** | **75** |
 
 OWNER_ONLY actions reject non-owner roles with HTTP 403 `"Owner access required."`.
-POS and INVENTORY denote feature gates rather than authenticated-only access.
+POS, INVENTORY, and the other uppercase labels denote feature gates rather than
+authenticated-only access. `change_password` is the sole authenticated self-service
+action without a feature gate.

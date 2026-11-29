@@ -76,7 +76,7 @@ void main() {
           SaleItem(
             id: 'item-1',
             saleId: 'sale-1',
-            productId: 'prod-1',
+            productId: 'MANUAL',
             productNameSnapshot: 'Sugar',
             unitPriceSnapshotMinorUnits: 5000,
             quantityText: '1',
@@ -146,7 +146,7 @@ void main() {
         SaleItem(
           id: 'item-3',
           saleId: 'sale-3',
-          productId: 'prod-1',
+          productId: 'MANUAL',
           productNameSnapshot: 'Sugar',
           unitPriceSnapshotMinorUnits: 5000,
           quantityText: '2 boxes',

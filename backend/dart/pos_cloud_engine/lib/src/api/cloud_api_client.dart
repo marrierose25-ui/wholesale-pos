@@ -91,7 +91,11 @@ class CloudApiClient {
       throw CloudApiException('Unexpected response from server.');
     }
     if (decoded['ok'] == true) return decoded;
-    throw CloudApiException((decoded['error'] as String?) ?? 'Request failed.');
+    throw CloudApiException(
+      (decoded['error'] as String?) ?? 'Request failed.',
+      statusCode: res.statusCode,
+      response: decoded,
+    );
   }
 }
 
@@ -99,7 +103,10 @@ class CloudApiClient {
 /// message is always safe to surface directly in the UI.
 class CloudApiException implements Exception {
   final String message;
-  CloudApiException(this.message);
+  final int? statusCode;
+  final Map<String, dynamic>? response;
+
+  CloudApiException(this.message, {this.statusCode, this.response});
   @override
   String toString() => message;
 }

@@ -92,8 +92,7 @@ class FakeInventoryRepository implements InventoryRepository {
           StoreStock(
             storeId: storeId,
             storeName: stores
-                .firstWhere((s) => s.id == storeId,
-                    orElse: () => stores.first)
+                .firstWhere((s) => s.id == storeId, orElse: () => stores.first)
                 .name,
             onHandMilliunits: onHandMilliunits,
             reorderMilliunits: reorderMilliunits,
@@ -150,8 +149,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('InventoryScreen', () {
-    testWidgets('empty state with no stores offers store creation path',
-        (tester) async {
+    testWidgets('empty state with no stores offers store creation path', (
+      tester,
+    ) async {
       final repo = FakeInventoryRepository();
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
@@ -211,15 +211,15 @@ void main() {
       expect(find.text('Berbere'), findsOneWidget);
     });
 
-    testWidgets('product avatar renders image when imageData present',
-        (tester) async {
-      final png = base64Encode(
-        img.encodePng(img.Image(width: 8, height: 8)),
-      );
+    testWidgets('product avatar renders image when imageData present', (
+      tester,
+    ) async {
+      final png = base64Encode(img.encodePng(img.Image(width: 8, height: 8)));
       final repo = FakeInventoryRepository()
         ..stores.add(_store('s1', 'Main'))
-        ..items.add(_item('Berbere', onHand: 8000, reorder: 2000,
-            imageData: png));
+        ..items.add(
+          _item('Berbere', onHand: 8000, reorder: 2000, imageData: png),
+        );
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
       // The avatar is a CircleAvatar/Container with a MemoryImage; finding
@@ -227,21 +227,24 @@ void main() {
       expect(find.text('Berbere'), findsOneWidget);
     });
 
-    testWidgets('store management button opens StoresScreen and creates a store',
-        (tester) async {
-      final repo = FakeInventoryRepository()
-        ..stores.add(_store('s1', 'Main'));
-      await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
-      await tester.pumpAndSettle();
-      // The bag icon button opens store management.
-      await tester.tap(find.byIcon(CupertinoIcons.bag).first);
-      await tester.pumpAndSettle();
-    });
+    testWidgets(
+      'store management button opens StoresScreen and creates a store',
+      (tester) async {
+        final repo = FakeInventoryRepository()
+          ..stores.add(_store('s1', 'Main'));
+        await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
+        await tester.pumpAndSettle();
+        // The bag icon button opens store management.
+        await tester.tap(find.byIcon(CupertinoIcons.bag).first);
+        await tester.pumpAndSettle();
+      },
+    );
   });
 
   group('StoresScreen', () {
-    testWidgets('lists stores and creates a new one via dialog',
-        (tester) async {
+    testWidgets('lists stores and creates a new one via dialog', (
+      tester,
+    ) async {
       final repo = FakeInventoryRepository()
         ..stores.add(_store('s1', 'Main Branch'));
       await tester.pumpWidget(
@@ -274,8 +277,7 @@ void main() {
     }
 
     testWidgets('step 1 requires name before advancing', (tester) async {
-      final repo = FakeInventoryRepository()
-        ..stores.add(_store('s1', 'Main'));
+      final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
       await openWizard(tester, repo);
       // Step 1: leave name empty, tap Next.
       await tester.tap(find.text('Next'));
@@ -284,8 +286,7 @@ void main() {
     });
 
     testWidgets('back navigation preserves entered values', (tester) async {
-      final repo = FakeInventoryRepository()
-        ..stores.add(_store('s1', 'Main'));
+      final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
       await openWizard(tester, repo);
       // Fill name + prices on step 1.
       final fields = find.byType(TextField);
@@ -312,8 +313,12 @@ void main() {
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
       // With zero stores the step shows the create-store path, not a picker.
-      expect(find.text('No stores yet. Create one first — your product details are kept.'),
-          findsOneWidget);
+      expect(
+        find.text(
+          'No stores yet. Create one first — your product details are kept.',
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.text('Create a store'));
       await tester.pumpAndSettle();
       // The inline dialog asks for a store name and saves through the repo.
@@ -324,28 +329,30 @@ void main() {
       expect(repo.stores.any((s) => s.name == 'Branch Office'), isTrue);
     });
 
-    testWidgets('double-submit prevention: Done tapped twice calls create once',
-        (tester) async {
-      final repo = FakeInventoryRepository()
-        ..stores.add(_store('s1', 'Main'));
-      // Slow the create so the second tap lands while _saving is true.
-      final gate = Completer<void>();
-      repo.createGate = gate.future;
-      await openWizard(tester, repo);
-      // Fill the wizard: name, unit, prices, store, quantities.
-      await _fillWizard(tester, repo);
-      final done = find.text('Done');
-      await tester.tap(done);
-      await tester.tap(done, warnIfMissed: false);
-      gate.complete();
-      await tester.pumpAndSettle();
-      expect(repo.createCalls, 1);
-    });
+    testWidgets(
+      'double-submit prevention: Done tapped twice calls create once',
+      (tester) async {
+        final repo = FakeInventoryRepository()
+          ..stores.add(_store('s1', 'Main'));
+        // Slow the create so the second tap lands while _saving is true.
+        final gate = Completer<void>();
+        repo.createGate = gate.future;
+        await openWizard(tester, repo);
+        // Fill the wizard: name, unit, prices, store, quantities.
+        await _fillWizard(tester, repo);
+        final done = find.text('Done');
+        await tester.tap(done);
+        await tester.tap(done, warnIfMissed: false);
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(repo.createCalls, 1);
+      },
+    );
 
-    testWidgets('successful Done closes only the wizard and keeps Inventory',
-        (tester) async {
-      final repo = FakeInventoryRepository()
-        ..stores.add(_store('s1', 'Main'));
+    testWidgets('successful Done closes only the wizard and keeps Inventory', (
+      tester,
+    ) async {
+      final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
       await openWizard(tester, repo);
       await _fillWizard(tester, repo);
       await tester.tap(find.text('Done'));
@@ -357,22 +364,22 @@ void main() {
       expect(find.text('Berbere'), findsOneWidget);
     });
 
-    testWidgets('image picker cancellation keeps image optional',
-        (tester) async {
+    testWidgets('image picker cancellation keeps image optional', (
+      tester,
+    ) async {
       // Mock the image_picker platform channel: pickImage returns null
       // (user cancelled), which must leave the wizard usable.
       const channel = MethodChannel('plugins.flutter.io/image_picker');
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'pickImage') return null;
-        return null;
-      });
+            if (call.method == 'pickImage') return null;
+            return null;
+          });
       addTearDown(() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(channel, null);
       });
-      final repo = FakeInventoryRepository()
-        ..stores.add(_store('s1', 'Main'));
+      final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
       await openWizard(tester, repo);
       // Tap the photo affordance; cancellation must not break the step.
       final photoBtn = find.textContaining('photo', findRichText: true);

@@ -72,6 +72,20 @@ class SupabaseSyncBackend implements SyncBackend {
           'syncing this data; the outbox entry remains queued.',
         );
       }
+      if (entry.entityType == SyncEntities.sale) {
+        final payload = entry.payload;
+        final items = payload['items'];
+        final hasInventory =
+            items is List &&
+            items.any((item) => item is Map && item['product_id'] != 'MANUAL');
+        if (hasInventory || entry.operation == SyncOperations.delete) {
+          throw UnsupportedError(
+            'The legacy Supabase sync backend cannot safely synchronize '
+            'inventory-linked sales or sale deletion. Configure the licensed '
+            'sync gateway; the outbox entry remains queued.',
+          );
+        }
+      }
       if (entry.operation != SyncOperations.upsert &&
           entry.operation != SyncOperations.delete) {
         throw UnsupportedError(

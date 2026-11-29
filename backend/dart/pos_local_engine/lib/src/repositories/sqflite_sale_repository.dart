@@ -117,13 +117,21 @@ class SqfliteSaleRepository implements SaleRepository {
     }
 
     final milliunits = item.billingQuantityMilliunits;
-    if (item.stockStoreId != null &&
-        (item.productId.trim().isEmpty ||
-            item.productId == 'MANUAL' ||
-            milliunits == null ||
-            milliunits <= 0)) {
+    if (item.productId == 'MANUAL') {
+      if (item.stockStoreId != null) {
+        throw Exception('Manual sale lines cannot select an inventory store.');
+      }
+    } else if (item.productId.trim().isEmpty ||
+        item.stockStoreId == null ||
+        milliunits == null ||
+        milliunits <= 0) {
+      // Historical rows without a store still load, restore and sync through
+      // their dedicated paths. A newly recorded real-product sale must identify
+      // the store whose stock backs it rather than silently becoming inventory-
+      // free.
       throw Exception(
-        'Inventory-linked sale lines require a product and positive quantity.',
+        'Inventory-linked sale lines require a product, selected store, and '
+        'positive quantity.',
       );
     }
     if (milliunits != null) {

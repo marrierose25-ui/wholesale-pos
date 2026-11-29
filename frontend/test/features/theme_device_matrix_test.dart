@@ -101,7 +101,7 @@ void main() {
           SaleItem(
             id: 'item-1',
             saleId: 'sale-1',
-            productId: 'prod-1',
+            productId: 'MANUAL',
             productNameSnapshot: 'Super Sugar 1kg (bulk carton pack)',
             unitPriceSnapshotMinorUnits: 5000,
             quantityText: '1',
@@ -172,16 +172,20 @@ void main() {
   });
 
   final screens = <String, Widget Function(Brightness)>{
-    'Login': (_) =>
-        LoginScreen(userRepository: SqfliteUserRepository(db), onLoginSuccess: (_) {}),
+    'Login': (_) => LoginScreen(
+      userRepository: SqfliteUserRepository(db),
+      onLoginSuccess: (_) {},
+    ),
     'Activation': (_) => ActivationScreen(
       onActivated: () {},
       hardwareIdProvider: () async => 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-1111-2222',
       showCodeEntry: true,
       onActivateWithCode: (_) async => null,
     ),
-    'Dashboard': (_) =>
-        DashboardScreen(saleRepository: SqfliteSaleRepository(db), currentUser: owner),
+    'Dashboard': (_) => DashboardScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+    ),
     'POS': (_) => SalesScreen(
       saleRepository: SqfliteSaleRepository(db),
       shiftRepository: SqfliteShiftRepository(db),
@@ -205,20 +209,26 @@ void main() {
       categoryId: 'fin-cat-1',
       personName: 'ABC Shipping Company Limited',
     ),
-    'Warehouse': (_) =>
-        WarehouseScreen(repository: SqflitePicklistRepository(db), currentUser: owner),
+    'Warehouse': (_) => WarehouseScreen(
+      repository: SqflitePicklistRepository(db),
+      currentUser: owner,
+    ),
     'Warehouse history': (_) => WarehouseHistoryScreen(
       repository: SqflitePicklistRepository(db),
       showMoney: true,
     ),
-    'Reports': (_) =>
-        ReportsScreen(saleRepository: SqfliteSaleRepository(db), currentUser: owner),
+    'Reports': (_) => ReportsScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+    ),
     'Users': (_) => UserManagementScreen(
       userRepository: SqfliteUserRepository(db),
       currentUser: owner,
     ),
-    'Audit': (_) =>
-        AuditLogScreen(saleRepository: SqfliteSaleRepository(db), currentUser: owner),
+    'Audit': (_) => AuditLogScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+    ),
     'Sales history': (_) => SalesByDayScreen(
       saleRepository: SqfliteSaleRepository(db),
       currentUser: owner,

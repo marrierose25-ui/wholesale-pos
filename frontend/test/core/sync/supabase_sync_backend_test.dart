@@ -39,7 +39,8 @@ void main() {
       {
         'id': 'item-1',
         'sale_id': 'sale-1',
-        'product_id': 'prod-1',
+        'product_id': 'MANUAL',
+        'stock_store_id': null,
         'product_name_snapshot': 'Sugar',
         'unit_price_snapshot_minor_units': 5000,
         'quantity_text': '1',
@@ -57,7 +58,7 @@ void main() {
   });
 
   test(
-    'a sale pushes its header row then its items to the right tables',
+    'a manual sale pushes its header row then its items to the right tables',
     () async {
       final calls = <http.Request>[];
       final client = MockClient((req) async {
@@ -88,6 +89,44 @@ void main() {
       expect(calls[1].url.path, '/rest/v1/sale_items');
       final itemsBody = jsonDecode(calls[1].body) as List;
       expect(itemsBody, hasLength(1));
+    },
+  );
+
+  test(
+    'inventory-linked sales fail closed before any legacy mirror write',
+    () async {
+      final requests = <http.Request>[];
+      final client = MockClient((req) async {
+        requests.add(req);
+        return http.Response('[]', 201);
+      });
+      final backend = SupabaseSyncBackend(
+        url: 'https://proj.supabase.co',
+        key: 'sb_test',
+        client: client,
+      );
+      final inventoryPayload = <String, Object?>{
+        'sale': salePayload['sale'],
+        'items': [
+          {
+            ...(salePayload['items'] as List).single as Map,
+            'product_id': 'prod-1',
+            'stock_store_id': 'store-1',
+          },
+        ],
+      };
+
+      await expectLater(
+        backend.push([
+          _entry(
+            entityType: SyncEntities.sale,
+            entityId: 'sale-1',
+            payload: inventoryPayload,
+          ),
+        ]),
+        throwsA(isA<UnsupportedError>()),
+      );
+      expect(requests, isEmpty);
     },
   );
 
@@ -209,7 +248,7 @@ void main() {
     );
   });
 
-  test('deleting a sale also deletes its line items', () async {
+  test('sale deletion fails closed before any legacy mirror write', () async {
     final reqs = <http.Request>[];
     final client = MockClient((req) async {
       reqs.add(req);
@@ -221,19 +260,17 @@ void main() {
       client: client,
     );
 
-    await backend.push([
-      _entry(
-        entityType: SyncEntities.sale,
-        entityId: 'sale-1',
-        operation: SyncOperations.delete,
-        payload: {},
-      ),
-    ]);
-
-    expect(reqs.map((r) => r.method), ['DELETE', 'DELETE']);
-    expect(reqs[0].url.path, '/rest/v1/sales');
-    expect(reqs[0].url.queryParameters['id'], 'eq.sale-1');
-    expect(reqs[1].url.path, '/rest/v1/sale_items');
-    expect(reqs[1].url.queryParameters['sale_id'], 'eq.sale-1');
+    await expectLater(
+      backend.push([
+        _entry(
+          entityType: SyncEntities.sale,
+          entityId: 'sale-1',
+          operation: SyncOperations.delete,
+          payload: {},
+        ),
+      ]),
+      throwsA(isA<UnsupportedError>()),
+    );
+    expect(reqs, isEmpty);
   });
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'package:pos_contracts/pos_contracts.dart';
+
 import 'supabase_sync_backend.dart';
 
 /// Pushes the local outbox through the `sync` Edge Function gateway
@@ -240,14 +241,20 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
       } else if (status == 'rejected') {
         // A permanent refusal is quarantined by the caller with the payload
         // intact — never acked, never pruned.
-        rejected.add(SyncPushRejection(
-          entryId: resolvedId,
-          entityId: entityOf[resolvedId] ?? '${r['entityId'] ?? ''}',
-          error: '${r['error'] ?? 'rejected by server'}',
-        ));
+        rejected.add(
+          SyncPushRejection(
+            entryId: resolvedId,
+            entityId: entityOf[resolvedId] ?? '${r['entityId'] ?? ''}',
+            error: '${r['error'] ?? 'rejected by server'}',
+          ),
+        );
       }
     }
-    return SyncPushOutcome(acked: acked, rejected: rejected, deferred: deferred);
+    return SyncPushOutcome(
+      acked: acked,
+      rejected: rejected,
+      deferred: deferred,
+    );
   }
 
   /// Quarantine recovery (Request 3 P1): asks the gateway to re-queue each
@@ -275,7 +282,11 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
         'license': license.trim(),
         'entries': [
           for (final e in entries)
-            {'entryId': e.id, 'entityType': e.entityType, 'entityId': e.entityId},
+            {
+              'entryId': e.id,
+              'entityType': e.entityType,
+              'entityId': e.entityId,
+            },
         ],
       }),
     );
@@ -308,7 +319,8 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
     String resolveId(Map r) {
       final entryId = '${r['entryId'] ?? ''}';
       if (entryId.isNotEmpty && known.contains(entryId)) return entryId;
-      return (idsByEntity['${r['entityId']}'] ?? const <String>[]).firstOrNull ??
+      return (idsByEntity['${r['entityId']}'] ?? const <String>[])
+              .firstOrNull ??
           '';
     }
 
@@ -323,17 +335,21 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
         case 'applied':
           applied.add(id);
         case 'rejected':
-          rejected.add(SyncPushRejection(
-            entryId: id,
-            entityId: entityOf[id] ?? '${r['entityId'] ?? ''}',
-            error: '${r['error'] ?? 'rejected by server'}',
-          ));
+          rejected.add(
+            SyncPushRejection(
+              entryId: id,
+              entityId: entityOf[id] ?? '${r['entityId'] ?? ''}',
+              error: '${r['error'] ?? 'rejected by server'}',
+            ),
+          );
         case 'missing':
-          missing.add(SyncPushRejection(
-            entryId: id,
-            entityId: entityOf[id] ?? '${r['entityId'] ?? ''}',
-            error: '${r['error'] ?? 'no staged record on the server'}',
-          ));
+          missing.add(
+            SyncPushRejection(
+              entryId: id,
+              entityId: entityOf[id] ?? '${r['entityId'] ?? ''}',
+              error: '${r['error'] ?? 'no staged record on the server'}',
+            ),
+          );
         default:
           // deferred / stored: the staged row is alive again — hand it back
           // to the normal pending queue so the next drain retries it with
@@ -417,7 +433,9 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
 
     final nc = decoded['next_cursor'];
     Map<String, String>? nextCursor;
-    if (nc is Map && nc['received_at'] != null && nc['id'] != null) {
+    if (nc is Map && nc['seq'] != null) {
+      nextCursor = {'seq': '${nc['seq']}'};
+    } else if (nc is Map && nc['received_at'] != null && nc['id'] != null) {
       nextCursor = {'received_at': '${nc['received_at']}', 'id': '${nc['id']}'};
     }
 

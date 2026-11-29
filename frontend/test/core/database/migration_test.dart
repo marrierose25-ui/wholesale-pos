@@ -179,7 +179,9 @@ void main() {
     });
 
     // Rewind sale_items to the v6 shape: an integer quantity column and no
-    // flexible-quantity columns.
+    // flexible-quantity columns. Remove the future movement ledger first so its
+    // sale-line trigger cannot interfere with this legacy table rebuild.
+    await db.execute('DROP TABLE stock_movements');
     await db.execute('DROP TABLE sale_items');
     await db.execute('''
       CREATE TABLE sale_items (

@@ -7,7 +7,7 @@ Reference documentation for the POS API, synchronization endpoints, licensing se
 | Document | Description |
 | ---------- | ------------- |
 | [Authentication](authentication.md) | Login, setup_owner, session management, JWT claims |
-| [pos-api Endpoints](pos-api.md) | Full action inventory across 8 modules (catalog, sales, register, finance, warehouse, reporting, users, auth) |
+| [pos-api Endpoints](pos-api.md) | Full action inventory across 10 modules (auth, catalog, inventory, sales, register, finance, warehouse, reporting, users, licensing) |
 | [Synchronization API](synchronization-api.md) | Push/pull protocol, outbox schema, cursor semantics |
 | [Licensing API](licensing-api.md) | Ed25519 activation flow, device binding, expiration handling |
 | [Error Handling](error-handling.md) | HTTP status codes, error shape, retry strategies |
@@ -24,7 +24,7 @@ For self-hosted deployments, replace with your gateway URL.
 
 ## Request Shape
 
-Every mutation uses `POST` with a JSON body:
+Every action uses `POST` with a JSON body:
 
 ```json
 {
@@ -33,14 +33,14 @@ Every mutation uses `POST` with a JSON body:
 }
 ```
 
-Read-only actions may use `GET` where documented.
+Read-only actions also use `POST`; there is no GET action transport.
 
 ## Response Shape
 
 **Success:**
 
 ```json
-{ "ok": true, "data": { ... } }
+{ "ok": true, ...data }
 ```
 
 **Business error (client-resolvable):**
@@ -55,7 +55,7 @@ Read-only actions may use `GET` where documented.
 { "ok": false, "error": "Internal error." }
 ```
 
-HTTP status codes: `200` for success, `400`–`403` for client errors, `405` for wrong method, `500` for unexpected server failures.
+HTTP status codes: `200` for success, `400`–`403` for client errors, `405` for wrong method, `409` for a preserved sale with conflicted/unreconciled inventory, and `500` for unexpected server failures.
 
 ## Authentication
 
@@ -67,7 +67,7 @@ Authorization: Bearer <jwt_token>
 
 JWT fields: `{ sub: userId, cid: customerId, role, tv: tokenVersion, exp }`.
 
-Three actions (`login`, `setup_owner`, `has_users`) do not require authentication.
+Four actions (`login`, `setup_owner`, `has_users`, `issue_actor_grant`) use unauthenticated transport. `issue_actor_grant` still requires the user's password and a signed device license.
 
 ## Rate Limits
 

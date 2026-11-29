@@ -125,6 +125,13 @@ const PULL_TABLES: Record<string, { from: string; select: string }> = {
   shifts: { from: "shifts", select: "*" },
   sales: { from: "sales", select: "*" },
   sale_items: { from: "sale_items", select: "*" },
+  // Applied movements are the authoritative cross-device stock feed. Rejected
+  // deductions stay in the owner conflict queue and never move a balance.
+  stock_movements: {
+    from: "stock_movements",
+    select:
+      "id, sale_id, sale_item_id, kind, store_id, product_id, quantity_milliunits, occurred_at, created_at, created_by, cloud_seq, status, received_at",
+  },
   cash_movements: { from: "cash_movements", select: "*" },
   void_requests: { from: "void_requests", select: "*" },
   finance_categories: {
@@ -620,6 +627,7 @@ async function push(
         else if (reason.startsWith("ACTOR_AUTH_REQUIRED")) status = "deferred";
         else if (reason.startsWith("RETRYABLE:")) status = "retryable";
         else if (reason.startsWith("DEFERRED:")) status = "deferred";
+        else if (reason.startsWith("INVENTORY_CONFLICT:")) status = "deferred";
         else status = "stored";
         if (status === "deferred") deferred++;
         results.push({
@@ -808,9 +816,15 @@ async function pull(
   // real shapes before they touch the query string, so a crafted cursor cannot
   // inject extra filter terms (or escape the tenant filter).
   if (cursor) {
+    const cSeq = String(cursor.seq ?? "");
     const cAt = String(cursor.received_at ?? "");
     const cId = String(cursor.id ?? "");
-    if (
+    const sequenceCursor = cSeq !== "" && cAt === "" && cId === "";
+    if (sequenceCursor) {
+      if (!/^[0-9]{1,18}$/.test(cSeq)) {
+        return json({ ok: false, error: "Invalid cursor." }, 400);
+      }
+    } else if (
       !/^[0-9T:.+\-]{10,40}Z?$/.test(cAt) || !/^[A-Za-z0-9_\-]{1,60}$/.test(cId)
     ) {
       return json({ ok: false, error: "Invalid cursor." }, 400);
@@ -852,8 +866,7 @@ async function pull(
   const pageLimit = Math.min(Math.max(Number(body.limit) || 1000, 1), 1000);
 
   const changes: Record<string, unknown[]> = {};
-  let maxReceived = "";
-  let maxId = "";
+  let nextCursor: Record<string, string> | null = null;
   let hasMore = false;
   for (const t of wanted) {
     const spec = PULL_TABLES[t];
@@ -861,30 +874,32 @@ async function pull(
       "customer_id",
       auth.customerId,
     );
-    if (cursor) {
+    if (t === "stock_movements") {
+      const cSeq = String(cursor?.seq ?? "0");
+      q = q.eq("status", "APPLIED").gt("cloud_seq", cSeq);
+    } else if (cursor) {
       const cAt = String(cursor.received_at ?? "");
       const cId = String(cursor.id ?? "");
       q = q.or(`received_at.gt.${cAt},and(received_at.eq.${cAt},id.gt.${cId})`);
     } else {
       q = q.gt("received_at", since);
     }
-    const { data, error } = await q
-      .order("received_at", { ascending: true })
-      .order("id", { ascending: true })
-      .limit(pageLimit);
+    const query = t === "stock_movements"
+      ? q.order("cloud_seq", { ascending: true })
+      : q.order("received_at", { ascending: true })
+        .order("id", { ascending: true });
+    const { data, error } = await query.limit(pageLimit);
     if (error) throw new Error(`pull ${t}: ${error.message}`);
     const rows = data ?? [];
     changes[t] = rows;
     if (rows.length === pageLimit) hasMore = true;
     const last = rows[rows.length - 1];
-    if (last && String(last.received_at) >= maxReceived) {
-      maxReceived = String(last.received_at);
-      maxId = String(last.id);
+    if (last) {
+      nextCursor = t === "stock_movements"
+        ? { seq: String(last.cloud_seq) }
+        : { received_at: String(last.received_at), id: String(last.id) };
     }
   }
-  const nextCursor = maxReceived
-    ? { received_at: maxReceived, id: maxId }
-    : null;
   return json({
     ok: true,
     changes,

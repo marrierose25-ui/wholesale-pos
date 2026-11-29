@@ -2,7 +2,7 @@
 
 **Purpose:** Developer setup, build commands, testing, and workflow guide for the Wholesale POS project.
 
-**Date:** 2026-11-21
+**Date:** 2026-11-28
 
 ---
 
@@ -29,11 +29,11 @@ The project uses a 4-package architecture distributed under `backend/dart/`:
 
 | Command | Description | Expected Result |
 | --- | --- | --- |
-| `flutter analyze --fatal-infos` | Static analysis, fail on infos | **PASS** — no issues (run from `frontend/`) |
-| `flutter test` | Full test suite | **PASS** — 689 passed, 1 skipped (run from `frontend/`) |
-| `flutter build web --release -t lib/main_web.dart` | Web release build | **PASS** (run from `frontend/`) |
-| `flutter build windows --release` | Windows release build | **PASS** — built `build/windows/x64/runner/Release/wholesale_pos_app.exe` |
-| `flutter build apk --release` | Android release APK | **PASS** — `build/app/outputs/flutter-apk/app-release.apk` (release-signed via `android/key.properties`) |
+| `flutter analyze --fatal-infos` | Static analysis, fail on infos | Required before completion (run from `frontend/`) |
+| `flutter test` | Full test suite | Required before completion (run from `frontend/`) |
+| `flutter build web --release -t lib/main_web.dart` | Web release build | Required for cloud-path changes (run from `frontend/`) |
+| `flutter build windows --release` | Windows release build | Required for native-path changes (run from `frontend/`) |
+| `flutter build apk --release` | Android release APK | Release gate; database integration also runs in CI |
 | `supabase functions deploy pos-api --no-verify-jwt` | Deploy Edge Function | Manual; per `docs/LICENSING.md`; functions live in `backend/supabase/functions/` |
 | `graphify update .` | Incremental knowledge graph rebuild | Cheap; no LLM needed; runs on changed files only |
 
@@ -41,7 +41,7 @@ The project uses a 4-package architecture distributed under `backend/dart/`:
 
 ## Test Suite
 
-- **689 passed, 1 skipped** — live matrix across core repos, sync, licensing, and widget/layout matrices
+- The historical pre-POS-inventory baseline was 689 passed, 1 skipped; current results must come from the latest run, not that baseline
 - Widget/layout tests pump real screens through both shells (native `main.dart`, web `app_shell.dart`)
 - `sync_matrix_live_test.dart` — integration test hitting live endpoints; **skipped by default** (requires `MATRIX_CODE`/`MATRIX_USER`/`MATRIX_PASS` Supabase credentials)
 - Repository tests exercise the **same** repository classes the app uses (not mock-based)
@@ -52,6 +52,9 @@ The project uses a 4-package architecture distributed under `backend/dart/`:
 - `flutter test test/core/` — core repo tests (repositories, database, licensing, sync)
 - `flutter test test/features/` — feature widget/layout tests
 - `flutter test test/core/sync/` — sync-specific tests
+- `flutter test test/core/repositories/pos_inventory_stock_test.dart` — native POS stock, atomicity, void, and backup/restore
+- `flutter test test/core/sync/stock_movement_pull_test.dart` — movement-feed reconciliation
+- `flutter test test/core/cloud/cloud_repositories_test.dart` — cloud sale conflict handling
 
 ---
 
@@ -71,7 +74,7 @@ The project uses a 4-package architecture distributed under `backend/dart/`:
 
 ## Stage Progression and Current State
 
-The architecture migration into `frontend/` + `backend/dart/` packages is complete: all six migration batches are done, `flutter analyze` reports zero issues, the full suite passes (689 tests), and all three release builds (Windows, Web, Android APK) succeed. Key milestones:
+The architecture migration into `frontend/` + `backend/dart/` packages is complete. Historical baseline results are retained below; current change acceptance is determined only by the latest verification run. Key milestones:
 
 | Stage | Completed | Current Focus |
 | --- | --- | --- |
@@ -86,14 +89,19 @@ The architecture migration into `frontend/` + `backend/dart/` packages is comple
 | **Stage 9** | Documentation and schema reconciliation | Completed |
 | **Stage 10** | Root cleanup, governance (`CLAUDE.md`, `.claude/rules/`), release-readiness audit | Completed |
 
-**Current baseline checks (all pass):**
+**Required verification gates:**
 
-- `flutter analyze --fatal-infos` — PASS (0 issues)
-- `flutter test` — 689 passed, 1 skipped
-- `flutter build web --release -t lib/main_web.dart` — PASS
-- `flutter build windows --release` — PASS
-- `flutter build apk --release` — PASS
-- `deno check backend/supabase/functions/pos-api/index.ts` (and `sync/index.ts`, `licensing/index.ts`) — exit code 0
+- `flutter analyze --fatal-infos`
+- Focused POS inventory/cloud/sync tests and full `flutter test`
+- `flutter build web --release -t lib/main_web.dart`
+- `flutter build windows --release`
+- `deno fmt --check backend/supabase/functions`
+- `deno check` for `pos-api`, `sync`, and `licensing`
+- All licensing, pos-api, and sync Deno tests
+- PostgreSQL cold migration replay, POS inventory integrity, and two-session concurrency
+- Android/iOS database integration jobs in CI
+
+Do not substitute SonarQube for any of these gates.
 
 ---
 
@@ -127,6 +135,11 @@ deno fmt --check backend/supabase/functions
 deno test --allow-env --allow-read backend/supabase/functions/licensing/tests/
 deno test --allow-env --allow-read backend/supabase/functions/pos-api/tests/
 deno test --allow-env --allow-read backend/supabase/functions/sync/tests/
+
+# 9. PostgreSQL cold replay + POS inventory SQL gates (scratch database only)
+bash backend/supabase/scripts/replay_migrations.sh
+psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/pos_inventory_integrity_test.sql
+bash backend/supabase/tests/pos_inventory/concurrency.sh
 ```
 
 All checks must pass before considering a task complete. Any failure blocks progression.
@@ -155,8 +168,8 @@ graphify . --no-viz
 
 - **No new shims after 6.7** (M-24 gate from risk register)
 - **Web graph must be free of sqflite/dart:io/path_provider/LocalDatabase** (F-1 gate)
-- **Single source of truth for server schema:** `backend/supabase/migrations/` (17 timestamped files)
-- **One `schemaVersion = 26` definition only** — in `backend/dart/pos_local_engine/lib/src/database/local_database.dart`
+- **Single source of truth for server schema:** `backend/supabase/migrations/` (21 forward-only timestamped files)
+- **One `schemaVersion = 28` definition only** — in `backend/dart/pos_local_engine/lib/src/database/local_database.dart`
 - **No core → features model imports** (layering violation gate)
 - **Transaction inventory must remain 38** (M-07 gate)
 - **pos_cloud_engine has no Flutter/sqflite/io imports** — verified by architecture test
@@ -180,7 +193,7 @@ graphify . --no-viz
 | Web build fails | Verify `lib/main_web.dart` entry point; check for `dart:io`/`sqflite` in web graph |
 | Windows build fails | Ensure build tools; check `tools/build_release.ps1` output |
 | Edge function TS errors | Run `deno check` on each entry point under `backend/supabase/functions/` |
-| Schema version confusion | Actual: `LocalDatabase.schemaVersion = 23` in `backend/dart/pos_local_engine`; docs updated to match |
+| Schema version confusion | Actual: `LocalDatabase.schemaVersion = 28` in `backend/dart/pos_local_engine`; docs updated to match |
 
 ---
 

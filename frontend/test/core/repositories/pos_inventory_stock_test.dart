@@ -267,33 +267,68 @@ void main() {
     },
   );
 
-  test(
-    'manual and historical real-product lines do not deduct stock',
-    () async {
-      await repository.saveSale(
-        buildSale(
-          id: 'sale-manual',
-          itemId: 'item-manual',
-          productId: 'MANUAL',
-          storeId: null,
-          quantity: null,
-          quantityText: 'two bags',
-          lineTotal: 5000,
-        ),
-      );
-      await repository.saveSale(
-        buildSale(
-          id: 'sale-historical',
-          itemId: 'item-historical',
-          productId: 'prod-1',
-          storeId: null,
-        ),
-      );
+  test('manual sale lines do not deduct stock', () async {
+    await repository.saveSale(
+      buildSale(
+        id: 'sale-manual',
+        itemId: 'item-manual',
+        productId: 'MANUAL',
+        storeId: null,
+        quantity: null,
+        quantityText: 'two bags',
+        lineTotal: 5000,
+      ),
+    );
 
+    expect(await onHand('stock-1'), 5000);
+    expect(await db.query('stock_movements'), isEmpty);
+    final item = (await db.query('sale_items')).single;
+    expect(item['product_id'], 'MANUAL');
+    expect(item['stock_store_id'], isNull);
+  });
+
+  test('new real-product sale lines require a selected store', () async {
+    await expectLater(
+      repository.saveSale(
+        buildSale(
+          id: 'sale-missing-store',
+          itemId: 'item-missing-store',
+          storeId: null,
+        ),
+      ),
+      throwsA(
+        predicate((error) => '$error'.contains('Inventory-linked sale lines')),
+      ),
+    );
+
+    expect(await db.query('sales'), isEmpty);
+    expect(await db.query('sale_items'), isEmpty);
+    expect(await db.query('stock_movements'), isEmpty);
+    expect(await db.query('sync_outbox'), isEmpty);
+    expect(await onHand('stock-1'), 5000);
+  });
+
+  test(
+    'historical real-product rows without a store remain compatible',
+    () async {
+      final sale = buildSale(
+        id: 'sale-historical',
+        itemId: 'item-historical',
+        storeId: null,
+      );
+      // Historical rows arrive through restore/pull, not the new-sale command.
+      await db.insert('sales', sale.toMap());
+      await db.insert('sale_items', sale.items.single.toMap());
+
+      final historical = (await repository.getSales()).single;
+      expect(historical.items.single.productId, 'prod-1');
+      expect(historical.items.single.stockStoreId, isNull);
+
+      await repository.voidSale(sale.id, 'owner-1', 'historical correction');
+
+      expect((await db.query('sales')).single['status'], 'VOIDED');
       expect(await onHand('stock-1'), 5000);
       expect(await db.query('stock_movements'), isEmpty);
-      final items = await db.query('sale_items', orderBy: 'id');
-      expect(items.map((row) => row['stock_store_id']), [null, null]);
     },
   );
 

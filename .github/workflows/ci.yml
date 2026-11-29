@@ -358,3 +358,21 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: bash backend/supabase/tests/inventory_foundation/concurrency.sh
+      # POS inventory: atomic deduction/rollback, deterministic movement replay,
+      # offline conflict persistence, owner resolution, and original-store voids.
+      - name: POS inventory integrity SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "55432"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/pos_inventory_integrity_test.sql
+      # Real two-session races prove concurrent sales cannot oversell and an
+      # identical sale replay converges to one durable deduction.
+      - name: POS inventory concurrency
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "55432"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: bash backend/supabase/tests/pos_inventory/concurrency.sh

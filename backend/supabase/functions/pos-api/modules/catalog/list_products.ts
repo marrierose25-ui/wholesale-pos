@@ -3,9 +3,20 @@ import { json, strip } from "../../shared/helpers.ts";
 
 export async function listProducts(db: any, ctx: Ctx, body: any) {
   const inactive = body.inactive === true;
-  const { data, error } = await db.from("pos_products").select("*")
+  // Saved names are a POS surface too. Keep the legacy action available to a
+  // cashier without granting inventory management or exposing cost prices.
+  const columns = ctx.canSeePurchasePrice
+    ? "*"
+    : "id, name, code, category, unit, selling_price_minor_units, is_active, created_at, updated_at";
+  const { data, error } = await db.from("pos_products").select(columns)
     .eq("customer_id", ctx.customerId).eq("is_active", inactive ? 0 : 1)
     .order("name", { ascending: true });
   if (error) throw new Error(error.message);
-  return json({ ok: true, products: strip(data) });
+  const products = strip(data).map((row: any) => {
+    if (ctx.canSeePurchasePrice) return row;
+    const safe = { ...row };
+    delete safe.bought_price_minor_units;
+    return safe;
+  });
+  return json({ ok: true, products });
 }

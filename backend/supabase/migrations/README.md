@@ -22,12 +22,16 @@ in `supabase_migrations.schema_migrations`.
 | `20261206000000_request3_late_reversal_dedup.sql` | Request 3 — late-arriving reversal deduplication and audited operator reconciliation |
 | `20261207000000_request3_reason_drift_audited_link.sql` | Request 3 — reason-drift safety and audited manual reversal linking |
 | `20261208000000_request3_manual_link_amount.sql` | Request 3 — exact amount equality for manual legacy-reversal links |
+| `20261212000000_pos_store_eligibility.sql` | POS inventory — explicit fail-closed direct-deduction store classification and tenant-aware original-store references on sale lines |
+| `20261213000000_pos_stock_movement_ledger.sql` | POS inventory — durable idempotent stock movements, balance-write guards, movement sequencing, and persisted inventory conflicts |
+| `20261214000000_pos_inventory_sale.sql` | POS inventory — transactional inventory-aware cloud sales, dependency checks, and conflict status reporting |
+| `20261215000000_pos_inventory_sync_void.sql` | POS inventory — inventory-aware synchronization, applied-only movement feeds, owner conflict resolution, and idempotent void restoration |
 
 ## Deployment and ordering safeguards
 
-The active 14-file chain passes the cold-replay job against an empty PostgreSQL 17 database (CI [run #39](https://github.com/marrierose25-ui/wholesale-pos/actions/runs/45895098268)). This does **not** prove that a customer/production Supabase project has the same migration history. Before deployment, compare the remote `supabase_migrations.schema_migrations` versions with this active chain; do not infer production state from cold replay or README status.
+The complete 21-file chain was replayed locally on 2026-11-28 against an empty PostgreSQL 17 scratch database: all 21 migrations applied successfully, followed by the inventory integrity suite and three-session concurrency suite. The SQL gates include same-batch store classification plus first-sale deferral, concurrent oversell/replay, and sync/direct-sale lock ordering. CI [run #39](https://github.com/marrierose25-ui/wholesale-pos/actions/runs/45895098268) verified only the earlier 14-file chain and is not evidence for the four POS inventory migrations. No remote CI run for `feature/pos-inventory-core` exists at the time of this writing. Neither local replay nor CI proves that a customer/production Supabase project has the same migration history. Before deployment, compare the remote `supabase_migrations.schema_migrations` versions with this active chain; do not infer production state from cold replay or README status.
 
-The latest active migration is `20261208000000_request3_manual_link_amount.sql`. Its timestamp is 2026-12-08, later than the 2026-11-27 audit date. The reason for that future date has not been independently established. Do not rename or reorder a migration that may already have been applied. New migrations must sort after the current latest version unless a reviewed migration-history repair explicitly establishes a safe alternative.
+The latest active migration is `20261215000000_pos_inventory_sync_void.sql`. Do not rename or reorder a migration that may already have been applied. New migrations must sort after the current latest version unless a reviewed migration-history repair explicitly establishes a safe alternative. The POS inventory migrations are forward-only and must not be applied to production as part of this feature verification.
 
 Historical one-off scripts under `docs/*.sql` are not the active migration chain. In particular, `docs/supabase_pos_integrity.sql` declares itself superseded and says not to apply it to production. Destructive bootstrap/reset scripts must never be run against a populated customer database.
 

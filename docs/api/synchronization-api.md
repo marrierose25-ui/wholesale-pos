@@ -1,141 +1,202 @@
 # Synchronization API
 
-The POS sync system implements a transactional outbox pattern. All writes enqueue a row in `sync_outbox`; a background service drains pushes upstream and pulls delta pages downstream.
+The native POS uses a transactional outbox. Local writes commit with an outbox row; a background worker pushes pending entries and pulls cloud changes. Inventory stock movements use the same synchronization pipeline but have their own durable identities and conflict rules.
 
-## Push Protocol
+## Transport and authentication
 
-### Outbox Row Schema
-
-```sql
-CREATE TABLE sync_outbox (
-    id            INTEGER PRIMARY KEY,
-    entity_type   TEXT NOT NULL,     -- e.g. 'sale', 'product'
-    entity_id     TEXT NOT NULL,     -- UUID of changed entity
-    operation     TEXT NOT NULL,     -- 'INSERT' | 'UPDATE' | 'DELETE'
-    payload       TEXT NOT NULL,     -- JSON-encoded entity snapshot
-    customer_id   TEXT NOT NULL,     -- tenant isolation key
-    device_id     TEXT NOT NULL,     -- originating device UUID
-    synced_at     INTEGER,           -- NULL = pending; epoch_ms = pushed
-    created_at    TEXT NOT NULL      -- ISO-8601 creation timestamp
-);
-```
-
-### Push Endpoint
+All synchronization actions use:
 
 ```text
-POST /functions/v1/sync/push
-Authorization: Bearer <jwt>
+POST /functions/v1/sync
 Content-Type: application/json
+```
 
+The request body contains `license`, a signed device license. There is no sync JWT or Supabase service key in the client. The gateway verifies the license signature, expiry, revocation state, tenant, and active device seat before every operation.
+
+A license authenticates a device, not a human operator. Entries that create actor-attributed records carry an opaque `actorGrant` obtained from `pos-api`'s `issue_actor_grant` action. The gateway stores only its SHA-256 digest and resolves the live user server-side. Actor IDs supplied in a payload are not trusted.
+
+Supported actions:
+
+- `push` — stage outbox entries and run the server-owned apply pass.
+- `pull` — read one table's delta page.
+- `recover` — re-run selected quarantined entries through normal validation.
+- `ping` — verify connectivity, license, tenant, and active-seat count.
+
+## Push protocol
+
+### Local outbox
+
+A local `sync_outbox` row contains the entity type and ID, operation, JSON payload, tenant and device identity, creation time, and acknowledgement state. Unacknowledged rows survive app restarts and are retried. The cloud mirror is staging, not a second operational source of truth.
+
+### Push request
+
+```json
 {
-  "rows": [
-    { "entity_type": "sale", "operation": "INSERT", "payload": {...}, ... },
-    ...
+  "action": "push",
+  "license": "<signedLicenseCode>",
+  "entries": [
+    {
+      "entryId": "outbox-42",
+      "entityType": "sale",
+      "entityId": "sale-uuid",
+      "operation": "INSERT",
+      "payload": { "...": "sale and sale items" },
+      "actorGrant": "<opaque actor grant>"
+    }
   ]
 }
 ```
 
-**Response:**
+`actorGrants` may additionally map claimed actor IDs to grants for records with multiple actors. At most 500 entries, an 8 MB request body, and a 6 MB individual payload are accepted. Ledger entities are append-only in the mirror; mutable master data may be restaged by a newer edit.
 
-```json
-{ "ok": true, "accepted": 3, "rejected": 0 }
-```
-
-Rejected rows include an `entity_id` + reason. The client should retry after fixing the underlying issue (typically a schema drift or missing foreign key).
-
-### Backoff Algorithm
-
-| Rung | Interval | Condition |
-| ------ | ---------- | ----------- |
-| 0 | 3 s | Fresh connect / boost |
-| 1 | 4 s | 1 consecutive failure |
-| 2 | 6 s | 2 failures |
-| ... | ... | Each rung adds ~1 s |
-| 19 (cap) | 60 s | Sustained outage |
-
-Boost triggers: login, explicit refresh button, app comes to foreground.
-
-## Pull Protocol
-
-### Pull Endpoint
-
-```text
-GET /functions/v1/sync/pull?table=sales&cursor=12345&limit=100
-Authorization: Bearer <jwt>
-```
-
-**Parameters:**
-
-- `table` — one of the tracked tables (see cursor table below).
-- `cursor` — last seen primary-key value (integer). Pass `0` for a full initial load.
-- `limit` — page size; max 500.
-
-**Response:**
+### Push response
 
 ```json
 {
   "ok": true,
-  "data": {
-    "rows": [...],
-    "cursor": 12399,
-    "hasMore": false
-  }
+  "stored": 1,
+  "deferred": 0,
+  "results": [
+    {
+      "entryId": "outbox-42",
+      "entityId": "sale-uuid",
+      "status": "applied"
+    }
+  ]
 }
 ```
 
-### Pull Order (Dependency-Aware)
+| Status | Meaning | Client action |
+| ------ | --------- | ------------- |
+| `applied` | The server apply pass accepted the entry. | Acknowledge the outbox row. |
+| `rejected` | Permanent validation failure; the reason is included. | Quarantine for operator correction; do not report success. |
+| `stored` | Safely staged but not yet applied. | Keep pending and retry. |
+| `deferred` | Actor authorization or another retryable prerequisite is unresolved. | Keep pending; do not acknowledge. |
+| `failed` | The entry could not be staged or processed safely. | Keep pending and retry with backoff. |
+| `retryable` | Compatibility status for a retryable apply failure. | Keep pending and retry. |
 
-Tables are pulled in this order so foreign keys resolve on first pass:
+A top-level `ok: false` means at least one entry failed to stage. Per-entry verdicts remain authoritative.
+
+### POS inventory conflicts
+
+When an offline sale reaches cloud stock that is insufficient:
+
+- The sale remains recorded.
+- Its stock deduction is rejected, and no balance becomes negative.
+- A durable inventory conflict records the sale line, requested movement, store, product, quantity, and reason.
+- The push verdict is `deferred`, with an `INVENTORY_CONFLICT:` reason.
+- The outbox entry remains unacknowledged and must not be displayed as successfully inventory-synchronized.
+
+An owner can list and resolve the conflict through `pos-api`. Resolution records an owner decision and audit note; it does not manufacture stock or turn a rejected movement into an applied deduction.
+
+### Recovery
+
+```json
+{
+  "action": "recover",
+  "license": "<signedLicenseCode>",
+  "entries": [
+    { "entryId": "outbox-42", "entityType": "sale", "entityId": "sale-uuid" }
+  ]
+}
+```
+
+Recovery requeues only rejected mirror rows for the authenticated device and reruns the normal apply path. Applied rows are never reapplied. The response contains per-entry statuses, including `missing` when no rejected record matches.
+
+### Connectivity probe
+
+```json
+{ "action": "ping", "license": "<signedLicenseCode>" }
+```
+
+```json
+{ "ok": true, "customer_id": "uuid", "seats_active": 2 }
+```
+
+## Pull protocol
+
+Exactly one table is requested per call. A keyset cursor is ordered within one table, so combining tables in one page could skip rows.
+
+### Pull request
+
+```json
+{
+  "action": "pull",
+  "license": "<signedLicenseCode>",
+  "since": "1970-01-01T00:00:00Z",
+  "tables": ["sales"],
+  "limit": 1000
+}
+```
+
+For subsequent pages, pass the returned cursor:
+
+```json
+{
+  "action": "pull",
+  "license": "<signedLicenseCode>",
+  "tables": ["sales"],
+  "cursor": { "received_at": "2026-11-28T10:00:00Z", "id": "sale-uuid" },
+  "limit": 1000
+}
+```
+
+`limit` defaults to 1000 and is capped at 1000. A first pull may omit `since` and `cursor` to start at the tenant's earliest retained row.
+
+### Pull response
+
+```json
+{
+  "ok": true,
+  "changes": { "sales": [] },
+  "server_time": "2026-11-28T10:01:00Z",
+  "next_cursor": { "received_at": "2026-11-28T10:00:00Z", "id": "sale-uuid" },
+  "has_more": false
+}
+```
+
+The client applies each page in one local transaction and persists `next_cursor` only after that transaction commits. It continues while `has_more` is true.
+
+### Dependency order
+
+The native puller requests tables in this order:
 
 1. `users`
 2. `products`
-3. `shifts`
-4. `sales`
-5. `sale_items`
-6. `cash_movements`
-7. `finance_categories`
-8. `finance_entries`
-9. `picklists`
-10. `picklist_items`
-11. `devices`
-12. `void_requests`
-13. `audit_logs`
+3. `product_images`
+4. `stores`
+5. `store_inventory`
+6. `picklists`
+7. `picklist_items`
+8. `shifts`
+9. `sales`
+10. `sale_items`
+11. `stock_movements`
+12. `cash_movements`
+13. `void_requests`
+14. `finance_categories`
+15. `finance_entries`
 
-Within each table, rows are sorted by primary key ascending. The pull-applier applies each page inside a single database transaction before advancing the cursor.
+### Stock movement feed
 
-## Cursor Storage
+`stock_movements` is different from mutable master data:
 
-Each table's last-seen cursor is persisted as a `settings` row:
+- Only `APPLIED` movements are returned.
+- Rows are ordered by globally assigned `cloud_seq`.
+- The first request uses cursor `{ "seq": "0" }` or no cursor.
+- Subsequent requests use `next_cursor`, for example `{ "seq": "1842" }`.
+- Rejected deductions and their conflict records are not stock deltas.
 
-| Key | Stores |
-| ----- | -------- |
-| `sync_cursor.users` | Last user id pulled |
-| `sync_cursor.products` | Last product id pulled |
-| `sync_cursor.sales` | Last sale id pulled |
-| `sync_cursor.shifts` | Last shift id pulled |
-| `sync_cursor.finance_categories` | Last category id pulled |
-| `sync_cursor.finance_entries` | Last entry id pulled |
-| `sync_cursor.picklists` | Last picklist id pulled |
-| `sync_cursor.devices` | Last device id pulled |
-| `sync_cursor.audit_logs` | Last audit id pulled |
+A movement's deterministic identity is `stock:<sale_item_id>:deduct` or `stock:<sale_item_id>:restore`. The local applier records an already-known identity without applying its delta twice. Snapshot watermarks prevent an older `store_inventory` snapshot from overwriting a movement-adjusted balance, and unsynchronized local movements block unsafe snapshot replacement.
 
-These keys are deliberately excluded from data exports (stripped on restore).
+## Cursor storage and retries
 
-## Conflict Resolution
+Each table's last committed cursor is kept locally under `sync_cursor.<table>`. These settings are excluded from data exports. Ordinary cursors contain `received_at` and `id`; the stock movement cursor contains `seq`.
 
-- **Upsert strategy:** Rows are identified by primary key. The remote version (latest `updated_at`) wins on conflict.
-- **No optimist locking:** The pull simply overwrites stale local rows. Acceptable for POS workloads where eventual consistency within seconds suffices.
-- **Idempotency:** All insertions use `INSERT OR REPLACE` so repeated pulls of the same page are safe.
+Network failures use bounded exponential backoff. Login, explicit refresh, and foreground transitions may boost a retry. A 401 or expired actor grant requires renewed authorization; a deferred entry stays queued. A 429 response honors `retry_after_seconds`.
 
-## Offline Behavior
+## Deletion and compatibility
 
-When offline:
+Soft-deleted rows carry `deleted_at`. The pull applier processes the tombstone according to the owning table's rules; stock movements are append-only and are never deleted by a pull. Repeated pulls are safe because row identities, movement identities, sequence watermarks, and local transaction boundaries prevent duplicate application.
 
-- All business operations succeed against the local SQLite database.
-- `sync_outbox` accumulates unsent mutations.
-- The UI displays a connection-status indicator: `Connected` / `Connecting` / `Offline`.
-- No data is lost; retries begin automatically when connectivity resumes.
-
-## Deletion Propagation
-
-Soft-deleted entities carry a `deleted_at` timestamp. The pull applier treats a row with `deleted_at IS NOT NULL` as a delete signal and removes the corresponding local row (cascading to dependent child rows such as `sale_items` on `sales` delete).
+Historical manual sales and old inventory-linked sale rows without a store reference remain readable. They do not participate in ordinary stock deduction. New direct inventory sales require an explicitly eligible store.

@@ -57,7 +57,10 @@ void main() {
       await expectLater(
         api.call('login'),
         throwsA(
-          isA<CloudApiException>().having((e) => e.message, 'message', 'Nope.'),
+          isA<CloudApiException>()
+              .having((e) => e.message, 'message', 'Nope.')
+              .having((e) => e.statusCode, 'statusCode', 400)
+              .having((e) => e.response?['error'], 'response error', 'Nope.'),
         ),
       );
     });
@@ -372,6 +375,7 @@ void main() {
             id: 'i1',
             saleId: 's1',
             productId: 'p1',
+            stockStoreId: 'store-1',
             productNameSnapshot: 'Sugar 50kg',
             unitPriceSnapshotMinorUnits: 45000,
             quantityText: '1',
@@ -388,6 +392,100 @@ void main() {
       expect(
         (items.first as Map<String, dynamic>)['product_name_snapshot'],
         'Sugar 50kg',
+      );
+      expect(
+        (items.first as Map<String, dynamic>)['stock_store_id'],
+        'store-1',
+      );
+    });
+
+    test(
+      'saveSale surfaces a preserved inventory conflict from HTTP 409',
+      () async {
+        final rec = _Recorder()
+          ..reply = (_) => http.Response(
+            jsonEncode({
+              'ok': false,
+              'error': 'The sale was preserved, but its stock is conflicted.',
+              'id': 's1',
+              'inventory_status': 'CONFLICT',
+              'conflict_ids': ['stock:i1:deduct'],
+            }),
+            409,
+          );
+        final repo = CloudSaleRepository(_clientWith(rec));
+        final sale = Sale(
+          id: 's1',
+          receiptNumber: 'REC-20260101-0001',
+          cashierId: 'u1',
+          deviceId: 'dev-1',
+          shiftId: 'sh1',
+          subtotalMinorUnits: 45000,
+          discountMinorUnits: 0,
+          totalMinorUnits: 45000,
+          amountPaidMinorUnits: 45000,
+          changeMinorUnits: 0,
+          createdAt: DateTime.parse('2026-01-01T09:00:00.000'),
+          items: [
+            SaleItem(
+              id: 'i1',
+              saleId: 's1',
+              productId: 'p1',
+              stockStoreId: 'store-1',
+              productNameSnapshot: 'Sugar 50kg',
+              unitPriceSnapshotMinorUnits: 45000,
+              quantityText: '1',
+              billingQuantityMilliunits: 1000,
+              lineTotalMinorUnits: 45000,
+            ),
+          ],
+        );
+        await expectLater(
+          repo.saveSale(sale),
+          throwsA(
+            isA<CloudInventoryConflictException>()
+                .having((e) => e.saleId, 'saleId', 's1')
+                .having((e) => e.inventoryStatus, 'inventoryStatus', 'CONFLICT')
+                .having((e) => e.conflictIds, 'conflictIds', [
+                  'stock:i1:deduct',
+                ])
+                .having((e) => e.statusCode, 'statusCode', 409)
+                .having((e) => e.message, 'message', contains('preserved')),
+          ),
+        );
+      },
+    );
+
+    test('saveSale refuses an unreconciled inventory response', () async {
+      final rec = _Recorder()
+        ..reply = (_) => http.Response(
+          '{"ok":true,"id":"s1","inventory_status":"UNRECONCILED"}',
+          200,
+        );
+      final repo = CloudSaleRepository(_clientWith(rec));
+      final sale = Sale(
+        id: 's1',
+        receiptNumber: 'REC-20260101-0001',
+        cashierId: 'u1',
+        deviceId: 'dev-1',
+        shiftId: 'sh1',
+        subtotalMinorUnits: 0,
+        discountMinorUnits: 0,
+        totalMinorUnits: 0,
+        amountPaidMinorUnits: 0,
+        changeMinorUnits: 0,
+        createdAt: DateTime.parse('2026-01-01T09:00:00.000'),
+        items: const [],
+      );
+      await expectLater(
+        repo.saveSale(sale),
+        throwsA(
+          isA<CloudInventoryConflictException>().having(
+            (e) => e.inventoryStatus,
+            'inventoryStatus',
+            'UNRECONCILED',
+          ),
+        ),
       );
     });
 
@@ -626,34 +724,36 @@ void main() {
   });
 
   group('CloudInventoryRepository', () {
-    test('createProductWithStock sends the selected image to pos-api',
-        () async {
-      final rec = _Recorder()
-        ..reply = (_) => http.Response('{"ok":true,"product_id":"p1"}', 200);
-      final repo = CloudInventoryRepository(_clientWith(rec));
-      final product = Product(
-        id: 'p1',
-        name: 'Sugar 50kg',
-        code: 'SGR50',
-        unit: 'bag',
-        sellingPriceMinorUnits: 45000,
-        boughtPriceMinorUnits: 30000,
-        imageData: 'aGVsbG8=',
-        createdAt: DateTime.parse('2026-01-01T00:00:00.000'),
-        updatedAt: DateTime.parse('2026-01-01T00:00:00.000'),
-      );
+    test(
+      'createProductWithStock sends the selected image to pos-api',
+      () async {
+        final rec = _Recorder()
+          ..reply = (_) => http.Response('{"ok":true,"product_id":"p1"}', 200);
+        final repo = CloudInventoryRepository(_clientWith(rec));
+        final product = Product(
+          id: 'p1',
+          name: 'Sugar 50kg',
+          code: 'SGR50',
+          unit: 'bag',
+          sellingPriceMinorUnits: 45000,
+          boughtPriceMinorUnits: 30000,
+          imageData: 'aGVsbG8=',
+          createdAt: DateTime.parse('2026-01-01T00:00:00.000'),
+          updatedAt: DateTime.parse('2026-01-01T00:00:00.000'),
+        );
 
-      await repo.createProductWithStock(
-        product: product,
-        storeId: 'store-1',
-        onHandMilliunits: 10000,
-        reorderMilliunits: 2000,
-      );
+        await repo.createProductWithStock(
+          product: product,
+          storeId: 'store-1',
+          onHandMilliunits: 10000,
+          reorderMilliunits: 2000,
+        );
 
-      expect(rec.body!['action'], 'create_inventory_product');
-      final sent = rec.body!['product'] as Map<String, dynamic>;
-      expect(sent['image_data'], 'aGVsbG8=');
-      expect(sent['bought_price_minor_units'], 30000);
-    });
+        expect(rec.body!['action'], 'create_inventory_product');
+        final sent = rec.body!['product'] as Map<String, dynamic>;
+        expect(sent['image_data'], 'aGVsbG8=');
+        expect(sent['bought_price_minor_units'], 30000);
+      },
+    );
   });
 }

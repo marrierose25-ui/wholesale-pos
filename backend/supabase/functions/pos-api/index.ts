@@ -12,12 +12,12 @@
 //   supabase functions deploy pos-api --no-verify-jwt
 //   supabase secrets set POS_API_JWT_SECRET=<long-random-hex>
 //   (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are provided automatically.)
-//   The authoritative schema is backend/supabase/migrations/ (14 timestamped files).
+//   The authoritative schema is backend/supabase/migrations/ (21 timestamped files).
 //   Existing customer projects must compare remote migration history before deployment.
 //   Do not apply historical docs/*.sql helpers as production migrations.
 //
 // Transport (POST /functions/v1/pos-api):
-//   * Unauthenticated: { action: 'login' | 'setup_owner' | 'has_users', ... }
+//   * Unauthenticated: { action: 'login' | 'setup_owner' | 'has_users' | 'issue_actor_grant', ... }
 //   * Authenticated:   header `Authorization: Bearer <jwt>` + { action, ... }
 //   * Every response is { ok: true, ... } or { ok: false, error }.
 //
@@ -168,6 +168,8 @@ export const ACTIONS: Record<string, Handler> = {
   delete_store: inventory.deleteStore,
   list_inventory: inventory.listInventory,
   create_inventory_product: inventory.createInventoryProduct,
+  list_inventory_conflicts: inventory.listInventoryConflicts,
+  resolve_inventory_conflict: inventory.resolveInventoryConflict,
   save_product_image: inventory.saveProductImage,
 
   // Device management (owner-only; see OWNER_ONLY in authorization.ts)

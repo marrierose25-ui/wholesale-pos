@@ -41,16 +41,21 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   /// isolate and the second routinely outlives a widget test's teardown,
   /// leaking its timeout timer (Stage 4.1.4).
   Future<
-      ({
-        String? remember,
-        int pendingOwnerActions,
-        bool pendingOwnerActionsCorrupt,
-      })> settingsBootstrap() async {
+    ({
+      String? remember,
+      int pendingOwnerActions,
+      bool pendingOwnerActionsCorrupt,
+    })
+  >
+  settingsBootstrap() async {
     final rows = await _db.query(
       'settings',
       columns: const ['key', 'value'],
       where: 'key IN (?, ?)',
-      whereArgs: const [SessionStore.rememberKey, PendingOwnerActions.settingKey],
+      whereArgs: const [
+        SessionStore.rememberKey,
+        PendingOwnerActions.settingKey,
+      ],
     );
     String? remember;
     var pendingRaw = '';
@@ -114,7 +119,10 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   Future<OwnerActionReconciler?> ownerActionReconciler() async {
     final apiUrl = const String.fromEnvironment('WHOLESALE_POS_API_URL');
     final activationCode =
-        await LocalDatabase.getSetting(_db, DeviceActivation.activationCodeKey) ??
+        await LocalDatabase.getSetting(
+          _db,
+          DeviceActivation.activationCodeKey,
+        ) ??
         '';
     if (apiUrl.isEmpty || activationCode.isEmpty) return null;
     return OwnerActionReconciler(

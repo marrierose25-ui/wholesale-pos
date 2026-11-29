@@ -1,6 +1,6 @@
 ﻿# Database Schema (SQLite, schema version 28)
 
-> Current snapshot (2026-11-28): the system has 3 Supabase Edge Functions and 18
+> Current snapshot (2026-11-28): the system has 3 Supabase Edge Functions and 21
 > timestamped migrations under `backend/supabase/migrations/`. SQLite schema v28
 > includes the inventory foundation, fail-closed direct-POS store eligibility,
 > sale-line store snapshots, non-negative stock guards, and the durable POS stock
@@ -88,6 +88,13 @@ an existing deduction's sale, store, product, and quantity. Manual and historica
 lines without `stock_store_id` create no movements. Voids reverse the ledger's
 original store rather than a later-edited sale selection. Backups carry both
 balances and movement identities, so restoring never replays a sale into stock.
+
+The PostgreSQL counterparts are `stock_movements`, `inventory_sync_conflicts`,
+and `store_inventory.movement_sync_seq`, introduced by forward-only migrations
+`20261213000000`–`20261215000000`. Cloud movements have the same deterministic
+sale-line identities, plus applied/rejected status and a globally ordered
+`cloud_seq`. `store_inventory.on_hand_milliunits` remains the only balance source
+of truth; the ledger records why and how it changed.
 
 ### `devices`
 

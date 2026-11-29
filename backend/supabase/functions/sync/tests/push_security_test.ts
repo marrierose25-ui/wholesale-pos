@@ -5,6 +5,8 @@
 // pos_reject_void must never be reachable from `push`, no matter what
 // `voided_by` / `decided_by` the payload claims.
 
+import { assertEquals } from "jsr:@std/assert@1";
+
 // Env before module import (requireEnv runs at load time).
 const { ed25519 } = await import(
   "https://esm.sh/@noble/curves@1.4.0/ed25519"
@@ -29,6 +31,8 @@ class MockDb {
   mirrorRows: Row[] = [];
   licenses: Row[] = [];
   seats: Row[] = [];
+  movementRows: Row[] = [];
+  applyVerdicts = new Map<string, { status: string; error: string }>();
   applyResult: unknown = { applied: 1, rejected: 0, pending: 0 };
   applyError: string | null = null;
 
@@ -41,10 +45,12 @@ class MockDb {
           error: { message: this.applyError },
         });
       }
-      // Mark staged rows APPLIED so results read back 'applied'.
+      // Mark staged rows APPLIED unless this test supplies the durable
+      // server verdict for a specific entity (for example an inventory conflict).
       for (const r of this.mirrorRows) {
-        r.apply_status = "APPLIED";
-        r.apply_error = null;
+        const verdict = this.applyVerdicts.get(String(r.entity_id));
+        r.apply_status = verdict?.status ?? "APPLIED";
+        r.apply_error = verdict?.error ?? null;
       }
       return Promise.resolve({ data: this.applyResult, error: null });
     }
@@ -68,9 +74,13 @@ class MockDb {
     let op: "select" | "upsert" | "update" | "insert" | null = null;
     let payload: Row | Row[] | null = null;
     let head = false;
+    let selectedCols = "*";
+    let limitN: number | null = null;
+    const orders: { col: string; ascending: boolean }[] = [];
     const api: any = {
-      select(_cols?: string, opts?: { count?: string; head?: boolean }) {
+      select(cols?: string, opts?: { count?: string; head?: boolean }) {
         op = "select";
+        selectedCols = cols ?? "*";
         head = opts?.head === true;
         return api;
       },
@@ -106,6 +116,18 @@ class MockDb {
         filters.push((r) => r[col] === val);
         return api;
       },
+      gt(col: string, val: unknown) {
+        filters.push((r) => Number(r[col]) > Number(val));
+        return api;
+      },
+      order(col: string, opts?: { ascending?: boolean }) {
+        orders.push({ col, ascending: opts?.ascending !== false });
+        return api;
+      },
+      limit(n: number) {
+        limitN = n;
+        return api;
+      },
       is(col: string, val: unknown) {
         filters.push((r) => (val === null ? r[col] == null : r[col] === val));
         return api;
@@ -137,7 +159,26 @@ class MockDb {
         if (table === "licenses") rows = self.licenses;
         else if (table === "device_registrations") rows = self.seats;
         else if (table === "sync_mirror") rows = self.mirrorRows;
-        const matched = rows.filter((r) => filters.every((f) => f(r)));
+        else if (table === "stock_movements") rows = self.movementRows;
+        let matched = rows.filter((r) => filters.every((f) => f(r)));
+        for (const order of orders) {
+          matched = [...matched].sort((a, b) => {
+            const av = a[order.col];
+            const bv = b[order.col];
+            const numeric = typeof av === "number" && typeof bv === "number";
+            const cmp = numeric
+              ? Number(av) - Number(bv)
+              : String(av ?? "").localeCompare(String(bv ?? ""));
+            return order.ascending ? cmp : -cmp;
+          });
+        }
+        if (limitN != null) matched = matched.slice(0, limitN);
+        if (op === "select" && selectedCols !== "*") {
+          const cols = selectedCols.split(",").map((c) => c.trim());
+          matched = matched.map((r) =>
+            Object.fromEntries(cols.map((c) => [c, r[c]]))
+          );
+        }
         if (head) {
           return Promise.resolve({
             data: null,
@@ -352,6 +393,147 @@ Deno.test("push: ordinary sale creation still flows through pos_sync_apply", asy
   if (!db.rpcCalls.some((c) => c.fn === "pos_sync_apply")) {
     throw new Error("pos_sync_apply was not invoked");
   }
+});
+
+Deno.test("push: inventory conflict remains deferred, never applied", async () => {
+  const db = seededDb();
+  db.applyVerdicts.set("sale-conflict", {
+    status: "PENDING",
+    error: "INVENTORY_CONFLICT: stock:item-conflict:deduct",
+  });
+  const res = await handleSyncRequest(
+    post({
+      action: "push",
+      license: await makeLicense(),
+      entries: [{
+        entryId: "conflict-entry",
+        entityType: "sale",
+        entityId: "sale-conflict",
+        operation: "upsert",
+        payload: {
+          sale: { id: "sale-conflict", status: "COMPLETED" },
+          items: [{ id: "item-conflict", stock_store_id: "store-direct" }],
+        },
+      }],
+    }),
+    db,
+  );
+  const body = await res.json();
+  assertEquals(body.ok, true);
+  assertEquals(body.deferred, 1);
+  assertEquals(body.results[0].status, "deferred");
+  assertEquals(
+    body.results[0].error,
+    "INVENTORY_CONFLICT: stock:item-conflict:deduct",
+  );
+  assertEquals(db.mirrorRows[0].apply_status, "PENDING");
+});
+
+Deno.test("pull: stock feed pages only applied tenant movements by sequence", async () => {
+  const db = seededDb();
+  const base = {
+    sale_id: "sale-1",
+    sale_item_id: "item-1",
+    kind: "SALE_DEDUCTION",
+    store_id: "store-direct",
+    product_id: "product-1",
+    quantity_milliunits: 1000,
+    occurred_at: "2026-11-28T00:00:00Z",
+    created_at: "2026-11-28T00:00:00Z",
+    created_by: "cashier-1",
+    received_at: "2026-11-28T00:00:00Z",
+    internal_note: "must not be selected",
+  };
+  db.movementRows = [
+    {
+      ...base,
+      id: "m1",
+      customer_id: "cust-1",
+      cloud_seq: 1,
+      status: "APPLIED",
+    },
+    {
+      ...base,
+      id: "m2",
+      customer_id: "cust-1",
+      cloud_seq: 2,
+      status: "REJECTED",
+    },
+    {
+      ...base,
+      id: "m3",
+      customer_id: "cust-1",
+      cloud_seq: 3,
+      status: "APPLIED",
+    },
+    {
+      ...base,
+      id: "m4",
+      customer_id: "cust-other",
+      cloud_seq: 4,
+      status: "APPLIED",
+    },
+    {
+      ...base,
+      id: "m5",
+      customer_id: "cust-1",
+      cloud_seq: 5,
+      status: "APPLIED",
+    },
+  ];
+  const first = await handleSyncRequest(
+    post({
+      action: "pull",
+      license: await makeLicense(),
+      tables: ["stock_movements"],
+      limit: 2,
+    }),
+    db,
+  );
+  const firstBody = await first.json();
+  assertEquals(first.status, 200);
+  assertEquals(firstBody.has_more, true);
+  assertEquals(firstBody.next_cursor, { seq: "3" });
+  assertEquals(firstBody.changes.stock_movements.map((r: Row) => r.id), [
+    "m1",
+    "m3",
+  ]);
+  assertEquals(firstBody.changes.stock_movements[0].status, "APPLIED");
+  assertEquals("customer_id" in firstBody.changes.stock_movements[0], false);
+  assertEquals("internal_note" in firstBody.changes.stock_movements[0], false);
+
+  const second = await handleSyncRequest(
+    post({
+      action: "pull",
+      license: await makeLicense(),
+      tables: ["stock_movements"],
+      cursor: firstBody.next_cursor,
+      limit: 2,
+    }),
+    db,
+  );
+  const secondBody = await second.json();
+  assertEquals(second.status, 200);
+  assertEquals(secondBody.has_more, false);
+  assertEquals(secondBody.next_cursor, { seq: "5" });
+  assertEquals(secondBody.changes.stock_movements.map((r: Row) => r.id), [
+    "m5",
+  ]);
+});
+
+Deno.test("pull: malformed movement sequence cursor is rejected", async () => {
+  const db = seededDb();
+  const res = await handleSyncRequest(
+    post({
+      action: "pull",
+      license: await makeLicense(),
+      tables: ["stock_movements"],
+      cursor: { seq: "1,status.eq.REJECTED" },
+    }),
+    db,
+  );
+  assertEquals(res.status, 400);
+  assertEquals((await res.json()).error, "Invalid cursor.");
 });
 
 Deno.test("push: invalid license is rejected before any staging", async () => {

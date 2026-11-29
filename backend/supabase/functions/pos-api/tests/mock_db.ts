@@ -462,12 +462,20 @@ const DEFAULT_RPC: Record<string, RpcHandler> = {
       customer_name: p.p_customer_name ?? null,
       created_at: new Date().toISOString(),
     });
+    const items = Array.isArray(p.p_items) ? p.p_items : [];
     return {
       id,
       receipt_number: p.p_receipt,
       subtotal_minor_units: 0,
       total_minor_units: 0,
       duplicate: false,
+      inventory_status:
+        items.some((item) =>
+            item && typeof item === "object" && item.stock_store_id != null
+          )
+          ? "APPLIED"
+          : "MANUAL",
+      conflict_ids: [],
     };
   },
   pos_void_sale: (p, db) => {
