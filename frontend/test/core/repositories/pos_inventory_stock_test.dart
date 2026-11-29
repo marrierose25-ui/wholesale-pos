@@ -582,7 +582,7 @@ void main() {
 
     legacy = await LocalDatabase.openAt(path);
     try {
-      expect(await legacy.getVersion(), 29);
+      expect(await legacy.getVersion(), 30);
       final stock = (await legacy.query(
         'store_inventory',
         where: 'id = ?',
@@ -592,6 +592,7 @@ void main() {
       expect(stock['movement_sync_seq'], 0);
       expect(stock['cloud_on_hand_milliunits'], 7000);
       expect(await legacy.query('stock_movements'), isEmpty);
+      expect(await legacy.query('inventory_stock_adjustments'), isEmpty);
       final triggers = await legacy.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'trigger'",
       );
