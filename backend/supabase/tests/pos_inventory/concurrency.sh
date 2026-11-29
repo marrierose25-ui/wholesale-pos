@@ -8,6 +8,7 @@ PSQL="psql -v ON_ERROR_STOP=1 -q -tA"
 CUST='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
 
 $PSQL <<SQL
+DELETE FROM public.inventory_stock_adjustments WHERE customer_id='$CUST';
 DELETE FROM public.inventory_sync_conflicts WHERE customer_id='$CUST';
 DELETE FROM public.stock_movements WHERE customer_id='$CUST';
 DELETE FROM public.sync_mirror WHERE customer_id='$CUST';
