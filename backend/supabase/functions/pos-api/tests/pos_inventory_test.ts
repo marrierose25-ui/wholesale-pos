@@ -42,6 +42,20 @@ function baseSeed(): Record<string, Row[]> {
         deleted_at: null,
         created_at: NOW,
       },
+      {
+        id: "user-inventory-only",
+        customer_id: CID,
+        username: "0922222222",
+        role: "CASHIER",
+        active: true,
+        permissions: ["inventory"],
+        token_version: 0,
+        pw_salt: "",
+        pw_hash: "",
+        is_demo: false,
+        deleted_at: null,
+        created_at: NOW,
+      },
     ],
     licenses: [{
       activation_code: "ACT-POS",
@@ -406,4 +420,26 @@ Deno.test("owner conflict resolution is tenant-scoped and audited", async () => 
   assert(audit);
   assertEquals(audit.customer_id, CID);
   assertEquals(audit.user_id, OWNER_ID);
+});
+
+
+Deno.test("only the cloud owner can classify a store for POS deduction", async () => {
+  const db = createMockDb(baseSeed());
+  const inventoryUser = await callAs(
+    db,
+    "set_store_pos_deduction",
+    { id: "direct", enabled: false },
+    { id: "user-inventory-only", role: "CASHIER" },
+  );
+  assertEquals(inventoryUser.status, 403);
+
+  const owner = await ownerCall(db, "set_store_pos_deduction", {
+    id: "direct",
+    enabled: false,
+  });
+  assertEquals(owner.status, 200);
+  assertEquals(
+    db.table("stores").find((row) => row.id === "direct")?.pos_direct_deduction,
+    false,
+  );
 });
