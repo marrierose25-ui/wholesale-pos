@@ -1775,6 +1775,25 @@ class SyncPullApplier {
           where: 'id = ?',
           whereArgs: [movementId],
         );
+      } else {
+        // Rejected movements are intentionally absent from the cloud's
+        // applied-only stock_movements feed. Other tills still need a durable
+        // local identity so the conflict and its later physical adjustment
+        // can be restored/backed up without violating the local FK ledger.
+        await txn.insert('stock_movements', {
+          'id': movementId,
+          'sale_id': saleId,
+          'sale_item_id': saleItemId,
+          'kind': kind,
+          'store_id': storeId,
+          'product_id': productId,
+          'quantity_milliunits': requested,
+          'occurred_at': _localIso(row['created_at']) ?? _nowIso(),
+          'created_at': _localIso(row['created_at']) ?? _nowIso(),
+          'created_by': null,
+          'cloud_seq': null,
+          'status': 'REJECTED',
+        });
       }
       touched.add('$storeId|$productId');
       count++;
