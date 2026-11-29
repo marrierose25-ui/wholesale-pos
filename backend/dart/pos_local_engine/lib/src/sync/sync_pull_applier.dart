@@ -1375,6 +1375,7 @@ class SyncPullApplier {
         'store_id': storeId,
         'product_id': productId,
         'on_hand_milliunits': _int(row['on_hand_milliunits']),
+        'cloud_on_hand_milliunits': _int(row['on_hand_milliunits']),
         'reorder_milliunits': _int(row['reorder_milliunits']),
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
@@ -1399,7 +1400,7 @@ class SyncPullApplier {
       final pendingMovements = await txn.query(
         'stock_movements',
         columns: const ['id'],
-        where: 'store_id = ? AND product_id = ? AND cloud_seq IS NULL',
+        where: "store_id = ? AND product_id = ? AND status = 'PENDING' AND cloud_seq IS NULL",
         whereArgs: [storeId, productId],
         limit: 1,
       );
@@ -1431,6 +1432,7 @@ class SyncPullApplier {
 
       if (!acceptSnapshot) {
         values.remove('on_hand_milliunits');
+        values.remove('cloud_on_hand_milliunits');
         values.remove('movement_sync_seq');
       } else if (_int(values['on_hand_milliunits']) < 0) {
         throw StateError('Cloud stock cannot be negative.');
@@ -1443,6 +1445,9 @@ class SyncPullApplier {
           whereArgs: [id],
         );
       });
+      if (acceptSnapshot) {
+        await _recomputeProjectedStock(txn, storeId, productId);
+      }
       count++;
     }
     return count;
