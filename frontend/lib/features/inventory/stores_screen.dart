@@ -19,8 +19,8 @@ class StoresScreen extends StatefulWidget {
   const StoresScreen({
     super.key,
     required this.repository,
-    required this.canManagePosDeduction,
-    required this.currentUserId,
+    this.canManagePosDeduction = false,
+    this.currentUserId = '',
     this.onDataChanged,
   });
 
@@ -104,7 +104,8 @@ class StoresScreenState extends State<StoresScreen> {
       return;
     }
     try {
-      await repository.setStorePosDirectDeductionAsOwner(
+      final configuration = repository as StorePosConfigurationRepository;
+      await configuration.setStorePosDirectDeductionAsOwner(
         store.id,
         enabled,
         userId: widget.currentUserId,
