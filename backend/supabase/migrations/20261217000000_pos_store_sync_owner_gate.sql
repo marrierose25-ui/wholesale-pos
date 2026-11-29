@@ -109,6 +109,47 @@ BEGIN
   )
   SELECT count(*) INTO v_count FROM updated;
 
+  -- Offline owner changes use the sync outbox instead of the direct pos-api
+  -- action, so emit the same durable audit event after the privileged change
+  -- has passed the actor-grant role check.
+  INSERT INTO public.pos_audit_logs
+    (id, customer_id, user_id, action, details, created_at)
+  SELECT
+    gen_random_uuid(),
+    p_customer,
+    actor.user_id,
+    'STORE_POS_DEDUCTION_UPDATED',
+    'Store ' || m.entity_id || ' direct POS deduction ' ||
+      CASE
+        WHEN jsonb_typeof(m.payload->'store'->'pos_direct_deduction') = 'boolean'
+          THEN CASE WHEN (m.payload->'store'->>'pos_direct_deduction')::boolean
+            THEN 'enabled' ELSE 'disabled' END
+        WHEN jsonb_typeof(m.payload->'store'->'pos_direct_deduction') = 'number'
+          THEN CASE WHEN (m.payload->'store'->>'pos_direct_deduction')::numeric = 1
+            THEN 'enabled' ELSE 'disabled' END
+        ELSE 'unchanged'
+      END || ' (offline sync).',
+    now()
+  FROM public.sync_mirror m
+  JOIN public.stores s
+    ON s.customer_id = m.customer_id AND s.id = m.entity_id
+  CROSS JOIN LATERAL public.pos_resolve_actor_grant(
+    p_customer, m.actor_grant_hash, p_device_fingerprint
+  ) actor
+  WHERE m.customer_id = p_customer
+    AND m.entity_type = 'store'
+    AND m.apply_status = 'APPLIED'
+    AND m.applied_at = now()
+    AND actor.role = 'OWNER'
+    AND s.received_at = now()
+    AND (
+      jsonb_typeof(m.payload->'store'->'pos_direct_deduction') = 'boolean'
+      OR (
+        jsonb_typeof(m.payload->'store'->'pos_direct_deduction') = 'number'
+        AND (m.payload->'store'->>'pos_direct_deduction')::numeric IN (0, 1)
+      )
+    );
+
   -- Requeue a sale whose parent was not present when the first apply pass ran.
   SELECT count(*) INTO v_dependency_current
     FROM public.sync_mirror
