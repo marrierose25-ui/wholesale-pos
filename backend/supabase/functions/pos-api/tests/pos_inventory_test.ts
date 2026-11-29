@@ -419,6 +419,22 @@ Deno.test("owner can list persisted inventory conflicts", async () => {
   assertEquals(captured.p_limit, 100);
 });
 
+Deno.test("owner conflict resolution requires a valid physical stock count", async () => {
+  const db = createMockDb(baseSeed());
+  const missing = await ownerCall(db, "resolve_inventory_conflict", {
+    conflict_id: "conflict-1",
+    note: "Physical count not supplied",
+  });
+  assertEquals(missing.status, 400);
+
+  const negative = await ownerCall(db, "resolve_inventory_conflict", {
+    conflict_id: "conflict-1",
+    counted_on_hand_milliunits: -1,
+    note: "Negative count must be rejected",
+  });
+  assertEquals(negative.status, 400);
+});
+
 Deno.test("owner conflict resolution is tenant-scoped and audited", async () => {
   let captured: Record<string, unknown> = {};
   const db = createMockDb(baseSeed(), {
