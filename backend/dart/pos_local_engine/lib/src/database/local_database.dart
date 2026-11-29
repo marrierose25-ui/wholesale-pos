@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 28;
+  static const int schemaVersion = 29;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -799,6 +799,30 @@ class LocalDatabase {
       // converge on the same deduction/reversal rows.
       await _createStockMovementSchema(db);
     }
+    if (oldVersion < 29) {
+      // Reconstruct the cloud's authoritative baseline from the current
+      // projected balance and unacknowledged local movements.
+      await _createStockMovementSchema(db);
+      await db.execute('''
+        UPDATE stock_movements
+        SET status = CASE WHEN cloud_seq IS NULL THEN 'PENDING' ELSE 'APPLIED' END
+      ''');
+      await db.execute('''
+        UPDATE store_inventory
+        SET cloud_on_hand_milliunits = on_hand_milliunits - COALESCE((
+          SELECT SUM(CASE
+            WHEN movement.kind = 'SALE_DEDUCTION'
+              THEN -movement.quantity_milliunits
+            ELSE movement.quantity_milliunits
+          END)
+          FROM stock_movements movement
+          WHERE movement.store_id = store_inventory.store_id
+            AND movement.product_id = store_inventory.product_id
+            AND movement.status = 'PENDING'
+            AND movement.cloud_seq IS NULL
+        ), 0)
+      ''');
+    }
     if (pause != null) await pause('late');
   }
 
@@ -852,6 +876,12 @@ class LocalDatabase {
   /// Shared by fresh installs and the additive v28 upgrade.
   static Future<void> _createStockMovementSchema(DatabaseExecutor db) async {
     final stockCols = await db.rawQuery('PRAGMA table_info(store_inventory)');
+    if (!stockCols.any((column) => column['name'] == 'cloud_on_hand_milliunits')) {
+      await db.execute(
+        'ALTER TABLE store_inventory ADD COLUMN '
+        'cloud_on_hand_milliunits INTEGER NOT NULL DEFAULT 0',
+      );
+    }
     if (!stockCols.any((column) => column['name'] == 'movement_sync_seq')) {
       await db.execute(
         'ALTER TABLE store_inventory ADD COLUMN '
@@ -871,6 +901,8 @@ class LocalDatabase {
         created_at TEXT NOT NULL,
         created_by TEXT,
         cloud_seq INTEGER,
+        status TEXT NOT NULL DEFAULT 'PENDING'
+          CHECK (status IN ('PENDING', 'APPLIED', 'REJECTED')),
         FOREIGN KEY(sale_id) REFERENCES sales(id),
         FOREIGN KEY(sale_item_id) REFERENCES sale_items(id),
         FOREIGN KEY(store_id) REFERENCES stores(id),
@@ -926,6 +958,49 @@ class LocalDatabase {
         SELECT RAISE(ABORT, 'A void restoration requires its original deduction.');
       END
     ''');
+    final movementCols = await db.rawQuery('PRAGMA table_info(stock_movements)');
+    if (!movementCols.any((column) => column['name'] == 'status')) {
+      await db.execute(
+        "ALTER TABLE stock_movements ADD COLUMN status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPLIED', 'REJECTED'))",
+      );
+    }
+    await _createInventorySyncConflictsTable(db);
+  }
+
+  /// Device-local copy of owner-reviewed conflicts. An OPEN rejected sale
+  /// remains visible as an inventory reservation until owner reconciliation.
+  static Future<void> _createInventorySyncConflictsTable(
+    DatabaseExecutor db,
+  ) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS inventory_sync_conflicts (
+        id TEXT PRIMARY KEY,
+        movement_id TEXT NOT NULL,
+        sale_id TEXT NOT NULL,
+        sale_item_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('SALE_DEDUCTION', 'VOID_RESTORATION')),
+        store_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        requested_milliunits INTEGER NOT NULL CHECK (requested_milliunits > 0),
+        available_milliunits INTEGER,
+        reason_code TEXT NOT NULL,
+        details TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('OPEN', 'RESOLVED')),
+        resolution_note TEXT,
+        resolved_by TEXT,
+        resolved_at TEXT,
+        created_at TEXT NOT NULL,
+        received_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS inventory_sync_conflicts_store_product '
+      'ON inventory_sync_conflicts(store_id, product_id, status)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS inventory_sync_conflicts_sale '
+      'ON inventory_sync_conflicts(sale_id, status)',
+    );
   }
 
   /// Indexes and the name-uniqueness constraint for the inventory tables.
@@ -1431,6 +1506,7 @@ class LocalDatabase {
         store_id TEXT NOT NULL,
         product_id TEXT NOT NULL,
         on_hand_milliunits INTEGER NOT NULL DEFAULT 0,
+        cloud_on_hand_milliunits INTEGER NOT NULL DEFAULT 0,
         reorder_milliunits INTEGER NOT NULL DEFAULT 0,
         movement_sync_seq INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
