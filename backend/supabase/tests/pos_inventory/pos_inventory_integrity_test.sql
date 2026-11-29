@@ -723,7 +723,12 @@ BEGIN
     (v_result->>'applied')::integer = 1
     AND (SELECT pos_direct_deduction FROM public.stores
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-        AND id = 'store-staff-classification'));
+        AND id = 'store-staff-classification')
+    AND EXISTS (SELECT 1 FROM public.pos_audit_logs
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND user_id = 'pos-owner'
+        AND action = 'STORE_POS_DEDUCTION_UPDATED'
+        AND details LIKE '%store-staff-classification%'));
 END $$;
 
 SELECT 'pos_inventory_integrity_test: ALL PASSED' AS result;
