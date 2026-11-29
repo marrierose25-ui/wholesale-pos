@@ -557,6 +557,39 @@ BEGIN
         AND details LIKE '%physical count 250%'));
 END $;
 
+-- Online sales cannot consume balances under an open offline conflict ----------
+DELETE FROM public.sync_mirror
+WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+SELECT pg_temp.seed_product('p-block-open-conflict', 'store-direct', 500);
+SELECT pg_temp.stage_sale('sale-block-open-conflict', jsonb_build_array(
+  pg_temp.line('item-block-open-conflict', 'p-block-open-conflict',
+    'store-direct', 600)));
+DO $
+DECLARE v_result jsonb;
+BEGIN
+  -- This is an offline sync replay, so it is allowed to land as a durable
+  -- rejected conflict instead of losing the completed sale.
+  v_result := public.pos_sync_apply(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
+  PERFORM pg_temp.expect_true('P37 offline sale becomes an open conflict',
+    (v_result->>'deferred')::integer = 1
+    AND EXISTS (SELECT 1 FROM public.inventory_sync_conflicts
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND sale_id = 'sale-block-open-conflict' AND status = 'OPEN')
+    AND pg_temp.stock('store-direct', 'p-block-open-conflict') = 500);
+
+  PERFORM pg_temp.expect_error('P38 online sale paused while reconciliation is open',
+    $SELECT pg_temp.create_sale('sale-blocked-online', jsonb_build_array(
+      pg_temp.line('item-blocked-online', 'p-block-open-conflict',
+        'store-direct', 100)))$,
+    'INVENTORY_RECONCILIATION_REQUIRED');
+  PERFORM pg_temp.expect_true('P39 blocked online sale leaves balance and sales untouched',
+    pg_temp.stock('store-direct', 'p-block-open-conflict') = 500
+    AND NOT EXISTS (SELECT 1 FROM public.sales
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND id = 'sale-blocked-online'));
+END $;
+
 -- A void after a rejected deduction must not manufacture inventory --------------
 DO $$
 BEGIN
