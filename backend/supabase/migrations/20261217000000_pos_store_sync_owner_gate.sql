@@ -214,8 +214,10 @@ BEGIN
       (v_result->>'applied')::integer - v_conflict_current - v_owner_rejected,
       0
     ),
-    'rejected', (v_result->>'rejected')::integer
-      - v_dependency_current + v_owner_rejected,
+    'rejected', GREATEST(
+      (v_result->>'rejected')::integer - v_dependency_current,
+      0
+    ) + v_owner_rejected,
     'pending', v_count,
     'deferred', (v_result->>'deferred')::integer
       + v_dependency_current + v_conflict_current,
