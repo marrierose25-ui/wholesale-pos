@@ -14,6 +14,7 @@ abstract interface class InventoryConflictRepository {
   /// rejected movement as applied. The note remains in the audit record.
   Future<void> resolveConflict({
     required String conflictId,
+    required int countedOnHandMilliunits,
     required String note,
   });
 }
