@@ -15,6 +15,7 @@ class InventorySyncConflict {
   final String receiptNumber;
   final String storeName;
   final String productName;
+  final String productUnit;
 
   const InventorySyncConflict({
     required this.id,
