@@ -321,7 +321,7 @@ class StoresScreenState extends State<StoresScreen> {
                                 value: store.posDirectDeduction,
                                 onChanged: (value) =>
                                     _setPosDeduction(store, value),
-                                activeColor: AppDesign.accent,
+                                activeThumbColor: AppDesign.accent,
                               ),
                             Pressable(
                               onTap: () => _deleteStore(store),
