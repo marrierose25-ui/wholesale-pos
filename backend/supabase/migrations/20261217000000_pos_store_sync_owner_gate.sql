@@ -181,7 +181,12 @@ BEGIN
       AND sm.apply_status = 'APPLIED'
       AND sm.applied_at = now()
       AND EXISTS (
-        SELECT 1 FROM public.stock_movements m
+        SELECT 1
+        FROM public.stock_movements m
+        JOIN public.inventory_sync_conflicts c
+          ON c.customer_id = m.customer_id
+         AND c.movement_id = m.id
+         AND c.status = 'OPEN'
         WHERE m.customer_id = p_customer
           AND m.sale_id = sm.entity_id
           AND m.status = 'REJECTED');
@@ -190,6 +195,10 @@ BEGIN
       apply_error = 'INVENTORY_CONFLICT: ' || COALESCE((
         SELECT string_agg(m.id, ',' ORDER BY m.created_at, m.id)
         FROM public.stock_movements m
+        JOIN public.inventory_sync_conflicts c
+          ON c.customer_id = m.customer_id
+         AND c.movement_id = m.id
+         AND c.status = 'OPEN'
         WHERE m.customer_id = p_customer
           AND m.sale_id = sm.entity_id
           AND m.status = 'REJECTED'), 'unresolved')
@@ -198,7 +207,12 @@ BEGIN
       AND sm.apply_status = 'APPLIED'
       AND sm.applied_at = now()
       AND EXISTS (
-        SELECT 1 FROM public.stock_movements m
+        SELECT 1
+        FROM public.stock_movements m
+        JOIN public.inventory_sync_conflicts c
+          ON c.customer_id = m.customer_id
+         AND c.movement_id = m.id
+         AND c.status = 'OPEN'
         WHERE m.customer_id = p_customer
           AND m.sale_id = sm.entity_id
           AND m.status = 'REJECTED');
