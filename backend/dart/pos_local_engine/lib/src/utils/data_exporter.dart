@@ -148,6 +148,7 @@ class DataExporter {
       'store_inventory': storeInventory,
       'stock_movements': stockMovements,
       'inventory_sync_conflicts': inventorySyncConflicts,
+      'inventory_stock_adjustments': inventoryStockAdjustments,
       'product_images': productImages,
     };
 
