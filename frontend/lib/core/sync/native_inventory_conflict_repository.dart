@@ -73,10 +73,12 @@ class NativeInventoryConflictRepository implements InventoryConflictRepository {
   @override
   Future<void> resolveConflict({
     required String conflictId,
+    required int countedOnHandMilliunits,
     required String note,
   }) async {
     await (await _client()).call('resolve_inventory_conflict', {
       'conflict_id': conflictId,
+      'counted_on_hand_milliunits': countedOnHandMilliunits,
       'note': note,
     });
   }
