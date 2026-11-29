@@ -98,6 +98,19 @@ class DataImporter {
     if (backupVersion >= 29 && data['inventory_sync_conflicts'] is! List) {
       throw Exception('Backup is missing the inventory_sync_conflicts table.');
     }
+    final inventoryStockAdjustments = data['inventory_stock_adjustments'] is List
+        ? data['inventory_stock_adjustments'] as List
+        : <dynamic>[];
+    if (backupVersion >= 30 &&
+        data['inventory_stock_adjustments'] is! List) {
+      throw Exception('Backup is missing the inventory_stock_adjustments table.');
+    }
+    if (backupVersion < 30 &&
+        data.containsKey('inventory_stock_adjustments')) {
+      throw Exception(
+        'Backup version predates physical stock adjustments but contains adjustment data.',
+      );
+    }
 
     // Warehouse tables were introduced in schema v20 (picklists/items) and
     // v21 (reusable customer directory). The first v20-v24 JSON exporters did
