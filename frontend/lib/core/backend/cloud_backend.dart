@@ -72,6 +72,8 @@ class CloudBackend extends AppBackend {
   @override
   InventoryRepository? get inventory => _inventory;
   @override
+  InventoryConflictRepository? get inventoryConflicts => _inventory;
+  @override
   PosInventoryRepository? get posInventory => _inventory;
   @override
   SessionStore get session => _session;
