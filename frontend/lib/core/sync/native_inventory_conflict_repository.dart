@@ -9,9 +9,14 @@ import 'package:sqflite/sqflite.dart';
 class NativeInventoryConflictRepository implements InventoryConflictRepository {
   final Database db;
   final String apiUrl;
+  final String deviceId;
   CloudApiClient? _api;
 
-  NativeInventoryConflictRepository({required this.db, required this.apiUrl});
+  NativeInventoryConflictRepository({
+    required this.db,
+    required this.apiUrl,
+    required this.deviceId,
+  });
 
   Future<CloudApiClient> _client() async {
     if (apiUrl.isEmpty) {
@@ -25,7 +30,7 @@ class NativeInventoryConflictRepository implements InventoryConflictRepository {
     if (code == null || code.isEmpty) {
       throw Exception('This device has not been activated for cloud sync.');
     }
-    _api = CloudApiClient(url: apiUrl, activationCode: code);
+    _api = CloudApiClient(url: apiUrl, activationCode: code, deviceId: deviceId);
     return _api!;
   }
 
