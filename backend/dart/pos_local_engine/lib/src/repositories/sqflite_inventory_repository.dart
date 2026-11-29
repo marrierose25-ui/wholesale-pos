@@ -531,11 +531,13 @@ class SqfliteInventoryRepository
       limit: 1,
     );
     if (rows.isEmpty) return;
+    final row = Map<String, Object?>.from(rows.first)
+      ..remove('cloud_on_hand_milliunits');
     await SyncOutbox.upsertRow(
       txn,
       entityType: SyncEntities.storeInventory,
       entityId: inventoryId,
-      row: rows.first,
+      row: row,
     );
   }
 }
