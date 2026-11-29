@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:pos_contracts/pos_contracts.dart' as pos_contracts;
 import 'package:pos_core/pos_core.dart';
+import 'package:pos_core/inventory.dart';
 
 /// The storage + platform seam every shell widget talks to instead of a raw
 /// `Database`.
@@ -34,7 +35,7 @@ abstract class AppBackend extends pos_contracts.AppBackend {
   pos_contracts.PicklistRepository? get picklists => null;
 
   /// Owner-only review of cloud inventory synchronization conflicts.
-  InventoryConflictRepository? get inventoryConflicts;
+  InventoryConflictRepository? get inventoryConflicts => null;
 
   /// Whether this backend offers the native-only local data tools (backup /
   /// restore / device seat management). The browser build returns false, so the
