@@ -42,6 +42,8 @@ class SyncApplyReport {
   final int stockMovements;
   /// Inventory conflict records synchronized from the cloud.
   final int inventoryConflicts;
+  /// Physical on-hand reconciliation adjustments applied from the cloud.
+  final int inventoryStockAdjustments;
 
   /// Product photos applied from the cloud (insert or replace). A cloud
   /// tombstone removes the local row and is not counted here.
@@ -65,6 +67,7 @@ class SyncApplyReport {
     this.storeInventory = 0,
     this.stockMovements = 0,
     this.inventoryConflicts = 0,
+    this.inventoryStockAdjustments = 0,
     this.productImages = 0,
     this.skipped = 0,
   });
@@ -88,6 +91,7 @@ class SyncApplyReport {
       storeInventory +
       stockMovements +
       inventoryConflicts +
+      inventoryStockAdjustments +
       productImages;
 
   SyncApplyReport operator +(SyncApplyReport other) => SyncApplyReport(
@@ -107,6 +111,7 @@ class SyncApplyReport {
     storeInventory: storeInventory + other.storeInventory,
     stockMovements: stockMovements + other.stockMovements,
     inventoryConflicts: inventoryConflicts + other.inventoryConflicts,
+    inventoryStockAdjustments: inventoryStockAdjustments + other.inventoryStockAdjustments,
     productImages: productImages + other.productImages,
     skipped: skipped + other.skipped,
   );
@@ -121,7 +126,7 @@ class SyncApplyReport {
       'persons: $financeCategories, entries: $financeEntries, '
       'picklists: $picklists, picklistItems: $picklistItems, '
       'stores: $stores, storeInventory: $storeInventory, '
-      'stockMovements: $stockMovements, inventoryConflicts: $inventoryConflicts, productImages: $productImages, '
+      'stockMovements: $stockMovements, inventoryConflicts: $inventoryConflicts, inventoryStockAdjustments: $inventoryStockAdjustments, productImages: $productImages, '
       'skipped: $skipped)';
 }
 
@@ -185,6 +190,7 @@ class SyncPullApplier {
         storeInventory = 0,
         stockMovements = 0,
         inventoryConflicts = 0,
+        inventoryStockAdjustments = 0,
         productImages = 0,
         skipped = 0;
 
@@ -247,6 +253,10 @@ class SyncPullApplier {
         txn,
         page.changes['inventory_sync_conflicts'] ?? const [],
       );
+      inventoryStockAdjustments = await _applyInventoryStockAdjustments(
+        txn,
+        page.changes['inventory_stock_adjustments'] ?? const [],
+      );
       cash = await _applyCashMovements(
         txn,
         page.changes['cash_movements'] ?? const [],
@@ -281,6 +291,7 @@ class SyncPullApplier {
       storeInventory: storeInventory,
       stockMovements: stockMovements,
       inventoryConflicts: inventoryConflicts,
+      inventoryStockAdjustments: inventoryStockAdjustments,
       productImages: productImages,
       skipped: skipped,
     );
@@ -1741,6 +1752,7 @@ class SyncPullApplier {
           'resolution_note': _str(row['resolution_note']),
           'resolved_by': _str(row['resolved_by']),
           'resolved_at': _localIso(row['resolved_at']),
+          'counted_on_hand_milliunits': _nullableInt(row['counted_on_hand_milliunits']),
           'created_at': _localIso(row['created_at']) ?? _nowIso(),
           'received_at': _localIso(row['received_at']) ?? _nowIso(),
         },
@@ -1767,6 +1779,168 @@ class SyncPullApplier {
       touched.add('$storeId|$productId');
       count++;
     }
+    for (final key in touched) {
+      final parts = key.split('|');
+      await _recomputeProjectedStock(txn, parts[0], parts[1]);
+    }
+    return count;
+  }
+
+  /// Applies an immutable owner-count adjustment as a new authoritative
+  /// stock baseline. The shared sequence makes this safe beside movement
+  /// pages, stale inventory snapshots and local offline provisional sales.
+  Future<int> _applyInventoryStockAdjustments(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    var count = 0;
+    final touched = <String>{};
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final conflictId = _str(row['conflict_id']);
+      final movementId = _str(row['movement_id']);
+      final saleId = _str(row['sale_id']);
+      final saleItemId = _str(row['sale_item_id']);
+      final storeId = _str(row['store_id']);
+      final productId = _str(row['product_id']);
+      final previous = _nullableInt(row['previous_on_hand_milliunits']);
+      final counted = _nullableInt(row['counted_on_hand_milliunits']);
+      final sequence = _nullableInt(row['adjustment_seq']);
+      final note = _str(row['resolution_note']);
+      final actorId = _str(row['created_by']);
+      if (id == null ||
+          conflictId == null ||
+          movementId == null ||
+          saleId == null ||
+          saleItemId == null ||
+          storeId == null ||
+          productId == null ||
+          previous == null ||
+          previous < 0 ||
+          counted == null ||
+          counted < 0 ||
+          sequence == null ||
+          sequence <= 0 ||
+          note == null ||
+          note.trim().isEmpty ||
+          actorId == null ||
+          id != 'reconcile:$conflictId') {
+        throw StateError('Cloud returned an invalid physical stock adjustment.');
+      }
+
+      final conflict = await txn.query(
+        'inventory_sync_conflicts',
+        columns: const ['movement_id', 'sale_id', 'sale_item_id', 'store_id',
+          'product_id', 'status', 'counted_on_hand_milliunits'],
+        where: 'id = ?',
+        whereArgs: [conflictId],
+        limit: 1,
+      );
+      if (conflict.isEmpty ||
+          conflict.single['movement_id'] != movementId ||
+          conflict.single['sale_id'] != saleId ||
+          conflict.single['sale_item_id'] != saleItemId ||
+          conflict.single['store_id'] != storeId ||
+          conflict.single['product_id'] != productId ||
+          conflict.single['status'] != 'RESOLVED' ||
+          _nullableInt(conflict.single['counted_on_hand_milliunits']) !=
+              counted) {
+        throw StateError(
+          'Stock adjustment $id does not match its resolved conflict.',
+        );
+      }
+
+      final line = await txn.query(
+        'sale_items',
+        columns: const ['sale_id', 'product_id'],
+        where: 'id = ?',
+        whereArgs: [saleItemId],
+        limit: 1,
+      );
+      if (line.isEmpty ||
+          line.single['sale_id'] != saleId ||
+          line.single['product_id'] != productId) {
+        throw StateError('Stock adjustment $id does not match its sale line.');
+      }
+
+      final stock = await txn.query(
+        'store_inventory',
+        columns: const ['id', 'cloud_on_hand_milliunits', 'movement_sync_seq'],
+        where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
+        whereArgs: [storeId, productId],
+        limit: 1,
+      );
+      if (stock.isEmpty) {
+        throw StateError('Stock adjustment $id is missing its live stock row.');
+      }
+
+      final existing = await txn.query(
+        'inventory_stock_adjustments',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      final values = <String, Object?>{
+        'id': id,
+        'conflict_id': conflictId,
+        'movement_id': movementId,
+        'sale_id': saleId,
+        'sale_item_id': saleItemId,
+        'store_id': storeId,
+        'product_id': productId,
+        'previous_on_hand_milliunits': previous,
+        'counted_on_hand_milliunits': counted,
+        'adjustment_seq': sequence,
+        'resolution_note': note,
+        'created_by': actorId,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'received_at': _localIso(row['received_at']) ?? _nowIso(),
+      };
+      await _ensureUser(txn, actorId);
+
+      if (existing.isNotEmpty) {
+        final local = existing.single;
+        for (final key in [
+          'conflict_id',
+          'movement_id',
+          'sale_id',
+          'sale_item_id',
+          'store_id',
+          'product_id',
+          'previous_on_hand_milliunits',
+          'counted_on_hand_milliunits',
+          'adjustment_seq',
+          'resolution_note',
+          'created_by',
+        ]) {
+          if (local[key] != values[key]) {
+            throw StateError('Physical stock adjustment $id changed immutable data.');
+          }
+        }
+      } else {
+        await txn.insert('inventory_stock_adjustments', values);
+        count++;
+      }
+
+      final watermark = _int(stock.single['movement_sync_seq']);
+      if (sequence > watermark) {
+        final changed = await txn.update(
+          'store_inventory',
+          {
+            'cloud_on_hand_milliunits': counted,
+            'movement_sync_seq': sequence,
+            'updated_at': _nowIso(),
+          },
+          where: 'id = ? AND movement_sync_seq = ? AND deleted_at IS NULL',
+          whereArgs: [stock.single['id'], watermark],
+        );
+        if (changed != 1) {
+          throw StateError('Stock changed while applying adjustment $id.');
+        }
+      }
+      touched.add('$storeId|$productId');
+    }
+
     for (final key in touched) {
       final parts = key.split('|');
       await _recomputeProjectedStock(txn, parts[0], parts[1]);
@@ -2031,6 +2205,7 @@ class CloudSyncPuller {
     'sale_items',
     'stock_movements',
     'inventory_sync_conflicts',
+    'inventory_stock_adjustments',
     'cash_movements',
     'void_requests',
     'finance_categories',
