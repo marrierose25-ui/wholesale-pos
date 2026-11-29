@@ -102,7 +102,8 @@ BEGIN
     UPDATE public.stores s
     SET pos_direct_deduction = c.pos_direct_deduction
     FROM classified c
-    WHERE s.id = c.entity_id
+    WHERE s.customer_id = p_customer
+      AND s.id = c.entity_id
       AND c.pos_direct_deduction IS NOT NULL
       AND s.received_at = now()
     RETURNING 1
