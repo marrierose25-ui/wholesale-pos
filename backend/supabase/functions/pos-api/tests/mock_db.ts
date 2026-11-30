@@ -36,6 +36,13 @@ function parseInList(raw: string): string[] {
 }
 
 function ilikeToRegex(pattern: string): RegExp {
+  // PostgREST/SQL LIKE: % any run, _ single char; backslash escapes both
+  // wildcard characters. Matching is case-insensitive.
+  let out = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "\\" && i + 1 < pattern.length) {
+      out += pattern[++i].replace(/[.*+?^${}()|[\]\\]/g, "\\function ilikeToRegex(pattern: string): RegExp {
   // PostgREST/SQL LIKE: % any run, _ single char; case-insensitive.
   let out = "";
   for (const ch of pattern) {
@@ -44,6 +51,58 @@ function ilikeToRegex(pattern: string): RegExp {
     else out += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
   return new RegExp(`^${out}$`, "i");
+}");
+    } else if (ch === "%") out += ".*";
+    else if (ch === "_") out += ".";
+    else out += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\function ilikeToRegex(pattern: string): RegExp {
+  // PostgREST/SQL LIKE: % any run, _ single char; case-insensitive.
+  let out = "";
+  for (const ch of pattern) {
+    if (ch === "%") out += ".*";
+    else if (ch === "_") out += ".";
+    else out += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${out}$`, "i");
+}");
+  }
+  return new RegExp(`^${out}// In-memory PostgREST-style mock for pos-api handler tests.
+//
+// Implements the subset of the supabase-js query builder the pos-api modules
+// actually use: select/insert/update/delete/upsert with eq/neq/is/not/in/ilike/
+// or/gte/lt filters, order/limit, maybeSingle/single, head-count selects, and
+// rpc(). Rows are plain objects; tenant scoping is exercised by seeding rows
+// for multiple customer_id values and letting the real `.eq('customer_id', ...)`
+// filters do the isolation.
+
+export type Row = Record<string, unknown>;
+export interface DbError {
+  message: string;
+}
+export interface QueryResult {
+  data: unknown;
+  error: DbError | null;
+  count?: number;
+}
+export type RpcParams = Record<string, unknown>;
+export type RpcHandler = (params: RpcParams, db: MockDb) => unknown;
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+const Q = (s: string) => `"${String(s).replace(/"/g, '\\"')}"`;
+
+function parseInList(raw: string): string[] {
+  // raw looks like: ("a","b") or (a,b)
+  const inner = raw.trim().replace(/^\(/, "").replace(/\)$/, "");
+  if (!inner) return [];
+  return inner.split(",").map((p) => {
+    const t = p.trim();
+    return t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1) : t;
+  });
+}
+
+, "i");
 }
 
 function parseOr(expr: string): ((row: Row) => boolean)[] {
