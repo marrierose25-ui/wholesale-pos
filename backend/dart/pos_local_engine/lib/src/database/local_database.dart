@@ -1090,27 +1090,11 @@ class LocalDatabase {
   /// rebuilt when the generalized columns are absent. Fresh installs already
   /// have the new shape from [_createStockMovementSchema] and skip the copy.
   static Future<void> _createStockOperationsSchema(DatabaseExecutor db) async {
-    final movementCols = await db.rawQuery('PRAGMA table_info(stock_movements)');
-    final hasOperationId = movementCols.any(
-      (column) => column['name'] == 'operation_id',
-    );
-    if (!hasOperationId) {
-      await db.execute('ALTER TABLE stock_movements RENAME TO stock_movements_v28');
-      await _createStockMovementSchema(db);
-      await db.execute('''
-        INSERT INTO stock_movements (
-          id, sale_id, sale_item_id, operation_id, kind, store_id, product_id,
-          quantity_milliunits, occurred_at, created_at, created_by, cloud_seq,
-          status
-        )
-        SELECT id, sale_id, sale_item_id, NULL, kind, store_id, product_id,
-               quantity_milliunits, occurred_at, created_at, created_by,
-               cloud_seq, status
-        FROM stock_movements_v28
-      ''');
-      await db.execute('DROP TABLE stock_movements_v28');
-    }
-
+    // stock_operations must exist BEFORE the stock_movements rebuild below:
+    // the generalized movement table carries
+    // FOREIGN KEY(operation_id) REFERENCES stock_operations(id), and with
+    // foreign_keys=ON the copy INSERT fails with "no such table" if the
+    // parent has not been created yet.
     await db.execute('''
       CREATE TABLE IF NOT EXISTS stock_operations (
         id TEXT PRIMARY KEY,
@@ -1147,6 +1131,27 @@ class LocalDatabase {
       'CREATE INDEX IF NOT EXISTS stocktake_lines_product '
       'ON stocktake_lines(product_id)',
     );
+
+    final movementCols = await db.rawQuery('PRAGMA table_info(stock_movements)');
+    final hasOperationId = movementCols.any(
+      (column) => column['name'] == 'operation_id',
+    );
+    if (!hasOperationId) {
+      await db.execute('ALTER TABLE stock_movements RENAME TO stock_movements_v28');
+      await _createStockMovementSchema(db);
+      await db.execute('''
+        INSERT INTO stock_movements (
+          id, sale_id, sale_item_id, operation_id, kind, store_id, product_id,
+          quantity_milliunits, occurred_at, created_at, created_by, cloud_seq,
+          status
+        )
+        SELECT id, sale_id, sale_item_id, NULL, kind, store_id, product_id,
+               quantity_milliunits, occurred_at, created_at, created_by,
+               cloud_seq, status
+        FROM stock_movements_v28
+      ''');
+      await db.execute('DROP TABLE stock_movements_v28');
+    }
   }
 
   /// Indexes and the name-uniqueness constraint for the inventory tables.
