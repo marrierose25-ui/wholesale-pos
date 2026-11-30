@@ -35,6 +35,10 @@ function parseInList(raw: string): string[] {
   });
 }
 
+function escapeRegexChar(ch: string): string {
+  return "\\^$.*+?()[]{}|".includes(ch) ? "\\" + ch : ch;
+}
+
 function ilikeToRegex(pattern: string): RegExp {
   // PostgREST/SQL LIKE: % any run, _ single char; backslash escapes both
   // wildcard characters. Matching is case-insensitive.
@@ -42,10 +46,10 @@ function ilikeToRegex(pattern: string): RegExp {
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
     if (ch === "\\" && i + 1 < pattern.length) {
-      out += pattern[++i].replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&");
+      out += escapeRegexChar(pattern[++i]);
     } else if (ch === "%") out += ".*";
     else if (ch === "_") out += ".";
-    else out += ch.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&");
+    else out += escapeRegexChar(ch);
   }
   return new RegExp("^" + out + "$", "i");
 }
