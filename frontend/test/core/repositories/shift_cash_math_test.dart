@@ -92,6 +92,30 @@ void main() {
     });
   }
 
+  test('register snapshot counts bank sales separately from drawer cash', () async {
+    await insertSale(
+      id: 'cash-today',
+      originShiftId: 'shift-B',
+      total: 5000,
+      status: 'COMPLETED',
+      paymentMethod: 'CASH',
+    );
+    await insertSale(
+      id: 'bank-today',
+      originShiftId: 'shift-B',
+      total: 7000,
+      status: 'COMPLETED',
+      paymentMethod: 'BANK',
+    );
+
+    final snapshot = await repository.getRegisterSnapshot(DateRange.today());
+
+    expect(snapshot['today_cash_sales'], 5000);
+    expect(snapshot['today_bank_sales'], 7000);
+    // Bank transfers are part of takings but never physical drawer cash.
+    expect(snapshot['balance'], opening + 5000);
+  });
+
   test(
     'a same-shift void nets to zero and does not reduce expected cash',
     () async {
