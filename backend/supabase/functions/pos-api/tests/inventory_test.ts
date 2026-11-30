@@ -89,6 +89,23 @@ Deno.test("delete_store success returns ok and calls the RPC", async () => {
 });
 
 
+
+Deno.test("create_store treats percent and underscore as literal name characters", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    stores: [{
+      id: "s-existing",
+      customer_id: CID,
+      name: "StoreX1",
+      deleted_at: null,
+    }],
+  });
+  const created = await call(db, "create_store", { name: "Store_1" });
+  assertEquals(created.status, 200);
+  const duplicate = await call(db, "create_store", { name: "store_1" });
+  assertEquals(duplicate.status, 409);
+});
+
 Deno.test("list_inventory pages stock and chunks catalogue joins", async () => {
   const now = "2026-11-30T09:00:00Z";
   const products: Row[] = Array.from({ length: 1101 }, (_, i) => {
