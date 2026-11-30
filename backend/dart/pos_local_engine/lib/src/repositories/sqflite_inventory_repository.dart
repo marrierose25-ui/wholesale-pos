@@ -163,12 +163,21 @@ class SqfliteInventoryRepository implements InventoryRepository {
     // Photos are BLOBs in product_images — hydrate them only for the
     // inventory list (the one screen that renders avatars), so catalogue and
     // sync reads never pay for image bytes.
-    final imageRows = await _db.query(
-      'product_images',
-      columns: ['product_id', 'jpeg_bytes'],
-      where: 'product_id IN (${List.filled(productIds.length, '?').join(',')})',
-      whereArgs: productIds,
-    );
+    final imageRows = <Map<String, dynamic>>[];
+    for (var i = 0; i < productIds.length; i += 500) {
+      final chunk = productIds.sublist(
+        i,
+        i + 500 > productIds.length ? productIds.length : i + 500,
+      );
+      imageRows.addAll(
+        await _db.query(
+          'product_images',
+          columns: ['product_id', 'jpeg_bytes'],
+          where: 'product_id IN (${List.filled(chunk.length, '?').join(',')})',
+          whereArgs: chunk,
+        ),
+      );
+    }
     final imagesByProduct = {
       for (final r in imageRows)
         if ((r['jpeg_bytes'] as List<int>).isNotEmpty)
