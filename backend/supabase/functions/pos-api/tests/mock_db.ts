@@ -42,108 +42,12 @@ function ilikeToRegex(pattern: string): RegExp {
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
     if (ch === "\\" && i + 1 < pattern.length) {
-      out += pattern[++i].replace(/[.*+?^${}()|[\]\\]/g, "\\function ilikeToRegex(pattern: string): RegExp {
-  // PostgREST/SQL LIKE: % any run, _ single char; case-insensitive.
-  let out = "";
-  for (const ch of pattern) {
-    if (ch === "%") out += ".*";
-    else if (ch === "_") out += ".";
-    else out += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-  return new RegExp(`^${out}$`, "i");
-}");
+      out += pattern[++i].replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&");
     } else if (ch === "%") out += ".*";
     else if (ch === "_") out += ".";
-    else out += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\function ilikeToRegex(pattern: string): RegExp {
-  // PostgREST/SQL LIKE: % any run, _ single char; case-insensitive.
-  let out = "";
-  for (const ch of pattern) {
-    if (ch === "%") out += ".*";
-    else if (ch === "_") out += ".";
-    else out += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    else out += ch.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\$&");
   }
-  return new RegExp(`^${out}$`, "i");
-}");
-  }
-  return new RegExp(`^${out}// In-memory PostgREST-style mock for pos-api handler tests.
-//
-// Implements the subset of the supabase-js query builder the pos-api modules
-// actually use: select/insert/update/delete/upsert with eq/neq/is/not/in/ilike/
-// or/gte/lt filters, order/limit, maybeSingle/single, head-count selects, and
-// rpc(). Rows are plain objects; tenant scoping is exercised by seeding rows
-// for multiple customer_id values and letting the real `.eq('customer_id', ...)`
-// filters do the isolation.
-
-export type Row = Record<string, unknown>;
-export interface DbError {
-  message: string;
-}
-export interface QueryResult {
-  data: unknown;
-  error: DbError | null;
-  count?: number;
-}
-export type RpcParams = Record<string, unknown>;
-export type RpcHandler = (params: RpcParams, db: MockDb) => unknown;
-
-function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
-const Q = (s: string) => `"${String(s).replace(/"/g, '\\"')}"`;
-
-function parseInList(raw: string): string[] {
-  // raw looks like: ("a","b") or (a,b)
-  const inner = raw.trim().replace(/^\(/, "").replace(/\)$/, "");
-  if (!inner) return [];
-  return inner.split(",").map((p) => {
-    const t = p.trim();
-    return t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1) : t;
-  });
-}
-
-, "i");
-}
-
-function parseOr(expr: string): ((row: Row) => boolean)[] {
-  // Split on commas that are not inside parentheses, e.g.
-  // 'a.ilike.%x%,b.in.("1","2"),c.eq.v'
-  const terms: string[] = [];
-  let depth = 0;
-  let cur = "";
-  for (const ch of expr) {
-    if (ch === "(") depth++;
-    if (ch === ")") depth--;
-    if (ch === "," && depth === 0) {
-      terms.push(cur);
-      cur = "";
-    } else cur += ch;
-  }
-  if (cur) terms.push(cur);
-  return terms.map((t) => {
-    const m = t.trim().match(/^([A-Za-z0-9_]+)\.([a-z]+)\.(.*)$/s);
-    if (!m) return () => false;
-    const [, col, op, rawVal] = m;
-    const val = rawVal ?? "";
-    switch (op) {
-      case "ilike": {
-        const re = ilikeToRegex(val);
-        return (row) => re.test(String(row[col] ?? ""));
-      }
-      case "eq":
-        return (row) => String(row[col] ?? "") === val;
-      case "in":
-        return (row) => parseInList(val).includes(String(row[col]));
-      case "gte":
-        return (row) => String(row[col] ?? "") >= val;
-      case "lt":
-        return (row) => String(row[col] ?? "") < val;
-      case "is":
-        return (row) => val === "null" ? row[col] == null : row[col] === val;
-      default:
-        return () => false;
-    }
-  });
+  return new RegExp("^" + out + "$", "i");
 }
 
 type Filter = (row: Row) => boolean;
