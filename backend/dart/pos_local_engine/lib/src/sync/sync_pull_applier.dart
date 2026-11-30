@@ -40,6 +40,11 @@ class SyncApplyReport {
 
   /// Applied cloud stock movements newly recorded on this device.
   final int stockMovements;
+
+  /// Stock operations (adjustments/transfers/stocktakes) applied from the
+  /// cloud, and the stocktake count lines that ride with them.
+  final int stockOperations;
+  final int stocktakeLines;
   /// Inventory conflict records synchronized from the cloud.
   final int inventoryConflicts;
   /// Physical on-hand reconciliation adjustments applied from the cloud.
@@ -66,6 +71,8 @@ class SyncApplyReport {
     this.stores = 0,
     this.storeInventory = 0,
     this.stockMovements = 0,
+    this.stockOperations = 0,
+    this.stocktakeLines = 0,
     this.inventoryConflicts = 0,
     this.inventoryStockAdjustments = 0,
     this.productImages = 0,
@@ -90,6 +97,8 @@ class SyncApplyReport {
       stores +
       storeInventory +
       stockMovements +
+      stockOperations +
+      stocktakeLines +
       inventoryConflicts +
       inventoryStockAdjustments +
       productImages;
@@ -110,6 +119,8 @@ class SyncApplyReport {
     stores: stores + other.stores,
     storeInventory: storeInventory + other.storeInventory,
     stockMovements: stockMovements + other.stockMovements,
+    stockOperations: stockOperations + other.stockOperations,
+    stocktakeLines: stocktakeLines + other.stocktakeLines,
     inventoryConflicts: inventoryConflicts + other.inventoryConflicts,
     inventoryStockAdjustments: inventoryStockAdjustments + other.inventoryStockAdjustments,
     productImages: productImages + other.productImages,
@@ -189,6 +200,8 @@ class SyncPullApplier {
         stores = 0,
         storeInventory = 0,
         stockMovements = 0,
+        stockOperations = 0,
+        stocktakeLines = 0,
         inventoryConflicts = 0,
         inventoryStockAdjustments = 0,
         productImages = 0,
@@ -243,6 +256,17 @@ class SyncPullApplier {
       );
       saleItems = lines.$1;
       skipped += lines.$2;
+      // Stock operations land before their movements: a movement's
+      // operation_id foreign-keys stock_operations, and a POSTED echo is
+      // what tells this device its own queued op reached the cloud.
+      stockOperations = await _applyStockOperations(
+        txn,
+        page.changes['stock_operations'] ?? const [],
+      );
+      stocktakeLines = await _applyStocktakeLines(
+        txn,
+        page.changes['stocktake_lines'] ?? const [],
+      );
       // Movements foreign-key their sale line. Applying them after sale_items
       // also guarantees an ordered restoration always sees its deduction.
       stockMovements = await _applyStockMovements(
@@ -290,6 +314,8 @@ class SyncPullApplier {
       stores: stores,
       storeInventory: storeInventory,
       stockMovements: stockMovements,
+      stockOperations: stockOperations,
+      stocktakeLines: stocktakeLines,
       inventoryConflicts: inventoryConflicts,
       inventoryStockAdjustments: inventoryStockAdjustments,
       productImages: productImages,
@@ -1481,12 +1507,289 @@ class SyncPullApplier {
   /// Applies the ordered, applied-only cloud movement feed exactly once.
   /// Invalid rows or a projected negative balance abort the page transaction so
   /// its cursor is not advanced past data that was not safely applied.
+  /// Signed effect of a movement kind on a store balance. Keep in sync with
+  /// [StockMovementEntry.signedDeltaMilliunits] and the cloud apply path.
+  static int _movementDelta(String kind, int quantityMilliunits) {
+    return switch (kind) {
+      'SALE_DEDUCTION' ||
+      'ADJUSTMENT_OUT' ||
+      'TRANSFER_OUT' ||
+      'STOCKTAKE_OUT' =>
+        -quantityMilliunits,
+      _ => quantityMilliunits,
+    };
+  }
+
+  /// Stock operation headers. DRAFT -> POSTED/CANCELLED is the only legal
+  /// transition, so a replayed older payload can never reopen or undo a
+  /// posted operation; POSTED and CANCELLED are terminal locally just as
+  /// they are on the server.
+  Future<int> _applyStockOperations(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final kind = _str(row['kind']);
+      final status = _str(row['status']);
+      final storeId = _str(row['store_id']);
+      if (id == null ||
+          storeId == null ||
+          !{'ADJUSTMENT', 'TRANSFER', 'STOCKTAKE'}.contains(kind) ||
+          !{'DRAFT', 'POSTED', 'CANCELLED'}.contains(status)) {
+        throw StateError('Cloud returned an invalid stock operation.');
+      }
+      final toStoreId = _str(row['to_store_id']);
+      final createdBy = _str(row['created_by']);
+      if (createdBy != null) await _ensureUser(txn, createdBy);
+      await txn.rawInsert('''
+        INSERT INTO stock_operations (
+          id, kind, status, store_id, to_store_id, notes,
+          created_by, created_at, posted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          status = CASE
+            WHEN stock_operations.status = 'DRAFT'
+              THEN excluded.status
+            ELSE stock_operations.status END,
+          posted_at = COALESCE(
+            stock_operations.posted_at, excluded.posted_at),
+          notes = excluded.notes
+      ''', [
+        id,
+        kind,
+        status,
+        storeId,
+        toStoreId,
+        _str(row['notes']),
+        createdBy ?? '',
+        _localIso(row['created_at']) ?? _nowIso(),
+        _localIso(row['posted_at']),
+      ]);
+      count++;
+    }
+    return count;
+  }
+
+  /// Stocktake count lines are immutable once written — insert-or-ignore is
+  /// the whole apply.
+  Future<int> _applyStocktakeLines(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    var count = 0;
+    for (final row in rows) {
+      final operationId = _str(row['operation_id']);
+      final productId = _str(row['product_id']);
+      final counted = _nullableInt(row['counted_milliunits']);
+      final system = _nullableInt(row['system_milliunits']);
+      if (operationId == null ||
+          productId == null ||
+          counted == null ||
+          counted < 0 ||
+          system == null ||
+          system < 0) {
+        throw StateError('Cloud returned an invalid stocktake line.');
+      }
+      await txn.rawInsert('''
+        INSERT OR IGNORE INTO stocktake_lines (
+          operation_id, product_id, counted_milliunits, system_milliunits
+        ) VALUES (?, ?, ?, ?)
+      ''', [operationId, productId, counted, system]);
+      count++;
+    }
+    return count;
+  }
+
+  /// One cloud movement produced by a stock operation (`{opId}:mv:{seq}`).
+  /// Same watermark discipline as sale movements: the cloud_seq feed
+  /// advances `cloud_on_hand_milliunits` exactly once per sequence, and a
+  /// matching local PENDING row (this device's own queued write) is
+  /// reconciled to APPLIED instead of duplicated.
+  Future<int> _applyOperationMovement(
+    Transaction txn,
+    Map<String, dynamic> row,
+  ) async {
+    final id = _str(row['id']);
+    final operationId = _str(row['operation_id']);
+    final kind = _str(row['kind']);
+    final storeId = _str(row['store_id']);
+    final productId = _str(row['product_id']);
+    final quantity = _nullableInt(row['quantity_milliunits']);
+    final cloudSeq = _nullableInt(row['cloud_seq']);
+    if (id == null ||
+        operationId == null ||
+        storeId == null ||
+        productId == null ||
+        quantity == null ||
+        quantity <= 0 ||
+        cloudSeq == null ||
+        cloudSeq <= 0 ||
+        _str(row['status']) != 'APPLIED' ||
+        !id.startsWith('$operationId:mv:') ||
+        !const {
+          'ADJUSTMENT_IN',
+          'ADJUSTMENT_OUT',
+          'TRANSFER_OUT',
+          'TRANSFER_IN',
+          'STOCKTAKE_IN',
+          'STOCKTAKE_OUT',
+          'PURCHASE_RECEIPT',
+          'SALE_RETURN',
+        }.contains(kind)) {
+      throw StateError('Cloud returned an invalid stock operation movement.');
+    }
+    final ops = await txn.query(
+      'stock_operations',
+      columns: const ['id'],
+      where: 'id = ?',
+      whereArgs: [operationId],
+      limit: 1,
+    );
+    if (ops.isEmpty) {
+      throw StateError('Stock operation movement $id has no local operation.');
+    }
+    var stockRows = await txn.query(
+      'store_inventory',
+      columns: const [
+        'id',
+        'cloud_on_hand_milliunits',
+        'movement_sync_seq',
+      ],
+      where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
+      whereArgs: [storeId, productId],
+      limit: 1,
+    );
+    if (stockRows.isEmpty && kind == 'TRANSFER_IN') {
+      // A transfer destination may never have been stocked on this device.
+      // The cloud apply creates the row inheriting the source reorder
+      // threshold; mirror that here so the movement has somewhere to land.
+      final opRows = await txn.query(
+        'stock_operations',
+        columns: const ['store_id'],
+        where: 'id = ?',
+        whereArgs: [operationId],
+        limit: 1,
+      );
+      var reorder = 0;
+      if (opRows.isNotEmpty) {
+        final source = await txn.query(
+          'store_inventory',
+          columns: const ['reorder_milliunits'],
+          where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
+          whereArgs: [opRows.single['store_id'], productId],
+          limit: 1,
+        );
+        reorder = _int(source.isEmpty ? null : source.single['reorder_milliunits']);
+      }
+      final now = _nowIso();
+      await txn.rawInsert('''
+        INSERT OR IGNORE INTO store_inventory (
+          id, store_id, product_id, on_hand_milliunits,
+          cloud_on_hand_milliunits, reorder_milliunits, movement_sync_seq,
+          created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, 0, 0, ?, 0, ?, ?, NULL)
+      ''', ['si-pull-$storeId-$productId', storeId, productId, reorder, now, now]);
+      stockRows = await txn.query(
+        'store_inventory',
+        columns: const [
+          'id',
+          'cloud_on_hand_milliunits',
+          'movement_sync_seq',
+        ],
+        where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
+        whereArgs: [storeId, productId],
+        limit: 1,
+      );
+    }
+    if (stockRows.isEmpty) {
+      throw StateError('Stock movement $id is missing its live stock row.');
+    }
+    final stockId = stockRows.single['id'] as String;
+    final watermark = _int(stockRows.single['movement_sync_seq']);
+    final cloudOnHand = _int(stockRows.single['cloud_on_hand_milliunits']);
+    final existing = await txn.query(
+      'stock_movements',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      final local = existing.single;
+      final localSeq = _nullableInt(local['cloud_seq']);
+      if (local['operation_id'] != operationId ||
+          local['kind'] != kind ||
+          local['store_id'] != storeId ||
+          local['product_id'] != productId ||
+          _int(local['quantity_milliunits']) != quantity ||
+          (localSeq != null && localSeq != cloudSeq) ||
+          local['status'] == 'REJECTED') {
+        throw StateError(
+          'Stock movement $id has conflicting immutable data.',
+        );
+      }
+    }
+    if (cloudSeq > watermark) {
+      final nextCloud = cloudOnHand + _movementDelta(kind!, quantity);
+      if (nextCloud < 0) {
+        throw StateError('Cloud movement $id would corrupt the stock baseline.');
+      }
+      final changed = await txn.update(
+        'store_inventory',
+        {
+          'cloud_on_hand_milliunits': nextCloud,
+          'movement_sync_seq': cloudSeq,
+          'updated_at': _nowIso(),
+        },
+        where: 'id = ? AND movement_sync_seq = ? AND deleted_at IS NULL',
+        whereArgs: [stockId, watermark],
+      );
+      if (changed != 1) {
+        throw StateError('Local stock changed while applying movement $id.');
+      }
+    }
+    final values = <String, Object?>{
+      'id': id,
+      'sale_id': null,
+      'sale_item_id': null,
+      'operation_id': operationId,
+      'kind': kind,
+      'store_id': storeId,
+      'product_id': productId,
+      'quantity_milliunits': quantity,
+      'occurred_at': _localIso(row['occurred_at']) ?? _nowIso(),
+      'created_at': _localIso(row['created_at']) ?? _nowIso(),
+      'created_by': _str(row['created_by']),
+      'cloud_seq': cloudSeq,
+      'status': 'APPLIED',
+    };
+    final actor = values['created_by'] as String?;
+    if (actor != null) await _ensureUser(txn, actor);
+    if (existing.isNotEmpty) {
+      await txn.update(
+        'stock_movements',
+        {'status': 'APPLIED', 'cloud_seq': cloudSeq},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    } else {
+      await txn.insert('stock_movements', values);
+    }
+    await _recomputeProjectedStock(txn, storeId, productId);
+    return existing.isEmpty ? 1 : 0;
+  }
+
   Future<int> _applyStockMovements(
     Transaction txn,
     List<Map<String, dynamic>> rows,
   ) async {
     var count = 0;
     for (final row in rows) {
+      if (_str(row['operation_id']) != null) {
+        count += await _applyOperationMovement(txn, row);
+        continue;
+      }
       final id = _str(row['id']);
       final saleId = _str(row['sale_id']);
       final saleItemId = _str(row['sale_item_id']);
@@ -1589,9 +1892,7 @@ class SyncPullApplier {
       // Only advance the authoritative balance for a sequence not already
       // covered by this stock row's watermark.
       if (cloudSeq > watermark) {
-        final nextCloud = kind == 'SALE_DEDUCTION'
-            ? cloudOnHand - quantity
-            : cloudOnHand + quantity;
+        final nextCloud = cloudOnHand + _movementDelta(kind!, quantity);
         if (nextCloud < 0 || nextCloud > 9223372036854775807) {
           throw StateError('Cloud movement $id would corrupt the stock baseline.');
         }
@@ -1649,7 +1950,8 @@ class SyncPullApplier {
     final pending = await txn.rawQuery(
       '''
       SELECT COALESCE(SUM(
-        CASE WHEN kind = 'SALE_DEDUCTION'
+        CASE WHEN kind IN (
+          'SALE_DEDUCTION', 'ADJUSTMENT_OUT', 'TRANSFER_OUT', 'STOCKTAKE_OUT')
           THEN -quantity_milliunits ELSE quantity_milliunits END
       ), 0) AS delta
       FROM stock_movements
@@ -2274,6 +2576,8 @@ class CloudSyncPuller {
     'product_images',
     'stores',
     'store_inventory',
+    'stock_operations',
+    'stocktake_lines',
     'picklists',
     'picklist_items',
     'shifts',
