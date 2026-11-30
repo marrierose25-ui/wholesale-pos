@@ -18,9 +18,14 @@ export async function createStore(db: any, ctx: Ctx, body: any) {
   if (!name) {
     return json({ ok: false, error: "A store name is required." }, 400);
   }
+  // Escape SQL LIKE wildcards: underscores and percent signs are valid
+  // store-name characters, not search operators.
+  const exactPattern = name.replace(/[\\%_]/g, "\\  const dup = await db.from("stores").select("id")
+    .eq("customer_id", ctx.customerId).is("deleted_at", null)
+    .ilike("name", name).limit(1).maybeSingle();");
   const dup = await db.from("stores").select("id")
     .eq("customer_id", ctx.customerId).is("deleted_at", null)
-    .ilike("name", name).limit(1).maybeSingle();
+    .ilike("name", exactPattern).limit(1).maybeSingle();
   if (dup.error) throw new Error(dup.error.message);
   if (dup.data) {
     return json(
