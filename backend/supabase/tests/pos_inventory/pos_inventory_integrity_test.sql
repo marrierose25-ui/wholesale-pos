@@ -142,7 +142,30 @@ BEGIN
     apply_error = NULL, applied_at = NULL, received_at = now();
 END $$;
 
+CREATE OR REPLACE FUNCTION pg_temp.stage_store_as_inventory_staff(
+  p_id text, p_direct jsonb, p_updated text
+) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE v_grant text;
+BEGIN
+  SELECT token INTO v_grant FROM pg_temp.grants WHERE label = 'inventory';
+  INSERT INTO public.sync_mirror
+    (customer_id, entity_type, entity_id, operation, device_id, payload,
+     actor_grant_hash, apply_status)
+  VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'store', p_id, 'UPSERT',
+          'dev-pos', jsonb_build_object('store', jsonb_build_object(
+            'id', p_id, 'name', p_id, 'pos_direct_deduction', p_direct,
+            'created_at', '2032-01-01T00:00:00Z',
+            'updated_at', p_updated, 'deleted_at', NULL)),
+          public.pos_actor_grant_hash(v_grant), 'PENDING')
+  ON CONFLICT (customer_id, entity_type, entity_id) DO UPDATE SET
+    payload = EXCLUDED.payload, actor_grant_hash = EXCLUDED.actor_grant_hash,
+    device_id = EXCLUDED.device_id, apply_status = 'PENDING',
+    apply_error = NULL, applied_at = NULL, received_at = now();
+END $$;
+
 -- Fixture --------------------------------------------------------------------
+DELETE FROM public.inventory_stock_adjustments
+WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 DELETE FROM public.inventory_sync_conflicts
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 DELETE FROM public.stock_movements
@@ -152,6 +175,10 @@ WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 DELETE FROM public.void_requests
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 DELETE FROM public.pos_audit_logs
+WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+DELETE FROM public.cash_movement_reconciliations
+WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+DELETE FROM public.cash_movements
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 DELETE FROM public.sale_items
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -188,7 +215,9 @@ VALUES
   ('pos-owner', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-owner',
    'OWNER', 's', 'h', true, '[]'::jsonb),
   ('pos-cashier', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-cashier',
-   'CASHIER', 's', 'h', true, '["pos"]'::jsonb);
+   'CASHIER', 's', 'h', true, '["pos"]'::jsonb),
+  ('pos-inventory-staff', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+   'pos-inventory-staff', 'CASHIER', 's', 'h', true, '["inventory"]'::jsonb);
 INSERT INTO public.shifts
   (id, customer_id, cashier_id, opening_cash_minor_units, status, opened_at,
    device_id)
@@ -200,7 +229,9 @@ INSERT INTO grants VALUES
   ('pos', (public.pos_issue_actor_grant(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-cashier', 'dev-pos', 3600)->>'grant')),
   ('owner', (public.pos_issue_actor_grant(
-    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-owner', 'dev-pos', 3600)->>'grant'));
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-owner', 'dev-pos', 3600)->>'grant')),
+  ('inventory', (public.pos_issue_actor_grant(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-inventory-staff', 'dev-pos', 3600)->>'grant'));
 
 SELECT pg_temp.seed_store('store-direct');
 SELECT pg_temp.seed_store('store-other');
@@ -321,7 +352,7 @@ SELECT pg_temp.expect_true('P18 warehouse refusal left no sale or movement',
 -- POS-only authorization and tenant-aware conflict visibility ------------------
 SELECT pg_temp.expect_error('P19 cashier cannot resolve owner conflicts',
   $$SELECT public.pos_resolve_inventory_conflict(
-    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-cashier', 'missing', 'note')$$,
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-cashier', 'missing', 0, 'note')$$,
   'owner authorization');
 SELECT pg_temp.expect_error('P20 cashier cannot void',
   $$SELECT public.pos_void_sale('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
@@ -480,15 +511,83 @@ BEGIN
   PERFORM public.pos_resolve_inventory_conflict(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-owner',
     'inventory-conflict:stock:item-offline-conflict:deduct',
-    'Owner acknowledged; stock reconciliation required.');
-  PERFORM pg_temp.expect_true('P35 resolution records decision without fabricating stock',
-    pg_temp.stock('store-direct', 'p-offline') = 400
+    250, 'Physical stock counted and reconciled by owner.');
+  PERFORM pg_temp.expect_true('P35 owner reconciliation applies physical stock count',
+    pg_temp.stock('store-direct', 'p-offline') = 250
     AND EXISTS (SELECT 1 FROM public.inventory_sync_conflicts
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-        AND sale_id = 'sale-offline-conflict' AND status = 'RESOLVED')
+        AND sale_id = 'sale-offline-conflict' AND status = 'RESOLVED'
+        AND counted_on_hand_milliunits = 250)
+    AND EXISTS (SELECT 1 FROM public.inventory_stock_adjustments
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND conflict_id = 'inventory-conflict:stock:item-offline-conflict:deduct'
+        AND previous_on_hand_milliunits = 400
+        AND counted_on_hand_milliunits = 250
+        AND adjustment_seq > 0)
     AND EXISTS (SELECT 1 FROM public.stock_movements
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-        AND sale_item_id = 'item-offline-conflict' AND status = 'REJECTED'));
+        AND sale_item_id = 'item-offline-conflict' AND status = 'REJECTED')
+    AND EXISTS (SELECT 1 FROM public.store_inventory
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND store_id = 'store-direct' AND product_id = 'p-offline'
+        AND movement_sync_seq = (
+          SELECT adjustment_seq FROM public.inventory_stock_adjustments
+          WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+            AND conflict_id = 'inventory-conflict:stock:item-offline-conflict:deduct'))
+    AND EXISTS (SELECT 1 FROM public.sync_mirror
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND entity_type = 'sale'
+        AND entity_id = 'sale-offline-conflict'
+        AND apply_status = 'APPLIED' AND apply_error IS NULL));
+
+  v_result := public.pos_resolve_inventory_conflict(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'pos-owner',
+    'inventory-conflict:stock:item-offline-conflict:deduct',
+    999, 'Duplicate request must not overwrite original count.');
+  PERFORM pg_temp.expect_true('P36 repeated reconciliation is idempotent',
+    (v_result->>'duplicate')::boolean
+    AND pg_temp.stock('store-direct', 'p-offline') = 250
+    AND (SELECT count(*) = 1 FROM public.inventory_stock_adjustments
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND conflict_id = 'inventory-conflict:stock:item-offline-conflict:deduct')
+    AND EXISTS (SELECT 1 FROM public.pos_audit_logs
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND user_id = 'pos-owner'
+        AND action = 'INVENTORY_STOCK_RECONCILED'
+        AND details LIKE '%physical count 250%'));
+END $$;
+
+-- Online sales cannot consume balances under an open offline conflict ----------
+DELETE FROM public.sync_mirror
+WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+SELECT pg_temp.seed_product('p-block-open-conflict', 'store-direct', 500);
+SELECT pg_temp.stage_sale('sale-block-open-conflict', jsonb_build_array(
+  pg_temp.line('item-block-open-conflict', 'p-block-open-conflict',
+    'store-direct', 600)));
+DO $$
+DECLARE v_result jsonb;
+BEGIN
+  -- This is an offline sync replay, so it is allowed to land as a durable
+  -- rejected conflict instead of losing the completed sale.
+  v_result := public.pos_sync_apply(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
+  PERFORM pg_temp.expect_true('P37 offline sale becomes an open conflict',
+    (v_result->>'deferred')::integer = 1
+    AND EXISTS (SELECT 1 FROM public.inventory_sync_conflicts
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND sale_id = 'sale-block-open-conflict' AND status = 'OPEN')
+    AND pg_temp.stock('store-direct', 'p-block-open-conflict') = 500);
+
+  PERFORM pg_temp.expect_error('P38 online sale paused while reconciliation is open',
+    $q$SELECT pg_temp.create_sale('sale-blocked-online', jsonb_build_array(
+      pg_temp.line('item-blocked-online', 'p-block-open-conflict',
+        'store-direct', 100)))$q$,
+    'INVENTORY_RECONCILIATION_REQUIRED');
+  PERFORM pg_temp.expect_true('P39 blocked online sale leaves balance and sales untouched',
+    pg_temp.stock('store-direct', 'p-block-open-conflict') = 500
+    AND NOT EXISTS (SELECT 1 FROM public.sales
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND id = 'sale-blocked-online'));
 END $$;
 
 -- A void after a rejected deduction must not manufacture inventory --------------
@@ -496,8 +595,8 @@ DO $$
 BEGIN
   PERFORM public.pos_void_sale('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
     'pos-owner', 'sale-offline-conflict', 'void conflicted sale');
-  PERFORM pg_temp.expect_true('P36 rejected-deduction void created no stock',
-    pg_temp.stock('store-direct', 'p-offline') = 400
+  PERFORM pg_temp.expect_true('P40 rejected-deduction void created no stock',
+    pg_temp.stock('store-direct', 'p-offline') = 250
     AND EXISTS (SELECT 1 FROM public.stock_movements
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND sale_item_id = 'item-offline-conflict' AND kind = 'VOID_RESTORATION'
@@ -509,7 +608,7 @@ DO $$
 DECLARE v_result jsonb;
 BEGIN
   v_result := pg_temp.create_sale('sale-offline-conflict', '[]'::jsonb, 'ignored-retry');
-  PERFORM pg_temp.expect_true('P37 duplicate conflict response includes movement ids',
+  PERFORM pg_temp.expect_true('P41 duplicate conflict response includes movement ids',
     (v_result->>'duplicate')::boolean
     AND v_result->>'inventory_status' = 'CONFLICT'
     AND v_result->'conflict_ids' ? 'stock:item-offline-conflict:deduct');
@@ -526,7 +625,7 @@ DO $$
 DECLARE v_result jsonb;
 BEGIN
   v_result := public.pos_sync_apply('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P38 historical null-store sale synced without deduction',
+  PERFORM pg_temp.expect_true('P42 historical null-store sale synced without deduction',
     (v_result->>'applied')::integer = 1
     AND pg_temp.stock('store-direct', 'p-history') = 1000
     AND EXISTS (SELECT 1 FROM public.sales
@@ -541,17 +640,17 @@ BEGIN
   v_result := public.pos_apply_stock_movement(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'sale-history', 'item-history',
     'SALE_DEDUCTION', 'pos-cashier');
-  PERFORM pg_temp.expect_true('P39 historical movement replay is not applicable',
+  PERFORM pg_temp.expect_true('P43 historical movement replay is not applicable',
     v_result->>'status' = 'NOT_APPLICABLE'
     AND pg_temp.stock('store-direct', 'p-history') = 1000);
 END $$;
 
-SELECT pg_temp.expect_error('P40 new direct inventory sale still requires a store',
+SELECT pg_temp.expect_error('P44 new direct inventory sale still requires a store',
   $$SELECT pg_temp.create_sale('sale-missing-store', jsonb_build_array(
     pg_temp.line('item-missing-store', 'p-history', 'store-direct', 100)
     || jsonb_build_object('stock_store_id', NULL)))$$,
   'INVENTORY_STORE_REQUIRED');
-SELECT pg_temp.expect_true('P41 rejected new sale left no rows or stock change',
+SELECT pg_temp.expect_true('P45 rejected new sale left no rows or stock change',
   NOT EXISTS (SELECT 1 FROM public.sales WHERE customer_id =
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' AND id = 'sale-missing-store')
   AND pg_temp.stock('store-direct', 'p-history') = 1000
@@ -569,7 +668,7 @@ BEGIN
     AND id = 'item-null-selection';
   PERFORM public.pos_void_sale('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
     'pos-owner', 'sale-null-selection', 'clear snapshot after sale');
-  PERFORM pg_temp.expect_true('P42 void uses deduction after store snapshot is cleared',
+  PERFORM pg_temp.expect_true('P46 void uses deduction after store snapshot is cleared',
     pg_temp.stock('store-direct', 'p-sync') = 2000
     AND EXISTS (SELECT 1 FROM public.stock_movements
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
@@ -588,7 +687,7 @@ BEGIN
     '2030-01-01T00:00:00Z');
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P43 native numeric eligibility propagated',
+  PERFORM pg_temp.expect_true('P47 native numeric eligibility propagated',
     (v_result->>'applied')::integer = 1
     AND (SELECT pos_direct_deduction FROM public.stores
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
@@ -598,7 +697,7 @@ BEGIN
     '2030-01-02T00:00:00Z');
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P44 native numeric ineligibility propagated',
+  PERFORM pg_temp.expect_true('P48 native numeric ineligibility propagated',
     NOT (SELECT pos_direct_deduction FROM public.stores
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND id = 'store-native-classification'));
@@ -607,7 +706,7 @@ BEGIN
     '2030-01-03T00:00:00Z');
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P45 invalid numeric eligibility failed closed',
+  PERFORM pg_temp.expect_true('P49 invalid numeric eligibility failed closed',
     NOT (SELECT pos_direct_deduction FROM public.stores
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND id = 'store-native-classification'));
@@ -616,7 +715,7 @@ BEGIN
     '2030-01-04T00:00:00Z');
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P46 string eligibility failed closed',
+  PERFORM pg_temp.expect_true('P50 string eligibility failed closed',
     NOT (SELECT pos_direct_deduction FROM public.stores
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND id = 'store-native-classification'));
@@ -636,7 +735,7 @@ BEGIN
     pg_temp.line('item-same-batch', 'p-same-batch', 'store-same-batch', 250)));
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P47 same-batch classification defers first sale',
+  PERFORM pg_temp.expect_true('P51 same-batch classification defers first sale',
     (v_result->>'applied')::integer = 1
     AND (v_result->>'rejected')::integer = 0
     AND (v_result->>'deferred')::integer = 1
@@ -650,13 +749,53 @@ BEGIN
 
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P48 deferred same-batch sale applies once',
+  PERFORM pg_temp.expect_true('P52 deferred same-batch sale applies once',
     (v_result->>'applied')::integer = 1
     AND pg_temp.stock('store-same-batch', 'p-same-batch') = 750
     AND (SELECT count(*) = 1 FROM public.stock_movements
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND sale_item_id = 'item-same-batch' AND kind = 'SALE_DEDUCTION'
         AND status = 'APPLIED'));
+END $$;
+
+-- Store POS deduction classification is OWNER-only even on offline sync. --
+DELETE FROM public.sync_mirror
+WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+DO $$
+DECLARE v_result jsonb;
+BEGIN
+  PERFORM pg_temp.stage_store_as_inventory_staff(
+    'store-staff-classification', 'true'::jsonb, '2032-01-02T00:00:00Z');
+  v_result := public.pos_sync_apply(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
+
+  PERFORM pg_temp.expect_true('P53 inventory staff cannot enable direct POS deduction',
+    (v_result->>'applied')::integer = 0
+    AND (v_result->>'rejected')::integer = 1
+    AND NOT (SELECT pos_direct_deduction FROM public.stores
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND id = 'store-staff-classification')
+    AND EXISTS (SELECT 1 FROM public.sync_mirror
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND entity_type = 'store'
+        AND entity_id = 'store-staff-classification'
+        AND apply_status = 'REJECTED'
+        AND apply_error LIKE 'OWNER_AUTH_REQUIRED:%'));
+
+  PERFORM pg_temp.stage_store(
+    'store-staff-classification', 'true'::jsonb, '2032-01-03T00:00:00Z');
+  v_result := public.pos_sync_apply(
+    'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
+  PERFORM pg_temp.expect_true('P54 owner can enable direct POS deduction through sync',
+    (v_result->>'applied')::integer = 1
+    AND (SELECT pos_direct_deduction FROM public.stores
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND id = 'store-staff-classification')
+    AND EXISTS (SELECT 1 FROM public.pos_audit_logs
+      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        AND user_id = 'pos-owner'
+        AND action = 'STORE_POS_DEDUCTION_UPDATED'
+        AND details LIKE '%store-staff-classification%'));
 END $$;
 
 SELECT 'pos_inventory_integrity_test: ALL PASSED' AS result;

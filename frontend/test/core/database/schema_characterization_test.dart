@@ -47,7 +47,7 @@ void main() {
       );
 
       final tables = (fresh['tables'] as Map).keys.toSet();
-      expect(tables, hasLength(22));
+      expect(tables, hasLength(24));
       expect(
         tables,
         containsAll([
@@ -68,6 +68,8 @@ void main() {
           'stores',
           'store_inventory',
           'stock_movements',
+          'inventory_sync_conflicts',
+          'inventory_stock_adjustments',
           'product_images',
           'audit_logs',
           'counters',
@@ -161,9 +163,10 @@ void main() {
             ),
           ),
         );
-        // v22 is no longer the newest fixture: it upgrades to v25 and
-        // legitimately differs (inventory tables + the ALTER-appended product
-        // column). The frozen diff snapshot above is the assertion.
+        // v22 is no longer the newest fixture: it upgrades to the current
+        // schema and legitimately differs (inventory tables + the
+        // ALTER-appended product column). The frozen diff snapshot above is
+        // the assertion.
       });
     }
   });

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:pos_core/pos_core.dart';
+import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudInventoryConflictException;
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/theme/app_design.dart';
@@ -155,6 +156,7 @@ class SalesScreenState extends State<SalesScreen> {
     if (settlement == null) return;
 
     setState(() => _isProcessing = true);
+    String? attemptedReceiptNumber;
     try {
       final shift =
           _activeShift ??
@@ -165,6 +167,7 @@ class SalesScreenState extends State<SalesScreen> {
       final receiptNumber = await widget.saleRepository.nextReceiptNumber(
         userId: widget.currentUser.id,
       );
+      attemptedReceiptNumber = receiptNumber;
       final now = DateTime.now();
       final saleId = const Uuid().v4();
       final lineTotal = draft.lineTotalMinorUnits;
@@ -214,6 +217,14 @@ class SalesScreenState extends State<SalesScreen> {
       );
       // Refresh every data screen and switch the shell to the Register tab so
       // the cashier immediately sees the drawer move.
+      widget.onSaleCompleted();
+      _loadTodayStats();
+    } on CloudInventoryConflictException {
+      if (!mounted) return;
+      _showMessage(
+        'Sale ${attemptedReceiptNumber ?? 'recorded'} was recorded, but its '
+        'stock deduction needs owner review. Do not enter this sale again.',
+      );
       widget.onSaleCompleted();
       _loadTodayStats();
     } catch (e) {
@@ -436,6 +447,8 @@ class _SaleDialogState extends State<_SaleDialog> {
   int _searchSeq = 0;
 
   String? _error;
+  String? _inventoryLoadError;
+  String? _searchError;
 
   bool get _inventoryEnabled => widget.inventoryRepository != null;
 
@@ -468,9 +481,16 @@ class _SaleDialogState extends State<_SaleDialog> {
         });
       }
     } catch (_) {
-      // A failed store read must not block the sale: the dialog simply stays
-      // manual-only, same as a backend without the inventory foundation.
-      if (mounted) setState(() => _storesLoading = false);
+      // Manual entry remains available, but a failed lookup must not appear
+      // identical to a store with no inventory association.
+      if (mounted) {
+        setState(() {
+          _storesLoading = false;
+          _inventoryLoadError =
+              'Could not load POS stores. Inventory lookup is unavailable; '
+              'manual entries will not deduct stock.';
+        });
+      }
     }
   }
 
@@ -486,12 +506,16 @@ class _SaleDialogState extends State<_SaleDialog> {
       _searchDebounce?.cancel();
       _unitController.clear();
       _error = null;
+      _searchError = null;
     });
     _maybeSearch();
   }
 
   void _onNameChanged(String _) {
-    setState(() => _error = null);
+    setState(() {
+      _error = null;
+      _searchError = null;
+    });
     _maybeSearch();
   }
 
@@ -528,12 +552,16 @@ class _SaleDialogState extends State<_SaleDialog> {
         setState(() {
           _matches = results;
           _searching = false;
+          _searchError = null;
         });
       } catch (_) {
         if (!mounted || seq != _searchSeq) return;
         setState(() {
           _matches = const [];
           _searching = false;
+          _searchError =
+              'Product search failed. Check connection and retry; '
+              'manual entry will not deduct inventory.';
         });
       }
     });
@@ -575,6 +603,8 @@ class _SaleDialogState extends State<_SaleDialog> {
   /// recorded: catalogue-linked, manual, or waiting on a store pick.
   String? get _nameHelperText {
     if (!_inventoryEnabled) return null;
+    if (_inventoryLoadError != null) return _inventoryLoadError;
+    if (_searchError != null) return _searchError;
     final match = _selectedMatch;
     if (match != null) {
       final stock = MoneyUtils.milliunitsToString(match.onHandMilliunits);

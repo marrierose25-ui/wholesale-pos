@@ -194,11 +194,14 @@ BEGIN
       RAISE EXCEPTION 'INVENTORY_PRODUCT_INACTIVE: product is not active.';
     END IF;
 
+    -- This is an existence/dependency check only. The movement helper
+    -- acquires the shared stock-sequence lock and then locks/revalidates the
+    -- stock row before deduction. Taking FOR SHARE here would invert that lock
+    -- order against owner physical reconciliation and could deadlock.
     SELECT * INTO inventory_record FROM public.store_inventory
     WHERE customer_id = p_customer
       AND store_id = v_store_id AND product_id = v_product_id
-      AND deleted_at IS NULL
-    FOR SHARE;
+      AND deleted_at IS NULL;
     IF NOT FOUND AND NOT EXISTS (
       SELECT 1 FROM public.store_inventory
       WHERE customer_id = p_customer

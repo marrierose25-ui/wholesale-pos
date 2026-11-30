@@ -81,6 +81,8 @@ void main() {
       'sales': <dynamic>[],
       'sale_items': <dynamic>[],
       'stock_movements': <dynamic>[],
+      'inventory_sync_conflicts': <dynamic>[],
+      'inventory_stock_adjustments': <dynamic>[],
       'shifts': <dynamic>[],
       'cash_movements': <dynamic>[],
       'audit_logs': <dynamic>[],

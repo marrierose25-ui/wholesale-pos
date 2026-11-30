@@ -8,6 +8,7 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../sync/owner_action_reconciler.dart';
+import '../sync/native_inventory_conflict_repository.dart';
 import 'app_backend.dart';
 import '../../features/settings/settings_screen.dart';
 
@@ -27,6 +28,12 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   late final FinanceRepository _finance;
   late final PicklistRepository _picklists;
   late final InventoryRepository _inventory;
+  late final InventoryConflictRepository _inventoryConflicts =
+      NativeInventoryConflictRepository(
+        db: _db,
+        apiUrl: const String.fromEnvironment('WHOLESALE_POS_API_URL'),
+        deviceId: deviceId,
+      );
   late final SessionStore _session;
   late final SqliteLocalDataOps _localDataOps;
 
@@ -172,6 +179,8 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   PicklistRepository? get picklists => _picklists;
   @override
   InventoryRepository? get inventory => _inventory;
+  @override
+  InventoryConflictRepository? get inventoryConflicts => _inventoryConflicts;
   @override
   PosInventoryRepository? get posInventory =>
       _inventory is PosInventoryRepository

@@ -10,11 +10,19 @@ import '../../core/theme/app_design.dart';
 /// holds no product stock at all.
 class StoresScreen extends StatefulWidget {
   final InventoryRepository repository;
+  final bool canManagePosDeduction;
+  final String currentUserId;
 
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
 
-  const StoresScreen({super.key, required this.repository, this.onDataChanged});
+  const StoresScreen({
+    super.key,
+    required this.repository,
+    this.canManagePosDeduction = false,
+    this.currentUserId = '',
+    this.onDataChanged,
+  });
 
   @override
   State<StoresScreen> createState() => StoresScreenState();
@@ -86,6 +94,29 @@ class StoresScreenState extends State<StoresScreen> {
       _snack('Store created.');
     } catch (e) {
       _snack('$e', isError: true);
+    }
+  }
+
+  Future<void> _setPosDeduction(Store store, bool enabled) async {
+    final repository = widget.repository;
+    if (repository is! StorePosConfigurationRepository) {
+      _snack('Store POS configuration is unavailable.', isError: true);
+      return;
+    }
+    try {
+      final configuration = repository as StorePosConfigurationRepository;
+      await configuration.setStorePosDirectDeductionAsOwner(
+        store.id,
+        enabled,
+        userId: widget.currentUserId,
+      );
+      widget.onDataChanged?.call();
+      refresh();
+      _snack(enabled
+          ? 'POS stock deduction enabled for ${store.name}.'
+          : 'POS stock deduction disabled for ${store.name}.');
+    } catch (error) {
+      _snack('$error', isError: true);
     }
   }
 
@@ -261,15 +292,37 @@ class StoresScreenState extends State<StoresScreen> {
                             ),
                             const SizedBox(width: 12),
                             Expanded(
-                              child: Text(
-                                store.name,
-                                style: TextStyle(
-                                  color: AppDesign.textHi,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    store.name,
+                                    style: TextStyle(
+                                      color: AppDesign.textHi,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    store.posDirectDeduction
+                                        ? 'Direct POS deduction'
+                                        : 'No automatic POS deduction',
+                                    style: TextStyle(
+                                      color: AppDesign.textLo,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
+                            if (widget.canManagePosDeduction)
+                              Switch(
+                                value: store.posDirectDeduction,
+                                onChanged: (value) =>
+                                    _setPosDeduction(store, value),
+                                activeThumbColor: AppDesign.accent,
+                              ),
                             Pressable(
                               onTap: () => _deleteStore(store),
                               child: Padding(

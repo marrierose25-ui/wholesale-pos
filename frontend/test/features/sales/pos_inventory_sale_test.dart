@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudInventoryConflictException;
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 
@@ -394,6 +395,65 @@ void main() {
       expect(item.quantityText, '3 pack');
     });
 
+    testWidgets(
+      'a preserved inventory-conflicted sale is not shown as a failed sale',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final sales = _FakeSales()
+          ..saveError = CloudInventoryConflictException(
+            saleId: 'server-sale-1',
+            inventoryStatus: 'CONFLICT',
+            conflictIds: const ['conflict-1'],
+          );
+        var completionCount = 0;
+
+        await tester.runAsync(() async {
+          await tester.pumpWidget(
+            host(
+              sales: sales,
+              onSaleCompleted: () => completionCount++,
+            ),
+          );
+          await pumpFrames(tester);
+          await openDialog(tester);
+          await pumpFrames(tester, 3);
+
+          await tester.enterText(
+            find.widgetWithText(TextField, 'Name'),
+            'Loose candies',
+          );
+          await tester.enterText(
+            find.widgetWithText(TextField, 'Quantity'),
+            '2',
+          );
+          await tester.enterText(
+            find.widgetWithText(TextField, 'Unit'),
+            'pack',
+          );
+          await tester.enterText(
+            find.widgetWithText(TextField, 'Price (Br)'),
+            '50',
+          );
+          await tester.pump();
+          await completeSale(tester);
+        });
+
+        expect(sales.saved, isEmpty);
+        expect(completionCount, 1);
+        expect(
+          find.textContaining(
+            'Sale R-0001 was recorded, but its stock deduction needs owner review.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Failed to save sale'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets('works when no direct-deduction store exists at all', (
       tester,
     ) async {
@@ -463,11 +523,16 @@ void main() {
 
 class _FakePosInventory implements PosInventoryRepository {
   List<PosSellableStore> stores = [];
+  Object? storeError;
+  Object? searchError;
   final Map<String, List<PosInventoryProductMatch>> results = {};
   final List<({String storeId, String query})> searches = [];
 
   @override
-  Future<List<PosSellableStore>> getSellableStores() async => stores;
+  Future<List<PosSellableStore>> getSellableStores() async {
+    if (storeError != null) throw storeError!;
+    return stores;
+  }
 
   @override
   Future<List<PosInventoryProductMatch>> searchProducts({
@@ -476,15 +541,20 @@ class _FakePosInventory implements PosInventoryRepository {
     int limit = 20,
   }) async {
     searches.add((storeId: storeId, query: query));
+    if (searchError != null) throw searchError!;
     return results[storeId] ?? const [];
   }
 }
 
 class _FakeSales implements SaleRepository {
   final List<Sale> saved = [];
+  Object? saveError;
 
   @override
-  Future<void> saveSale(Sale sale) async => saved.add(sale);
+  Future<void> saveSale(Sale sale) async {
+    if (saveError != null) throw saveError!;
+    saved.add(sale);
+  }
 
   @override
   Future<String> nextReceiptNumber({String? userId}) async => 'R-0001';

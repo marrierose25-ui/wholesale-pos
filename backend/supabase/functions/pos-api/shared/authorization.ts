@@ -32,6 +32,7 @@ const OWNER_ONLY = new Set([
   // Inventory conflicts expose sale, store, product, and reconciliation data.
   "list_inventory_conflicts",
   "resolve_inventory_conflict",
+  "set_store_pos_deduction",
   // Account administration + credential/status mutations.
   "reset_password",
   "set_user_active",
@@ -128,7 +129,6 @@ const ACTION_FEATURES: Record<string, string[]> = {
   list_cash_movements: ["register_history"],
   list_stores: ["inventory"],
   create_store: ["inventory"],
-  set_store_pos_deduction: ["inventory"],
   delete_store: ["inventory"],
   list_inventory: ["inventory"],
   create_inventory_product: ["inventory"],

@@ -135,16 +135,24 @@ export async function listInventoryConflicts(db: any, ctx: Ctx, body: any) {
 export async function resolveInventoryConflict(db: any, ctx: Ctx, body: any) {
   const conflictId = str(body.conflict_id);
   const note = str(body.note);
+  const counted = body.counted_on_hand_milliunits;
   if (!conflictId || !note) {
     return json({
       ok: false,
       error: "Conflict id and resolution note required.",
     }, 400);
   }
+  if (!Number.isSafeInteger(counted) || counted < 0) {
+    return json({
+      ok: false,
+      error: "A non-negative physical stock count in milliunits is required.",
+    }, 400);
+  }
   const { data, error } = await db.rpc("pos_resolve_inventory_conflict", {
     p_customer: ctx.customerId,
     p_user: ctx.userId,
     p_conflict_id: conflictId,
+    p_counted_on_hand_milliunits: counted,
     p_note: note,
   });
   if (error) return json({ ok: false, error: error.message }, 400);

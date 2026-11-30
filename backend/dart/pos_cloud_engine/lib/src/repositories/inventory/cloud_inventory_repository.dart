@@ -1,6 +1,7 @@
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
+import 'package:pos_contracts/pos_contracts.dart' show PhoneNumber;
 
 import '../../api/cloud_api_client.dart';
 
@@ -9,7 +10,7 @@ import '../../api/cloud_api_client.dart';
 /// product+opening-stock create (one server RPC, since the browser has no
 /// local transaction).
 class CloudInventoryRepository
-    implements InventoryRepository, PosInventoryRepository {
+    implements InventoryRepository, PosInventoryRepository, StorePosConfigurationRepository, InventoryConflictRepository {
   final CloudApiClient _api;
 
   CloudInventoryRepository(this._api);
@@ -67,6 +68,63 @@ class CloudInventoryRepository
   @override
   Future<void> setStorePosDirectDeduction(String id, bool enabled) async {
     await _api.call('set_store_pos_deduction', {'id': id, 'enabled': enabled});
+  }
+
+  @override
+  Future<void> setStorePosDirectDeductionAsOwner(
+    String id,
+    bool enabled, {
+    required String userId,
+  }) async {
+    await setStorePosDirectDeduction(id, enabled);
+  }
+
+  @override
+  bool get requiresOwnerAuthentication => !_api.isSignedIn;
+
+  @override
+  Future<void> authenticateOwner({
+    required String username,
+    required String password,
+  }) async {
+    if (_api.isSignedIn) return;
+    final result = await _api.call('login', {
+      'activation_code': _api.activationCode,
+      'username': PhoneNumber.loginIdentifier(username),
+      'password': password,
+    });
+    final token = result['token'];
+    if (token is! String || token.isEmpty) {
+      throw CloudApiException('Cloud owner sign-in did not return a session.');
+    }
+    _api.token = token;
+  }
+
+  @override
+  Future<List<InventorySyncConflict>> listConflicts({
+    String status = 'OPEN',
+  }) async {
+    final result = await _api.call('list_inventory_conflicts', {
+      'status': status,
+      'limit': 200,
+    });
+    return [
+      for (final row in (result['conflicts'] as List? ?? const []))
+        InventorySyncConflict.fromMap(Map<String, dynamic>.from(row as Map)),
+    ];
+  }
+
+  @override
+  Future<void> resolveConflict({
+    required String conflictId,
+    required int countedOnHandMilliunits,
+    required String note,
+  }) async {
+    await _api.call('resolve_inventory_conflict', {
+      'conflict_id': conflictId,
+      'counted_on_hand_milliunits': countedOnHandMilliunits,
+      'note': note,
+    });
   }
 
   @override

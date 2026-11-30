@@ -74,7 +74,7 @@ BEGIN
     ('seat_vouchers'),('pos_users'),('sales'),('sale_items'),('void_requests'),
     ('picklists'),('sync_mirror'),('rate_limit_buckets'),('migration_markers'),
     ('stores'),('store_inventory'),('product_images'),
-    ('stock_movements'),('inventory_sync_conflicts')
+    ('stock_movements'),('inventory_sync_conflicts'),('inventory_stock_adjustments')
   ) AS v(t)
   WHERE to_regclass('public.' || t) IS NULL;
   IF missing IS NOT NULL THEN
@@ -97,7 +97,7 @@ BEGIN
     ('public.pos_create_inventory_product(uuid,text,jsonb,text,bigint,bigint)'),
     ('public.pos_apply_stock_movement(uuid,text,text,text,text,timestamp with time zone)'),
     ('public.pos_list_inventory_conflicts(uuid,text,text,integer)'),
-    ('public.pos_resolve_inventory_conflict(uuid,text,text,text)'),
+    ('public.pos_resolve_inventory_conflict(uuid,text,text,bigint,text)'),
     ('public.pos_void_sale(uuid,text,text,text)'),
     ('public.pos_approve_void(uuid,text,text)'),
     ('public.pos_setup_owner(uuid,text,text,text,text)'),

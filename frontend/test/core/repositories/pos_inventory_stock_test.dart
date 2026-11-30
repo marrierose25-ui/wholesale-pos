@@ -543,7 +543,7 @@ void main() {
     },
   );
 
-  test('v27 upgrades add the movement ledger without losing stock', () async {
+  test('v27 upgrades add the movement ledger and cloud baseline without losing stock', () async {
     final path = p.join(tempDir.path, 'v27.db');
     var legacy = await LocalDatabase.openAt(path);
     final now = DateTime.now().toIso8601String();
@@ -582,7 +582,7 @@ void main() {
 
     legacy = await LocalDatabase.openAt(path);
     try {
-      expect(await legacy.getVersion(), 28);
+      expect(await legacy.getVersion(), 30);
       final stock = (await legacy.query(
         'store_inventory',
         where: 'id = ?',
@@ -590,7 +590,9 @@ void main() {
       )).single;
       expect(stock['on_hand_milliunits'], 7000);
       expect(stock['movement_sync_seq'], 0);
+      expect(stock['cloud_on_hand_milliunits'], 7000);
       expect(await legacy.query('stock_movements'), isEmpty);
+      expect(await legacy.query('inventory_stock_adjustments'), isEmpty);
       final triggers = await legacy.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'trigger'",
       );

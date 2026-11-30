@@ -1102,6 +1102,8 @@ class _MainLayoutState extends State<MainLayout> {
       'inventory',
       InventoryScreen(
         repository: _inventoryRepository,
+        currentUser: user,
+        conflictRepository: nativeBackend.inventoryConflicts,
         onDataChanged: _wakeSync,
       ),
     );

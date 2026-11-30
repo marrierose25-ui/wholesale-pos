@@ -36,6 +36,7 @@ Map<String, Object?> _product() => {
 
 Map<String, Object?> _stock({
   int onHand = 5000,
+  int? cloudOnHand,
   int sequence = 0,
   String updatedAt = '2026-12-01T00:00:00Z',
 }) => {
@@ -43,6 +44,7 @@ Map<String, Object?> _stock({
   'store_id': _storeId,
   'product_id': _productId,
   'on_hand_milliunits': onHand,
+  'cloud_on_hand_milliunits': cloudOnHand ?? onHand,
   'reorder_milliunits': 100,
   'movement_sync_seq': sequence,
   'created_at': '2026-12-01T00:00:00Z',
@@ -50,9 +52,13 @@ Map<String, Object?> _stock({
   'deleted_at': null,
 };
 
-Map<String, Object?> _saleItem({String? storeId = _storeId}) => {
-  'id': _itemId,
-  'sale_id': _saleId,
+Map<String, Object?> _saleItem({
+  String id = _itemId,
+  String saleId = _saleId,
+  String? storeId = _storeId,
+}) => {
+  'id': id,
+  'sale_id': saleId,
   'product_id': _productId,
   'stock_store_id': storeId,
   'product_name_snapshot': 'Sugar',
@@ -67,13 +73,15 @@ Map<String, Object?> _saleItem({String? storeId = _storeId}) => {
 Map<String, Object?> _movement({
   String id = 'stock:item-1:deduct',
   String kind = 'SALE_DEDUCTION',
+  String saleId = _saleId,
+  String saleItemId = _itemId,
   String storeId = _storeId,
   int quantity = 1000,
   int sequence = 1,
 }) => {
   'id': id,
-  'sale_id': _saleId,
-  'sale_item_id': _itemId,
+  'sale_id': saleId,
+  'sale_item_id': saleItemId,
   'kind': kind,
   'store_id': storeId,
   'product_id': _productId,
@@ -179,11 +187,11 @@ void main() {
     });
   }
 
-  Future<void> seedLineAndStock({int onHand = 5000, int sequence = 0}) async {
+  Future<void> seedLineAndStock({int onHand = 5000, int? cloudOnHand, int sequence = 0}) async {
     await seedParents();
     await db.insert('sale_items', _saleItem());
     await db.insert('store_inventory', {
-      ..._stock(onHand: onHand, sequence: sequence),
+      ..._stock(onHand: onHand, cloudOnHand: cloudOnHand, sequence: sequence),
       'created_at': DateTime.now().toIso8601String(),
       'updated_at': DateTime.now().toIso8601String(),
     });
@@ -287,7 +295,7 @@ void main() {
   );
 
   test('unsynchronized local movement is not overwritten by a cloud snapshot', () async {
-    await seedLineAndStock(onHand: 4000);
+    await seedLineAndStock(onHand: 4000, cloudOnHand: 5000);
     await db.insert('stock_movements', {
       ..._movement(sequence: 1)..remove('status'),
       'cloud_seq': null,
@@ -381,6 +389,250 @@ void main() {
       expect((await stock())['on_hand_milliunits'], 500);
       expect((await stock())['movement_sync_seq'], 0);
       expect(await db.query('stock_movements'), isEmpty);
+    },
+  );
+
+  test(
+    'remote accepted movement reconciles beside a pending local offline sale and later conflict resolution',
+    () async {
+      // Till B has already deducted its own offline sale locally: 1000 cloud
+      // units minus 600 pending units leaves 400 visible on this device.
+      await seedLineAndStock(onHand: 400, cloudOnHand: 1000);
+      await db.insert('stock_movements', {
+        ..._movement(quantity: 600, sequence: 1)..remove('status'),
+        'cloud_seq': null,
+        'status': 'PENDING',
+        'occurred_at': DateTime.now().toIso8601String(),
+        'created_at': DateTime.now().toIso8601String(),
+      });
+
+      // Till A's accepted sale is a different sale line for the same stock row.
+      final now = DateTime.now().toIso8601String();
+      await db.insert('sales', {
+        'id': 'sale-remote',
+        'receipt_number': 'REC-REMOTE',
+        'cashier_id': _actorId,
+        'device_id': 'device-1',
+        'shift_id': 'shift-1',
+        'payment_method': 'CASH',
+        'subtotal_minor_units': 3000,
+        'discount_minor_units': 0,
+        'total_minor_units': 3000,
+        'amount_paid_minor_units': 3000,
+        'change_minor_units': 0,
+        'status': 'COMPLETED',
+        'created_at': now,
+      });
+      await db.insert(
+        'sale_items',
+        _saleItem(
+          id: 'item-remote',
+          saleId: 'sale-remote',
+        )..['billing_quantity_milliunits'] = 600,
+      );
+
+      final applier = SyncPullApplier(db);
+      await applier.apply(
+        _page({
+          'stock_movements': [
+            _movement(
+              id: 'stock:item-remote:deduct',
+              saleId: 'sale-remote',
+              saleItemId: 'item-remote',
+              quantity: 600,
+              sequence: 1,
+            ),
+          ],
+        }),
+      );
+
+      // The baseline becomes 400. The other local 600-unit pending sale is
+      // projected separately and clamped to zero, rather than aborting pull.
+      var stockRow = await stock();
+      expect(stockRow['cloud_on_hand_milliunits'], 400);
+      expect(stockRow['on_hand_milliunits'], 0);
+      expect(stockRow['movement_sync_seq'], 1);
+
+      final conflict = <String, Object?>{
+        'id': 'inventory-conflict:stock:item-1:deduct',
+        'movement_id': 'stock:item-1:deduct',
+        'sale_id': _saleId,
+        'sale_item_id': _itemId,
+        'kind': 'SALE_DEDUCTION',
+        'store_id': _storeId,
+        'product_id': _productId,
+        'requested_milliunits': 600,
+        'available_milliunits': 400,
+        'reason_code': 'INVENTORY_INSUFFICIENT_STOCK',
+        'details': 'Another till consumed the remaining stock first.',
+        'status': 'OPEN',
+        'resolution_note': null,
+        'resolved_by': null,
+        'resolved_at': null,
+        'created_at': now,
+        'received_at': now,
+      };
+      await applier.apply(_page({'inventory_sync_conflicts': [conflict]}));
+
+      final rejected = await db.query(
+        'stock_movements',
+        columns: const ['status'],
+        where: 'id = ?',
+        whereArgs: ['stock:item-1:deduct'],
+      );
+      expect(rejected.single['status'], 'REJECTED');
+      expect((await stock())['on_hand_milliunits'], 0);
+
+      // The owner decision releases the reservation only; it does not convert
+      // the rejected movement into a real stock deduction.
+      await applier.apply(
+        _page({
+          'inventory_sync_conflicts': [
+            {
+              ...conflict,
+              'status': 'RESOLVED',
+              'resolution_note': 'Physical stock checked and corrected.',
+              'resolved_by': _actorId,
+              'resolved_at': now,
+              'received_at': DateTime.now().add(const Duration(seconds: 1)).toIso8601String(),
+            },
+          ],
+        }),
+      );
+      stockRow = await stock();
+      expect(stockRow['cloud_on_hand_milliunits'], 400);
+      expect(stockRow['on_hand_milliunits'], 400);
+      expect(rejected.single['status'], 'REJECTED');
+      final localMovement = await db.query(
+        'stock_movements',
+        columns: const ['status'],
+        where: 'id = ?',
+        whereArgs: ['stock:item-1:deduct'],
+      );
+      expect(localMovement.single['status'], 'REJECTED');
+      final localConflict = await db.query(
+        'inventory_sync_conflicts',
+        columns: const ['status'],
+        where: 'id = ?',
+        whereArgs: [conflict['id']],
+      );
+      expect(localConflict.single['status'], 'RESOLVED');
+    },
+  );
+
+  test(
+    'physical stock reconciliation advances baseline without overwriting another pending local sale',
+    () async {
+      await seedLineAndStock(onHand: 300, cloudOnHand: 400);
+
+      // This till did not originate the rejected sale, so it has no local
+      // movement row yet. The conflict feed must materialize that rejected
+      // identity before the physical adjustment row arrives.
+      // A separate 100-unit sale is still provisional on this till. The
+      // authoritative physical count must become 250 while the local pending
+      // deduction remains projected, leaving 150 visible.
+      final now = DateTime.now().toIso8601String();
+      await db.insert('sales', {
+        'id': 'sale-pending-local',
+        'receipt_number': 'REC-PENDING',
+        'cashier_id': _actorId,
+        'device_id': 'device-1',
+        'shift_id': 'shift-1',
+        'payment_method': 'CASH',
+        'subtotal_minor_units': 500,
+        'discount_minor_units': 0,
+        'total_minor_units': 500,
+        'amount_paid_minor_units': 500,
+        'change_minor_units': 0,
+        'status': 'COMPLETED',
+        'created_at': now,
+      });
+      await db.insert(
+        'sale_items',
+        _saleItem(id: 'item-pending-local', saleId: 'sale-pending-local')
+          ..['billing_quantity_milliunits'] = 100,
+      );
+      await db.insert('stock_movements', {
+        ..._movement(
+          id: 'stock:item-pending-local:deduct',
+          saleId: 'sale-pending-local',
+          saleItemId: 'item-pending-local',
+          quantity: 100,
+        ),
+        'cloud_seq': null,
+        'status': 'PENDING',
+      });
+
+      final conflict = <String, Object?>{
+        'id': 'conflict-physical-count',
+        'movement_id': 'stock:item-1:deduct',
+        'sale_id': _saleId,
+        'sale_item_id': _itemId,
+        'kind': 'SALE_DEDUCTION',
+        'store_id': _storeId,
+        'product_id': _productId,
+        'requested_milliunits': 600,
+        'available_milliunits': 400,
+        'reason_code': 'INVENTORY_INSUFFICIENT_STOCK',
+        'details': 'Another device consumed stock first.',
+        'status': 'RESOLVED',
+        'resolution_note': 'Physical count completed.',
+        'resolved_by': _actorId,
+        'resolved_at': now,
+        'counted_on_hand_milliunits': 250,
+        'created_at': now,
+        'received_at': now,
+      };
+      final conflictReport = await SyncPullApplier(db).apply(
+        _page({'inventory_sync_conflicts': [conflict]}),
+      );
+      expect(conflictReport.inventoryConflicts, 1);
+      final rejectedBeforeAdjustment = await db.query(
+        'stock_movements',
+        where: 'id = ?',
+        whereArgs: ['stock:item-1:deduct'],
+      );
+      expect(rejectedBeforeAdjustment.single['status'], 'REJECTED');
+
+      final adjustment = <String, Object?>{
+        'id': 'reconcile:conflict-physical-count',
+        'conflict_id': 'conflict-physical-count',
+        'movement_id': 'stock:item-1:deduct',
+        'sale_id': _saleId,
+        'sale_item_id': _itemId,
+        'store_id': _storeId,
+        'product_id': _productId,
+        'previous_on_hand_milliunits': 400,
+        'counted_on_hand_milliunits': 250,
+        'adjustment_seq': 20,
+        'resolution_note': 'Physical count completed.',
+        'created_by': _actorId,
+        'created_at': now,
+        'received_at': now,
+      };
+
+      final applier = SyncPullApplier(db);
+      final first = await applier.apply(
+        _page({'inventory_stock_adjustments': [adjustment]}),
+      );
+      final second = await applier.apply(
+        _page({'inventory_stock_adjustments': [adjustment]}),
+      );
+
+      expect(first.inventoryStockAdjustments, 1);
+      expect(second.inventoryStockAdjustments, 0);
+      final stockRow = await stock();
+      expect(stockRow['cloud_on_hand_milliunits'], 250);
+      expect(stockRow['movement_sync_seq'], 20);
+      expect(stockRow['on_hand_milliunits'], 150);
+
+      final movements = await db.query(
+        'stock_movements',
+        where: 'id = ?',
+        whereArgs: ['stock:item-1:deduct'],
+      );
+      expect(movements.single['status'], 'REJECTED');
+      expect(await db.query('inventory_stock_adjustments'), hasLength(1));
     },
   );
 

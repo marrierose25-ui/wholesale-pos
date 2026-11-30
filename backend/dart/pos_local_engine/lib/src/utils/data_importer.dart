@@ -92,6 +92,25 @@ class DataImporter {
         'Backup version predates stock movements but contains movement data.',
       );
     }
+    final inventorySyncConflicts = data['inventory_sync_conflicts'] is List
+        ? data['inventory_sync_conflicts'] as List
+        : <dynamic>[];
+    if (backupVersion >= 29 && data['inventory_sync_conflicts'] is! List) {
+      throw Exception('Backup is missing the inventory_sync_conflicts table.');
+    }
+    final inventoryStockAdjustments = data['inventory_stock_adjustments'] is List
+        ? data['inventory_stock_adjustments'] as List
+        : <dynamic>[];
+    if (backupVersion >= 30 &&
+        data['inventory_stock_adjustments'] is! List) {
+      throw Exception('Backup is missing the inventory_stock_adjustments table.');
+    }
+    if (backupVersion < 30 &&
+        data.containsKey('inventory_stock_adjustments')) {
+      throw Exception(
+        'Backup version predates physical stock adjustments but contains adjustment data.',
+      );
+    }
 
     // Warehouse tables were introduced in schema v20 (picklists/items) and
     // v21 (reusable customer directory). The first v20-v24 JSON exporters did
@@ -336,7 +355,9 @@ class DataImporter {
       await txn.delete('cash_movements');
       await txn.delete('cash_movement_photos');
       await txn.delete('void_requests');
+      await txn.delete('inventory_stock_adjustments');
       await txn.delete('stock_movements');
+      await txn.delete('inventory_sync_conflicts');
       await txn.delete('sale_items');
       await txn.delete('sales');
       await txn.delete('shifts');
@@ -449,10 +470,39 @@ class DataImporter {
         await txn.insert('sale_items', Map<String, dynamic>.from(row));
       }
       for (var row in stockMovements) {
+        final movement = Map<String, dynamic>.from(row as Map);
+        movement['status'] ??=
+            movement['cloud_seq'] == null ? 'PENDING' : 'APPLIED';
+        await txn.insert('stock_movements', movement);
+      }
+      for (var row in inventorySyncConflicts) {
         await txn.insert(
-          'stock_movements',
+          'inventory_sync_conflicts',
           Map<String, dynamic>.from(row as Map),
         );
+      }
+      for (var row in inventoryStockAdjustments) {
+        await txn.insert(
+          'inventory_stock_adjustments',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      if (backupVersion < 29) {
+        await txn.execute('''
+          UPDATE store_inventory
+          SET cloud_on_hand_milliunits = on_hand_milliunits - COALESCE((
+            SELECT SUM(CASE
+              WHEN movement.kind = 'SALE_DEDUCTION'
+                THEN -movement.quantity_milliunits
+              ELSE movement.quantity_milliunits
+            END)
+            FROM stock_movements movement
+            WHERE movement.store_id = store_inventory.store_id
+              AND movement.product_id = store_inventory.product_id
+              AND movement.status = 'PENDING'
+              AND movement.cloud_seq IS NULL
+          ), 0)
+        ''');
       }
       for (var row in voidRequests) {
         await txn.insert('void_requests', Map<String, dynamic>.from(row));

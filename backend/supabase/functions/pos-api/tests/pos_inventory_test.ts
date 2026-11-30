@@ -42,6 +42,20 @@ function baseSeed(): Record<string, Row[]> {
         deleted_at: null,
         created_at: NOW,
       },
+      {
+        id: "user-inventory-only",
+        customer_id: CID,
+        username: "0922222222",
+        role: "CASHIER",
+        active: true,
+        permissions: ["inventory"],
+        token_version: 0,
+        pw_salt: "",
+        pw_hash: "",
+        is_demo: false,
+        deleted_at: null,
+        created_at: NOW,
+      },
     ],
     licenses: [{
       activation_code: "ACT-POS",
@@ -277,6 +291,28 @@ Deno.test("POS-only user cannot manage stores or inventory", async () => {
   }
 });
 
+Deno.test("only the cloud owner can classify a store for POS deduction", async () => {
+  const db = createMockDb(baseSeed());
+
+  const inventoryUser = await callAs(
+    db,
+    "set_store_pos_deduction",
+    { id: "direct", enabled: false },
+    { id: "user-inventory-only", role: "CASHIER" },
+  );
+  assertEquals(inventoryUser.status, 403);
+
+  const owner = await ownerCall(db, "set_store_pos_deduction", {
+    id: "direct",
+    enabled: false,
+  });
+  assertEquals(owner.status, 200);
+  assertEquals(
+    db.table("stores").find((row) => row.id === "direct")?.pos_direct_deduction,
+    false,
+  );
+});
+
 Deno.test("inventory sale response reports applied stock and preserves store", async () => {
   const db = createMockDb(baseSeed());
   const item = {
@@ -383,6 +419,22 @@ Deno.test("owner can list persisted inventory conflicts", async () => {
   assertEquals(captured.p_limit, 100);
 });
 
+Deno.test("owner conflict resolution requires a valid physical stock count", async () => {
+  const db = createMockDb(baseSeed());
+  const missing = await ownerCall(db, "resolve_inventory_conflict", {
+    conflict_id: "conflict-1",
+    note: "Physical count not supplied",
+  });
+  assertEquals(missing.status, 400);
+
+  const negative = await ownerCall(db, "resolve_inventory_conflict", {
+    conflict_id: "conflict-1",
+    counted_on_hand_milliunits: -1,
+    note: "Negative count must be rejected",
+  });
+  assertEquals(negative.status, 400);
+});
+
 Deno.test("owner conflict resolution is tenant-scoped and audited", async () => {
   let captured: Record<string, unknown> = {};
   const db = createMockDb(baseSeed(), {
@@ -393,13 +445,15 @@ Deno.test("owner conflict resolution is tenant-scoped and audited", async () => 
   });
   const result = await ownerCall(db, "resolve_inventory_conflict", {
     conflict_id: "conflict-1",
-    note: "Stock corrected by owner",
+    counted_on_hand_milliunits: 2750,
+    note: "Physical stock counted and corrected by owner",
   });
   assertEquals(result.status, 200);
   assertEquals(result.json.status, "RESOLVED");
   assertEquals(captured.p_customer, CID);
   assertEquals(captured.p_user, OWNER_ID);
   assertEquals(captured.p_conflict_id, "conflict-1");
+  assertEquals(captured.p_counted_on_hand_milliunits, 2750);
   const audit = db.table("pos_audit_logs").find((row) =>
     row.action === "INVENTORY_CONFLICT_RESOLVED"
   );

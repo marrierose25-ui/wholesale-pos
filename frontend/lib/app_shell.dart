@@ -514,7 +514,12 @@ class _MainScaffoldState extends State<MainScaffold>
           'inventory',
           'Inventory',
           CupertinoIcons.cube,
-          InventoryScreen(key: _inventoryKey, repository: inventory),
+          InventoryScreen(
+          key: _inventoryKey,
+          repository: inventory,
+          currentUser: user,
+          conflictRepository: backend.inventoryConflicts,
+        ),
         ),
       );
     }
