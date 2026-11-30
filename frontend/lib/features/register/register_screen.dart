@@ -215,7 +215,6 @@ class RegisterScreenState extends State<RegisterScreen> {
     final balance = _snapshot['balance'] ?? 0;
     final cashSales = _snapshot['today_cash_sales'] ?? 0;
     final bankSales = _snapshot['today_bank_sales'] ?? 0;
-    final totalSales = cashSales + bankSales;
     final deposits = _snapshot['today_deposits'] ?? 0;
     final withdrawals = _snapshot['today_withdrawals'] ?? 0;
 
@@ -223,8 +222,6 @@ class RegisterScreenState extends State<RegisterScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildBalanceHero(balance),
-        const SizedBox(height: 12),
-        _buildTotalSalesHero(totalSales),
         const SizedBox(height: 20),
         const SectionHeader(title: 'Today'),
         const SizedBox(height: 12),
@@ -337,7 +334,7 @@ class RegisterScreenState extends State<RegisterScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Cash in Register',
+                  'Register Balance',
                   style: TextStyle(
                     color: Colors.white70,
                     fontSize: 13,
@@ -367,47 +364,6 @@ class RegisterScreenState extends State<RegisterScreen> {
             CupertinoIcons.money_dollar_circle,
             color: Colors.white,
             size: 34,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTotalSalesHero(int totalSales) {
-    return GlassCard(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-      child: Row(
-        children: [
-          const IconChip(
-            icon: CupertinoIcons.chart_bar_fill,
-            size: 34,
-            color: AppDesign.success,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Total Sales Today (Cash + Bank)',
-                  style: TextStyle(
-                    color: AppDesign.textLo,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  MoneyUtils.formatBr(totalSales),
-                  style: TextStyle(
-                    color: AppDesign.textHi,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
           ),
         ],
       ),
