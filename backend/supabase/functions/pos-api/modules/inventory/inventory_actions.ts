@@ -146,14 +146,23 @@ export async function listInventory(db: any, ctx: Ctx, body: any) {
   };
 
   const [stores, products, images] = await Promise.all([
-    byIds("stores", "id, name", "id", storeIds, (q) =>
-      q.is("deleted_at", null)),
-    byIds("pos_products", "*", "id", productIds, (q) =>
-      q.eq("is_active", 1)),
+    byIds(
+      "stores",
+      "id, name",
+      "id",
+      storeIds,
+      (q) => q.is("deleted_at", null),
+    ),
+    byIds("pos_products", "*", "id", productIds, (q) => q.eq("is_active", 1)),
     // Product photos live in their own table (never on the product row).
     // Only live images are hydrated; a tombstoned row is a deleted photo.
-    byIds("product_images", "product_id, image_data", "product_id", productIds,
-      (q) => q.is("deleted_at", null)),
+    byIds(
+      "product_images",
+      "product_id, image_data",
+      "product_id",
+      productIds,
+      (q) => q.is("deleted_at", null),
+    ),
   ]);
 
   const imageByProduct = new Map(
