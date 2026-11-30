@@ -78,6 +78,7 @@ class StoresScreenState extends State<StoresScreen> {
         ],
       ),
     );
+    controller.dispose();
     if (name == null || !mounted) return;
     try {
       await widget.repository.createStore(name);
