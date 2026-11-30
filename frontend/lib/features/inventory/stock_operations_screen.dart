@@ -705,6 +705,11 @@ class _StocktakeTabState extends State<_StocktakeTab> {
   final Map<String, TextEditingController> _counts = {};
   String? _error;
 
+  /// Blind count hides the expected quantity so the operator counts what is
+  /// on the shelf, not what the system believes. The system snapshot is
+  /// still captured at start, so stale-count detection is unaffected.
+  bool _blindCount = false;
+
   @override
   void dispose() {
     for (final c in _counts.values) {
@@ -741,6 +746,16 @@ class _StocktakeTabState extends State<_StocktakeTab> {
     return widget.data.items
         .where((i) => i.stocks.any((s) => s.storeId == _storeId))
         .toList();
+  }
+
+  void _toggleBlindCount() {
+    for (final c in _counts.values) {
+      c.dispose();
+    }
+    setState(() {
+      _counts.clear();
+      _blindCount = !_blindCount;
+    });
   }
 
   void _selectStore(String? id) {
@@ -856,7 +871,49 @@ class _StocktakeTabState extends State<_StocktakeTab> {
         ),
         if (_storeId != null) ...[
           const SizedBox(height: 16),
-          _FieldLabel('Counted quantities'),
+          Row(
+            children: [
+              Expanded(child: _FieldLabel('Counted quantities')),
+              Pressable(
+                onTap: _toggleBlindCount,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+                    color: _blindCount
+                        ? AppDesign.accent.withValues(alpha: 0.15)
+                        : AppDesign.cardSoft,
+                    border: Border.all(
+                      color: _blindCount
+                          ? AppDesign.accent
+                          : AppDesign.stroke,
+                    ),
+                  ),
+                  child: Text(
+                    _blindCount ? 'Blind count on' : 'Blind count',
+                    style: TextStyle(
+                      color: _blindCount
+                          ? AppDesign.accent
+                          : AppDesign.textLo,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (_storeId != null && _blindCount)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                'Expected quantities are hidden — enter what you count.',
+                style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+              ),
+            ),
           if (_stocked.isEmpty)
             Text(
               'No products are stocked at this store.',
@@ -936,9 +993,12 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       item.product.id,
       () {
         final c = TextEditingController();
-        // Prefill with the expected quantity — the operator edits only the
-        // lines that differ, which keeps counting fast and honest.
-        c.text = MoneyUtils.milliunitsToString(stock.onHandMilliunits);
+        // Prefill with the expected quantity unless blind counting is on —
+        // the operator edits only the lines that differ, which keeps
+        // counting fast and honest.
+        if (!_blindCount) {
+          c.text = MoneyUtils.milliunitsToString(stock.onHandMilliunits);
+        }
         return c;
       },
     );
@@ -955,10 +1015,11 @@ class _StocktakeTabState extends State<_StocktakeTab> {
               style: TextStyle(color: AppDesign.textHi, fontSize: 13),
             ),
           ),
-          Text(
-            'exp ${MoneyUtils.milliunitsToString(stock.onHandMilliunits)}',
-            style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-          ),
+          if (!_blindCount)
+            Text(
+              'exp ${MoneyUtils.milliunitsToString(stock.onHandMilliunits)}',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+            ),
           const SizedBox(width: 10),
           SizedBox(
             width: 90,
@@ -1094,6 +1155,10 @@ class _HistoryTabState extends State<_HistoryTab> {
   String? _kindFilter;
   DateTime? _from;
   DateTime? _to;
+  static const _pageSize = 200;
+  final List<StockMovementEntry> _movements = [];
+  bool _hasMore = false;
+  bool _loadingMore = false;
 
   static const _kinds = [
     'SALE_DEDUCTION',
@@ -1120,28 +1185,56 @@ class _HistoryTabState extends State<_HistoryTab> {
       widget.repository.getMovements(
         storeId: _storeFilter,
         productId: _productFilter,
-        limit: 500,
+        kind: _kindFilter,
+        from: _from,
+        to: _to,
+        limit: _pageSize,
       ),
     ]);
-    var movements = results[1] as List<StockMovementEntry>;
-    if (_kindFilter != null) {
-      movements = movements.where((m) => m.kind == _kindFilter).toList();
-    }
-    if (_from != null) {
-      movements =
-          movements.where((m) => !m.occurredAt.isBefore(_from!)).toList();
-    }
-    if (_to != null) {
-      final end = DateTime(_to!.year, _to!.month, _to!.day, 23, 59, 59);
-      movements = movements.where((m) => !m.occurredAt.isAfter(end)).toList();
-    }
+    final page = results[1] as List<StockMovementEntry>;
+    _movements
+      ..clear()
+      ..addAll(page);
+    _hasMore = page.length == _pageSize;
     return _HistoryData(
       operations: results[0] as List<StockOperation>,
-      movements: movements,
+      movements: List.of(_movements),
     );
   }
 
+  /// Appends the next page of the filtered ledger. The repository applies
+  /// the same filters, so paging can never skip or duplicate rows.
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await widget.repository.getMovements(
+        storeId: _storeFilter,
+        productId: _productFilter,
+        kind: _kindFilter,
+        from: _from,
+        to: _to,
+        offset: _movements.length,
+        limit: _pageSize,
+      );
+      if (!mounted) return;
+      setState(() {
+        _movements.addAll(page);
+        _hasMore = page.length == _pageSize;
+        _loadingMore = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loadingMore = false);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
   void _reload() {
+    _movements.clear();
+    _hasMore = false;
     final f = _load();
     setState(() => _future = f);
   }
@@ -1289,6 +1382,52 @@ class _HistoryTabState extends State<_HistoryTab> {
                   children: [
                     for (final d in drafts) _opRow(d),
                     for (final m in data.movements) _movementRow(m),
+                    if (_hasMore)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Center(
+                          child: Pressable(
+                            onTap: _loadingMore ? null : _loadMore,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppDesign.cardSoft,
+                                borderRadius: BorderRadius.circular(
+                                  AppDesign.radiusPill,
+                                ),
+                                border: Border.all(color: AppDesign.stroke),
+                              ),
+                              child: Text(
+                                _loadingMore
+                                    ? 'Loading…'
+                                    : 'Load older movements '
+                                        '(${_movements.length} shown)',
+                                style: TextStyle(
+                                  color: AppDesign.accent,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (data.movements.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Center(
+                          child: Text(
+                            'All ${_movements.length} movements shown.',
+                            style: TextStyle(
+                              color: AppDesign.textLo,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               );

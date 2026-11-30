@@ -60,11 +60,17 @@ abstract class StockOperationsRepository {
     required String userId,
   });
 
-  /// Movement ledger, newest first. [storeId]/[productId] filter; [limit]
-  /// caps the page (default 200).
+  /// Movement ledger, newest first. [storeId]/[productId]/[kind] filter;
+  /// [from]/[to] bound `occurred_at` (inclusive day range); [offset] pages
+  /// backwards through history so a capped page is never mistaken for the
+  /// complete ledger. [limit] caps each page (default 200).
   Future<List<StockMovementEntry>> getMovements({
     String? storeId,
     String? productId,
+    String? kind,
+    DateTime? from,
+    DateTime? to,
+    int offset = 0,
     int limit = 200,
   });
 

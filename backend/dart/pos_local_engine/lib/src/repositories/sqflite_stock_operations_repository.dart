@@ -309,6 +309,10 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
   Future<List<StockMovementEntry>> getMovements({
     String? storeId,
     String? productId,
+    String? kind,
+    DateTime? from,
+    DateTime? to,
+    int offset = 0,
     int limit = 200,
   }) async {
     final where = <String>[];
@@ -321,12 +325,28 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
       where.add('product_id = ?');
       args.add(productId);
     }
+    if (kind != null) {
+      where.add('kind = ?');
+      args.add(kind);
+    }
+    if (from != null) {
+      where.add('occurred_at >= ?');
+      args.add(from.toIso8601String());
+    }
+    if (to != null) {
+      where.add('occurred_at <= ?');
+      args.add(
+        DateTime(to.year, to.month, to.day, 23, 59, 59)
+            .toIso8601String(),
+      );
+    }
     final rows = await _db.query(
       'stock_movements',
       where: where.isEmpty ? null : where.join(' AND '),
       whereArgs: args.isEmpty ? null : args,
       orderBy: 'occurred_at DESC, rowid DESC',
       limit: limit,
+      offset: offset < 0 ? 0 : offset,
     );
     return rows.map(StockMovementEntry.fromMap).toList();
   }

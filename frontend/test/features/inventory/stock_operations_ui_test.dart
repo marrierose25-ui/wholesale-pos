@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
@@ -37,8 +39,15 @@ class FakeStockOpsRepo implements StockOperationsRepository {
   int confirms = 0;
   int cancels = 0;
   bool failNext = false;
+  bool failMovements = false;
   String? failMessage;
   StockOperation? lastDraft;
+  Future<void>? adjustGate;
+  String? lastTransferFrom;
+  String? lastTransferTo;
+  int? lastTransferQty;
+  List<StockMovementEntry> movementRows = [];
+  final List<int> getMovementsOffsets = [];
 
   StockOperation _op({
     String kind = 'ADJUSTMENT',
@@ -74,6 +83,7 @@ class FakeStockOpsRepo implements StockOperationsRepository {
     String? reason,
     required String userId,
   }) async {
+    if (adjustGate != null) await adjustGate;
     if (failNext) {
       failNext = false;
       throw Exception(failMessage ?? 'repository failure');
@@ -92,6 +102,9 @@ class FakeStockOpsRepo implements StockOperationsRepository {
     required String userId,
   }) async {
     transfers++;
+    lastTransferFrom = fromStoreId;
+    lastTransferTo = toStoreId;
+    lastTransferQty = quantityMilliunits;
     return _op(kind: 'TRANSFER');
   }
 
@@ -138,9 +151,31 @@ class FakeStockOpsRepo implements StockOperationsRepository {
   Future<List<StockMovementEntry>> getMovements({
     String? storeId,
     String? productId,
+    String? kind,
+    DateTime? from,
+    DateTime? to,
+    int offset = 0,
     int limit = 200,
-  }) async =>
-      [];
+  }) async {
+    if (failMovements) throw Exception('ledger unavailable');
+    var rows = movementRows;
+    if (storeId != null) {
+      rows = rows.where((m) => m.storeId == storeId).toList();
+    }
+    if (productId != null) {
+      rows = rows.where((m) => m.productId == productId).toList();
+    }
+    if (kind != null) rows = rows.where((m) => m.kind == kind).toList();
+    if (from != null) {
+      rows = rows.where((m) => !m.occurredAt.isBefore(from)).toList();
+    }
+    if (to != null) {
+      final end = DateTime(to.year, to.month, to.day, 23, 59, 59);
+      rows = rows.where((m) => !m.occurredAt.isAfter(end)).toList();
+    }
+    getMovementsOffsets.add(offset);
+    return rows.skip(offset).take(limit).toList();
+  }
 
   @override
   Future<List<StockOperation>> getOperations({int limit = 100}) async =>
@@ -471,6 +506,215 @@ void main() {
 
     expect(find.text('No stock movements yet.'), findsOneWidget);
   });
+  testWidgets('successful transfer posts source, destination and quantity', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transfer'));
+    await tester.pumpAndSettle();
+
+    await _pickDropdown(tester, 0, 'Main');
+    await _pickDropdown(tester, 1, 'Branch');
+    await _pickDropdown(tester, 2, 'Flour');
+    await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '3');
+    await tester.scrollUntilVisible(
+      find.text('Post transfer'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Post transfer'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(ops.transfers, 1);
+    expect(ops.lastTransferFrom, 's1');
+    expect(ops.lastTransferTo, 's2');
+    expect(ops.lastTransferQty, 3000);
+    expect(find.byType(SnackBar), findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('transfer repository failure surfaces an error', (tester) async {
+    bigScreen(tester);
+    final ops = _FailTransferRepo();
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transfer'));
+    await tester.pumpAndSettle();
+
+    await _pickDropdown(tester, 0, 'Main');
+    await _pickDropdown(tester, 1, 'Branch');
+    await _pickDropdown(tester, 2, 'Flour');
+    await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '1');
+    await tester.scrollUntilVisible(
+      find.text('Post transfer'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Post transfer'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.textContaining('insufficient stock'), findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('stocktake draft can be cancelled', (tester) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stocktake'));
+    await tester.pumpAndSettle();
+
+    await _pickDropdown(tester, 0, 'Main');
+    await tester.scrollUntilVisible(
+      find.text('Start stocktake'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Start stocktake'));
+    await tester.pumpAndSettle();
+    expect(find.text('Review stocktake'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Cancel draft'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Cancel draft'));
+    await tester.pumpAndSettle();
+
+    expect(ops.cancels, 1);
+    expect(ops.confirms, 0);
+  });
+
+  testWidgets('duplicate submit is blocked while the first is in flight', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final gate = Completer<void>();
+    final ops = FakeStockOpsRepo()..adjustGate = gate.future;
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+
+    await _pickDropdown(tester, 0, 'Main');
+    await _pickDropdown(tester, 1, 'Flour');
+    await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '1');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Why is stock changing?'),
+      'fix',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Post adjustment'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Post adjustment'));
+    await tester.pump();
+    // Second tap while the repository call is still gated.
+    await tester.tap(find.text('Post adjustment'), warnIfMissed: false);
+    gate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+
+    expect(ops.adjustments, 1);
+  });
+
+  testWidgets('history shows an error state when the ledger fails', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo()..failMovements = true;
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('ledger unavailable'), findsOneWidget);
+  });
+
+  testWidgets('movement history pages beyond the first page', (tester) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo();
+    final now = DateTime(2026, 12, 2);
+    ops.movementRows = [
+      for (var i = 0; i < 250; i++)
+        StockMovementEntry(
+          id: 'm$i',
+          kind: 'ADJUSTMENT_IN',
+          storeId: 's1',
+          productId: 'p1',
+          quantityMilliunits: 100,
+          occurredAt: now.subtract(Duration(minutes: i)),
+          createdAt: now,
+          createdBy: 'u1',
+          status: 'APPLIED',
+        ),
+    ];
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+
+    // Jump straight to the bottom of the 200-row first page so the
+    // load-more footer is built, then tap it.
+    tester
+        .state<ScrollableState>(find.byType(Scrollable).last)
+        .position
+        .jumpTo(1e9);
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Load older movements'));
+    await tester.pumpAndSettle();
+
+    // Second page fetched with offset 200; footer now reports completion.
+    expect(ops.getMovementsOffsets, containsAll([0, 200]));
+    expect(find.textContaining('All 250 movements shown.'), findsOneWidget);
+  });
+
+  testWidgets('blind count hides expected quantities until toggled off', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stocktake'));
+    await tester.pumpAndSettle();
+
+    await _pickDropdown(tester, 0, 'Main');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('exp '), findsWidgets);
+
+    await tester.tap(find.text('Blind count'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('exp '), findsNothing);
+    expect(find.textContaining('hidden'), findsOneWidget);
+
+    await tester.tap(find.text('Blind count on'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('exp '), findsWidgets);
+  });
+}
+
+class _FailTransferRepo extends FakeStockOpsRepo {
+  @override
+  Future<StockOperation> transfer({
+    required String fromStoreId,
+    required String toStoreId,
+    required String productId,
+    required int quantityMilliunits,
+    String? reason,
+    required String userId,
+  }) async {
+    throw Exception('insufficient stock at source store');
+  }
 }
 
 /// Repo whose confirm always reports a stale count — the exact failure the
@@ -496,6 +740,10 @@ class _MovementsOpsRepo extends FakeStockOpsRepo {
   Future<List<StockMovementEntry>> getMovements({
     String? storeId,
     String? productId,
+    String? kind,
+    DateTime? from,
+    DateTime? to,
+    int offset = 0,
     int limit = 200,
   }) async =>
       [

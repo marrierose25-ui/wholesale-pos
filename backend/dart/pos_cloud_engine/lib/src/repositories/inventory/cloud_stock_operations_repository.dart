@@ -59,6 +59,10 @@ class CloudStockOperationsRepository implements StockOperationsRepository {
   Future<List<StockMovementEntry>> getMovements({
     String? storeId,
     String? productId,
+    String? kind,
+    DateTime? from,
+    DateTime? to,
+    int offset = 0,
     int limit = 200,
   }) => _unsupported();
 
