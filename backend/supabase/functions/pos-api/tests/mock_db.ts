@@ -54,6 +54,47 @@ function ilikeToRegex(pattern: string): RegExp {
   return new RegExp("^" + out + "$", "i");
 }
 
+function parseOr(expr: string): ((row: Row) => boolean)[] {
+  // Split on commas that are not inside parentheses, e.g.
+  // 'a.ilike.%x%,b.in.("1","2"),c.eq.v'
+  const terms: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of expr) {
+    if (ch === "(") depth++;
+    if (ch === ")") depth--;
+    if (ch === "," && depth === 0) {
+      terms.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  if (cur) terms.push(cur);
+  return terms.map((t) => {
+    const m = t.trim().match(/^([A-Za-z0-9_]+)\.([a-z]+)\.(.*)$/s);
+    if (!m) return () => false;
+    const [, col, op, rawVal] = m;
+    const val = rawVal ?? "";
+    switch (op) {
+      case "ilike": {
+        const re = ilikeToRegex(val);
+        return (row) => re.test(String(row[col] ?? ""));
+      }
+      case "eq":
+        return (row) => String(row[col] ?? "") === val;
+      case "in":
+        return (row) => parseInList(val).includes(String(row[col]));
+      case "gte":
+        return (row) => String(row[col] ?? "") >= val;
+      case "lt":
+        return (row) => String(row[col] ?? "") < val;
+      case "is":
+        return (row) => val === "null" ? row[col] == null : row[col] === val;
+      default:
+        return () => false;
+    }
+  });
+}
+
 type Filter = (row: Row) => boolean;
 
 class MockQuery implements PromiseLike<QueryResult> {
