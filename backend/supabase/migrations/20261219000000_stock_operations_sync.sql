@@ -1288,6 +1288,9 @@ BEGIN
           FROM pg_catalog.jsonb_array_elements(
             COALESCE(rec.payload->'stock_movements', '[]'::jsonb)) AS mv(value)
           WHERE jsonb_typeof(mv.value) = 'object'
+            -- TRANSFER_IN legitimately has no stock row yet: the apply
+            -- helper creates the destination row, so it must not defer.
+            AND upper(COALESCE(mv.value->>'kind', '')) <> 'TRANSFER_IN'
             AND NOT EXISTS (
               SELECT 1 FROM public.store_inventory si
               WHERE si.customer_id = p_customer
