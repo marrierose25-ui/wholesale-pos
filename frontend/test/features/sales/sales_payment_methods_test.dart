@@ -115,6 +115,48 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a Bank sale is saved and included in register bank takings', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    Sale? saved;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(host());
+      await pumpFrames(tester);
+      await openDialogWithValues(tester);
+
+      await tester.tap(find.text('Next'));
+      await pumpFrames(tester);
+      expect(find.text('Payment'), findsOneWidget);
+      await tester.tap(find.text('Bank'));
+      await pumpFrames(tester);
+      await tester.tap(find.text('Complete'));
+
+      for (var i = 0; i < 50; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump(const Duration(milliseconds: 20));
+        final rows = await SqfliteSaleRepository(db).getSales();
+        if (rows.isNotEmpty) {
+          saved = rows.single;
+          break;
+        }
+      }
+    });
+
+    expect(saved, isNotNull);
+    expect(saved!.paymentMethod, 'BANK');
+    final shift = await SqfliteShiftRepository(db).getActiveShift();
+    expect(shift, isNotNull);
+    final snapshot = await SqfliteShiftRepository(db)
+        .getRegisterSnapshot(DateRange.today());
+    expect(snapshot['today_bank_sales'], saved!.totalMinorUnits);
+    expect(snapshot['balance'], 0); // Bank takings do not become drawer cash.
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a Loan sale is blocked until picked, then saves with no change', (
     tester,
   ) async {
