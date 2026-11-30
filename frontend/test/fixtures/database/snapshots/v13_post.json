@@ -1,5 +1,5 @@
 {
-  "user_version": 30,
+  "user_version": 31,
   "tables": {
     "audit_logs": {
       "sql": "CREATE TABLE audit_logs (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)",
@@ -1549,7 +1549,7 @@
       "unique_constraints": []
     },
     "stock_movements": {
-      "sql": "CREATE TABLE stock_movements (id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, sale_item_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('SALE_DEDUCTION', 'VOID_RESTORATION')), store_id TEXT NOT NULL, product_id TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), occurred_at TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT, cloud_seq INTEGER, status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPLIED', 'REJECTED')), FOREIGN KEY(sale_id) REFERENCES sales(id), FOREIGN KEY(sale_item_id) REFERENCES sale_items(id), FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(product_id) REFERENCES products(id), FOREIGN KEY(created_by) REFERENCES users(id))",
+      "sql": "CREATE TABLE stock_movements (id TEXT PRIMARY KEY, sale_id TEXT, sale_item_id TEXT, operation_id TEXT, kind TEXT NOT NULL CHECK (kind IN ('SALE_DEDUCTION', 'VOID_RESTORATION', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'TRANSFER_OUT', 'TRANSFER_IN', 'STOCKTAKE_IN', 'STOCKTAKE_OUT', 'PURCHASE_RECEIPT', 'SALE_RETURN')), store_id TEXT NOT NULL, product_id TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), occurred_at TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT, cloud_seq INTEGER, status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPLIED', 'REJECTED')), FOREIGN KEY(sale_id) REFERENCES sales(id), FOREIGN KEY(sale_item_id) REFERENCES sale_items(id), FOREIGN KEY(operation_id) REFERENCES stock_operations(id), FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(product_id) REFERENCES products(id), FOREIGN KEY(created_by) REFERENCES users(id))",
       "columns": [
         {
           "name": "id",
@@ -1561,14 +1561,21 @@
         {
           "name": "sale_id",
           "type": "TEXT",
-          "not_null": 1,
+          "not_null": 0,
           "default": null,
           "primary_key": 0
         },
         {
           "name": "sale_item_id",
           "type": "TEXT",
-          "not_null": 1,
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "operation_id",
+          "type": "TEXT",
+          "not_null": 0,
           "default": null,
           "primary_key": 0
         },
@@ -1670,6 +1677,16 @@
         {
           "id": 3,
           "seq": 0,
+          "table": "stock_operations",
+          "from": "operation_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 4,
+          "seq": 0,
           "table": "sale_items",
           "from": "sale_item_id",
           "to": "id",
@@ -1678,7 +1695,7 @@
           "match": "NONE"
         },
         {
-          "id": 4,
+          "id": 5,
           "seq": 0,
           "table": "sales",
           "from": "sale_id",
@@ -1697,6 +1714,15 @@
             "cloud_seq"
           ],
           "sql": "CREATE UNIQUE INDEX stock_movements_cloud_seq ON stock_movements(cloud_seq) WHERE cloud_seq IS NOT NULL"
+        },
+        {
+          "name": "stock_movements_operation_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "operation_id"
+          ],
+          "sql": "CREATE INDEX stock_movements_operation_id ON stock_movements(operation_id)"
         },
         {
           "name": "stock_movements_sale_id",
@@ -1727,6 +1753,186 @@
             "cloud_seq"
           ],
           "sql": "CREATE INDEX stock_movements_store_product ON stock_movements(store_id, product_id, cloud_seq)"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "stock_operations": {
+      "sql": "CREATE TABLE stock_operations (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('ADJUSTMENT', 'TRANSFER', 'STOCKTAKE')), status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'POSTED', 'CANCELLED')), store_id TEXT NOT NULL, to_store_id TEXT, notes TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL, posted_at TEXT, FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(to_store_id) REFERENCES stores(id), FOREIGN KEY(created_by) REFERENCES users(id))",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": "'DRAFT'",
+          "primary_key": 0
+        },
+        {
+          "name": "store_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "to_store_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "notes",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "posted_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "created_by",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "stores",
+          "from": "to_store_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 2,
+          "seq": 0,
+          "table": "stores",
+          "from": "store_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "stock_operations_store",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "store_id",
+            "created_at"
+          ],
+          "sql": "CREATE INDEX stock_operations_store ON stock_operations(store_id, created_at)"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "stocktake_lines": {
+      "sql": "CREATE TABLE stocktake_lines (operation_id TEXT NOT NULL, product_id TEXT NOT NULL, counted_milliunits INTEGER NOT NULL CHECK (counted_milliunits >= 0), system_milliunits INTEGER NOT NULL CHECK (system_milliunits >= 0), PRIMARY KEY (operation_id, product_id), FOREIGN KEY(operation_id) REFERENCES stock_operations(id), FOREIGN KEY(product_id) REFERENCES products(id))",
+      "columns": [
+        {
+          "name": "operation_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "product_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 2
+        },
+        {
+          "name": "counted_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "system_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "products",
+          "from": "product_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "stock_operations",
+          "from": "operation_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "stocktake_lines_product",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "product_id"
+          ],
+          "sql": "CREATE INDEX stocktake_lines_product ON stocktake_lines(product_id)"
         }
       ],
       "unique_constraints": []
