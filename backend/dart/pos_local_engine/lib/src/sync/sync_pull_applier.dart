@@ -1467,7 +1467,10 @@ class SyncPullApplier {
           whereArgs: [id],
         );
       });
-      if (acceptSnapshot) {
+      // Only a row that remains live has a balance to project. A tombstoned
+      // association must not recompute — there is no live stock row left and
+      // pending local movements keep their own projection semantics.
+      if (acceptSnapshot && values['deleted_at'] == null) {
         await _recomputeProjectedStock(txn, storeId, productId);
       }
       count++;

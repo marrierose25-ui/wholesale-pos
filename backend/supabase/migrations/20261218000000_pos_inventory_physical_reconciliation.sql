@@ -228,12 +228,18 @@ BEGIN
     v_adjustment_seq, btrim(p_note), p_user, now(), now()
   );
 
+  -- The adjustment advances the shared movement sequence, so it must opt in
+  -- to the store_inventory movement guard exactly like pos_apply_stock_movement.
+  -- The guard still requires the sequence to move forward and forbids
+  -- product/store reassignment or tombstoning.
+  PERFORM pg_catalog.set_config('pos.stock_movement', 'on', true);
   UPDATE public.store_inventory
   SET on_hand_milliunits = p_counted_on_hand_milliunits,
       movement_sync_seq = v_adjustment_seq,
       updated_at = now(),
       received_at = now()
   WHERE customer_id = p_customer AND id = v_stock_id;
+  PERFORM pg_catalog.set_config('pos.stock_movement', 'off', true);
 
   UPDATE public.inventory_sync_conflicts
   SET status = 'RESOLVED',

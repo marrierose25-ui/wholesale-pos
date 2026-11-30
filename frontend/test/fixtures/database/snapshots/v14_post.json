@@ -1,5 +1,5 @@
 {
-  "user_version": 28,
+  "user_version": 30,
   "tables": {
     "audit_logs": {
       "sql": "CREATE TABLE audit_logs (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)",
@@ -465,6 +465,358 @@
             "status"
           ],
           "sql": "CREATE INDEX finance_entries_status ON finance_entries(status)"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "inventory_stock_adjustments": {
+      "sql": "CREATE TABLE inventory_stock_adjustments (id TEXT PRIMARY KEY, conflict_id TEXT NOT NULL UNIQUE, movement_id TEXT NOT NULL, sale_id TEXT NOT NULL, sale_item_id TEXT NOT NULL, store_id TEXT NOT NULL, product_id TEXT NOT NULL, previous_on_hand_milliunits INTEGER NOT NULL CHECK (previous_on_hand_milliunits >= 0), counted_on_hand_milliunits INTEGER NOT NULL CHECK (counted_on_hand_milliunits >= 0), adjustment_seq INTEGER NOT NULL UNIQUE CHECK (adjustment_seq > 0), resolution_note TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, received_at TEXT NOT NULL, FOREIGN KEY(conflict_id) REFERENCES inventory_sync_conflicts(id), FOREIGN KEY(movement_id) REFERENCES stock_movements(id), FOREIGN KEY(sale_id) REFERENCES sales(id), FOREIGN KEY(sale_item_id) REFERENCES sale_items(id), FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(product_id) REFERENCES products(id), FOREIGN KEY(created_by) REFERENCES users(id))",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "conflict_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "movement_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "sale_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "sale_item_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "store_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "product_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "previous_on_hand_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "counted_on_hand_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "adjustment_seq",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "resolution_note",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "received_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "created_by",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "products",
+          "from": "product_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 2,
+          "seq": 0,
+          "table": "stores",
+          "from": "store_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 3,
+          "seq": 0,
+          "table": "sale_items",
+          "from": "sale_item_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 4,
+          "seq": 0,
+          "table": "sales",
+          "from": "sale_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 5,
+          "seq": 0,
+          "table": "stock_movements",
+          "from": "movement_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 6,
+          "seq": 0,
+          "table": "inventory_sync_conflicts",
+          "from": "conflict_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "inventory_stock_adjustments_store_product_seq",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "store_id",
+            "product_id",
+            "adjustment_seq"
+          ],
+          "sql": "CREATE INDEX inventory_stock_adjustments_store_product_seq ON inventory_stock_adjustments(store_id, product_id, adjustment_seq)"
+        }
+      ],
+      "unique_constraints": [
+        [
+          "adjustment_seq"
+        ],
+        [
+          "conflict_id"
+        ]
+      ]
+    },
+    "inventory_sync_conflicts": {
+      "sql": "CREATE TABLE inventory_sync_conflicts (id TEXT PRIMARY KEY, movement_id TEXT NOT NULL, sale_id TEXT NOT NULL, sale_item_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('SALE_DEDUCTION', 'VOID_RESTORATION')), store_id TEXT NOT NULL, product_id TEXT NOT NULL, requested_milliunits INTEGER NOT NULL CHECK (requested_milliunits > 0), available_milliunits INTEGER, reason_code TEXT NOT NULL, details TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('OPEN', 'RESOLVED')), resolution_note TEXT, resolved_by TEXT, resolved_at TEXT, created_at TEXT NOT NULL, received_at TEXT NOT NULL, counted_on_hand_milliunits INTEGER)",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "movement_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "sale_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "sale_item_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "store_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "product_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "requested_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "available_milliunits",
+          "type": "INTEGER",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "reason_code",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "details",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "resolution_note",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "resolved_by",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "resolved_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "received_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "counted_on_hand_milliunits",
+          "type": "INTEGER",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "name": "inventory_sync_conflicts_sale",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "sale_id",
+            "status"
+          ],
+          "sql": "CREATE INDEX inventory_sync_conflicts_sale ON inventory_sync_conflicts(sale_id, status)"
+        },
+        {
+          "name": "inventory_sync_conflicts_store_product",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "store_id",
+            "product_id",
+            "status"
+          ],
+          "sql": "CREATE INDEX inventory_sync_conflicts_store_product ON inventory_sync_conflicts(store_id, product_id, status)"
         }
       ],
       "unique_constraints": []
@@ -1197,7 +1549,7 @@
       "unique_constraints": []
     },
     "stock_movements": {
-      "sql": "CREATE TABLE stock_movements (id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, sale_item_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('SALE_DEDUCTION', 'VOID_RESTORATION')), store_id TEXT NOT NULL, product_id TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), occurred_at TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT, cloud_seq INTEGER, FOREIGN KEY(sale_id) REFERENCES sales(id), FOREIGN KEY(sale_item_id) REFERENCES sale_items(id), FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(product_id) REFERENCES products(id), FOREIGN KEY(created_by) REFERENCES users(id))",
+      "sql": "CREATE TABLE stock_movements (id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, sale_item_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('SALE_DEDUCTION', 'VOID_RESTORATION')), store_id TEXT NOT NULL, product_id TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), occurred_at TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT, cloud_seq INTEGER, status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPLIED', 'REJECTED')), FOREIGN KEY(sale_id) REFERENCES sales(id), FOREIGN KEY(sale_item_id) REFERENCES sale_items(id), FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(product_id) REFERENCES products(id), FOREIGN KEY(created_by) REFERENCES users(id))",
       "columns": [
         {
           "name": "id",
@@ -1274,6 +1626,13 @@
           "type": "INTEGER",
           "not_null": 0,
           "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": "'PENDING'",
           "primary_key": 0
         }
       ],
@@ -1373,7 +1732,7 @@
       "unique_constraints": []
     },
     "store_inventory": {
-      "sql": "CREATE TABLE store_inventory (id TEXT PRIMARY KEY, store_id TEXT NOT NULL, product_id TEXT NOT NULL, on_hand_milliunits INTEGER NOT NULL DEFAULT 0, reorder_milliunits INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, movement_sync_seq INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(product_id) REFERENCES products(id))",
+      "sql": "CREATE TABLE store_inventory (id TEXT PRIMARY KEY, store_id TEXT NOT NULL, product_id TEXT NOT NULL, on_hand_milliunits INTEGER NOT NULL DEFAULT 0, reorder_milliunits INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, cloud_on_hand_milliunits INTEGER NOT NULL DEFAULT 0, movement_sync_seq INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(product_id) REFERENCES products(id))",
       "columns": [
         {
           "name": "id",
@@ -1429,6 +1788,13 @@
           "type": "TEXT",
           "not_null": 0,
           "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "cloud_on_hand_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
           "primary_key": 0
         },
         {

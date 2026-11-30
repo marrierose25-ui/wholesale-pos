@@ -16,6 +16,20 @@ void main() {
   setUp(() async {
     db = await LocalDatabase.openInMemory();
     repository = SqfliteInventoryRepository(db);
+    final now = DateTime.now().toIso8601String();
+    for (final user in [
+      {'id': 'owner-1', 'username': 'owner', 'role': 'OWNER'},
+      {'id': 'cashier-1', 'username': 'cashier', 'role': 'CASHIER'},
+    ]) {
+      await db.insert('users', {
+        ...user,
+        'password_hash': 'x',
+        'salt': 'x',
+        'is_active': 1,
+        'permissions': '[]',
+        'created_at': now,
+      });
+    }
   });
 
   tearDown(() async {
@@ -115,16 +129,56 @@ void main() {
       expect(await repository.getSellableStores(), isEmpty);
       expect(await repository.searchProducts(storeId: id, query: ''), isEmpty);
 
-      await repository.setStorePosDirectDeduction(id, true);
+      await repository.setStorePosDirectDeductionAsOwner(
+        id,
+        true,
+        userId: 'owner-1',
+      );
       expect((await repository.getSellableStores()).single.id, id);
-      await repository.setStorePosDirectDeduction(id, false);
+      await repository.setStorePosDirectDeductionAsOwner(
+        id,
+        false,
+        userId: 'owner-1',
+      );
       expect(await repository.getSellableStores(), isEmpty);
+    });
+
+    test('POS classification requires an active owner', () async {
+      final id = await makeStore('Guarded');
+      // The unguarded entry point fails closed for every caller.
+      expect(
+        () => repository.setStorePosDirectDeduction(id, true),
+        throwsA(anything),
+      );
+      // A non-owner actor and an unknown actor are both refused, and the
+      // store stays unclassified either way.
+      for (final userId in ['cashier-1', 'ghost-1']) {
+        expect(
+          () => repository.setStorePosDirectDeductionAsOwner(
+            id,
+            true,
+            userId: userId,
+          ),
+          throwsA(anything),
+        );
+      }
+      expect(await repository.getSellableStores(), isEmpty);
+      final row = (await db.query(
+        'stores',
+        where: 'id = ?',
+        whereArgs: [id],
+      )).single;
+      expect(row['pos_direct_deduction'], 0);
     });
 
     test('store eligibility outbox payload uses JSON booleans', () async {
       final id = await makeStore('Direct');
       for (final enabled in [true, false]) {
-        await repository.setStorePosDirectDeduction(id, enabled);
+        await repository.setStorePosDirectDeductionAsOwner(
+          id,
+          enabled,
+          userId: 'owner-1',
+        );
         final outbox = (await db.query(
           'sync_outbox',
           where: 'entity_type = ? AND entity_id = ?',
@@ -155,7 +209,11 @@ void main() {
           onHandMilliunits: 9000,
           reorderMilliunits: 1000,
         );
-        await repository.setStorePosDirectDeduction(direct, true);
+        await repository.setStorePosDirectDeductionAsOwner(
+          direct,
+          true,
+          userId: 'owner-1',
+        );
 
         final matches = await repository.searchProducts(
           storeId: direct,
@@ -190,7 +248,11 @@ void main() {
 
     test('applies a bounded result limit', () async {
       final direct = await makeStore('Direct');
-      await repository.setStorePosDirectDeduction(direct, true);
+      await repository.setStorePosDirectDeductionAsOwner(
+        direct,
+        true,
+        userId: 'owner-1',
+      );
       for (final name in ['Alpha', 'Alpine', 'Almond']) {
         await repository.createProductWithStock(
           product: draft(name: name),

@@ -1,11 +1,13 @@
-﻿# Database Schema (SQLite, schema version 28)
+﻿# Database Schema (SQLite, schema version 30)
 
-> Current snapshot (2026-11-28): the system has 3 Supabase Edge Functions and 21
-> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v28
+> Current snapshot (2026-11-30): the system has 3 Supabase Edge Functions and 24
+> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v30
 > includes the inventory foundation, fail-closed direct-POS store eligibility,
-> sale-line store snapshots, non-negative stock guards, and the durable POS stock
-> movement ledger. This document is maintained against the current native
-> database source.
+> sale-line store snapshots, non-negative stock guards, the durable POS stock
+> movement ledger, the cloud-authoritative stock baseline with pending/applied/
+> rejected movement states, owner-reviewed offline conflict records, and the
+> immutable physical stock adjustment ledger. This document is maintained
+> against the current native database source.
 
 This document describes the local SQLite database used by the native app. The
 Flutter application lives in `frontend/`; the database engine and all schema
@@ -61,9 +63,10 @@ until its separately scoped workflow exists.
 ### `store_inventory`
 
 - `id` TEXT PK, `store_id`, `product_id`
-- `on_hand_milliunits` INTEGER NOT NULL DEFAULT 0
+- `on_hand_milliunits` INTEGER NOT NULL DEFAULT 0 — local provisional projection (cloud baseline + unacknowledged local movements + open conflict reservations)
+- `cloud_on_hand_milliunits` INTEGER NOT NULL DEFAULT 0 — cloud-authoritative baseline; never includes unacknowledged local work
 - `reorder_milliunits` INTEGER NOT NULL DEFAULT 0
-- `movement_sync_seq` INTEGER NOT NULL DEFAULT 0 — highest applied cloud movement sequence for this stock row
+- `movement_sync_seq` INTEGER NOT NULL DEFAULT 0 — highest applied cloud movement/adjustment sequence for this stock row
 - `created_at`, `updated_at`, `deleted_at`
 
 Insert and update triggers reject negative on-hand balances. A partial unique
@@ -80,6 +83,7 @@ it only in the same transaction that appends their ledger movement.
 - `quantity_milliunits` INTEGER CHECK (> 0)
 - `occurred_at`, `created_at`, `created_by`
 - `cloud_seq` INTEGER (nullable, unique when present)
+- `status` TEXT NOT NULL DEFAULT `'PENDING'` (`PENDING`/`APPLIED`/`REJECTED`) — local lifecycle until the cloud acknowledges the movement
 
 Append-only POS inventory events. A unique `(sale_item_id, kind)` index makes a
 replayed deduction or restoration a no-op at the persistence boundary. Triggers
@@ -88,6 +92,25 @@ an existing deduction's sale, store, product, and quantity. Manual and historica
 lines without `stock_store_id` create no movements. Voids reverse the ledger's
 original store rather than a later-edited sale selection. Backups carry both
 balances and movement identities, so restoring never replays a sale into stock.
+
+### `inventory_sync_conflicts`
+
+Device-local copy of cloud-reported stock discrepancies awaiting owner
+reconciliation: `id`, `movement_id`, `sale_id`, `sale_item_id`, `kind`,
+`store_id`, `product_id`, `requested_milliunits`, `available_milliunits`,
+`reason_code`, `details`, `status` (`OPEN`/`RESOLVED`), `resolution_note`,
+`resolved_by`, `resolved_at`, `counted_on_hand_milliunits`, `created_at`,
+`received_at`. An OPEN rejected sale remains visible as an inventory
+reservation until the owner records a physical count.
+
+### `inventory_stock_adjustments`
+
+Immutable audit feed of owner physical stock counts used to reconcile offline
+conflicts: `id`, `conflict_id` (unique), `movement_id`, `sale_id`,
+`sale_item_id`, `store_id`, `product_id`, `previous_on_hand_milliunits`,
+`counted_on_hand_milliunits`, `adjustment_seq` (unique, positive — drawn from
+the shared movement sequence so later snapshots cannot overwrite it),
+`resolution_note`, `created_by`, `created_at`, `received_at`.
 
 The PostgreSQL counterparts are `stock_movements`, `inventory_sync_conflicts`,
 and `store_inventory.movement_sync_seq`, introduced by forward-only migrations
@@ -224,10 +247,13 @@ Finance entries are completely separate from sales: completing one never affects
 - `stock_movements_sale_id`
 - `stock_movements_store_product` (store/product/cloud sequence)
 - `stock_movements_cloud_seq` (partial unique)
+- `inventory_sync_conflicts_store_product` (store/product/status)
+- `inventory_sync_conflicts_sale` (sale/status)
+- `inventory_stock_adjustments_store_product_seq` (store/product/adjustment sequence)
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `28`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `30`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -256,6 +282,8 @@ Finance entries are completely separate from sales: completing one never affects
 - v26: `product_images.updated_at` for newest-wins photo synchronization
 - v27: `stores.pos_direct_deduction` (default false), `sale_items.stock_store_id` (nullable), eligibility/store indexes, and non-negative `store_inventory` triggers
 - v28: additive `stock_movements` ledger, deterministic per-line identities, original-line/reversal guards, `store_inventory.movement_sync_seq`, and movement indexes
+- v29: cloud-authoritative baseline — `store_inventory.cloud_on_hand_milliunits`, `stock_movements.status` (`PENDING`/`APPLIED`/`REJECTED`), the `inventory_sync_conflicts` table, and a one-time backfill projecting the cloud baseline from the current balance minus unacknowledged local movements
+- v30: physical stock reconciliation — `inventory_sync_conflicts.counted_on_hand_milliunits` and the immutable `inventory_stock_adjustments` ledger
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -263,7 +291,7 @@ created the table) was repaired by gating each index on verified table
 existence inside `_createIndexesAndTriggers`; deferred indexes are created by
 the later step that creates their table, all inside the same atomic
 transaction. `frontend/test/core/database/historical_fixture_migration_test.dart`
-exercises every shipped schema version — v2 through v28 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
+exercises every shipped schema version — v2 through v30 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
 
 **Downgrade protection:** if the on-disk `user_version` is newer than this
 build's `schemaVersion`, the open is refused with
@@ -295,7 +323,7 @@ recorded in `docs/architecture/verification-history.md`.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through 28 are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through 30 are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
 Schema v25 added the inventory foundation; v26 added photo update timestamps;
@@ -303,7 +331,10 @@ v27 added explicit POS eligibility and the nullable original-store sale-line
 snapshot without rewriting historical sales. Schema v28 exports and restores
 `stock_movements` together with `store_inventory`; pre-v28 backups restore an
 empty ledger, while a v28 backup missing the ledger is rejected rather than
-silently losing idempotency identities.
+silently losing idempotency identities. Schema v29 adds
+`inventory_sync_conflicts` and v30 adds `inventory_stock_adjustments`; backups
+at those versions must carry the corresponding keys or they are rejected, and
+older backups restore both tables empty.
 
 ## Restore limitation (by design)
 

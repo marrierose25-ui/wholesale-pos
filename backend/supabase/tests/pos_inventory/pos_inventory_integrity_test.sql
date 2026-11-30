@@ -596,7 +596,7 @@ BEGIN
   PERFORM public.pos_void_sale('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
     'pos-owner', 'sale-offline-conflict', 'void conflicted sale');
   PERFORM pg_temp.expect_true('P40 rejected-deduction void created no stock',
-    pg_temp.stock('store-direct', 'p-offline') = 400
+    pg_temp.stock('store-direct', 'p-offline') = 250
     AND EXISTS (SELECT 1 FROM public.stock_movements
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         AND sale_item_id = 'item-offline-conflict' AND kind = 'VOID_RESTORATION'
