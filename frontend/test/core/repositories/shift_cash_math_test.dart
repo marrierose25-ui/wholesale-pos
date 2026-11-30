@@ -112,7 +112,7 @@ void main() {
 
     expect(snapshot['today_cash_sales'], 5000);
     expect(snapshot['today_bank_sales'], 7000);
-    // Bank transfers are part of takings but never physical drawer cash.
+    // Bank sales are tracked separately and never become physical drawer cash.
     expect(snapshot['balance'], opening + 5000);
   });
 
