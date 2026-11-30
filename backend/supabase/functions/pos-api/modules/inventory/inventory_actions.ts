@@ -91,43 +91,74 @@ export async function deleteStore(db: any, ctx: Ctx, body: any) {
 
 export async function listInventory(db: any, ctx: Ctx, body: any) {
   const storeId = str(body.store_id) || null;
-  // Stock rows + store names + catalogue products, assembled here so the web
-  // client renders exactly what the native join produces.
-  let sq = db.from("store_inventory").select("*")
-    .eq("customer_id", ctx.customerId).is("deleted_at", null);
-  if (storeId) sq = sq.eq("store_id", storeId);
-  const { data: stock, error: sErr } = await sq;
-  if (sErr) throw new Error(sErr.message);
-  const rows = strip(stock ?? []);
+  const pageSize = 500;
+
+  // PostgREST applies a server-side row ceiling (commonly 1,000). Read stock
+  // with a stable keyset cursor so a large shop is never silently truncated,
+  // and new rows inserted during the walk cannot shift offset-based pages.
+  const rows: any[] = [];
+  let lastId: string | null = null;
+  while (true) {
+    let query = db.from("store_inventory").select("*")
+      .eq("customer_id", ctx.customerId).is("deleted_at", null)
+      .order("id", { ascending: true }).limit(pageSize);
+    if (storeId) query = query.eq("store_id", storeId);
+    if (lastId !== null) query = query.gt("id", lastId);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    const page = strip(data ?? []);
+    rows.push(...page);
+    if (page.length < pageSize) break;
+    const nextId = String(page[page.length - 1].id ?? "");
+    if (!nextId || nextId === lastId) {
+      throw new Error("Inventory paging cursor did not advance.");
+    }
+    lastId = nextId;
+  }
   if (!rows.length) return json({ ok: true, items: [] });
 
-  const storeIds = [...new Set(rows.map((r: any) => r.store_id))];
-  const productIds = [...new Set(rows.map((r: any) => r.product_id))];
-  const [
-    { data: stores, error: stErr },
-    { data: products, error: pErr },
-    { data: images, error: iErr },
-  ] = await Promise.all([
-    db.from("stores").select("id, name").eq("customer_id", ctx.customerId)
-      .is("deleted_at", null).in("id", storeIds),
-    db.from("pos_products").select("*").eq("customer_id", ctx.customerId)
-      .eq("is_active", 1).in("id", productIds),
+  const storeIds = [...new Set(rows.map((r: any) => String(r.store_id)))];
+  const productIds = [...new Set(rows.map((r: any) => String(r.product_id)))];
+
+  // Keep every PostgREST in-filter bounded to avoid very long URLs and
+  // provider/query-parameter limits in large catalogues.
+  const byIds = async (
+    table: string,
+    columns: string,
+    key: string,
+    ids: string[],
+    configure?: (query: any) => any,
+  ) => {
+    const found: any[] = [];
+    for (let i = 0; i < ids.length; i += pageSize) {
+      let query = db.from(table).select(columns)
+        .eq("customer_id", ctx.customerId)
+        .in(key, ids.slice(i, i + pageSize));
+      if (configure) query = configure(query);
+      const { data, error } = await query;
+      if (error) throw new Error(error.message);
+      found.push(...strip(data ?? []));
+    }
+    return found;
+  };
+
+  const [stores, products, images] = await Promise.all([
+    byIds("stores", "id, name", "id", storeIds, (q) =>
+      q.is("deleted_at", null)),
+    byIds("pos_products", "*", "id", productIds, (q) =>
+      q.eq("is_active", 1)),
     // Product photos live in their own table (never on the product row).
     // Only live images are hydrated; a tombstoned row is a deleted photo.
-    db.from("product_images").select("product_id, image_data")
-      .eq("customer_id", ctx.customerId).is("deleted_at", null)
-      .in("product_id", productIds),
+    byIds("product_images", "product_id, image_data", "product_id", productIds,
+      (q) => q.is("deleted_at", null)),
   ]);
-  if (stErr) throw new Error(stErr.message);
-  if (pErr) throw new Error(pErr.message);
-  if (iErr) throw new Error(iErr.message);
 
   const imageByProduct = new Map(
-    (images ?? []).map((i: any) => [i.product_id, i.image_data]),
+    images.map((i: any) => [i.product_id, i.image_data]),
   );
-  const storeName = new Map((stores ?? []).map((s: any) => [s.id, s.name]));
+  const storeName = new Map(stores.map((s: any) => [s.id, s.name]));
   const productById = new Map(
-    (products ?? []).map((p: any) => {
+    products.map((p: any) => {
       const image = imageByProduct.get(p.id);
       return [p.id, image ? { ...p, image_data: image } : p];
     }),
