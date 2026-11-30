@@ -29,6 +29,9 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   late final PicklistRepository _picklists;
   late final InventoryRepository _inventory;
   late final StockOperationsRepository _stockOperations;
+  late final SupplierRepository _suppliers;
+  late final PurchaseOrderRepository _purchaseOrders;
+  late final PurchaseReceiptRepository _purchaseReceipts;
   late final InventoryConflictRepository _inventoryConflicts =
       NativeInventoryConflictRepository(
         db: _db,
@@ -152,6 +155,9 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
     PicklistRepository? picklists,
     InventoryRepository? inventory,
     StockOperationsRepository? stockOperations,
+    SupplierRepository? suppliers,
+    PurchaseOrderRepository? purchaseOrders,
+    PurchaseReceiptRepository? purchaseReceipts,
     SessionStore? session,
   }) : _db = db,
        _products = products ?? SqfliteProductRepository(db),
@@ -164,6 +170,11 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
        _inventory = inventory ?? SqfliteInventoryRepository(db),
        _stockOperations =
            stockOperations ?? SqfliteStockOperationsRepository(db),
+       _suppliers = suppliers ?? SqfliteSupplierRepository(db),
+       _purchaseOrders =
+           purchaseOrders ?? SqflitePurchaseOrderRepository(db),
+       _purchaseReceipts =
+           purchaseReceipts ?? SqflitePurchaseReceiptRepository(db),
        _session = session ?? SettingsSessionStore(db),
        _localDataOps = SqliteLocalDataOps(db);
 
@@ -192,6 +203,12 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
       : null;
   @override
   StockOperationsRepository? get stockOperations => _stockOperations;
+  @override
+  SupplierRepository? get suppliers => _suppliers;
+  @override
+  PurchaseOrderRepository? get purchaseOrders => _purchaseOrders;
+  @override
+  PurchaseReceiptRepository? get purchaseReceipts => _purchaseReceipts;
   @override
   SessionStore get session => _session;
 

@@ -5,6 +5,9 @@ import '../repositories/finance_repository.dart';
 import '../repositories/inventory_repository.dart';
 import '../repositories/picklist_repository.dart';
 import '../repositories/product_repository.dart';
+import '../repositories/purchase_order_repository.dart';
+import '../repositories/purchase_receipt_repository.dart';
+import '../repositories/supplier_repository.dart';
 import '../repositories/reporting_repository.dart';
 import '../repositories/sale_repository.dart';
 import '../repositories/stock_operations_repository.dart';
@@ -61,6 +64,12 @@ abstract class AppBackend {
   /// movement ledger. Null by default, same isolation rule as [inventory] —
   /// a backend without the feature does not render stock-operations UI.
   StockOperationsRepository? get stockOperations => null;
+
+  /// Procurement: suppliers, purchase orders and posted goods receipts.
+  /// Null by default — a backend without the feature exposes no UI.
+  SupplierRepository? get suppliers => null;
+  PurchaseOrderRepository? get purchaseOrders => null;
+  PurchaseReceiptRepository? get purchaseReceipts => null;
 
   /// Persists the opaque "stay signed in" session.
   SessionStore get session;

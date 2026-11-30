@@ -1,5 +1,5 @@
 {
-  "user_version": 31,
+  "user_version": 32,
   "tables": {
     "audit_logs": {
       "sql": "CREATE TABLE audit_logs (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)",
@@ -1142,6 +1142,435 @@
         ]
       ]
     },
+    "purchase_order_lines": {
+      "sql": "CREATE TABLE purchase_order_lines (id TEXT PRIMARY KEY, order_id TEXT NOT NULL, product_id TEXT NOT NULL, line_no INTEGER NOT NULL CHECK (line_no > 0), description TEXT, ordered_milliunits INTEGER NOT NULL CHECK (ordered_milliunits > 0), received_milliunits INTEGER NOT NULL DEFAULT 0 CHECK (received_milliunits >= 0), unit_cost_minor_units INTEGER NOT NULL CHECK (unit_cost_minor_units >= 0), UNIQUE(order_id, product_id), CHECK (received_milliunits <= ordered_milliunits), FOREIGN KEY(order_id) REFERENCES purchase_orders(id), FOREIGN KEY(product_id) REFERENCES products(id))",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "order_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "product_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "line_no",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "description",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "ordered_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "received_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
+          "primary_key": 0
+        },
+        {
+          "name": "unit_cost_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "products",
+          "from": "product_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "purchase_orders",
+          "from": "order_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "purchase_order_lines_order",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "order_id"
+          ],
+          "sql": "CREATE INDEX purchase_order_lines_order ON purchase_order_lines(order_id)"
+        }
+      ],
+      "unique_constraints": [
+        [
+          "order_id",
+          "product_id"
+        ]
+      ]
+    },
+    "purchase_orders": {
+      "sql": "CREATE TABLE purchase_orders (id TEXT PRIMARY KEY, supplier_id TEXT NOT NULL, store_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED', 'FULLY_RECEIVED', 'CANCELLED')), notes TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, submitted_at TEXT, cancelled_at TEXT, completed_at TEXT, FOREIGN KEY(supplier_id) REFERENCES suppliers(id), FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(created_by) REFERENCES users(id))",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "supplier_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "store_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": "'DRAFT'",
+          "primary_key": 0
+        },
+        {
+          "name": "notes",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "submitted_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "cancelled_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "completed_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "created_by",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "stores",
+          "from": "store_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 2,
+          "seq": 0,
+          "table": "suppliers",
+          "from": "supplier_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "purchase_orders_supplier",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "supplier_id",
+            "created_at"
+          ],
+          "sql": "CREATE INDEX purchase_orders_supplier ON purchase_orders(supplier_id, created_at)"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "purchase_receipt_lines": {
+      "sql": "CREATE TABLE purchase_receipt_lines (id TEXT PRIMARY KEY, receipt_id TEXT NOT NULL, order_line_id TEXT NOT NULL, product_id TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), unit_cost_minor_units INTEGER NOT NULL CHECK (unit_cost_minor_units >= 0), UNIQUE(receipt_id, order_line_id), FOREIGN KEY(receipt_id) REFERENCES purchase_receipts(id), FOREIGN KEY(order_line_id) REFERENCES purchase_order_lines(id), FOREIGN KEY(product_id) REFERENCES products(id))",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "receipt_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "order_line_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "product_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "quantity_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "unit_cost_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "products",
+          "from": "product_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "purchase_order_lines",
+          "from": "order_line_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 2,
+          "seq": 0,
+          "table": "purchase_receipts",
+          "from": "receipt_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "purchase_receipt_lines_receipt",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "receipt_id"
+          ],
+          "sql": "CREATE INDEX purchase_receipt_lines_receipt ON purchase_receipt_lines(receipt_id)"
+        }
+      ],
+      "unique_constraints": [
+        [
+          "receipt_id",
+          "order_line_id"
+        ]
+      ]
+    },
+    "purchase_receipts": {
+      "sql": "CREATE TABLE purchase_receipts (id TEXT PRIMARY KEY, order_id TEXT NOT NULL, store_id TEXT NOT NULL, destination_override_reason TEXT, notes TEXT, received_by TEXT NOT NULL, received_at TEXT NOT NULL, created_at TEXT NOT NULL, FOREIGN KEY(order_id) REFERENCES purchase_orders(id), FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(received_by) REFERENCES users(id))",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "order_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "store_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "destination_override_reason",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "notes",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "received_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "received_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "received_by",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "stores",
+          "from": "store_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 2,
+          "seq": 0,
+          "table": "purchase_orders",
+          "from": "order_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "purchase_receipts_order",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "order_id",
+            "received_at"
+          ],
+          "sql": "CREATE INDEX purchase_receipts_order ON purchase_receipts(order_id, received_at)"
+        }
+      ],
+      "unique_constraints": []
+    },
     "sale_items": {
       "sql": "CREATE TABLE sale_items (id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, product_id TEXT NOT NULL, product_name_snapshot TEXT NOT NULL, unit_price_snapshot_minor_units INTEGER NOT NULL, quantity_text TEXT NOT NULL, billing_quantity_milliunits INTEGER, line_discount_minor_units INTEGER NOT NULL DEFAULT 0, line_total_minor_units INTEGER NOT NULL, notes TEXT, stock_store_id TEXT, FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE)",
       "columns": [
@@ -1758,7 +2187,7 @@
       "unique_constraints": []
     },
     "stock_operations": {
-      "sql": "CREATE TABLE stock_operations (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('ADJUSTMENT', 'TRANSFER', 'STOCKTAKE')), status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'POSTED', 'CANCELLED')), store_id TEXT NOT NULL, to_store_id TEXT, notes TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL, posted_at TEXT, FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(to_store_id) REFERENCES stores(id), FOREIGN KEY(created_by) REFERENCES users(id))",
+      "sql": "CREATE TABLE stock_operations (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('ADJUSTMENT', 'TRANSFER', 'STOCKTAKE', 'PURCHASE_RECEIPT')), status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'POSTED', 'CANCELLED')), store_id TEXT NOT NULL, to_store_id TEXT, notes TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL, posted_at TEXT, FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(to_store_id) REFERENCES stores(id), FOREIGN KEY(created_by) REFERENCES users(id))",
       "columns": [
         {
           "name": "id",
@@ -2128,6 +2557,110 @@
             "id"
           ],
           "sql": "CREATE INDEX stores_pos_direct_deduction ON stores(id) WHERE deleted_at IS NULL AND pos_direct_deduction = 1"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "suppliers": {
+      "sql": "CREATE TABLE suppliers (id TEXT PRIMARY KEY, name TEXT NOT NULL CHECK (length(TRIM(name)) > 0), contact_person TEXT, phone TEXT, email TEXT, address TEXT, notes TEXT, archived_at TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, FOREIGN KEY(created_by) REFERENCES users(id))",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "name",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "contact_person",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "phone",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "email",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "address",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "notes",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "archived_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "created_by",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "suppliers_name_unique",
+          "unique": true,
+          "partial": false,
+          "columns": [],
+          "sql": "CREATE UNIQUE INDEX suppliers_name_unique ON suppliers(LOWER(TRIM(name)))"
         }
       ],
       "unique_constraints": []

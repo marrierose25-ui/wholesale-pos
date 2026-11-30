@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 31;
+  static const int schemaVersion = 32;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -835,6 +835,12 @@ class LocalDatabase {
       // generalized columns are absent.
       await _createStockOperationsSchema(db);
     }
+    if (oldVersion < 32) {
+      // Suppliers, purchase orders and goods receipts. The stock_operations
+      // CHECK gains PURCHASE_RECEIPT, which SQLite cannot relax in place,
+      // so the header table is rebuilt with its rows preserved.
+      await _createProcurementSchema(db);
+    }
     if (pause != null) await pause('late');
   }
 
@@ -1108,7 +1114,7 @@ class LocalDatabase {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS stock_operations (
         id TEXT PRIMARY KEY,
-        kind TEXT NOT NULL CHECK (kind IN ('ADJUSTMENT', 'TRANSFER', 'STOCKTAKE')),
+        kind TEXT NOT NULL CHECK (kind IN ('ADJUSTMENT', 'TRANSFER', 'STOCKTAKE', 'PURCHASE_RECEIPT')),
         status TEXT NOT NULL DEFAULT 'DRAFT'
           CHECK (status IN ('DRAFT', 'POSTED', 'CANCELLED')),
         store_id TEXT NOT NULL,
@@ -1705,5 +1711,174 @@ class LocalDatabase {
     await _createPosInventoryGuards(db);
     await _createStockMovementSchema(db);
     await _createStockOperationsSchema(db);
+    await _createProcurementSchema(db);
+  }
+
+  /// Schema v32: procurement — suppliers, purchase orders with immutable
+  /// ordered lines once submitted, and immutable posted receipts whose
+  /// stock effect is carried by a PURCHASE_RECEIPT stock operation.
+  ///
+  /// Integrity rules enforced here (and mirrored in the repository):
+  ///  * quantities are non-negative milliunits, money non-negative minor
+  ///    units — CHECK constraints, never floats;
+  ///  * `received_milliunits <= ordered_milliunits` per order line, so a
+  ///    receipt can never over-receive even if the repository check is
+  ///    bypassed;
+  ///  * one receipt line per order line per receipt (UNIQUE), so replayed
+  ///    or duplicated submissions converge instead of double-posting;
+  ///  * receipts only exist POSTED — there is no draft state to corrupt;
+  ///  * archived suppliers keep their rows (orders/receipts reference
+  ///    them) but `archived_at` blocks new purchase orders.
+  static Future<void> _createProcurementSchema(DatabaseExecutor db) async {
+    // stock_operations.kind CHECK predates purchase receipts; rebuild the
+    // header table preserving rows, lines and movements reference it by id.
+    final opCols = await db.rawQuery('PRAGMA table_info(stock_operations)');
+    final kindCheck = opCols.any((c) => c['name'] == 'kind');
+    if (kindCheck) {
+      final ddl = await db.rawQuery(
+        "SELECT sql FROM sqlite_master WHERE type='table' "
+        "AND name='stock_operations'",
+      );
+      final sql = (ddl.isEmpty ? '' : ddl.first['sql'] as String? ?? '');
+      if (!sql.contains('PURCHASE_RECEIPT')) {
+        // legacy_alter_table stops SQLite rewriting stock_movements' FK to
+        // the temporary name; the recreated table keeps the canonical name.
+        await db.execute('PRAGMA legacy_alter_table = ON');
+        await db.execute(
+          'ALTER TABLE stock_operations RENAME TO stock_operations_v31',
+        );
+        await db.execute('''
+          CREATE TABLE stock_operations (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL CHECK (kind IN ('ADJUSTMENT', 'TRANSFER',
+              'STOCKTAKE', 'PURCHASE_RECEIPT')),
+            status TEXT NOT NULL DEFAULT 'DRAFT'
+              CHECK (status IN ('DRAFT', 'POSTED', 'CANCELLED')),
+            store_id TEXT NOT NULL,
+            to_store_id TEXT,
+            notes TEXT,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            posted_at TEXT,
+            FOREIGN KEY(store_id) REFERENCES stores(id),
+            FOREIGN KEY(to_store_id) REFERENCES stores(id),
+            FOREIGN KEY(created_by) REFERENCES users(id)
+          )
+        ''');
+        await db.execute('''
+          INSERT INTO stock_operations
+          SELECT * FROM stock_operations_v31
+        ''');
+        await db.execute('DROP TABLE stock_operations_v31');
+        await db.execute('PRAGMA legacy_alter_table = OFF');
+      }
+    }
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS suppliers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL CHECK (length(TRIM(name)) > 0),
+        contact_person TEXT,
+        phone TEXT,
+        email TEXT,
+        address TEXT,
+        notes TEXT,
+        archived_at TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY(created_by) REFERENCES users(id)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS purchase_orders (
+        id TEXT PRIMARY KEY,
+        supplier_id TEXT NOT NULL,
+        store_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN
+          ('DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED', 'FULLY_RECEIVED',
+           'CANCELLED')),
+        notes TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        submitted_at TEXT,
+        cancelled_at TEXT,
+        completed_at TEXT,
+        FOREIGN KEY(supplier_id) REFERENCES suppliers(id),
+        FOREIGN KEY(store_id) REFERENCES stores(id),
+        FOREIGN KEY(created_by) REFERENCES users(id)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS purchase_order_lines (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        line_no INTEGER NOT NULL CHECK (line_no > 0),
+        description TEXT,
+        ordered_milliunits INTEGER NOT NULL
+          CHECK (ordered_milliunits > 0),
+        received_milliunits INTEGER NOT NULL DEFAULT 0
+          CHECK (received_milliunits >= 0),
+        unit_cost_minor_units INTEGER NOT NULL
+          CHECK (unit_cost_minor_units >= 0),
+        UNIQUE(order_id, product_id),
+        CHECK (received_milliunits <= ordered_milliunits),
+        FOREIGN KEY(order_id) REFERENCES purchase_orders(id),
+        FOREIGN KEY(product_id) REFERENCES products(id)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS purchase_receipts (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL,
+        store_id TEXT NOT NULL,
+        destination_override_reason TEXT,
+        notes TEXT,
+        received_by TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(order_id) REFERENCES purchase_orders(id),
+        FOREIGN KEY(store_id) REFERENCES stores(id),
+        FOREIGN KEY(received_by) REFERENCES users(id)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS purchase_receipt_lines (
+        id TEXT PRIMARY KEY,
+        receipt_id TEXT NOT NULL,
+        order_line_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        quantity_milliunits INTEGER NOT NULL
+          CHECK (quantity_milliunits > 0),
+        unit_cost_minor_units INTEGER NOT NULL
+          CHECK (unit_cost_minor_units >= 0),
+        UNIQUE(receipt_id, order_line_id),
+        FOREIGN KEY(receipt_id) REFERENCES purchase_receipts(id),
+        FOREIGN KEY(order_line_id) REFERENCES purchase_order_lines(id),
+        FOREIGN KEY(product_id) REFERENCES products(id)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS purchase_orders_supplier '
+      'ON purchase_orders(supplier_id, created_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS purchase_order_lines_order '
+      'ON purchase_order_lines(order_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS purchase_receipts_order '
+      'ON purchase_receipts(order_id, received_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS purchase_receipt_lines_receipt '
+      'ON purchase_receipt_lines(receipt_id)',
+    );
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS suppliers_name_unique '
+      'ON suppliers(LOWER(TRIM(name)))',
+    );
   }
 }

@@ -6,6 +6,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../sync/sync_outbox.dart';
+import 'stock_posting.dart';
 import 'feature_gate.dart';
 
 /// SQLite implementation of [StockOperationsRepository].
@@ -28,16 +29,7 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
   SqfliteStockOperationsRepository(this._db);
 
   static const _uuid = Uuid();
-
-  /// Movement kinds that subtract from on-hand. Everything else adds.
-  /// Keep in sync with [StockMovementEntry.signedDeltaMilliunits] and the
-  /// cloud-side apply.
-  static const _outKinds = {
-    'SALE_DEDUCTION',
-    'ADJUSTMENT_OUT',
-    'TRANSFER_OUT',
-    'STOCKTAKE_OUT',
-  };
+  final StockPosting _posting = StockPosting(_uuid);
 
   // ------------------------------------------------------------------
   // Posting operations
@@ -418,43 +410,18 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
     DatabaseExecutor txn,
     String storeId,
     String productId,
-  ) async {
-    final rows = await txn.query(
-      'store_inventory',
-      where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
-      whereArgs: [storeId, productId],
-      limit: 1,
-    );
-    if (rows.isEmpty) {
-      throw Exception('Product is not stocked in the selected store.');
-    }
-    return rows.first;
-  }
+  ) =>
+      _posting.stockRow(txn, storeId, productId);
 
   Future<Map<String, Object?>?> _stockRowOrNull(
     DatabaseExecutor txn,
     String storeId,
     String productId,
-  ) async {
-    final rows = await txn.query(
-      'store_inventory',
-      where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
-      whereArgs: [storeId, productId],
-      limit: 1,
-    );
-    return rows.isEmpty ? null : rows.first;
-  }
+  ) =>
+      _posting.stockRowOrNull(txn, storeId, productId);
 
-  Future<void> _requireLiveStore(DatabaseExecutor txn, String storeId) async {
-    final rows = await txn.query(
-      'stores',
-      columns: ['id'],
-      where: 'id = ? AND deleted_at IS NULL',
-      whereArgs: [storeId],
-      limit: 1,
-    );
-    if (rows.isEmpty) throw Exception('The selected store no longer exists.');
-  }
+  Future<void> _requireLiveStore(DatabaseExecutor txn, String storeId) =>
+      _posting.requireLiveStore(txn, storeId);
 
   Future<Map<String, Object?>> _insertStockRow(
     DatabaseExecutor txn,
@@ -486,8 +453,8 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
   }
 
   /// Applies one signed balance change plus its immutable movement row.
-  /// The conditional UPDATE is the oversell/negative guard; the movement
-  /// insert is the durable identity (`{opId}:mv:{seq}`).
+  /// Delegates to the shared [StockPosting] primitive so purchase receipts
+  /// post through the exact same ledger mechanics.
   Future<void> _applyBalanceDelta(
     Transaction txn, {
     required Map<String, Object?> stock,
@@ -498,72 +465,26 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
     required int seq,
     required String userId,
     required DateTime occurredAt,
-  }) async {
-    final stockId = stock['id'] as String;
-    final now = DateTime.now().toIso8601String();
-    final isOut = _outKinds.contains(kind) || deltaMilliunits < 0;
-    final updated = await txn.rawUpdate(
-      '''
-      UPDATE store_inventory
-      SET on_hand_milliunits = on_hand_milliunits + ?, updated_at = ?
-      WHERE id = ? AND deleted_at IS NULL
-        AND on_hand_milliunits + ? >= 0
-      ''',
-      [deltaMilliunits, now, stockId, deltaMilliunits],
-    );
-    if (updated != 1) {
-      throw Exception('Insufficient stock for this operation.');
-    }
-    await txn.insert('stock_movements', {
-      'id': '$operationId:mv:$seq',
-      'sale_id': null,
-      'sale_item_id': null,
-      'operation_id': operationId,
-      'kind': isOut && deltaMilliunits < 0
-          ? _inKindFor(kind)
-          : kind,
-      'store_id': stock['store_id'],
-      'product_id': stock['product_id'],
-      'quantity_milliunits': quantityMilliunits,
-      'occurred_at': occurredAt.toIso8601String(),
-      'created_at': now,
-      'created_by': userId,
-      'cloud_seq': null,
-      'status': 'PENDING',
-    });
-  }
-
-  /// Maps a caller-chosen kind to its ledger spelling when the sign flips
-  /// it (e.g. a negative adjustment posts ADJUSTMENT_OUT, never a negative
-  /// ADJUSTMENT_IN).
-  static String _inKindFor(String kind) => switch (kind) {
-    'ADJUSTMENT_IN' => 'ADJUSTMENT_OUT',
-    'TRANSFER_IN' => 'TRANSFER_OUT',
-    'STOCKTAKE_IN' => 'STOCKTAKE_OUT',
-    _ => kind,
-  };
-
-  Future<void> _insertOperation(
-    Transaction txn,
-    Map<String, Object?> row,
-  ) async {
-    await txn.insert('stock_operations', row);
-  }
+  }) =>
+      _posting.applyBalanceDelta(
+        txn,
+        stock: stock,
+        deltaMilliunits: deltaMilliunits,
+        kind: kind,
+        quantityMilliunits: quantityMilliunits,
+        operationId: operationId,
+        seq: seq,
+        userId: userId,
+        occurredAt: occurredAt,
+      );
 
   Future<void> _audit(
     Transaction txn,
     String userId,
     String action,
     String details,
-  ) async {
-    await txn.insert('audit_logs', {
-      'id': _uuid.v4(),
-      'user_id': userId,
-      'action': action,
-      'details': details,
-      'created_at': DateTime.now().toIso8601String(),
-    });
-  }
+  ) =>
+      _posting.audit(txn, userId, action, details);
 
   /// Queues the whole aggregate — operation row, stocktake lines and the
   /// movement rows it produced — in the caller's transaction.
@@ -596,6 +517,13 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
         'stock_movements': movements,
       },
     );
+  }
+
+  Future<void> _insertOperation(
+    Transaction txn,
+    Map<String, Object?> row,
+  ) async {
+    await txn.insert('stock_operations', row);
   }
 
   Future<StockOperation> _loadOperationOrThrow(

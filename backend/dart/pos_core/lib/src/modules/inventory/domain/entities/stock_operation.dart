@@ -15,6 +15,10 @@ enum StockOperationKind {
   /// Physical count; lines hold counted vs system quantities and confirm
   /// posts the differences as movements.
   stocktake,
+
+  /// Goods received against a purchase order; movements are
+  /// PURCHASE_RECEIPT additions at the destination store.
+  purchase_receipt,
 }
 
 enum StockOperationStatus {
