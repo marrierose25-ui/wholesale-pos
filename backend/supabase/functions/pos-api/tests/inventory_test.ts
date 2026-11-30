@@ -88,8 +88,6 @@ Deno.test("delete_store success returns ok and calls the RPC", async () => {
   assertEquals(call0?.params.p_store_id, "st-1");
 });
 
-
-
 Deno.test("create_store treats percent and underscore as literal name characters", async () => {
   const db = createMockDb({
     ...baseSeed(),
