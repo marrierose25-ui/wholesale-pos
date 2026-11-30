@@ -137,6 +137,14 @@ const PULL_TABLES: Record<string, { from: string; select: string }> = {
   // the DRAFT -> POSTED/CANCELLED lifecycle; lines and movements are ledger.
   stock_operations: { from: "stock_operations", select: "*" },
   stocktake_lines: { from: "stocktake_lines", select: "*" },
+  // Procurement: supplier directory, orders with their lines, and posted
+  // receipts. Receipt lines ride the receipt aggregate on upload but are
+  // also exposed so pull consumers see the same shape.
+  suppliers: { from: "suppliers", select: "*" },
+  purchase_orders: { from: "purchase_orders", select: "*" },
+  purchase_order_lines: { from: "purchase_order_lines", select: "*" },
+  purchase_receipts: { from: "purchase_receipts", select: "*" },
+  purchase_receipt_lines: { from: "purchase_receipt_lines", select: "*" },
   inventory_sync_conflicts: {
     from: "inventory_sync_conflicts",
     select:
@@ -201,6 +209,14 @@ const ENTITY_ALIAS: Record<string, string> = {
   stock_operations: "stock_operation",
   stock_operation: "stock_operation",
   stockOperation: "stock_operation",
+  suppliers: "supplier",
+  supplier: "supplier",
+  purchase_orders: "purchase_order",
+  purchase_order: "purchase_order",
+  purchaseOrders: "purchase_order",
+  purchase_receipts: "purchase_receipt",
+  purchase_receipt: "purchase_receipt",
+  purchaseReceipts: "purchase_receipt",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is
@@ -229,6 +245,13 @@ const MUTABLE_ENTITIES = new Set([
   // replace the mirror copy and re-enter the apply pass. The server-side
   // apply keeps POSTED/CANCELLED terminal, so a stale replay cannot regress.
   "stock_operation",
+  // Suppliers archive/unarchive; orders move DRAFT -> ORDERED -> receiving
+  // states. Newest payload wins so pull consumers converge.
+  "supplier",
+  "purchase_order",
+  // A posted receipt is immutable, but staging it mutable is harmless: the
+  // server apply is idempotent on receipt id and rejects identity changes.
+  "purchase_receipt",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).

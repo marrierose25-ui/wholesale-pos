@@ -358,3 +358,12 @@ The exporter strips licensing and device-identity secrets — `license_code`, `a
 ## Register cash math
 
 Expected cash for an open shift is `opening + cash_sales + deposits - withdrawals - cross_shift_cash_refunds`. `cash_sales` counts only `COMPLETED` cash sales, so a sale rung up and voided in the **same** shift is a pure no-op (it never entered cash sales, and must not be subtracted again). Only voids of a cash sale whose `shift_id` differs from the currently open `voided_shift_id` genuinely reduce the drawer. `getShiftSummary` and `closeShift` use this identical rule so the on-screen figure and the stored `expected_cash_minor_units` always agree.
+
+## Schema v32 — procurement (local)
+
+`suppliers`, `purchase_orders`, `purchase_order_lines`,
+`purchase_receipts`, `purchase_receipt_lines`; `stock_operations.kind`
+gains `PURCHASE_RECEIPT`. Quantities are milliunits, money minor units.
+`received_milliunits <= ordered_milliunits` is a CHECK; one receipt line
+per order line per receipt (UNIQUE). Cloud counterparts land in
+`20261220000000_procurement_sync.sql`.

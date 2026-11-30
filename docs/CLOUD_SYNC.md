@@ -668,3 +668,33 @@ attacker is slowed but not stopped.
 isolate pool. If the tenant is targeted by sustained credential
 stuffing, deploy a durable rate limiter (Redis, or a Postgres-based
 counter with TTL). This is a real decision for scale, not a bug.
+
+## Procurement (schema v32 / migration 20261220000000)
+
+- Entities: `supplier`, `purchase_order`, `purchase_receipt` outbox types;
+  suppliers and orders are mutable (newest-wins), receipts are staged
+  mutable but server-idempotent.
+- Pull order: `suppliers` → `purchase_orders` → `purchase_order_lines` →
+  `purchase_receipts` → `purchase_receipt_lines`, all before
+  `stock_movements`; the receipt's `PURCHASE_RECEIPT` operation header
+  arrives via the `stock_operations` feed.
+- `pos_apply_purchase_receipt` is the sole server path for a receipt's
+  stock effect: it locks the PO row (serializing concurrent receipts),
+  validates lines against server-persisted `ordered/received` quantities,
+  inserts receipt + lines, delegates stock posting to
+  `pos_apply_stock_operation` (single authoritative balance path), then
+  recomputes received projections and PO status — all atomic.
+- Idempotency: receipt id + full line content must match or the apply
+  raises `PURCHASE_RECEIPT_IDENTITY_CONFLICT`; deterministic movement ids
+  (`rcpt-<receiptId>:mv:<seq>`) and existing-row checks make replay a
+  no-op. The order-row `FOR UPDATE` lock makes two receipts competing for
+  the last outstanding units serialize — the loser rejects.
+- `received_milliunits` is never trusted from the client; the server
+  recomputes it from inserted receipt lines. PO status derives from live
+  projections: any outstanding → PARTIALLY_RECEIVED, none → FULLY_RECEIVED.
+- Archived suppliers block new POs locally but never block receiving
+  against an already-ordered PO.
+- Pull: receipts/lines are insert-or-ignore (immutable); PO status never
+  regresses below local progress except to CANCELLED; received quantities
+  take MAX(local, cloud) so own pending receipts are not regressed — the
+  stock effect itself arrives once via the cloud_seq movement watermark.
