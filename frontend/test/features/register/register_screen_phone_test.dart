@@ -73,8 +73,7 @@ void main() {
 
         // Persistent balance + the daily "Today" counters replace open/close.
         expect(find.text('Cash Register'), findsOneWidget);
-        expect(find.text('Cash in Register'), findsOneWidget);
-        expect(find.text('Total Sales Today (Cash + Bank)'), findsOneWidget);
+        expect(find.text('Register Balance'), findsOneWidget);
         expect(find.text('Today Debits'), findsOneWidget);
         // The register history ledger is embedded below the credit/debit cards.
         expect(find.text('Register History'), findsOneWidget);
