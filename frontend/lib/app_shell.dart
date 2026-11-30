@@ -519,6 +519,7 @@ class _MainScaffoldState extends State<MainScaffold>
           repository: inventory,
           currentUser: user,
           conflictRepository: backend.inventoryConflicts,
+          stockOperationsRepository: backend.stockOperations,
         ),
         ),
       );

@@ -9,6 +9,7 @@ import '../../core/theme/app_design.dart';
 import 'product_wizard.dart';
 import 'stores_screen.dart';
 import 'inventory_conflicts_screen.dart';
+import 'stock_operations_screen.dart';
 
 /// The Inventory tab: every product that holds stock, once each, with its
 /// per-store quantities and a risk-first status dot. The store filter
@@ -18,6 +19,7 @@ class InventoryScreen extends StatefulWidget {
   final InventoryRepository repository;
   final User? currentUser;
   final InventoryConflictRepository? conflictRepository;
+  final StockOperationsRepository? stockOperationsRepository;
 
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
@@ -27,6 +29,7 @@ class InventoryScreen extends StatefulWidget {
     required this.repository,
     this.currentUser,
     this.conflictRepository,
+    this.stockOperationsRepository,
     this.onDataChanged,
   });
 
@@ -84,6 +87,24 @@ class InventoryScreenState extends State<InventoryScreen> {
         builder: (_) => InventoryConflictsScreen(
           repository: repository,
           currentUser: widget.currentUser!,
+        ),
+      ),
+    );
+    widget.onDataChanged?.call();
+    refresh();
+  }
+
+  void _openStockOperations() async {
+    final repo = widget.stockOperationsRepository;
+    final user = widget.currentUser;
+    if (repo == null || user == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StockOperationsScreen(
+          repository: repo,
+          inventoryRepository: widget.repository,
+          currentUser: user,
+          onDataChanged: widget.onDataChanged,
         ),
       ),
     );
@@ -158,6 +179,27 @@ class InventoryScreenState extends State<InventoryScreen> {
                           CupertinoIcons.exclamationmark_triangle,
                           size: 18,
                           color: AppDesign.warning,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  if (widget.stockOperationsRepository != null &&
+                      widget.currentUser != null) ...[
+                    Pressable(
+                      onTap: _openStockOperations,
+                      child: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppDesign.cardSoft,
+                          border: Border.all(color: AppDesign.stroke),
+                        ),
+                        child: Icon(
+                          CupertinoIcons.arrow_branch,
+                          size: 18,
+                          color: AppDesign.textLo,
                         ),
                       ),
                     ),

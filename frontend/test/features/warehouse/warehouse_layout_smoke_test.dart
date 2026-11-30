@@ -377,7 +377,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Could not load picklist items.'), findsOneWidget);
+    expect(find.textContaining('Could not load picklist items.'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
     expect(find.text('Open Order'), findsNothing);
     expect(tester.takeException(), isNull);

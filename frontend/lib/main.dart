@@ -1104,6 +1104,7 @@ class _MainLayoutState extends State<MainLayout> {
         repository: _inventoryRepository,
         currentUser: user,
         conflictRepository: nativeBackend.inventoryConflicts,
+        stockOperationsRepository: nativeBackend.stockOperations,
         onDataChanged: _wakeSync,
       ),
     );

@@ -1,0 +1,527 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/catalog.dart';
+import 'package:pos_core/inventory.dart';
+
+import 'package:wholesale_pos_app/features/inventory/stock_operations_screen.dart';
+
+class FakeInventoryRepo implements InventoryRepository {
+  final List<Store> stores;
+  final List<InventoryItem> items;
+  FakeInventoryRepo({required this.stores, required this.items});
+
+  @override
+  Future<List<Store>> getStores() async => List.of(stores);
+  @override
+  Future<List<InventoryItem>> getInventory({String? storeId}) async =>
+      List.of(items);
+  @override
+  Future<void> createStore(String name) async {}
+  @override
+  Future<void> setStorePosDirectDeduction(String id, bool enabled) async {}
+  @override
+  Future<void> deleteStore(String id) async {}
+  @override
+  Future<void> createProductWithStock({
+    required Product product,
+    required String storeId,
+    required int onHandMilliunits,
+    required int reorderMilliunits,
+  }) async {}
+}
+
+class FakeStockOpsRepo implements StockOperationsRepository {
+  int adjustments = 0;
+  int transfers = 0;
+  int confirms = 0;
+  int cancels = 0;
+  bool failNext = false;
+  String? failMessage;
+  StockOperation? lastDraft;
+
+  StockOperation _op({
+    String kind = 'ADJUSTMENT',
+    String status = 'POSTED',
+    List<StockOperationLine> lines = const [],
+    List<StockMovementEntry> movements = const [],
+  }) {
+    final now = DateTime(2026, 12, 2);
+    return StockOperation(
+      id: 'op-$adjustments$transfers$confirms$cancels',
+      kind: StockOperationKind.values.firstWhere(
+        (k) => k.name.toUpperCase() == kind,
+      ),
+      status: StockOperationStatus.values.firstWhere(
+        (s) => s.name.toUpperCase() == status,
+      ),
+      storeId: 's1',
+      toStoreId: kind == 'TRANSFER' ? 's2' : null,
+      notes: null,
+      createdBy: 'u1',
+      createdAt: now,
+      postedAt: status == 'POSTED' ? now : null,
+      lines: lines,
+      movements: movements,
+    );
+  }
+
+  @override
+  Future<StockOperation> postAdjustment({
+    required String storeId,
+    required String productId,
+    required int deltaMilliunits,
+    String? reason,
+    required String userId,
+  }) async {
+    if (failNext) {
+      failNext = false;
+      throw Exception(failMessage ?? 'repository failure');
+    }
+    adjustments++;
+    return _op();
+  }
+
+  @override
+  Future<StockOperation> transfer({
+    required String fromStoreId,
+    required String toStoreId,
+    required String productId,
+    required int quantityMilliunits,
+    String? reason,
+    required String userId,
+  }) async {
+    transfers++;
+    return _op(kind: 'TRANSFER');
+  }
+
+  @override
+  Future<StockOperation> startStocktake({
+    required String storeId,
+    required Map<String, int> countedMilliunits,
+    String? notes,
+    required String userId,
+  }) async {
+    lastDraft = _op(
+      kind: 'STOCKTAKE',
+      status: 'DRAFT',
+      lines: [
+        for (final e in countedMilliunits.entries)
+          StockOperationLine(
+            productId: e.key,
+            countedMilliunits: e.value,
+            systemMilliunits: 10000,
+          ),
+      ],
+    );
+    return lastDraft!;
+  }
+
+  @override
+  Future<StockOperation> confirmStocktake({
+    required String operationId,
+    required String userId,
+  }) async {
+    confirms++;
+    return lastDraft!;
+  }
+
+  @override
+  Future<void> cancelStocktake({
+    required String operationId,
+    required String userId,
+  }) async {
+    cancels++;
+  }
+
+  @override
+  Future<List<StockMovementEntry>> getMovements({
+    String? storeId,
+    String? productId,
+    int limit = 200,
+  }) async =>
+      [];
+
+  @override
+  Future<List<StockOperation>> getOperations({int limit = 100}) async =>
+      lastDraft != null ? [lastDraft!] : [];
+
+  @override
+  Future<List<InventoryItem>> getLowStock({String? storeId}) async => [];
+}
+
+Store _store(String id, String name) {
+  final now = DateTime(2026, 1, 1);
+  return Store(id: id, name: name, createdAt: now, updatedAt: now);
+}
+
+Product _product(String id, String name) {
+  final now = DateTime(2026, 1, 1);
+  return Product(
+    id: id,
+    name: name,
+    code: '',
+    unit: 'Pc',
+    sellingPriceMinorUnits: 100,
+    boughtPriceMinorUnits: 60,
+    createdAt: now,
+    updatedAt: now,
+  );
+}
+
+InventoryItem _item(String productId, String name,
+    {required String storeId, required int onHand}) {
+  return InventoryItem(
+    product: _product(productId, name),
+    stocks: [
+      StoreStock(
+        storeId: storeId,
+        storeName: storeId == 's1' ? 'Main' : 'Branch',
+        onHandMilliunits: onHand,
+        reorderMilliunits: 0,
+      ),
+    ],
+  );
+}
+
+User _user() => User(
+      id: 'u1',
+      username: 'owner',
+      passwordHash: 'x',
+      salt: 'x',
+      role: 'OWNER',
+    );
+
+Widget _wrap(StockOperationsRepository ops, FakeInventoryRepo inv) =>
+    MaterialApp(
+      home: StockOperationsScreen(
+        repository: ops,
+        inventoryRepository: inv,
+        currentUser: _user(),
+      ),
+    );
+
+
+/// Opens the [index]-th store/product dropdown and picks [option]. Tapping
+/// the field itself (not its hint text) is what actually opens the menu.
+Future<void> _pickDropdown(
+  WidgetTester tester,
+  int index,
+  String option,
+) async {
+  await tester.tap(find.byType(DropdownButtonFormField<String>).at(index));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(option).last);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  void bigScreen(WidgetTester tester) {
+    tester.view.physicalSize = const Size(900, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+  }
+
+  FakeInventoryRepo inv() => FakeInventoryRepo(
+        stores: [_store('s1', 'Main'), _store('s2', 'Branch')],
+        items: [
+          _item('p1', 'Flour', storeId: 's1', onHand: 10000),
+          _item('p2', 'Sugar', storeId: 's2', onHand: 5000),
+        ],
+      );
+
+  testWidgets('adjustment requires a reason before posting', (tester) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+
+    // Pick store + product through the dropdowns.
+    await _pickDropdown(tester, 0, 'Main');
+    await _pickDropdown(tester, 1, 'Flour');
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'e.g. 2.5'),
+      '2',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Post adjustment'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Post adjustment'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('A reason is required.'), findsOneWidget);
+    expect(ops.adjustments, 0);
+  });
+
+  testWidgets('adjustment posts through the repository', (tester) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+
+    await _pickDropdown(tester, 0, 'Main');
+    await _pickDropdown(tester, 1, 'Flour');
+
+    await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '2');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Why is stock changing?'),
+      'Damaged bags',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Post adjustment'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Post adjustment'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(ops.adjustments, 1);
+    expect(find.byType(SnackBar), findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('decrease below zero is blocked client-side', (tester) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+
+    await _pickDropdown(tester, 0, 'Main');
+    await _pickDropdown(tester, 1, 'Flour');
+    await tester.tap(find.text('Decrease'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '50');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Why is stock changing?'),
+      'Write-off',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Post adjustment'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Post adjustment'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('below zero'), findsOneWidget);
+    expect(ops.adjustments, 0);
+  });
+
+  testWidgets('repository failure surfaces an error, not a success', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo()..failNext = true;
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+
+    await _pickDropdown(tester, 0, 'Main');
+    await _pickDropdown(tester, 1, 'Flour');
+
+    await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '1');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Why is stock changing?'),
+      'Count fix',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Post adjustment'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Post adjustment'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.textContaining('repository failure'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Stock adjusted.'), findsNothing);
+  });
+
+  testWidgets('transfer rejects identical source and destination', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transfer'));
+    await tester.pumpAndSettle();
+
+    // Both dropdowns default to the first store option list.
+    await _pickDropdown(tester, 0, 'Main');
+    await _pickDropdown(tester, 1, 'Main');
+    await _pickDropdown(tester, 2, 'Flour');
+
+    await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '1');
+    await tester.scrollUntilVisible(
+      find.text('Post transfer'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Post transfer'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Source and destination must differ.'), findsOneWidget);
+    expect(ops.transfers, 0);
+  });
+
+  testWidgets('stocktake start → review → confirm lifecycle', (tester) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stocktake'));
+    await tester.pumpAndSettle();
+
+    await _pickDropdown(tester, 0, 'Main');
+
+    // Counted fields are prefilled with expected quantities; edit one.
+    await tester.enterText(
+      find.widgetWithText(TextField, 'counted').first,
+      '8',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Start stocktake'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Start stocktake'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Review stocktake'), findsOneWidget);
+    expect(find.textContaining('variance'), findsNothing);
+
+    await tester.scrollUntilVisible(
+      find.text('Confirm stocktake'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Confirm stocktake'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(ops.confirms, 1);
+    expect(find.byType(SnackBar), findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('stale-count conflict surfaces as an error on confirm', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo();
+    // Make confirm throw the stale-count error the repository raises.
+    final stale = _StaleOpsRepo(ops);
+    await tester.pumpWidget(_wrap(stale, inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stocktake'));
+    await tester.pumpAndSettle();
+
+    await _pickDropdown(tester, 0, 'Main');
+    await tester.scrollUntilVisible(
+      find.text('Start stocktake'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Start stocktake'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Confirm stocktake'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Confirm stocktake'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('changed since the count'), findsOneWidget);
+    expect(find.text('Stocktake posted.'), findsNothing);
+  });
+
+  testWidgets('history tab lists movement rows with signed deltas', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final ops = _MovementsOpsRepo();
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Flour'), findsWidgets);
+    expect(find.textContaining('Adjustment +'), findsWidgets);
+    expect(find.textContaining('-5'), findsWidgets);
+  });
+
+  testWidgets('empty history shows an empty state', (tester) async {
+    bigScreen(tester);
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, inv()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('No stock movements yet.'), findsOneWidget);
+  });
+}
+
+/// Repo whose confirm always reports a stale count — the exact failure the
+/// SQLite repository raises when intervening movements invalidated the
+/// count snapshot.
+class _StaleOpsRepo extends FakeStockOpsRepo {
+  _StaleOpsRepo(FakeStockOpsRepo inner) {
+    lastDraft = inner.lastDraft;
+  }
+  @override
+  Future<StockOperation> confirmStocktake({
+    required String operationId,
+    required String userId,
+  }) async {
+    throw Exception(
+      'Stock changed since the count — recount before confirming.',
+    );
+  }
+}
+
+class _MovementsOpsRepo extends FakeStockOpsRepo {
+  @override
+  Future<List<StockMovementEntry>> getMovements({
+    String? storeId,
+    String? productId,
+    int limit = 200,
+  }) async =>
+      [
+        StockMovementEntry(
+          id: 'm1',
+          kind: 'ADJUSTMENT_IN',
+          operationId: 'op-1',
+          storeId: 's1',
+          productId: 'p1',
+          quantityMilliunits: 5000,
+          occurredAt: DateTime(2026, 12, 2),
+          createdAt: DateTime(2026, 12, 2),
+          createdBy: 'u1',
+          status: 'APPLIED',
+        ),
+        StockMovementEntry(
+          id: 'm2',
+          kind: 'TRANSFER_OUT',
+          operationId: 'op-2',
+          storeId: 's1',
+          productId: 'p1',
+          quantityMilliunits: 5000,
+          occurredAt: DateTime(2026, 12, 2),
+          createdAt: DateTime(2026, 12, 2),
+          createdBy: 'u1',
+          status: 'APPLIED',
+        ),
+      ];
+}
