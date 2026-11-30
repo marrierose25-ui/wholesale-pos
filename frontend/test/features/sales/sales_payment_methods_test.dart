@@ -115,7 +115,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a Bank sale is saved and included in register bank takings', (
+  testWidgets('a Bank sale is saved separately and does not increase register cash', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
