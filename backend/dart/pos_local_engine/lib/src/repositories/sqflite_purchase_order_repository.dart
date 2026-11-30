@@ -173,6 +173,7 @@ class SqflitePurchaseOrderRepository implements PurchaseOrderRepository {
   @override
   Future<PurchaseOrder> cancelOrder({
     required String id,
+    String? reason,
     required String userId,
   }) async {
     return _db.transaction((txn) async {
@@ -193,7 +194,13 @@ class SqflitePurchaseOrderRepository implements PurchaseOrderRepository {
         where: 'id = ?',
         whereArgs: [id],
       );
-      await _posting.audit(txn, userId, 'PO_CANCELLED', 'order $id');
+      final cancelReason = _blankToNull(reason);
+      await _posting.audit(
+        txn,
+        userId,
+        'PO_CANCELLED',
+        'order $id${cancelReason == null ? '' : ' reason: $cancelReason'}',
+      );
       await _enqueue(txn, id);
       return _requireOrderHydrated(txn, id);
     });

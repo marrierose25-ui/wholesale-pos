@@ -54,6 +54,11 @@ abstract class PurchaseOrderRepository {
 
   /// Cancels an order. DRAFT/ORDERED cancel outright; PARTIALLY_RECEIVED
   /// keeps its posted receipts and cancels only the outstanding remainder.
-  /// Terminal states cannot be cancelled.
-  Future<PurchaseOrder> cancelOrder({required String id, required String userId});
+  /// Terminal states cannot be cancelled. [reason] is optional context
+  /// recorded in the audit trail when supplied.
+  Future<PurchaseOrder> cancelOrder({
+    required String id,
+    String? reason,
+    required String userId,
+  });
 }

@@ -582,7 +582,7 @@ void main() {
 
     legacy = await LocalDatabase.openAt(path);
     try {
-      expect(await legacy.getVersion(), 31);
+      expect(await legacy.getVersion(), 32);
       final stock = (await legacy.query(
         'store_inventory',
         where: 'id = ?',

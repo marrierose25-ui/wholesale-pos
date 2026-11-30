@@ -30,7 +30,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 
 ---
 
-## Table Ownership Map (SQLite) — As of Schema v28
+## Table Ownership Map (SQLite) — As of Schema v32
 
 | Table(s) | Owning Repository | Cross-Module Access | Sync Applicable | Export/Import Status |
 | --- | --- | --- | --- | --- |
@@ -41,13 +41,14 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 | `finance_categories`, `finance_entries` | `FinanceRepository` (`SqfliteFinanceRepository`) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `picklists`, `picklist_items`, `picklist_customers` | `PicklistRepository` (`SqflitePicklistRepository`) | `sync_pull_applier` | ✅ Yes | ✅ Exported/Imported |
 | `stores`, `store_inventory`, `stock_movements` | `InventoryRepository` (`SqfliteInventoryRepository`) for balances/lookup; `SaleRepository` writes sale-linked movements atomically | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
-| `stock_operations`/`suppliers`/`purchase_orders`/`purchase_order_lines`/`purchase_receipts`/`purchase_receipt_lines`, `stocktake_lines` (v31) | `StockOperationsRepository` (`SqfliteStockOperationsRepository`) — adjustments, transfers, stocktakes; writes `stock_movements` operation legs atomically | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `stock_operations`, `stocktake_lines` (v31) | `StockOperationsRepository` (`SqfliteStockOperationsRepository`) — adjustments, transfers, stocktakes; writes `stock_movements` operation legs atomically | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `suppliers`, `purchase_orders`, `purchase_order_lines`, `purchase_receipts`, `purchase_receipt_lines` (v32) | `SupplierRepository` / `PurchaseOrderRepository` / `PurchaseReceiptRepository` (`Sqflite*` in `pos_local_engine`) — suppliers, PO lifecycle, atomic partial receiving; a receipt writes its `stock_operations`/`stock_movements` legs inside the same transaction and is the sole outbox owner for that posting | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `devices` | `LocalDatabase.registerCurrentDevice()` | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes (device id only) | ✅ Exported/Imported |
 | `audit_logs` | `SaleRepository`, `ShiftRepository`, `FinanceRepository` (write via audit helper) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `settings` | `SettingsSessionStore` (wraps `LocalDatabase` KV helpers) | All features (read), owner only (write) | ❌ No | ✅ Exported/Imported (excluding 5 stripped keys) |
 | `sync_outbox` | `SyncOutbox` (enqueue from all repos) | `SyncOutboxRepository`, `SyncPullApplier` | ✅ Yes | ❌ Not in export (plumbing table) |
 
-**Business Tables:** users, products, sales, sale_items, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, devices, audit_logs, counters
+**Business Tables:** users, products, sales, sale_items, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, suppliers, purchase_orders, purchase_order_lines, purchase_receipts, purchase_receipt_lines, devices, audit_logs, counters
 
 **Infrastructure Tables:** settings, sync_outbox
 
@@ -181,7 +182,8 @@ Actions that reject any non-owner role with HTTP 403:
 | **Dashboard** | Multiple repos read | `SaleRepository`, `FinanceRepository`, `PicklistRepository`, `ShiftRepository` | Register, Audit |
 | **Finance** | `FinanceRepository` | `SaleRepository` (via joins) | Settings |
 | **Warehouse/Picklists** | `PicklistRepository` | None (local-only) | — |
-| **Inventory/POS stock** | `InventoryRepository` + `PosInventoryRepository` | `ProductRepository`, `SaleRepository`, sync pull | Sales, Dashboard, Audit |
+| **Inventory/POS stock** | `InventoryRepository` + `PosInventoryRepository` | `ProductRepository`, `SaleRepository`, sync pull | Sales, Dashboard, Audit, Purchasing |
+| **Procurement/Purchasing** | `SupplierRepository` + `PurchaseOrderRepository` + `PurchaseReceiptRepository` | `InventoryRepository` (stores), `ProductRepository` (catalogue), sync pull | Inventory (entry point), Dashboard, Audit |
 | **Users/Staff** | `UserRepository` | `SessionStore`, `LocalDatabase` | pos-api, settings |
 | **Settings** | `LocalDatabase` KV | All features (read) | All features (write via owner) |
 | **Auth** | `UserRepository` + `SessionStore` | pos-api (JWT verification) | All features |
@@ -196,4 +198,5 @@ Actions that reject any non-owner role with HTTP 403:
 3. **No active layering violations:** All 5 previously-documented violations were from deleted pre-migration files; resolved in Stages 1-3.
 4. **Feature-gate vs owner-only:** `ACTION_FEATURES` controls feature-based access; the 14 `OWNER_ONLY` actions always reject non-owners. POS lookup permission does not grant catalogue, stock, store, or conflict-management mutations.
 5. **Shell convergence:** `app_shell.dart` is shared; entry points differ only in backend construction. Full seam convergence deferred.
+6. **Purchasing UI:** `frontend/lib/features/purchasing/` (hub + supplier forms, PO detail/form, receiving, receipt detail) is reached from a header button inside `InventoryScreen`, rendered only when the backend exposes all three procurement repositories (`AppBackend.suppliers`/`purchaseOrders`/`purchaseReceipts`) — the web `CloudBackend` leaves them null, so the entry point never appears there. Writes are gated by the same `inventory` feature tick the repositories enforce; the UI itself performs no SQL, stock mutation, or outbox writes. Purchase orders never move stock — only `postReceipt` does, atomically with its `PURCHASE_RECEIPT` stock operation; receipts are immutable in the UI (no edit/delete/reversal affordances).
 6. **Settings export:** 5 keys stripped from JSON export; password hashes/salts also stripped.

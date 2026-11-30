@@ -520,6 +520,10 @@ class _MainScaffoldState extends State<MainScaffold>
           currentUser: user,
           conflictRepository: backend.inventoryConflicts,
           stockOperationsRepository: backend.stockOperations,
+          supplierRepository: backend.suppliers,
+          purchaseOrderRepository: backend.purchaseOrders,
+          purchaseReceiptRepository: backend.purchaseReceipts,
+          productRepository: backend.products,
         ),
         ),
       );

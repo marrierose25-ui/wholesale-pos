@@ -10,6 +10,7 @@ import 'product_wizard.dart';
 import 'stores_screen.dart';
 import 'inventory_conflicts_screen.dart';
 import 'stock_operations_screen.dart';
+import '../purchasing/purchasing_screen.dart';
 
 /// The Inventory tab: every product that holds stock, once each, with its
 /// per-store quantities and a risk-first status dot. The store filter
@@ -21,6 +22,14 @@ class InventoryScreen extends StatefulWidget {
   final InventoryConflictRepository? conflictRepository;
   final StockOperationsRepository? stockOperationsRepository;
 
+  /// Procurement repositories. All three must be present before the
+  /// Purchasing entry point renders — a backend without the feature
+  /// exposes no purchasing UI at all.
+  final SupplierRepository? supplierRepository;
+  final PurchaseOrderRepository? purchaseOrderRepository;
+  final PurchaseReceiptRepository? purchaseReceiptRepository;
+  final ProductRepository? productRepository;
+
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
 
@@ -30,6 +39,10 @@ class InventoryScreen extends StatefulWidget {
     this.currentUser,
     this.conflictRepository,
     this.stockOperationsRepository,
+    this.supplierRepository,
+    this.purchaseOrderRepository,
+    this.purchaseReceiptRepository,
+    this.productRepository,
     this.onDataChanged,
   });
 
@@ -103,6 +116,36 @@ class InventoryScreenState extends State<InventoryScreen> {
         builder: (_) => StockOperationsScreen(
           repository: repo,
           inventoryRepository: widget.repository,
+          currentUser: user,
+          onDataChanged: widget.onDataChanged,
+        ),
+      ),
+    );
+    widget.onDataChanged?.call();
+    refresh();
+  }
+
+  void _openPurchasing() async {
+    final suppliers = widget.supplierRepository;
+    final orders = widget.purchaseOrderRepository;
+    final receipts = widget.purchaseReceiptRepository;
+    final products = widget.productRepository;
+    final user = widget.currentUser;
+    if (suppliers == null ||
+        orders == null ||
+        receipts == null ||
+        products == null ||
+        user == null) {
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PurchasingScreen(
+          supplierRepository: suppliers,
+          purchaseOrderRepository: orders,
+          purchaseReceiptRepository: receipts,
+          inventoryRepository: widget.repository,
+          productRepository: products,
           currentUser: user,
           onDataChanged: widget.onDataChanged,
         ),
@@ -198,6 +241,32 @@ class InventoryScreenState extends State<InventoryScreen> {
                         ),
                         child: Icon(
                           CupertinoIcons.arrow_branch,
+                          size: 18,
+                          color: AppDesign.textLo,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  // Procurement: suppliers, purchase orders and receiving.
+                  // Only when the backend exposes all three repositories.
+                  if (widget.supplierRepository != null &&
+                      widget.purchaseOrderRepository != null &&
+                      widget.purchaseReceiptRepository != null &&
+                      widget.productRepository != null &&
+                      widget.currentUser != null) ...[
+                    Pressable(
+                      onTap: _openPurchasing,
+                      child: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppDesign.cardSoft,
+                          border: Border.all(color: AppDesign.stroke),
+                        ),
+                        child: Icon(
+                          CupertinoIcons.bag_fill,
                           size: 18,
                           color: AppDesign.textLo,
                         ),

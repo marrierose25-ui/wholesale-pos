@@ -609,7 +609,7 @@ alone: this phase ships Android and Web only.
 ## Next Up
 
 - Stock/inventory movements and low-stock alerts.
-- Purchases, suppliers, and cost tracking.
+- Purchases, suppliers, and cost tracking. *(Partially done — Slice 3 on `feature/wholesale-pos-operations`: supplier directory, purchase-order lifecycle and partial goods receiving UI over the v32 procurement repositories; supplier payments, purchase returns and broader cost reporting remain.)*
 - Credit sales, customer accounts, and receivables.
 - Discounts and tax rules beyond the current zero-discount cart.
 - Returns/refunds as a separate document rather than void-only.
