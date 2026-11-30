@@ -8,3 +8,4 @@ export 'src/modules/inventory/domain/entities/inventory_sync_conflict.dart';
 export 'src/modules/inventory/domain/entities/store.dart';
 export 'src/modules/inventory/domain/entities/store_inventory.dart';
 export 'src/modules/inventory/domain/entities/inventory_item.dart';
+export 'src/modules/inventory/domain/entities/stock_operation.dart';

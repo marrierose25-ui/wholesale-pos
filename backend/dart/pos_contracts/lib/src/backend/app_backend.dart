@@ -7,6 +7,7 @@ import '../repositories/picklist_repository.dart';
 import '../repositories/product_repository.dart';
 import '../repositories/reporting_repository.dart';
 import '../repositories/sale_repository.dart';
+import '../repositories/stock_operations_repository.dart';
 import '../repositories/shift_repository.dart';
 import '../repositories/user_repository.dart';
 
@@ -55,6 +56,11 @@ abstract class AppBackend {
   /// implement [InventoryRepository], but this seam does not expose catalogue or
   /// stock-management operations to the cashier-facing POS flow.
   PosInventoryRepository? get posInventory => null;
+
+  /// Non-sale stock operations: adjustments, transfers, stocktakes and the
+  /// movement ledger. Null by default, same isolation rule as [inventory] —
+  /// a backend without the feature does not render stock-operations UI.
+  StockOperationsRepository? get stockOperations => null;
 
   /// Persists the opaque "stay signed in" session.
   SessionStore get session;

@@ -28,6 +28,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   late final FinanceRepository _finance;
   late final PicklistRepository _picklists;
   late final InventoryRepository _inventory;
+  late final StockOperationsRepository _stockOperations;
   late final InventoryConflictRepository _inventoryConflicts =
       NativeInventoryConflictRepository(
         db: _db,
@@ -150,6 +151,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
     FinanceRepository? finance,
     PicklistRepository? picklists,
     InventoryRepository? inventory,
+    StockOperationsRepository? stockOperations,
     SessionStore? session,
   }) : _db = db,
        _products = products ?? SqfliteProductRepository(db),
@@ -160,6 +162,8 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
        _finance = finance ?? SqfliteFinanceRepository(db),
        _picklists = picklists ?? SqflitePicklistRepository(db),
        _inventory = inventory ?? SqfliteInventoryRepository(db),
+       _stockOperations =
+           stockOperations ?? SqfliteStockOperationsRepository(db),
        _session = session ?? SettingsSessionStore(db),
        _localDataOps = SqliteLocalDataOps(db);
 
@@ -186,6 +190,8 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
       _inventory is PosInventoryRepository
       ? _inventory as PosInventoryRepository
       : null;
+  @override
+  StockOperationsRepository? get stockOperations => _stockOperations;
   @override
   SessionStore get session => _session;
 

@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 30;
+  static const int schemaVersion = 31;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -827,6 +827,14 @@ class LocalDatabase {
       // Adds the audit-grade physical stock reconciliation feed.
       await _createStockMovementSchema(db);
     }
+    if (oldVersion < 31) {
+      // Generalizes the stock ledger beyond sale lines (adjustments,
+      // transfers, stocktakes, purchase receipts, sellable returns) and adds
+      // the stock_operations header tables. Existing databases still carry
+      // the v28 sale-only shape, so the movement table is rebuilt when the
+      // generalized columns are absent.
+      await _createStockOperationsSchema(db);
+    }
     if (pause != null) await pause('late');
   }
 
@@ -895,9 +903,16 @@ class LocalDatabase {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS stock_movements (
         id TEXT PRIMARY KEY,
-        sale_id TEXT NOT NULL,
-        sale_item_id TEXT NOT NULL,
-        kind TEXT NOT NULL CHECK (kind IN ('SALE_DEDUCTION', 'VOID_RESTORATION')),
+        sale_id TEXT,
+        sale_item_id TEXT,
+        operation_id TEXT,
+        kind TEXT NOT NULL CHECK (kind IN (
+          'SALE_DEDUCTION', 'VOID_RESTORATION',
+          'ADJUSTMENT_IN', 'ADJUSTMENT_OUT',
+          'TRANSFER_OUT', 'TRANSFER_IN',
+          'STOCKTAKE_IN', 'STOCKTAKE_OUT',
+          'PURCHASE_RECEIPT', 'SALE_RETURN'
+        )),
         store_id TEXT NOT NULL,
         product_id TEXT NOT NULL,
         quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
@@ -909,6 +924,7 @@ class LocalDatabase {
           CHECK (status IN ('PENDING', 'APPLIED', 'REJECTED')),
         FOREIGN KEY(sale_id) REFERENCES sales(id),
         FOREIGN KEY(sale_item_id) REFERENCES sale_items(id),
+        FOREIGN KEY(operation_id) REFERENCES stock_operations(id),
         FOREIGN KEY(store_id) REFERENCES stores(id),
         FOREIGN KEY(product_id) REFERENCES products(id),
         FOREIGN KEY(created_by) REFERENCES users(id)
@@ -921,6 +937,10 @@ class LocalDatabase {
     await db.execute(
       'CREATE INDEX IF NOT EXISTS stock_movements_sale_id '
       'ON stock_movements(sale_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS stock_movements_operation_id '
+      'ON stock_movements(operation_id)',
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS stock_movements_store_product '
@@ -1054,6 +1074,72 @@ class LocalDatabase {
     await db.execute(
       'CREATE INDEX IF NOT EXISTS inventory_stock_adjustments_store_product_seq '
       'ON inventory_stock_adjustments(store_id, product_id, adjustment_seq)',
+    );
+  }
+
+  /// Schema v31: stock operations (adjustments, transfers, stocktakes) and
+  /// the generalized movement ledger. Upgraded databases still carry the
+  /// v28 sale-only `stock_movements` shape — sale references NOT NULL and a
+  /// two-kind CHECK — which SQLite cannot relax in place, so the table is
+  /// rebuilt when the generalized columns are absent. Fresh installs already
+  /// have the new shape from [_createStockMovementSchema] and skip the copy.
+  static Future<void> _createStockOperationsSchema(DatabaseExecutor db) async {
+    final movementCols = await db.rawQuery('PRAGMA table_info(stock_movements)');
+    final hasOperationId = movementCols.any(
+      (column) => column['name'] == 'operation_id',
+    );
+    if (!hasOperationId) {
+      await db.execute('ALTER TABLE stock_movements RENAME TO stock_movements_v28');
+      await _createStockMovementSchema(db);
+      await db.execute('''
+        INSERT INTO stock_movements (
+          id, sale_id, sale_item_id, operation_id, kind, store_id, product_id,
+          quantity_milliunits, occurred_at, created_at, created_by, cloud_seq,
+          status
+        )
+        SELECT id, sale_id, sale_item_id, NULL, kind, store_id, product_id,
+               quantity_milliunits, occurred_at, created_at, created_by,
+               cloud_seq, status
+        FROM stock_movements_v28
+      ''');
+      await db.execute('DROP TABLE stock_movements_v28');
+    }
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS stock_operations (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('ADJUSTMENT', 'TRANSFER', 'STOCKTAKE')),
+        status TEXT NOT NULL DEFAULT 'DRAFT'
+          CHECK (status IN ('DRAFT', 'POSTED', 'CANCELLED')),
+        store_id TEXT NOT NULL,
+        to_store_id TEXT,
+        notes TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        posted_at TEXT,
+        FOREIGN KEY(store_id) REFERENCES stores(id),
+        FOREIGN KEY(to_store_id) REFERENCES stores(id),
+        FOREIGN KEY(created_by) REFERENCES users(id)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS stocktake_lines (
+        operation_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        counted_milliunits INTEGER NOT NULL CHECK (counted_milliunits >= 0),
+        system_milliunits INTEGER NOT NULL CHECK (system_milliunits >= 0),
+        PRIMARY KEY (operation_id, product_id),
+        FOREIGN KEY(operation_id) REFERENCES stock_operations(id),
+        FOREIGN KEY(product_id) REFERENCES products(id)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS stock_operations_store '
+      'ON stock_operations(store_id, created_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS stocktake_lines_product '
+      'ON stocktake_lines(product_id)',
     );
   }
 
@@ -1618,5 +1704,6 @@ class LocalDatabase {
     await _createInventoryIndexes(db);
     await _createPosInventoryGuards(db);
     await _createStockMovementSchema(db);
+    await _createStockOperationsSchema(db);
   }
 }

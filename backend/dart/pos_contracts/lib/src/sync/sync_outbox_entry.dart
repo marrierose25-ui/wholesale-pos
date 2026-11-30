@@ -90,6 +90,7 @@ abstract final class SyncEntities {
   static const String store = 'store';
   static const String storeInventory = 'store_inventory';
   static const String productImage = 'product_image';
+  static const String stockOperation = 'stock_operation';
 
   /// Master data: the newest payload wins, so a later edit of the same id must
   /// replace what is already staged rather than be dropped as a duplicate.
@@ -109,6 +110,9 @@ abstract final class SyncEntities {
     // A product photo is its own entity: image bytes never ride the product
     // payload, and a replaced photo re-stages newest-wins like any mutable row.
     productImage,
+    // A stocktake moves DRAFT -> POSTED/CANCELLED, so the newest payload wins;
+    // posted operations carry immutable movement rows the server applies once.
+    stockOperation,
   };
 
   /// Payload key each entity type is filed under, so the gateway and the
@@ -127,6 +131,7 @@ abstract final class SyncEntities {
     store: 'store',
     storeInventory: 'store_inventory',
     productImage: 'product_image',
+    stockOperation: 'stock_operation',
   };
 }
 
