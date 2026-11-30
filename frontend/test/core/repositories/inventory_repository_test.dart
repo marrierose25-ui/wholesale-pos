@@ -302,5 +302,43 @@ void main() {
       await db.update('products', {'is_active': 0});
       expect(await repository.getInventory(), isEmpty);
     });
+
+    test('large inventories chunk product and image lookups', () async {
+      final storeId = await makeStore('Bulk store');
+      final now = DateTime(2026, 11, 30).toIso8601String();
+      final batch = db.batch();
+      // 1,101 distinct product IDs exceeds SQLite builds configured with the
+      // legacy 999 bind-variable ceiling. Both IN queries must be chunked.
+      for (var i = 0; i < 1101; i++) {
+        final id = 'bulk-product-$i';
+        batch.insert('products', {
+          'id': id,
+          'name': 'Bulk item $i',
+          'code': 'bulk-code-$i',
+          'category': null,
+          'unit': 'Pieces',
+          'selling_price_minor_units': 100,
+          'bought_price_minor_units': 50,
+          'is_active': 1,
+          'created_at': now,
+          'updated_at': now,
+        });
+        batch.insert('store_inventory', {
+          'id': 'bulk-stock-$i',
+          'store_id': storeId,
+          'product_id': id,
+          'on_hand_milliunits': 1000,
+          'reorder_milliunits': 100,
+          'created_at': now,
+          'updated_at': now,
+        });
+      }
+      await batch.commit(noResult: true);
+
+      final items = await repository.getInventory();
+      expect(items, hasLength(1101));
+      expect(items.firstWhere((item) => item.product.id == 'bulk-product-0')
+          .stocks.single.onHandMilliunits, 1000);
+    });
   });
 }
