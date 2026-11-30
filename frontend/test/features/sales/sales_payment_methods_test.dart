@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
@@ -123,6 +124,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     Sale? saved;
+    Shift? shift;
+    Map<String, int>? snapshot;
     await tester.runAsync(() async {
       await tester.pumpWidget(host());
       await pumpFrames(tester);
@@ -133,6 +136,15 @@ void main() {
       expect(find.text('Payment'), findsOneWidget);
       await tester.tap(find.text('Bank'));
       await pumpFrames(tester);
+      // A reason is required for every method, Bank included.
+      await tester.tap(find.text('Complete'));
+      await pumpFrames(tester, 3);
+      expect(find.text('Enter a reason for this sale.'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Reason / Reference'),
+        'Bank transfer receipt',
+      );
+      await tester.pump();
       await tester.tap(find.text('Complete'));
 
       for (var i = 0; i < 50; i++) {
@@ -144,16 +156,18 @@ void main() {
           break;
         }
       }
+      // Real SQLite calls must stay inside runAsync — outside it the test
+      // body runs in FakeAsync and the ffi isolate can never answer.
+      shift = await SqfliteShiftRepository(db).getActiveShift();
+      snapshot = await SqfliteShiftRepository(db)
+          .getRegisterSnapshot(DateRange.today());
     });
 
     expect(saved, isNotNull);
     expect(saved!.paymentMethod, 'BANK');
-    final shift = await SqfliteShiftRepository(db).getActiveShift();
     expect(shift, isNotNull);
-    final snapshot = await SqfliteShiftRepository(db)
-        .getRegisterSnapshot(DateRange.today());
-    expect(snapshot['today_bank_sales'], saved!.totalMinorUnits);
-    expect(snapshot['balance'], 0); // Bank takings do not become drawer cash.
+    expect(snapshot!['today_bank_sales'], saved!.totalMinorUnits);
+    expect(snapshot!['balance'], 0); // Bank takings do not become drawer cash.
     expect(tester.takeException(), isNull);
   });
 
