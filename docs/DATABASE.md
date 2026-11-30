@@ -1,7 +1,7 @@
-﻿# Database Schema (SQLite, schema version 30)
+# Database Schema (SQLite, schema version 31)
 
 > Current snapshot (2026-11-30): the system has 3 Supabase Edge Functions and 24
-> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v30
+> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v31
 > includes the inventory foundation, fail-closed direct-POS store eligibility,
 > sale-line store snapshots, non-negative stock guards, the durable POS stock
 > movement ledger, the cloud-authoritative stock baseline with pending/applied/
@@ -253,7 +253,7 @@ Finance entries are completely separate from sales: completing one never affects
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `30`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `31`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -283,6 +283,7 @@ Finance entries are completely separate from sales: completing one never affects
 - v27: `stores.pos_direct_deduction` (default false), `sale_items.stock_store_id` (nullable), eligibility/store indexes, and non-negative `store_inventory` triggers
 - v28: additive `stock_movements` ledger, deterministic per-line identities, original-line/reversal guards, `store_inventory.movement_sync_seq`, and movement indexes
 - v29: cloud-authoritative baseline — `store_inventory.cloud_on_hand_milliunits`, `stock_movements.status` (`PENDING`/`APPLIED`/`REJECTED`), the `inventory_sync_conflicts` table, and a one-time backfill projecting the cloud baseline from the current balance minus unacknowledged local movements
+- v31: stock operations — generalized `stock_movements` (nullable sale refs, `operation_id`, eight directional kinds) plus `stock_operations` and `stocktake_lines`
 - v30: physical stock reconciliation — `inventory_sync_conflicts.counted_on_hand_milliunits` and the immutable `inventory_stock_adjustments` ledger
 
 Note: every historical version from v2 upward upgrades to the current schema.
@@ -291,7 +292,7 @@ created the table) was repaired by gating each index on verified table
 existence inside `_createIndexesAndTriggers`; deferred indexes are created by
 the later step that creates their table, all inside the same atomic
 transaction. `frontend/test/core/database/historical_fixture_migration_test.dart`
-exercises every shipped schema version — v2 through v30 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
+exercises every shipped schema version — v2 through v31 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
 
 **Downgrade protection:** if the on-disk `user_version` is newer than this
 build's `schemaVersion`, the open is refused with
@@ -323,7 +324,7 @@ recorded in `docs/architecture/verification-history.md`.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through 30 are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through 31 are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
 Schema v25 added the inventory foundation; v26 added photo update timestamps;
