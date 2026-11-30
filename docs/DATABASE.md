@@ -74,11 +74,19 @@ index permits one live row per store/product pair. `on_hand_milliunits` remains
 the local balance source of truth; POS deductions and void restorations change
 it only in the same transaction that appends their ledger movement.
 
-### `stock_movements`
+### `stock_operations`
 
-- `id` TEXT PK — deterministic `stock:<sale-item-id>:deduct` or `stock:<sale-item-id>:restore`
-- `sale_id`, `sale_item_id` FK -> sales/sale_items
-- `kind` TEXT (`SALE_DEDUCTION`/`VOID_RESTORATION`)
+v31 non-sale stock work headers: `id` TEXT PK, `kind` (`ADJUSTMENT`/`TRANSFER`/`STOCKTAKE`), `status` (`DRAFT`/`POSTED`/`CANCELLED` — `POSTED`/`CANCELLED` terminal), `store_id`, `to_store_id` (required iff `TRANSFER`), `notes`, `created_by`, `created_at`, `posted_at`. One transaction writes the header, its count lines, movement legs, balance updates, audit and outbox entry; posted operations are immutable.
+
+### `stocktake_lines`
+
+v31 immutable count snapshots, PK `(operation_id, product_id)`: `counted_milliunits`, `system_milliunits` (the expected quantity captured at count time — confirmation rejects stale counts instead of overwriting intervening movements).
+
+### `stock_movements` (v31)
+
+- `id` TEXT PK — deterministic `stock:<sale-item-id>:deduct|restore` for sales, `{operation_id}:mv:{seq}` for operations
+- `sale_id`, `sale_item_id` (nullable for operation movements), `operation_id` FK -> stock_operations
+- `kind` — `SALE_DEDUCTION`/`VOID_RESTORATION` plus `ADJUSTMENT_IN/OUT`, `TRANSFER_OUT/IN`, `STOCKTAKE_IN/OUT`, `PURCHASE_RECEIPT`, `SALE_RETURN`
 - `store_id`, `product_id` — original deduction target, retained for exact reversal
 - `quantity_milliunits` INTEGER CHECK (> 0)
 - `occurred_at`, `created_at`, `created_by`
@@ -92,6 +100,19 @@ an existing deduction's sale, store, product, and quantity. Manual and historica
 lines without `stock_store_id` create no movements. Voids reverse the ledger's
 original store rather than a later-edited sale selection. Backups carry both
 balances and movement identities, so restoring never replays a sale into stock.
+
+The PostgreSQL counterparts are `stock_movements` (same kinds plus `operation_id`),
+`stock_operations`, `stocktake_lines`, `inventory_sync_conflicts`,
+`inventory_stock_adjustments`, and `store_inventory.movement_sync_seq`,
+introduced by forward-only migrations `20261213000000`–`20261219000000`.
+Cloud movements have the same deterministic identities, plus applied/rejected
+status and a globally ordered `cloud_seq`. `store_inventory.on_hand_milliunits`
+remains the only balance source of truth; the ledger records why and how it
+changed. `pos_apply_stock_operation` applies one staged operation aggregate
+atomically — header, count lines, movements and balance updates — under the
+shared movement-sequence advisory lock; `POSTED`/`CANCELLED` are terminal and a
+`TRANSFER_IN` leg creates the destination stock row (inheriting the source
+reorder threshold) when none exists.
 
 ### `inventory_sync_conflicts`
 
@@ -111,13 +132,6 @@ conflicts: `id`, `conflict_id` (unique), `movement_id`, `sale_id`,
 `counted_on_hand_milliunits`, `adjustment_seq` (unique, positive — drawn from
 the shared movement sequence so later snapshots cannot overwrite it),
 `resolution_note`, `created_by`, `created_at`, `received_at`.
-
-The PostgreSQL counterparts are `stock_movements`, `inventory_sync_conflicts`,
-and `store_inventory.movement_sync_seq`, introduced by forward-only migrations
-`20261213000000`–`20261215000000`. Cloud movements have the same deterministic
-sale-line identities, plus applied/rejected status and a globally ordered
-`cloud_seq`. `store_inventory.on_hand_milliunits` remains the only balance source
-of truth; the ledger records why and how it changed.
 
 ### `devices`
 

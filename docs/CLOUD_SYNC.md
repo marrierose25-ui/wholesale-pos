@@ -585,6 +585,42 @@ page with a `{seq}` cursor, attach cloud sequence to an existing local movement
 without applying its delta twice, and refuse snapshots that would overwrite a
 newer movement-adjusted balance or an unsynchronized local movement.
 
+### Stock operations (schema v31 / migration 20261219)
+
+Non-sale stock work — adjustments, store-to-store transfers and physical
+stocktakes — syncs as one `stock_operation` entity per operation. The outbox
+payload is an aggregate: `stock_operation` (header), `stocktake_lines` (count
+snapshots) and `stock_movements` (the immutable legs the operation produced,
+ids `{operation_id}:mv:{seq}`). `stock_operation` is a mutable entity because a
+stocktake moves `DRAFT -> POSTED`/`CANCELLED`; `POSTED` and `CANCELLED` are
+terminal on both device and server, so a stale replay can never regress or
+re-open an operation.
+
+`pos_apply_stock_operation` applies the aggregate atomically inside the
+per-row `pos_sync_apply` block: header upsert with immutable-identity check,
+count lines insert-or-ignore, then for `POSTED` operations each movement is
+inserted with a fresh `cloud_seq` under the same `pos_stock_movement_sequence`
+advisory lock `pos_apply_stock_movement` uses, and `store_inventory` is updated
+in the same transaction. Deterministic movement ids make delivery and replay
+idempotent; a negative resulting balance or an identity mismatch rejects the
+whole entity — nothing partially applies.
+
+Dependency deferral mirrors the sale path: the branch keeps the mirror row
+`PENDING` while a referenced store, stock row or product has not landed, and
+applies it on a later pass. `TRANSFER_IN` is exempt from the stock-row check —
+the helper creates the destination `store_inventory` row itself (inheriting the
+source reorder threshold), exactly as the local repository does, so every
+device converges on the same row.
+
+Pull ordering is `stock_operations`, `stocktake_lines`, then `stock_movements`.
+Operation movements carry `operation_id`, nullable sale refs and the same
+`cloud_seq` watermark discipline as sale movements; a device that originated
+the operation reconciles its own `PENDING` rows to `APPLIED` instead of
+double-counting, and `TRANSFER_IN` to an unstocked pair creates the local stock
+row the same way the cloud did. `stock_operations`/`stocktake_lines` are pulled
+as ordinary tenant-scoped tables; downloaded rows never enqueue outbound
+writes.
+
 ### Void restoration
 
 Owner-authorized direct and approved voids call the same idempotent restoration
