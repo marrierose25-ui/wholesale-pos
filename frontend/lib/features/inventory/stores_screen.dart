@@ -86,6 +86,7 @@ class StoresScreenState extends State<StoresScreen> {
         ],
       ),
     );
+    controller.dispose();
     if (name == null || !mounted) return;
     try {
       await widget.repository.createStore(name);
@@ -165,9 +166,15 @@ class StoresScreenState extends State<StoresScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+              padding: const EdgeInsets.fromLTRB(12, 16, 20, 8),
               child: Row(
                 children: [
+                  IconButton(
+                    tooltip: 'Back to Inventory',
+                    icon: const Icon(CupertinoIcons.back),
+                    color: AppDesign.textHi,
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

@@ -146,6 +146,48 @@ void main() {
     await File(exportPath).delete();
   });
 
+  test('deleted image version marker survives backup restore', () async {
+    final source = await seeded();
+    const tombstoneAt = '2026-11-30T09:00:00.000';
+    // The local applier represents a deleted image as an empty BLOB plus the
+    // tombstone timestamp. This marker prevents stale cloud uploads returning.
+    await source.update('product_images', {
+      'jpeg_bytes': base64Decode(''),
+      'updated_at': tombstoneAt,
+    });
+    final exportPath = await DataExporter.exportToJson(
+      source,
+      requestingUserId: ownerId,
+    );
+    final exported =
+        jsonDecode(await File(exportPath).readAsString()) as Map<String, dynamic>;
+    expect((exported['product_images'] as List).single['jpeg_bytes'], '');
+
+    final tdir = await Directory.systemTemp.createTemp('img_backup_tombstone_$seq');
+    addTearDown(() async {
+      try {
+        await tdir.delete(recursive: true);
+      } catch (_) {}
+    });
+    final target = await LocalDatabase.openAt(p.join(tdir.path, 'db.sqlite'));
+    await seedOwner(target);
+    await DataImporter.importFromJson(
+      target,
+      exportPath,
+      requestingUserId: ownerId,
+    );
+
+    final images = await target.query('product_images');
+    expect(images, hasLength(1));
+    expect(images.single['product_id'], productId);
+    expect(images.single['jpeg_bytes'] as List<int>, isEmpty);
+    expect(images.single['updated_at'], tombstoneAt);
+
+    await source.close();
+    await target.close();
+    await File(exportPath).delete();
+  });
+
   test('malformed and orphaned image rows are skipped, not fatal', () async {
     final source = await seeded();
     final exportPath = await DataExporter.exportToJson(

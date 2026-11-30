@@ -452,7 +452,7 @@ class DataImporter {
         } else if (b64 is List<int>) {
           bytes = b64;
         }
-        if (bytes == null || bytes.isEmpty) continue;
+        // An empty BLOB is a deliberate deletion/version marker. Preserve it\n        // so an older cloud photo cannot be resurrected after restoring a\n        // backup; only missing or malformed byte data is skipped.\n        if (bytes == null) continue;
         await txn.insert('product_images', {
           'product_id': productId,
           'jpeg_bytes': bytes,

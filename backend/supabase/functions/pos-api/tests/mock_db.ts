@@ -35,15 +35,23 @@ function parseInList(raw: string): string[] {
   });
 }
 
+function escapeRegexChar(ch: string): string {
+  return "\\^$.*+?()[]{}|".includes(ch) ? "\\" + ch : ch;
+}
+
 function ilikeToRegex(pattern: string): RegExp {
-  // PostgREST/SQL LIKE: % any run, _ single char; case-insensitive.
+  // PostgREST/SQL LIKE: % any run, _ single char; backslash escapes both
+  // wildcard characters. Matching is case-insensitive.
   let out = "";
-  for (const ch of pattern) {
-    if (ch === "%") out += ".*";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "\\" && i + 1 < pattern.length) {
+      out += escapeRegexChar(pattern[++i]);
+    } else if (ch === "%") out += ".*";
     else if (ch === "_") out += ".";
-    else out += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    else out += escapeRegexChar(ch);
   }
-  return new RegExp(`^${out}$`, "i");
+  return new RegExp("^" + out + "$", "i");
 }
 
 function parseOr(expr: string): ((row: Row) => boolean)[] {

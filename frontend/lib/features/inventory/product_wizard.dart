@@ -827,7 +827,7 @@ class _ProductWizardState extends State<ProductWizard> {
         ),
         const SizedBox(height: 8),
         Text(
-          'If your stock falls to or below this quantity, the product is '
+          'At this quantity the product is marked at reorder level; below it, '
           'marked as low stock in the inventory list.',
           style: TextStyle(color: AppDesign.textFaint, fontSize: 12),
         ),
