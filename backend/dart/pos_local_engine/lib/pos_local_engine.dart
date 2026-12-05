@@ -24,6 +24,8 @@ export 'src/repositories/stock_posting.dart';
 export 'src/repositories/sqflite_supplier_repository.dart';
 export 'src/repositories/sqflite_purchase_order_repository.dart';
 export 'src/repositories/sqflite_purchase_receipt_repository.dart';
+export 'src/repositories/sqflite_direct_purchase_repository.dart';
+export 'src/repositories/pending_direct_purchases.dart';
 export 'src/repositories/sqflite_reporting_repository.dart';
 export 'src/auth/settings_session_store.dart';
 export 'src/backend/sqlite_local_data_ops.dart';

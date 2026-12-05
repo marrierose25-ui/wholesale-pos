@@ -30,6 +30,11 @@ class InventoryScreen extends StatefulWidget {
   final PurchaseReceiptRepository? purchaseReceiptRepository;
   final ProductRepository? productRepository;
 
+  /// Direct Purchase write boundary. Optional and independent of the
+  /// supplier/order/receipt repositories above: when present the Purchasing
+  /// hub shows its Direct purchase entry point.
+  final DirectPurchaseRepository? directPurchaseRepository;
+
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
 
@@ -43,6 +48,7 @@ class InventoryScreen extends StatefulWidget {
     this.purchaseOrderRepository,
     this.purchaseReceiptRepository,
     this.productRepository,
+    this.directPurchaseRepository,
     this.onDataChanged,
   });
 
@@ -146,6 +152,7 @@ class InventoryScreenState extends State<InventoryScreen> {
           purchaseReceiptRepository: receipts,
           inventoryRepository: widget.repository,
           productRepository: products,
+          directPurchaseRepository: widget.directPurchaseRepository,
           currentUser: user,
           onDataChanged: widget.onDataChanged,
         ),

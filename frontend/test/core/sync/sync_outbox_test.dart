@@ -117,6 +117,17 @@ void main() {
     );
   }
 
+  test('direct_purchase is staged immutable, matching the edge function',
+      () {
+    // A posted purchase is a ledger row: a duplicate push must never
+    // replace the staged payload (a deferred purchase keeps its original
+    // request). Mirrors MUTABLE_ENTITIES in functions/sync/index.ts.
+    expect(
+      SyncEntities.mutable,
+      isNot(contains(SyncEntities.directPurchase)),
+    );
+  });
+
   test('Saving a sale enqueues a pending sale entry with its items', () async {
     await saleRepository.saveSale(buildSale('sale-1'));
 

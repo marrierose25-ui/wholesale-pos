@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 32;
+  static const int schemaVersion = 33;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -840,6 +840,11 @@ class LocalDatabase {
       // CHECK gains PURCHASE_RECEIPT, which SQLite cannot relax in place,
       // so the header table is rebuilt with its rows preserved.
       await _createProcurementSchema(db);
+    }
+    if (oldVersion < 33) {
+      // Direct purchases: immediate buy-and-stock transactions that bypass
+      // the order/receipt lifecycle. Purely additive — two new tables.
+      await _createDirectPurchaseSchema(db);
     }
     if (pause != null) await pause('late');
   }
@@ -1717,6 +1722,7 @@ class LocalDatabase {
     await _createStockMovementSchema(db);
     await _createStockOperationsSchema(db);
     await _createProcurementSchema(db);
+    await _createDirectPurchaseSchema(db);
   }
 
   /// Schema v32: procurement — suppliers, purchase orders with immutable
@@ -1884,6 +1890,60 @@ class LocalDatabase {
     await db.execute(
       'CREATE UNIQUE INDEX IF NOT EXISTS suppliers_name_unique '
       'ON suppliers(LOWER(TRIM(name)))',
+    );
+  }
+
+  /// Schema v33: direct purchases — an immediate buy-and-stock transaction
+  /// with no supplier and no purchase order. The stock effect is carried by
+  /// a PURCHASE_RECEIPT stock operation exactly like a goods receipt, so no
+  /// movement-kind or balance schema changes were needed.
+  ///
+  /// Integrity rules enforced here (and mirrored in the repository):
+  ///  * quantities are positive milliunits, money non-negative minor units,
+  ///    payment method restricted to the sales vocabulary — CHECK
+  ///    constraints, never floats;
+  ///  * product name and unit are snapshotted per line so history survives
+  ///    later catalogue edits;
+  ///  * purchases only exist POSTED — there is no draft state to corrupt.
+  static Future<void> _createDirectPurchaseSchema(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS direct_purchases (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL,
+        payment_method TEXT NOT NULL
+          CHECK (payment_method IN ('CASH', 'BANK', 'LOAN')),
+        notes TEXT,
+        status TEXT NOT NULL DEFAULT 'POSTED',
+        purchased_by TEXT NOT NULL,
+        purchased_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(store_id) REFERENCES stores(id),
+        FOREIGN KEY(purchased_by) REFERENCES users(id)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS direct_purchase_lines (
+        id TEXT PRIMARY KEY,
+        purchase_id TEXT NOT NULL,
+        line_no INTEGER NOT NULL CHECK (line_no > 0),
+        product_id TEXT NOT NULL,
+        product_name TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        quantity_milliunits INTEGER NOT NULL
+          CHECK (quantity_milliunits > 0),
+        unit_cost_minor_units INTEGER NOT NULL
+          CHECK (unit_cost_minor_units >= 0),
+        FOREIGN KEY(purchase_id) REFERENCES direct_purchases(id),
+        FOREIGN KEY(product_id) REFERENCES products(id)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS direct_purchases_store '
+      'ON direct_purchases(store_id, purchased_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS direct_purchase_lines_purchase '
+      'ON direct_purchase_lines(purchase_id)',
     );
   }
 }

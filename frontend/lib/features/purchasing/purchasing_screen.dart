@@ -8,6 +8,7 @@ import 'package:pos_core/inventory.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/utils/date_formatter.dart';
 import 'purchasing_common.dart';
+import 'direct_purchase_flow.dart';
 import 'purchase_order_screens.dart';
 import 'receipt_detail_screen.dart';
 
@@ -25,6 +26,11 @@ class PurchasingScreen extends StatefulWidget {
   final ProductRepository productRepository;
   final User currentUser;
 
+  /// Direct Purchase write boundary. Independent of the supplier/order/
+  /// receipt repositories — when absent the Direct purchase entry point is
+  /// simply hidden and the rest of the hub is unaffected.
+  final DirectPurchaseRepository? directPurchaseRepository;
+
   /// Fired after a successful write so the shell can nudge sync + refresh
   /// the inventory tab.
   final VoidCallback? onDataChanged;
@@ -37,6 +43,7 @@ class PurchasingScreen extends StatefulWidget {
     required this.inventoryRepository,
     required this.productRepository,
     required this.currentUser,
+    this.directPurchaseRepository,
     this.onDataChanged,
   });
 
@@ -106,6 +113,40 @@ class _PurchasingScreenState extends State<PurchasingScreen> {
     }
   }
 
+  /// Opens the Direct Purchase flow with the catalogue products and stores
+  /// already loaded by this screen — the flow never queries a repository
+  /// for its inputs. A completed purchase refreshes the hub and inventory.
+  Future<void> _openDirectPurchase() async {
+    final repository = widget.directPurchaseRepository;
+    if (repository == null) return;
+    try {
+      final data = await _future;
+      if (!mounted) return;
+      final posted = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => DirectPurchaseFlow(
+            products: data.products,
+            stores: data.stores,
+            repository: repository,
+            userId: widget.currentUser.id,
+          ),
+        ),
+      );
+      // Refresh whenever the flow closes after a mutation attempt; the
+      // success notice is shown ONLY when the flow reports a posted
+      // purchase — backing out must never claim one was recorded.
+      _afterMutation();
+      if (posted == true && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Purchase recorded.')),
+        );
+      }
+    } catch (_) {
+      // A failed catalogue load leaves the hub usable; the button simply does
+      // nothing rather than surfacing a second error path.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -116,22 +157,59 @@ class _PurchasingScreenState extends State<PurchasingScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
                 children: [
-                  Text(
-                    'Purchasing',
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.4,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Purchasing',
+                          style: TextStyle(
+                            color: AppDesign.textHi,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Suppliers, orders and receiving',
+                          style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Suppliers, orders and receiving',
-                    style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                  if (widget.directPurchaseRepository != null)
+                    Pressable(
+                      onTap: _openDirectPurchase,
+                    child: Container(
+                      height: 34,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: AppDesign.accent),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            CupertinoIcons.bag,
+                            size: 14,
+                            color: AppDesign.accent,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Direct purchase',
+                            style: TextStyle(
+                              color: AppDesign.accent,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),

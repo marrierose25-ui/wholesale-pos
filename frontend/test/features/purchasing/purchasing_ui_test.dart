@@ -373,6 +373,55 @@ class FakeReceipts implements PurchaseReceiptRepository {
       const [];
 }
 
+class FakeDirectPurchases implements DirectPurchaseRepository {
+  int creates = 0;
+
+  @override
+  Future<DirectPurchase> createPurchase({
+    required String storeId,
+    required String paymentMethod,
+    required List<DirectPurchaseLineInput> lines,
+    String? notes,
+    String? purchaseId,
+    required String userId,
+  }) async {
+    creates++;
+    return DirectPurchase(
+      id: purchaseId ?? 'dp-new',
+      storeId: storeId,
+      paymentMethod: paymentMethod,
+      status: 'POSTED',
+      purchasedBy: userId,
+      purchasedAt: DateTime(2026, 1, 6),
+      createdAt: DateTime(2026, 1, 6),
+      lines: const [],
+    );
+  }
+
+  @override
+  Future<DirectPurchaseRecovery> recoverPendingPurchases() async =>
+      const DirectPurchaseRecovery();
+
+  @override
+  Future<void> discardPendingPurchase(String purchaseId) async {}
+
+  @override
+  Future<List<DirectPurchase>> getPurchases({
+    String? storeId,
+    int limit = 200,
+  }) async =>
+      const [];
+
+  @override
+  Future<DirectPurchase?> getPurchase(String id) async => null;
+
+  @override
+  Future<List<DirectPurchaseLine>> getPurchaseLines(
+    String purchaseId,
+  ) async =>
+      const [];
+}
+
 class FakeInventoryRepo implements InventoryRepository {
   FakeInventoryRepo({required this.stores});
   final List<Store> stores;
@@ -534,6 +583,7 @@ class _Harness {
   final suppliers = FakeSuppliers();
   final orders = FakeOrders();
   final receipts = FakeReceipts();
+  final directPurchases = FakeDirectPurchases();
   final products = FakeProducts([_product('p1', 'Flour'), _product('p2', 'Sugar')]);
 
   _Harness() {
@@ -549,6 +599,7 @@ class _Harness {
             stores: [_store('s1', 'Main'), _store('s2', 'Branch')],
           ),
           productRepository: products,
+          directPurchaseRepository: directPurchases,
           currentUser: _user(),
         ),
       );
@@ -1286,5 +1337,114 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byIcon(CupertinoIcons.bag_fill), findsOneWidget);
+  });
+
+  // ------------------------- Direct purchase -----------------------------
+
+  testWidgets('Direct purchase entry point opens the items screen', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final h = _Harness();
+    await pump(tester, h);
+
+    await tester.tap(find.text('Direct purchase'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Purchase Items'), findsOneWidget);
+    expect(find.text('Select Item'), findsOneWidget);
+    expect(find.text('Add Item'), findsOneWidget);
+
+    // The screen received the catalogue loaded by PurchasingScreen.
+    await tester.tap(find.text('Select Item'));
+    await tester.pumpAndSettle();
+    expect(find.text('Flour'), findsOneWidget);
+    expect(find.text('Sugar'), findsOneWidget);
+  });
+
+  testWidgets('Direct purchase entry point is hidden without the repository', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final h = _Harness();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PurchasingScreen(
+          supplierRepository: h.suppliers,
+          purchaseOrderRepository: h.orders,
+          purchaseReceiptRepository: h.receipts,
+          inventoryRepository: FakeInventoryRepo(
+            stores: [_store('s1', 'Main')],
+          ),
+          productRepository: h.products,
+          currentUser: _user(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Direct purchase'), findsNothing);
+    // The rest of the hub is unaffected.
+    expect(find.text('Purchasing'), findsOneWidget);
+    expect(find.text('Orders'), findsWidgets);
+  });
+
+  testWidgets('backing out of Direct purchase shows no success notice', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final h = _Harness();
+    await pump(tester, h);
+
+    await tester.tap(find.text('Direct purchase'));
+    await tester.pumpAndSettle();
+    expect(find.text('Purchase Items'), findsOneWidget);
+
+    // Back out without posting: the flow returns no result, so the hub
+    // must NOT claim a purchase was recorded.
+    await tester.tap(find.byIcon(CupertinoIcons.back));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Purchase Items'), findsNothing);
+    expect(find.text('Purchase recorded.'), findsNothing);
+    expect(h.directPurchases.creates, 0);
+  });
+
+  testWidgets('completed Direct purchase shows the recorded notice', (
+    tester,
+  ) async {
+    bigScreen(tester);
+    final h = _Harness();
+    await pump(tester, h);
+
+    await tester.tap(find.text('Direct purchase'));
+    await tester.pumpAndSettle();
+
+    // Step 1: one item row.
+    await tester.tap(find.text('Select Item'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Flour'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), '2');
+    await tester.enterText(fields.at(1), '10.50');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+
+    // Step 2: store.
+    await tester.tap(find.text('Main'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+
+    // Step 3: payment + confirm.
+    await tester.tap(find.text('Cash'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm Purchase'));
+    await tester.pumpAndSettle();
+
+    expect(h.directPurchases.creates, 1);
+    expect(find.text('Purchase recorded.'), findsOneWidget);
   });
 }

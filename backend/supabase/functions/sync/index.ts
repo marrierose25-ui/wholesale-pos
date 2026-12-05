@@ -145,6 +145,11 @@ const PULL_TABLES: Record<string, { from: string; select: string }> = {
   purchase_order_lines: { from: "purchase_order_lines", select: "*" },
   purchase_receipts: { from: "purchase_receipts", select: "*" },
   purchase_receipt_lines: { from: "purchase_receipt_lines", select: "*" },
+  // Direct purchases: posted buy-and-stock transactions with no order.
+  // Lines ride the purchase aggregate on upload and are also exposed for
+  // pull consumers, same shape as receipts.
+  direct_purchases: { from: "direct_purchases", select: "*" },
+  direct_purchase_lines: { from: "direct_purchase_lines", select: "*" },
   inventory_sync_conflicts: {
     from: "inventory_sync_conflicts",
     select:
@@ -217,6 +222,9 @@ const ENTITY_ALIAS: Record<string, string> = {
   purchase_receipts: "purchase_receipt",
   purchase_receipt: "purchase_receipt",
   purchaseReceipts: "purchase_receipt",
+  direct_purchases: "direct_purchase",
+  direct_purchase: "direct_purchase",
+  directPurchases: "direct_purchase",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is
@@ -252,6 +260,10 @@ const MUTABLE_ENTITIES = new Set([
   // A posted receipt is immutable, but staging it mutable is harmless: the
   // server apply is idempotent on receipt id and rejects identity changes.
   "purchase_receipt",
+  // A posted direct purchase is a ledger row: once staged, a duplicate push
+  // must NOT replace the payload — a deferred purchase awaiting its store or
+  // products keeps its original request, and the server apply rejects any
+  // identity change anyway.
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).

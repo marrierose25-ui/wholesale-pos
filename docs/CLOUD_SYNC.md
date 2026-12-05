@@ -698,3 +698,42 @@ counter with TTL). This is a real decision for scale, not a bug.
   regresses below local progress except to CANCELLED; received quantities
   take MAX(local, cloud) so own pending receipts are not regressed — the
   stock effect itself arrives once via the cloud_seq movement watermark.
+
+## Direct purchases (schema v33 / migration 20261222000000)
+
+- Entities: `direct_purchase` outbox type; staged IMMUTABLE — absent from
+  both `MUTABLE_ENTITIES` (edge function) and `SyncEntities.mutable`
+  (contract mirror). A posted purchase is a ledger row, so a duplicate
+  push never replaces the staged payload, and a deferred purchase
+  awaiting its store/products keeps its original request (the
+  PENDING-row grant refresh still applies). `direct_purchase_lines` are
+  carried inside the same payload (`payloadKeys`), so the header, its
+  lines, and the stock legs travel as one staged aggregate.
+- Pull order: `direct_purchases` → `direct_purchase_lines`, both in the
+  inventory pull group before `stock_movements`; the purchase's
+  `PURCHASE_RECEIPT` operation header (`dp-<purchaseId>`) and movement
+  legs arrive via the `stock_operations` feed like any other posting.
+- `pos_apply_direct_purchase` is the sole server apply path: it
+  validates the payment method (`CASH`/`BANK`/`LOAN`), `POSTED` status,
+  actor and store references, and every line (positive milliunits,
+  non-negative minor-unit cost, non-empty name/unit snapshots, existing
+  product) BEFORE writing anything — all inside the apply transaction.
+- Idempotency: same purchase id + identical content returns quietly;
+  same id + different content raises an identity conflict. Deterministic
+  movement ids (`dp-<purchaseId>:mv:<seq>`) make replay a no-op, and the
+  stock effect delegates to `pos_apply_stock_operation` — the single
+  authoritative balance path shared with sales and receipts.
+- Attribution: the stored `purchased_by` and the stock-operation actor
+  are the verified grant actor resolved by `pos_resolve_actor_grant`,
+  never the payload's `purchased_by` — a same-tenant id in the payload
+  cannot re-attribute the purchase, and a deferred row whose grant was
+  refreshed by a later pusher still converges instead of rejecting.
+- Defer-on-missing-deps: if the store or any line's product has not
+  landed yet, the mirror row stays `PENDING` with `DEFERRED:` apply
+  error rather than failing permanently.
+- Local side: `SqfliteDirectPurchaseRepository.createPurchase` writes the
+  header, lines, POSTED `stock_operations` row, movements, balance
+  deltas, audit and the sole `direct_purchase` outbox entry in one
+  transaction; caller-supplied `purchaseId` makes confirm retries
+  idempotent. `sync_pull_applier` applies pulled purchases
+  insert-or-ignore with line snapshots preserved.

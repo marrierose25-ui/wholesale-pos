@@ -113,6 +113,14 @@ class DataExporter {
     final inventorySyncConflicts = await db.query('inventory_sync_conflicts');
     final inventoryStockAdjustments =
         await db.query('inventory_stock_adjustments');
+    // v31 stock operations and v33 direct purchases are business records.
+    // stock_movements.operation_id references stock_operations, so the
+    // operation headers (and their stocktake lines) must travel with the
+    // backup or a restored ledger would violate its foreign keys.
+    final stockOperations = await db.query('stock_operations');
+    final stocktakeLines = await db.query('stocktake_lines');
+    final directPurchases = await db.query('direct_purchases');
+    final directPurchaseLines = await db.query('direct_purchase_lines');
     // Product photos are BLOBs (schema 25); export them base64-encoded like
     // the proof photos above so a JSON backup round-trips the image bytes.
     final productImages = <Map<String, dynamic>>[
@@ -149,6 +157,10 @@ class DataExporter {
       'stock_movements': stockMovements,
       'inventory_sync_conflicts': inventorySyncConflicts,
       'inventory_stock_adjustments': inventoryStockAdjustments,
+      'stock_operations': stockOperations,
+      'stocktake_lines': stocktakeLines,
+      'direct_purchases': directPurchases,
+      'direct_purchase_lines': directPurchaseLines,
       'product_images': productImages,
     };
 

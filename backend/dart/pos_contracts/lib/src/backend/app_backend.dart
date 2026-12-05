@@ -5,6 +5,7 @@ import '../repositories/finance_repository.dart';
 import '../repositories/inventory_repository.dart';
 import '../repositories/picklist_repository.dart';
 import '../repositories/product_repository.dart';
+import '../repositories/direct_purchase_repository.dart';
 import '../repositories/purchase_order_repository.dart';
 import '../repositories/purchase_receipt_repository.dart';
 import '../repositories/supplier_repository.dart';
@@ -70,6 +71,12 @@ abstract class AppBackend {
   SupplierRepository? get suppliers => null;
   PurchaseOrderRepository? get purchaseOrders => null;
   PurchaseReceiptRepository? get purchaseReceipts => null;
+
+  /// Direct Purchase: immediate buy-and-stock transactions with no
+  /// purchase-order step. Deliberately independent of the supplier / order /
+  /// receipt repositories above — a backend may support it without the
+  /// rest of procurement. Null by default: no repository, no UI.
+  DirectPurchaseRepository? get directPurchases => null;
 
   /// Persists the opaque "stay signed in" session.
   SessionStore get session;

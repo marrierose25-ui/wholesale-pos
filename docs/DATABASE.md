@@ -267,7 +267,7 @@ Finance entries are completely separate from sales: completing one never affects
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `31`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `33`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -299,6 +299,8 @@ Finance entries are completely separate from sales: completing one never affects
 - v29: cloud-authoritative baseline — `store_inventory.cloud_on_hand_milliunits`, `stock_movements.status` (`PENDING`/`APPLIED`/`REJECTED`), the `inventory_sync_conflicts` table, and a one-time backfill projecting the cloud baseline from the current balance minus unacknowledged local movements
 - v31: stock operations — generalized `stock_movements` (nullable sale refs, `operation_id`, eight directional kinds) plus `stock_operations` and `stocktake_lines`
 - v30: physical stock reconciliation — `inventory_sync_conflicts.counted_on_hand_milliunits` and the immutable `inventory_stock_adjustments` ledger
+- v32: procurement — `suppliers`, `purchase_orders`/`purchase_order_lines`, `purchase_receipts`/`purchase_receipt_lines`; `stock_operations.kind` gains `PURCHASE_RECEIPT` (header table rebuilt, rows preserved)
+- v33: direct purchases — `direct_purchases` + `direct_purchase_lines`, an immediate buy-and-stock transaction with no supplier and no purchase order; its stock effect rides a `PURCHASE_RECEIPT` stock operation written in the same transaction
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -338,7 +340,7 @@ recorded in `docs/architecture/verification-history.md`.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through 31 are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through 33 are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
 Schema v25 added the inventory foundation; v26 added photo update timestamps;
@@ -349,7 +351,12 @@ empty ledger, while a v28 backup missing the ledger is rejected rather than
 silently losing idempotency identities. Schema v29 adds
 `inventory_sync_conflicts` and v30 adds `inventory_stock_adjustments`; backups
 at those versions must carry the corresponding keys or they are rejected, and
-older backups restore both tables empty.
+older backups restore both tables empty. The exporter learned the remaining
+operation/purchase tables at v33: `stock_operations`, `stocktake_lines`,
+`direct_purchases` and `direct_purchase_lines` are now exported and restored
+(ordered children-before-parents so `stock_movements.operation_id` and the
+purchase/line foreign keys hold); a v33 backup missing any of the four keys
+is rejected, while pre-v33 backups restore them empty.
 
 ## Restore limitation (by design)
 
@@ -367,3 +374,32 @@ gains `PURCHASE_RECEIPT`. Quantities are milliunits, money minor units.
 `received_milliunits <= ordered_milliunits` is a CHECK; one receipt line
 per order line per receipt (UNIQUE). Cloud counterparts land in
 `20261220000000_procurement_sync.sql`.
+
+## Schema v33 — direct purchases (local)
+
+`direct_purchases` (store, payment method `CASH`/`BANK`/`LOAN`, notes,
+`POSTED` status, purchaser, timestamps) and `direct_purchase_lines`
+(product id plus `product_name`/`unit` snapshots, positive
+`quantity_milliunits`, non-negative `unit_cost_minor_units`, unique
+`line_no` per purchase). A direct purchase is an immediate buy-and-stock
+transaction: `SqfliteDirectPurchaseRepository.createPurchase` writes the
+header, lines, a POSTED `stock_operations` row (`dp-<purchaseId>`,
+kind `PURCHASE_RECEIPT`), the deterministic `{opId}:mv:{seq}` movements,
+balance updates, audit and the sole `direct_purchase` outbox entry — all
+in one transaction. Caller-supplied `purchaseId` makes retries
+idempotent: replay compares the COMPLETE purchase identity — header
+(store, method, trimmed notes, purchaser) plus every line in `line_no`
+order on product, quantity and unit cost — and any difference is an
+idempotency conflict, never silent success. `purchased_at` is generated
+at post time and name/unit snapshots are catalogue-derived, so neither
+is part of the local request identity (the cloud apply additionally
+validates the snapshot fields its payload carries). Before the transaction opens the full request is also written
+to the `settings` table under `pending_direct_purchases` (same convention
+as `pending_owner_actions`), so an app restart can distinguish a
+committed purchase from one that never posted via
+`recoverPendingPurchases()`. Recovery is read-only: committed intents are
+reported on every pass until the owning flow delivers the outcome and
+calls `discardPendingPurchase`, so a crash between commit and UI
+acknowledgement is never lost or duplicated; the record travels with JSON
+backups through the `settings` export. Cloud counterparts land in
+`20261222000000_direct_purchase_sync.sql`.

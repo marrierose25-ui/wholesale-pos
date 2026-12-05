@@ -47,10 +47,12 @@ class SyncApplyReport {
   final int stocktakeLines;
 
   /// Procurement entities applied from the cloud: suppliers, purchase
-  /// orders and their lines, posted receipts and receipt lines.
+  /// orders and their lines, posted receipts and receipt lines, and direct
+  /// purchases with their lines.
   final int suppliers;
   final int purchaseOrders;
   final int purchaseReceipts;
+  final int directPurchases;
   /// Inventory conflict records synchronized from the cloud.
   final int inventoryConflicts;
   /// Physical on-hand reconciliation adjustments applied from the cloud.
@@ -82,6 +84,7 @@ class SyncApplyReport {
     this.suppliers = 0,
     this.purchaseOrders = 0,
     this.purchaseReceipts = 0,
+    this.directPurchases = 0,
     this.inventoryConflicts = 0,
     this.inventoryStockAdjustments = 0,
     this.productImages = 0,
@@ -111,6 +114,7 @@ class SyncApplyReport {
       suppliers +
       purchaseOrders +
       purchaseReceipts +
+      directPurchases +
       inventoryConflicts +
       inventoryStockAdjustments +
       productImages;
@@ -136,6 +140,7 @@ class SyncApplyReport {
     suppliers: suppliers + other.suppliers,
     purchaseOrders: purchaseOrders + other.purchaseOrders,
     purchaseReceipts: purchaseReceipts + other.purchaseReceipts,
+    directPurchases: directPurchases + other.directPurchases,
     inventoryConflicts: inventoryConflicts + other.inventoryConflicts,
     inventoryStockAdjustments: inventoryStockAdjustments + other.inventoryStockAdjustments,
     productImages: productImages + other.productImages,
@@ -220,6 +225,7 @@ class SyncPullApplier {
         suppliers = 0,
         purchaseOrders = 0,
         purchaseReceipts = 0,
+        directPurchases = 0,
         inventoryConflicts = 0,
         inventoryStockAdjustments = 0,
         productImages = 0,
@@ -303,6 +309,14 @@ class SyncPullApplier {
         page.changes['purchase_receipts'] ?? const [],
         page.changes['purchase_receipt_lines'] ?? const [],
       );
+      // Direct purchases land with the other posted procurement documents,
+      // before stock_movements so their PURCHASE_RECEIPT movements always
+      // find their operation header and stock rows.
+      directPurchases = await _applyDirectPurchases(
+        txn,
+        page.changes['direct_purchases'] ?? const [],
+        page.changes['direct_purchase_lines'] ?? const [],
+      );
       // Movements foreign-key their sale line. Applying them after sale_items
       // also guarantees an ordered restoration always sees its deduction.
       stockMovements = await _applyStockMovements(
@@ -355,6 +369,7 @@ class SyncPullApplier {
       suppliers: suppliers,
       purchaseOrders: purchaseOrders,
       purchaseReceipts: purchaseReceipts,
+      directPurchases: directPurchases,
       inventoryConflicts: inventoryConflicts,
       inventoryStockAdjustments: inventoryStockAdjustments,
       productImages: productImages,
@@ -1804,6 +1819,90 @@ class SyncPullApplier {
     return count;
   }
 
+  /// Direct purchases and their lines are immutable once posted:
+  /// insert-or-ignore is the whole apply. The stock effect arrives
+  /// separately through the stock_movements feed (cloud_seq watermark) —
+  /// never re-applied here.
+  Future<int> _applyDirectPurchases(
+    Transaction txn,
+    List<Map<String, dynamic>> purchases,
+    List<Map<String, dynamic>> lines,
+  ) async {
+    var count = 0;
+    for (final row in purchases) {
+      final id = _str(row['id']);
+      final storeId = _str(row['store_id']);
+      final method = _str(row['payment_method']);
+      final purchasedBy = _str(row['purchased_by']);
+      final purchasedAt = _localIso(row['purchased_at']);
+      if (id == null ||
+          storeId == null ||
+          method == null ||
+          !{'CASH', 'BANK', 'LOAN'}.contains(method) ||
+          purchasedBy == null ||
+          purchasedAt == null) {
+        throw StateError('Cloud returned an invalid direct purchase.');
+      }
+      await _ensureUser(txn, purchasedBy);
+      await txn.rawInsert('''
+        INSERT OR IGNORE INTO direct_purchases (
+          id, store_id, payment_method, notes, status,
+          purchased_by, purchased_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ''', [
+        id,
+        storeId,
+        method,
+        _str(row['notes']),
+        _str(row['status']) ?? 'POSTED',
+        purchasedBy,
+        purchasedAt,
+        _localIso(row['created_at']) ?? purchasedAt,
+      ]);
+      count++;
+    }
+    for (final row in lines) {
+      final id = _str(row['id']);
+      final purchaseId = _str(row['purchase_id']);
+      final productId = _str(row['product_id']);
+      final productName = _str(row['product_name']);
+      final unit = _str(row['unit']);
+      final qty = _nullableInt(row['quantity_milliunits']);
+      final cost = _nullableInt(row['unit_cost_minor_units']);
+      final lineNo = _nullableInt(row['line_no']);
+      if (id == null ||
+          purchaseId == null ||
+          productId == null ||
+          productName == null ||
+          unit == null ||
+          qty == null ||
+          qty <= 0 ||
+          cost == null ||
+          cost < 0 ||
+          lineNo == null ||
+          lineNo <= 0) {
+        throw StateError('Cloud returned an invalid purchase line.');
+      }
+      await txn.rawInsert('''
+        INSERT OR IGNORE INTO direct_purchase_lines (
+          id, purchase_id, line_no, product_id, product_name, unit,
+          quantity_milliunits, unit_cost_minor_units
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ''', [
+        id,
+        purchaseId,
+        lineNo,
+        productId,
+        productName,
+        unit,
+        qty,
+        cost,
+      ]);
+      count++;
+    }
+    return count;
+  }
+
   /// Stock operation headers. DRAFT -> POSTED/CANCELLED is the only legal
   /// transition, so a replayed older payload can never reopen or undo a
   /// posted operation; POSTED and CANCELLED are terminal locally just as
@@ -2868,6 +2967,10 @@ class CloudSyncPuller {
     'shifts',
     'sales',
     'sale_items',
+    // Posted procurement documents land before stock_movements so their
+    // PURCHASE_RECEIPT movements always find operation headers and stock.
+    'direct_purchases',
+    'direct_purchase_lines',
     'stock_movements',
     'inventory_sync_conflicts',
     'inventory_stock_adjustments',

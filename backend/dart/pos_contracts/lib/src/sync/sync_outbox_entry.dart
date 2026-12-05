@@ -94,6 +94,7 @@ abstract final class SyncEntities {
   static const String supplier = 'supplier';
   static const String purchaseOrder = 'purchase_order';
   static const String purchaseReceipt = 'purchase_receipt';
+  static const String directPurchase = 'direct_purchase';
 
   /// Master data: the newest payload wins, so a later edit of the same id must
   /// replace what is already staged rather than be dropped as a duplicate.
@@ -121,6 +122,10 @@ abstract final class SyncEntities {
     supplier,
     purchaseOrder,
     purchaseReceipt,
+    // A posted direct purchase is a ledger row: once staged, a duplicate
+    // push must not replace the payload — the server apply is idempotent on
+    // purchase id and rejects identity changes, so immutable staging is the
+    // consistent classification (matches the edge function's mutable set).
   };
 
   /// Payload key each entity type is filed under, so the gateway and the
@@ -143,6 +148,7 @@ abstract final class SyncEntities {
     supplier: 'supplier',
     purchaseOrder: 'purchase_order',
     purchaseReceipt: 'purchase_receipt',
+    directPurchase: 'direct_purchase',
   };
 }
 

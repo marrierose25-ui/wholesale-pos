@@ -1,0 +1,413 @@
+import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
+
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/inventory.dart';
+
+import '../sync/sync_outbox.dart';
+import 'feature_gate.dart';
+import 'pending_direct_purchases.dart';
+import 'stock_posting.dart';
+
+/// SQLite [DirectPurchaseRepository].
+///
+/// [createPurchase] is the single atomic boundary for a direct purchase:
+/// in ONE transaction it writes the purchase, its lines (with product
+/// name/unit snapshots), a POSTED `stock_operations` header of kind
+/// PURCHASE_RECEIPT, the immutable PURCHASE_RECEIPT movements, the
+/// `store_inventory` balance updates, audit rows and the sync outbox
+/// entry. Any failure rolls everything back — a purchase can never exist
+/// without its stock having moved, and the purchase aggregate is the SOLE
+/// outbox owner for that posting (no separate stock_operation event is
+/// enqueued).
+///
+/// Idempotency: callers may pass [purchaseId]; a repeated post with the
+/// same id returns the existing purchase. The confirm screen generates one
+/// id per draft so retries and double-taps converge. Movement ids are
+/// deterministic (`{operationId}:mv:{seq}`) so cloud replay converges.
+class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
+  final Database _db;
+
+  SqfliteDirectPurchaseRepository(this._db);
+
+  static const _uuid = Uuid();
+  final StockPosting _posting = StockPosting(_uuid);
+
+  static const _paymentMethods = {'CASH', 'BANK', 'LOAN'};
+
+  @override
+  Future<DirectPurchase> createPurchase({
+    required String storeId,
+    required String paymentMethod,
+    required List<DirectPurchaseLineInput> lines,
+    String? notes,
+    String? purchaseId,
+    required String userId,
+  }) async {
+    if (lines.isEmpty) {
+      throw Exception('A purchase needs at least one line.');
+    }
+    final method = paymentMethod.trim().toUpperCase();
+    if (!_paymentMethods.contains(method)) {
+      throw Exception('Unknown payment method.');
+    }
+
+    // Durable intent BEFORE the transaction opens: if the app dies between
+    // commit and the UI acknowledgement, restart recovery can still tell a
+    // committed purchase (same id exists) from one that never posted, and a
+    // retry reuses this exact id and payload. The record is NOT cleared
+    // here — it survives commit on purpose and is resolved by
+    // [recoverPendingPurchases] or [discardPendingPurchase].
+    final purchaseDbId = purchaseId ?? _uuid.v4();
+    await PendingDirectPurchases.upsert(
+      _db,
+      PendingDirectPurchase(
+        purchaseId: purchaseDbId,
+        storeId: storeId,
+        paymentMethod: method,
+        notes: notes,
+        userId: userId,
+        lines: lines,
+        // Explicit UTC: purchased_at/created_at and every derived stock
+        // timestamp must name the same absolute instant the cloud's
+        // timestamptz columns will store, regardless of device timezone.
+        createdAt: DateTime.now().toUtc(),
+      ),
+    );
+
+    return _db.transaction((txn) async {
+      await requireFeature(txn, userId, feature: 'inventory');
+
+      // Idempotent replay: an existing purchase with this id returns
+      // only when the COMPLETE request identity matches — header (store,
+      // method, normalized notes, purchaser) plus every line in order
+      // (product, quantity, unit cost). Anything else is an idempotency
+      // conflict, never silent success.
+      final existing = await _purchaseOrNull(txn, purchaseDbId);
+      if (existing != null) {
+        _requireIdenticalPurchase(
+          existing,
+          storeId: storeId,
+          paymentMethod: method,
+          notes: notes,
+          userId: userId,
+          lines: lines,
+        );
+        return existing;
+      }
+
+      await _posting.requireLiveStore(txn, storeId);
+
+      // Validate every line BEFORE writing anything: positive qty,
+      // non-negative price, existing active product. The same product may
+      // legitimately appear on several rows (bought at different prices),
+      // so there is deliberately no duplicate-product rejection.
+      final products = <String, Map<String, Object?>>{};
+      for (final input in lines) {
+        if (input.quantityMilliunits <= 0) {
+          throw Exception('Purchase quantities must be positive.');
+        }
+        if (input.unitCostMinorUnits < 0) {
+          throw Exception('Purchase prices cannot be negative.');
+        }
+        if (products.containsKey(input.productId)) continue;
+        final rows = await txn.query(
+          'products',
+          columns: ['id', 'name', 'unit', 'is_active'],
+          where: 'id = ? AND is_active = 1',
+          whereArgs: [input.productId],
+          limit: 1,
+        );
+        if (rows.isEmpty) {
+          throw Exception('Product not found or inactive: ${input.productId}');
+        }
+        products[input.productId] = rows.first;
+      }
+
+      // Explicit UTC so the stored instant matches the cloud timestamptz
+      // representation exactly (no device-timezone offset ambiguity).
+      final now = DateTime.now().toUtc();
+      final nowIso = now.toIso8601String();
+      final operationId = 'dp-$purchaseDbId';
+
+      await txn.insert('direct_purchases', {
+        'id': purchaseDbId,
+        'store_id': storeId,
+        'payment_method': method,
+        'notes': _blankToNull(notes),
+        'status': 'POSTED',
+        'purchased_by': userId,
+        'purchased_at': nowIso,
+        'created_at': nowIso,
+      });
+
+      // Stock operation header — the purchase aggregate owns it.
+      await txn.insert('stock_operations', {
+        'id': operationId,
+        'kind': 'PURCHASE_RECEIPT',
+        'status': 'POSTED',
+        'store_id': storeId,
+        'to_store_id': null,
+        'notes': 'direct purchase $purchaseDbId',
+        'created_by': userId,
+        'created_at': nowIso,
+        'posted_at': nowIso,
+      });
+
+      var seq = 0;
+      var lineNo = 0;
+      for (final input in lines) {
+        lineNo++;
+        final product = products[input.productId]!;
+        await txn.insert('direct_purchase_lines', {
+          'id': _uuid.v4(),
+          'purchase_id': purchaseDbId,
+          'line_no': lineNo,
+          'product_id': input.productId,
+          // Snapshots: history must not depend on the catalogue keeping
+          // its current name/unit forever.
+          'product_name': product['name'] as String,
+          'unit': product['unit'] as String,
+          'quantity_milliunits': input.quantityMilliunits,
+          'unit_cost_minor_units': input.unitCostMinorUnits,
+        });
+
+        // Stock posting through the shared primitive: creates the
+        // destination stock row when needed and writes the immutable
+        // PURCHASE_RECEIPT movement.
+        final stock = await _posting.stockRowOrCreate(
+          txn,
+          storeId,
+          input.productId,
+        );
+        await _posting.applyBalanceDelta(
+          txn,
+          stock: stock,
+          deltaMilliunits: input.quantityMilliunits,
+          kind: 'PURCHASE_RECEIPT',
+          quantityMilliunits: input.quantityMilliunits,
+          operationId: operationId,
+          seq: seq++,
+          userId: userId,
+          occurredAt: now,
+        );
+      }
+
+      await _posting.audit(
+        txn,
+        userId,
+        'DIRECT_PURCHASE_POSTED',
+        'purchase $purchaseDbId store $storeId method $method '
+        'lines=${lines.length}',
+      );
+      await _enqueue(txn, purchaseDbId);
+      return _requirePurchase(txn, purchaseDbId);
+    });
+  }
+
+  @override
+  Future<DirectPurchaseRecovery> recoverPendingPurchases() async {
+    // Read-only classification: committed intents are RETURNED but their
+    // records are kept until the caller acknowledges the outcome through
+    // [discardPendingPurchase] — recovery itself must never delete a
+    // committed intent before the user has been told.
+    final intents = await PendingDirectPurchases.load(_db);
+    if (intents.isEmpty) return const DirectPurchaseRecovery();
+    final committed = <DirectPurchase>[];
+    final pending = <PendingDirectPurchase>[];
+    for (final intent in intents) {
+      final purchase = await _purchaseOrNull(_db, intent.purchaseId);
+      if (purchase == null) {
+        pending.add(intent);
+      } else {
+        committed.add(purchase);
+      }
+    }
+    return DirectPurchaseRecovery(committed: committed, pending: pending);
+  }
+
+  @override
+  Future<void> discardPendingPurchase(String purchaseId) =>
+      PendingDirectPurchases.remove(_db, purchaseId);
+
+  @override
+  Future<List<DirectPurchase>> getPurchases({
+    String? storeId,
+    int limit = 200,
+  }) async {
+    final rows = await _db.query(
+      'direct_purchases',
+      where: storeId == null ? null : 'store_id = ?',
+      whereArgs: storeId == null ? null : [storeId],
+      orderBy: 'purchased_at DESC, rowid DESC',
+      limit: limit,
+    );
+    return [for (final r in rows) await _hydrate(_db, r)];
+  }
+
+  @override
+  Future<DirectPurchase?> getPurchase(String id) async {
+    final rows = await _db.query(
+      'direct_purchases',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return _hydrate(_db, rows.first);
+  }
+
+  @override
+  Future<List<DirectPurchaseLine>> getPurchaseLines(
+    String purchaseId,
+  ) async {
+    final rows = await _db.query(
+      'direct_purchase_lines',
+      where: 'purchase_id = ?',
+      whereArgs: [purchaseId],
+      orderBy: 'line_no ASC',
+    );
+    return [for (final r in rows) DirectPurchaseLine.fromMap(r)];
+  }
+
+  // ------------------------------------------------------------------
+  // Internals
+  // ------------------------------------------------------------------
+
+  Future<DirectPurchase?> _purchaseOrNull(
+    DatabaseExecutor txn,
+    String id,
+  ) async {
+    final rows = await txn.query(
+      'direct_purchases',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return _hydrate(txn, rows.first);
+  }
+
+  Future<DirectPurchase> _requirePurchase(
+    DatabaseExecutor txn,
+    String id,
+  ) async {
+    final purchase = await _purchaseOrNull(txn, id);
+    if (purchase == null) throw Exception('Purchase not found.');
+    return purchase;
+  }
+
+  /// The purchase aggregate is the SOLE outbox owner for its stock posting:
+  /// the payload carries the purchase, its lines, the stock-operation
+  /// header and the movements it produced — never a second
+  /// stock_operation event.
+  Future<void> _enqueue(DatabaseExecutor txn, String purchaseId) async {
+    final purchases = await txn.query(
+      'direct_purchases',
+      where: 'id = ?',
+      whereArgs: [purchaseId],
+      limit: 1,
+    );
+    if (purchases.isEmpty) return;
+    final lines = await txn.query(
+      'direct_purchase_lines',
+      where: 'purchase_id = ?',
+      whereArgs: [purchaseId],
+      orderBy: 'line_no ASC',
+    );
+    final operationId = 'dp-$purchaseId';
+    final ops = await txn.query(
+      'stock_operations',
+      where: 'id = ?',
+      whereArgs: [operationId],
+      limit: 1,
+    );
+    final movements = await txn.query(
+      'stock_movements',
+      where: 'operation_id = ?',
+      whereArgs: [operationId],
+      orderBy: 'rowid ASC',
+    );
+    await SyncOutbox.upsert(
+      txn,
+      entityType: SyncEntities.directPurchase,
+      entityId: purchaseId,
+      payload: {
+        'direct_purchase': purchases.first,
+        'direct_purchase_lines': lines,
+        'stock_operation': ops.isEmpty ? null : ops.first,
+        'stock_movements': movements,
+      },
+    );
+  }
+
+  Future<DirectPurchase> _hydrate(
+    DatabaseExecutor executor,
+    Map<String, Object?> row,
+  ) async {
+    final purchase = DirectPurchase.fromMap(row);
+    final lineRows = await executor.query(
+      'direct_purchase_lines',
+      where: 'purchase_id = ?',
+      whereArgs: [purchase.id],
+      orderBy: 'line_no ASC',
+    );
+    return DirectPurchase(
+      id: purchase.id,
+      storeId: purchase.storeId,
+      paymentMethod: purchase.paymentMethod,
+      notes: purchase.notes,
+      status: purchase.status,
+      purchasedBy: purchase.purchasedBy,
+      purchasedAt: purchase.purchasedAt,
+      createdAt: purchase.createdAt,
+      lines: [for (final l in lineRows) DirectPurchaseLine.fromMap(l)],
+    );
+  }
+
+  /// Complete purchase-identity check for idempotent replay. Purchase
+  /// identity is the original REQUEST, not database bookkeeping:
+  ///   * header: store, payment method, notes (trimmed, empty == null on
+  ///     both sides via [_blankToNull]) and purchaser;
+  ///   * lines: compared POSITIONALLY — `line_no` order is persisted
+  ///     business identity, so a reordered line set conflicts — on
+  ///     product id, quantity and unit cost per position.
+  /// `purchased_at`/`created_at` are generated at post time and are not
+  /// request fields; product-name/unit snapshots are derived from the
+  /// catalogue at post time and are not part of the request either (the
+  /// cloud apply validates the snapshot fields its payload carries).
+  static void _requireIdenticalPurchase(
+    DirectPurchase existing, {
+    required String storeId,
+    required String paymentMethod,
+    required String? notes,
+    required String userId,
+    required List<DirectPurchaseLineInput> lines,
+  }) {
+    final sameHeader = existing.storeId == storeId &&
+        existing.paymentMethod == paymentMethod &&
+        _blankToNull(existing.notes) == _blankToNull(notes) &&
+        existing.purchasedBy == userId;
+    var sameLines = existing.lines.length == lines.length;
+    if (sameLines) {
+      for (var i = 0; i < lines.length; i++) {
+        final e = existing.lines[i];
+        final n = lines[i];
+        if (e.productId != n.productId ||
+            e.quantityMilliunits != n.quantityMilliunits ||
+            e.unitCostMinorUnits != n.unitCostMinorUnits) {
+          sameLines = false;
+          break;
+        }
+      }
+    }
+    if (!sameHeader || !sameLines) {
+      throw Exception('Purchase id belongs to a different transaction.');
+    }
+  }
+
+  static String? _blankToNull(String? v) {
+    final t = v?.trim();
+    return (t == null || t.isEmpty) ? null : t;
+  }
+}

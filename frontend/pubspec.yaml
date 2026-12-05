@@ -158,6 +158,18 @@ flutter:
           weight: 500
         - asset: assets/fonts/GeistMono-SemiBold.ttf
           weight: 600
+    # Outfit is scoped to the Direct Purchase screens only; the rest of the
+    # app stays on Geist. Same bundled-TTF approach — no runtime fetch.
+    - family: Outfit
+      fonts:
+        - asset: assets/fonts/Outfit-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Outfit-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Outfit-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Outfit-Bold.ttf
+          weight: 700
 
   # To add custom fonts to your application, add a fonts section here,
   # in this "flutter" section. Each entry in this list should have a

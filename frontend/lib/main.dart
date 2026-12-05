@@ -1109,6 +1109,7 @@ class _MainLayoutState extends State<MainLayout> {
         purchaseOrderRepository: nativeBackend.purchaseOrders,
         purchaseReceiptRepository: nativeBackend.purchaseReceipts,
         productRepository: widget.productRepository,
+        directPurchaseRepository: nativeBackend.directPurchases,
         onDataChanged: _wakeSync,
       ),
     );
