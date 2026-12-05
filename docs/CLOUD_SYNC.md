@@ -585,6 +585,42 @@ page with a `{seq}` cursor, attach cloud sequence to an existing local movement
 without applying its delta twice, and refuse snapshots that would overwrite a
 newer movement-adjusted balance or an unsynchronized local movement.
 
+### Stock operations (schema v31 / migration 20261219)
+
+Non-sale stock work — adjustments, store-to-store transfers and physical
+stocktakes — syncs as one `stock_operation` entity per operation. The outbox
+payload is an aggregate: `stock_operation` (header), `stocktake_lines` (count
+snapshots) and `stock_movements` (the immutable legs the operation produced,
+ids `{operation_id}:mv:{seq}`). `stock_operation` is a mutable entity because a
+stocktake moves `DRAFT -> POSTED`/`CANCELLED`; `POSTED` and `CANCELLED` are
+terminal on both device and server, so a stale replay can never regress or
+re-open an operation.
+
+`pos_apply_stock_operation` applies the aggregate atomically inside the
+per-row `pos_sync_apply` block: header upsert with immutable-identity check,
+count lines insert-or-ignore, then for `POSTED` operations each movement is
+inserted with a fresh `cloud_seq` under the same `pos_stock_movement_sequence`
+advisory lock `pos_apply_stock_movement` uses, and `store_inventory` is updated
+in the same transaction. Deterministic movement ids make delivery and replay
+idempotent; a negative resulting balance or an identity mismatch rejects the
+whole entity — nothing partially applies.
+
+Dependency deferral mirrors the sale path: the branch keeps the mirror row
+`PENDING` while a referenced store, stock row or product has not landed, and
+applies it on a later pass. `TRANSFER_IN` is exempt from the stock-row check —
+the helper creates the destination `store_inventory` row itself (inheriting the
+source reorder threshold), exactly as the local repository does, so every
+device converges on the same row.
+
+Pull ordering is `stock_operations`, `stocktake_lines`, then `stock_movements`.
+Operation movements carry `operation_id`, nullable sale refs and the same
+`cloud_seq` watermark discipline as sale movements; a device that originated
+the operation reconciles its own `PENDING` rows to `APPLIED` instead of
+double-counting, and `TRANSFER_IN` to an unstocked pair creates the local stock
+row the same way the cloud did. `stock_operations`/`stocktake_lines` are pulled
+as ordinary tenant-scoped tables; downloaded rows never enqueue outbound
+writes.
+
 ### Void restoration
 
 Owner-authorized direct and approved voids call the same idempotent restoration
@@ -632,3 +668,72 @@ attacker is slowed but not stopped.
 isolate pool. If the tenant is targeted by sustained credential
 stuffing, deploy a durable rate limiter (Redis, or a Postgres-based
 counter with TTL). This is a real decision for scale, not a bug.
+
+## Procurement (schema v32 / migration 20261220000000)
+
+- Entities: `supplier`, `purchase_order`, `purchase_receipt` outbox types;
+  suppliers and orders are mutable (newest-wins), receipts are staged
+  mutable but server-idempotent.
+- Pull order: `suppliers` → `purchase_orders` → `purchase_order_lines` →
+  `purchase_receipts` → `purchase_receipt_lines`, all before
+  `stock_movements`; the receipt's `PURCHASE_RECEIPT` operation header
+  arrives via the `stock_operations` feed.
+- `pos_apply_purchase_receipt` is the sole server path for a receipt's
+  stock effect: it locks the PO row (serializing concurrent receipts),
+  validates lines against server-persisted `ordered/received` quantities,
+  inserts receipt + lines, delegates stock posting to
+  `pos_apply_stock_operation` (single authoritative balance path), then
+  recomputes received projections and PO status — all atomic.
+- Idempotency: receipt id + full line content must match or the apply
+  raises `PURCHASE_RECEIPT_IDENTITY_CONFLICT`; deterministic movement ids
+  (`rcpt-<receiptId>:mv:<seq>`) and existing-row checks make replay a
+  no-op. The order-row `FOR UPDATE` lock makes two receipts competing for
+  the last outstanding units serialize — the loser rejects.
+- `received_milliunits` is never trusted from the client; the server
+  recomputes it from inserted receipt lines. PO status derives from live
+  projections: any outstanding → PARTIALLY_RECEIVED, none → FULLY_RECEIVED.
+- Archived suppliers block new POs locally but never block receiving
+  against an already-ordered PO.
+- Pull: receipts/lines are insert-or-ignore (immutable); PO status never
+  regresses below local progress except to CANCELLED; received quantities
+  take MAX(local, cloud) so own pending receipts are not regressed — the
+  stock effect itself arrives once via the cloud_seq movement watermark.
+
+## Direct purchases (schema v33 / migration 20261222000000)
+
+- Entities: `direct_purchase` outbox type; staged IMMUTABLE — absent from
+  both `MUTABLE_ENTITIES` (edge function) and `SyncEntities.mutable`
+  (contract mirror). A posted purchase is a ledger row, so a duplicate
+  push never replaces the staged payload, and a deferred purchase
+  awaiting its store/products keeps its original request (the
+  PENDING-row grant refresh still applies). `direct_purchase_lines` are
+  carried inside the same payload (`payloadKeys`), so the header, its
+  lines, and the stock legs travel as one staged aggregate.
+- Pull order: `direct_purchases` → `direct_purchase_lines`, both in the
+  inventory pull group before `stock_movements`; the purchase's
+  `PURCHASE_RECEIPT` operation header (`dp-<purchaseId>`) and movement
+  legs arrive via the `stock_operations` feed like any other posting.
+- `pos_apply_direct_purchase` is the sole server apply path: it
+  validates the payment method (`CASH`/`BANK`/`LOAN`), `POSTED` status,
+  actor and store references, and every line (positive milliunits,
+  non-negative minor-unit cost, non-empty name/unit snapshots, existing
+  product) BEFORE writing anything — all inside the apply transaction.
+- Idempotency: same purchase id + identical content returns quietly;
+  same id + different content raises an identity conflict. Deterministic
+  movement ids (`dp-<purchaseId>:mv:<seq>`) make replay a no-op, and the
+  stock effect delegates to `pos_apply_stock_operation` — the single
+  authoritative balance path shared with sales and receipts.
+- Attribution: the stored `purchased_by` and the stock-operation actor
+  are the verified grant actor resolved by `pos_resolve_actor_grant`,
+  never the payload's `purchased_by` — a same-tenant id in the payload
+  cannot re-attribute the purchase, and a deferred row whose grant was
+  refreshed by a later pusher still converges instead of rejecting.
+- Defer-on-missing-deps: if the store or any line's product has not
+  landed yet, the mirror row stays `PENDING` with `DEFERRED:` apply
+  error rather than failing permanently.
+- Local side: `SqfliteDirectPurchaseRepository.createPurchase` writes the
+  header, lines, POSTED `stock_operations` row, movements, balance
+  deltas, audit and the sole `direct_purchase` outbox entry in one
+  transaction; caller-supplied `purchaseId` makes confirm retries
+  idempotent. `sync_pull_applier` applies pulled purchases
+  insert-or-ignore with line snapshots preserved.

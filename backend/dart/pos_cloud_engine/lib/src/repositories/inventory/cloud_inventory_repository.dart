@@ -1,7 +1,6 @@
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
-import 'package:pos_contracts/pos_contracts.dart' show PhoneNumber;
 
 import '../../api/cloud_api_client.dart';
 

@@ -90,6 +90,11 @@ abstract final class SyncEntities {
   static const String store = 'store';
   static const String storeInventory = 'store_inventory';
   static const String productImage = 'product_image';
+  static const String stockOperation = 'stock_operation';
+  static const String supplier = 'supplier';
+  static const String purchaseOrder = 'purchase_order';
+  static const String purchaseReceipt = 'purchase_receipt';
+  static const String directPurchase = 'direct_purchase';
 
   /// Master data: the newest payload wins, so a later edit of the same id must
   /// replace what is already staged rather than be dropped as a duplicate.
@@ -109,6 +114,18 @@ abstract final class SyncEntities {
     // A product photo is its own entity: image bytes never ride the product
     // payload, and a replaced photo re-stages newest-wins like any mutable row.
     productImage,
+    // A stocktake moves DRAFT -> POSTED/CANCELLED, so the newest payload wins;
+    // posted operations carry immutable movement rows the server applies once.
+    stockOperation,
+    // Suppliers archive/unarchive and orders move DRAFT -> ORDERED ->
+    // receiving states; newest-wins keeps pull consumers convergent.
+    supplier,
+    purchaseOrder,
+    purchaseReceipt,
+    // A posted direct purchase is a ledger row: once staged, a duplicate
+    // push must not replace the payload — the server apply is idempotent on
+    // purchase id and rejects identity changes, so immutable staging is the
+    // consistent classification (matches the edge function's mutable set).
   };
 
   /// Payload key each entity type is filed under, so the gateway and the
@@ -127,6 +144,11 @@ abstract final class SyncEntities {
     store: 'store',
     storeInventory: 'store_inventory',
     productImage: 'product_image',
+    stockOperation: 'stock_operation',
+    supplier: 'supplier',
+    purchaseOrder: 'purchase_order',
+    purchaseReceipt: 'purchase_receipt',
+    directPurchase: 'direct_purchase',
   };
 }
 

@@ -9,6 +9,8 @@ import '../../core/theme/app_design.dart';
 import 'product_wizard.dart';
 import 'stores_screen.dart';
 import 'inventory_conflicts_screen.dart';
+import 'stock_operations_screen.dart';
+import '../purchasing/purchasing_screen.dart';
 
 /// The Inventory tab: every product that holds stock, once each, with its
 /// per-store quantities and a risk-first status dot. The store filter
@@ -18,6 +20,20 @@ class InventoryScreen extends StatefulWidget {
   final InventoryRepository repository;
   final User? currentUser;
   final InventoryConflictRepository? conflictRepository;
+  final StockOperationsRepository? stockOperationsRepository;
+
+  /// Procurement repositories. All three must be present before the
+  /// Purchasing entry point renders — a backend without the feature
+  /// exposes no purchasing UI at all.
+  final SupplierRepository? supplierRepository;
+  final PurchaseOrderRepository? purchaseOrderRepository;
+  final PurchaseReceiptRepository? purchaseReceiptRepository;
+  final ProductRepository? productRepository;
+
+  /// Direct Purchase write boundary. Optional and independent of the
+  /// supplier/order/receipt repositories above: when present the Purchasing
+  /// hub shows its Direct purchase entry point.
+  final DirectPurchaseRepository? directPurchaseRepository;
 
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
@@ -27,6 +43,12 @@ class InventoryScreen extends StatefulWidget {
     required this.repository,
     this.currentUser,
     this.conflictRepository,
+    this.stockOperationsRepository,
+    this.supplierRepository,
+    this.purchaseOrderRepository,
+    this.purchaseReceiptRepository,
+    this.productRepository,
+    this.directPurchaseRepository,
     this.onDataChanged,
   });
 
@@ -84,6 +106,55 @@ class InventoryScreenState extends State<InventoryScreen> {
         builder: (_) => InventoryConflictsScreen(
           repository: repository,
           currentUser: widget.currentUser!,
+        ),
+      ),
+    );
+    widget.onDataChanged?.call();
+    refresh();
+  }
+
+  void _openStockOperations() async {
+    final repo = widget.stockOperationsRepository;
+    final user = widget.currentUser;
+    if (repo == null || user == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StockOperationsScreen(
+          repository: repo,
+          inventoryRepository: widget.repository,
+          currentUser: user,
+          onDataChanged: widget.onDataChanged,
+        ),
+      ),
+    );
+    widget.onDataChanged?.call();
+    refresh();
+  }
+
+  void _openPurchasing() async {
+    final suppliers = widget.supplierRepository;
+    final orders = widget.purchaseOrderRepository;
+    final receipts = widget.purchaseReceiptRepository;
+    final products = widget.productRepository;
+    final user = widget.currentUser;
+    if (suppliers == null ||
+        orders == null ||
+        receipts == null ||
+        products == null ||
+        user == null) {
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PurchasingScreen(
+          supplierRepository: suppliers,
+          purchaseOrderRepository: orders,
+          purchaseReceiptRepository: receipts,
+          inventoryRepository: widget.repository,
+          productRepository: products,
+          directPurchaseRepository: widget.directPurchaseRepository,
+          currentUser: user,
+          onDataChanged: widget.onDataChanged,
         ),
       ),
     );
@@ -158,6 +229,53 @@ class InventoryScreenState extends State<InventoryScreen> {
                           CupertinoIcons.exclamationmark_triangle,
                           size: 18,
                           color: AppDesign.warning,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  if (widget.stockOperationsRepository != null &&
+                      widget.currentUser != null) ...[
+                    Pressable(
+                      onTap: _openStockOperations,
+                      child: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppDesign.cardSoft,
+                          border: Border.all(color: AppDesign.stroke),
+                        ),
+                        child: Icon(
+                          CupertinoIcons.arrow_branch,
+                          size: 18,
+                          color: AppDesign.textLo,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  // Procurement: suppliers, purchase orders and receiving.
+                  // Only when the backend exposes all three repositories.
+                  if (widget.supplierRepository != null &&
+                      widget.purchaseOrderRepository != null &&
+                      widget.purchaseReceiptRepository != null &&
+                      widget.productRepository != null &&
+                      widget.currentUser != null) ...[
+                    Pressable(
+                      onTap: _openPurchasing,
+                      child: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppDesign.cardSoft,
+                          border: Border.all(color: AppDesign.stroke),
+                        ),
+                        child: Icon(
+                          CupertinoIcons.bag_fill,
+                          size: 18,
+                          color: AppDesign.textLo,
                         ),
                       ),
                     ),

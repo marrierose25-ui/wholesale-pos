@@ -23,3 +23,8 @@ export 'src/repositories/warehouse/cloud_picklist_repository.dart';
 
 // Inventory (stores + per-store stock)
 export 'src/repositories/inventory/cloud_inventory_repository.dart';
+export 'src/repositories/inventory/cloud_stock_operations_repository.dart';
+export 'src/repositories/procurement/cloud_purchase_order_repository.dart';
+export 'src/repositories/procurement/cloud_purchase_receipt_repository.dart';
+export 'src/repositories/procurement/cloud_supplier_repository.dart';
+export 'src/repositories/procurement/cloud_direct_purchase_repository.dart';

@@ -130,8 +130,26 @@ const PULL_TABLES: Record<string, { from: string; select: string }> = {
   stock_movements: {
     from: "stock_movements",
     select:
-      "id, sale_id, sale_item_id, kind, store_id, product_id, quantity_milliunits, occurred_at, created_at, created_by, cloud_seq, status, received_at",
+      "id, sale_id, sale_item_id, operation_id, kind, store_id, product_id, quantity_milliunits, occurred_at, created_at, created_by, cloud_seq, status, received_at",
   },
+  // Non-sale stock operations (adjustments, transfers, stocktakes) and the
+  // count lines a stocktake captured. Operation headers are mutable across
+  // the DRAFT -> POSTED/CANCELLED lifecycle; lines and movements are ledger.
+  stock_operations: { from: "stock_operations", select: "*" },
+  stocktake_lines: { from: "stocktake_lines", select: "*" },
+  // Procurement: supplier directory, orders with their lines, and posted
+  // receipts. Receipt lines ride the receipt aggregate on upload but are
+  // also exposed so pull consumers see the same shape.
+  suppliers: { from: "suppliers", select: "*" },
+  purchase_orders: { from: "purchase_orders", select: "*" },
+  purchase_order_lines: { from: "purchase_order_lines", select: "*" },
+  purchase_receipts: { from: "purchase_receipts", select: "*" },
+  purchase_receipt_lines: { from: "purchase_receipt_lines", select: "*" },
+  // Direct purchases: posted buy-and-stock transactions with no order.
+  // Lines ride the purchase aggregate on upload and are also exposed for
+  // pull consumers, same shape as receipts.
+  direct_purchases: { from: "direct_purchases", select: "*" },
+  direct_purchase_lines: { from: "direct_purchase_lines", select: "*" },
   inventory_sync_conflicts: {
     from: "inventory_sync_conflicts",
     select:
@@ -193,6 +211,20 @@ const ENTITY_ALIAS: Record<string, string> = {
   product_images: "product_image",
   product_image: "product_image",
   productImage: "product_image",
+  stock_operations: "stock_operation",
+  stock_operation: "stock_operation",
+  stockOperation: "stock_operation",
+  suppliers: "supplier",
+  supplier: "supplier",
+  purchase_orders: "purchase_order",
+  purchase_order: "purchase_order",
+  purchaseOrders: "purchase_order",
+  purchase_receipts: "purchase_receipt",
+  purchase_receipt: "purchase_receipt",
+  purchaseReceipts: "purchase_receipt",
+  direct_purchases: "direct_purchase",
+  direct_purchase: "direct_purchase",
+  directPurchases: "direct_purchase",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is
@@ -217,6 +249,21 @@ const MUTABLE_ENTITIES = new Set([
   "store",
   "store_inventory",
   "product_image",
+  // A stocktake moves DRAFT -> POSTED/CANCELLED, so a later payload must
+  // replace the mirror copy and re-enter the apply pass. The server-side
+  // apply keeps POSTED/CANCELLED terminal, so a stale replay cannot regress.
+  "stock_operation",
+  // Suppliers archive/unarchive; orders move DRAFT -> ORDERED -> receiving
+  // states. Newest payload wins so pull consumers converge.
+  "supplier",
+  "purchase_order",
+  // A posted receipt is immutable, but staging it mutable is harmless: the
+  // server apply is idempotent on receipt id and rejects identity changes.
+  "purchase_receipt",
+  // A posted direct purchase is a ledger row: once staged, a duplicate push
+  // must NOT replace the payload — a deferred purchase awaiting its store or
+  // products keeps its original request, and the server apply rejects any
+  // identity change anyway.
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).

@@ -40,6 +40,19 @@ class SyncApplyReport {
 
   /// Applied cloud stock movements newly recorded on this device.
   final int stockMovements;
+
+  /// Stock operations (adjustments/transfers/stocktakes) applied from the
+  /// cloud, and the stocktake count lines that ride with them.
+  final int stockOperations;
+  final int stocktakeLines;
+
+  /// Procurement entities applied from the cloud: suppliers, purchase
+  /// orders and their lines, posted receipts and receipt lines, and direct
+  /// purchases with their lines.
+  final int suppliers;
+  final int purchaseOrders;
+  final int purchaseReceipts;
+  final int directPurchases;
   /// Inventory conflict records synchronized from the cloud.
   final int inventoryConflicts;
   /// Physical on-hand reconciliation adjustments applied from the cloud.
@@ -66,6 +79,12 @@ class SyncApplyReport {
     this.stores = 0,
     this.storeInventory = 0,
     this.stockMovements = 0,
+    this.stockOperations = 0,
+    this.stocktakeLines = 0,
+    this.suppliers = 0,
+    this.purchaseOrders = 0,
+    this.purchaseReceipts = 0,
+    this.directPurchases = 0,
     this.inventoryConflicts = 0,
     this.inventoryStockAdjustments = 0,
     this.productImages = 0,
@@ -90,6 +109,12 @@ class SyncApplyReport {
       stores +
       storeInventory +
       stockMovements +
+      stockOperations +
+      stocktakeLines +
+      suppliers +
+      purchaseOrders +
+      purchaseReceipts +
+      directPurchases +
       inventoryConflicts +
       inventoryStockAdjustments +
       productImages;
@@ -110,6 +135,12 @@ class SyncApplyReport {
     stores: stores + other.stores,
     storeInventory: storeInventory + other.storeInventory,
     stockMovements: stockMovements + other.stockMovements,
+    stockOperations: stockOperations + other.stockOperations,
+    stocktakeLines: stocktakeLines + other.stocktakeLines,
+    suppliers: suppliers + other.suppliers,
+    purchaseOrders: purchaseOrders + other.purchaseOrders,
+    purchaseReceipts: purchaseReceipts + other.purchaseReceipts,
+    directPurchases: directPurchases + other.directPurchases,
     inventoryConflicts: inventoryConflicts + other.inventoryConflicts,
     inventoryStockAdjustments: inventoryStockAdjustments + other.inventoryStockAdjustments,
     productImages: productImages + other.productImages,
@@ -189,6 +220,12 @@ class SyncPullApplier {
         stores = 0,
         storeInventory = 0,
         stockMovements = 0,
+        stockOperations = 0,
+        stocktakeLines = 0,
+        suppliers = 0,
+        purchaseOrders = 0,
+        purchaseReceipts = 0,
+        directPurchases = 0,
         inventoryConflicts = 0,
         inventoryStockAdjustments = 0,
         productImages = 0,
@@ -243,6 +280,43 @@ class SyncPullApplier {
       );
       saleItems = lines.$1;
       skipped += lines.$2;
+      // Stock operations land before their movements: a movement's
+      // operation_id foreign-keys stock_operations, and a POSTED echo is
+      // what tells this device its own queued op reached the cloud.
+      stockOperations = await _applyStockOperations(
+        txn,
+        page.changes['stock_operations'] ?? const [],
+      );
+      stocktakeLines = await _applyStocktakeLines(
+        txn,
+        page.changes['stocktake_lines'] ?? const [],
+      );
+      // Procurement parents before children: suppliers before orders,
+      // orders before lines, receipts before receipt lines. All land before
+      // stock_movements so a receipt's PURCHASE_RECEIPT movement always
+      // finds its operation header and stock rows.
+      suppliers = await _applySuppliers(
+        txn,
+        page.changes['suppliers'] ?? const [],
+      );
+      purchaseOrders = await _applyPurchaseOrders(
+        txn,
+        page.changes['purchase_orders'] ?? const [],
+        page.changes['purchase_order_lines'] ?? const [],
+      );
+      purchaseReceipts = await _applyPurchaseReceipts(
+        txn,
+        page.changes['purchase_receipts'] ?? const [],
+        page.changes['purchase_receipt_lines'] ?? const [],
+      );
+      // Direct purchases land with the other posted procurement documents,
+      // before stock_movements so their PURCHASE_RECEIPT movements always
+      // find their operation header and stock rows.
+      directPurchases = await _applyDirectPurchases(
+        txn,
+        page.changes['direct_purchases'] ?? const [],
+        page.changes['direct_purchase_lines'] ?? const [],
+      );
       // Movements foreign-key their sale line. Applying them after sale_items
       // also guarantees an ordered restoration always sees its deduction.
       stockMovements = await _applyStockMovements(
@@ -290,6 +364,12 @@ class SyncPullApplier {
       stores: stores,
       storeInventory: storeInventory,
       stockMovements: stockMovements,
+      stockOperations: stockOperations,
+      stocktakeLines: stocktakeLines,
+      suppliers: suppliers,
+      purchaseOrders: purchaseOrders,
+      purchaseReceipts: purchaseReceipts,
+      directPurchases: directPurchases,
       inventoryConflicts: inventoryConflicts,
       inventoryStockAdjustments: inventoryStockAdjustments,
       productImages: productImages,
@@ -1481,12 +1561,619 @@ class SyncPullApplier {
   /// Applies the ordered, applied-only cloud movement feed exactly once.
   /// Invalid rows or a projected negative balance abort the page transaction so
   /// its cursor is not advanced past data that was not safely applied.
+  /// Signed effect of a movement kind on a store balance. Keep in sync with
+  /// [StockMovementEntry.signedDeltaMilliunits] and the cloud apply path.
+  static int _movementDelta(String kind, int quantityMilliunits) {
+    return switch (kind) {
+      'SALE_DEDUCTION' ||
+      'ADJUSTMENT_OUT' ||
+      'TRANSFER_OUT' ||
+      'STOCKTAKE_OUT' =>
+        -quantityMilliunits,
+      _ => quantityMilliunits,
+    };
+  }
+
+  /// Suppliers are mutable master data: archive/unarchive and profile edits
+  /// upsert newest-wins. Rows are never deleted — purchase history keeps
+  /// its references.
+  Future<int> _applySuppliers(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final name = _str(row['name']);
+      final createdBy = _str(row['created_by']);
+      if (id == null || name == null || name.trim().isEmpty) {
+        throw StateError('Cloud returned an invalid supplier.');
+      }
+      if (createdBy != null) await _ensureUser(txn, createdBy);
+      await txn.rawInsert('''
+        INSERT INTO suppliers (
+          id, name, contact_person, phone, email, address, notes,
+          archived_at, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name,
+          contact_person = excluded.contact_person,
+          phone = excluded.phone,
+          email = excluded.email,
+          address = excluded.address,
+          notes = excluded.notes,
+          archived_at = excluded.archived_at,
+          updated_at = excluded.updated_at
+      ''', [
+        id,
+        name.trim(),
+        _str(row['contact_person']),
+        _str(row['phone']),
+        _str(row['email']),
+        _str(row['address']),
+        _str(row['notes']),
+        _localIso(row['archived_at']),
+        createdBy ?? '',
+        _localIso(row['created_at']) ?? _nowIso(),
+        _localIso(row['updated_at']) ?? _nowIso(),
+      ]);
+      count++;
+    }
+    return count;
+  }
+
+  /// Purchase-order headers and their lines. Status only moves forward in
+  /// the lifecycle (or to CANCELLED); `received_milliunits` takes the max
+  /// of local and cloud so this device's own pending receipts are never
+  /// regressed by an older cloud snapshot — the outbox upload converges
+  /// them afterwards.
+  Future<int> _applyPurchaseOrders(
+    Transaction txn,
+    List<Map<String, dynamic>> headers,
+    List<Map<String, dynamic>> lines,
+  ) async {
+    var count = 0;
+    const rank = {
+      'DRAFT': 0,
+      'ORDERED': 1,
+      'PARTIALLY_RECEIVED': 2,
+      'FULLY_RECEIVED': 3,
+      'CANCELLED': 4,
+    };
+    for (final row in headers) {
+      final id = _str(row['id']);
+      final supplierId = _str(row['supplier_id']);
+      final storeId = _str(row['store_id']);
+      final status = _str(row['status']);
+      final createdBy = _str(row['created_by']);
+      if (id == null ||
+          supplierId == null ||
+          storeId == null ||
+          status == null ||
+          !rank.containsKey(status)) {
+        throw StateError('Cloud returned an invalid purchase order.');
+      }
+      if (createdBy != null) await _ensureUser(txn, createdBy);
+      final existing = await txn.query(
+        'purchase_orders',
+        columns: const ['status'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      var effective = status;
+      if (existing.isNotEmpty) {
+        final localStatus = _str(existing.single['status']) ?? 'DRAFT';
+        final localRank = rank[localStatus] ?? 0;
+        final cloudRank = rank[status] ?? 0;
+        // Never regress: a pending local receipt/submit is ahead of the
+        // cloud snapshot; CANCELLED is always allowed through because it
+        // is the terminal abandon state on both sides.
+        if (status != 'CANCELLED' && cloudRank < localRank) {
+          effective = localStatus;
+        }
+      }
+      await txn.rawInsert('''
+        INSERT INTO purchase_orders (
+          id, supplier_id, store_id, status, notes, created_by,
+          created_at, updated_at, submitted_at, cancelled_at, completed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          supplier_id = excluded.supplier_id,
+          store_id = excluded.store_id,
+          status = excluded.status,
+          notes = excluded.notes,
+          submitted_at = COALESCE(
+            purchase_orders.submitted_at, excluded.submitted_at),
+          cancelled_at = COALESCE(
+            purchase_orders.cancelled_at, excluded.cancelled_at),
+          completed_at = COALESCE(
+            purchase_orders.completed_at, excluded.completed_at),
+          updated_at = excluded.updated_at
+      ''', [
+        id,
+        supplierId,
+        storeId,
+        effective,
+        _str(row['notes']),
+        createdBy ?? '',
+        _localIso(row['created_at']) ?? _nowIso(),
+        _localIso(row['updated_at']) ?? _nowIso(),
+        _localIso(row['submitted_at']),
+        _localIso(row['cancelled_at']),
+        _localIso(row['completed_at']),
+      ]);
+      count++;
+    }
+    for (final row in lines) {
+      final id = _str(row['id']);
+      final orderId = _str(row['order_id']);
+      final productId = _str(row['product_id']);
+      final ordered = _nullableInt(row['ordered_milliunits']);
+      final received = _nullableInt(row['received_milliunits']);
+      final cost = _nullableInt(row['unit_cost_minor_units']);
+      if (id == null ||
+          orderId == null ||
+          productId == null ||
+          ordered == null ||
+          ordered <= 0 ||
+          received == null ||
+          received < 0 ||
+          cost == null ||
+          cost < 0) {
+        throw StateError('Cloud returned an invalid purchase order line.');
+      }
+      await txn.rawInsert('''
+        INSERT INTO purchase_order_lines (
+          id, order_id, product_id, line_no, description,
+          ordered_milliunits, received_milliunits, unit_cost_minor_units
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          ordered_milliunits = excluded.ordered_milliunits,
+          received_milliunits = MAX(
+            purchase_order_lines.received_milliunits,
+            excluded.received_milliunits),
+          unit_cost_minor_units = excluded.unit_cost_minor_units,
+          description = excluded.description,
+          line_no = excluded.line_no
+      ''', [
+        id,
+        orderId,
+        productId,
+        _nullableInt(row['line_no']) ?? 0,
+        _str(row['description']),
+        ordered,
+        received,
+        cost,
+      ]);
+      count++;
+    }
+    return count;
+  }
+
+  /// Posted receipts and their lines are immutable: insert-or-ignore is
+  /// the whole apply. The stock effect arrives separately through the
+  /// stock_movements feed (cloud_seq watermark) — never re-applied here.
+  Future<int> _applyPurchaseReceipts(
+    Transaction txn,
+    List<Map<String, dynamic>> receipts,
+    List<Map<String, dynamic>> lines,
+  ) async {
+    var count = 0;
+    for (final row in receipts) {
+      final id = _str(row['id']);
+      final orderId = _str(row['order_id']);
+      final storeId = _str(row['store_id']);
+      final receivedBy = _str(row['received_by']);
+      final receivedAt = _localIso(row['received_at']);
+      if (id == null ||
+          orderId == null ||
+          storeId == null ||
+          receivedBy == null ||
+          receivedAt == null) {
+        throw StateError('Cloud returned an invalid purchase receipt.');
+      }
+      await _ensureUser(txn, receivedBy);
+      await txn.rawInsert('''
+        INSERT OR IGNORE INTO purchase_receipts (
+          id, order_id, store_id, destination_override_reason, notes,
+          received_by, received_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ''', [
+        id,
+        orderId,
+        storeId,
+        _str(row['destination_override_reason']),
+        _str(row['notes']),
+        receivedBy,
+        receivedAt,
+        _localIso(row['created_at']) ?? receivedAt,
+      ]);
+      count++;
+    }
+    for (final row in lines) {
+      final id = _str(row['id']);
+      final receiptId = _str(row['receipt_id']);
+      final orderLineId = _str(row['order_line_id']);
+      final productId = _str(row['product_id']);
+      final qty = _nullableInt(row['quantity_milliunits']);
+      final cost = _nullableInt(row['unit_cost_minor_units']);
+      if (id == null ||
+          receiptId == null ||
+          orderLineId == null ||
+          productId == null ||
+          qty == null ||
+          qty <= 0 ||
+          cost == null ||
+          cost < 0) {
+        throw StateError('Cloud returned an invalid receipt line.');
+      }
+      await txn.rawInsert('''
+        INSERT OR IGNORE INTO purchase_receipt_lines (
+          id, receipt_id, order_line_id, product_id,
+          quantity_milliunits, unit_cost_minor_units
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      ''', [id, receiptId, orderLineId, productId, qty, cost]);
+      count++;
+    }
+    return count;
+  }
+
+  /// Direct purchases and their lines are immutable once posted:
+  /// insert-or-ignore is the whole apply. The stock effect arrives
+  /// separately through the stock_movements feed (cloud_seq watermark) —
+  /// never re-applied here.
+  Future<int> _applyDirectPurchases(
+    Transaction txn,
+    List<Map<String, dynamic>> purchases,
+    List<Map<String, dynamic>> lines,
+  ) async {
+    var count = 0;
+    for (final row in purchases) {
+      final id = _str(row['id']);
+      final storeId = _str(row['store_id']);
+      final method = _str(row['payment_method']);
+      final purchasedBy = _str(row['purchased_by']);
+      final purchasedAt = _localIso(row['purchased_at']);
+      if (id == null ||
+          storeId == null ||
+          method == null ||
+          !{'CASH', 'BANK', 'LOAN'}.contains(method) ||
+          purchasedBy == null ||
+          purchasedAt == null) {
+        throw StateError('Cloud returned an invalid direct purchase.');
+      }
+      await _ensureUser(txn, purchasedBy);
+      await txn.rawInsert('''
+        INSERT OR IGNORE INTO direct_purchases (
+          id, store_id, payment_method, notes, status,
+          purchased_by, purchased_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ''', [
+        id,
+        storeId,
+        method,
+        _str(row['notes']),
+        _str(row['status']) ?? 'POSTED',
+        purchasedBy,
+        purchasedAt,
+        _localIso(row['created_at']) ?? purchasedAt,
+      ]);
+      count++;
+    }
+    for (final row in lines) {
+      final id = _str(row['id']);
+      final purchaseId = _str(row['purchase_id']);
+      final productId = _str(row['product_id']);
+      final productName = _str(row['product_name']);
+      final unit = _str(row['unit']);
+      final qty = _nullableInt(row['quantity_milliunits']);
+      final cost = _nullableInt(row['unit_cost_minor_units']);
+      final lineNo = _nullableInt(row['line_no']);
+      if (id == null ||
+          purchaseId == null ||
+          productId == null ||
+          productName == null ||
+          unit == null ||
+          qty == null ||
+          qty <= 0 ||
+          cost == null ||
+          cost < 0 ||
+          lineNo == null ||
+          lineNo <= 0) {
+        throw StateError('Cloud returned an invalid purchase line.');
+      }
+      await txn.rawInsert('''
+        INSERT OR IGNORE INTO direct_purchase_lines (
+          id, purchase_id, line_no, product_id, product_name, unit,
+          quantity_milliunits, unit_cost_minor_units
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ''', [
+        id,
+        purchaseId,
+        lineNo,
+        productId,
+        productName,
+        unit,
+        qty,
+        cost,
+      ]);
+      count++;
+    }
+    return count;
+  }
+
+  /// Stock operation headers. DRAFT -> POSTED/CANCELLED is the only legal
+  /// transition, so a replayed older payload can never reopen or undo a
+  /// posted operation; POSTED and CANCELLED are terminal locally just as
+  /// they are on the server.
+  Future<int> _applyStockOperations(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final kind = _str(row['kind']);
+      final status = _str(row['status']);
+      final storeId = _str(row['store_id']);
+      if (id == null ||
+          storeId == null ||
+          !{'ADJUSTMENT', 'TRANSFER', 'STOCKTAKE', 'PURCHASE_RECEIPT'}.contains(kind) ||
+          !{'DRAFT', 'POSTED', 'CANCELLED'}.contains(status)) {
+        throw StateError('Cloud returned an invalid stock operation.');
+      }
+      final toStoreId = _str(row['to_store_id']);
+      final createdBy = _str(row['created_by']);
+      if (createdBy != null) await _ensureUser(txn, createdBy);
+      await txn.rawInsert('''
+        INSERT INTO stock_operations (
+          id, kind, status, store_id, to_store_id, notes,
+          created_by, created_at, posted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          status = CASE
+            WHEN stock_operations.status = 'DRAFT'
+              THEN excluded.status
+            ELSE stock_operations.status END,
+          posted_at = COALESCE(
+            stock_operations.posted_at, excluded.posted_at),
+          notes = excluded.notes
+      ''', [
+        id,
+        kind,
+        status,
+        storeId,
+        toStoreId,
+        _str(row['notes']),
+        createdBy ?? '',
+        _localIso(row['created_at']) ?? _nowIso(),
+        _localIso(row['posted_at']),
+      ]);
+      count++;
+    }
+    return count;
+  }
+
+  /// Stocktake count lines are immutable once written — insert-or-ignore is
+  /// the whole apply.
+  Future<int> _applyStocktakeLines(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    var count = 0;
+    for (final row in rows) {
+      final operationId = _str(row['operation_id']);
+      final productId = _str(row['product_id']);
+      final counted = _nullableInt(row['counted_milliunits']);
+      final system = _nullableInt(row['system_milliunits']);
+      if (operationId == null ||
+          productId == null ||
+          counted == null ||
+          counted < 0 ||
+          system == null ||
+          system < 0) {
+        throw StateError('Cloud returned an invalid stocktake line.');
+      }
+      await txn.rawInsert('''
+        INSERT OR IGNORE INTO stocktake_lines (
+          operation_id, product_id, counted_milliunits, system_milliunits
+        ) VALUES (?, ?, ?, ?)
+      ''', [operationId, productId, counted, system]);
+      count++;
+    }
+    return count;
+  }
+
+  /// One cloud movement produced by a stock operation (`{opId}:mv:{seq}`).
+  /// Same watermark discipline as sale movements: the cloud_seq feed
+  /// advances `cloud_on_hand_milliunits` exactly once per sequence, and a
+  /// matching local PENDING row (this device's own queued write) is
+  /// reconciled to APPLIED instead of duplicated.
+  Future<int> _applyOperationMovement(
+    Transaction txn,
+    Map<String, dynamic> row,
+  ) async {
+    final id = _str(row['id']);
+    final operationId = _str(row['operation_id']);
+    final kind = _str(row['kind']);
+    final storeId = _str(row['store_id']);
+    final productId = _str(row['product_id']);
+    final quantity = _nullableInt(row['quantity_milliunits']);
+    final cloudSeq = _nullableInt(row['cloud_seq']);
+    if (id == null ||
+        operationId == null ||
+        storeId == null ||
+        productId == null ||
+        quantity == null ||
+        quantity <= 0 ||
+        cloudSeq == null ||
+        cloudSeq <= 0 ||
+        _str(row['status']) != 'APPLIED' ||
+        !id.startsWith('$operationId:mv:') ||
+        !const {
+          'ADJUSTMENT_IN',
+          'ADJUSTMENT_OUT',
+          'TRANSFER_OUT',
+          'TRANSFER_IN',
+          'STOCKTAKE_IN',
+          'STOCKTAKE_OUT',
+          'PURCHASE_RECEIPT',
+          'SALE_RETURN',
+        }.contains(kind)) {
+      throw StateError('Cloud returned an invalid stock operation movement.');
+    }
+    final ops = await txn.query(
+      'stock_operations',
+      columns: const ['id'],
+      where: 'id = ?',
+      whereArgs: [operationId],
+      limit: 1,
+    );
+    if (ops.isEmpty) {
+      throw StateError('Stock operation movement $id has no local operation.');
+    }
+    var stockRows = await txn.query(
+      'store_inventory',
+      columns: const [
+        'id',
+        'cloud_on_hand_milliunits',
+        'movement_sync_seq',
+      ],
+      where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
+      whereArgs: [storeId, productId],
+      limit: 1,
+    );
+    if (stockRows.isEmpty &&
+        (kind == 'TRANSFER_IN' || kind == 'PURCHASE_RECEIPT')) {
+      // A transfer destination may never have been stocked on this device.
+      // The cloud apply creates the row inheriting the source reorder
+      // threshold; mirror that here so the movement has somewhere to land.
+      final opRows = await txn.query(
+        'stock_operations',
+        columns: const ['store_id'],
+        where: 'id = ?',
+        whereArgs: [operationId],
+        limit: 1,
+      );
+      var reorder = 0;
+      if (opRows.isNotEmpty) {
+        final source = await txn.query(
+          'store_inventory',
+          columns: const ['reorder_milliunits'],
+          where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
+          whereArgs: [opRows.single['store_id'], productId],
+          limit: 1,
+        );
+        reorder = _int(source.isEmpty ? null : source.single['reorder_milliunits']);
+      }
+      final now = _nowIso();
+      await txn.rawInsert('''
+        INSERT OR IGNORE INTO store_inventory (
+          id, store_id, product_id, on_hand_milliunits,
+          cloud_on_hand_milliunits, reorder_milliunits, movement_sync_seq,
+          created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, 0, 0, ?, 0, ?, ?, NULL)
+      ''', ['si-pull-$storeId-$productId', storeId, productId, reorder, now, now]);
+      stockRows = await txn.query(
+        'store_inventory',
+        columns: const [
+          'id',
+          'cloud_on_hand_milliunits',
+          'movement_sync_seq',
+        ],
+        where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
+        whereArgs: [storeId, productId],
+        limit: 1,
+      );
+    }
+    if (stockRows.isEmpty) {
+      throw StateError('Stock movement $id is missing its live stock row.');
+    }
+    final stockId = stockRows.single['id'] as String;
+    final watermark = _int(stockRows.single['movement_sync_seq']);
+    final cloudOnHand = _int(stockRows.single['cloud_on_hand_milliunits']);
+    final existing = await txn.query(
+      'stock_movements',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) {
+      final local = existing.single;
+      final localSeq = _nullableInt(local['cloud_seq']);
+      if (local['operation_id'] != operationId ||
+          local['kind'] != kind ||
+          local['store_id'] != storeId ||
+          local['product_id'] != productId ||
+          _int(local['quantity_milliunits']) != quantity ||
+          (localSeq != null && localSeq != cloudSeq) ||
+          local['status'] == 'REJECTED') {
+        throw StateError(
+          'Stock movement $id has conflicting immutable data.',
+        );
+      }
+    }
+    if (cloudSeq > watermark) {
+      final nextCloud = cloudOnHand + _movementDelta(kind!, quantity);
+      if (nextCloud < 0) {
+        throw StateError('Cloud movement $id would corrupt the stock baseline.');
+      }
+      final changed = await txn.update(
+        'store_inventory',
+        {
+          'cloud_on_hand_milliunits': nextCloud,
+          'movement_sync_seq': cloudSeq,
+          'updated_at': _nowIso(),
+        },
+        where: 'id = ? AND movement_sync_seq = ? AND deleted_at IS NULL',
+        whereArgs: [stockId, watermark],
+      );
+      if (changed != 1) {
+        throw StateError('Local stock changed while applying movement $id.');
+      }
+    }
+    final values = <String, Object?>{
+      'id': id,
+      'sale_id': null,
+      'sale_item_id': null,
+      'operation_id': operationId,
+      'kind': kind,
+      'store_id': storeId,
+      'product_id': productId,
+      'quantity_milliunits': quantity,
+      'occurred_at': _localIso(row['occurred_at']) ?? _nowIso(),
+      'created_at': _localIso(row['created_at']) ?? _nowIso(),
+      'created_by': _str(row['created_by']),
+      'cloud_seq': cloudSeq,
+      'status': 'APPLIED',
+    };
+    final actor = values['created_by'] as String?;
+    if (actor != null) await _ensureUser(txn, actor);
+    if (existing.isNotEmpty) {
+      await txn.update(
+        'stock_movements',
+        {'status': 'APPLIED', 'cloud_seq': cloudSeq},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+    } else {
+      await txn.insert('stock_movements', values);
+    }
+    await _recomputeProjectedStock(txn, storeId, productId);
+    return existing.isEmpty ? 1 : 0;
+  }
+
   Future<int> _applyStockMovements(
     Transaction txn,
     List<Map<String, dynamic>> rows,
   ) async {
     var count = 0;
     for (final row in rows) {
+      if (_str(row['operation_id']) != null) {
+        count += await _applyOperationMovement(txn, row);
+        continue;
+      }
       final id = _str(row['id']);
       final saleId = _str(row['sale_id']);
       final saleItemId = _str(row['sale_item_id']);
@@ -1589,9 +2276,7 @@ class SyncPullApplier {
       // Only advance the authoritative balance for a sequence not already
       // covered by this stock row's watermark.
       if (cloudSeq > watermark) {
-        final nextCloud = kind == 'SALE_DEDUCTION'
-            ? cloudOnHand - quantity
-            : cloudOnHand + quantity;
+        final nextCloud = cloudOnHand + _movementDelta(kind!, quantity);
         if (nextCloud < 0 || nextCloud > 9223372036854775807) {
           throw StateError('Cloud movement $id would corrupt the stock baseline.');
         }
@@ -1649,7 +2334,8 @@ class SyncPullApplier {
     final pending = await txn.rawQuery(
       '''
       SELECT COALESCE(SUM(
-        CASE WHEN kind = 'SALE_DEDUCTION'
+        CASE WHEN kind IN (
+          'SALE_DEDUCTION', 'ADJUSTMENT_OUT', 'TRANSFER_OUT', 'STOCKTAKE_OUT')
           THEN -quantity_milliunits ELSE quantity_milliunits END
       ), 0) AS delta
       FROM stock_movements
@@ -2274,11 +2960,17 @@ class CloudSyncPuller {
     'product_images',
     'stores',
     'store_inventory',
+    'stock_operations',
+    'stocktake_lines',
     'picklists',
     'picklist_items',
     'shifts',
     'sales',
     'sale_items',
+    // Posted procurement documents land before stock_movements so their
+    // PURCHASE_RECEIPT movements always find operation headers and stock.
+    'direct_purchases',
+    'direct_purchase_lines',
     'stock_movements',
     'inventory_sync_conflicts',
     'inventory_stock_adjustments',

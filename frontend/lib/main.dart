@@ -1104,6 +1104,12 @@ class _MainLayoutState extends State<MainLayout> {
         repository: _inventoryRepository,
         currentUser: user,
         conflictRepository: nativeBackend.inventoryConflicts,
+        stockOperationsRepository: nativeBackend.stockOperations,
+        supplierRepository: nativeBackend.suppliers,
+        purchaseOrderRepository: nativeBackend.purchaseOrders,
+        purchaseReceiptRepository: nativeBackend.purchaseReceipts,
+        productRepository: widget.productRepository,
+        directPurchaseRepository: nativeBackend.directPurchases,
         onDataChanged: _wakeSync,
       ),
     );

@@ -13,8 +13,13 @@ export 'src/repositories/user_repository.dart';
 export 'src/repositories/product_repository.dart';
 export 'src/repositories/picklist_repository.dart';
 export 'src/repositories/inventory_repository.dart';
+export 'src/repositories/stock_operations_repository.dart';
 export 'src/repositories/reporting_repository.dart';
 export 'src/repositories/feature_gate.dart';
+export 'src/repositories/supplier_repository.dart';
+export 'src/repositories/purchase_order_repository.dart';
+export 'src/repositories/purchase_receipt_repository.dart';
+export 'src/repositories/direct_purchase_repository.dart';
 
 export 'src/auth/session_store.dart';
 

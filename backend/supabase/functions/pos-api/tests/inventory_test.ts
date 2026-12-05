@@ -87,3 +87,72 @@ Deno.test("delete_store success returns ok and calls the RPC", async () => {
   assertEquals(call0?.params.p_customer, CID);
   assertEquals(call0?.params.p_store_id, "st-1");
 });
+
+Deno.test("create_store treats percent and underscore as literal name characters", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    stores: [{
+      id: "s-existing",
+      customer_id: CID,
+      name: "StoreX1",
+      deleted_at: null,
+    }],
+  });
+  const created = await call(db, "create_store", { name: "Store_1" });
+  assertEquals(created.status, 200);
+  const duplicate = await call(db, "create_store", { name: "store_1" });
+  assertEquals(duplicate.status, 409);
+});
+
+Deno.test("list_inventory pages stock and chunks catalogue joins", async () => {
+  const now = "2026-11-30T09:00:00Z";
+  const products: Row[] = Array.from({ length: 1101 }, (_, i) => {
+    const id = `p-${String(i).padStart(4, "0")}`;
+    return {
+      id,
+      customer_id: CID,
+      name: `Bulk item ${i}`,
+      code: `B-${i}`,
+      category: null,
+      unit: "Pieces",
+      selling_price_minor_units: 100,
+      bought_price_minor_units: 50,
+      is_active: 1,
+      created_at: now,
+      updated_at: now,
+    };
+  });
+  const storeInventory: Row[] = products.map((p, i) => ({
+    id: `si-${String(i).padStart(4, "0")}`,
+    customer_id: CID,
+    store_id: "store-1",
+    product_id: p.id,
+    on_hand_milliunits: 1000,
+    reorder_milliunits: 100,
+    deleted_at: null,
+    created_at: now,
+    updated_at: now,
+  }));
+  const db = createMockDb({
+    ...baseSeed(),
+    stores: [{
+      id: "store-1",
+      customer_id: CID,
+      name: "Main",
+      deleted_at: null,
+    }],
+    pos_products: products,
+    store_inventory: storeInventory,
+    product_images: [],
+  });
+
+  const r = await call(db, "list_inventory");
+  assertEquals(r.status, 200);
+  const items = r.json.items as Array<{
+    product: Row;
+    stocks: Array<Row>;
+  }>;
+  assertEquals(items.length, 1101);
+  assertEquals(items[0].stocks.length, 1);
+  assertEquals(items[0].stocks[0].on_hand_milliunits, 1000);
+});

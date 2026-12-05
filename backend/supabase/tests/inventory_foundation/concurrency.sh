@@ -133,6 +133,42 @@ echo "PASS B: create waited on the store lock, then refused; no live stock on de
 
 GR=$($PSQL -c "SELECT (public.pos_issue_actor_grant('$CUST','rc-owner','fp-rc',3600)->>'grant')")
 
+echo "== N: tenant product-name lock serializes concurrent inventory creation =="
+# Hold the same advisory key a real creator uses, insert the normalized name,
+# and keep the transaction open while the RPC on a DIFFERENT store attempts
+# to create a case/space-equivalent name.
+$PSQL > /tmp/rc_name_lock.out 2>/tmp/rc_name_lock.err <<SQL &
+BEGIN;
+SELECT pg_catalog.pg_advisory_xact_lock(
+  pg_catalog.hashtextextended('$CUST:concurrent item', 0));
+INSERT INTO public.pos_products
+  (id, customer_id, name, code, unit, selling_price_minor_units,
+   bought_price_minor_units, is_active, created_at, updated_at)
+VALUES
+  ('p-name-lock', '$CUST', '  Concurrent Item  ', 'PNAMELOCK', 'Pc',
+   1000, 500, 1, now(), now());
+SELECT pg_sleep(3);
+COMMIT;
+SQL
+P_LOCK=$!
+sleep 1
+$PSQL -c "SELECT public.pos_create_inventory_product(
+  '$CUST', 'rc-owner',
+  jsonb_build_object('id','p-name-race','name','concurrent item','unit','Pc',
+    'selling_price_minor_units',1000,'bought_price_minor_units',500),
+  'st-rc-a', 1000, 100)" > /tmp/rc_name_create.out 2>&1 &
+P_CREATE=$!
+RC_LOCK=0; RC_CREATE=0
+wait $P_LOCK || RC_LOCK=$?
+wait $P_CREATE || RC_CREATE=$?
+[ $RC_LOCK -eq 0 ] || { echo "FAIL N: lock holder errored" >&2; cat /tmp/rc_name_lock.err >&2; exit 1; }
+[ $RC_CREATE -ne 0 ] || { echo "FAIL N: duplicate inventory product was created" >&2; cat /tmp/rc_name_create.out >&2; exit 1; }
+grep -q "already exists" /tmp/rc_name_create.out || {
+  echo "FAIL N: create failed for the wrong reason" >&2; cat /tmp/rc_name_create.out >&2; exit 1; }
+N=$($PSQL -c "SELECT count(*) FROM pos_products WHERE customer_id='$CUST' AND lower(btrim(name))='concurrent item'")
+[ "$N" = "1" ] || { echo "FAIL N: duplicate normalized name count=$N" >&2; exit 1; }
+echo "PASS N: concurrent same-name inventory creation serialized and rejected"
+
 stage() { # $1=entity_type $2=entity_id $3=payload_json
   $PSQL -c "INSERT INTO public.sync_mirror
     (customer_id, entity_type, entity_id, operation, device_id, payload,
@@ -140,6 +176,15 @@ stage() { # $1=entity_type $2=entity_id $3=payload_json
   VALUES ('$CUST', '$1', '$2', 'UPSERT', 'fp-rc', '$3'::jsonb,
           public.pos_actor_grant_hash('$GR'), 'PENDING')"
 }
+
+echo "== N2: product sync uses the same normalized tenant-name lock =="
+stage product p-name-sync '{"product":{"name":" concurrent ITEM ","code":"PSYNC","unit":"Pc","selling_price_minor_units":1000,"bought_price_minor_units":500,"is_active":1,"created_at":"2027-01-01T00:00:00Z","updated_at":"2027-01-01T00:00:00Z"}}'
+$PSQL -c "SELECT public.pos_sync_apply('$CUST', 500, 'fp-rc')" >/tmp/rc_name_sync.out 2>&1
+N=$($PSQL -c "SELECT count(*) FROM pos_products WHERE customer_id='$CUST' AND lower(btrim(name))='concurrent item'")
+[ "$N" = "1" ] || { echo "FAIL N2: sync created duplicate product" >&2; exit 1; }
+R=$($PSQL -c "SELECT count(*) FROM sync_mirror WHERE customer_id='$CUST' AND entity_type='product' AND entity_id='p-name-sync' AND apply_status='REJECTED' AND apply_error LIKE '%already exists%'")
+[ "$R" = "1" ] || { echo "FAIL N2: sync duplicate was not rejected" >&2; exit 1; }
+echo "PASS N2: sync product duplicate rejected with the same name rule"
 
 si_payload() { # $1=store_id $2=product_id
   printf '{"store_inventory":{"store_id":"%s","product_id":"%s","on_hand_milliunits":5000,"reorder_milliunits":100,"created_at":"2027-01-01T00:00:00Z","updated_at":"2027-01-01T00:00:00Z","deleted_at":null}}' "$1" "$2"

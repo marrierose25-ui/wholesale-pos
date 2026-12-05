@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
+
 import '../../core/theme/app_design.dart';
 
 /// Store management: the locations that hold inventory stock. Deliberately
@@ -57,34 +58,9 @@ class StoresScreenState extends State<StoresScreen> {
   }
 
   Future<void> _createStore() async {
-    final controller = TextEditingController();
     final name = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: AppDesign.card,
-        title: Text('New store', style: TextStyle(color: AppDesign.textHi)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          style: TextStyle(color: AppDesign.textHi),
-          decoration: InputDecoration(
-            hintText: 'Store name',
-            hintStyle: TextStyle(color: AppDesign.textFaint),
-          ),
-          onSubmitted: (v) => Navigator.pop(dialogContext, v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text),
-            child: Text('Save', style: TextStyle(color: AppDesign.accent)),
-          ),
-        ],
-      ),
+      builder: (_) => const _NewStoreDialog(),
     );
     if (name == null || !mounted) return;
     try {
@@ -112,9 +88,11 @@ class StoresScreenState extends State<StoresScreen> {
       );
       widget.onDataChanged?.call();
       refresh();
-      _snack(enabled
-          ? 'POS stock deduction enabled for ${store.name}.'
-          : 'POS stock deduction disabled for ${store.name}.');
+      _snack(
+        enabled
+            ? 'POS stock deduction enabled for ${store.name}.'
+            : 'POS stock deduction disabled for ${store.name}.',
+      );
     } catch (error) {
       _snack('$error', isError: true);
     }
@@ -165,9 +143,15 @@ class StoresScreenState extends State<StoresScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+              padding: const EdgeInsets.fromLTRB(12, 16, 20, 8),
               child: Row(
                 children: [
+                  IconButton(
+                    tooltip: 'Back to Inventory',
+                    icon: const Icon(CupertinoIcons.back),
+                    color: AppDesign.textHi,
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -238,10 +222,7 @@ class StoresScreenState extends State<StoresScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            IconChip(
-                              icon: CupertinoIcons.bag,
-                              size: 56,
-                            ),
+                            IconChip(icon: CupertinoIcons.bag, size: 56),
                             const SizedBox(height: 12),
                             Text(
                               'No stores yet',
@@ -286,10 +267,7 @@ class StoresScreenState extends State<StoresScreen> {
                         ),
                         child: Row(
                           children: [
-                            IconChip(
-                              icon: CupertinoIcons.bag,
-                              size: 40,
-                            ),
+                            IconChip(icon: CupertinoIcons.bag, size: 40),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(
@@ -345,6 +323,54 @@ class StoresScreenState extends State<StoresScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Owns the store-name controller so it is disposed with the dialog route,
+/// not while the field is still tearing down after `showDialog` returns.
+class _NewStoreDialog extends StatefulWidget {
+  const _NewStoreDialog();
+
+  @override
+  State<_NewStoreDialog> createState() => _NewStoreDialogState();
+}
+
+class _NewStoreDialogState extends State<_NewStoreDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppDesign.card,
+      title: Text('New store', style: TextStyle(color: AppDesign.textHi)),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: TextCapitalization.words,
+        style: TextStyle(color: AppDesign.textHi),
+        decoration: InputDecoration(
+          hintText: 'Store name',
+          hintStyle: TextStyle(color: AppDesign.textFaint),
+        ),
+        onSubmitted: (v) => Navigator.pop(context, v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: Text('Save', style: TextStyle(color: AppDesign.accent)),
+        ),
+      ],
     );
   }
 }

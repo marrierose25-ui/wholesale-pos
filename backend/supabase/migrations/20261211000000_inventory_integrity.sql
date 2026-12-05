@@ -134,9 +134,19 @@ BEGIN
   IF v_rows = 0 THEN
     RAISE EXCEPTION 'The selected store does not exist.';
   END IF;
+  -- Product names are unique per tenant (case/space-insensitive) in the
+  -- native repository. Serialize this check across tills and across both
+  -- creation paths (this RPC and pos_sync_apply) so two devices cannot pass
+  -- the check concurrently and create indistinguishable saved names.
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(
+      p_customer::text || ':' || lower(v_name),
+      0
+    )
+  );
   IF EXISTS (
     SELECT 1 FROM public.pos_products
-    WHERE customer_id = p_customer AND is_active = 1
+    WHERE customer_id = p_customer
       AND lower(btrim(name)) = lower(v_name)
   ) THEN
     RAISE EXCEPTION 'A product named "%" already exists.', v_name;
@@ -545,21 +555,32 @@ BEGIN
         ELSE
           PERFORM public.pos_require_feature(p_customer, v_actor_id, 'pos');
         END IF;
-        IF NULLIF(pr->>'name', '') IS NULL THEN
+        IF NULLIF(btrim(pr->>'name'), '') IS NULL THEN
           RAISE EXCEPTION 'A saved name needs a name.';
         END IF;
+        -- Use the same tenant/name advisory key as
+        -- pos_create_inventory_product. The lock spans the check + upsert,
+        -- so concurrent offline devices cannot create the same saved name.
+        PERFORM pg_catalog.pg_advisory_xact_lock(
+          pg_catalog.hashtextextended(
+            p_customer::text || ':' || lower(btrim(pr->>'name')),
+            0
+          )
+        );
         IF EXISTS (
           SELECT 1 FROM public.pos_products
-          WHERE customer_id = p_customer AND is_active = 1
-            AND lower(name) = lower(pr->>'name') AND id <> rec.entity_id) THEN
-          RAISE EXCEPTION 'A saved name "%" already exists.', pr->>'name';
+          WHERE customer_id = p_customer
+            AND lower(btrim(name)) = lower(btrim(pr->>'name'))
+            AND id <> rec.entity_id
+        ) THEN
+          RAISE EXCEPTION 'A saved name "%" already exists.', btrim(pr->>'name');
         END IF;
         INSERT INTO public.pos_products (
           id, customer_id, name, code, category, unit,
           selling_price_minor_units, bought_price_minor_units,
           is_active, created_at, updated_at)
         VALUES (
-          rec.entity_id, p_customer, pr->>'name', pr->>'code', pr->>'category',
+          rec.entity_id, p_customer, btrim(pr->>'name'), pr->>'code', pr->>'category',
           pr->>'unit', COALESCE((pr->>'selling_price_minor_units')::bigint, 0),
           COALESCE((pr->>'bought_price_minor_units')::bigint, 0),
           COALESCE((pr->>'is_active')::int, 1),

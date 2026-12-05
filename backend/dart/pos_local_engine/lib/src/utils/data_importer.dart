@@ -112,6 +112,50 @@ class DataImporter {
       );
     }
 
+    // Stock operations and stocktake lines arrived in schema v31 and direct
+    // purchases in v33, but the JSON exporter only began carrying them at
+    // v33. A v33 backup must include all four keys or the restore would
+    // silently drop purchase history and orphan stock_movements'
+    // operation_id references. Older backups legitimately lack the keys
+    // (the exporter only began carrying them at v33) and restore these
+    // tables empty, like every other replaced business table; a pre-v33
+    // backup claiming to carry them is malformed and rejected.
+    const operationsAndPurchaseTables = [
+      'stock_operations',
+      'stocktake_lines',
+      'direct_purchases',
+      'direct_purchase_lines',
+    ];
+    final restoreOperationsAndPurchases = backupVersion >= 33;
+    if (restoreOperationsAndPurchases) {
+      for (final table in operationsAndPurchaseTables) {
+        if (data[table] is! List) {
+          throw Exception('Backup is missing the $table table.');
+        }
+      }
+    } else {
+      for (final table in operationsAndPurchaseTables) {
+        if (data.containsKey(table)) {
+          throw Exception(
+            'Backup version predates $table but contains $table data.',
+          );
+        }
+      }
+    }
+    List<dynamic> readOperationsTable(String table) {
+      if (!restoreOperationsAndPurchases) return <dynamic>[];
+      final rows = data[table];
+      if (rows is! List) {
+        throw Exception('Backup has an invalid $table table.');
+      }
+      return rows;
+    }
+
+    final stockOperations = readOperationsTable('stock_operations');
+    final stocktakeLines = readOperationsTable('stocktake_lines');
+    final directPurchases = readOperationsTable('direct_purchases');
+    final directPurchaseLines = readOperationsTable('direct_purchase_lines');
+
     // Warehouse tables were introduced in schema v20 (picklists/items) and
     // v21 (reusable customer directory). The first v20-v24 JSON exporters did
     // not include these keys. For backward compatibility, an older backup
@@ -280,6 +324,55 @@ class DataImporter {
         throw Exception('Backup has an invalid void_requests record.');
       }
     }
+    const operationRequiredFields = <String, List<String>>{
+      'stock_operations': [
+        'id',
+        'kind',
+        'status',
+        'store_id',
+        'created_by',
+        'created_at',
+      ],
+      'stocktake_lines': [
+        'operation_id',
+        'product_id',
+        'counted_milliunits',
+        'system_milliunits',
+      ],
+      'direct_purchases': [
+        'id',
+        'store_id',
+        'payment_method',
+        'status',
+        'purchased_by',
+        'purchased_at',
+        'created_at',
+      ],
+      'direct_purchase_lines': [
+        'id',
+        'purchase_id',
+        'line_no',
+        'product_id',
+        'product_name',
+        'unit',
+        'quantity_milliunits',
+        'unit_cost_minor_units',
+      ],
+    };
+    final operationRows = <String, List<dynamic>>{
+      'stock_operations': stockOperations,
+      'stocktake_lines': stocktakeLines,
+      'direct_purchases': directPurchases,
+      'direct_purchase_lines': directPurchaseLines,
+    };
+    for (final entry in operationRequiredFields.entries) {
+      for (final row in operationRows[entry.key]!) {
+        if (row is! Map ||
+            entry.value.any((field) => !row.containsKey(field))) {
+          throw Exception('Backup has an invalid ${entry.key} record.');
+        }
+      }
+    }
 
     const picklistRequiredFields = <String, List<String>>{
       'picklists': [
@@ -358,6 +451,15 @@ class DataImporter {
       await txn.delete('inventory_stock_adjustments');
       await txn.delete('stock_movements');
       await txn.delete('inventory_sync_conflicts');
+      // Children before parents: stocktake/direct-purchase lines reference
+      // their headers, and stock_movements (already cleared above)
+      // references stock_operations. Pre-v33 backups carry no rows for
+      // these tables, so they restore empty like every other replaced
+      // business table.
+      await txn.delete('direct_purchase_lines');
+      await txn.delete('direct_purchases');
+      await txn.delete('stocktake_lines');
+      await txn.delete('stock_operations');
       await txn.delete('sale_items');
       await txn.delete('sales');
       await txn.delete('shifts');
@@ -452,13 +554,43 @@ class DataImporter {
         } else if (b64 is List<int>) {
           bytes = b64;
         }
-        if (bytes == null || bytes.isEmpty) continue;
+        // An empty BLOB is a deliberate deletion/version marker. Preserve it
+        // so an older cloud photo cannot be resurrected after restoring a
+        // backup; only missing or malformed byte data is skipped.
+        if (bytes == null) continue;
         await txn.insert('product_images', {
           'product_id': productId,
           'jpeg_bytes': bytes,
           'created_at': m['created_at'],
           'updated_at': m['updated_at'] ?? m['created_at'],
         });
+      }
+      // Operation headers and purchase records land before stock_movements
+      // (whose operation_id foreign key points at stock_operations) and
+      // after every parent they reference (users, stores, products).
+      for (var row in stockOperations) {
+        await txn.insert(
+          'stock_operations',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in stocktakeLines) {
+        await txn.insert(
+          'stocktake_lines',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in directPurchases) {
+        await txn.insert(
+          'direct_purchases',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in directPurchaseLines) {
+        await txn.insert(
+          'direct_purchase_lines',
+          Map<String, dynamic>.from(row as Map),
+        );
       }
       for (var row in (data['shifts'] as List)) {
         await txn.insert('shifts', Map<String, dynamic>.from(row));

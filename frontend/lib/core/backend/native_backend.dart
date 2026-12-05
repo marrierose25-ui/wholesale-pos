@@ -28,6 +28,11 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   late final FinanceRepository _finance;
   late final PicklistRepository _picklists;
   late final InventoryRepository _inventory;
+  late final StockOperationsRepository _stockOperations;
+  late final SupplierRepository _suppliers;
+  late final PurchaseOrderRepository _purchaseOrders;
+  late final PurchaseReceiptRepository _purchaseReceipts;
+  late final DirectPurchaseRepository _directPurchases;
   late final InventoryConflictRepository _inventoryConflicts =
       NativeInventoryConflictRepository(
         db: _db,
@@ -150,6 +155,11 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
     FinanceRepository? finance,
     PicklistRepository? picklists,
     InventoryRepository? inventory,
+    StockOperationsRepository? stockOperations,
+    SupplierRepository? suppliers,
+    PurchaseOrderRepository? purchaseOrders,
+    PurchaseReceiptRepository? purchaseReceipts,
+    DirectPurchaseRepository? directPurchases,
     SessionStore? session,
   }) : _db = db,
        _products = products ?? SqfliteProductRepository(db),
@@ -160,6 +170,15 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
        _finance = finance ?? SqfliteFinanceRepository(db),
        _picklists = picklists ?? SqflitePicklistRepository(db),
        _inventory = inventory ?? SqfliteInventoryRepository(db),
+       _stockOperations =
+           stockOperations ?? SqfliteStockOperationsRepository(db),
+       _suppliers = suppliers ?? SqfliteSupplierRepository(db),
+       _purchaseOrders =
+           purchaseOrders ?? SqflitePurchaseOrderRepository(db),
+       _purchaseReceipts =
+           purchaseReceipts ?? SqflitePurchaseReceiptRepository(db),
+       _directPurchases =
+           directPurchases ?? SqfliteDirectPurchaseRepository(db),
        _session = session ?? SettingsSessionStore(db),
        _localDataOps = SqliteLocalDataOps(db);
 
@@ -186,6 +205,16 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
       _inventory is PosInventoryRepository
       ? _inventory as PosInventoryRepository
       : null;
+  @override
+  StockOperationsRepository? get stockOperations => _stockOperations;
+  @override
+  SupplierRepository? get suppliers => _suppliers;
+  @override
+  PurchaseOrderRepository? get purchaseOrders => _purchaseOrders;
+  @override
+  PurchaseReceiptRepository? get purchaseReceipts => _purchaseReceipts;
+  @override
+  DirectPurchaseRepository? get directPurchases => _directPurchases;
   @override
   SessionStore get session => _session;
 

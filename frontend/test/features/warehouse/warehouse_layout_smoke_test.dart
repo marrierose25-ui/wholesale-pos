@@ -25,6 +25,7 @@ class _FakeRepo implements PicklistRepository {
   final List<Picklist> picklists;
   List<PicklistItem> items;
   bool toggled = false;
+  bool failGetItems = false;
   Picklist? createdHeader;
   List<PicklistItem>? createdItems;
   PicklistItem? updatedItem;
@@ -35,7 +36,10 @@ class _FakeRepo implements PicklistRepository {
   Future<List<PicklistCustomer>> getCustomers() async => customers;
 
   @override
-  Future<List<PicklistItem>> getItems(String picklistId) async => items;
+  Future<List<PicklistItem>> getItems(String picklistId) async {
+    if (failGetItems) throw StateError('Could not load picklist items.');
+    return items;
+  }
 
   @override
   Future<List<Picklist>> getPicklists({String? status}) async => picklists;
@@ -354,6 +358,28 @@ void main() {
     // History is read-only and available to the shop side too (with money).
     expect(find.text('History'), findsOneWidget);
     expect(find.text('To Fill'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('picklist item load failures are visible, not shown as empty', (
+    tester,
+  ) async {
+    final repo = _FakeRepo(
+      picklists: [_picklist(id: 'p1', customer: 'Open Order')],
+    )..failGetItems = true;
+    await _pump(
+      tester,
+      WarehouseScreen(
+        repository: repo,
+        currentUser: _staff([FeatureDef.warehouseFill]),
+      ),
+      const Size(390, 844),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Could not load picklist items.'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('Open Order'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

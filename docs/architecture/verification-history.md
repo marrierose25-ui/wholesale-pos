@@ -838,3 +838,17 @@ mismatch refuses with no link, no audit, both records untouched (J3–J5).
 | Web production build | `flutter build web --release` | **PASS** |
 | Cold PG migration replay | `replay_migrations.sh` | **BLOCKED (env)**: local PG@55432 already holds applied tables; script targets the fixed `postgres` db — rerun on a clean instance before release |
 | Windows desktop build | `flutter build windows` | not run in this batch — run before release |
+
+### Purchasing UI slice (feature/wholesale-pos-operations, Slice 3)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Purchasing widget tests | `flutter test test/features/purchasing/purchasing_ui_test.dart` | **28/28 PASS** — supplier list/search/create/edit/archive-confirm/archived-filter/repo-error/empty; PO create multi-line integer totals, archived-supplier exclusion, detail submit/edit/cancel-reason, status transitions, partial-progress display, cancelled-order receipt history, status filter; receiving partial/subset/over-receive/empty/override-reason/duplicate-submit/repo-failure; receipt list+immutable detail; backend-capability gating of the entry point |
+| Full Flutter suite | `flutter test` | **942 passed, 1 skipped, 0 failed** |
+| Static analysis | `flutter analyze --fatal-infos` (frontend); `dart analyze` (pos_contracts, pos_local_engine, pos_cloud_engine) | **0 issues** in all four |
+| Pre-existing parity repairs | architecture_test backend-parity + `pos_inventory_stock_test` v27→v32 assertion | cloud procurement stubs split into per-domain `cloud_*_repository.dart` files (count parity restored); stale expected schema version updated 31→32 |
+
+Contract change: `PurchaseOrderRepository.cancelOrder` gained an optional
+`reason` parameter, recorded in the `PO_CANCELLED` audit detail by the SQLite
+implementation. No schema change; receipts remain the sole stock writer and
+outbox owner for receiving.

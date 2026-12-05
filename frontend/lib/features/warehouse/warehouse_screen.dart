@@ -175,16 +175,11 @@ class WarehouseScreenState extends State<WarehouseScreen> {
     final lists = await widget.repository.getPicklists();
     final open = lists.where((p) => !p.isCompleted).toList();
     _knownOpenIds ??= open.map((p) => p.id).toSet();
-    // A card without its lines is still useful, so a single failed fetch
-    // degrades to an empty summary instead of blanking the whole queue.
+    // Never turn a failed item fetch into an apparently empty picklist.
+    // The FutureBuilder surfaces the error and offers Retry, preventing staff
+    // from mistaking missing data for a genuinely empty order.
     final itemSets = await Future.wait(
-      open.map((p) async {
-        try {
-          return await widget.repository.getItems(p.id);
-        } catch (_) {
-          return const <PicklistItem>[];
-        }
-      }),
+      open.map((p) => widget.repository.getItems(p.id)),
     );
     return [
       for (var i = 0; i < open.length; i++) _FillList(open[i], itemSets[i]),

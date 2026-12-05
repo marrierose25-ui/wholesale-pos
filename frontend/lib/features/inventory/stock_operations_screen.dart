@@ -1,0 +1,1585 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/inventory.dart';
+import '../../core/theme/app_design.dart';
+
+/// Stock operations hub: adjustments, transfers, stocktakes and the movement
+/// ledger. Every write goes through [StockOperationsRepository] — the UI
+/// never touches stock directly — and every posting is atomic and
+/// offline-first, so a failure surfaces as an error, never a partial result.
+class StockOperationsScreen extends StatefulWidget {
+  final StockOperationsRepository repository;
+  final InventoryRepository inventoryRepository;
+  final User currentUser;
+
+  /// Fired after a successful posting so the shell can nudge sync + refresh
+  /// the inventory tab.
+  final VoidCallback? onDataChanged;
+
+  const StockOperationsScreen({
+    super.key,
+    required this.repository,
+    required this.inventoryRepository,
+    required this.currentUser,
+    this.onDataChanged,
+  });
+
+  @override
+  State<StockOperationsScreen> createState() => _StockOperationsScreenState();
+}
+
+enum _Tab { adjust, transfer, stocktake, history }
+
+class _StockOperationsScreenState extends State<StockOperationsScreen> {
+  _Tab _tab = _Tab.adjust;
+  late Future<_OpsData> _future;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<_OpsData> _load() async {
+    final results = await Future.wait([
+      widget.inventoryRepository.getStores(),
+      widget.inventoryRepository.getInventory(),
+    ]);
+    return _OpsData(
+      stores: results[0] as List<Store>,
+      items: results[1] as List<InventoryItem>,
+    );
+  }
+
+  void _refresh() {
+    final future = _load();
+    setState(() => _future = future);
+  }
+
+  String _storeName(_OpsData data, String id) {
+    for (final s in data.stores) {
+      if (s.id == id) return s.name;
+    }
+    return id;
+  }
+
+  String _productName(_OpsData data, String id) {
+    for (final i in data.items) {
+      if (i.product.id == id) return i.product.name;
+    }
+    return id;
+  }
+
+  /// Stock on hand of [productId] at [storeId], or null when unstocked.
+  int? _onHand(_OpsData data, String storeId, String productId) {
+    for (final i in data.items) {
+      if (i.product.id != productId) continue;
+      for (final s in i.stocks) {
+        if (s.storeId == storeId) return s.onHandMilliunits;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  Future<void> _run(Future<void> Function() action, String success) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+      widget.onDataChanged?.call();
+      _refresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(success)),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppDesign.bg,
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Stock operations',
+                    style: TextStyle(
+                      color: AppDesign.textHi,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.4,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Adjustments, transfers, counts and history',
+                    style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Row(
+                children: [
+                  for (final (tab, label) in const [
+                    (_Tab.adjust, 'Adjust'),
+                    (_Tab.transfer, 'Transfer'),
+                    (_Tab.stocktake, 'Stocktake'),
+                    (_Tab.history, 'History'),
+                  ]) ...[
+                    _tabChip(tab, label),
+                    const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: FutureBuilder<_OpsData>(
+                future: _future,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Center(child: CupertinoActivityIndicator());
+                  }
+                  if (snapshot.hasError) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          '${snapshot.error}',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: AppDesign.danger),
+                        ),
+                      ),
+                    );
+                  }
+                  final data = snapshot.data!;
+                  return switch (_tab) {
+                    _Tab.adjust => _AdjustTab(
+                        data: data,
+                        busy: _busy,
+                        storeName: (id) => _storeName(data, id),
+                        productName: (id) => _productName(data, id),
+                        onHand: (s, p) => _onHand(data, s, p),
+                        onSubmit: (storeId, productId, delta, reason, notes) =>
+                            _run(
+                          () => widget.repository.postAdjustment(
+                            storeId: storeId,
+                            productId: productId,
+                            deltaMilliunits: delta,
+                            reason: reason.isEmpty ? null : reason,
+                            userId: widget.currentUser.id,
+                          ).then((_) {}),
+                          'Stock adjusted.',
+                        ),
+                      ),
+                    _Tab.transfer => _TransferTab(
+                        data: data,
+                        busy: _busy,
+                        storeName: (id) => _storeName(data, id),
+                        productName: (id) => _productName(data, id),
+                        onHand: (s, p) => _onHand(data, s, p),
+                        onSubmit: (from, to, product, qty, reason) => _run(
+                          () => widget.repository
+                              .transfer(
+                                fromStoreId: from,
+                                toStoreId: to,
+                                productId: product,
+                                quantityMilliunits: qty,
+                                reason: reason.isEmpty ? null : reason,
+                                userId: widget.currentUser.id,
+                              )
+                              .then((_) {}),
+                          'Transfer posted.',
+                        ),
+                      ),
+                    _Tab.stocktake => _StocktakeTab(
+                        data: data,
+                        busy: _busy,
+                        repository: widget.repository,
+                        userId: widget.currentUser.id,
+                        storeName: (id) => _storeName(data, id),
+                        productName: (id) => _productName(data, id),
+                        onHand: (s, p) => _onHand(data, s, p),
+                        onChanged: () {
+                          widget.onDataChanged?.call();
+                          _refresh();
+                        },
+                      ),
+                    _Tab.history => _HistoryTab(
+                        data: data,
+                        repository: widget.repository,
+                        storeName: (id) => _storeName(data, id),
+                        productName: (id) => _productName(data, id),
+                        userId: widget.currentUser.id,
+                        onChanged: () {
+                          widget.onDataChanged?.call();
+                          _refresh();
+                        },
+                      ),
+                  };
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tabChip(_Tab tab, String label) {
+    final selected = _tab == tab;
+    return Pressable(
+      onTap: () => setState(() => _tab = tab),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+          color: selected
+              ? AppDesign.accent.withValues(alpha: 0.15)
+              : AppDesign.cardSoft,
+          border: Border.all(
+            color: selected ? AppDesign.accent : AppDesign.stroke,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? AppDesign.accent : AppDesign.textLo,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OpsData {
+  final List<Store> stores;
+  final List<InventoryItem> items;
+  const _OpsData({required this.stores, required this.items});
+}
+
+/// Shared dropdown row styling.
+class _FieldLabel extends StatelessWidget {
+  final String text;
+  const _FieldLabel(this.text);
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: AppDesign.textLo,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
+}
+
+InputDecoration _inputDecoration(String hint) => InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(color: AppDesign.textLo.withValues(alpha: 0.5)),
+      filled: true,
+      fillColor: AppDesign.cardSoft,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+        borderSide: BorderSide(color: AppDesign.stroke),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+        borderSide: BorderSide(color: AppDesign.stroke),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+        borderSide: BorderSide(color: AppDesign.accent),
+      ),
+    );
+
+class _AdjustTab extends StatefulWidget {
+  final _OpsData data;
+  final bool busy;
+  final String Function(String) storeName;
+  final String Function(String) productName;
+  final int? Function(String, String) onHand;
+  final Future<void> Function(
+    String storeId,
+    String productId,
+    int deltaMilliunits,
+    String reason,
+    String notes,
+  ) onSubmit;
+
+  const _AdjustTab({
+    required this.data,
+    required this.busy,
+    required this.storeName,
+    required this.productName,
+    required this.onHand,
+    required this.onSubmit,
+  });
+
+  @override
+  State<_AdjustTab> createState() => _AdjustTabState();
+}
+
+class _AdjustTabState extends State<_AdjustTab> {
+  String? _storeId;
+  String? _productId;
+  bool _increase = true;
+  final _qty = TextEditingController();
+  final _reason = TextEditingController();
+  final _notes = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _qty.dispose();
+    _reason.dispose();
+    _notes.dispose();
+    super.dispose();
+  }
+
+  /// Products stocked at the selected store.
+  List<InventoryItem> get _stocked {
+    if (_storeId == null) return const [];
+    return widget.data.items
+        .where((i) => i.stocks.any((s) => s.storeId == _storeId))
+        .toList();
+  }
+
+  Future<void> _submit() async {
+    final qty = MoneyUtils.stringToMilliunits(_qty.text.trim());
+    if (_storeId == null) return setState(() => _error = 'Pick a store.');
+    if (_productId == null) return setState(() => _error = 'Pick a product.');
+    if (qty == null || qty <= 0) {
+      return setState(() => _error = 'Enter a quantity greater than zero.');
+    }
+    if (_reason.text.trim().isEmpty) {
+      return setState(() => _error = 'A reason is required.');
+    }
+    final delta = _increase ? qty : -qty;
+    final onHand = widget.onHand(_storeId!, _productId!);
+    if (onHand != null && onHand + delta < 0) {
+      return setState(() => _error = 'That would take stock below zero.');
+    }
+    setState(() => _error = null);
+    await widget.onSubmit(
+      _storeId!,
+      _productId!,
+      delta,
+      _reason.text.trim(),
+      _notes.text.trim(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onHand = _storeId == null || _productId == null
+        ? null
+        : widget.onHand(_storeId!, _productId!);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      children: [
+        _FieldLabel('Store'),
+        DropdownButtonFormField<String>(
+          initialValue: _storeId,
+          decoration: _inputDecoration('Select store'),
+          items: [
+            for (final s in widget.data.stores)
+              DropdownMenuItem(value: s.id, child: Text(s.name)),
+          ],
+          onChanged: (v) => setState(() {
+            _storeId = v;
+            _productId = null;
+          }),
+        ),
+        const SizedBox(height: 14),
+        _FieldLabel('Product'),
+        DropdownButtonFormField<String>(
+          initialValue: _productId,
+          decoration: _inputDecoration('Select product'),
+          items: [
+            for (final i in _stocked)
+              DropdownMenuItem(
+                value: i.product.id,
+                child: Text(i.product.name),
+              ),
+          ],
+          onChanged: (v) => setState(() => _productId = v),
+        ),
+        if (onHand != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            'On hand: ${MoneyUtils.milliunitsToString(onHand)}',
+            style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+          ),
+        ],
+        const SizedBox(height: 14),
+        _FieldLabel('Direction'),
+        Row(
+          children: [
+            Expanded(
+              child: _directionChip(true, 'Increase', CupertinoIcons.add),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _directionChip(false, 'Decrease', CupertinoIcons.minus),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _FieldLabel('Quantity'),
+        TextField(
+          controller: _qty,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: _inputDecoration('e.g. 2.5'),
+        ),
+        const SizedBox(height: 14),
+        _FieldLabel('Reason *'),
+        TextField(
+          controller: _reason,
+          decoration: _inputDecoration('Why is stock changing?'),
+        ),
+        const SizedBox(height: 14),
+        _FieldLabel('Notes'),
+        TextField(
+          controller: _notes,
+          decoration: _inputDecoration('Optional'),
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: 12),
+          Text(_error!, style: TextStyle(color: AppDesign.danger, fontSize: 13)),
+        ],
+        const SizedBox(height: 18),
+        GlowButton(
+          label: 'Post adjustment',
+          height: 46,
+          onPressed: widget.busy ? null : _submit,
+        ),
+      ],
+    );
+  }
+
+  Widget _directionChip(bool value, String label, IconData icon) {
+    final selected = _increase == value;
+    return Pressable(
+      onTap: () => setState(() => _increase = value),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+          color: selected
+              ? AppDesign.accent.withValues(alpha: 0.15)
+              : AppDesign.cardSoft,
+          border: Border.all(
+            color: selected ? AppDesign.accent : AppDesign.stroke,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 16, color: selected ? AppDesign.accent : AppDesign.textLo),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: selected ? AppDesign.accent : AppDesign.textLo,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TransferTab extends StatefulWidget {
+  final _OpsData data;
+  final bool busy;
+  final String Function(String) storeName;
+  final String Function(String) productName;
+  final int? Function(String, String) onHand;
+  final Future<void> Function(
+    String from,
+    String to,
+    String product,
+    int qty,
+    String reason,
+  ) onSubmit;
+
+  const _TransferTab({
+    required this.data,
+    required this.busy,
+    required this.storeName,
+    required this.productName,
+    required this.onHand,
+    required this.onSubmit,
+  });
+
+  @override
+  State<_TransferTab> createState() => _TransferTabState();
+}
+
+class _TransferTabState extends State<_TransferTab> {
+  String? _from;
+  String? _to;
+  String? _product;
+  final _qty = TextEditingController();
+  final _reason = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _qty.dispose();
+    _reason.dispose();
+    super.dispose();
+  }
+
+  List<InventoryItem> get _stockedAtSource {
+    if (_from == null) return const [];
+    return widget.data.items
+        .where((i) => i.stocks.any((s) => s.storeId == _from))
+        .toList();
+  }
+
+  Future<void> _submit() async {
+    final qty = MoneyUtils.stringToMilliunits(_qty.text.trim());
+    if (_from == null || _to == null) {
+      return setState(() => _error = 'Pick both stores.');
+    }
+    if (_from == _to) {
+      return setState(() => _error = 'Source and destination must differ.');
+    }
+    if (_product == null) {
+      return setState(() => _error = 'Pick a product.');
+    }
+    if (qty == null || qty <= 0) {
+      return setState(() => _error = 'Enter a quantity greater than zero.');
+    }
+    final available = widget.onHand(_from!, _product!);
+    if (available != null && qty > available) {
+      return setState(
+        () => _error =
+            'Only ${MoneyUtils.milliunitsToString(available)} available at source.',
+      );
+    }
+    setState(() => _error = null);
+    await widget.onSubmit(_from!, _to!, _product!, qty, _reason.text.trim());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final available =
+        _from == null || _product == null ? null : widget.onHand(_from!, _product!);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      children: [
+        _FieldLabel('From store'),
+        DropdownButtonFormField<String>(
+          initialValue: _from,
+          decoration: _inputDecoration('Select source'),
+          items: [
+            for (final s in widget.data.stores)
+              DropdownMenuItem(value: s.id, child: Text(s.name)),
+          ],
+          onChanged: (v) => setState(() {
+            _from = v;
+            _product = null;
+          }),
+        ),
+        const SizedBox(height: 14),
+        _FieldLabel('To store'),
+        DropdownButtonFormField<String>(
+          initialValue: _to,
+          decoration: _inputDecoration('Select destination'),
+          items: [
+            for (final s in widget.data.stores)
+              DropdownMenuItem(value: s.id, child: Text(s.name)),
+          ],
+          onChanged: (v) => setState(() => _to = v),
+        ),
+        const SizedBox(height: 14),
+        _FieldLabel('Product'),
+        DropdownButtonFormField<String>(
+          initialValue: _product,
+          decoration: _inputDecoration('Select product'),
+          items: [
+            for (final i in _stockedAtSource)
+              DropdownMenuItem(
+                value: i.product.id,
+                child: Text(i.product.name),
+              ),
+          ],
+          onChanged: (v) => setState(() => _product = v),
+        ),
+        if (available != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            'Available at source: ${MoneyUtils.milliunitsToString(available)}',
+            style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+          ),
+        ],
+        const SizedBox(height: 14),
+        _FieldLabel('Quantity'),
+        TextField(
+          controller: _qty,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: _inputDecoration('e.g. 2.5'),
+        ),
+        const SizedBox(height: 14),
+        _FieldLabel('Reason'),
+        TextField(
+          controller: _reason,
+          decoration: _inputDecoration('Optional'),
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: 12),
+          Text(_error!, style: TextStyle(color: AppDesign.danger, fontSize: 13)),
+        ],
+        const SizedBox(height: 18),
+        GlowButton(
+          label: 'Post transfer',
+          height: 46,
+          onPressed: widget.busy ? null : _submit,
+        ),
+      ],
+    );
+  }
+}
+
+class _StocktakeTab extends StatefulWidget {
+  final _OpsData data;
+  final bool busy;
+  final StockOperationsRepository repository;
+  final String userId;
+  final String Function(String) storeName;
+  final String Function(String) productName;
+  final int? Function(String, String) onHand;
+  final VoidCallback onChanged;
+
+  const _StocktakeTab({
+    required this.data,
+    required this.busy,
+    required this.repository,
+    required this.userId,
+    required this.storeName,
+    required this.productName,
+    required this.onHand,
+    required this.onChanged,
+  });
+
+  @override
+  State<_StocktakeTab> createState() => _StocktakeTabState();
+}
+
+class _StocktakeTabState extends State<_StocktakeTab> {
+  String? _storeId;
+  StockOperation? _draft;
+  List<StockOperation> _drafts = [];
+  final Map<String, TextEditingController> _counts = {};
+  String? _error;
+
+  /// Blind count hides the expected quantity so the operator counts what is
+  /// on the shelf, not what the system believes. The system snapshot is
+  /// still captured at start, so stale-count detection is unaffected.
+  bool _blindCount = false;
+
+  @override
+  void dispose() {
+    for (final c in _counts.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDrafts();
+  }
+
+  Future<void> _loadDrafts() async {
+    try {
+      final ops = await widget.repository.getOperations();
+      if (mounted) {
+        setState(() {
+          _drafts = ops
+              .where((o) =>
+                  o.kind == StockOperationKind.stocktake &&
+                  o.status == StockOperationStatus.draft)
+              .toList();
+        });
+      }
+    } catch (_) {
+    }
+  }
+
+  /// Products stocked at the selected store, with live on-hand.
+  List<InventoryItem> get _stocked {
+    if (_storeId == null) return const [];
+    return widget.data.items
+        .where((i) => i.stocks.any((s) => s.storeId == _storeId))
+        .toList();
+  }
+
+  void _toggleBlindCount() {
+    for (final c in _counts.values) {
+      c.dispose();
+    }
+    setState(() {
+      _counts.clear();
+      _blindCount = !_blindCount;
+    });
+  }
+
+  void _selectStore(String? id) {
+    setState(() {
+      _storeId = id;
+      _draft = null;
+      _counts.clear();
+      _error = null;
+    });
+  }
+
+  Future<void> _start() async {
+    if (_storeId == null) {
+      return setState(() => _error = 'Pick a store first.');
+    }
+    final counted = <String, int>{};
+    for (final entry in _counts.entries) {
+      final qty = MoneyUtils.stringToMilliunits(entry.value.text.trim());
+      if (qty == null || qty < 0) {
+        return setState(
+          () => _error =
+              'Every count must be a quantity of zero or more.',
+        );
+      }
+      counted[entry.key] = qty;
+    }
+    if (counted.isEmpty) {
+      return setState(() => _error = 'Enter at least one count.');
+    }
+    setState(() => _error = null);
+    try {
+      final op = await widget.repository.startStocktake(
+        storeId: _storeId!,
+        countedMilliunits: counted,
+        userId: widget.userId,
+      );
+      // A draft moves no stock, so no parent refresh — reloading here would
+      // unmount this tab and drop the review the operator is about to confirm.
+      await _loadDrafts();
+      if (mounted) {
+        setState(() {
+          _draft = op;
+          _counts.clear();
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Stocktake started.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = '$e');
+      }
+    }
+  }
+
+  Future<void> _confirm(StockOperation op) async {
+    try {
+      await widget.repository.confirmStocktake(
+        operationId: op.id,
+        userId: widget.userId,
+      );
+      widget.onChanged();
+      await _loadDrafts();
+      if (mounted) {
+        setState(() => _draft = null);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Stocktake posted.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = '$e');
+      }
+    }
+  }
+
+  Future<void> _cancel(StockOperation op) async {
+    try {
+      await widget.repository.cancelStocktake(
+        operationId: op.id,
+        userId: widget.userId,
+      );
+      widget.onChanged();
+      await _loadDrafts();
+      if (mounted && _draft?.id == op.id) setState(() => _draft = null);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final draft = _draft;
+    if (draft != null) return _draftReview(draft);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      children: [
+        if (_drafts.isNotEmpty) ...[
+          _FieldLabel('Open stocktakes'),
+          for (final d in _drafts)
+            _draftRow(d),
+          const SizedBox(height: 16),
+        ],
+        _FieldLabel('Store'),
+        DropdownButtonFormField<String>(
+          initialValue: _storeId,
+          decoration: _inputDecoration('Select store to count'),
+          items: [
+            for (final s in widget.data.stores)
+              DropdownMenuItem(value: s.id, child: Text(s.name)),
+          ],
+          onChanged: _selectStore,
+        ),
+        if (_storeId != null) ...[
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(child: _FieldLabel('Counted quantities')),
+              Pressable(
+                onTap: _toggleBlindCount,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+                    color: _blindCount
+                        ? AppDesign.accent.withValues(alpha: 0.15)
+                        : AppDesign.cardSoft,
+                    border: Border.all(
+                      color: _blindCount
+                          ? AppDesign.accent
+                          : AppDesign.stroke,
+                    ),
+                  ),
+                  child: Text(
+                    _blindCount ? 'Blind count on' : 'Blind count',
+                    style: TextStyle(
+                      color: _blindCount
+                          ? AppDesign.accent
+                          : AppDesign.textLo,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (_storeId != null && _blindCount)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                'Expected quantities are hidden — enter what you count.',
+                style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+              ),
+            ),
+          if (_stocked.isEmpty)
+            Text(
+              'No products are stocked at this store.',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+            )
+          else
+            for (final item in _stocked)
+              _countRow(item),
+        ],
+        if (_error != null) ...[
+          const SizedBox(height: 12),
+          Text(_error!, style: TextStyle(color: AppDesign.danger, fontSize: 13)),
+        ],
+        if (_storeId != null && _stocked.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          GlowButton(
+            label: 'Start stocktake',
+            height: 46,
+            onPressed: widget.busy ? null : _start,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _draftRow(StockOperation d) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppDesign.card,
+        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+        border: Border.all(color: AppDesign.stroke),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Stocktake · ${widget.storeName(d.storeId)} · ${d.lines.length} lines',
+              style: TextStyle(color: AppDesign.textHi, fontSize: 13),
+            ),
+          ),
+          Pressable(
+            onTap: () => setState(() => _draft = d),
+            child: Text(
+              'Review',
+              style: TextStyle(
+                color: AppDesign.accent,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Pressable(
+            onTap: () => _cancel(d),
+            child: Text(
+              'Cancel',
+              style: TextStyle(
+                color: AppDesign.danger,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _countRow(InventoryItem item) {
+    final stock = item.stocks.firstWhere(
+      (s) => s.storeId == _storeId,
+      orElse: () => item.stocks.first,
+    );
+    final controller = _counts.putIfAbsent(
+      item.product.id,
+      () {
+        final c = TextEditingController();
+        // Prefill with the expected quantity unless blind counting is on —
+        // the operator edits only the lines that differ, which keeps
+        // counting fast and honest.
+        if (!_blindCount) {
+          c.text = MoneyUtils.milliunitsToString(stock.onHandMilliunits);
+        }
+        return c;
+      },
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: Text(
+              item.product.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: AppDesign.textHi, fontSize: 13),
+            ),
+          ),
+          if (!_blindCount)
+            Text(
+              'exp ${MoneyUtils.milliunitsToString(stock.onHandMilliunits)}',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+            ),
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 90,
+            child: TextField(
+              controller: controller,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: _inputDecoration('counted'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _draftReview(StockOperation draft) {
+    final lines = draft.lines;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      children: [
+        Text(
+          'Review stocktake',
+          style: TextStyle(
+            color: AppDesign.textHi,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${widget.storeName(draft.storeId)} · ${lines.length} lines',
+          style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+        ),
+        const SizedBox(height: 14),
+        for (final line in lines)
+          _varianceRow(line),
+        if (_error != null) ...[
+          const SizedBox(height: 12),
+          Text(_error!, style: TextStyle(color: AppDesign.danger, fontSize: 13)),
+        ],
+        const SizedBox(height: 18),
+        GlowButton(
+          label: 'Confirm stocktake',
+          height: 46,
+          onPressed: widget.busy ? null : () => _confirm(draft),
+        ),
+        const SizedBox(height: 10),
+        Pressable(
+          onTap: widget.busy ? null : () => _cancel(draft),
+          child: Center(
+            child: Text(
+              'Cancel draft',
+              style: TextStyle(color: AppDesign.danger, fontSize: 13),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _varianceRow(StockOperationLine line) {
+    final delta = line.countedMilliunits - line.systemMilliunits;
+    final color = delta == 0
+        ? AppDesign.textLo
+        : delta > 0
+            ? AppDesign.success
+            : AppDesign.danger;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppDesign.card,
+        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+        border: Border.all(color: AppDesign.stroke),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              widget.productName(line.productId),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: AppDesign.textHi, fontSize: 13),
+            ),
+          ),
+          Text(
+            '${MoneyUtils.milliunitsToString(line.systemMilliunits)} → '
+            '${MoneyUtils.milliunitsToString(line.countedMilliunits)}',
+            style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            delta == 0
+                ? '±0'
+                : '${delta > 0 ? '+' : ''}${MoneyUtils.milliunitsToString(delta)}',
+            style: TextStyle(
+              color: color,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HistoryTab extends StatefulWidget {
+  final _OpsData data;
+  final StockOperationsRepository repository;
+  final String Function(String) storeName;
+  final String Function(String) productName;
+  final String userId;
+  final VoidCallback onChanged;
+
+  const _HistoryTab({
+    required this.data,
+    required this.repository,
+    required this.storeName,
+    required this.productName,
+    required this.userId,
+    required this.onChanged,
+  });
+
+  @override
+  State<_HistoryTab> createState() => _HistoryTabState();
+}
+
+class _HistoryTabState extends State<_HistoryTab> {
+  late Future<_HistoryData> _future;
+  String? _storeFilter;
+  String? _productFilter;
+  String? _kindFilter;
+  DateTime? _from;
+  DateTime? _to;
+  static const _pageSize = 200;
+  final List<StockMovementEntry> _movements = [];
+  bool _hasMore = false;
+  bool _loadingMore = false;
+
+  static const _kinds = [
+    'SALE_DEDUCTION',
+    'VOID_RESTORATION',
+    'ADJUSTMENT_IN',
+    'ADJUSTMENT_OUT',
+    'TRANSFER_OUT',
+    'TRANSFER_IN',
+    'STOCKTAKE_IN',
+    'STOCKTAKE_OUT',
+    'PURCHASE_RECEIPT',
+    'SALE_RETURN',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<_HistoryData> _load() async {
+    final results = await Future.wait([
+      widget.repository.getOperations(),
+      widget.repository.getMovements(
+        storeId: _storeFilter,
+        productId: _productFilter,
+        kind: _kindFilter,
+        from: _from,
+        to: _to,
+        limit: _pageSize,
+      ),
+    ]);
+    final page = results[1] as List<StockMovementEntry>;
+    _movements
+      ..clear()
+      ..addAll(page);
+    _hasMore = page.length == _pageSize;
+    return _HistoryData(
+      operations: results[0] as List<StockOperation>,
+      movements: List.of(_movements),
+    );
+  }
+
+  /// Appends the next page of the filtered ledger. The repository applies
+  /// the same filters, so paging can never skip or duplicate rows.
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await widget.repository.getMovements(
+        storeId: _storeFilter,
+        productId: _productFilter,
+        kind: _kindFilter,
+        from: _from,
+        to: _to,
+        offset: _movements.length,
+        limit: _pageSize,
+      );
+      if (!mounted) return;
+      setState(() {
+        _movements.addAll(page);
+        _hasMore = page.length == _pageSize;
+        _loadingMore = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loadingMore = false);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  void _reload() {
+    _movements.clear();
+    _hasMore = false;
+    final f = _load();
+    setState(() => _future = f);
+  }
+
+  String _kindLabel(String kind) => switch (kind) {
+        'SALE_DEDUCTION' => 'Sale',
+        'VOID_RESTORATION' => 'Void restore',
+        'ADJUSTMENT_IN' => 'Adjustment +',
+        'ADJUSTMENT_OUT' => 'Adjustment −',
+        'TRANSFER_OUT' => 'Transfer out',
+        'TRANSFER_IN' => 'Transfer in',
+        'STOCKTAKE_IN' => 'Stocktake +',
+        'STOCKTAKE_OUT' => 'Stocktake −',
+        'PURCHASE_RECEIPT' => 'Purchase',
+        'SALE_RETURN' => 'Sale return',
+        _ => kind,
+      };
+
+  int _signedDelta(StockMovementEntry m) => switch (m.kind) {
+        'SALE_DEDUCTION' ||
+        'ADJUSTMENT_OUT' ||
+        'TRANSFER_OUT' ||
+        'STOCKTAKE_OUT' =>
+          -m.quantityMilliunits,
+        _ => m.quantityMilliunits,
+      };
+
+  Future<void> _cancelDraft(StockOperation op) async {
+    try {
+      await widget.repository.cancelStocktake(
+        operationId: op.id,
+        userId: widget.userId,
+      );
+      widget.onChanged();
+      _reload();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        SizedBox(
+          height: 44,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            children: [
+              _filterDropdown<String?>(
+                hint: 'Type',
+                value: _kindFilter,
+                items: [
+                  const DropdownMenuItem(value: null, child: Text('All types')),
+                  for (final k in _kinds)
+                    DropdownMenuItem(value: k, child: Text(_kindLabel(k))),
+                ],
+                onChanged: (v) {
+                  _kindFilter = v;
+                  _reload();
+                },
+              ),
+              const SizedBox(width: 8),
+              _filterDropdown<String>(
+                hint: 'Store',
+                value: _storeFilter ?? '',
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('All stores')),
+                  for (final s in widget.data.stores)
+                    DropdownMenuItem(value: s.id, child: Text(s.name)),
+                ],
+                onChanged: (v) {
+                  _storeFilter = v.isEmpty ? null : v;
+                  _reload();
+                },
+              ),
+              const SizedBox(width: 8),
+              _filterDropdown<String>(
+                hint: 'Product',
+                value: _productFilter ?? '',
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('All products')),
+                  for (final i in widget.data.items)
+                    DropdownMenuItem(
+                      value: i.product.id,
+                      child: Text(i.product.name),
+                    ),
+                ],
+                onChanged: (v) {
+                  _productFilter = v.isEmpty ? null : v;
+                  _reload();
+                },
+              ),
+              const SizedBox(width: 8),
+              _dateChip('From', _from, (d) {
+                _from = d;
+                _reload();
+              }),
+              const SizedBox(width: 8),
+              _dateChip('To', _to, (d) {
+                _to = d;
+                _reload();
+              }),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: FutureBuilder<_HistoryData>(
+            future: _future,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Center(child: CupertinoActivityIndicator());
+              }
+              if (snapshot.hasError) {
+                return Center(
+                  child: Text(
+                    '${snapshot.error}',
+                    style: TextStyle(color: AppDesign.danger),
+                  ),
+                );
+              }
+              final data = snapshot.data!;
+              final drafts = data.operations
+                  .where((o) =>
+                      o.kind == StockOperationKind.stocktake &&
+                      o.status == StockOperationStatus.draft)
+                  .toList();
+              if (data.movements.isEmpty && drafts.isEmpty) {
+                return Center(
+                  child: Text(
+                    'No stock movements yet.',
+                    style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                  ),
+                );
+              }
+              return RefreshIndicator(
+                onRefresh: () async => _reload(),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                  children: [
+                    for (final d in drafts) _opRow(d),
+                    for (final m in data.movements) _movementRow(m),
+                    if (_hasMore)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Center(
+                          child: Pressable(
+                            onTap: _loadingMore ? null : _loadMore,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppDesign.cardSoft,
+                                borderRadius: BorderRadius.circular(
+                                  AppDesign.radiusPill,
+                                ),
+                                border: Border.all(color: AppDesign.stroke),
+                              ),
+                              child: Text(
+                                _loadingMore
+                                    ? 'Loading…'
+                                    : 'Load older movements '
+                                        '(${_movements.length} shown)',
+                                style: TextStyle(
+                                  color: AppDesign.accent,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (data.movements.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Center(
+                          child: Text(
+                            'All ${_movements.length} movements shown.',
+                            style: TextStyle(
+                              color: AppDesign.textLo,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _filterDropdown<T>({
+    required String hint,
+    required T value,
+    required List<DropdownMenuItem<T>> items,
+    required ValueChanged<T> onChanged,
+  }) {
+    return SizedBox(
+      height: 36,
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: value,
+          hint: Text(hint, style: TextStyle(color: AppDesign.textLo, fontSize: 12)),
+          items: items,
+          onChanged: (v) => onChanged(v as T),
+        ),
+      ),
+    );
+  }
+
+  Widget _dateChip(String label, DateTime? value, ValueChanged<DateTime?> onPick) {
+    return Pressable(
+      onTap: () async {
+        final now = DateTime.now();
+        final picked = await showDatePicker(
+          context: context,
+          initialDate: value ?? now,
+          firstDate: DateTime(2020),
+          lastDate: now,
+        );
+        if (picked != null) onPick(picked);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+          color: AppDesign.cardSoft,
+          border: Border.all(color: AppDesign.stroke),
+        ),
+        child: Text(
+          value == null
+              ? label
+              : '$label ${value.day}/${value.month}/${value.year}',
+          style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+        ),
+      ),
+    );
+  }
+
+  Widget _opRow(StockOperation op) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppDesign.cardSoft,
+        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+        border: Border.all(color: AppDesign.warning.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Draft stocktake · ${widget.storeName(op.storeId)} · '
+              '${op.lines.length} lines',
+              style: TextStyle(color: AppDesign.textHi, fontSize: 13),
+            ),
+          ),
+          Pressable(
+            onTap: () => _cancelDraft(op),
+            child: Text(
+              'Cancel',
+              style: TextStyle(
+                color: AppDesign.danger,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _movementRow(StockMovementEntry m) {
+    final delta = _signedDelta(m);
+    final color = delta < 0
+        ? AppDesign.danger
+        : delta > 0
+            ? AppDesign.success
+            : AppDesign.textLo;
+    final when = m.occurredAt.toLocal();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppDesign.card,
+        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+        border: Border.all(color: AppDesign.stroke),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.productName(m.productId),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppDesign.textHi,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Text(
+                '${delta > 0 ? '+' : ''}${MoneyUtils.milliunitsToString(delta)}',
+                style: TextStyle(
+                  color: color,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${_kindLabel(m.kind)} · ${widget.storeName(m.storeId)} · '
+            '${MoneyUtils.milliunitsToString(m.quantityMilliunits)} · '
+            '${when.day}/${when.month}/${when.year} ${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}'
+            '${m.createdBy != null ? ' · ${m.createdBy}' : ''}'
+            '${m.operationId != null ? ' · op ${m.operationId!.substring(0, m.operationId!.length > 8 ? 8 : m.operationId!.length)}' : ''}',
+            style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HistoryData {
+  final List<StockOperation> operations;
+  final List<StockMovementEntry> movements;
+  const _HistoryData({required this.operations, required this.movements});
+}

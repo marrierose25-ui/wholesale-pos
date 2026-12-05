@@ -242,6 +242,37 @@ void main() {
   });
 
   group('StoresScreen', () {
+    testWidgets('store screen provides back navigation to Inventory', (
+      tester,
+    ) async {
+      final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => StoresScreen(repository: repo),
+                    ),
+                  ),
+                  child: const Text('Open stores'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open stores'));
+      await tester.pumpAndSettle();
+      expect(find.text('Stores'), findsOneWidget);
+      expect(find.byTooltip('Back to Inventory'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back to Inventory'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open stores'), findsOneWidget);
+    });
+
     testWidgets('lists stores and creates a new one via dialog', (
       tester,
     ) async {
