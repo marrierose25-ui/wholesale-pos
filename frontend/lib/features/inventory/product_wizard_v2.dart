@@ -109,6 +109,10 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   int _step = 0;
   bool _saving = false;
 
+  // If the catalogue+opening-stock transaction succeeds but photo replacement
+  // fails, retries must finish photo persistence instead of creating a duplicate.
+  String? _createdProductId;
+
   // Step 1 state
   final _nameController = TextEditingController();
   final List<String?> _images = List.filled(5, null); // up to 5 images
@@ -504,6 +508,12 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     });
     try {
       final now = DateTime.now();
+      if (!_editing && _createdProductId != null) {
+        await _persistImages(_createdProductId!);
+        if (!mounted) return;
+        widget.onFinished(true);
+        return;
+      }
       if (_editing) {
         final existing = widget.existingProduct!;
         final productRepository = widget.productRepository;
@@ -593,6 +603,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         product: product,
         storeStocks: storeStocks,
       );
+      _createdProductId = product.id;
       await _persistImages(product.id);
 
       if (!mounted) return;
@@ -601,7 +612,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _step2Error = '$error';
+        _step2Error = _createdProductId == null
+            ? '$error'
+            : 'Product and opening stock are saved. Photo upload failed: $error. Press Done again to retry photos without creating a duplicate.';
       });
     }
   }
@@ -690,7 +703,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
                     flex: 2,
                     child: GlowButton(
                       label: _step == 1
-                          ? (_saving ? 'Saving…' : 'Done')
+                          ? (_saving
+                              ? 'Saving…'
+                              : (_createdProductId != null
+                                  ? 'Retry photos'
+                                  : 'Done'))
                           : 'Next',
                       height: 48,
                       onPressed: _saving
