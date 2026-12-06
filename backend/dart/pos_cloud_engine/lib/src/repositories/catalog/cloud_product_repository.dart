@@ -1,5 +1,8 @@
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:uuid/uuid.dart';
+
 import '../../api/cloud_api_client.dart';
+
 import 'package:pos_core/catalog.dart';
 
 /// Web/PWA [ProductRepository] over the `pos-api` Edge Function.
@@ -12,6 +15,43 @@ class CloudProductRepository implements ProductRepository {
   final CloudApiClient _api;
 
   CloudProductRepository(this._api);
+
+  @override
+  Future<String> ensureCode(String id) async {
+    final product = await getById(id);
+    if (product == null) throw Exception('Product not found.');
+    final code = product.code;
+    if (code.isNotEmpty) return code;
+    // No server action mints codes; the UUID stand-in matches the native
+    // engine's rule and rides the update like any other field.
+    final generated = const Uuid().v4();
+    final map = product.toMap()..['code'] = generated;
+    await _api.call('update_product', {'product': map});
+    return generated;
+  }
+
+  @override
+  Never setOnHandThroughLedger({
+    required String productId,
+    required String storeId,
+    required int deltaMilliunits,
+    String? reason,
+    required String userId,
+  }) => _unsupported();
+
+  @override
+  Never reorderTo({
+    required String productId,
+    required String storeId,
+    required int newOnHandMilliunits,
+    String? reason,
+    required String userId,
+  }) => _unsupported();
+
+  Never _unsupported() => throw UnsupportedError(
+    'Stock ledger operations sync through the offline outbox; '
+    'direct cloud access is not supported.',
+  );
 
   @override
   Future<void> save(Product product) async {

@@ -9,7 +9,11 @@ import '../../api/cloud_api_client.dart';
 /// product+opening-stock create (one server RPC, since the browser has no
 /// local transaction).
 class CloudInventoryRepository
-    implements InventoryRepository, PosInventoryRepository, StorePosConfigurationRepository, InventoryConflictRepository {
+    implements
+        InventoryRepository,
+        PosInventoryRepository,
+        StorePosConfigurationRepository,
+        InventoryConflictRepository {
   final CloudApiClient _api;
 
   CloudInventoryRepository(this._api);
@@ -173,6 +177,46 @@ class CloudInventoryRepository
       'reorder_milliunits': reorderMilliunits,
     });
   }
+
+  @override
+  Future<void> createProductWithStockMulti({
+    required Product product,
+    required List<MultiStoreStock> storeStocks,
+  }) async {
+    // The server action is per-store; loop it so one product lands with all
+    // of its opening stock rows.
+    for (final stock in storeStocks) {
+      await createProductWithStock(
+        product: product,
+        storeId: stock.storeId,
+        onHandMilliunits: stock.onHandMilliunits,
+        reorderMilliunits: stock.reorderMilliunits,
+      );
+    }
+  }
+
+  @override
+  Never setOnHandThroughLedger({
+    required String productId,
+    required String storeId,
+    required int deltaMilliunits,
+    String? reason,
+    required String userId,
+  }) => _unsupported();
+
+  @override
+  Never reorderTo({
+    required String productId,
+    required String storeId,
+    required int newOnHandMilliunits,
+    String? reason,
+    required String userId,
+  }) => _unsupported();
+
+  Never _unsupported() => throw UnsupportedError(
+    'Stock ledger operations sync through the offline outbox; '
+    'direct cloud access is not supported.',
+  );
 }
 
 /// POS-facing compatibility name for the finalized cloud implementation.
