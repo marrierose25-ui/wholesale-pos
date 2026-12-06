@@ -290,13 +290,14 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     if (MoneyUtils.stringToMilliunits(_reorderController.text) == null) {
       return false;
     }
-    // Create: at least one store must have quantity > 0
+    // Create: at least one store must be explicitly assigned.
+    // A typed zero is a valid association and must be retained for store-delete integrity.
     bool hasStock = false;
     for (final store in _storeRows) {
       final qty = MoneyUtils.stringToMilliunits(
         _storeQtyControllers[store.id]?.text ?? '',
       );
-      if (qty != null && qty > 0) {
+      if (qty != null) {
         hasStock = true;
         break;
       }
@@ -422,7 +423,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       setState(() {
         _step2Error = _editing
             ? 'Enter a valid SKU.'
-            : 'Enter a valid reorder quantity and add stock to at least one store.';
+            : 'Enter a valid reorder quantity and assign at least one store. Use 0 for a zero-stock association.';
       });
       return;
     }
@@ -503,7 +504,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         final reorder = MoneyUtils.stringToMilliunits(
           _storeReorderControllers[store.id]?.text ?? '',
         );
-        if (qty != null && qty > 0) {
+        if (qty != null) {
           storeStocks.add(
             MultiStoreStock(
               storeId: store.id,
@@ -650,11 +651,13 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     List<TextInputFormatter>? inputFormatters,
     bool enabled = true,
     ValueChanged<String>? onChanged,
+    int maxLines = 1,
   }) {
     return TextField(
       controller: controller,
       enabled: enabled,
       onChanged: onChanged,
+      maxLines: maxLines,
       keyboardType: keyboardType,
       inputFormatters: inputFormatters,
       style: TextStyle(color: AppDesign.textHi, fontSize: 15),
@@ -942,7 +945,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         _fieldLabel('SKU'),
         _textField(
           controller: _skuController,
-          hint: 'Auto-generated from name',
+          hint: 'Auto-generated sequential SKU',
         ),
         const SizedBox(height: 16),
 
