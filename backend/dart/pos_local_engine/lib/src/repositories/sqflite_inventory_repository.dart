@@ -342,6 +342,143 @@ class SqfliteInventoryRepository
     return items;
   }
 
+  @override
+  Future<(List<InventoryItem>, String?)> getInventoryPage({
+    String? storeId,
+    int limit = 20,
+    String? cursor,
+  }) async {
+    // Page distinct products, not raw stock rows.
+    // The cursor is the product id (UUID). Sort by newest SKU first (code DESC),
+    // with product.id as a stable tie-breaker.
+    final boundedLimit = limit.clamp(1, 200);
+
+    // Build the where clause for distinct products
+    final whereParts = <String>['p.deleted_at IS NULL'];
+    final whereArgs = <Object>[];
+    if (storeId != null) {
+      // When filtering by store, only include products that have stock in that store
+      whereParts.add('EXISTS (SELECT 1 FROM store_inventory si WHERE si.product_id = p.id AND si.store_id = ? AND si.deleted_at IS NULL)');
+      whereArgs.add(storeId);
+    }
+    if (cursor != null) {
+      // Cursor-based pagination: use product.id for stable ordering
+      // Since we sort by code DESC, id DESC as tie-breaker
+      whereParts.add('p.id < ?');
+      whereArgs.add(cursor);
+    }
+
+    // Query distinct products sorted by newest SKU first (code DESC)
+    // Use id DESC as a stable tie-breaker for products with the same code
+    final productMaps = await _db.query(
+      'products p',
+      columns: ['id', 'name', 'code', 'category', 'unit',
+                'selling_price_minor_units', 'bought_price_minor_units',
+                'weight_text', 'description_text', 'is_active',
+                'created_at', 'updated_at'],
+      where: whereParts.join(' AND '),
+      whereArgs: whereArgs.isEmpty ? null : whereArgs,
+      orderBy: 'p.code DESC, p.id DESC',
+      limit: boundedLimit,
+    );
+    if (productMaps.isEmpty) return (const <InventoryItem>[], null);
+
+    final productIds = productMaps.map((m) => m['id'] as String).toList();
+
+    // Load images for these products
+    final imageRows = <Map<String, dynamic>>[];
+    for (var i = 0; i < productIds.length; i += 500) {
+      final chunk = productIds.sublist(
+        i,
+        i + 500 > productIds.length ? productIds.length : i + 500,
+      );
+      imageRows.addAll(
+        await _db.query(
+          'product_images',
+          columns: ['product_id', 'jpeg_bytes'],
+          where: 'product_id IN (${List.filled(chunk.length, '?').join(',')})',
+          whereArgs: chunk,
+        ),
+      );
+    }
+    final imagesByProduct = {
+      for (final r in imageRows)
+        if ((r['jpeg_bytes'] as List<int>).isNotEmpty)
+          r['product_id'] as String: base64Encode(
+            r['jpeg_bytes'] as List<int>,
+          ),
+    };
+
+    // Hydrate products with images
+    final productsById = {
+      for (final m in productMaps)
+        m['id'] as String: _withImage(
+          Product.fromMap(m),
+          imagesByProduct[m['id'] as String],
+        ),
+    };
+
+    // Now load ALL stock rows for these products (not limited by page size)
+    // This ensures each product appears exactly once with all its stores
+    final stockWhereParts = <String>['si.deleted_at IS NULL', 's.deleted_at IS NULL'];
+    final stockWhereArgs = <Object>[];
+    stockWhereParts.add('si.product_id IN (${List.filled(productIds.length, '?').join(',')})');
+    stockWhereArgs.addAll(productIds);
+    if (storeId != null) {
+      stockWhereParts.add('si.store_id = ?');
+      stockWhereArgs.add(storeId);
+    }
+
+    final stockMaps = await _db.query(
+      'store_inventory si JOIN stores s ON s.id = si.store_id',
+      columns: [
+        'si.product_id',
+        'si.store_id',
+        'si.on_hand_milliunits',
+        'si.reorder_milliunits',
+        's.name AS store_name',
+      ],
+      where: stockWhereParts.join(' AND '),
+      whereArgs: stockWhereArgs,
+    );
+
+    // Group stocks by product
+    final stocksByProduct = <String, List<StoreStock>>{};
+    for (final m in stockMaps) {
+      final productId = m['product_id'] as String;
+      if (!productsById.containsKey(productId)) continue;
+      (stocksByProduct[productId] ??= []).add(
+        StoreStock(
+          storeId: m['store_id'] as String,
+          storeName: m['store_name'] as String,
+          onHandMilliunits: (m['on_hand_milliunits'] as num?)?.toInt() ?? 0,
+          reorderMilliunits: (m['reorder_milliunits'] as num?)?.toInt() ?? 0,
+        ),
+      );
+    }
+
+    // Build inventory items, preserving the sort order from the product query
+    final items = <InventoryItem>[];
+    for (final m in productMaps) {
+      final productId = m['id'] as String;
+      final product = productsById[productId];
+      if (product != null) {
+        items.add(
+          InventoryItem(
+            product: product,
+            stocks: stocksByProduct[productId] ?? const [],
+          ),
+        );
+      }
+    }
+
+    // Next cursor is the product id of the last product in this page
+    final lastProductId = productMaps.last['id'] as String;
+    final nextCursor = lastProductId;
+
+    return (items, nextCursor);
+  }
+
   Product _withImage(Product p, String? imageData) => Product(
     id: p.id,
     name: p.name,
@@ -623,17 +760,55 @@ class SqfliteInventoryRepository
     String? reason,
     required String userId,
   }) async {
+    if (deltaMilliunits == 0) {
+      // No-op: zero delta means no change
+      final current = await _db.query(
+        'store_inventory',
+        columns: ['store_id', 'product_id', 'on_hand_milliunits', 'reorder_milliunits'],
+        where: 'product_id = ? AND store_id = ?',
+        whereArgs: [productId, storeId],
+        limit: 1,
+      );
+      if (current.isEmpty) throw Exception('Store inventory row not found.');
+      final stores = await _db.query(
+        'stores',
+        columns: ['id', 'name'],
+        where: 'id = ?',
+        whereArgs: [storeId],
+        limit: 1,
+      );
+      final storeName = stores.isNotEmpty ? (stores.first['name'] as String?) ?? '' : '';
+      return InventoryItem(
+        product: (await _db.query(
+          'products',
+          where: 'id = ?',
+          whereArgs: [productId],
+          limit: 1,
+        )).map(Product.fromMap).first,
+        stocks: [
+          StoreStock(
+            storeId: storeId,
+            storeName: storeName,
+            onHandMilliunits: (current.first['on_hand_milliunits'] as num?)?.toInt() ?? 0,
+            reorderMilliunits: (current.first['reorder_milliunits'] as num?)?.toInt() ?? 0,
+          ),
+        ],
+      );
+    }
+
     return await _db.transaction((txn) async {
-      // Record the stock operation/movement.
+      // Record the stock operation/movement with correct kind based on delta sign.
       final opId = '_op_${DateTime.now().millisecondsSinceEpoch}';
+      final isPositive = deltaMilliunits > 0;
+      final kind = isPositive ? 'ADJUSTMENT_IN' : 'ADJUSTMENT_OUT';
+      final quantity = isPositive ? deltaMilliunits : -deltaMilliunits; // Always positive magnitude
+
       await txn.insert('stock_movements', {
         'id': opId,
-        'kind': 'ADJUSTMENT_IN',
+        'kind': kind,
         'store_id': storeId,
         'product_id': productId,
-        'quantity_milliunits': deltaMilliunits > 0
-            ? deltaMilliunits
-            : -deltaMilliunits,
+        'quantity_milliunits': quantity,
         'occurred_at': DateTime.now().toUtc().toIso8601String(),
         'created_at': DateTime.now().toUtc().toIso8601String(),
         'created_by': userId,

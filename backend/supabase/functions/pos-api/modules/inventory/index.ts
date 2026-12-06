@@ -1,5 +1,7 @@
 export {
+  applyStockThroughLedger,
   createInventoryProduct,
+  createInventoryProductMulti,
   createStore,
   deleteStore,
   listInventory,

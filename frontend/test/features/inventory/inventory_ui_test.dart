@@ -65,6 +65,16 @@ class FakeInventoryRepository implements InventoryRepository {
   }
 
   @override
+  Future<(List<InventoryItem>, String?)> getInventoryPage({
+    String? storeId,
+    int limit = 20,
+    String? cursor,
+  }) async {
+    // For the fake, ignore cursor and just return all items
+    return (List.of(items), null);
+  }
+
+  @override
   Future<void> createProductWithStock({
     required Product product,
     required String storeId,

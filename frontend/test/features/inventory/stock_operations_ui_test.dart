@@ -19,6 +19,15 @@ class FakeInventoryRepo implements InventoryRepository {
   Future<List<InventoryItem>> getInventory({String? storeId}) async =>
       List.of(items);
   @override
+  Future<(List<InventoryItem>, String?)> getInventoryPage({
+    String? storeId,
+    int limit = 20,
+    String? cursor,
+  }) async {
+    return (List.of(items), null);
+  }
+
+  @override
   Future<void> createStore(String name) async {}
   @override
   Future<void> setStorePosDirectDeduction(String id, bool enabled) async {}

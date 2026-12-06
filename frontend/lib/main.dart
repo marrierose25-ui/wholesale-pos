@@ -32,7 +32,8 @@ import 'features/audit/audit_log_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/finance/finance_overview_screen.dart';
-import 'features/inventory/inventory_screen.dart';
+import 'features/inventory/inventory_screen_new.dart' as inventory;
+import 'features/inventory/purchased_screen.dart';
 import 'features/licensing/activation_screen.dart';
 import 'features/register/register_screen.dart';
 import 'features/reports/reports_screen.dart';
@@ -1070,6 +1071,17 @@ class _MainLayoutState extends State<MainLayout> {
       ),
     );
     add('pos', salesScreen);
+    add(
+      'purchased',
+      PurchasedScreen(
+        purchaseOrderRepository: nativeBackend.purchaseOrders,
+        purchaseReceiptRepository: nativeBackend.purchaseReceipts,
+        directPurchaseRepository: nativeBackend.directPurchases,
+        supplierRepository: nativeBackend.suppliers,
+        productRepository: nativeBackend.products,
+        currentUser: user,
+      ),
+    );
     add('register', registerScreen);
     add(
       'finance',
@@ -1100,16 +1112,11 @@ class _MainLayoutState extends State<MainLayout> {
     }
     add(
       'inventory',
-      InventoryScreen(
+      inventory.InventoryScreen(
         repository: _inventoryRepository,
         currentUser: user,
         conflictRepository: nativeBackend.inventoryConflicts,
         stockOperationsRepository: nativeBackend.stockOperations,
-        supplierRepository: nativeBackend.suppliers,
-        purchaseOrderRepository: nativeBackend.purchaseOrders,
-        purchaseReceiptRepository: nativeBackend.purchaseReceipts,
-        productRepository: widget.productRepository,
-        directPurchaseRepository: nativeBackend.directPurchases,
         onDataChanged: _wakeSync,
       ),
     );

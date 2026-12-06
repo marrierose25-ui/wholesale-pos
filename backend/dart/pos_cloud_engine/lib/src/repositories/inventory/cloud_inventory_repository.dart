@@ -159,6 +159,41 @@ class CloudInventoryRepository
     ];
   }
 
+  /// Fetches a page of inventory with cursor-based pagination.
+  /// Returns a tuple of (items, nextCursor).
+  Future<(List<InventoryItem>, String?)> getInventoryPage({
+    String? storeId,
+    int limit = 20,
+    String? cursor,
+  }) async {
+    final res = await _api.call('list_inventory', {
+      'store_id': ?storeId,
+      'limit': limit,
+      'cursor': ?cursor,
+    });
+    final items = [
+      for (final item in (res['items'] as List? ?? const []))
+        InventoryItem(
+          product: Product.fromMap(
+            Map<String, dynamic>.from((item as Map)['product'] as Map),
+          ),
+          stocks: [
+            for (final s in ((item)['stocks'] as List? ?? const []))
+              StoreStock(
+                storeId: (s as Map)['store_id'] as String,
+                storeName: (s)['store_name'] as String? ?? '',
+                onHandMilliunits:
+                    ((s)['on_hand_milliunits'] as num?)?.toInt() ?? 0,
+                reorderMilliunits:
+                    ((s)['reorder_milliunits'] as num?)?.toInt() ?? 0,
+              ),
+          ],
+        ),
+    ];
+    final nextCursor = res['next_cursor'] as String?;
+    return (items, nextCursor);
+  }
+
   @override
   Future<void> createProductWithStock({
     required Product product,
@@ -183,40 +218,89 @@ class CloudInventoryRepository
     required Product product,
     required List<MultiStoreStock> storeStocks,
   }) async {
-    // The server action is per-store; loop it so one product lands with all
-    // of its opening stock rows.
-    for (final stock in storeStocks) {
-      await createProductWithStock(
-        product: product,
-        storeId: stock.storeId,
-        onHandMilliunits: stock.onHandMilliunits,
-        reorderMilliunits: stock.reorderMilliunits,
-      );
+    // Call the new atomic server RPC that creates product + all store stocks in one transaction
+    final productMap = product.toMap();
+    if (product.imageData != null) {
+      productMap['image_data'] = product.imageData;
     }
+    await _api.call('create_inventory_product_multi', {
+      'product': productMap,
+      'store_stocks': [
+        for (final stock in storeStocks)
+          {
+            'store_id': stock.storeId,
+            'on_hand_milliunits': stock.onHandMilliunits,
+            'reorder_milliunits': stock.reorderMilliunits,
+          },
+      ],
+    });
   }
 
   @override
-  Never setOnHandThroughLedger({
+  Future<InventoryItem> setOnHandThroughLedger({
     required String productId,
     required String storeId,
     required int deltaMilliunits,
     String? reason,
     required String userId,
-  }) => _unsupported();
+  }) async {
+    // Call the server RPC that applies the stock operation through the ledger
+    final result = await _api.call('apply_stock_through_ledger', {
+      'product_id': productId,
+      'store_id': storeId,
+      'delta_milliunits': deltaMilliunits,
+      'reason': reason,
+      'user_id': userId,
+    });
+
+    // Return the updated inventory item (server returns the current state)
+    return InventoryItem(
+      product: Product.fromMap(
+        Map<String, dynamic>.from((result['product'] as Map)),
+      ),
+      stocks: [
+        for (final s in ((result['stocks'] as List? ?? const [])))
+          StoreStock(
+            storeId: (s as Map)['store_id'] as String,
+            storeName: (s)['store_name'] as String? ?? '',
+            onHandMilliunits: ((s)['on_hand_milliunits'] as num?)?.toInt() ?? 0,
+            reorderMilliunits:
+                ((s)['reorder_milliunits'] as num?)?.toInt() ?? 0,
+          ),
+      ],
+    );
+  }
 
   @override
-  Never reorderTo({
+  Future<InventoryItem> reorderTo({
     required String productId,
     required String storeId,
     required int newOnHandMilliunits,
     String? reason,
     required String userId,
-  }) => _unsupported();
+  }) async {
+    // First read the current on-hand to compute the delta
+    final current = await getInventory();
+    final currentStock = current
+        .firstWhere(
+          (item) => item.stocks.any((s) => s.storeId == storeId),
+          orElse: () => throw Exception('Store inventory row not found.'),
+        )
+        .stocks
+        .firstWhere((s) => s.storeId == storeId);
 
-  Never _unsupported() => throw UnsupportedError(
-    'Stock ledger operations sync through the offline outbox; '
-    'direct cloud access is not supported.',
-  );
+    final currentOnHand = currentStock.onHandMilliunits;
+    final delta = newOnHandMilliunits - currentOnHand;
+
+    // Reuse setOnHandThroughLedger logic with the computed delta
+    return await setOnHandThroughLedger(
+      productId: productId,
+      storeId: storeId,
+      deltaMilliunits: delta,
+      reason: reason,
+      userId: userId,
+    );
+  }
 }
 
 /// POS-facing compatibility name for the finalized cloud implementation.

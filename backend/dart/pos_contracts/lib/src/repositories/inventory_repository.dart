@@ -30,7 +30,22 @@ abstract class InventoryRepository {
   /// every stocked product appears once with all of its store stocks; with a
   /// store id only products stocked in that store appear, each carrying just
   /// that Store's stock row.
+  ///
+  /// This method fetches all inventory at once. For paginated reads (e.g.
+  /// large catalogues on the web), use [getInventoryPage].
   Future<List<InventoryItem>> getInventory({String? storeId});
+
+  /// Fetches a single page of inventory with cursor-based pagination.
+  /// Returns a tuple of (items, nextCursor). When [nextCursor] is null,
+  /// there are no more pages.
+  ///
+  /// [limit] caps the page size (default 20, max 200).
+  /// [cursor] is the opaque cursor returned by the previous page.
+  Future<(List<InventoryItem>, String?)> getInventoryPage({
+    String? storeId,
+    int limit = 20,
+    String? cursor,
+  });
 
   /// The wizard's single logical operation: create the catalogue product AND
   /// its first store stock record atomically. [product] carries the catalogue

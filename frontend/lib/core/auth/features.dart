@@ -37,6 +37,9 @@ class FeatureDef {
 const List<FeatureDef> kFeatures = [
   FeatureDef('dashboard', 'Dashboard', CupertinoIcons.square_grid_2x2),
   FeatureDef('pos', 'POS', CupertinoIcons.cart),
+  // Purchased: the Purchase History tab (formerly Sales History). One tickable
+  // feature — appears in nav when granted; name matches server FEATURE_KEYS.
+  FeatureDef('purchased', 'Purchased', CupertinoIcons.bag),
   FeatureDef('register', 'Register', CupertinoIcons.creditcard),
   // Tickable, but deliberately absent from [kDefaultStaffPermissions]: the
   // owner hands out this area one account at a time, never as a default.
@@ -56,7 +59,11 @@ const List<FeatureDef> kFeatures = [
   FeatureDef('reports', 'Reports', CupertinoIcons.chart_bar),
   FeatureDef('users', 'Users', CupertinoIcons.person_2),
   FeatureDef('audit', 'Audit Logs', CupertinoIcons.lock_shield),
-  FeatureDef('register_history', 'Register History', CupertinoIcons.arrow_branch),
+  FeatureDef(
+    'register_history',
+    'Register History',
+    CupertinoIcons.arrow_branch,
+  ),
   FeatureDef('history', 'Sales History', CupertinoIcons.time),
 ];
 

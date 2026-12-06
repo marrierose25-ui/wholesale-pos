@@ -166,6 +166,113 @@ export async function resolveInventoryConflict(db: any, ctx: Ctx, body: any) {
   return json({ ok: true, ...(data ?? {}) });
 }
 
+export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
+  const productId = str(body.product_id);
+  const storeId = str(body.store_id);
+  const delta = Number(body.delta_milliunits);
+  const reason = str(body.reason) || null;
+  const userId = str(body.user_id);
+
+  if (!productId || !storeId) {
+    return json({ ok: false, error: "Product id and store id are required." }, 400);
+  }
+  if (!Number.isFinite(delta)) {
+    return json({ ok: false, error: "Delta must be a finite number." }, 400);
+  }
+  if (!userId) {
+    return json({ ok: false, error: "User id is required." }, 400);
+  }
+
+  // Zero delta is a no-op - return current state
+  if (delta === 0) {
+    const stockRow = await db.from("store_inventory")
+      .select("*")
+      .eq("customer_id", ctx.customerId)
+      .eq("product_id", productId)
+      .eq("store_id", storeId)
+      .is("deleted_at", null)
+      .single();
+    if (stockRow.error) {
+      return json({ ok: false, error: "Store inventory row not found." }, 404);
+    }
+    const productRow = await db.from("pos_products")
+      .select("*")
+      .eq("customer_id", ctx.customerId)
+      .eq("id", productId)
+      .single();
+    if (productRow.error) {
+      return json({ ok: false, error: "Product not found." }, 404);
+    }
+    const storeRow = await db.from("stores")
+      .select("name")
+      .eq("customer_id", ctx.customerId)
+      .eq("id", storeId)
+      .single();
+    const storeName = storeRow.data?.name || "";
+    return json({
+      ok: true,
+      product: productRow.data,
+      stocks: [{
+        store_id: storeId,
+        store_name: storeName,
+        on_hand_milliunits: stockRow.data?.on_hand_milliunits || 0,
+        reorder_milliunits: stockRow.data?.reorder_milliunits || 0,
+      }],
+    });
+  }
+
+  const opId = `op:${crypto.randomUUID()}`;
+  const isPositive = delta > 0;
+  const kind = isPositive ? 'ADJUSTMENT_IN' : 'ADJUSTMENT_OUT';
+  const quantity = Math.abs(delta);
+
+  const { data, error } = await db.rpc("pos_apply_stock_operation", {
+    p_customer: ctx.customerId,
+    p_entity_id: opId,
+    p_payload: {
+      stock_operation: {
+        id: opId,
+        kind: 'ADJUSTMENT',
+        status: 'POSTED',
+        store_id: storeId,
+        to_store_id: null,
+        notes: reason,
+        created_by: userId,
+        created_at: new Date().toISOString(),
+        posted_at: new Date().toISOString(),
+      },
+      stock_movements: [
+        {
+          id: `${opId}:${kind.toLowerCase()}`,
+          kind,
+          store_id: storeId,
+          product_id: productId,
+          quantity_milliunits: quantity,
+          occurred_at: new Date().toISOString(),
+          created_at: new Date().toISOString(),
+        }
+      ],
+      stocktake_lines: []
+    },
+    p_actor_id: userId,
+  });
+  if (error) {
+    const msg = String(error.message ?? "");
+    if (/already exists|required|negative|does not exist|insufficient/i.test(msg)) {
+      return json({ ok: false, error: msg }, 409);
+    }
+    throw new Error(msg || "Could not apply stock operation.");
+  }
+  await audit(
+    db,
+    ctx.customerId,
+    ctx.userId,
+    "STOCK_OPERATION_APPLIED",
+    `Stock operation ${opId} applied for product ${productId} at store ${storeId}.`,
+  );
+  return json({ ok: true, ...(data ?? {}) });
+}
+
 export async function setStorePosDeduction(db: any, ctx: Ctx, body: any) {
   const id = str(body.id);
   if (!id) return json({ ok: false, error: "Missing store id." }, 400);
@@ -277,34 +384,52 @@ export async function deleteStore(db: any, ctx: Ctx, body: any) {
 
 export async function listInventory(db: any, ctx: Ctx, body: any) {
   const storeId = str(body.store_id) || null;
-  const pageSize = 500;
+  // Cursor-based pagination: client sends opaque `cursor` (last product id),
+  // and `limit` (default 20, max 200).
+  const requestedLimit = Number(body.limit);
+  const limit = Number.isInteger(requestedLimit)
+    ? Math.min(200, Math.max(1, requestedLimit))
+    : 20;
+  const cursor = str(body.cursor) || null; // last product.id seen
 
-  // PostgREST applies a server-side row ceiling (commonly 1,000). Read stock
-  // with a stable keyset cursor so a large shop is never silently truncated,
-  // and new rows inserted during the walk cannot shift offset-based pages.
-  const rows: any[] = [];
-  let lastId: string | null = null;
-  while (true) {
-    let query = db.from("store_inventory").select("*")
-      .eq("customer_id", ctx.customerId).is("deleted_at", null)
-      .order("id", { ascending: true }).limit(pageSize);
-    if (storeId) query = query.eq("store_id", storeId);
-    if (lastId !== null) query = query.gt("id", lastId);
-    const { data, error } = await query;
-    if (error) throw new Error(error.message);
-    const page = strip(data ?? []);
-    rows.push(...page);
-    if (page.length < pageSize) break;
-    const nextId = String(page[page.length - 1].id ?? "");
-    if (!nextId || nextId === lastId) {
-      throw new Error("Inventory paging cursor did not advance.");
-    }
-    lastId = nextId;
+  // Page distinct products, not raw stock rows, to avoid splitting products
+  // across pages. Sort by newest SKU first (code DESC), with id as tie-breaker.
+  let productQuery = db.from("pos_products").select("*")
+    .eq("customer_id", ctx.customerId).is("deleted_at", null)
+    .order("code", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit);
+  if (cursor !== null) {
+    productQuery = productQuery.lt("id", cursor);
   }
-  if (!rows.length) return json({ ok: true, items: [] });
+  // When filtering by store, only include products with stock in that store
+  if (storeId) {
+    // Use a subquery to filter products that have stock in the specified store
+    productQuery = productQuery.filter('id', 'in', `(
+      SELECT DISTINCT product_id
+      FROM store_inventory
+      WHERE customer_id = '${ctx.customerId}'
+        AND store_id = '${storeId}'
+        AND deleted_at IS NULL
+    )`);
+  }
+  const { data: products, error: productError } = await productQuery;
+  if (productError) throw new Error(productError.message);
+  const productData = strip(products ?? []);
+  if (!productData.length) return json({ ok: true, items: [], next_cursor: null });
+
+  const productIds = productData.map((p: any) => String(p.id));
+
+  // Now load ALL stock rows for these products
+  const stockQuery = db.from("store_inventory").select("*")
+    .eq("customer_id", ctx.customerId).is("deleted_at", null)
+    .in("product_id", productIds);
+  if (storeId) stockQuery = stockQuery.eq("store_id", storeId);
+  const { data: stockRows, error: stockError } = await stockQuery;
+  if (stockError) throw new Error(stockError.message);
+  const rows = strip(stockRows ?? []);
 
   const storeIds = [...new Set(rows.map((r: any) => String(r.store_id)))];
-  const productIds = [...new Set(rows.map((r: any) => String(r.product_id)))];
 
   // Keep every PostgREST in-filter bounded to avoid very long URLs and
   // provider/query-parameter limits in large catalogues.
@@ -328,6 +453,7 @@ export async function listInventory(db: any, ctx: Ctx, body: any) {
     return found;
   };
 
+  const pageSize = 500;
   const [stores, products, images] = await Promise.all([
     byIds(
       "stores",
@@ -380,7 +506,9 @@ export async function listInventory(db: any, ctx: Ctx, body: any) {
       String(b.product.name).toLowerCase(),
     )
   );
-  return json({ ok: true, items });
+  // Next cursor is the product id of the last product in this page
+  const lastProductId = productData[productData.length - 1]?.id || null;
+  return json({ ok: true, items, next_cursor: lastProductId });
 }
 
 // Independent product-photo write: set or replace the image, or pass
@@ -525,6 +653,77 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
     ctx.userId,
     "PRODUCT_CREATED",
     `Product "${name}" created with opening stock.`,
+  );
+  return json({ ok: true, ...(data ?? {}) });
+}
+
+export async function createInventoryProductMulti(db: any, ctx: Ctx, body: any) {
+  const p = body.product ?? {};
+  const name = str(p.name);
+  if (!name) {
+    return json({ ok: false, error: "A product name is required." }, 400);
+  }
+  if (!str(p.unit)) {
+    return json({ ok: false, error: "A unit is required." }, 400);
+  }
+  const sell = Number(p.selling_price_minor_units);
+  const buy = Number(p.bought_price_minor_units ?? 0);
+  if (
+    !Number.isInteger(sell) || sell < 0 || !Number.isInteger(buy) || buy < 0
+  ) {
+    return json({
+      ok: false,
+      error: "Prices must be non-negative whole numbers.",
+    }, 400);
+  }
+  const storeStocks = body.store_stocks;
+  if (!Array.isArray(storeStocks) || storeStocks.length === 0) {
+    return json({ ok: false, error: "At least one store stock is required." }, 400);
+  }
+  for (const s of storeStocks) {
+    const storeId = str(s.store_id);
+    if (!storeId) return json({ ok: false, error: "Each store stock must have a store_id." }, 400);
+    const onHand = Number(s.on_hand_milliunits);
+    const reorder = Number(s.reorder_milliunits);
+    if (!Number.isInteger(onHand) || onHand < 0 || !Number.isInteger(reorder) || reorder < 0) {
+      return json({ ok: false, error: "Quantities must be non-negative whole numbers." }, 400);
+    }
+  }
+
+  const { data, error } = await db.rpc("pos_create_inventory_product_multi", {
+    p_customer: ctx.customerId,
+    p_user: ctx.userId,
+    p_product: {
+      id: str(p.id) || undefined,
+      name,
+      code: str(p.code) || undefined,
+      category: str(p.category) || undefined,
+      unit: str(p.unit),
+      selling_price_minor_units: sell,
+      bought_price_minor_units: buy,
+      weight_text: str(p.weight_text) || undefined,
+      description_text: str(p.description_text) || undefined,
+      image_id: str(p.image_id) || undefined,
+    },
+    p_store_stocks: storeStocks.map((s: any) => ({
+      store_id: str(s.store_id),
+      on_hand_milliunits: Number(s.on_hand_milliunits),
+      reorder_milliunits: Number(s.reorder_milliunits),
+    })),
+  });
+  if (error) {
+    const msg = String(error.message ?? "");
+    if (/already exists|required|negative|does not exist/i.test(msg)) {
+      return json({ ok: false, error: msg }, 409);
+    }
+    throw new Error(msg || "Could not create the product.");
+  }
+  await audit(
+    db,
+    ctx.customerId,
+    ctx.userId,
+    "PRODUCT_CREATED_MULTI",
+    `Product "${name}" created with opening stock in ${storeStocks.length} stores.`,
   );
   return json({ ok: true, ...(data ?? {}) });
 }

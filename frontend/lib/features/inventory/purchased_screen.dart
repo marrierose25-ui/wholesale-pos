@@ -1,0 +1,1155 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/catalog.dart';
+import 'package:pos_core/inventory.dart';
+
+import '../../core/theme/app_design.dart';
+import '../../core/utils/date_formatter.dart';
+
+/// Purchased tab (Purchase History) per the reference UI spec.
+///
+/// - Date filter chip row (Today / This Week / This Month / Custom) with chip highlight
+/// - Search bar with clear (✕) and inline results
+/// - Purchase cards with header (date, supplier, status badge), expandable items,
+///   summary footer (total, paid, balance)
+/// - Infinite scroll (20/page) + pull-to-refresh
+/// - Tapping a card opens Purchase Preview (modal) with Details/Items/Journal tabs
+class PurchasedScreen extends StatefulWidget {
+  final PurchaseOrderRepository? purchaseOrderRepository;
+  final PurchaseReceiptRepository? purchaseReceiptRepository;
+  final DirectPurchaseRepository? directPurchaseRepository;
+  final SupplierRepository? supplierRepository;
+  final ProductRepository? productRepository;
+  final User currentUser;
+
+  const PurchasedScreen({
+    super.key,
+    this.purchaseOrderRepository,
+    this.purchaseReceiptRepository,
+    this.directPurchaseRepository,
+    this.supplierRepository,
+    this.productRepository,
+    required this.currentUser,
+  });
+
+  @override
+  State<PurchasedScreen> createState() => _PurchasedScreenState();
+}
+
+class _PurchasedScreenState extends State<PurchasedScreen> {
+  // Date filter state
+  DateFilter _selectedDateFilter = DateFilter.thisMonth;
+  DateTime? _customStartDate;
+  DateTime? _customEndDate;
+
+  // Search state
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  // Pagination state
+  final List<PurchaseRecord> _purchases = [];
+  bool _isLoading = false;
+  bool _hasMore = true;
+  static const _pageSize = 20;
+
+  // Scroll controller for infinite scroll
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshPurchases();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  // Name lookups for rendering — supplier ids on orders, product ids on lines.
+  Map<String, String> _supplierNames = {};
+  Map<String, Product> _products = {};
+
+  /// Merged, newest-first source list; paged in memory.
+  /// shortcut: repos expose no offset param, so one 200-item fetch is
+  /// paged client-side; move to a contract-level offset/limit when the
+  /// purchase-history endpoint lands.
+  List<PurchaseRecord> _allPurchases = const [];
+
+  Future<void> _loadPurchases({bool refresh = false}) async {
+    if (refresh) {
+      _purchases.clear();
+      _hasMore = true;
+    }
+    if (_isLoading || !_hasMore) return;
+
+    setState(() => _isLoading = true);
+
+    try {
+      final page = _purchases.length;
+      if (page >= _allPurchases.length) {
+        _hasMore = false;
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        return;
+      }
+      final slice = _allPurchases.skip(page).take(_pageSize).toList();
+      if (!mounted) return;
+      setState(() {
+        _purchases.addAll(slice);
+        _hasMore = page + _pageSize < _allPurchases.length;
+        _isLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _refreshPurchases() async {
+    final results = await Future.wait([
+      _loadSupplierNames(),
+      _loadProductNames(),
+      _fetchDirectPurchases(),
+      _fetchOrders(),
+    ]);
+    final direct = results[2] as List<DirectPurchase>;
+    final orders = results[3] as List<PurchaseOrder>;
+
+    _supplierNames = results[0] as Map<String, String>;
+    _products = results[1] as Map<String, Product>;
+
+    final records =
+        [...direct.map(_directToRecord), ...orders.map(_orderToRecord)]
+            .where((r) => _matchesDateFilter(r.date) && _matchesSearch(r))
+            .toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
+    _allPurchases = records;
+    await _loadPurchases(refresh: true);
+  }
+
+  Future<Map<String, String>> _loadSupplierNames() async {
+    final repo = widget.supplierRepository;
+    if (repo == null) return {};
+    try {
+      final suppliers = await repo.getSuppliers();
+      return {for (final s in suppliers) s.id: s.name};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<Map<String, Product>> _loadProductNames() async {
+    final repo = widget.productRepository;
+    if (repo == null) return {};
+    try {
+      final all = await Future.wait([
+        repo.getAllActive(),
+        repo.getAllInactive(),
+      ]);
+      final map = <String, Product>{};
+      for (final list in all) {
+        for (final p in list) {
+          map[p.id] = p;
+        }
+      }
+      return map;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<List<DirectPurchase>> _fetchDirectPurchases() async {
+    final repo = widget.directPurchaseRepository;
+    if (repo == null) return const [];
+    return repo.getPurchases(limit: 200);
+  }
+
+  Future<List<PurchaseOrder>> _fetchOrders() async {
+    final repo = widget.purchaseOrderRepository;
+    if (repo == null) return const [];
+    return repo.getOrders(limit: 200);
+  }
+
+  PurchaseRecord _directToRecord(DirectPurchase p) {
+    final items = [
+      for (final line in p.lines)
+        PurchaseItem(
+          productName: line.productName,
+          qty: MoneyUtils.milliunitsToString(line.quantityMilliunits),
+          unitPriceMinorUnits: line.unitCostMinorUnits,
+        ),
+    ];
+    // shortcut: direct purchases record settlement method, not amounts —
+    // paid stays 0 and balance mirrors total until payment tracking lands.
+    return PurchaseRecord(
+      id: p.id,
+      supplierName: 'Direct purchase',
+      date: p.purchasedAt,
+      status: PurchaseStatus.completed,
+      totalMinorUnits: p.totalMinorUnits,
+      paidMinorUnits: 0,
+      balanceMinorUnits: p.totalMinorUnits,
+      items: items,
+    );
+  }
+
+  PurchaseRecord _orderToRecord(PurchaseOrder o) {
+    final items = [
+      for (final line in o.lines)
+        PurchaseItem(
+          productName: _products[line.productId]?.name ?? line.productId,
+          qty: MoneyUtils.milliunitsToString(line.orderedMilliunits),
+          unitPriceMinorUnits: line.unitCostMinorUnits,
+        ),
+    ];
+    // shortcut: no payment amounts on orders — paid stays 0, balance
+    // mirrors total until payment tracking lands.
+    final total = o.totalMinorUnits;
+    return PurchaseRecord(
+      id: o.id,
+      supplierName: _supplierNames[o.supplierId] ?? o.supplierId,
+      date: o.createdAt,
+      status: switch (o.status) {
+        PurchaseOrderStatus.fullyReceived => PurchaseStatus.completed,
+        PurchaseOrderStatus.partiallyReceived => PurchaseStatus.partial,
+        PurchaseOrderStatus.cancelled => PurchaseStatus.cancelled,
+        PurchaseOrderStatus.draft ||
+        PurchaseOrderStatus.ordered => PurchaseStatus.pending,
+      },
+      totalMinorUnits: total,
+      paidMinorUnits: 0,
+      balanceMinorUnits: total,
+      items: items,
+    );
+  }
+
+  bool _matchesDateFilter(DateTime date) {
+    final now = DateTime.now();
+    DateTime dayStart(DateTime d) => DateTime(d.year, d.month, d.day);
+    DateTime dayEnd(DateTime d) =>
+        DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
+
+    return switch (_selectedDateFilter) {
+      DateFilter.today =>
+        date.isAfter(dayStart(now).subtract(const Duration(microseconds: 1))) &&
+            date.isBefore(dayEnd(now)),
+      DateFilter.thisWeek =>
+        date.isAfter(dayStart(now.subtract(const Duration(days: 7)))) &&
+            date.isBefore(dayEnd(now)),
+      DateFilter.thisMonth =>
+        date.isAfter(DateTime(now.year, now.month - 1, 1)) &&
+            date.isBefore(DateTime(now.year, now.month + 1, 1)),
+      DateFilter.custom =>
+        _customStartDate != null &&
+            _customEndDate != null &&
+            date.isAfter(dayStart(_customStartDate!)) &&
+            date.isBefore(dayEnd(_customEndDate!)),
+    };
+  }
+
+  bool _matchesSearch(PurchaseRecord record) {
+    if (_searchQuery.isEmpty) return true;
+    final q = _searchQuery.toLowerCase();
+    if (record.supplierName.toLowerCase().contains(q)) return true;
+    return record.items.any((i) => i.productName.toLowerCase().contains(q));
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 200) {
+      _loadPurchases();
+    }
+  }
+
+  void _onSearchChanged(String query) {
+    setState(() {
+      _searchQuery = query;
+      _refreshPurchases();
+    });
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    _onSearchChanged('');
+  }
+
+  void _showCustomDatePicker() async {
+    final start = await showCupertinoModalPopup<DateTime>(
+      context: context,
+      builder: (_) => _CupertinoDatePickerSheet(
+        initialDate: _customStartDate ?? DateTime.now(),
+        title: 'Start Date',
+      ),
+    );
+    if (start == null || !mounted) return;
+
+    final end = await showCupertinoModalPopup<DateTime>(
+      context: context,
+      builder: (_) => _CupertinoDatePickerSheet(
+        initialDate: _customEndDate ?? start,
+        title: 'End Date',
+      ),
+    );
+    if (end == null || !mounted) return;
+
+    setState(() {
+      _customStartDate = start;
+      _customEndDate = end;
+      _selectedDateFilter = DateFilter.custom;
+      _refreshPurchases();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppDesign.bg,
+      appBar: AppBar(
+        backgroundColor: const Color(0xFFF1F0F5),
+        elevation: 0,
+        leading: IconButton(
+          icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Text(
+          'Purchased',
+          style: TextStyle(
+            color: AppDesign.textHi,
+            fontSize: 16.5,
+            fontWeight: FontWeight.w600,
+            fontFamily: 'Outfit',
+          ),
+        ),
+        centerTitle: true,
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            // Date filter chips
+            _buildDateFilterChips(),
+            // Search bar
+            _buildSearchBar(),
+            // Purchase list
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: () => _refreshPurchases(),
+                child: _isLoading && _purchases.isEmpty
+                    ? const Center(child: CupertinoActivityIndicator())
+                    : _purchases.isEmpty
+                    ? _buildEmptyState()
+                    : ListView.builder(
+                        controller: _scrollController,
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+                        itemCount: _purchases.length + (_hasMore ? 1 : 0),
+                        itemBuilder: (context, index) {
+                          if (index == _purchases.length) {
+                            return const Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Center(
+                                child: CupertinoActivityIndicator(),
+                              ),
+                            );
+                          }
+                          return _buildPurchaseCard(_purchases[index]);
+                        },
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDateFilterChips() {
+    final filters = [
+      DateFilter.today,
+      DateFilter.thisWeek,
+      DateFilter.thisMonth,
+    ];
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      child: Row(
+        children: [
+          ...filters.map((filter) {
+            final selected = _selectedDateFilter == filter;
+            return Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: FilterChip(
+                label: Text(
+                  filter.label,
+                  style: TextStyle(
+                    color: selected ? Colors.white : AppDesign.textHi,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: 'Outfit',
+                  ),
+                ),
+                selected: selected,
+                onSelected: (_) {
+                  setState(() {
+                    _selectedDateFilter = filter;
+                    _customStartDate = null;
+                    _customEndDate = null;
+                    _refreshPurchases();
+                  });
+                },
+                backgroundColor: AppDesign.cardSoft,
+                selectedColor: const Color(0xFF1F6FD0),
+                checkmarkColor: Colors.white,
+                side: BorderSide(color: AppDesign.stroke),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            );
+          }),
+          // Custom date chip
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ActionChip(
+              label: Text(
+                _selectedDateFilter == DateFilter.custom
+                    ? 'Custom: ${_customStartDate != null ? formatAddisDate(_customStartDate!) : 'Start'} – ${_customEndDate != null ? formatAddisDate(_customEndDate!) : 'End'}'
+                    : 'Custom',
+                style: TextStyle(
+                  color: _selectedDateFilter == DateFilter.custom
+                      ? Colors.white
+                      : AppDesign.textHi,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: 'Outfit',
+                ),
+              ),
+              onPressed: _showCustomDatePicker,
+              backgroundColor: _selectedDateFilter == DateFilter.custom
+                  ? const Color(0xFF1F6FD0)
+                  : AppDesign.cardSoft,
+              side: BorderSide(color: AppDesign.stroke),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Container(
+        height: 44,
+        decoration: BoxDecoration(
+          color: AppDesign.cardSoft,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppDesign.stroke),
+        ),
+        child: TextField(
+          controller: _searchController,
+          onChanged: _onSearchChanged,
+          decoration: InputDecoration(
+            hintText: 'Search purchases...',
+            hintStyle: TextStyle(
+              color: AppDesign.textFaint,
+              fontSize: 13,
+              fontFamily: 'Outfit',
+            ),
+            prefixIcon: Icon(
+              CupertinoIcons.search,
+              color: AppDesign.textFaint,
+              size: 20,
+            ),
+            suffixIcon: _searchQuery.isNotEmpty
+                ? GestureDetector(
+                    onTap: _clearSearch,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Icon(
+                        CupertinoIcons.clear_circled_solid,
+                        color: AppDesign.textFaint,
+                        size: 20,
+                      ),
+                    ),
+                  )
+                : null,
+            border: InputBorder.none,
+            contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          ),
+          style: TextStyle(
+            color: AppDesign.textHi,
+            fontSize: 13,
+            fontFamily: 'Outfit',
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(CupertinoIcons.bag, color: AppDesign.textFaint, size: 48),
+            const SizedBox(height: 12),
+            Text(
+              'No purchases yet',
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                fontFamily: 'Outfit',
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Purchase records will appear here',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPurchaseCard(PurchaseRecord purchase) {
+    return GestureDetector(
+      onTap: () => _showPurchasePreview(purchase),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppDesign.stroke),
+          boxShadow: AppDesign.cardShadow(),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          formatAddisDateTime(purchase.date),
+                          style: TextStyle(
+                            color: AppDesign.textHi,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            fontFamily: 'Outfit',
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          purchase.supplierName,
+                          style: TextStyle(
+                            color: AppDesign.textLo,
+                            fontSize: 12,
+                            fontFamily: 'Outfit',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  _buildStatusBadge(purchase.status),
+                ],
+              ),
+            ),
+            // Expandable items preview
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Column(
+                children: purchase.items.take(3).map((item) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item.productName,
+                            style: TextStyle(
+                              color: AppDesign.textHi,
+                              fontSize: 12,
+                              fontFamily: 'Outfit',
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${item.qty} × ${_formatPrice(item.unitPriceMinorUnits)}',
+                          style: TextStyle(
+                            color: AppDesign.textLo,
+                            fontSize: 12,
+                            fontFamily: 'Outfit',
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+            if (purchase.items.length > 3)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  '+${purchase.items.length - 3} more items',
+                  style: TextStyle(
+                    color: AppDesign.textFaint,
+                    fontSize: 11,
+                    fontFamily: 'Outfit',
+                  ),
+                ),
+              ),
+            Divider(height: 1, color: AppDesign.stroke),
+            // Summary footer
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _buildSummaryItem(
+                      'Total',
+                      _formatPrice(purchase.totalMinorUnits),
+                    ),
+                  ),
+                  Container(width: 1, height: 24, color: AppDesign.stroke),
+                  Expanded(
+                    child: _buildSummaryItem(
+                      'Paid',
+                      _formatPrice(purchase.paidMinorUnits),
+                    ),
+                  ),
+                  Container(width: 1, height: 24, color: AppDesign.stroke),
+                  Expanded(
+                    child: _buildSummaryItem(
+                      'Balance',
+                      _formatPrice(purchase.balanceMinorUnits),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusBadge(PurchaseStatus status) {
+    Color bgColor;
+    Color textColor;
+    String label;
+
+    switch (status) {
+      case PurchaseStatus.completed:
+        bgColor = AppDesign.success.withValues(alpha: 0.15);
+        textColor = AppDesign.success;
+        label = 'Completed';
+        break;
+      case PurchaseStatus.pending:
+        bgColor = AppDesign.warning.withValues(alpha: 0.15);
+        textColor = AppDesign.warning;
+        label = 'Pending';
+        break;
+      case PurchaseStatus.partial:
+        bgColor = AppDesign.accent.withValues(alpha: 0.15);
+        textColor = AppDesign.accent;
+        label = 'Partial';
+        break;
+      case PurchaseStatus.cancelled:
+        bgColor = AppDesign.danger.withValues(alpha: 0.15);
+        textColor = AppDesign.danger;
+        label = 'Cancelled';
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: textColor,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+          fontFamily: 'Outfit',
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSummaryItem(String label, String value) {
+    return Column(
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: AppDesign.textFaint,
+            fontSize: 10,
+            fontWeight: FontWeight.w500,
+            fontFamily: 'Outfit',
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: TextStyle(
+            color: AppDesign.textHi,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            fontFamily: 'Outfit',
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _formatPrice(int minorUnits) {
+    final major = minorUnits / 100;
+    return 'Birr ${major.toStringAsFixed(1)}';
+  }
+
+  void _showPurchasePreview(PurchaseRecord purchase) {
+    showCupertinoModalPopup(
+      context: context,
+      builder: (_) => _PurchasePreviewModal(purchase: purchase),
+    );
+  }
+}
+
+/// Date filter options for purchase history
+enum DateFilter {
+  today('Today'),
+  thisWeek('This Week'),
+  thisMonth('This Month'),
+  custom('Custom');
+
+  const DateFilter(this.label);
+  final String label;
+}
+
+/// Purchase record combining PO, receipt, and direct purchase data
+class PurchaseRecord {
+  final String id;
+  final String supplierName;
+  final DateTime date;
+  final PurchaseStatus status;
+  final int totalMinorUnits;
+  final int paidMinorUnits;
+  final int balanceMinorUnits;
+  final List<PurchaseItem> items;
+
+  PurchaseRecord({
+    required this.id,
+    required this.supplierName,
+    required this.date,
+    required this.status,
+    required this.totalMinorUnits,
+    required this.paidMinorUnits,
+    required this.balanceMinorUnits,
+    required this.items,
+  });
+}
+
+/// Purchase item for preview
+class PurchaseItem {
+  final String productName;
+  final String qty;
+  final int unitPriceMinorUnits;
+
+  PurchaseItem({
+    required this.productName,
+    required this.qty,
+    required this.unitPriceMinorUnits,
+  });
+}
+
+/// Purchase status
+enum PurchaseStatus { completed, pending, partial, cancelled }
+
+/// Custom date picker sheet
+class _CupertinoDatePickerSheet extends StatefulWidget {
+  final DateTime initialDate;
+  final String title;
+
+  const _CupertinoDatePickerSheet({
+    required this.initialDate,
+    required this.title,
+  });
+
+  @override
+  State<_CupertinoDatePickerSheet> createState() =>
+      _CupertinoDatePickerSheetState();
+}
+
+class _CupertinoDatePickerSheetState extends State<_CupertinoDatePickerSheet> {
+  late DateTime _selectedDate;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedDate = widget.initialDate;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CupertinoActionSheet(
+      title: Text(widget.title, style: TextStyle(color: AppDesign.textHi)),
+      message: SizedBox(
+        height: 200,
+        child: CupertinoDatePicker(
+          mode: CupertinoDatePickerMode.date,
+          initialDateTime: _selectedDate,
+          maximumDate: DateTime.now(),
+          onDateTimeChanged: (date) => setState(() => _selectedDate = date),
+        ),
+      ),
+      actions: [
+        CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(context, _selectedDate),
+          child: Text(
+            'Done',
+            style: TextStyle(
+              color: AppDesign.accent,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+      cancelButton: CupertinoActionSheetAction(
+        onPressed: () => Navigator.pop(context),
+        child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
+      ),
+    );
+  }
+}
+
+/// Purchase Preview Modal with Details/Items/Journal tabs
+class _PurchasePreviewModal extends StatefulWidget {
+  final PurchaseRecord purchase;
+
+  const _PurchasePreviewModal({required this.purchase});
+
+  @override
+  State<_PurchasePreviewModal> createState() => _PurchasePreviewModalState();
+}
+
+class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
+  int _selectedTab = 0; // 0 = Details, 1 = Items, 2 = Journal
+
+  @override
+  Widget build(BuildContext context) {
+    return CupertinoPageScaffold(
+      navigationBar: CupertinoNavigationBar(
+        backgroundColor: const Color(0xFFF1F0F5),
+        middle: Text(
+          'Purchase Preview',
+          style: TextStyle(
+            color: AppDesign.textHi,
+            fontSize: 16.5,
+            fontWeight: FontWeight.w600,
+            fontFamily: 'Outfit',
+          ),
+        ),
+        leading: CupertinoNavigationBarBackButton(
+          color: AppDesign.textHi,
+          onPressed: () => Navigator.pop(context),
+        ),
+      ),
+      child: SafeArea(
+        child: Column(
+          children: [
+            // Segmented tabs
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: _SegmentedTabs(
+                tabs: const ['Details', 'Items', 'Journal'],
+                selectedIndex: _selectedTab,
+                onChanged: (i) => setState(() => _selectedTab = i),
+              ),
+            ),
+            // Tab content
+            Expanded(
+              child: _selectedTab == 0
+                  ? _buildDetailsTab()
+                  : _selectedTab == 1
+                  ? _buildItemsTab()
+                  : _buildJournalTab(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDetailsTab() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+      children: [
+        _buildDetailCard('Purchase Info', [
+          _DetailRow('Purchase ID', widget.purchase.id),
+          _DetailRow('Supplier', widget.purchase.supplierName),
+          _DetailRow('Date', formatAddisDateTime(widget.purchase.date)),
+          _DetailRow('Status', widget.purchase.status.name.toUpperCase()),
+        ]),
+        const SizedBox(height: 16),
+        _buildDetailCard('Financial Summary', [
+          _DetailRow('Total', _formatPrice(widget.purchase.totalMinorUnits)),
+          _DetailRow('Paid', _formatPrice(widget.purchase.paidMinorUnits)),
+          _DetailRow(
+            'Balance',
+            _formatPrice(widget.purchase.balanceMinorUnits),
+          ),
+        ]),
+      ],
+    );
+  }
+
+  Widget _buildItemsTab() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+      children: [
+        _buildDetailCard('Items (${widget.purchase.items.length})', [
+          ...widget.purchase.items.asMap().entries.map((entry) {
+            final index = entry.key;
+            final item = entry.value;
+            return Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: Text(
+                        '${index + 1}. ${item.productName}',
+                        style: TextStyle(
+                          color: AppDesign.textHi,
+                          fontSize: 13,
+                          fontFamily: 'Outfit',
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        'Qty: ${item.qty}',
+                        style: TextStyle(
+                          color: AppDesign.textLo,
+                          fontSize: 12,
+                          fontFamily: 'Outfit',
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        _formatPrice(item.unitPriceMinorUnits),
+                        style: TextStyle(
+                          color: AppDesign.textHi,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          fontFamily: 'Outfit',
+                        ),
+                        textAlign: TextAlign.right,
+                      ),
+                    ),
+                  ],
+                ),
+                if (index < widget.purchase.items.length - 1)
+                  Divider(height: 1, color: AppDesign.stroke),
+              ],
+            );
+          }),
+        ]),
+      ],
+    );
+  }
+
+  Widget _buildJournalTab() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(CupertinoIcons.book, color: AppDesign.textFaint, size: 56),
+          const SizedBox(height: 12),
+          Text(
+            'Journal',
+            style: TextStyle(
+              color: AppDesign.textHi,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              fontFamily: 'Outfit',
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Journal entries will appear here',
+            style: TextStyle(
+              color: AppDesign.textLo,
+              fontSize: 13,
+              fontFamily: 'Outfit',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDetailCard(String title, List<Widget> children) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppDesign.stroke),
+        boxShadow: AppDesign.cardShadow(),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+            child: Text(
+              title,
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                fontFamily: 'Outfit',
+              ),
+            ),
+          ),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  String _formatPrice(int minorUnits) {
+    final major = minorUnits / 100;
+    return 'Birr ${major.toStringAsFixed(1)}';
+  }
+}
+
+class _SegmentedTabs extends StatelessWidget {
+  final List<String> tabs;
+  final int selectedIndex;
+  final ValueChanged<int> onChanged;
+
+  const _SegmentedTabs({
+    required this.tabs,
+    required this.selectedIndex,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 40,
+      decoration: BoxDecoration(
+        color: const Color(0xFFE8E8F0),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: List.generate(tabs.length, (i) {
+          final selected = i == selectedIndex;
+          return Expanded(
+            child: GestureDetector(
+              onTap: () => onChanged(i),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                curve: Curves.easeOut,
+                margin: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? const Color(0xFF1F6FD0)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(17),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  tabs[i],
+                  style: TextStyle(
+                    color: selected ? Colors.white : const Color(0xFF1B2B4B),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'Outfit',
+                  ),
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _DetailRow(this.label, this.value);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: AppDesign.textLo,
+                fontSize: 12,
+                fontFamily: 'Outfit',
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 4,
+            child: Text(
+              value,
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                fontFamily: 'Outfit',
+              ),
+              textAlign: TextAlign.right,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
