@@ -113,6 +113,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   final _nameController = TextEditingController();
   final List<String?> _images = List.filled(5, null); // up to 5 images
   final List<String?> _imageIds = List.filled(5, null);
+  Future<void>? _existingImagesLoad;
+  bool _imageLoadFailed = false;
   String? _unit;
   bool _customUnit = false;
   final _customUnitController = TextEditingController();
@@ -163,7 +165,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     final existing = widget.existingProduct;
     if (existing != null) {
       _prefillFrom(existing);
-      _loadExistingImages(existing.id);
+      _existingImagesLoad = _loadExistingImages(existing.id);
     }
     _initStoreControllers();
     _loadExistingUnitsAndCategories();
@@ -361,6 +363,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         }
       });
     } catch (error) {
+      _imageLoadFailed = true;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not load product images: $error')),
@@ -408,6 +411,12 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   }
 
   Future<void> _persistImages(String productId) async {
+    await _existingImagesLoad;
+    if (_imageLoadFailed) {
+      throw StateError(
+        'Existing product photos could not be loaded. Retry before saving to avoid removing them.',
+      );
+    }
     final repository = widget.productImageRepository;
     final selected = <ProductImage>[];
     for (var i = 0; i < _images.length; i++) {
