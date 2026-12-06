@@ -5,6 +5,8 @@ export {
   createStore,
   deleteStore,
   listInventory,
+  listProductImages,
+  replaceProductImages,
   listInventoryConflicts,
   listSellableStores,
   listStores,

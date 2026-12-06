@@ -167,6 +167,8 @@ export const ACTIONS: Record<string, Handler> = {
   set_store_pos_deduction: inventory.setStorePosDeduction,
   delete_store: inventory.deleteStore,
   list_inventory: inventory.listInventory,
+  list_product_images: inventory.listProductImages,
+  replace_product_images: inventory.replaceProductImages,
   create_inventory_product: inventory.createInventoryProduct,
   create_inventory_product_multi: inventory.createInventoryProductMulti,
   apply_stock_through_ledger: inventory.applyStockThroughLedger,

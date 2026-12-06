@@ -464,6 +464,73 @@ export async function listInventory(db: any, ctx: Ctx, body: any) {
 // `image_data: null`/empty to tombstone it. Kept out of the product payload
 // so catalogue sync never carries image bytes. Tenant-scoped by ctx; the
 // product must exist and belong to this customer.
+export async function listProductImages(db: any, ctx: Ctx, body: any) {
+  const productId = str(body.product_id);
+  if (!productId) return json({ ok: false, error: "Missing product id." }, 400);
+  const { data, error } = await db.from("product_images")
+    .select("product_id,image_id,sort_order,image_data,created_at,updated_at")
+    .eq("customer_id", ctx.customerId)
+    .eq("product_id", productId)
+    .is("deleted_at", null)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+  if (error) throw new Error(error.message);
+  return json({ ok: true, images: data ?? [] });
+}
+
+export async function replaceProductImages(db: any, ctx: Ctx, body: any) {
+  const productId = str(body.product_id);
+  const raw = body.images;
+  if (!productId || !Array.isArray(raw) || raw.length > 5) {
+    return json({ ok: false, error: "Product id and at most five images are required." }, 400);
+  }
+  const images = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i++) {
+    const row = raw[i] ?? {};
+    const imageId = str(row.image_id);
+    const imageData = typeof row.image_data === "string" ? row.image_data.trim() : "";
+    const sortOrder = Number(row.sort_order);
+    if (!imageId || seen.has(imageId) || sortOrder !== i) {
+      return json({ ok: false, error: "Image ids must be unique and sort order must be contiguous." }, 400);
+    }
+    if (!imageData || imageData.length > 190 * 1024 ||
+        imageData.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(imageData)) {
+      return json({ ok: false, error: "Every image must contain valid bounded base64 data." }, 400);
+    }
+    seen.add(imageId);
+    images.push({
+      image_id: imageId,
+      sort_order: i,
+      image_data: imageData,
+      created_at: str(row.created_at) || new Date().toISOString(),
+    });
+  }
+
+  const { data, error } = await db.rpc("pos_replace_product_images", {
+    p_customer: ctx.customerId,
+    p_product_id: productId,
+    p_actor_id: ctx.userId,
+    p_images: images,
+  });
+  if (error) {
+    const message = String(error.message ?? "");
+    if (/not found|invalid|five images/i.test(message)) {
+      return json({ ok: false, error: message }, 409);
+    }
+    throw new Error(message || "Could not save product images.");
+  }
+  await audit(
+    db,
+    ctx.customerId,
+    ctx.userId,
+    "PRODUCT_IMAGES_REPLACED",
+    `Saved ${images.length} image(s) for product ${productId}.`,
+  );
+  return json({ ok: true, images: data ?? [] });
+}
+
 export async function saveProductImage(db: any, ctx: Ctx, body: any) {
   const productId = str(body.product_id);
   if (!productId) return json({ ok: false, error: "Missing product id." }, 400);
@@ -480,6 +547,9 @@ export async function saveProductImage(db: any, ctx: Ctx, body: any) {
   // (customer_id, product_id, image_id), with image 0 as the hero.
   const imageId = str(body.image_id) || "primary";
   const sortOrder = Number(body.sort_order ?? 0);
+  if (!Number.isSafeInteger(sortOrder) || sortOrder < 0 || sortOrder > 4) {
+    return json({ ok: false, error: "Image order must be between 0 and 4." }, 400);
+  }
   const now = new Date().toISOString();
   if (!imageData) {
     // Tombstone rather than delete: the sync feed has no delete channel, so
@@ -511,12 +581,23 @@ export async function saveProductImage(db: any, ctx: Ctx, body: any) {
       400,
     );
   }
+  const current = await db.from("product_images")
+    .select("image_id")
+    .eq("customer_id", ctx.customerId)
+    .eq("product_id", productId)
+    .is("deleted_at", null);
+  if (current.error) throw new Error(current.error.message);
+  const alreadyPresent = (current.data ?? []).some((row: any) => row.image_id === imageId);
+  if (!alreadyPresent && (current.data?.length ?? 0) >= 5) {
+    return json({ ok: false, error: "A product can have no more than five images." }, 409);
+  }
   const up = await db.from("product_images").upsert({
     customer_id: ctx.customerId,
     product_id: productId,
     image_id: imageId,
     sort_order: sortOrder,
     image_data: imageData,
+    created_at: str(body.created_at) || now,
     updated_at: now,
     deleted_at: null,
   }, { onConflict: "customer_id,product_id,image_id" });
