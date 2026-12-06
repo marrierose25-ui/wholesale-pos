@@ -5,6 +5,7 @@ import '../repositories/finance_repository.dart';
 import '../repositories/inventory_repository.dart';
 import '../repositories/picklist_repository.dart';
 import '../repositories/product_repository.dart';
+import '../repositories/product_image_repository.dart';
 import '../repositories/direct_purchase_repository.dart';
 import '../repositories/purchase_order_repository.dart';
 import '../repositories/purchase_receipt_repository.dart';
@@ -30,6 +31,7 @@ import '../repositories/user_repository.dart';
 /// `WebSettingsScreen` itself from [isProvisioned] / [provisionShop].
 abstract class AppBackend {
   ProductRepository get products;
+  ProductImageRepository? get productImages => null;
   SaleRepository get sales;
 
   /// Read-only reporting capability (dashboard stats, revenue trend, audit

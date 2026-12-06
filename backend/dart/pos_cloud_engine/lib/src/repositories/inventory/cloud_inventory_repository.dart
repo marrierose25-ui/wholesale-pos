@@ -191,6 +191,25 @@ class CloudInventoryRepository
   }
 
   @override
+  Future<void> replaceImages({
+    required String productId,
+    required List<ProductImage> images,
+  }) async {
+    await _api.call('replace_product_images', {
+      'product_id': productId,
+      'images': [
+        for (final image in images)
+          {
+            'image_id': image.imageId,
+            'sort_order': image.sortOrder,
+            'image_data': image.imageData,
+            'created_at': image.createdAt,
+          },
+      ],
+    });
+  }
+
+  @override
   Future<void> createProductWithStock({
     required Product product,
     required String storeId,
