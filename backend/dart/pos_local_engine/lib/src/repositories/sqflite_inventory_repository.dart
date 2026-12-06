@@ -16,7 +16,10 @@ import 'package:pos_core/catalog.dart';
 /// so a store or stock record can never be saved locally without queueing
 /// its cloud copy — and a failure rolls the whole write back.
 class SqfliteInventoryRepository
-    implements InventoryRepository, PosInventoryRepository, StorePosConfigurationRepository {
+    implements
+        InventoryRepository,
+        PosInventoryRepository,
+        StorePosConfigurationRepository {
   final Database _db;
 
   SqfliteInventoryRepository(this._db);
@@ -446,21 +449,33 @@ class SqfliteInventoryRepository
         if (resolved.imageData!.length > 400000) {
           throw Exception('Product image is too large.');
         }
+        // The composite PK (product_id, image_id) needs a stable image id;
+        // the product row's imageId column carries it for re-reads.
+        final imageId = resolved.imageId ?? _uuid.v4();
+        await txn.update(
+          'products',
+          {'image_id': imageId},
+          where: 'id = ?',
+          whereArgs: [resolved.id],
+        );
         await txn.insert('product_images', {
           'product_id': resolved.id,
+          'image_id': imageId,
+          'sort_order': 0, // primary image
           'jpeg_bytes': base64Decode(resolved.imageData!),
           'created_at': now.toIso8601String(),
           'updated_at': now.toIso8601String(),
         });
         // The image rides its own sync entity so product payloads never
-        // carry bytes; entityId is the product id (one image per product).
+        // carry bytes; the image id is the stable entity identity.
         await SyncOutbox.upsert(
           txn,
           entityType: SyncEntities.productImage,
-          entityId: resolved.id,
+          entityId: imageId,
           payload: {
             SyncEntities.payloadKeys[SyncEntities.productImage]!: {
               'product_id': resolved.id,
+              'image_id': imageId,
               'image_data': resolved.imageData,
               'created_at': now.toIso8601String(),
               'updated_at': now.toIso8601String(),
@@ -480,6 +495,263 @@ class SqfliteInventoryRepository
       await _enqueueProduct(txn, resolved.id);
       await _enqueueInventory(txn, stock.id);
     });
+  }
+
+  @override
+  Future<void> createProductWithStockMulti({
+    required Product product,
+    required List<MultiStoreStock> storeStocks,
+  }) async {
+    final name = product.name.trim();
+    if (name.isEmpty) throw Exception('A product name is required.');
+    if (product.unit.trim().isEmpty) {
+      throw Exception('A unit is required.');
+    }
+    if (product.sellingPriceMinorUnits < 0 ||
+        product.boughtPriceMinorUnits < 0) {
+      throw Exception('Prices cannot be negative.');
+    }
+    for (final storeStock in storeStocks) {
+      if (storeStock.onHandMilliunits < 0 || storeStock.reorderMilliunits < 0) {
+        throw Exception('Quantities cannot be negative.');
+      }
+    }
+    final now = DateTime.now();
+    // `code` is the catalogue's UNIQUE NOT NULL column; the wizard has no
+    // barcode field, so the id is the stable stand-in (same convention the
+    // sync applier uses for cloud rows without a code).
+    final id = product.id.isEmpty ? _uuid.v4() : product.id;
+    final resolved = Product(
+      id: id,
+      name: name,
+      code: product.code.isEmpty ? id : product.code,
+      category: product.category,
+      unit: product.unit.trim(),
+      sellingPriceMinorUnits: product.sellingPriceMinorUnits,
+      boughtPriceMinorUnits: product.boughtPriceMinorUnits,
+      imageData: product.imageData,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await _db.transaction((txn) async {
+      // Same case-insensitive uniqueness rule SqfliteProductRepository
+      // enforces, checked inside the transaction so a concurrent create
+      // cannot slip a duplicate past it.
+      final dup = await txn.query(
+        'products',
+        columns: ['id'],
+        where: 'LOWER(TRIM(name)) = LOWER(TRIM(?))',
+        whereArgs: [name],
+        limit: 1,
+      );
+      if (dup.isNotEmpty) {
+        throw Exception('A product named "$name" already exists.');
+      }
+
+      await txn.insert('products', resolved.toMap());
+      // Photo bytes live in product_images (BLOB), never on the product row.
+      if (resolved.imageData != null && resolved.imageData!.isNotEmpty) {
+        if (resolved.imageData!.length > 400000) {
+          throw Exception('Product image is too large.');
+        }
+        final imageId = resolved.imageId ?? _uuid.v4();
+        await txn.update(
+          'products',
+          {'image_id': imageId},
+          where: 'id = ?',
+          whereArgs: [resolved.id],
+        );
+        await txn.insert('product_images', {
+          'product_id': resolved.id,
+          'image_id': imageId,
+          'sort_order': 0, // primary image
+          'jpeg_bytes': base64Decode(resolved.imageData!),
+          'created_at': now.toIso8601String(),
+          'updated_at': now.toIso8601String(),
+        });
+        await SyncOutbox.upsert(
+          txn,
+          entityType: SyncEntities.productImage,
+          entityId: imageId,
+          payload: {
+            SyncEntities.payloadKeys[SyncEntities.productImage]!: {
+              'product_id': resolved.id,
+              'image_id': imageId,
+              'image_data': resolved.imageData,
+              'created_at': now.toIso8601String(),
+              'updated_at': now.toIso8601String(),
+              'deleted_at': null,
+            },
+          },
+        );
+      }
+
+      // Insert one store_inventory row per store in the multi-store list.
+      for (final storeStock in storeStocks) {
+        final stock = StoreInventory(
+          id: 'si_${storeStock.storeId}_${resolved.id}',
+          storeId: storeStock.storeId,
+          productId: resolved.id,
+          onHandMilliunits: storeStock.onHandMilliunits,
+          reorderMilliunits: storeStock.reorderMilliunits,
+          createdAt: now,
+          updatedAt: now,
+        );
+        await txn.insert('store_inventory', {
+          ...stock.toMap(),
+          'cloud_on_hand_milliunits': storeStock.onHandMilliunits,
+        });
+      }
+
+      // Queue the product first, then its stock records: the server applies
+      // master data before dependents anyway, but keeping the order honest
+      // costs nothing.
+      await _enqueueProduct(txn, resolved.id);
+      for (final storeStock in storeStocks) {
+        await _enqueueInventory(txn, 'si_${storeStock.storeId}_${resolved.id}');
+      }
+    });
+  }
+
+  @override
+  Future<InventoryItem> setOnHandThroughLedger({
+    required String productId,
+    required String storeId,
+    required int deltaMilliunits,
+    String? reason,
+    required String userId,
+  }) async {
+    return await _db.transaction((txn) async {
+      // Record the stock operation/movement.
+      final opId = '_op_${DateTime.now().millisecondsSinceEpoch}';
+      await txn.insert('stock_movements', {
+        'id': opId,
+        'kind': 'ADJUSTMENT_IN',
+        'store_id': storeId,
+        'product_id': productId,
+        'quantity_milliunits': deltaMilliunits > 0
+            ? deltaMilliunits
+            : -deltaMilliunits,
+        'occurred_at': DateTime.now().toUtc().toIso8601String(),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'created_by': userId,
+        'cloud_seq': 0,
+        'status': 'PENDING',
+      });
+
+      // Apply the delta atomically via raw SQL — sqflite can't express
+      // "col = col + ?" in a normal update call.
+      await txn.rawUpdate(
+        'UPDATE store_inventory SET on_hand_milliunits = on_hand_milliunits + ? '
+        ', cloud_on_hand_milliunits = cloud_on_hand_milliunits + ? '
+        ', updated_at = ? WHERE product_id = ? AND store_id = ?',
+        [
+          deltaMilliunits,
+          deltaMilliunits,
+          DateTime.now().toIso8601String(),
+          productId,
+          storeId,
+        ],
+      );
+
+      // Return the updated row.
+      final row = await txn.query(
+        'store_inventory',
+        columns: [
+          'id',
+          'store_id',
+          'product_id',
+          'on_hand_milliunits',
+          'reorder_milliunits',
+          'cloud_on_hand_milliunits',
+          'updated_at',
+          'deleted_at',
+        ],
+        where: 'product_id = ? AND store_id = ?',
+        whereArgs: [productId, storeId],
+        limit: 1,
+      );
+      if (row.isEmpty) throw Exception('Store inventory row not found.');
+
+      final productMaps = await _db.query(
+        'products',
+        where: 'id = ?',
+        whereArgs: [productId],
+        limit: 1,
+      );
+      final product = productMaps.isNotEmpty
+          ? Product.fromMap(productMaps.first)
+          : Product(
+              id: productId,
+              name: '',
+              code: '',
+              category: '',
+              unit: '',
+              sellingPriceMinorUnits: 0,
+              boughtPriceMinorUnits: 0,
+              isActive: true,
+              createdAt: DateTime.now(),
+              updatedAt: DateTime.now(),
+            );
+
+      final storeMaps = await _db.query(
+        'stores',
+        columns: ['name'],
+        where: 'id = ?',
+        whereArgs: [storeId],
+        limit: 1,
+      );
+      final storeName = storeMaps.isNotEmpty
+          ? storeMaps.first['name'] as String
+          : '';
+
+      final stocks = [
+        StoreStock(
+          storeId: storeId,
+          storeName: storeName,
+          onHandMilliunits:
+              (row.first['on_hand_milliunits'] as num?)?.toInt() ?? 0,
+          reorderMilliunits:
+              (row.first['reorder_milliunits'] as num?)?.toInt() ?? 0,
+        ),
+      ];
+
+      return InventoryItem(product: product, stocks: stocks);
+    });
+  }
+
+  @override
+  Future<InventoryItem> reorderTo({
+    required String productId,
+    required String storeId,
+    required int newOnHandMilliunits,
+    String? reason,
+    required String userId,
+  }) async {
+    // First read the current on-hand.
+    final currentRows = await _db.query(
+      'store_inventory',
+      columns: ['on_hand_milliunits', 'reorder_milliunits'],
+      where: 'product_id = ? AND store_id = ?',
+      whereArgs: [productId, storeId],
+      limit: 1,
+    );
+    if (currentRows.isEmpty) throw Exception('Store inventory row not found.');
+
+    final currentOnHand =
+        (currentRows.first['on_hand_milliunits'] as num?)?.toInt() ?? 0;
+    final delta = newOnHandMilliunits - currentOnHand;
+
+    // Reuse setOnHandThroughLedger logic with the computed delta.
+    return await setOnHandThroughLedger(
+      productId: productId,
+      storeId: storeId,
+      deltaMilliunits: delta,
+      reason: reason,
+      userId: userId,
+    );
   }
 
   // ------------------------------------------------------------------

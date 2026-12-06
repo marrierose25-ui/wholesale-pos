@@ -98,15 +98,16 @@ class DataImporter {
     if (backupVersion >= 29 && data['inventory_sync_conflicts'] is! List) {
       throw Exception('Backup is missing the inventory_sync_conflicts table.');
     }
-    final inventoryStockAdjustments = data['inventory_stock_adjustments'] is List
+    final inventoryStockAdjustments =
+        data['inventory_stock_adjustments'] is List
         ? data['inventory_stock_adjustments'] as List
         : <dynamic>[];
-    if (backupVersion >= 30 &&
-        data['inventory_stock_adjustments'] is! List) {
-      throw Exception('Backup is missing the inventory_stock_adjustments table.');
+    if (backupVersion >= 30 && data['inventory_stock_adjustments'] is! List) {
+      throw Exception(
+        'Backup is missing the inventory_stock_adjustments table.',
+      );
     }
-    if (backupVersion < 30 &&
-        data.containsKey('inventory_stock_adjustments')) {
+    if (backupVersion < 30 && data.containsKey('inventory_stock_adjustments')) {
       throw Exception(
         'Backup version predates physical stock adjustments but contains adjustment data.',
       );
@@ -474,6 +475,7 @@ class DataImporter {
         await txn.delete('picklists');
         await txn.delete('picklist_customers');
       }
+      await txn.delete('product_categories');
       await txn.delete('product_images');
       await txn.delete('store_inventory');
       await txn.delete('stores');
@@ -521,7 +523,20 @@ class DataImporter {
         await txn.insert('stores', Map<String, dynamic>.from(row as Map));
       }
       for (var row in (data['products'] as List)) {
-        await txn.insert('products', Map<String, dynamic>.from(row));
+        final m = Map<String, dynamic>.from(row);
+        // Backups predating schema 34 carry no code; the id is the stable
+        // stand-in every other no-code path uses.
+        if (m['code'] == null || m['code'] == '') {
+          m['code'] = m['id'];
+        }
+        await txn.insert('products', m);
+      }
+      // v34: category names are optional in older backups.
+      for (var row in (data['product_categories'] as List? ?? const [])) {
+        await txn.insert(
+          'product_categories',
+          Map<String, dynamic>.from(row as Map),
+        );
       }
       for (var row in storeInventory) {
         await txn.insert(
@@ -560,6 +575,7 @@ class DataImporter {
         if (bytes == null) continue;
         await txn.insert('product_images', {
           'product_id': productId,
+          'image_id': m['image_id'] ?? productId,
           'jpeg_bytes': bytes,
           'created_at': m['created_at'],
           'updated_at': m['updated_at'] ?? m['created_at'],
@@ -603,8 +619,9 @@ class DataImporter {
       }
       for (var row in stockMovements) {
         final movement = Map<String, dynamic>.from(row as Map);
-        movement['status'] ??=
-            movement['cloud_seq'] == null ? 'PENDING' : 'APPLIED';
+        movement['status'] ??= movement['cloud_seq'] == null
+            ? 'PENDING'
+            : 'APPLIED';
         await txn.insert('stock_movements', movement);
       }
       for (var row in inventorySyncConflicts) {

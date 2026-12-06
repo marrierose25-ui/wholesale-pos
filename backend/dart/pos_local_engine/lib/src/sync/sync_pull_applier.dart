@@ -53,14 +53,20 @@ class SyncApplyReport {
   final int purchaseOrders;
   final int purchaseReceipts;
   final int directPurchases;
+
   /// Inventory conflict records synchronized from the cloud.
   final int inventoryConflicts;
+
   /// Physical on-hand reconciliation adjustments applied from the cloud.
   final int inventoryStockAdjustments;
 
   /// Product photos applied from the cloud (insert or replace). A cloud
   /// tombstone removes the local row and is not counted here.
   final int productImages;
+
+  /// Product categories applied from the cloud. Mutable master data — a
+  /// rename or archive rides the upsert channel like products and stores.
+  final int productCategories;
   final int skipped;
 
   const SyncApplyReport({
@@ -88,6 +94,7 @@ class SyncApplyReport {
     this.inventoryConflicts = 0,
     this.inventoryStockAdjustments = 0,
     this.productImages = 0,
+    this.productCategories = 0,
     this.skipped = 0,
   });
 
@@ -117,7 +124,8 @@ class SyncApplyReport {
       directPurchases +
       inventoryConflicts +
       inventoryStockAdjustments +
-      productImages;
+      productImages +
+      productCategories;
 
   SyncApplyReport operator +(SyncApplyReport other) => SyncApplyReport(
     sales: sales + other.sales,
@@ -142,8 +150,10 @@ class SyncApplyReport {
     purchaseReceipts: purchaseReceipts + other.purchaseReceipts,
     directPurchases: directPurchases + other.directPurchases,
     inventoryConflicts: inventoryConflicts + other.inventoryConflicts,
-    inventoryStockAdjustments: inventoryStockAdjustments + other.inventoryStockAdjustments,
+    inventoryStockAdjustments:
+        inventoryStockAdjustments + other.inventoryStockAdjustments,
     productImages: productImages + other.productImages,
+    productCategories: productCategories + other.productCategories,
     skipped: skipped + other.skipped,
   );
 
@@ -229,6 +239,7 @@ class SyncPullApplier {
         inventoryConflicts = 0,
         inventoryStockAdjustments = 0,
         productImages = 0,
+        productCategories = 0,
         skipped = 0;
 
     await db.transaction((txn) async {
@@ -253,6 +264,14 @@ class SyncPullApplier {
       productImages = await _applyProductImages(
         txn,
         page.changes['product_images'] ?? const [],
+      );
+      // Categories land after products: a pulled product may already name a
+      // category row this device has not seen yet, and the local FK-free
+      // design means an orphan name is harmless — the row arrives on a later
+      // tick with no foreign key to violate.
+      productCategories = await _applyProductCategories(
+        txn,
+        page.changes['product_categories'] ?? const [],
       );
       persons = await _applyFinanceCategories(
         txn,
@@ -373,6 +392,7 @@ class SyncPullApplier {
       inventoryConflicts: inventoryConflicts,
       inventoryStockAdjustments: inventoryStockAdjustments,
       productImages: productImages,
+      productCategories: productCategories,
       skipped: skipped,
     );
   }
@@ -1139,6 +1159,13 @@ class SyncPullApplier {
         'selling_price_minor_units': _int(row['selling_price_minor_units']),
         'bought_price_minor_units': _int(row['bought_price_minor_units']),
         'is_active': row['is_active'] == 0 ? 0 : 1,
+        // v34 reference fields. A cloud row that does not carry a photo or
+        // text fields is authoritative for them (the server is the newest
+        // copy when the update passes the _outdated gate), so absent keys
+        // write NULL rather than freezing the local value.
+        'weight_text': _str(row['weight_text']),
+        'description_text': _str(row['description_text']),
+        'image_id': _str(row['image_id']),
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
       };
@@ -1204,6 +1231,58 @@ class SyncPullApplier {
       await _safely(txn, () async {
         await txn.update(
           'finance_categories',
+          values,
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
+      count++;
+    }
+    return count;
+  }
+
+  /// Product categories are mutable master data with no foreign keys, so a
+  /// pulled row lands like a pulled product: additive, with the update passing
+  /// the [_outdated] gate when the cloud copy is newer. The archive flag rides
+  /// along so a later archive converges on every device the same way a rename
+  /// does.
+  Future<int> _applyProductCategories(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      final name = _str(row['name']);
+      if (name == null || name.isEmpty) continue;
+      final values = <String, Object?>{
+        'id': id,
+        'name': name,
+        'archived': row['archived'] == 1 ? 1 : 0,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
+      };
+
+      if (!await _exists(txn, 'product_categories', id)) {
+        count += await _insert(txn, 'product_categories', values);
+        continue;
+      }
+      if (await _hasPending(txn, 'product_category', id)) continue;
+      final local = await txn.query(
+        'product_categories',
+        columns: const ['updated_at'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (local.isEmpty ||
+          !_outdated(local.first['updated_at'], values['updated_at'])) {
+        continue;
+      }
+      await _safely(txn, () async {
+        await txn.update(
+          'product_categories',
           values,
           where: 'id = ?',
           whereArgs: [id],
@@ -1416,6 +1495,7 @@ class SyncPullApplier {
       final values = <String, Object?>{
         'id': id,
         'name': name,
+        'code': _str(row['code']),
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
         'deleted_at': _localIso(row['deleted_at']),
@@ -1568,8 +1648,7 @@ class SyncPullApplier {
       'SALE_DEDUCTION' ||
       'ADJUSTMENT_OUT' ||
       'TRANSFER_OUT' ||
-      'STOCKTAKE_OUT' =>
-        -quantityMilliunits,
+      'STOCKTAKE_OUT' => -quantityMilliunits,
       _ => quantityMilliunits,
     };
   }
@@ -1590,7 +1669,8 @@ class SyncPullApplier {
         throw StateError('Cloud returned an invalid supplier.');
       }
       if (createdBy != null) await _ensureUser(txn, createdBy);
-      await txn.rawInsert('''
+      await txn.rawInsert(
+        '''
         INSERT INTO suppliers (
           id, name, contact_person, phone, email, address, notes,
           archived_at, created_by, created_at, updated_at
@@ -1604,19 +1684,21 @@ class SyncPullApplier {
           notes = excluded.notes,
           archived_at = excluded.archived_at,
           updated_at = excluded.updated_at
-      ''', [
-        id,
-        name.trim(),
-        _str(row['contact_person']),
-        _str(row['phone']),
-        _str(row['email']),
-        _str(row['address']),
-        _str(row['notes']),
-        _localIso(row['archived_at']),
-        createdBy ?? '',
-        _localIso(row['created_at']) ?? _nowIso(),
-        _localIso(row['updated_at']) ?? _nowIso(),
-      ]);
+      ''',
+        [
+          id,
+          name.trim(),
+          _str(row['contact_person']),
+          _str(row['phone']),
+          _str(row['email']),
+          _str(row['address']),
+          _str(row['notes']),
+          _localIso(row['archived_at']),
+          createdBy ?? '',
+          _localIso(row['created_at']) ?? _nowIso(),
+          _localIso(row['updated_at']) ?? _nowIso(),
+        ],
+      );
       count++;
     }
     return count;
@@ -1673,7 +1755,8 @@ class SyncPullApplier {
           effective = localStatus;
         }
       }
-      await txn.rawInsert('''
+      await txn.rawInsert(
+        '''
         INSERT INTO purchase_orders (
           id, supplier_id, store_id, status, notes, created_by,
           created_at, updated_at, submitted_at, cancelled_at, completed_at
@@ -1690,19 +1773,21 @@ class SyncPullApplier {
           completed_at = COALESCE(
             purchase_orders.completed_at, excluded.completed_at),
           updated_at = excluded.updated_at
-      ''', [
-        id,
-        supplierId,
-        storeId,
-        effective,
-        _str(row['notes']),
-        createdBy ?? '',
-        _localIso(row['created_at']) ?? _nowIso(),
-        _localIso(row['updated_at']) ?? _nowIso(),
-        _localIso(row['submitted_at']),
-        _localIso(row['cancelled_at']),
-        _localIso(row['completed_at']),
-      ]);
+      ''',
+        [
+          id,
+          supplierId,
+          storeId,
+          effective,
+          _str(row['notes']),
+          createdBy ?? '',
+          _localIso(row['created_at']) ?? _nowIso(),
+          _localIso(row['updated_at']) ?? _nowIso(),
+          _localIso(row['submitted_at']),
+          _localIso(row['cancelled_at']),
+          _localIso(row['completed_at']),
+        ],
+      );
       count++;
     }
     for (final row in lines) {
@@ -1723,7 +1808,8 @@ class SyncPullApplier {
           cost < 0) {
         throw StateError('Cloud returned an invalid purchase order line.');
       }
-      await txn.rawInsert('''
+      await txn.rawInsert(
+        '''
         INSERT INTO purchase_order_lines (
           id, order_id, product_id, line_no, description,
           ordered_milliunits, received_milliunits, unit_cost_minor_units
@@ -1736,16 +1822,18 @@ class SyncPullApplier {
           unit_cost_minor_units = excluded.unit_cost_minor_units,
           description = excluded.description,
           line_no = excluded.line_no
-      ''', [
-        id,
-        orderId,
-        productId,
-        _nullableInt(row['line_no']) ?? 0,
-        _str(row['description']),
-        ordered,
-        received,
-        cost,
-      ]);
+      ''',
+        [
+          id,
+          orderId,
+          productId,
+          _nullableInt(row['line_no']) ?? 0,
+          _str(row['description']),
+          ordered,
+          received,
+          cost,
+        ],
+      );
       count++;
     }
     return count;
@@ -1774,21 +1862,24 @@ class SyncPullApplier {
         throw StateError('Cloud returned an invalid purchase receipt.');
       }
       await _ensureUser(txn, receivedBy);
-      await txn.rawInsert('''
+      await txn.rawInsert(
+        '''
         INSERT OR IGNORE INTO purchase_receipts (
           id, order_id, store_id, destination_override_reason, notes,
           received_by, received_at, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ''', [
-        id,
-        orderId,
-        storeId,
-        _str(row['destination_override_reason']),
-        _str(row['notes']),
-        receivedBy,
-        receivedAt,
-        _localIso(row['created_at']) ?? receivedAt,
-      ]);
+      ''',
+        [
+          id,
+          orderId,
+          storeId,
+          _str(row['destination_override_reason']),
+          _str(row['notes']),
+          receivedBy,
+          receivedAt,
+          _localIso(row['created_at']) ?? receivedAt,
+        ],
+      );
       count++;
     }
     for (final row in lines) {
@@ -1808,12 +1899,15 @@ class SyncPullApplier {
           cost < 0) {
         throw StateError('Cloud returned an invalid receipt line.');
       }
-      await txn.rawInsert('''
+      await txn.rawInsert(
+        '''
         INSERT OR IGNORE INTO purchase_receipt_lines (
           id, receipt_id, order_line_id, product_id,
           quantity_milliunits, unit_cost_minor_units
         ) VALUES (?, ?, ?, ?, ?, ?)
-      ''', [id, receiptId, orderLineId, productId, qty, cost]);
+      ''',
+        [id, receiptId, orderLineId, productId, qty, cost],
+      );
       count++;
     }
     return count;
@@ -1844,21 +1938,24 @@ class SyncPullApplier {
         throw StateError('Cloud returned an invalid direct purchase.');
       }
       await _ensureUser(txn, purchasedBy);
-      await txn.rawInsert('''
+      await txn.rawInsert(
+        '''
         INSERT OR IGNORE INTO direct_purchases (
           id, store_id, payment_method, notes, status,
           purchased_by, purchased_at, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ''', [
-        id,
-        storeId,
-        method,
-        _str(row['notes']),
-        _str(row['status']) ?? 'POSTED',
-        purchasedBy,
-        purchasedAt,
-        _localIso(row['created_at']) ?? purchasedAt,
-      ]);
+      ''',
+        [
+          id,
+          storeId,
+          method,
+          _str(row['notes']),
+          _str(row['status']) ?? 'POSTED',
+          purchasedBy,
+          purchasedAt,
+          _localIso(row['created_at']) ?? purchasedAt,
+        ],
+      );
       count++;
     }
     for (final row in lines) {
@@ -1883,21 +1980,15 @@ class SyncPullApplier {
           lineNo <= 0) {
         throw StateError('Cloud returned an invalid purchase line.');
       }
-      await txn.rawInsert('''
+      await txn.rawInsert(
+        '''
         INSERT OR IGNORE INTO direct_purchase_lines (
           id, purchase_id, line_no, product_id, product_name, unit,
           quantity_milliunits, unit_cost_minor_units
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ''', [
-        id,
-        purchaseId,
-        lineNo,
-        productId,
-        productName,
-        unit,
-        qty,
-        cost,
-      ]);
+      ''',
+        [id, purchaseId, lineNo, productId, productName, unit, qty, cost],
+      );
       count++;
     }
     return count;
@@ -1919,14 +2010,20 @@ class SyncPullApplier {
       final storeId = _str(row['store_id']);
       if (id == null ||
           storeId == null ||
-          !{'ADJUSTMENT', 'TRANSFER', 'STOCKTAKE', 'PURCHASE_RECEIPT'}.contains(kind) ||
+          !{
+            'ADJUSTMENT',
+            'TRANSFER',
+            'STOCKTAKE',
+            'PURCHASE_RECEIPT',
+          }.contains(kind) ||
           !{'DRAFT', 'POSTED', 'CANCELLED'}.contains(status)) {
         throw StateError('Cloud returned an invalid stock operation.');
       }
       final toStoreId = _str(row['to_store_id']);
       final createdBy = _str(row['created_by']);
       if (createdBy != null) await _ensureUser(txn, createdBy);
-      await txn.rawInsert('''
+      await txn.rawInsert(
+        '''
         INSERT INTO stock_operations (
           id, kind, status, store_id, to_store_id, notes,
           created_by, created_at, posted_at
@@ -1939,17 +2036,19 @@ class SyncPullApplier {
           posted_at = COALESCE(
             stock_operations.posted_at, excluded.posted_at),
           notes = excluded.notes
-      ''', [
-        id,
-        kind,
-        status,
-        storeId,
-        toStoreId,
-        _str(row['notes']),
-        createdBy ?? '',
-        _localIso(row['created_at']) ?? _nowIso(),
-        _localIso(row['posted_at']),
-      ]);
+      ''',
+        [
+          id,
+          kind,
+          status,
+          storeId,
+          toStoreId,
+          _str(row['notes']),
+          createdBy ?? '',
+          _localIso(row['created_at']) ?? _nowIso(),
+          _localIso(row['posted_at']),
+        ],
+      );
       count++;
     }
     return count;
@@ -1975,11 +2074,14 @@ class SyncPullApplier {
           system < 0) {
         throw StateError('Cloud returned an invalid stocktake line.');
       }
-      await txn.rawInsert('''
+      await txn.rawInsert(
+        '''
         INSERT OR IGNORE INTO stocktake_lines (
           operation_id, product_id, counted_milliunits, system_milliunits
         ) VALUES (?, ?, ?, ?)
-      ''', [operationId, productId, counted, system]);
+      ''',
+        [operationId, productId, counted, system],
+      );
       count++;
     }
     return count;
@@ -2035,11 +2137,7 @@ class SyncPullApplier {
     }
     var stockRows = await txn.query(
       'store_inventory',
-      columns: const [
-        'id',
-        'cloud_on_hand_milliunits',
-        'movement_sync_seq',
-      ],
+      columns: const ['id', 'cloud_on_hand_milliunits', 'movement_sync_seq'],
       where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
       whereArgs: [storeId, productId],
       limit: 1,
@@ -2065,23 +2163,24 @@ class SyncPullApplier {
           whereArgs: [opRows.single['store_id'], productId],
           limit: 1,
         );
-        reorder = _int(source.isEmpty ? null : source.single['reorder_milliunits']);
+        reorder = _int(
+          source.isEmpty ? null : source.single['reorder_milliunits'],
+        );
       }
       final now = _nowIso();
-      await txn.rawInsert('''
+      await txn.rawInsert(
+        '''
         INSERT OR IGNORE INTO store_inventory (
           id, store_id, product_id, on_hand_milliunits,
           cloud_on_hand_milliunits, reorder_milliunits, movement_sync_seq,
           created_at, updated_at, deleted_at
         ) VALUES (?, ?, ?, 0, 0, ?, 0, ?, ?, NULL)
-      ''', ['si-pull-$storeId-$productId', storeId, productId, reorder, now, now]);
+      ''',
+        ['si-pull-$storeId-$productId', storeId, productId, reorder, now, now],
+      );
       stockRows = await txn.query(
         'store_inventory',
-        columns: const [
-          'id',
-          'cloud_on_hand_milliunits',
-          'movement_sync_seq',
-        ],
+        columns: const ['id', 'cloud_on_hand_milliunits', 'movement_sync_seq'],
         where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
         whereArgs: [storeId, productId],
         limit: 1,
@@ -2109,15 +2208,15 @@ class SyncPullApplier {
           _int(local['quantity_milliunits']) != quantity ||
           (localSeq != null && localSeq != cloudSeq) ||
           local['status'] == 'REJECTED') {
-        throw StateError(
-          'Stock movement $id has conflicting immutable data.',
-        );
+        throw StateError('Stock movement $id has conflicting immutable data.');
       }
     }
     if (cloudSeq > watermark) {
       final nextCloud = cloudOnHand + _movementDelta(kind!, quantity);
       if (nextCloud < 0) {
-        throw StateError('Cloud movement $id would corrupt the stock baseline.');
+        throw StateError(
+          'Cloud movement $id would corrupt the stock baseline.',
+        );
       }
       final changed = await txn.update(
         'store_inventory',
@@ -2218,11 +2317,7 @@ class SyncPullApplier {
       }
       final stock = await txn.query(
         'store_inventory',
-        columns: const [
-          'id',
-          'cloud_on_hand_milliunits',
-          'movement_sync_seq',
-        ],
+        columns: const ['id', 'cloud_on_hand_milliunits', 'movement_sync_seq'],
         where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
         whereArgs: [storeId, productId],
         limit: 1,
@@ -2278,7 +2373,9 @@ class SyncPullApplier {
       if (cloudSeq > watermark) {
         final nextCloud = cloudOnHand + _movementDelta(kind!, quantity);
         if (nextCloud < 0 || nextCloud > 9223372036854775807) {
-          throw StateError('Cloud movement $id would corrupt the stock baseline.');
+          throw StateError(
+            'Cloud movement $id would corrupt the stock baseline.',
+          );
         }
         final changed = await txn.update(
           'store_inventory',
@@ -2355,7 +2452,8 @@ class SyncPullApplier {
       ''',
       [storeId, productId],
     );
-    final projected = _int(stock.single['cloud_on_hand_milliunits']) +
+    final projected =
+        _int(stock.single['cloud_on_hand_milliunits']) +
         _int(pending.single['delta']) +
         _int(conflicts.single['delta']);
     await txn.update(
@@ -2411,7 +2509,9 @@ class SyncPullApplier {
           line.single['product_id'] != productId ||
           (kind == 'SALE_DEDUCTION' &&
               line.single['stock_store_id'] != storeId)) {
-        throw StateError('Inventory conflict $id does not match its sale line.');
+        throw StateError(
+          'Inventory conflict $id does not match its sale line.',
+        );
       }
       final stock = await txn.query(
         'store_inventory',
@@ -2469,7 +2569,8 @@ class SyncPullApplier {
             throw StateError('Inventory conflict $id changed immutable data.');
           }
         }
-        final changed = local['status'] != conflictValues['status'] ||
+        final changed =
+            local['status'] != conflictValues['status'] ||
             local['resolution_note'] != conflictValues['resolution_note'] ||
             local['resolved_by'] != conflictValues['resolved_by'] ||
             local['resolved_at'] != conflictValues['resolved_at'] ||
@@ -2511,7 +2612,9 @@ class SyncPullApplier {
           );
         }
         if (local['status'] == 'APPLIED') {
-          throw StateError('Cloud rejected movement $movementId after it was applied.');
+          throw StateError(
+            'Cloud rejected movement $movementId after it was applied.',
+          );
         }
         await txn.update(
           'stock_movements',
@@ -2587,13 +2690,22 @@ class SyncPullApplier {
           note.trim().isEmpty ||
           actorId == null ||
           id != 'reconcile:$conflictId') {
-        throw StateError('Cloud returned an invalid physical stock adjustment.');
+        throw StateError(
+          'Cloud returned an invalid physical stock adjustment.',
+        );
       }
 
       final conflict = await txn.query(
         'inventory_sync_conflicts',
-        columns: const ['movement_id', 'sale_id', 'sale_item_id', 'store_id',
-          'product_id', 'status', 'counted_on_hand_milliunits'],
+        columns: const [
+          'movement_id',
+          'sale_id',
+          'sale_item_id',
+          'store_id',
+          'product_id',
+          'status',
+          'counted_on_hand_milliunits',
+        ],
         where: 'id = ?',
         whereArgs: [conflictId],
         limit: 1,
@@ -2676,7 +2788,9 @@ class SyncPullApplier {
           'created_by',
         ]) {
           if (local[key] != values[key]) {
-            throw StateError('Physical stock adjustment $id changed immutable data.');
+            throw StateError(
+              'Physical stock adjustment $id changed immutable data.',
+            );
           }
         }
       } else {
@@ -2725,11 +2839,21 @@ class SyncPullApplier {
       // The photo is meaningless without its product; products are walked
       // before this table, so a missing parent means it has not landed yet.
       if (!await _exists(txn, 'products', productId)) continue;
+      // v34 composite PK: the image identity comes from the payload when
+      // present; legacy one-image-per-product rows (and the server's 'primary'
+      // backfill) fall back to 'primary', the same constant the migration and
+      // local v34 rebuild use, so a pulled legacy row converges onto the
+      // backfilled row instead of forking a duplicate.
+      final imageId = _str(row['image_id']) ?? 'primary';
+      final sortOrder = _int(row['sort_order']);
 
       final deletedAt = _localIso(row['deleted_at']);
       if (deletedAt != null) {
-        if (await _hasPending(txn, 'product_image', productId)) continue;
-        // Newest-wins like the upload path: a stale tombstone must not
+        if (await _hasPending(txn, 'product_image', productId) ||
+            (imageId != productId &&
+                await _hasPending(txn, 'product_image', imageId))) {
+          continue;
+        } // Newest-wins like the upload path: a stale tombstone must not
         // delete a newer local/cloud image.
         final tombUpdated =
             _localIso(row['updated_at']) ??
@@ -2738,8 +2862,8 @@ class SyncPullApplier {
         final local = await txn.query(
           'product_images',
           columns: const ['updated_at'],
-          where: 'product_id = ?',
-          whereArgs: [productId],
+          where: 'product_id = ? AND image_id = ?',
+          whereArgs: [productId, imageId],
           limit: 1,
         );
         if (local.isNotEmpty &&
@@ -2756,12 +2880,14 @@ class SyncPullApplier {
           final updated = await txn.update(
             'product_images',
             {'jpeg_bytes': Uint8List(0), 'updated_at': tombUpdated},
-            where: 'product_id = ?',
-            whereArgs: [productId],
+            where: 'product_id = ? AND image_id = ?',
+            whereArgs: [productId, imageId],
           );
           if (updated == 0) {
             await txn.insert('product_images', {
               'product_id': productId,
+              'image_id': imageId,
+              'sort_order': sortOrder,
               'jpeg_bytes': Uint8List(0),
               'created_at': _localIso(row['created_at']) ?? tombUpdated,
               'updated_at': tombUpdated,
@@ -2786,20 +2912,29 @@ class SyncPullApplier {
           _nowIso();
       final createdAt = _localIso(row['created_at']) ?? _nowIso();
 
+      // A queued local write of this image (keyed by product id for legacy
+      // payloads, by image id for v34 multi-image) wins over the cloud copy.
+      if (await _hasPending(txn, 'product_image', productId) ||
+          (imageId != productId &&
+              await _hasPending(txn, 'product_image', imageId))) {
+        continue;
+      }
       final local = await txn.query(
         'product_images',
         columns: const ['updated_at'],
-        where: 'product_id = ?',
-        whereArgs: [productId],
+        where: 'product_id = ? AND image_id = ?',
+        whereArgs: [productId, imageId],
         limit: 1,
       );
-      if (local.isNotEmpty) {
-        if (await _hasPending(txn, 'product_image', productId)) continue;
-        if (!_outdated(local.first['updated_at'], updatedAt)) continue;
+      if (local.isNotEmpty &&
+          !_outdated(local.first['updated_at'], updatedAt)) {
+        continue;
       }
       await _safely(txn, () async {
         await txn.insert('product_images', {
           'product_id': productId,
+          'image_id': imageId,
+          'sort_order': sortOrder,
           'jpeg_bytes': bytes,
           'created_at': createdAt,
           'updated_at': updatedAt,
@@ -2958,6 +3093,7 @@ class CloudSyncPuller {
     'users',
     'products',
     'product_images',
+    'product_categories',
     'stores',
     'store_inventory',
     'stock_operations',

@@ -1,13 +1,20 @@
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
+import 'package:pos_core/inventory.dart';
+
+import 'sqflite_inventory_repository.dart';
 
 class SqfliteProductRepository implements ProductRepository {
   final Database _db;
 
   SqfliteProductRepository(this._db);
+
+  static const _uuid = Uuid();
 
   @override
   Future<void> save(Product product) async {
@@ -123,6 +130,68 @@ class SqfliteProductRepository implements ProductRepository {
 
     if (maps.isEmpty) return null;
     return Product.fromMap(maps.first);
+  }
+
+  @override
+  Future<String> ensureCode(String id) async {
+    final maps = await _db.query(
+      'products',
+      columns: ['code'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (maps.isEmpty) throw Exception('Product not found.');
+    final existing = maps.first['code'] as String?;
+    if (existing != null && existing.isNotEmpty) return existing;
+    // Products created before the inventory foundation carry no SKU; a UUID
+    // is the stable stand-in, matching the sync applier's rule for cloud
+    // rows without a code.
+    final code = _uuid.v4();
+    await _db.transaction((txn) async {
+      await txn.update(
+        'products',
+        {'code': code, 'updated_at': DateTime.now().toIso8601String()},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await _enqueue(txn, id);
+    });
+    return code;
+  }
+
+  @override
+  Future<InventoryItem> setOnHandThroughLedger({
+    required String productId,
+    required String storeId,
+    required int deltaMilliunits,
+    String? reason,
+    required String userId,
+  }) {
+    return SqfliteInventoryRepository(_db).setOnHandThroughLedger(
+      productId: productId,
+      storeId: storeId,
+      deltaMilliunits: deltaMilliunits,
+      reason: reason,
+      userId: userId,
+    );
+  }
+
+  @override
+  Future<InventoryItem> reorderTo({
+    required String productId,
+    required String storeId,
+    required int newOnHandMilliunits,
+    String? reason,
+    required String userId,
+  }) {
+    return SqfliteInventoryRepository(_db).reorderTo(
+      productId: productId,
+      storeId: storeId,
+      newOnHandMilliunits: newOnHandMilliunits,
+      reason: reason,
+      userId: userId,
+    );
   }
 
   @override

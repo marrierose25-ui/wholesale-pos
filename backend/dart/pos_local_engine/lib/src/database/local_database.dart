@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 33;
+  static const int schemaVersion = 34;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -846,6 +846,99 @@ class LocalDatabase {
       // the order/receipt lifecycle. Purely additive — two new tables.
       await _createDirectPurchaseSchema(db);
     }
+    if (oldVersion < 34) {
+      // Schema v34: multi-image support with composite PK (product_id, image_id),
+      // product categories, weight and description fields on products, and a store
+      // code column. Additive ALTERs and new tables only — existing rows are untouched.
+      // --- product_images rebuild with composite PK ---
+      // PRAGMA table_info returns [] for a missing table; the minimal v30
+      // fixture in stock_operations_migration_test has no product_images.
+      final imageCols = await db.rawQuery('PRAGMA table_info(product_images)');
+      final hasCompositePK = imageCols.any((c) => c['name'] == 'image_id');
+      if (imageCols.isNotEmpty && !hasCompositePK) {
+        // v25 created it as single-PK product_id; rebuild to (product_id, image_id) + sort_order
+        await db.execute('PRAGMA legacy_alter_table = ON');
+        await db.execute(
+          'ALTER TABLE product_images RENAME TO product_images_v25',
+        );
+        await db.execute('''
+          CREATE TABLE product_images (
+            product_id TEXT NOT NULL,
+            image_id TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            jpeg_bytes BLOB NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT,
+            PRIMARY KEY (product_id, image_id),
+            FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
+          )
+        ''');
+        await db.execute('''
+          INSERT INTO product_images (product_id, image_id, sort_order, jpeg_bytes, created_at, updated_at)
+          SELECT product_id, 'primary', 0, jpeg_bytes, created_at, updated_at
+          FROM product_images_v25
+        ''');
+        await db.execute('DROP TABLE product_images_v25');
+        await db.execute('PRAGMA legacy_alter_table = OFF');
+      }
+      // --- product_categories table ---
+      final catCols = await db.rawQuery(
+        'PRAGMA table_info(product_categories)',
+      );
+      if (!catCols.any((c) => c['name'] == 'id')) {
+        await db.execute('''
+          CREATE TABLE IF NOT EXISTS product_categories (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            archived INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+          )
+        ''');
+      }
+      // --- weight_text column on products ---
+      final pCols = await db.rawQuery('PRAGMA table_info(products)');
+      if (!pCols.any((c) => c['name'] == 'weight_text')) {
+        await db.execute('ALTER TABLE products ADD COLUMN weight_text TEXT');
+      }
+      // --- description_text column on products ---
+      if (!pCols.any((c) => c['name'] == 'description_text')) {
+        await db.execute(
+          'ALTER TABLE products ADD COLUMN description_text TEXT',
+        );
+      }
+      // --- code column on products ---
+      // Added as nullable-UNIQUE: a NOT NULL add on a populated table would
+      // give every pre-v34 row the same default and violate the constraint.
+      // Backfill each row with its id — the same stable stand-in the sync
+      // applier uses for cloud rows without a code. Fresh installs carry
+      // NOT NULL (every create path sets it); the nullability difference is
+      // invisible to the app.
+      if (!pCols.any((c) => c['name'] == 'code')) {
+        await db.execute('ALTER TABLE products ADD COLUMN code TEXT UNIQUE');
+        await db.execute('UPDATE products SET code = id WHERE code IS NULL');
+      }
+      // --- image_id column on products ---
+      // Stable image identity for the composite PK; nullable — products
+      // without a photo carry no image row.
+      if (!pCols.any((c) => c['name'] == 'image_id')) {
+        await db.execute('ALTER TABLE products ADD COLUMN image_id TEXT');
+      }
+      // --- stores.code column ---
+      // SQLite does not allow ADD COLUMN ... UNIQUE on a populated table
+      // because every existing row gets the same default (NULL) and would
+      // violate the constraint. Add as nullable, backfill with row id, then
+      // create a unique index — same pattern as products.code in this block.
+      final sCols = await db.rawQuery('PRAGMA table_info(stores)');
+      if (!sCols.any((c) => c['name'] == 'code')) {
+        await db.execute('ALTER TABLE stores ADD COLUMN code TEXT');
+        await db.execute('UPDATE stores SET code = id WHERE code IS NULL');
+        await db.execute(
+          'CREATE UNIQUE INDEX IF NOT EXISTS stores_code_unique '
+          'ON stores(code) WHERE code IS NOT NULL',
+        );
+      }
+    }
     if (pause != null) await pause('late');
   }
 
@@ -853,14 +946,18 @@ class LocalDatabase {
   /// `cash_movement_photos` (schema 16): the product row stays slim so catalog
   /// and sync payloads never carry image bytes.
   static Future<void> _createProductImagesTable(DatabaseExecutor db) async {
-    await db.execute(
-      'CREATE TABLE IF NOT EXISTS product_images ('
-      'product_id TEXT PRIMARY KEY, '
-      'jpeg_bytes BLOB NOT NULL, '
-      'created_at TEXT NOT NULL, '
-      'updated_at TEXT, '
-      'FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE)',
-    );
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS product_images (
+        product_id TEXT NOT NULL,
+        image_id TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        jpeg_bytes BLOB NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT,
+        PRIMARY KEY (product_id, image_id),
+        FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
+      )
+    ''');
   }
 
   /// POS eligibility indexes and balance guards shared by fresh installs and
@@ -899,7 +996,9 @@ class LocalDatabase {
   /// Shared by fresh installs and the additive v28 upgrade.
   static Future<void> _createStockMovementSchema(DatabaseExecutor db) async {
     final stockCols = await db.rawQuery('PRAGMA table_info(store_inventory)');
-    if (!stockCols.any((column) => column['name'] == 'cloud_on_hand_milliunits')) {
+    if (!stockCols.any(
+      (column) => column['name'] == 'cloud_on_hand_milliunits',
+    )) {
       await db.execute(
         'ALTER TABLE store_inventory ADD COLUMN '
         'cloud_on_hand_milliunits INTEGER NOT NULL DEFAULT 0',
@@ -993,7 +1092,9 @@ class LocalDatabase {
         SELECT RAISE(ABORT, 'A void restoration requires its original deduction.');
       END
     ''');
-    final movementCols = await db.rawQuery('PRAGMA table_info(stock_movements)');
+    final movementCols = await db.rawQuery(
+      'PRAGMA table_info(stock_movements)',
+    );
     if (!movementCols.any((column) => column['name'] == 'status')) {
       await db.execute(
         "ALTER TABLE stock_movements ADD COLUMN status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPLIED', 'REJECTED'))",
@@ -1035,8 +1136,9 @@ class LocalDatabase {
     final conflictCols = await db.rawQuery(
       'PRAGMA table_info(inventory_sync_conflicts)',
     );
-    if (!conflictCols.any((column) =>
-        column['name'] == 'counted_on_hand_milliunits')) {
+    if (!conflictCols.any(
+      (column) => column['name'] == 'counted_on_hand_milliunits',
+    )) {
       await db.execute(
         'ALTER TABLE inventory_sync_conflicts ADD COLUMN '
         'counted_on_hand_milliunits INTEGER',
@@ -1137,12 +1239,16 @@ class LocalDatabase {
       'ON stocktake_lines(product_id)',
     );
 
-    final movementCols = await db.rawQuery('PRAGMA table_info(stock_movements)');
+    final movementCols = await db.rawQuery(
+      'PRAGMA table_info(stock_movements)',
+    );
     final hasOperationId = movementCols.any(
       (column) => column['name'] == 'operation_id',
     );
     if (!hasOperationId) {
-      await db.execute('ALTER TABLE stock_movements RENAME TO stock_movements_v28');
+      await db.execute(
+        'ALTER TABLE stock_movements RENAME TO stock_movements_v28',
+      );
       await _createStockMovementSchema(db);
       await db.execute('''
         INSERT INTO stock_movements (
@@ -1452,6 +1558,9 @@ class LocalDatabase {
         unit TEXT NOT NULL,
         selling_price_minor_units INTEGER NOT NULL,
         bought_price_minor_units INTEGER NOT NULL DEFAULT 0,
+        weight_text TEXT,
+        description_text TEXT,
+        image_id TEXT,
         is_active INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -1648,11 +1757,22 @@ class LocalDatabase {
       CREATE TABLE stores (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
+        code TEXT UNIQUE,
         pos_direct_deduction INTEGER NOT NULL DEFAULT 0
           CHECK (pos_direct_deduction IN (0, 1)),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         deleted_at TEXT
+      )
+    ''');
+
+    batch.execute('''
+      CREATE TABLE product_categories (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       )
     ''');
 

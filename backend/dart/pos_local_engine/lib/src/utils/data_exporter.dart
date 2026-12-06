@@ -111,8 +111,9 @@ class DataExporter {
     // balances it produced, so restoring never replays a sale into stock.
     final stockMovements = await db.query('stock_movements');
     final inventorySyncConflicts = await db.query('inventory_sync_conflicts');
-    final inventoryStockAdjustments =
-        await db.query('inventory_stock_adjustments');
+    final inventoryStockAdjustments = await db.query(
+      'inventory_stock_adjustments',
+    );
     // v31 stock operations and v33 direct purchases are business records.
     // stock_movements.operation_id references stock_operations, so the
     // operation headers (and their stocktake lines) must travel with the
@@ -127,11 +128,14 @@ class DataExporter {
       for (final row in await db.query('product_images'))
         {
           'product_id': row['product_id'],
+          'image_id': row['image_id'],
           'jpeg_bytes': base64Encode(row['jpeg_bytes'] as List<int>),
           'created_at': row['created_at'],
           'updated_at': row['updated_at'],
         },
     ];
+    // v34: category names are business data too.
+    final productCategories = await db.query('product_categories');
 
     final exportData = {
       'exported_at': DateTime.now().toIso8601String(),
@@ -162,6 +166,7 @@ class DataExporter {
       'direct_purchases': directPurchases,
       'direct_purchase_lines': directPurchaseLines,
       'product_images': productImages,
+      'product_categories': productCategories,
     };
 
     final jsonString = const JsonEncoder.withIndent('  ').convert(exportData);
