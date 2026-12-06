@@ -38,14 +38,14 @@ BEGIN
     FROM public.pos_products p
     WHERE p.customer_id = p_customer
       AND p.deleted_at IS NULL
-      AND (p_store_id IS NULL OR EXISTS (
+      AND EXISTS (
         SELECT 1
         FROM public.store_inventory filter_si
         WHERE filter_si.customer_id = p_customer
           AND filter_si.product_id = p.id
-          AND filter_si.store_id = p_store_id
           AND filter_si.deleted_at IS NULL
-      ))
+          AND (p_store_id IS NULL OR filter_si.store_id = p_store_id)
+      )
       AND (
         v_cursor_code IS NULL
         OR COALESCE(p.code, p.id) COLLATE "C" < v_cursor_code COLLATE "C"

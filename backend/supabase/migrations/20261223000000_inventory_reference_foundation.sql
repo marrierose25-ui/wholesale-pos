@@ -98,7 +98,9 @@ ALTER TABLE public.product_images
 -- v34 migration backfills — so a legacy row and its local twin converge on
 -- one (customer_id, product_id, image_id) row.
 UPDATE public.product_images SET image_id = 'primary' WHERE image_id IS NULL;
-ALTER TABLE public.product_images ALTER COLUMN image_id SET NOT NULL;
+ALTER TABLE public.product_images
+  ALTER COLUMN image_id SET NOT NULL,
+  ALTER COLUMN image_id SET DEFAULT 'primary';
 ALTER TABLE public.product_images DROP CONSTRAINT product_images_pkey;
 ALTER TABLE public.product_images
   ADD CONSTRAINT product_images_pkey

@@ -172,10 +172,16 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
   const delta = Number(body.delta_milliunits);
   const reason = str(body.reason) || null;
   if (!productId || !storeId) {
-    return json({ ok: false, error: "Product id and store id are required." }, 400);
+    return json(
+      { ok: false, error: "Product id and store id are required." },
+      400,
+    );
   }
   if (!Number.isSafeInteger(delta)) {
-    return json({ ok: false, error: "Delta must be a safe whole number of milliunits." }, 400);
+    return json({
+      ok: false,
+      error: "Delta must be a safe whole number of milliunits.",
+    }, 400);
   }
 
   // Zero delta is a no-op - return current state
@@ -218,7 +224,7 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
 
   const opId = `op:${crypto.randomUUID()}`;
   const isPositive = delta > 0;
-  const kind = isPositive ? 'ADJUSTMENT_IN' : 'ADJUSTMENT_OUT';
+  const kind = isPositive ? "ADJUSTMENT_IN" : "ADJUSTMENT_OUT";
   const quantity = Math.abs(delta);
 
   const { data, error } = await db.rpc("pos_apply_stock_operation", {
@@ -227,8 +233,8 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
     p_payload: {
       stock_operation: {
         id: opId,
-        kind: 'ADJUSTMENT',
-        status: 'POSTED',
+        kind: "ADJUSTMENT",
+        status: "POSTED",
         store_id: storeId,
         to_store_id: null,
         notes: reason,
@@ -246,15 +252,17 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
           quantity_milliunits: quantity,
           occurred_at: new Date().toISOString(),
           created_at: new Date().toISOString(),
-        }
+        },
       ],
-      stocktake_lines: []
+      stocktake_lines: [],
     },
     p_actor_id: ctx.userId,
   });
   if (error) {
     const msg = String(error.message ?? "");
-    if (/already exists|required|negative|does not exist|insufficient/i.test(msg)) {
+    if (
+      /already exists|required|negative|does not exist|insufficient/i.test(msg)
+    ) {
       return json({ ok: false, error: msg }, 409);
     }
     throw new Error(msg || "Could not apply stock operation.");
@@ -276,7 +284,10 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
       .eq("customer_id", ctx.customerId).eq("id", storeId).single(),
   ]);
   if (productRow.error || stockRow.error) {
-    throw new Error(productRow.error?.message ?? stockRow.error?.message ?? "Could not reload stock.");
+    throw new Error(
+      productRow.error?.message ?? stockRow.error?.message ??
+        "Could not reload stock.",
+    );
   }
   return json({
     ok: true,
@@ -299,7 +310,10 @@ export async function reorderInventoryStock(db: any, ctx: Ctx, body: any) {
     return json({ ok: false, error: "Product and store are required." }, 400);
   }
   if (!Number.isSafeInteger(newOnHand) || newOnHand < 0) {
-    return json({ ok: false, error: "On-hand must be a non-negative whole number of milliunits." }, 400);
+    return json({
+      ok: false,
+      error: "On-hand must be a non-negative whole number of milliunits.",
+    }, 400);
   }
   const { data, error } = await db.rpc("pos_set_inventory_on_hand", {
     p_customer: ctx.customerId,
@@ -442,7 +456,9 @@ export async function listInventory(db: any, ctx: Ctx, body: any) {
     ? Math.min(200, Math.max(1, requestedLimit))
     : 20;
   const cursor = str(body.cursor) || null;
-  if (cursor !== null && (!/^[0-9a-f]+$/i.test(cursor) || cursor.length > 2048)) {
+  if (
+    cursor !== null && (!/^[0-9a-f]+$/i.test(cursor) || cursor.length > 2048)
+  ) {
     return json({ ok: false, error: "Inventory page cursor is invalid." }, 400);
   }
   const { data, error } = await db.rpc("pos_list_inventory_page", {
@@ -482,22 +498,35 @@ export async function replaceProductImages(db: any, ctx: Ctx, body: any) {
   const productId = str(body.product_id);
   const raw = body.images;
   if (!productId || !Array.isArray(raw) || raw.length > 5) {
-    return json({ ok: false, error: "Product id and at most five images are required." }, 400);
+    return json({
+      ok: false,
+      error: "Product id and at most five images are required.",
+    }, 400);
   }
   const images = [];
   const seen = new Set<string>();
   for (let i = 0; i < raw.length; i++) {
     const row = raw[i] ?? {};
     const imageId = str(row.image_id);
-    const imageData = typeof row.image_data === "string" ? row.image_data.trim() : "";
+    const imageData = typeof row.image_data === "string"
+      ? row.image_data.trim()
+      : "";
     const sortOrder = Number(row.sort_order);
     if (!imageId || seen.has(imageId) || sortOrder !== i) {
-      return json({ ok: false, error: "Image ids must be unique and sort order must be contiguous." }, 400);
+      return json({
+        ok: false,
+        error: "Image ids must be unique and sort order must be contiguous.",
+      }, 400);
     }
-    if (!imageData || imageData.length > 190 * 1024 ||
-        imageData.length % 4 !== 0 ||
-        !/^[A-Za-z0-9+/]+={0,2}$/.test(imageData)) {
-      return json({ ok: false, error: "Every image must contain valid bounded base64 data." }, 400);
+    if (
+      !imageData || imageData.length > 190 * 1024 ||
+      imageData.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(imageData)
+    ) {
+      return json({
+        ok: false,
+        error: "Every image must contain valid bounded base64 data.",
+      }, 400);
     }
     seen.add(imageId);
     images.push({
@@ -548,7 +577,10 @@ export async function saveProductImage(db: any, ctx: Ctx, body: any) {
   const imageId = str(body.image_id) || "primary";
   const sortOrder = Number(body.sort_order ?? 0);
   if (!Number.isSafeInteger(sortOrder) || sortOrder < 0 || sortOrder > 4) {
-    return json({ ok: false, error: "Image order must be between 0 and 4." }, 400);
+    return json(
+      { ok: false, error: "Image order must be between 0 and 4." },
+      400,
+    );
   }
   const now = new Date().toISOString();
   if (!imageData) {
@@ -587,9 +619,14 @@ export async function saveProductImage(db: any, ctx: Ctx, body: any) {
     .eq("product_id", productId)
     .is("deleted_at", null);
   if (current.error) throw new Error(current.error.message);
-  const alreadyPresent = (current.data ?? []).some((row: any) => row.image_id === imageId);
+  const alreadyPresent = (current.data ?? []).some((row: any) =>
+    row.image_id === imageId
+  );
   if (!alreadyPresent && (current.data?.length ?? 0) >= 5) {
-    return json({ ok: false, error: "A product can have no more than five images." }, 409);
+    return json({
+      ok: false,
+      error: "A product can have no more than five images.",
+    }, 409);
   }
   const up = await db.from("product_images").upsert({
     customer_id: ctx.customerId,
@@ -687,7 +724,11 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
   return json({ ok: true, ...(data ?? {}) });
 }
 
-export async function createInventoryProductMulti(db: any, ctx: Ctx, body: any) {
+export async function createInventoryProductMulti(
+  db: any,
+  ctx: Ctx,
+  body: any,
+) {
   const p = body.product ?? {};
   const name = str(p.name);
   if (!name) {
@@ -708,15 +749,29 @@ export async function createInventoryProductMulti(db: any, ctx: Ctx, body: any) 
   }
   const storeStocks = body.store_stocks;
   if (!Array.isArray(storeStocks) || storeStocks.length === 0) {
-    return json({ ok: false, error: "At least one store stock is required." }, 400);
+    return json(
+      { ok: false, error: "At least one store stock is required." },
+      400,
+    );
   }
   for (const s of storeStocks) {
     const storeId = str(s.store_id);
-    if (!storeId) return json({ ok: false, error: "Each store stock must have a store_id." }, 400);
+    if (!storeId) {
+      return json({
+        ok: false,
+        error: "Each store stock must have a store_id.",
+      }, 400);
+    }
     const onHand = Number(s.on_hand_milliunits);
     const reorder = Number(s.reorder_milliunits);
-    if (!Number.isInteger(onHand) || onHand < 0 || !Number.isInteger(reorder) || reorder < 0) {
-      return json({ ok: false, error: "Quantities must be non-negative whole numbers." }, 400);
+    if (
+      !Number.isInteger(onHand) || onHand < 0 || !Number.isInteger(reorder) ||
+      reorder < 0
+    ) {
+      return json({
+        ok: false,
+        error: "Quantities must be non-negative whole numbers.",
+      }, 400);
     }
   }
 
