@@ -122,6 +122,10 @@ const PULL_TABLES: Record<string, { from: string; select: string }> = {
   // image_data. Pulled like any other mutable master row so a photo taken on
   // one device reaches the rest of the shop's catalogue.
   product_images: { from: "product_images", select: "*" },
+  // Product categories: mutable master data the shop edits after creating
+  // (rename/archive). Pulled like the other master rows so a category created
+  // on one device reaches the rest of the shop's catalogue.
+  product_categories: { from: "product_categories", select: "*" },
   shifts: { from: "shifts", select: "*" },
   sales: { from: "sales", select: "*" },
   sale_items: { from: "sale_items", select: "*" },
@@ -211,6 +215,9 @@ const ENTITY_ALIAS: Record<string, string> = {
   product_images: "product_image",
   product_image: "product_image",
   productImage: "product_image",
+  product_categories: "product_category",
+  product_category: "product_category",
+  productCategory: "product_category",
   stock_operations: "stock_operation",
   stock_operation: "stock_operation",
   stockOperation: "stock_operation",
@@ -264,6 +271,9 @@ const MUTABLE_ENTITIES = new Set([
   // must NOT replace the payload — a deferred purchase awaiting its store or
   // products keeps its original request, and the server apply rejects any
   // identity change anyway.
+  // Category names and the archive flag are edited after creation, so a
+  // later rename/archive must replace the earlier mirror copy, not freeze.
+  "product_category",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).

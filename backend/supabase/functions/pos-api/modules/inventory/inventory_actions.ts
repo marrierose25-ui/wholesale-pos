@@ -399,6 +399,10 @@ export async function saveProductImage(db: any, ctx: Ctx, body: any) {
 
   const raw = body.image_data;
   const imageData = typeof raw === "string" ? raw.trim() : "";
+  // v34: one product may hold up to 5 ordered images; the row key is
+  // (customer_id, product_id, image_id), with image 0 as the hero.
+  const imageId = str(body.image_id) || "primary";
+  const sortOrder = Number(body.sort_order ?? 0);
   const now = new Date().toISOString();
   if (!imageData) {
     // Tombstone rather than delete: the sync feed has no delete channel, so
@@ -406,17 +410,18 @@ export async function saveProductImage(db: any, ctx: Ctx, body: any) {
     const up = await db.from("product_images").upsert({
       customer_id: ctx.customerId,
       product_id: productId,
+      image_id: imageId,
       image_data: null,
       updated_at: now,
       deleted_at: now,
-    }, { onConflict: "customer_id,product_id" });
+    }, { onConflict: "customer_id,product_id,image_id" });
     if (up.error) throw new Error(up.error.message);
     await audit(
       db,
       ctx.customerId,
       ctx.userId,
       "PRODUCT_IMAGE_REMOVED",
-      `Image removed from product ${productId}.`,
+      `Image ${imageId} removed from product ${productId}.`,
     );
     return json({ ok: true });
   }
@@ -432,17 +437,27 @@ export async function saveProductImage(db: any, ctx: Ctx, body: any) {
   const up = await db.from("product_images").upsert({
     customer_id: ctx.customerId,
     product_id: productId,
+    image_id: imageId,
+    sort_order: sortOrder,
     image_data: imageData,
     updated_at: now,
     deleted_at: null,
-  }, { onConflict: "customer_id,product_id" });
+  }, { onConflict: "customer_id,product_id,image_id" });
   if (up.error) throw new Error(up.error.message);
+  // The hero image id mirrors onto the product row so list reads can pick a
+  // thumbnail without joining the image table.
+  if (sortOrder === 0) {
+    const prod = await db.from("pos_products")
+      .update({ image_id: imageId })
+      .eq("customer_id", ctx.customerId).eq("id", productId);
+    if (prod.error) throw new Error(prod.error.message);
+  }
   await audit(
     db,
     ctx.customerId,
     ctx.userId,
     "PRODUCT_IMAGE_SAVED",
-    `Image saved for product ${productId}.`,
+    `Image ${imageId} saved for product ${productId}.`,
   );
   return json({ ok: true });
 }
