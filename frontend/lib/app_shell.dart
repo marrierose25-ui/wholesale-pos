@@ -12,7 +12,7 @@ import 'core/theme/app_design.dart';
 import 'core/theme/app_theme.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/finance/finance_overview_screen.dart';
-import 'features/inventory/inventory_screen.dart';
+import 'features/inventory/inventory_screen_new.dart' as inventory_ui;
 import 'features/auth/login_screen.dart';
 import 'features/register/register_screen.dart';
 import 'features/reports/reports_screen.dart';
@@ -275,8 +275,8 @@ class _MainScaffoldState extends State<MainScaffold>
 
   /// Inventory tab handle — same seam pattern as the warehouse key: mounted
   /// only when the backend exposes an [InventoryRepository].
-  final GlobalKey<InventoryScreenState> _inventoryKey =
-      GlobalKey<InventoryScreenState>();
+  final GlobalKey<inventory_ui.InventoryScreenState> _inventoryKey =
+      GlobalKey<inventory_ui.InventoryScreenState>();
 
   /// Drives the quick fade-in that plays whenever a tab becomes visible.
   late final AnimationController _tabFadeController = AnimationController(
@@ -514,18 +514,14 @@ class _MainScaffoldState extends State<MainScaffold>
           'inventory',
           'Inventory',
           CupertinoIcons.cube,
-          InventoryScreen(
-          key: _inventoryKey,
-          repository: inventory,
-          currentUser: user,
-          conflictRepository: backend.inventoryConflicts,
-          stockOperationsRepository: backend.stockOperations,
-          supplierRepository: backend.suppliers,
-          purchaseOrderRepository: backend.purchaseOrders,
-          purchaseReceiptRepository: backend.purchaseReceipts,
-          productRepository: backend.products,
-          directPurchaseRepository: backend.directPurchases,
-        ),
+          inventory_ui.InventoryScreen(
+            key: _inventoryKey,
+            repository: inventory,
+            currentUser: user,
+            conflictRepository: backend.inventoryConflicts,
+            stockOperationsRepository: backend.stockOperations,
+            productRepository: backend.products,
+          ),
         ),
       );
     }

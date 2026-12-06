@@ -293,6 +293,13 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
 
   Future<void> _openEditWizard() async {
     final wizardContext = context;
+    final productRepository = widget.productRepository;
+    if (productRepository == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Product editing is unavailable.')),
+      );
+      return;
+    }
     List<Store> stores = const [];
     try {
       stores = await widget.repository.getStores();
@@ -305,7 +312,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       repository: widget.repository,
       stores: stores,
       existingProduct: widget.product,
-      productRepository: null,
+      productRepository: productRepository,
       actorUserId: widget.currentUser?.id,
     );
     if (changed == true) {

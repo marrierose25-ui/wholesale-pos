@@ -278,7 +278,7 @@ class SqfliteInventoryRepository
       productMaps.addAll(
         await _db.query(
           'products',
-          where: 'is_active = 1 AND id IN ($placeholders)',
+          where: 'id IN ($placeholders)',
           whereArgs: chunk,
         ),
       );
@@ -507,10 +507,13 @@ class SqfliteInventoryRepository
     name: p.name,
     code: p.code,
     category: p.category,
+    weightText: p.weightText,
+    descriptionText: p.descriptionText,
     unit: p.unit,
     sellingPriceMinorUnits: p.sellingPriceMinorUnits,
     boughtPriceMinorUnits: p.boughtPriceMinorUnits,
     imageData: imageData,
+    imageId: p.imageId,
     isActive: p.isActive,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
