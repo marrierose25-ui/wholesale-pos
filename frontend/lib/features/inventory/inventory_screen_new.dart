@@ -78,7 +78,10 @@ class InventoryScreenState extends State<InventoryScreen> {
     super.dispose();
   }
 
-  Future<void> _loadInitial() async {
+  /// Public refresh seam used by the shared shell after local writes and sync pulls.
+  Future<void> refresh({bool silent = false}) => _loadInitial(silent: silent);
+
+  Future<void> _loadInitial({bool silent = false}) async {
     setState(() {
       _isLoading = true;
       _allItems.clear();
@@ -110,9 +113,11 @@ class InventoryScreenState extends State<InventoryScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not load inventory: $error')),
-      );
+      if (!silent) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not load inventory: $error')),
+        );
+      }
     }
   }
 
