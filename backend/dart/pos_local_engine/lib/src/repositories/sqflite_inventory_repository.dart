@@ -87,17 +87,21 @@ class SqfliteInventoryRepository
     final productIds = rows.map((row) => row['id'] as String).toList();
     final imageRows = await _db.query(
       'product_images',
-      columns: ['product_id', 'jpeg_bytes'],
+      columns: ['product_id', 'sort_order', 'image_id', 'jpeg_bytes'],
       where: 'product_id IN (${List.filled(productIds.length, '?').join(',')})',
       whereArgs: productIds,
+      orderBy: 'sort_order ASC, image_id ASC',
     );
-    final imagesByProduct = {
-      for (final row in imageRows)
-        if ((row['jpeg_bytes'] as List<int>).isNotEmpty)
-          row['product_id'] as String: base64Encode(
-            row['jpeg_bytes'] as List<int>,
-          ),
-    };
+    final imagesByProduct = <String, String>{};
+    for (final row in imageRows) {
+      final bytes = row['jpeg_bytes'] as List<int>? ?? const <int>[];
+      if (bytes.isNotEmpty) {
+        imagesByProduct.putIfAbsent(
+          row['product_id'] as String,
+          () => base64Encode(bytes),
+        );
+      }
+    }
     return [
       for (final row in rows)
         PosInventoryProductMatch(
@@ -286,26 +290,7 @@ class SqfliteInventoryRepository
     // Photos are BLOBs in product_images — hydrate them only for the
     // inventory list (the one screen that renders avatars), so catalogue and
     // sync reads never pay for image bytes.
-    final imageRows = <Map<String, dynamic>>[];
-    for (var i = 0; i < productIds.length; i += 500) {
-      final chunk = productIds.sublist(
-        i,
-        i + 500 > productIds.length ? productIds.length : i + 500,
-      );
-      imageRows.addAll(
-        await _db.query(
-          'product_images',
-          columns: ['product_id', 'jpeg_bytes'],
-          where: 'product_id IN (${List.filled(chunk.length, '?').join(',')})',
-          whereArgs: chunk,
-        ),
-      );
-    }
-    final imagesByProduct = {
-      for (final r in imageRows)
-        if ((r['jpeg_bytes'] as List<int>).isNotEmpty)
-          r['product_id'] as String: base64Encode(r['jpeg_bytes'] as List<int>),
-    };
+    final imagesByProduct = await _loadPrimaryImages(productIds);
     final productsById = {
       for (final m in productMaps)
         m['id'] as String: _withImage(
@@ -404,28 +389,7 @@ class SqfliteInventoryRepository
     final productIds = productMaps.map((m) => m['id'] as String).toList();
 
     // Load images for these products
-    final imageRows = <Map<String, dynamic>>[];
-    for (var i = 0; i < productIds.length; i += 500) {
-      final chunk = productIds.sublist(
-        i,
-        i + 500 > productIds.length ? productIds.length : i + 500,
-      );
-      imageRows.addAll(
-        await _db.query(
-          'product_images',
-          columns: ['product_id', 'jpeg_bytes'],
-          where: 'product_id IN (${List.filled(chunk.length, '?').join(',')})',
-          whereArgs: chunk,
-        ),
-      );
-    }
-    final imagesByProduct = {
-      for (final r in imageRows)
-        if ((r['jpeg_bytes'] as List<int>).isNotEmpty)
-          r['product_id'] as String: base64Encode(
-            r['jpeg_bytes'] as List<int>,
-          ),
-    };
+    final imagesByProduct = await _loadPrimaryImages(productIds);
 
     // Hydrate products with images
     final productsById = {
@@ -500,6 +464,34 @@ class SqfliteInventoryRepository
         : null;
 
     return (items, nextCursor);
+  }
+
+  Future<Map<String, String>> _loadPrimaryImages(
+    List<String> productIds,
+  ) async {
+    final result = <String, String>{};
+    for (var i = 0; i < productIds.length; i += 500) {
+      final chunk = productIds.sublist(
+        i,
+        i + 500 > productIds.length ? productIds.length : i + 500,
+      );
+      final rows = await _db.query(
+        'product_images',
+        columns: const ['product_id', 'sort_order', 'image_id', 'jpeg_bytes'],
+        where: 'product_id IN (${List.filled(chunk.length, '?').join(',')})',
+        whereArgs: chunk,
+        orderBy: 'sort_order ASC, image_id ASC',
+      );
+      for (final row in rows) {
+        final bytes = row['jpeg_bytes'] as List<int>? ?? const <int>[];
+        if (bytes.isEmpty) continue;
+        result.putIfAbsent(
+          row['product_id'] as String,
+          () => base64Encode(bytes),
+        );
+      }
+    }
+    return result;
   }
 
   Product _withImage(Product p, String? imageData) => Product(
@@ -636,7 +628,7 @@ class SqfliteInventoryRepository
         await SyncOutbox.upsert(
           txn,
           entityType: SyncEntities.productImage,
-          entityId: imageId,
+          entityId: '${resolved.id}:${imageId}',
           payload: {
             SyncEntities.payloadKeys[SyncEntities.productImage]!: {
               'product_id': resolved.id,

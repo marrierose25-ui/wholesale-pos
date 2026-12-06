@@ -2848,8 +2848,10 @@ class SyncPullApplier {
       final sortOrder = _int(row['sort_order']);
 
       final deletedAt = _localIso(row['deleted_at']);
+      final imageEntityId = '${productId}:${imageId}';
       if (deletedAt != null) {
         if (await _hasPending(txn, 'product_image', productId) ||
+            await _hasPending(txn, 'product_image', imageEntityId) ||
             (imageId != productId &&
                 await _hasPending(txn, 'product_image', imageId))) {
           continue;
@@ -2915,6 +2917,7 @@ class SyncPullApplier {
       // A queued local write of this image (keyed by product id for legacy
       // payloads, by image id for v34 multi-image) wins over the cloud copy.
       if (await _hasPending(txn, 'product_image', productId) ||
+          await _hasPending(txn, 'product_image', imageEntityId) ||
           (imageId != productId &&
               await _hasPending(txn, 'product_image', imageId))) {
         continue;
