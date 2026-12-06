@@ -101,6 +101,70 @@ class FakeInventoryRepository implements InventoryRepository {
       ),
     );
   }
+
+  @override
+  Future<void> createProductWithStockMulti({
+    required Product product,
+    required List<MultiStoreStock> storeStocks,
+  }) async {
+    for (final s in storeStocks) {
+      await createProductWithStock(
+        product: product,
+        storeId: s.storeId,
+        onHandMilliunits: s.onHandMilliunits,
+        reorderMilliunits: s.reorderMilliunits,
+      );
+    }
+  }
+
+  @override
+  Future<InventoryItem> setOnHandThroughLedger({
+    required String productId,
+    required String storeId,
+    required int deltaMilliunits,
+    String? reason,
+    required String userId,
+  }) async {
+    final item = items.firstWhere((i) => i.product.id == productId);
+    return InventoryItem(
+      product: item.product,
+      stocks: [
+        for (final s in item.stocks)
+          if (s.storeId == storeId)
+            StoreStock(
+              storeId: s.storeId,
+              storeName: s.storeName,
+              onHandMilliunits: s.onHandMilliunits + deltaMilliunits,
+              reorderMilliunits: s.reorderMilliunits,
+            )
+          else
+            s,
+      ],
+    );
+  }
+
+  @override
+  Future<InventoryItem> reorderTo({
+    required String productId,
+    required String storeId,
+    required int newOnHandMilliunits,
+    String? reason,
+    required String userId,
+  }) async {
+    return setOnHandThroughLedger(
+      productId: productId,
+      storeId: storeId,
+      deltaMilliunits:
+          newOnHandMilliunits -
+          items
+              .firstWhere((i) => i.product.id == productId)
+              .stocks
+              .firstWhere((s) => s.storeId == storeId)
+              .onHandMilliunits,
+      reason: reason,
+      userId: userId,
+    );
+  }
 }
 
 Store _store(String id, String name) {

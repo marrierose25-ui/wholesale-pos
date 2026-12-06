@@ -1,5 +1,5 @@
 {
-  "user_version": 33,
+  "user_version": 34,
   "tables": {
     "audit_logs": {
       "sql": "CREATE TABLE audit_logs (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)",
@@ -1204,15 +1204,72 @@
       "indexes": [],
       "unique_constraints": []
     },
-    "product_images": {
-      "sql": "CREATE TABLE product_images (product_id TEXT PRIMARY KEY, jpeg_bytes BLOB NOT NULL, created_at TEXT NOT NULL, updated_at TEXT, FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE)",
+    "product_categories": {
+      "sql": "CREATE TABLE product_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
       "columns": [
         {
-          "name": "product_id",
+          "name": "id",
           "type": "TEXT",
           "not_null": 0,
           "default": null,
           "primary_key": 1
+        },
+        {
+          "name": "name",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "archived",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [],
+      "unique_constraints": []
+    },
+    "product_images": {
+      "sql": "CREATE TABLE product_images (product_id TEXT NOT NULL, image_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, jpeg_bytes BLOB NOT NULL, created_at TEXT NOT NULL, updated_at TEXT, PRIMARY KEY (product_id, image_id), FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE)",
+      "columns": [
+        {
+          "name": "product_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "image_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 2
+        },
+        {
+          "name": "sort_order",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
+          "primary_key": 0
         },
         {
           "name": "jpeg_bytes",
@@ -1252,7 +1309,7 @@
       "unique_constraints": []
     },
     "products": {
-      "sql": "CREATE TABLE products (id TEXT PRIMARY KEY, name TEXT NOT NULL, code TEXT UNIQUE NOT NULL, category TEXT, unit TEXT NOT NULL, selling_price_minor_units INTEGER NOT NULL, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, bought_price_minor_units INTEGER NOT NULL DEFAULT 0)",
+      "sql": "CREATE TABLE products (id TEXT PRIMARY KEY, name TEXT NOT NULL, code TEXT UNIQUE NOT NULL, category TEXT, unit TEXT NOT NULL, selling_price_minor_units INTEGER NOT NULL, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, bought_price_minor_units INTEGER NOT NULL DEFAULT 0, weight_text TEXT, description_text TEXT, image_id TEXT)",
       "columns": [
         {
           "name": "id",
@@ -1322,6 +1379,27 @@
           "type": "INTEGER",
           "not_null": 1,
           "default": "0",
+          "primary_key": 0
+        },
+        {
+          "name": "weight_text",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "description_text",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "image_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
           "primary_key": 0
         }
       ],
@@ -2686,7 +2764,7 @@
       "unique_constraints": []
     },
     "stores": {
-      "sql": "CREATE TABLE stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, pos_direct_deduction INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1)))",
+      "sql": "CREATE TABLE stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, pos_direct_deduction INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1)), code TEXT)",
       "columns": [
         {
           "name": "id",
@@ -2729,10 +2807,26 @@
           "not_null": 1,
           "default": "0",
           "primary_key": 0
+        },
+        {
+          "name": "code",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
         }
       ],
       "foreign_keys": [],
       "indexes": [
+        {
+          "name": "stores_code_unique",
+          "unique": true,
+          "partial": true,
+          "columns": [
+            "code"
+          ],
+          "sql": "CREATE UNIQUE INDEX stores_code_unique ON stores(code) WHERE code IS NOT NULL"
+        },
         {
           "name": "stores_name_unique",
           "unique": true,

@@ -31,6 +31,70 @@ class FakeInventoryRepo implements InventoryRepository {
     required int onHandMilliunits,
     required int reorderMilliunits,
   }) async {}
+
+  @override
+  Future<void> createProductWithStockMulti({
+    required Product product,
+    required List<MultiStoreStock> storeStocks,
+  }) async {
+    for (final s in storeStocks) {
+      await createProductWithStock(
+        product: product,
+        storeId: s.storeId,
+        onHandMilliunits: s.onHandMilliunits,
+        reorderMilliunits: s.reorderMilliunits,
+      );
+    }
+  }
+
+  @override
+  Future<InventoryItem> setOnHandThroughLedger({
+    required String productId,
+    required String storeId,
+    required int deltaMilliunits,
+    String? reason,
+    required String userId,
+  }) async {
+    final item = items.firstWhere((i) => i.product.id == productId);
+    return InventoryItem(
+      product: item.product,
+      stocks: [
+        for (final s in item.stocks)
+          if (s.storeId == storeId)
+            StoreStock(
+              storeId: s.storeId,
+              storeName: s.storeName,
+              onHandMilliunits: s.onHandMilliunits + deltaMilliunits,
+              reorderMilliunits: s.reorderMilliunits,
+            )
+          else
+            s,
+      ],
+    );
+  }
+
+  @override
+  Future<InventoryItem> reorderTo({
+    required String productId,
+    required String storeId,
+    required int newOnHandMilliunits,
+    String? reason,
+    required String userId,
+  }) async {
+    return setOnHandThroughLedger(
+      productId: productId,
+      storeId: storeId,
+      deltaMilliunits:
+          newOnHandMilliunits -
+          items
+              .firstWhere((i) => i.product.id == productId)
+              .stocks
+              .firstWhere((s) => s.storeId == storeId)
+              .onHandMilliunits,
+      reason: reason,
+      userId: userId,
+    );
+  }
 }
 
 class FakeStockOpsRepo implements StockOperationsRepository {
@@ -204,8 +268,12 @@ Product _product(String id, String name) {
   );
 }
 
-InventoryItem _item(String productId, String name,
-    {required String storeId, required int onHand}) {
+InventoryItem _item(
+  String productId,
+  String name, {
+  required String storeId,
+  required int onHand,
+}) {
   return InventoryItem(
     product: _product(productId, name),
     stocks: [
@@ -220,12 +288,12 @@ InventoryItem _item(String productId, String name,
 }
 
 User _user() => User(
-      id: 'u1',
-      username: 'owner',
-      passwordHash: 'x',
-      salt: 'x',
-      role: 'OWNER',
-    );
+  id: 'u1',
+  username: 'owner',
+  passwordHash: 'x',
+  salt: 'x',
+  role: 'OWNER',
+);
 
 Widget _wrap(StockOperationsRepository ops, FakeInventoryRepo inv) =>
     MaterialApp(
@@ -235,7 +303,6 @@ Widget _wrap(StockOperationsRepository ops, FakeInventoryRepo inv) =>
         currentUser: _user(),
       ),
     );
-
 
 /// Opens the [index]-th store/product dropdown and picks [option]. Tapping
 /// the field itself (not its hint text) is what actually opens the menu.
@@ -260,12 +327,12 @@ void main() {
   }
 
   FakeInventoryRepo inv() => FakeInventoryRepo(
-        stores: [_store('s1', 'Main'), _store('s2', 'Branch')],
-        items: [
-          _item('p1', 'Flour', storeId: 's1', onHand: 10000),
-          _item('p2', 'Sugar', storeId: 's2', onHand: 5000),
-        ],
-      );
+    stores: [_store('s1', 'Main'), _store('s2', 'Branch')],
+    items: [
+      _item('p1', 'Flour', storeId: 's1', onHand: 10000),
+      _item('p2', 'Sugar', storeId: 's2', onHand: 5000),
+    ],
+  );
 
   testWidgets('adjustment requires a reason before posting', (tester) async {
     bigScreen(tester);
@@ -277,10 +344,7 @@ void main() {
     await _pickDropdown(tester, 0, 'Main');
     await _pickDropdown(tester, 1, 'Flour');
 
-    await tester.enterText(
-      find.widgetWithText(TextField, 'e.g. 2.5'),
-      '2',
-    );
+    await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '2');
     await tester.scrollUntilVisible(
       find.text('Post adjustment'),
       120,
@@ -745,31 +809,30 @@ class _MovementsOpsRepo extends FakeStockOpsRepo {
     DateTime? to,
     int offset = 0,
     int limit = 200,
-  }) async =>
-      [
-        StockMovementEntry(
-          id: 'm1',
-          kind: 'ADJUSTMENT_IN',
-          operationId: 'op-1',
-          storeId: 's1',
-          productId: 'p1',
-          quantityMilliunits: 5000,
-          occurredAt: DateTime(2026, 12, 2),
-          createdAt: DateTime(2026, 12, 2),
-          createdBy: 'u1',
-          status: 'APPLIED',
-        ),
-        StockMovementEntry(
-          id: 'm2',
-          kind: 'TRANSFER_OUT',
-          operationId: 'op-2',
-          storeId: 's1',
-          productId: 'p1',
-          quantityMilliunits: 5000,
-          occurredAt: DateTime(2026, 12, 2),
-          createdAt: DateTime(2026, 12, 2),
-          createdBy: 'u1',
-          status: 'APPLIED',
-        ),
-      ];
+  }) async => [
+    StockMovementEntry(
+      id: 'm1',
+      kind: 'ADJUSTMENT_IN',
+      operationId: 'op-1',
+      storeId: 's1',
+      productId: 'p1',
+      quantityMilliunits: 5000,
+      occurredAt: DateTime(2026, 12, 2),
+      createdAt: DateTime(2026, 12, 2),
+      createdBy: 'u1',
+      status: 'APPLIED',
+    ),
+    StockMovementEntry(
+      id: 'm2',
+      kind: 'TRANSFER_OUT',
+      operationId: 'op-2',
+      storeId: 's1',
+      productId: 'p1',
+      quantityMilliunits: 5000,
+      occurredAt: DateTime(2026, 12, 2),
+      createdAt: DateTime(2026, 12, 2),
+      createdBy: 'u1',
+      status: 'APPLIED',
+    ),
+  ];
 }

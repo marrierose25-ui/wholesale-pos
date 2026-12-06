@@ -6,8 +6,7 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart'
-    show sqfliteFfiInit;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart' show sqfliteFfiInit;
 
 /// Backup/restore round-trip for product images: the JPEG bytes must survive
 /// export -> import still linked to the correct product, malformed rows must
@@ -93,6 +92,8 @@ void main() {
     });
     await db.insert('product_images', {
       'product_id': productId,
+      'image_id': 'primary',
+      'sort_order': 0,
       'jpeg_bytes': base64Decode(jpeg),
       'created_at': now,
       'updated_at': now,
@@ -106,13 +107,9 @@ void main() {
       source,
       requestingUserId: ownerId,
     );
-    final exported =
-        jsonDecode(await File(exportPath).readAsString()) as Map;
+    final exported = jsonDecode(await File(exportPath).readAsString()) as Map;
     expect(exported['product_images'], hasLength(1));
-    expect(
-      (exported['product_images'] as List).single['jpeg_bytes'],
-      jpeg,
-    );
+    expect((exported['product_images'] as List).single['jpeg_bytes'], jpeg);
 
     // Restore into a second, empty database.
     final tdir = await Directory.systemTemp.createTemp('img_backup_t$seq');
@@ -132,10 +129,7 @@ void main() {
     final images = await target.query('product_images');
     expect(images, hasLength(1));
     expect(images.single['product_id'], productId);
-    expect(
-      base64Encode(images.single['jpeg_bytes'] as List<int>),
-      jpeg,
-    );
+    expect(base64Encode(images.single['jpeg_bytes'] as List<int>), jpeg);
     // Linkage: the product the image belongs to came back too.
     final products = await target.query('products');
     expect(products.single['id'], productId);
@@ -159,11 +153,14 @@ void main() {
       source,
       requestingUserId: ownerId,
     );
-    final exported =
-        jsonDecode(await File(exportPath).readAsString()) as Map<String, dynamic>;
+    final exported = jsonDecode(
+      await File(exportPath).readAsString(),
+    ) as Map<String, dynamic>;
     expect((exported['product_images'] as List).single['jpeg_bytes'], '');
 
-    final tdir = await Directory.systemTemp.createTemp('img_backup_tombstone_$seq');
+    final tdir = await Directory.systemTemp.createTemp(
+      'img_backup_tombstone_$seq',
+    );
     addTearDown(() async {
       try {
         await tdir.delete(recursive: true);
@@ -196,13 +193,20 @@ void main() {
     );
 
     // Corrupt the backup: bad base64, an orphan product_id, and a null row.
-    final data =
-        jsonDecode(await File(exportPath).readAsString()) as Map<String, dynamic>;
+    final data = jsonDecode(
+      await File(exportPath).readAsString(),
+    ) as Map<String, dynamic>;
     data['product_images'] = [
-      {'product_id': productId, 'jpeg_bytes': '!!!not-base64!!!',
-       'created_at': '2026-01-01'},
-      {'product_id': 'ghost-product', 'jpeg_bytes': jpeg,
-       'created_at': '2026-01-01'},
+      {
+        'product_id': productId,
+        'jpeg_bytes': '!!!not-base64!!!',
+        'created_at': '2026-01-01',
+      },
+      {
+        'product_id': 'ghost-product',
+        'jpeg_bytes': jpeg,
+        'created_at': '2026-01-01',
+      },
       {'product_id': null, 'jpeg_bytes': jpeg, 'created_at': '2026-01-01'},
     ];
     final badPath = '$exportPath.bad';
@@ -237,8 +241,9 @@ void main() {
       source,
       requestingUserId: ownerId,
     );
-    final data =
-        jsonDecode(await File(exportPath).readAsString()) as Map<String, dynamic>;
+    final data = jsonDecode(
+      await File(exportPath).readAsString(),
+    ) as Map<String, dynamic>;
     data.remove('product_images'); // simulate a pre-image backup
     data.remove('stores');
     data.remove('store_inventory');

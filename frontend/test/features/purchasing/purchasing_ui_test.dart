@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
+import 'package:uuid/uuid.dart';
 import 'package:pos_core/inventory.dart';
 
 import 'package:wholesale_pos_app/features/inventory/inventory_screen.dart';
@@ -289,8 +290,10 @@ class FakeOrders implements PurchaseOrderRepository {
   }) async {
     _maybeFail();
     submits++;
-    return _replace(items.firstWhere((o) => o.id == id),
-        status: PurchaseOrderStatus.ordered);
+    return _replace(
+      items.firstWhere((o) => o.id == id),
+      status: PurchaseOrderStatus.ordered,
+    );
   }
 
   @override
@@ -302,8 +305,10 @@ class FakeOrders implements PurchaseOrderRepository {
     _maybeFail();
     cancels++;
     lastCancelReason = reason;
-    return _replace(items.firstWhere((o) => o.id == id),
-        status: PurchaseOrderStatus.cancelled);
+    return _replace(
+      items.firstWhere((o) => o.id == id),
+      status: PurchaseOrderStatus.cancelled,
+    );
   }
 }
 
@@ -365,8 +370,7 @@ class FakeReceipts implements PurchaseReceiptRepository {
   Future<List<PurchaseReceipt>> getReceipts({
     String? storeId,
     int limit = 200,
-  }) async =>
-      List.of(items);
+  }) async => List.of(items);
 
   @override
   Future<List<PurchaseReceiptLine>> getReceiptLines(String receiptId) async =>
@@ -409,16 +413,13 @@ class FakeDirectPurchases implements DirectPurchaseRepository {
   Future<List<DirectPurchase>> getPurchases({
     String? storeId,
     int limit = 200,
-  }) async =>
-      const [];
+  }) async => const [];
 
   @override
   Future<DirectPurchase?> getPurchase(String id) async => null;
 
   @override
-  Future<List<DirectPurchaseLine>> getPurchaseLines(
-    String purchaseId,
-  ) async =>
+  Future<List<DirectPurchaseLine>> getPurchaseLines(String purchaseId) async =>
       const [];
 }
 
@@ -443,6 +444,65 @@ class FakeInventoryRepo implements InventoryRepository {
     required int onHandMilliunits,
     required int reorderMilliunits,
   }) async {}
+
+  @override
+  Future<void> createProductWithStockMulti({
+    required Product product,
+    required List<MultiStoreStock> storeStocks,
+  }) async {
+    for (final s in storeStocks) {
+      await createProductWithStock(
+        product: product,
+        storeId: s.storeId,
+        onHandMilliunits: s.onHandMilliunits,
+        reorderMilliunits: s.reorderMilliunits,
+      );
+    }
+  }
+
+  @override
+  Future<InventoryItem> setOnHandThroughLedger({
+    required String productId,
+    required String storeId,
+    required int deltaMilliunits,
+    String? reason,
+    required String userId,
+  }) async => InventoryItem(
+    product: Product(
+      id: productId,
+      name: '',
+      code: '',
+      unit: '',
+      sellingPriceMinorUnits: 0,
+      boughtPriceMinorUnits: 0,
+      imageData: null,
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    ),
+    stocks: [
+      StoreStock(
+        storeId: storeId,
+        storeName: '',
+        onHandMilliunits: deltaMilliunits,
+        reorderMilliunits: 0,
+      ),
+    ],
+  );
+
+  @override
+  Future<InventoryItem> reorderTo({
+    required String productId,
+    required String storeId,
+    required int newOnHandMilliunits,
+    String? reason,
+    required String userId,
+  }) async => setOnHandThroughLedger(
+    productId: productId,
+    storeId: storeId,
+    deltaMilliunits: newOnHandMilliunits,
+    reason: reason,
+    userId: userId,
+  );
 }
 
 class FakeProducts implements ProductRepository {
@@ -471,6 +531,57 @@ class FakeProducts implements ProductRepository {
   Future<void> deactivate(String id) async {}
   @override
   Future<void> reactivate(String id) async {}
+
+  @override
+  Future<String> ensureCode(String id) async {
+    final p = items.firstWhere((p) => p.id == id);
+    if (p.code.isNotEmpty) return p.code;
+    return const Uuid().v4();
+  }
+
+  @override
+  Future<InventoryItem> setOnHandThroughLedger({
+    required String productId,
+    required String storeId,
+    required int deltaMilliunits,
+    String? reason,
+    required String userId,
+  }) async => InventoryItem(
+    product: Product(
+      id: productId,
+      name: '',
+      code: '',
+      unit: '',
+      sellingPriceMinorUnits: 0,
+      boughtPriceMinorUnits: 0,
+      imageData: null,
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+    ),
+    stocks: [
+      StoreStock(
+        storeId: storeId,
+        storeName: '',
+        onHandMilliunits: deltaMilliunits,
+        reorderMilliunits: 0,
+      ),
+    ],
+  );
+
+  @override
+  Future<InventoryItem> reorderTo({
+    required String productId,
+    required String storeId,
+    required int newOnHandMilliunits,
+    String? reason,
+    required String userId,
+  }) async => setOnHandThroughLedger(
+    productId: productId,
+    storeId: storeId,
+    deltaMilliunits: newOnHandMilliunits,
+    reason: reason,
+    userId: userId,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -480,32 +591,32 @@ class FakeProducts implements ProductRepository {
 final _now = DateTime(2026, 1, 1);
 
 Supplier _supplier(String id, String name, {bool archived = false}) => Supplier(
-      id: id,
-      name: name,
-      contactPerson: 'Abebe',
-      phone: '0911',
-      email: null,
-      address: null,
-      notes: null,
-      archivedAt: archived ? DateTime(2026, 1, 2) : null,
-      createdBy: 'u1',
-      createdAt: _now,
-      updatedAt: _now,
-    );
+  id: id,
+  name: name,
+  contactPerson: 'Abebe',
+  phone: '0911',
+  email: null,
+  address: null,
+  notes: null,
+  archivedAt: archived ? DateTime(2026, 1, 2) : null,
+  createdBy: 'u1',
+  createdAt: _now,
+  updatedAt: _now,
+);
 
 Store _store(String id, String name) =>
     Store(id: id, name: name, createdAt: _now, updatedAt: _now);
 
 Product _product(String id, String name) => Product(
-      id: id,
-      name: name,
-      code: '',
-      unit: 'Pc',
-      sellingPriceMinorUnits: 1000,
-      boughtPriceMinorUnits: 600,
-      createdAt: _now,
-      updatedAt: _now,
-    );
+  id: id,
+  name: name,
+  code: '',
+  unit: 'Pc',
+  sellingPriceMinorUnits: 1000,
+  boughtPriceMinorUnits: 600,
+  createdAt: _now,
+  updatedAt: _now,
+);
 
 PurchaseOrderLine _poLine({
   required String id,
@@ -514,16 +625,15 @@ PurchaseOrderLine _poLine({
   int ordered = 10000,
   int received = 0,
   int cost = 500,
-}) =>
-    PurchaseOrderLine(
-      id: id,
-      orderId: orderId,
-      productId: productId,
-      lineNo: 1,
-      orderedMilliunits: ordered,
-      receivedMilliunits: received,
-      unitCostMinorUnits: cost,
-    );
+}) => PurchaseOrderLine(
+  id: id,
+  orderId: orderId,
+  productId: productId,
+  lineNo: 1,
+  orderedMilliunits: ordered,
+  receivedMilliunits: received,
+  unitCostMinorUnits: cost,
+);
 
 PurchaseOrder _order({
   String id = 'o1',
@@ -531,78 +641,77 @@ PurchaseOrder _order({
   String storeId = 's1',
   PurchaseOrderStatus status = PurchaseOrderStatus.ordered,
   List<PurchaseOrderLine>? lines,
-}) =>
-    PurchaseOrder(
-      id: id,
-      supplierId: supplierId,
-      storeId: storeId,
-      status: status,
-      createdBy: 'u1',
-      createdAt: _now,
-      updatedAt: _now,
-      lines: lines ??
-          [
-            _poLine(id: 'l1', orderId: id, productId: 'p1'),
-          ],
-    );
+}) => PurchaseOrder(
+  id: id,
+  supplierId: supplierId,
+  storeId: storeId,
+  status: status,
+  createdBy: 'u1',
+  createdAt: _now,
+  updatedAt: _now,
+  lines: lines ?? [_poLine(id: 'l1', orderId: id, productId: 'p1')],
+);
 
 PurchaseReceipt _receipt({
   String id = 'r1',
   String orderId = 'o1',
   String storeId = 's1',
   List<PurchaseReceiptLine>? lines,
-}) =>
-    PurchaseReceipt(
-      id: id,
-      orderId: orderId,
-      storeId: storeId,
-      receivedBy: 'u1',
-      receivedAt: DateTime(2026, 1, 3),
-      lines: lines ??
-          [
-            PurchaseReceiptLine(
-              id: 'rl1',
-              receiptId: id,
-              orderLineId: 'l1',
-              productId: 'p1',
-              quantityMilliunits: 3000,
-              unitCostMinorUnits: 500,
-            ),
-          ],
-    );
+}) => PurchaseReceipt(
+  id: id,
+  orderId: orderId,
+  storeId: storeId,
+  receivedBy: 'u1',
+  receivedAt: DateTime(2026, 1, 3),
+  lines:
+      lines ??
+      [
+        PurchaseReceiptLine(
+          id: 'rl1',
+          receiptId: id,
+          orderLineId: 'l1',
+          productId: 'p1',
+          quantityMilliunits: 3000,
+          unitCostMinorUnits: 500,
+        ),
+      ],
+);
 
 User _user() => User(
-      id: 'u1',
-      username: 'owner',
-      passwordHash: 'x',
-      salt: 'x',
-      role: 'OWNER',
-    );
+  id: 'u1',
+  username: 'owner',
+  passwordHash: 'x',
+  salt: 'x',
+  role: 'OWNER',
+);
 
 class _Harness {
   final suppliers = FakeSuppliers();
   final orders = FakeOrders();
   final receipts = FakeReceipts();
   final directPurchases = FakeDirectPurchases();
-  final products = FakeProducts([_product('p1', 'Flour'), _product('p2', 'Sugar')]);
+  final products = FakeProducts([
+    _product('p1', 'Flour'),
+    _product('p2', 'Sugar'),
+  ]);
 
   _Harness() {
     suppliers.items.addAll([_supplier('sup1', 'Acme Supplies')]);
   }
 
   Widget wrap() => MaterialApp(
-        home: PurchasingScreen(
-          supplierRepository: suppliers,
-          purchaseOrderRepository: orders,
-          purchaseReceiptRepository: receipts,
-          inventoryRepository: FakeInventoryRepo(
-            stores: [_store('s1', 'Main'), _store('s2', 'Branch')],
-          ),
-          productRepository: products,
-          directPurchaseRepository: directPurchases,
-          currentUser: _user(),
-        ),
-      );
+    home: PurchasingScreen(
+      supplierRepository: suppliers,
+      purchaseOrderRepository: orders,
+      purchaseReceiptRepository: receipts,
+      inventoryRepository: FakeInventoryRepo(
+        stores: [_store('s1', 'Main'), _store('s2', 'Branch')],
+      ),
+      productRepository: products,
+      directPurchaseRepository: directPurchases,
+      currentUser: _user(),
+    ),
+  );
 }
 
 void main() {
@@ -636,8 +745,7 @@ void main() {
     tester,
   ) async {
     bigScreen(tester);
-    final h = _Harness()
-      ..suppliers.items.add(_supplier('sup2', 'Beta Foods'));
+    final h = _Harness()..suppliers.items.add(_supplier('sup2', 'Beta Foods'));
     await pump(tester, h);
     await tester.tap(find.text('Suppliers'));
     await tester.pumpAndSettle();
@@ -824,10 +932,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Flour (Pc)').last);
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Qty').first,
-      '10',
-    );
+    await tester.enterText(find.widgetWithText(TextField, 'Qty').first, '10');
     await tester.enterText(
       find.widgetWithText(TextField, 'Unit cost').first,
       '50',
@@ -842,10 +947,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sugar (Pc)').last);
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Qty').last,
-      '2.5',
-    );
+    await tester.enterText(find.widgetWithText(TextField, 'Qty').last, '2.5');
     await tester.enterText(
       find.widgetWithText(TextField, 'Unit cost').last,
       '20',
@@ -932,10 +1034,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Form is prefilled; bump the quantity and save.
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Qty').first,
-      '20',
-    );
+    await tester.enterText(find.widgetWithText(TextField, 'Qty').first, '20');
     await tester.scrollUntilVisible(
       find.text('Save draft'),
       120,
@@ -1004,8 +1103,13 @@ void main() {
         _order(
           status: PurchaseOrderStatus.partiallyReceived,
           lines: [
-            _poLine(id: 'l1', orderId: 'o1', productId: 'p1',
-                ordered: 10000, received: 4000),
+            _poLine(
+              id: 'l1',
+              orderId: 'o1',
+              productId: 'p1',
+              ordered: 10000,
+              received: 4000,
+            ),
           ],
         ),
       );
@@ -1272,9 +1376,7 @@ void main() {
 
   // --------------------------- Receipts / misc ---------------------------
 
-  testWidgets('receipts tab lists posted receipts with detail', (
-    tester,
-  ) async {
+  testWidgets('receipts tab lists posted receipts with detail', (tester) async {
     bigScreen(tester);
     final h = _Harness()
       ..orders.items.add(_order())
