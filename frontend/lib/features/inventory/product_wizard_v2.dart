@@ -419,9 +419,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   Future<void> _done() async {
     if (_saving) return;
     if (!_step2Valid) {
-      setState(
-        () => _step2Error = 'Enter a valid reorder quantity and add stock to at least one store.',
-      );
+      setState(() {
+        _step2Error = _editing
+            ? 'Enter a valid SKU.'
+            : 'Enter a valid reorder quantity and add stock to at least one store.';
+      });
       return;
     }
     setState(() {
@@ -434,18 +436,28 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         final existing = widget.existingProduct!;
         final productRepository = widget.productRepository;
         if (productRepository == null) {
-          throw StateError('Product editing is unavailable because no product repository was supplied.');
+          throw StateError(
+            'Product editing is unavailable because no product repository was supplied.',
+          );
         }
         final product = Product(
           id: existing.id,
           name: _nameController.text.trim(),
           code: _skuController.text.trim(),
           category: _effectiveCategory.isEmpty ? null : _effectiveCategory,
-          weightText: _weightController.text.trim().isEmpty ? null : _weightController.text.trim(),
-          descriptionText: _descriptionController.text.trim().isEmpty ? null : _descriptionController.text.trim(),
+          weightText: _weightController.text.trim().isEmpty
+              ? null
+              : _weightController.text.trim(),
+          descriptionText: _descriptionController.text.trim().isEmpty
+              ? null
+              : _descriptionController.text.trim(),
           unit: _effectiveUnit,
-          sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(_sellingController.text)!,
-          boughtPriceMinorUnits: MoneyUtils.stringToMinorUnits(_boughtController.text)!,
+          sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
+            _sellingController.text,
+          )!,
+          boughtPriceMinorUnits: MoneyUtils.stringToMinorUnits(
+            _boughtController.text,
+          )!,
           imageData: existing.imageData,
           imageId: existing.imageId,
           isActive: _isActive,
@@ -457,51 +469,18 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         widget.onFinished(true);
         return;
       }
-            final product = Product(
-          id: existing.id,
-          name: _nameController.text.trim(),
-          code: _skuController.text.trim(),
-          category: _effectiveCategory.isEmpty ? null : _effectiveCategory,
-          unit: _effectiveUnit,
-          sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
-            _sellingController.text,
-          )!,
-          boughtPriceMinorUnits: MoneyUtils.stringToMinorUnits(
-            _boughtController.text,
-          )!,
-          imageData: existing.imageData,
-          imageId: existing.imageId,
-          isActive: existing.isActive,
-          createdAt: existing.createdAt,
-          updatedAt: now,
-        );
-        await widget.productRepository?.update(product);
-        // Ledger: only write stores whose on-hand value actually changed.
-        for (final store in _storeRows) {
-          final qty = MoneyUtils.stringToMilliunits(
-            _storeQtyControllers[store.id]?.text ?? '',
-          );
-          if (qty == null) continue;
-          if (qty == (_prefilledOnHand[store.id] ?? 0)) continue;
-          await widget.repository.reorderTo(
-            productId: existing.id,
-            storeId: store.id,
-            newOnHandMilliunits: qty,
-            reason: 'Product edit',
-            userId: widget.actorUserId ?? '',
-          );
-        }
-        if (!mounted) return;
-        widget.onFinished(true);
-        return;
-      }
+
       final product = Product(
         id: _uuid.v4(),
         name: _nameController.text.trim(),
         code: _skuController.text.trim(),
         category: _effectiveCategory.isEmpty ? null : _effectiveCategory,
-        weightText: _weightController.text.trim().isEmpty ? null : _weightController.text.trim(),
-        descriptionText: _descriptionController.text.trim().isEmpty ? null : _descriptionController.text.trim(),
+        weightText: _weightController.text.trim().isEmpty
+            ? null
+            : _weightController.text.trim(),
+        descriptionText: _descriptionController.text.trim().isEmpty
+            ? null
+            : _descriptionController.text.trim(),
         unit: _effectiveUnit,
         sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
           _sellingController.text,
@@ -516,7 +495,6 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         updatedAt: now,
       );
 
-      // Collect store quantities
       final storeStocks = <MultiStoreStock>[];
       for (final store in _storeRows) {
         final qty = MoneyUtils.stringToMilliunits(
@@ -543,11 +521,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
 
       if (!mounted) return;
       widget.onFinished(true);
-    } catch (e) {
+    } catch (error) {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _step2Error = '$e';
+        _step2Error = '$error';
       });
     }
   }
