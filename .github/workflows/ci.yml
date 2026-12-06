@@ -363,7 +363,7 @@ jobs:
       - name: POS inventory integrity SQL tests
         env:
           PGHOST: 127.0.0.1
-          PGPORT: "55432"
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
           PGUSER: postgres
           PGPASSWORD: postgres
         run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/pos_inventory_integrity_test.sql
@@ -372,7 +372,7 @@ jobs:
       - name: POS inventory concurrency
         env:
           PGHOST: 127.0.0.1
-          PGPORT: "55432"
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
           PGUSER: postgres
           PGPASSWORD: postgres
         run: bash backend/supabase/tests/pos_inventory/concurrency.sh

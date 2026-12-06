@@ -366,6 +366,7 @@ const DEFAULT_RPC: Record<string, RpcHandler> = {
     return null;
   },
   pos_next_receipt: () => "0001",
+  pos_list_inventory_page: () => ({ items: [], next_cursor: null }),
   pos_expected_cash: () => 0,
   pos_shift_counters: () => ({}),
   pos_shift_summary: () => ({}),

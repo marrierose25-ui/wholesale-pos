@@ -104,55 +104,42 @@ Deno.test("create_store treats percent and underscore as literal name characters
   assertEquals(duplicate.status, 409);
 });
 
-Deno.test("list_inventory pages stock and chunks catalogue joins", async () => {
-  const now = "2026-11-30T09:00:00Z";
-  const products: Row[] = Array.from({ length: 1101 }, (_, i) => {
-    const id = `p-${String(i).padStart(4, "0")}`;
-    return {
-      id,
+Deno.test("list_inventory delegates tenant-scoped pages and caps page size", async () => {
+  const pageItems = [{
+    product: {
+      id: "p-1",
       customer_id: CID,
-      name: `Bulk item ${i}`,
-      code: `B-${i}`,
-      category: null,
-      unit: "Pieces",
-      selling_price_minor_units: 100,
-      bought_price_minor_units: 50,
+      name: "Flour",
+      code: "SKU-00001",
       is_active: 1,
-      created_at: now,
-      updated_at: now,
-    };
-  });
-  const storeInventory: Row[] = products.map((p, i) => ({
-    id: `si-${String(i).padStart(4, "0")}`,
-    customer_id: CID,
-    store_id: "store-1",
-    product_id: p.id,
-    on_hand_milliunits: 1000,
-    reorder_milliunits: 100,
-    deleted_at: null,
-    created_at: now,
-    updated_at: now,
-  }));
-  const db = createMockDb({
-    ...baseSeed(),
-    stores: [{
-      id: "store-1",
-      customer_id: CID,
-      name: "Main",
-      deleted_at: null,
+    },
+    stocks: [{
+      store_id: "store-1",
+      store_name: "Main",
+      on_hand_milliunits: 1000,
+      reorder_milliunits: 100,
     }],
-    pos_products: products,
-    store_inventory: storeInventory,
-    product_images: [],
+  }];
+  const db = createMockDb(baseSeed(), {
+    pos_list_inventory_page: (params) => ({
+      items: pageItems,
+      next_cursor: "next-page",
+    }),
   });
 
-  const r = await call(db, "list_inventory");
+  const r = await call(db, "list_inventory", {
+    store_id: "store-1",
+    limit: 500,
+  });
   assertEquals(r.status, 200);
-  const items = r.json.items as Array<{
-    product: Row;
-    stocks: Array<Row>;
-  }>;
-  assertEquals(items.length, 1101);
-  assertEquals(items[0].stocks.length, 1);
-  assertEquals(items[0].stocks[0].on_hand_milliunits, 1000);
+  assertEquals(r.json.items, pageItems);
+  assertEquals(r.json.next_cursor, "next-page");
+
+  const rpc = db.rpcCalls.find((entry) =>
+    entry.name === "pos_list_inventory_page"
+  );
+  assertEquals(rpc?.params.p_customer, CID);
+  assertEquals(rpc?.params.p_store_id, "store-1");
+  assertEquals(rpc?.params.p_limit, 200);
+  assertEquals(rpc?.params.p_cursor, null);
 });

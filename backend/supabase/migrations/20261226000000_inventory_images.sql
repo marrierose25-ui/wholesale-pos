@@ -22,6 +22,7 @@ DECLARE
   v_ids text[] := ARRAY[]::text[];
   v_count integer;
   v_result jsonb;
+  v_locked_product text;
 BEGIN
   IF p_customer IS NULL OR p_actor_id IS NULL
      OR COALESCE(btrim(p_product_id), '') = ''
@@ -36,11 +37,15 @@ BEGIN
 
   PERFORM public.pos_require_feature(p_customer, p_actor_id, 'inventory');
 
-  IF NOT EXISTS (
-    SELECT 1 FROM public.pos_products p
-    WHERE p.customer_id = p_customer AND p.id = p_product_id
-      AND p.deleted_at IS NULL
-  ) THEN
+  SELECT p.id
+  INTO v_locked_product
+  FROM public.pos_products p
+  WHERE p.customer_id = p_customer
+    AND p.id = p_product_id
+    AND p.deleted_at IS NULL
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'Product not found.';
   END IF;
 
