@@ -7,7 +7,7 @@ name: CI
 # gate: analyze, test, then build the artefact we actually ship.
 on:
   push:
-    branches: [main, 'stage0/**', 'stage5/**', 'stage6/**']
+    branches: [main, 'stage0/**', 'stage5/**', 'stage6/**', 'feature/inventory-reference-ui']
   pull_request:
   workflow_dispatch:
 

@@ -314,9 +314,6 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
   bool _matchesDateFilter(DateTime date) {
     final now = DateTime.now();
     DateTime dayStart(DateTime d) => DateTime(d.year, d.month, d.day);
-    DateTime dayEnd(DateTime d) =>
-        DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
-
     final today = dayStart(now);
     final tomorrow = today.add(const Duration(days: 1));
     final monthStart = DateTime(now.year, now.month, 1);
