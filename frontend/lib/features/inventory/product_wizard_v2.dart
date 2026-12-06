@@ -113,6 +113,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   final _customUnitController = TextEditingController();
   final _boughtController = TextEditingController();
   final _sellingController = TextEditingController();
+  final _weightController = TextEditingController();
+  final _descriptionController = TextEditingController();
+  bool _isActive = true;
+  int _nextSkuNumber = 1;
+  bool _skuCounterReady = false;
 
   // Step 2 state
   final _skuController = TextEditingController();
@@ -170,6 +175,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     _sellingController.text = MoneyUtils.minorUnitsToString(
       existing.sellingPriceMinorUnits,
     );
+    _weightController.text = existing.weightText ?? '';
+    _descriptionController.text = existing.descriptionText ?? '';
+    _isActive = existing.isActive;
     if (existing.imageData != null) {
       _images[0] = existing.imageData;
     }
@@ -182,6 +190,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       _customUnitController,
       _boughtController,
       _sellingController,
+      _weightController,
+      _descriptionController,
       _skuController,
       _reorderController,
       _customCategoryController,
@@ -199,8 +209,15 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       final units = <String>{};
       final categories = <String>{};
       final existing = widget.existingProduct;
+      var maxSku = 0;
+      final skuPattern = RegExp(r'^SKU-(\d+)$', caseSensitive: false);
       for (final item in inventory) {
         final p = item.product;
+        final match = skuPattern.firstMatch(p.code.trim());
+        if (match != null) {
+          final parsed = int.tryParse(match.group(1) ?? '');
+          if (parsed != null && parsed > maxSku) maxSku = parsed;
+        }
         if (p.unit.isNotEmpty) units.add(p.unit);
         if (p.category?.isNotEmpty ?? false) categories.add(p.category!);
         if (existing != null && p.id == existing.id) {
@@ -221,6 +238,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       setState(() {
         _existingUnits = units.toList()..sort();
         _existingCategories = categories.toList()..sort();
+        _nextSkuNumber = maxSku + 1;
+        _skuCounterReady = true;
+        if (!_editing && _skuController.text.isEmpty) {
+          _autoGenerateSku();
+        }
       });
     } catch (_) {
       // ignore - autocomplete is optional
@@ -242,18 +264,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   }
 
   void _autoGenerateSku() {
-    // Edit mode keeps the product's own SKU; never overwrite it.
-    if (_editing) return;
-    final name = _nameController.text.trim();
-    if (name.isEmpty) return;
-    // Take first 3 letters of each word, uppercase, max 10 chars
-    final words = name.split(RegExp(r'\s+'));
-    var sku = words
-        .map((w) => w.substring(0, w.length.clamp(1, 3)).toUpperCase())
-        .join('');
-    if (sku.length > 10) sku = sku.substring(0, 10);
-    if (sku.isEmpty) sku = 'ITEM';
-    _skuController.text = sku;
+    if (_editing || !_skuCounterReady || _skuController.text.isNotEmpty) return;
+    _skuController.text = 'SKU-${_nextSkuNumber.toString().padLeft(5, '0')}';
   }
 
   String get _effectiveUnit =>
@@ -273,10 +285,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   }
 
   bool get _step2Valid {
+    if (_editing) return _skuController.text.trim().isNotEmpty;
+    if (_skuController.text.trim().isEmpty) return false;
     if (MoneyUtils.stringToMilliunits(_reorderController.text) == null) {
       return false;
     }
-    if (_editing) return true; // catalog-only edit is a legal save
     // Create: at least one store must have quantity > 0
     bool hasStock = false;
     for (final store in _storeRows) {
@@ -419,10 +432,32 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       final now = DateTime.now();
       if (_editing) {
         final existing = widget.existingProduct!;
-        // shortcut: image bytes live in product_images, not on
-        // Product.toMap() — the existing image is kept; picked/removed
-        // pictures are not written.
+        final productRepository = widget.productRepository;
+        if (productRepository == null) {
+          throw StateError('Product editing is unavailable because no product repository was supplied.');
+        }
         final product = Product(
+          id: existing.id,
+          name: _nameController.text.trim(),
+          code: _skuController.text.trim(),
+          category: _effectiveCategory.isEmpty ? null : _effectiveCategory,
+          weightText: _weightController.text.trim().isEmpty ? null : _weightController.text.trim(),
+          descriptionText: _descriptionController.text.trim().isEmpty ? null : _descriptionController.text.trim(),
+          unit: _effectiveUnit,
+          sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(_sellingController.text)!,
+          boughtPriceMinorUnits: MoneyUtils.stringToMinorUnits(_boughtController.text)!,
+          imageData: existing.imageData,
+          imageId: existing.imageId,
+          isActive: _isActive,
+          createdAt: existing.createdAt,
+          updatedAt: now,
+        );
+        await productRepository.update(product);
+        if (!mounted) return;
+        widget.onFinished(true);
+        return;
+      }
+            final product = Product(
           id: existing.id,
           name: _nameController.text.trim(),
           code: _skuController.text.trim(),
@@ -465,6 +500,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         name: _nameController.text.trim(),
         code: _skuController.text.trim(),
         category: _effectiveCategory.isEmpty ? null : _effectiveCategory,
+        weightText: _weightController.text.trim().isEmpty ? null : _weightController.text.trim(),
+        descriptionText: _descriptionController.text.trim().isEmpty ? null : _descriptionController.text.trim(),
         unit: _effectiveUnit,
         sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
           _sellingController.text,
@@ -474,6 +511,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         )!,
         imageData: _images.first,
         imageId: _images.first != null ? 'primary' : null,
+        isActive: true,
         createdAt: now,
         updatedAt: now,
       );
@@ -734,6 +772,21 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           ],
           onChanged: (_) => setState(() {}),
         ),
+        const SizedBox(height: 16),
+        _fieldLabel('Weight (optional)'),
+        _textField(
+          controller: _weightController,
+          hint: 'e.g. 1 kg',
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 16),
+        _fieldLabel('Description (optional)'),
+        _textField(
+          controller: _descriptionController,
+          hint: 'Product details',
+          maxLines: 3,
+          onChanged: (_) => setState(() {}),
+        ),
         _errorText(_step1Error),
       ],
     );
@@ -928,23 +981,36 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         ],
         const SizedBox(height: 16),
 
-        // Reorder quantity
-        _fieldLabel('Reorder quantity *'),
-        _textField(
-          controller: _reorderController,
-          hint: '0 — alert when stock falls to this level',
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-          ],
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'At this quantity the product is marked at reorder level; below it, marked as low stock in the inventory list.',
-          style: TextStyle(color: AppDesign.textFaint, fontSize: 12),
-        ),
-        const SizedBox(height: 20),
+        if (_editing) ...[
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: Text('Active item', style: TextStyle(color: AppDesign.textHi)),
+            subtitle: Text(
+              _isActive ? 'Visible in inventory and sales.' : 'Hidden from normal inventory and sales selection.',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+            ),
+            value: _isActive,
+            onChanged: (value) => setState(() => _isActive = value),
+          ),
+          const SizedBox(height: 12),
+        ] else ...[
+          _fieldLabel('Reorder quantity *'),
+          _textField(
+            controller: _reorderController,
+            hint: '0 — alert when stock falls to this level',
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+            ],
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'At this quantity the product is marked at reorder level; below it, marked as low stock in the inventory list.',
+            style: TextStyle(color: AppDesign.textFaint, fontSize: 12),
+          ),
+          const SizedBox(height: 20),
+        ],
 
         // Multi-store quantity rows
         _fieldLabel(_editing ? 'Stock per store' : 'Opening stock per store *'),
@@ -1089,39 +1155,42 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             ],
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _textField(
-                  controller: _storeQtyControllers[store.id]!,
-                  hint: 'Qty on hand',
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
+          if (_editing)
+            Text(
+              'On hand: ${_storeQtyControllers[store.id]?.text ?? '—'}',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: _textField(
+                    controller: _storeQtyControllers[store.id]!,
+                    hint: 'Qty on hand',
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                    ],
+                    onChanged: (_) => setState(() {}),
                   ),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                  ],
-                  onChanged: (_) => setState(() {}),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _textField(
-                  controller: _storeReorderControllers[store.id]!,
-                  hint: 'Reorder level',
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _textField(
+                    controller: _storeReorderControllers[store.id]!,
+                    hint: 'Reorder level',
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                    ],
+                    onChanged: (_) => setState(() {}),
                   ),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                  ],
-                  onChanged: (_) => setState(() {}),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
         ],
       ),
     );
   }
+
 }
