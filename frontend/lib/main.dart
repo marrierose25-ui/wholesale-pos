@@ -1118,6 +1118,7 @@ class _MainLayoutState extends State<MainLayout> {
         conflictRepository: nativeBackend.inventoryConflicts,
         stockOperationsRepository: nativeBackend.stockOperations,
         productRepository: widget.productRepository,
+        productImageRepository: nativeBackend.productImages,
         onDataChanged: _wakeSync,
       ),
     );

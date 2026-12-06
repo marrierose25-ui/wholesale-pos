@@ -26,6 +26,7 @@ class InventoryScreen extends StatefulWidget {
   final InventoryConflictRepository? conflictRepository;
   final StockOperationsRepository? stockOperationsRepository;
   final ProductRepository? productRepository;
+  final ProductImageRepository? productImageRepository;
 
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
@@ -37,6 +38,7 @@ class InventoryScreen extends StatefulWidget {
     this.conflictRepository,
     this.stockOperationsRepository,
     this.productRepository,
+    this.productImageRepository,
     this.onDataChanged,
   });
 
@@ -200,6 +202,7 @@ class InventoryScreenState extends State<InventoryScreen> {
       repository: widget.repository,
       stores: _stores,
       productRepository: widget.productRepository,
+      productImageRepository: widget.productImageRepository,
     );
     widget.onDataChanged?.call();
     await _refresh();
@@ -937,6 +940,7 @@ class InventoryScreenState extends State<InventoryScreen> {
           repository: widget.repository,
           stockOperationsRepository: widget.stockOperationsRepository,
           productRepository: widget.productRepository,
+          productImageRepository: widget.productImageRepository,
           currentUser: widget.currentUser,
           onDataChanged: widget.onDataChanged,
         ),

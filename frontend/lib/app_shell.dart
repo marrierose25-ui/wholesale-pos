@@ -521,6 +521,7 @@ class _MainScaffoldState extends State<MainScaffold>
             conflictRepository: backend.inventoryConflicts,
             stockOperationsRepository: backend.stockOperations,
             productRepository: backend.products,
+            productImageRepository: backend.productImages,
           ),
         ),
       );

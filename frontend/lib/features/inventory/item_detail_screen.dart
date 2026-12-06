@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,6 +24,7 @@ class ItemDetailScreen extends StatefulWidget {
   final InventoryRepository repository;
   final StockOperationsRepository? stockOperationsRepository;
   final ProductRepository? productRepository;
+  final ProductImageRepository? productImageRepository;
   final User? currentUser;
   final VoidCallback? onDataChanged;
 
@@ -32,6 +34,7 @@ class ItemDetailScreen extends StatefulWidget {
     required this.repository,
     this.stockOperationsRepository,
     this.productRepository,
+    this.productImageRepository,
     this.currentUser,
     this.onDataChanged,
   });
@@ -56,6 +59,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   /// and the cards below never show the stale constructor value.
   late Product _product;
   List<StoreStock> _storeStocks = const [];
+  List<ProductImage> _productImages = const [];
   Map<String, String> _storeNames = {};
 
   @override
@@ -64,6 +68,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     _product = widget.product;
     _loadStoreNames();
     _loadStoreStocks();
+    _loadProductImages();
     _loadLedger();
     _scrollController.addListener(_onScroll);
   }
@@ -73,6 +78,18 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     _scrollController.dispose();
     _horizontalScrollController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadProductImages() async {
+    final repository = widget.productImageRepository;
+    if (repository == null) return;
+    try {
+      final images = await repository.listImages(_product.id);
+      if (!mounted) return;
+      setState(() => _productImages = images);
+    } catch (_) {
+      // The item detail remains usable for a legacy product without photos.
+    }
   }
 
   Future<void> _loadLedger({bool refresh = false}) async {
@@ -162,6 +179,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       setState(() => _product = refreshed);
     }
     await _loadStoreStocks();
+    await _loadProductImages();
   }
 
   int get _totalOnHand =>
@@ -313,6 +331,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       stores: stores,
       existingProduct: widget.product,
       productRepository: productRepository,
+      productImageRepository: widget.productImageRepository,
       actorUserId: widget.currentUser?.id,
     );
     if (changed == true) {
@@ -467,24 +486,48 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     return _SectionCard(
       title: 'Item Detail',
       children: [
-        // Image placeholder (empty pill box)
-        Container(
-          width: double.infinity,
-          height: 80,
-          margin: const EdgeInsets.only(bottom: 12),
-          decoration: BoxDecoration(
-            color: AppDesign.cardSoft,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppDesign.stroke),
-          ),
-          child: Center(
-            child: Icon(
-              CupertinoIcons.photo,
-              color: AppDesign.textFaint,
-              size: 28,
+        if (_productImages.isEmpty)
+          Container(
+            width: double.infinity,
+            height: 96,
+            margin: const EdgeInsets.only(bottom: 12),
+            decoration: BoxDecoration(
+              color: AppDesign.cardSoft,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppDesign.stroke),
+            ),
+            child: Center(
+              child: Icon(
+                CupertinoIcons.photo,
+                color: AppDesign.textFaint,
+                size: 28,
+              ),
+            ),
+          )
+        else
+          Container(
+            width: double.infinity,
+            height: 150,
+            margin: const EdgeInsets.only(bottom: 12),
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: AppDesign.cardSoft,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppDesign.stroke),
+            ),
+            child: PageView(
+              children: [
+                for (final image in _productImages)
+                  if (image.imageData != null && image.imageData!.isNotEmpty)
+                    Image.memory(
+                      base64Decode(image.imageData!),
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, _, _) =>
+                          const Icon(CupertinoIcons.photo),
+                    ),
+              ],
             ),
           ),
-        ),
         // Two-column grid with hairline dividers
         _LabelValueRow(
           label: 'Item No',
