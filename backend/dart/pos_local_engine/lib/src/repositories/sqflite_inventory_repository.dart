@@ -817,121 +817,10 @@ class SqfliteInventoryRepository
   }
 
   static List<int> _decodeHexCursor(String value) {
-    if (value.isEmpty || value.length > 2048 || value.length.isOdd ||
-        !RegExp(r'^[0-9a-f]+
-    final products = await _db.query(
-      'products',
-      where: 'id = ? AND deleted_at IS NULL',
-      whereArgs: [productId],
-      limit: 1,
-    );
-    if (products.isEmpty) throw Exception('Product not found.');
-    final stocks = await _db.query(
-      'store_inventory',
-      where: 'product_id = ? AND store_id = ? AND deleted_at IS NULL',
-      whereArgs: [productId, storeId],
-      limit: 1,
-    );
-    if (stocks.isEmpty) throw Exception('Store inventory row not found.');
-    final stores = await _db.query(
-      'stores',
-      columns: ['name'],
-      where: 'id = ? AND deleted_at IS NULL',
-      whereArgs: [storeId],
-      limit: 1,
-    );
-    return InventoryItem(
-      product: Product.fromMap(products.first),
-      stocks: [
-        StoreStock(
-          storeId: storeId,
-          storeName: stores.isEmpty ? '' : stores.first['name'] as String,
-          onHandMilliunits: (stocks.first['on_hand_milliunits'] as num).toInt(),
-          reorderMilliunits: (stocks.first['reorder_milliunits'] as num).toInt(),
-        ),
-      ],
-    );
-  }
-
-  // ------------------------------------------------------------------
-  // Outbox
-  // ------------------------------------------------------------------
-
-  static Future<void> _enqueueStore(
-    DatabaseExecutor txn,
-    String storeId,
-  ) async {
-    final rows = await txn.query(
-      'stores',
-      where: 'id = ?',
-      whereArgs: [storeId],
-      limit: 1,
-    );
-    if (rows.isEmpty) return;
-    final row = Map<String, Object?>.from(rows.first);
-    // SQLite stores booleans as 0/1, while PostgREST and the cloud schema use
-    // JSON booleans. Normalize at the outbox boundary so store eligibility has
-    // the same representation in both sync directions.
-    row['pos_direct_deduction'] = row['pos_direct_deduction'] == 1;
-    await SyncOutbox.upsertRow(
-      txn,
-      entityType: SyncEntities.store,
-      entityId: storeId,
-      row: row,
-    );
-  }
-
-  static Future<void> _enqueueProduct(
-    DatabaseExecutor txn,
-    String productId,
-  ) async {
-    final rows = await txn.query(
-      'products',
-      where: 'id = ?',
-      whereArgs: [productId],
-      limit: 1,
-    );
-    if (rows.isEmpty) return;
-    await SyncOutbox.upsertRow(
-      txn,
-      entityType: SyncEntities.product,
-      entityId: productId,
-      row: rows.first,
-    );
-  }
-
-  static Future<void> _enqueueInventory(
-    DatabaseExecutor txn,
-    String inventoryId,
-  ) async {
-    final rows = await txn.query(
-      'store_inventory',
-      where: 'id = ?',
-      whereArgs: [inventoryId],
-      limit: 1,
-    );
-    if (rows.isEmpty) return;
-    final row = Map<String, Object?>.from(rows.first)
-      ..remove('cloud_on_hand_milliunits');
-    await SyncOutbox.upsertRow(
-      txn,
-      entityType: SyncEntities.storeInventory,
-      entityId: inventoryId,
-      row: row,
-    );
-  }
-}
-
-/// POS-facing compatibility name for the finalized SQLite implementation.
-///
-/// The cashier UI was published against this constructor name while the
-/// backend repository was still being integrated. This subclass keeps that
-/// wiring on the same tested lookup and stock implementation instead of a
-/// temporary empty repository stub.
-class SqflitePosInventoryRepository extends SqfliteInventoryRepository {
-  SqflitePosInventoryRepository(Database db) : super(db);
-}
-, caseSensitive: false).hasMatch(value)) {
+    if (value.isEmpty ||
+        value.length > 2048 ||
+        value.length.isOdd ||
+        !RegExp(r'^[0-9a-f]+$', caseSensitive: false).hasMatch(value)) {
       throw const FormatException('Invalid cursor.');
     }
     return [
@@ -945,7 +834,10 @@ class SqflitePosInventoryRepository extends SqfliteInventoryRepository {
       .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
       .join();
 
-  Future<InventoryItem> _readInventoryItem(String productId, String storeId) async {
+  Future<InventoryItem> _readInventoryItem(
+    String productId,
+    String storeId,
+  ) async {
     final products = await _db.query(
       'products',
       where: 'id = ? AND deleted_at IS NULL',
@@ -996,9 +888,7 @@ class SqflitePosInventoryRepository extends SqfliteInventoryRepository {
     );
     if (rows.isEmpty) return;
     final row = Map<String, Object?>.from(rows.first);
-    // SQLite stores booleans as 0/1, while PostgREST and the cloud schema use
-    // JSON booleans. Normalize at the outbox boundary so store eligibility has
-    // the same representation in both sync directions.
+    // SQLite stores booleans as 0/1; cloud JSON uses booleans.
     row['pos_direct_deduction'] = row['pos_direct_deduction'] == 1;
     await SyncOutbox.upsertRow(
       txn,
