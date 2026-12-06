@@ -118,7 +118,7 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
       setState(() {
         _purchases.clear();
         _hasMore = true;
-        _isLoading = false;
+        _isLoading = true;
       });
     }
     try {
@@ -317,21 +317,23 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
     DateTime dayEnd(DateTime d) =>
         DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
 
+    final today = dayStart(now);
+    final tomorrow = today.add(const Duration(days: 1));
+    final monthStart = DateTime(now.year, now.month, 1);
+    final nextMonthStart = DateTime(now.year, now.month + 1, 1);
     return switch (_selectedDateFilter) {
       DateFilter.today =>
-        date.isAfter(dayStart(now).subtract(const Duration(microseconds: 1))) &&
-            date.isBefore(dayEnd(now)),
+        !date.isBefore(today) && date.isBefore(tomorrow),
       DateFilter.thisWeek =>
-        date.isAfter(dayStart(now.subtract(const Duration(days: 7)))) &&
-            date.isBefore(dayEnd(now)),
+        !date.isBefore(today.subtract(const Duration(days: 7))) &&
+            date.isBefore(tomorrow),
       DateFilter.thisMonth =>
-        date.isAfter(DateTime(now.year, now.month - 1, 1)) &&
-            date.isBefore(DateTime(now.year, now.month + 1, 1)),
+        !date.isBefore(monthStart) && date.isBefore(nextMonthStart),
       DateFilter.custom =>
         _customStartDate != null &&
             _customEndDate != null &&
-            date.isAfter(dayStart(_customStartDate!)) &&
-            date.isBefore(dayEnd(_customEndDate!)),
+            !date.isBefore(dayStart(_customStartDate!)) &&
+            date.isBefore(dayStart(_customEndDate!).add(const Duration(days: 1))),
     };
   }
 

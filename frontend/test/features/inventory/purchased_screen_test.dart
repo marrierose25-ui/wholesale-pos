@@ -143,6 +143,7 @@ class FakeSuppliers implements SupplierRepository {
 
 class FakeOrders implements PurchaseOrderRepository {
   final List<PurchaseOrder> items = [];
+  final List<int> requestedOffsets = [];
   int creates = 0;
   int updates = 0;
   int submits = 0;
@@ -189,6 +190,7 @@ class FakeOrders implements PurchaseOrderRepository {
     int limit = 200,
     int offset = 0,
   }) async {
+    requestedOffsets.add(offset);
     var rows = List<PurchaseOrder>.of(items);
     if (supplierId != null) {
       rows = rows.where((o) => o.supplierId == supplierId).toList();
@@ -880,8 +882,10 @@ void main() {
     expect(find.text('Sugar'), findsOneWidget);
     // Total: (2000*5000 + 5000*4000)/1000 = 30,000 = Birr 300.0
     expect(find.text('Birr 300.0'), findsWidgets);
-    expect(find.text('Paid'), findsOneWidget);
-    expect(find.text('Balance'), findsOneWidget);
+    expect(find.text('Received'), findsOneWidget);
+    expect(find.text('Method'), findsOneWidget);
+    expect(find.text('Paid'), findsNothing);
+    expect(find.text('Balance'), findsNothing);
   });
 
   testWidgets('more than 3 items shows "+N more items"', (tester) async {
@@ -960,16 +964,16 @@ void main() {
     await tester.pumpAndSettle();
 
     // Preview modal should show
-    expect(find.text('Purchase Preview'), findsOneWidget);
-    expect(find.text('Details'), findsOneWidget);
-    expect(find.text('Items'), findsOneWidget);
-    expect(find.text('Journal'), findsOneWidget);
+    expect(find.text('Direct Purchase Details'), findsOneWidget);
+    expect(find.text('List Item'), findsOneWidget);
+    expect(find.text('Payments'), findsOneWidget);
+    expect(find.text('Received'), findsOneWidget);
 
     // Close preview
     await tester.tap(find.byIcon(CupertinoIcons.back));
     await tester.pumpAndSettle();
 
-    expect(find.text('Purchase Preview'), findsNothing);
+    expect(find.text('Direct Purchase Details'), findsNothing);
   });
 
   testWidgets('preview Details tab shows purchase info and financials', (
@@ -1004,15 +1008,13 @@ void main() {
     await tester.tap(cardFinder);
     await tester.pumpAndSettle();
 
-    expect(find.text('Purchase ID'), findsOneWidget);
+    expect(find.text('Reference'), findsOneWidget);
     expect(find.text('dp1'), findsOneWidget);
-    // "Direct purchase" shows on the card behind the modal AND in the
-    // modal's Supplier row, so two in the tree
-    expect(find.text('Direct purchase'), findsWidgets);
-    // "Total" shows in the card footer AND in the modal's Financial
-    // Summary card — accept both
+    expect(find.text('Not applicable'), findsOneWidget);
     expect(find.text('Total'), findsWidgets);
     expect(find.text('Birr 100.0'), findsWidgets);
+    expect(find.text('Paid'), findsNothing);
+    expect(find.text('Balance'), findsNothing);
   });
 
   testWidgets('preview Items tab lists all items with qty and unit price', (
@@ -1056,15 +1058,114 @@ void main() {
     await tester.tap(cardFinder);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Items'));
+    await tester.tap(find.text('List Item'));
     await tester.pumpAndSettle();
 
     expect(find.text('1. Flour'), findsOneWidget);
-    expect(find.text('Qty: 2'), findsOneWidget);
+    expect(find.text('Ordered: 2    Received: 2'), findsOneWidget);
     expect(find.text('Birr 50.0'), findsOneWidget);
     expect(find.text('2. Sugar'), findsOneWidget);
-    expect(find.text('Qty: 5'), findsOneWidget);
+    expect(find.text('Ordered: 5    Received: 5'), findsOneWidget);
     expect(find.text('Birr 40.0'), findsOneWidget);
+  });
+
+  testWidgets('direct purchase payment preview shows method without invented amounts', (tester) async {
+    bigScreen(tester);
+    final h = _Harness()
+      ..directPurchases.items.add(
+        _directPurchase(id: 'dp-pay', purchasedAt: _testToday),
+      );
+    await pump(tester, h);
+
+    final card = find.ancestor(
+      of: find.text('Direct purchase').first,
+      matching: find.byType(GestureDetector),
+    );
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Payments'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('CASH'), findsOneWidget);
+    expect(find.textContaining('not separately stored'), findsOneWidget);
+    expect(find.text('Paid'), findsNothing);
+    expect(find.text('Balance'), findsNothing);
+  });
+
+  testWidgets('purchase order received tab shows actual posted receipt lines', (tester) async {
+    bigScreen(tester);
+    final h = _Harness()
+      ..orders.items.add(
+        _order(
+          id: 'o-received',
+          status: PurchaseOrderStatus.partiallyReceived,
+          createdAt: _testToday,
+          lines: [
+            _poLine(
+              id: 'line-received',
+              orderId: 'o-received',
+              productId: 'p1',
+              ordered: 10000,
+              received: 4000,
+            ),
+          ],
+        ),
+      )
+      ..receipts.items.add(
+        PurchaseReceipt(
+          id: 'rcpt-001',
+          orderId: 'o-received',
+          storeId: 's1',
+          receivedBy: 'u1',
+          receivedAt: _testToday,
+          notes: 'First delivery',
+          lines: [
+            const PurchaseReceiptLine(
+              id: 'rcpt-line-001',
+              receiptId: 'rcpt-001',
+              orderLineId: 'line-received',
+              productId: 'p1',
+              quantityMilliunits: 4000,
+              unitCostMinorUnits: 500,
+            ),
+          ],
+        ),
+      );
+    await pump(tester, h);
+
+    await tester.tap(find.text('Acme Supplies'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Received'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('rcpt-001'), findsOneWidget);
+    expect(find.text('First delivery'), findsOneWidget);
+    expect(find.text('Flour'), findsOneWidget);
+    expect(find.text('4'), findsOneWidget);
+  });
+
+  testWidgets('purchase history retrieves records beyond the first 200 rows', (tester) async {
+    bigScreen(tester);
+    final h = _Harness()
+      ..orders.items.addAll(
+        List.generate(
+          201,
+          (index) => _order(
+            id: 'order-$index',
+            createdAt: _testToday,
+            lines: [
+              _poLine(
+                id: 'line-$index',
+                orderId: 'order-$index',
+                productId: 'p1',
+              ),
+            ],
+          ),
+        ),
+      );
+    await pump(tester, h);
+
+    expect(h.orders.requestedOffsets, contains(200));
   });
 
   testWidgets('empty state shows when all repos are null', (tester) async {
