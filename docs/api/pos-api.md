@@ -34,7 +34,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | `delete_store` | POST | INVENTORY | Delete an empty store |
 | `list_inventory` | POST | INVENTORY | Per-store inventory balances |
 | `create_inventory_product` | POST | INVENTORY | Create a product with initial store stock |
-| `save_product_image` | POST | INVENTORY | Save a product image |
+| `save_product_image` | POST | INVENTORY | Save a product image (v34: composite PK customer_id,product_id,image_id; up to 5 images; hero mirrors image_id onto products.image_id) |
 | `list_inventory_conflicts` | POST | OWNER_ONLY | List persisted inventory conflicts |
 | `resolve_inventory_conflict` | POST | OWNER_ONLY | Record an audited reconciliation decision |
 

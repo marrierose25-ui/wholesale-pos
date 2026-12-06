@@ -737,3 +737,42 @@ counter with TTL). This is a real decision for scale, not a bug.
   transaction; caller-supplied `purchaseId` makes confirm retries
   idempotent. `sync_pull_applier` applies pulled purchases
   insert-or-ignore with line snapshots preserved.
+
+## Product categories (schema v34 / migration 20261223000000)
+
+- Entity: `product_category` outbox type; staged MUTABLE (in both
+  `MUTABLE_ENTITIES` and `SyncEntities.mutable`). Categories can be
+  created, renamed, archived/unarchived; newest-wins on conflict.
+- Pull order: `product_categories` before `products` and `product_images`
+  so products can reference the category id they carry.
+- Server apply: inserts/updates are idempotent upserts on the composite
+  `(customer_id, id)` PK; `archived` soft-delete is a normal column update.
+  Categories are reference data — they never carry a balance effect and do
+  not interact with `stock_movements` or `store_inventory`.
+- Local side: categories live in the `product_categories` table; `products`
+  carries a nullable `category` TEXT FK to `product_categories.id`. The
+  importer restores `product_categories` before `products` so the FK
+  resolves.
+
+## Multi-image product support (schema v34 / migration 20261223000000)
+
+- Entity: `product_image` outbox type; staged MUTABLE (in both
+  `MUTABLE_ENTITIES` and `SyncEntities.mutable`). A product can have up
+  to 5 images, each with a stable `image_id`, `sort_order` (0 = hero),
+  compressed JPEG bytes, and timestamps.
+- Cloud schema: `product_images` table has composite PK
+  `(customer_id, product_id, image_id)` with `onConflict:
+  "customer_id,product_id,image_id"`. The hero image's `image_id` is
+  mirrored onto `products.image_id` so the catalogue row references its
+  primary photo without a join.
+- Pull order: `product_images` after `products` and `product_categories`
+  (the puller pages one table at a time in dependency order; see §12
+  Client).
+- Local side: `product_images` rebuilt to composite PK `(product_id,
+  image_id)` with legacy rows backfilled `image_id = 'primary'`,
+  `sort_order = 0`. Fresh installs create the same composite-PK table
+  directly via `_createProductImagesTable`. The hero image
+  (`sort_order = 0`) mirrors `image_id` onto `products.image_id`.
+- Backup/restore: `product_images` exports composite-PK rows with
+  `image_id` and `sort_order`; restores write the same shape.
+  Pre-v34 backups restore an empty `product_images` table.

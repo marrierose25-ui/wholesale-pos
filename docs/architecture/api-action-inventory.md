@@ -15,8 +15,8 @@ production entry point; see "Production request path" below.
 | ---------- | --------- | -------- |
 | Auth (unauthenticated) | 4 | shared/auth |
 | Auth (authenticated) | 1 | modules/auth |
-| Products / Catalog | 5 | modules/catalog |
-| Inventory / POS lookup / conflicts | 11 | modules/inventory |
+| Products / Catalog | 12 | modules/catalog |
+| Inventory / POS lookup / conflicts / images / categories | 17 | modules/inventory |
 | Sales | 8 | modules/sales |
 | Register / Shifts | 9 | modules/register |
 | Finance | 14 | modules/finance |
@@ -24,7 +24,7 @@ production entry point; see "Production request path" below.
 | Reporting | 4 | modules/reporting |
 | Users | 7 | modules/users |
 | Devices / Licensing | 2 | modules/licensing |
-| **Total** | **75** | |
+| **Total** | **88** | |
 
 ## Production request path (Stage 2)
 
@@ -112,8 +112,14 @@ All authenticated actions require a valid JWT in `Authorization: Bearer <token>`
 | `save_product` | `(db, ctx, body) → Response` | Upsert product (insert or update). Requires `inventory`. Handles image upload, serial number tracking. Audit: `PRODUCT_SAVED`. |
 | `update_product` | `(db, ctx, body) → Response` | Update existing product fields without full replace. Requires `inventory`. Audit: `PRODUCT_UPDATED`. |
 | `deactivate_product` / `reactivate_product` | `(db, ctx, body) → Response` | Set product active state. Both require `inventory`. |
+| `save_product_image` | `(db, ctx, body) → Response` | Save/replace a product image (v34: composite PK customer_id,product_id,image_id; up to 5 images; hero mirrors image_id onto products.image_id). Requires `inventory`. Audit: `PRODUCT_IMAGE_SAVED`. |
+| `delete_product_image` | `(db, ctx, body) → Response` | Delete a product image by image_id. Requires `inventory`. Audit: `PRODUCT_IMAGE_DELETED`. |
+| `list_product_categories` | `(db, ctx) → Response` | List product categories (active and archived). Requires `inventory`. |
+| `save_product_category` | `(db, ctx, body) → Response` | Upsert product category. Requires `inventory`. Audit: `PRODUCT_CATEGORY_SAVED`. |
+| `archive_product_category` | `(db, ctx, body) → Response` | Archive/unarchive a category (soft delete). Requires `inventory`. Audit: `PRODUCT_CATEGORY_ARCHIVED`. |
+| `delete_product_category` | `(db, ctx, body) → Response` | Hard delete category (only if no products reference it). Requires `inventory`. Audit: `PRODUCT_CATEGORY_DELETED`. |
 
-### inventory — POS lookup and store eligibility
+### inventory — POS lookup, store eligibility, products, categories, images
 
 | Action | Signature | Description |
 | -------- | ----------- | ------------- |
@@ -123,6 +129,13 @@ All authenticated actions require a valid JWT in `Authorization: Bearer <token>`
 
 | `list_inventory_conflicts` | `(db, ctx, body) → Response` | Owner-only list of persisted stock conflicts and their durable movement ids. |
 | `resolve_inventory_conflict` | `(db, ctx, body) → Response` | Owner-only audited reconciliation decision. Records the decision without fabricating stock or converting a rejected movement to applied. |
+
+| `save_product_image` | `(db, ctx, body) → Response` | Save/replace a product image (v34: composite PK customer_id,product_id,image_id; up to 5 images; hero mirrors image_id onto products.image_id). Requires `inventory`. Audit: `PRODUCT_IMAGE_SAVED`. |
+| `delete_product_image` | `(db, ctx, body) → Response` | Delete a product image by image_id. Requires `inventory`. Audit: `PRODUCT_IMAGE_DELETED`. |
+| `list_product_categories` | `(db, ctx) → Response` | List product categories (active and archived). Requires `inventory`. |
+| `save_product_category` | `(db, ctx, body) → Response` | Upsert product category. Requires `inventory`. Audit: `PRODUCT_CATEGORY_SAVED`. |
+| `archive_product_category` | `(db, ctx, body) → Response` | Archive/unarchive a category (soft delete). Requires `inventory`. Audit: `PRODUCT_CATEGORY_ARCHIVED`. |
+| `delete_product_category` | `(db, ctx, body) → Response` | Hard delete category (only if no products reference it). Requires `inventory`. Audit: `PRODUCT_CATEGORY_DELETED`. |
 
 Historical and newly created stores default to ineligible. This explicit boolean
 is the classification boundary for the future warehouse-connected store; no

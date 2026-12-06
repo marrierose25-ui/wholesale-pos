@@ -1,13 +1,17 @@
-# Database Schema (SQLite, schema version 31)
+# Database Schema (SQLite, schema version 34)
 
-> Current snapshot (2026-11-30): the system has 3 Supabase Edge Functions and 24
-> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v31
+> Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
+> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v34
 > includes the inventory foundation, fail-closed direct-POS store eligibility,
 > sale-line store snapshots, non-negative stock guards, the durable POS stock
 > movement ledger, the cloud-authoritative stock baseline with pending/applied/
-> rejected movement states, owner-reviewed offline conflict records, and the
-> immutable physical stock adjustment ledger. This document is maintained
-> against the current native database source.
+> rejected movement states, owner-reviewed offline conflict records, the
+> immutable physical stock adjustment ledger, procurement (suppliers, purchase
+> orders, goods receipts), direct purchases (immediate buy-and-stock), multi-image
+> product support with composite primary key `(product_id, image_id)` and legacy
+> `'primary'` backfill, product categories with archive support, product weight
+> and description text fields, and a store `code` column with partial unique index.
+> This document is maintained against the current native database source.
 
 This document describes the local SQLite database used by the native app. The
 Flutter application lives in `frontend/`; the database engine and all schema
@@ -44,15 +48,21 @@ Deleting an account is a two-step, owner-only action. An account that never reco
 
 ### `products`
 
-- `id` TEXT PK, `name`, `code` (UNIQUE), `category`, `unit`
+- `id` TEXT PK, `name`, `code` (UNIQUE, nullable for pre-v34 rows, backfilled with `id`), `category`, `unit`
 - `selling_price_minor_units` INTEGER
 - `bought_price_minor_units` INTEGER — catalogue cost; never returned by POS lookup
+- `weight_text` TEXT (nullable) — free-form weight specification (e.g., "500g", "1kg")
+- `description_text` TEXT (nullable) — free-form product description
+- `image_id` TEXT (nullable) — stable image identity for the composite PK; nullable — products without a photo carry no image row
 - `is_active` INTEGER, `created_at`, `updated_at`
+
+Fresh installs carry `code` as NOT NULL (every create path sets it); the nullability difference on upgraded databases is invisible to the app because every pre-v34 row is backfilled with its `id` at migration time.
 
 ### `stores`
 
 - `id` TEXT PK, `name` TEXT NOT NULL
 - `pos_direct_deduction` INTEGER NOT NULL DEFAULT 0 (`0`/`1`) — explicit authorization for ordinary direct POS stock deduction
+- `code` TEXT (nullable, backfilled with `id` for pre-v34 rows) — store code for external integrations; a partial unique index `stores_code_unique` enforces uniqueness only for non-NULL values
 - `created_at`, `updated_at`, `deleted_at`
 
 Eligibility defaults to false for historical and newly created stores. Names,
@@ -76,7 +86,7 @@ it only in the same transaction that appends their ledger movement.
 
 ### `stock_operations`
 
-v31 non-sale stock work headers: `id` TEXT PK, `kind` (`ADJUSTMENT`/`TRANSFER`/`STOCKTAKE`), `status` (`DRAFT`/`POSTED`/`CANCELLED` — `POSTED`/`CANCELLED` terminal), `store_id`, `to_store_id` (required iff `TRANSFER`), `notes`, `created_by`, `created_at`, `posted_at`. One transaction writes the header, its count lines, movement legs, balance updates, audit and outbox entry; posted operations are immutable.
+v31 non-sale stock work headers: `id` TEXT PK, `kind` (`ADJUSTMENT`/`TRANSFER`/`STOCKTAKE`/`PURCHASE_RECEIPT`), `status` (`DRAFT`/`POSTED`/`CANCELLED` — `POSTED`/`CANCELLED` terminal), `store_id`, `to_store_id` (required iff `TRANSFER`), `notes`, `created_by`, `created_at`, `posted_at`. One transaction writes the header, its count lines, movement legs, balance updates, audit and outbox entry; posted operations are immutable.
 
 ### `stocktake_lines`
 
@@ -221,6 +231,59 @@ Finance entries are completely separate from sales: completing one never affects
 
 - `id` TEXT PK, `name` TEXT NOT NULL, `phone`, `created_at` — reusable warehouse customer directory, separate from POS users and finance contacts.
 
+### `suppliers` (v32)
+
+- `id` TEXT PK, `name` TEXT NOT NULL, `phone`, `email`, `address`, `is_active` INTEGER NOT NULL DEFAULT 1, `archived` INTEGER NOT NULL DEFAULT 0, `created_at`, `updated_at`
+
+### `purchase_orders` (v32)
+
+- `id` TEXT PK, `supplier_id` FK -> suppliers, `store_id` FK -> stores, `status` TEXT (`DRAFT`/`ORDERED`/`PARTIAL`/`RECEIVED`/`CANCELLED`), `notes`, `created_by`, `created_at`, `updated_at`
+
+### `purchase_order_lines` (v32)
+
+- `id` TEXT PK, `order_id` FK -> purchase_orders ON DELETE CASCADE, `product_id` FK -> products, `product_name` TEXT NOT NULL, `unit` TEXT NOT NULL, `ordered_milliunits` INTEGER NOT NULL, `received_milliunits` INTEGER NOT NULL DEFAULT 0, `unit_cost_minor_units` INTEGER NOT NULL, `line_no` INTEGER NOT NULL, `created_at`, `updated_at`
+
+### `purchase_receipts` (v32)
+
+- `id` TEXT PK, `order_id` FK -> purchase_orders, `store_id` FK -> stores, `status` TEXT (`DRAFT`/`POSTED`/`CANCELLED`), `notes`, `created_by`, `created_at`, `updated_at`
+
+### `purchase_receipt_lines` (v32)
+
+- `id` TEXT PK, `receipt_id` FK -> purchase_receipts ON DELETE CASCADE, `order_line_id` FK -> purchase_order_lines, `received_milliunits` INTEGER NOT NULL, `unit_cost_minor_units` INTEGER NOT NULL, `created_at`, `updated_at`
+
+### `direct_purchases` (v33)
+
+- `id` TEXT PK, `store_id` FK -> stores, `payment_method` TEXT (`CASH`/`BANK`/`LOAN`), `notes`, `status` TEXT (`POSTED`), `purchaser_id` FK -> users, `purchased_at` TEXT NOT NULL, `created_at`, `updated_at`
+
+### `direct_purchase_lines` (v33)
+
+- `id` TEXT PK, `purchase_id` FK -> direct_purchases ON DELETE CASCADE, `product_id` FK -> products, `product_name` TEXT NOT NULL, `unit` TEXT NOT NULL, `quantity_milliunits` INTEGER NOT NULL, `unit_cost_minor_units` INTEGER NOT NULL, `line_no` INTEGER NOT NULL, `created_at`, `updated_at`
+
+### `product_categories` (v34)
+
+- `id` TEXT PK
+- `name` TEXT NOT NULL — category label (e.g., "Beverages", "Snacks")
+- `archived` INTEGER NOT NULL DEFAULT 0 — soft archive; archived categories are hidden from the active picker but remain on existing products
+- `created_at` TEXT NOT NULL
+- `updated_at` TEXT NOT NULL
+
+Categories are user-defined. The "Other" category is a convention (not a seeded row) and can be created/deleted like any other.
+
+### `product_images` (v25, rebuilt v34)
+
+v25 created this as a single-column PK on `product_id`. Schema v34 rebuilds it to a composite PK `(product_id, image_id)` so a product can have multiple images (up to 5):
+
+- `product_id` TEXT NOT NULL
+- `image_id` TEXT NOT NULL — stable per-image identity; legacy rows are backfilled with `image_id = 'primary'`
+- `sort_order` INTEGER NOT NULL DEFAULT 0 — display order (0 = hero image)
+- `jpeg_bytes` BLOB NOT NULL — compressed JPEG bytes
+- `created_at` TEXT NOT NULL
+- `updated_at` TEXT (nullable)
+
+PRIMARY KEY `(product_id, image_id)`, FOREIGN KEY `product_id` REFERENCES `products(id)` ON DELETE CASCADE.
+
+The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id` so the catalogue row can reference its primary photo without a join. The cloud `saveProductImage` action uses the same composite PK `(customer_id, product_id, image_id)` with `onConflict: "customer_id,product_id,image_id"`.
+
 ### `audit_logs`
 
 - `id` TEXT PK, `user_id` TEXT (nullable for unknown login attempts)
@@ -237,7 +300,7 @@ Finance entries are completely separate from sales: completing one never affects
 
 ### `sync_outbox` (transactional cloud-sync change queue)
 
-- `id` TEXT PK, `entity_type` TEXT (`sale`, `shift`, `cash_movement`, `void_request`, `user`, `product`, `finance_category`, `finance_entry`, `picklist`, `picklist_item`), `entity_id` TEXT
+- `id` TEXT PK, `entity_type` TEXT (`sale`, `shift`, `cash_movement`, `void_request`, `user`, `product`, `finance_category`, `finance_entry`, `picklist`, `picklist_item`, `store`, `store_inventory`, `product_image`, `stock_operation`, `supplier`, `purchase_order`, `purchase_receipt`, `product_category`), `entity_id` TEXT
 - `operation` TEXT (`UPSERT`/`DELETE`), `payload` TEXT (serialized aggregate: the row plus any children)
 - `created_at` TEXT, `synced_at` TEXT (null until acknowledged), `status` TEXT (`pending`/`quarantined`), `last_error` TEXT, `quarantined_at` TEXT
 - Appended **inside the same transaction** as the corresponding business write. The configured cloud sync backend drains pending rows; a confirmed apply is acknowledged, retryable/deferred rows remain queued, and permanent refusals are retained in quarantine for operator recovery. SQLite remains the operational source of truth for native tills. See `docs/CLOUD_SYNC.md`. The outbox itself is intentionally not included in JSON backups; a restore clears the local queue and sync cursors so the restored till reconciles from the beginning.
@@ -264,10 +327,11 @@ Finance entries are completely separate from sales: completing one never affects
 - `inventory_sync_conflicts_store_product` (store/product/status)
 - `inventory_sync_conflicts_sale` (sale/status)
 - `inventory_stock_adjustments_store_product_seq` (store/product/adjustment sequence)
+- `stores_code_unique` (partial unique on `stores.code WHERE code IS NOT NULL`, v34)
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `33`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `34`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -297,10 +361,11 @@ Finance entries are completely separate from sales: completing one never affects
 - v27: `stores.pos_direct_deduction` (default false), `sale_items.stock_store_id` (nullable), eligibility/store indexes, and non-negative `store_inventory` triggers
 - v28: additive `stock_movements` ledger, deterministic per-line identities, original-line/reversal guards, `store_inventory.movement_sync_seq`, and movement indexes
 - v29: cloud-authoritative baseline — `store_inventory.cloud_on_hand_milliunits`, `stock_movements.status` (`PENDING`/`APPLIED`/`REJECTED`), the `inventory_sync_conflicts` table, and a one-time backfill projecting the cloud baseline from the current balance minus unacknowledged local movements
-- v31: stock operations — generalized `stock_movements` (nullable sale refs, `operation_id`, eight directional kinds) plus `stock_operations` and `stocktake_lines`
 - v30: physical stock reconciliation — `inventory_sync_conflicts.counted_on_hand_milliunits` and the immutable `inventory_stock_adjustments` ledger
+- v31: stock operations — generalized `stock_movements` (nullable sale refs, `operation_id`, eight directional kinds) plus `stock_operations` and `stocktake_lines`
 - v32: procurement — `suppliers`, `purchase_orders`/`purchase_order_lines`, `purchase_receipts`/`purchase_receipt_lines`; `stock_operations.kind` gains `PURCHASE_RECEIPT` (header table rebuilt, rows preserved)
 - v33: direct purchases — `direct_purchases` + `direct_purchase_lines`, an immediate buy-and-stock transaction with no supplier and no purchase order; its stock effect rides a `PURCHASE_RECEIPT` stock operation written in the same transaction
+- v34: multi-image support — `product_images` rebuilt to composite PK `(product_id, image_id)` with legacy rows backfilled `image_id = 'primary'`, `sort_order = 0`; new `product_categories` table (id PK, name, archived, created_at, updated_at); `products.weight_text`, `description_text`, `code` (nullable-UNIQUE backfilled with row id), `image_id` (nullable); `stores.code` (nullable, backfilled with row id) plus partial unique index `stores_code_unique`
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -308,7 +373,7 @@ created the table) was repaired by gating each index on verified table
 existence inside `_createIndexesAndTriggers`; deferred indexes are created by
 the later step that creates their table, all inside the same atomic
 transaction. `frontend/test/core/database/historical_fixture_migration_test.dart`
-exercises every shipped schema version — v2 through v31 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
+exercises every shipped schema version — v2 through v33 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
 
 **Downgrade protection:** if the on-disk `user_version` is newer than this
 build's `schemaVersion`, the open is refused with
@@ -340,7 +405,7 @@ recorded in `docs/architecture/verification-history.md`.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through 33 are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through 34 are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
 Schema v25 added the inventory foundation; v26 added photo update timestamps;
@@ -356,7 +421,13 @@ operation/purchase tables at v33: `stock_operations`, `stocktake_lines`,
 `direct_purchases` and `direct_purchase_lines` are now exported and restored
 (ordered children-before-parents so `stock_movements.operation_id` and the
 purchase/line foreign keys hold); a v33 backup missing any of the four keys
-is rejected, while pre-v33 backups restore them empty.
+is rejected, while pre-v33 backups restore them empty. Schema v34 adds
+`product_categories`, the rebuilt `product_images` table with composite PK
+`(product_id, image_id)` and the `'primary'` backfill, `products.weight_text`,
+`description_text`, `code`, `image_id`, and `stores.code`; a v34 backup
+missing any of these keys is rejected, while pre-v34 backups restore them
+empty (the `product_images` rebuild is guarded — if the table was absent in
+the backup it is created empty on fresh installs).
 
 ## Restore limitation (by design)
 
@@ -403,3 +474,25 @@ calls `discardPendingPurchase`, so a crash between commit and UI
 acknowledgement is never lost or duplicated; the record travels with JSON
 backups through the `settings` export. Cloud counterparts land in
 `20261222000000_direct_purchase_sync.sql`.
+
+## Schema v34 — multi-image, categories, weight/description, store code
+
+- `product_images` rebuilt to composite PK `(product_id, image_id)` with
+  legacy rows backfilled `image_id = 'primary'`, `sort_order = 0`. Fresh
+  installs create the same composite-PK table directly via
+  `_createProductImagesTable`. The hero image (`sort_order = 0`) mirrors
+  `image_id` onto `products.image_id`.
+- New `product_categories` table (id PK, name, archived, created_at,
+  updated_at) for user-defined category labels with soft archive.
+- `products.weight_text` (nullable TEXT), `description_text` (nullable TEXT)
+  for free-form specifications.
+- `products.code` added nullable-UNIQUE, backfilled `code = id WHERE code IS NULL`
+  so every pre-v34 row gets a stable stand-in; fresh installs carry NOT NULL.
+- `products.image_id` added nullable TEXT for the hero image reference.
+- `stores.code` added nullable TEXT, backfilled `code = id WHERE code IS NULL`,
+  plus partial unique index `stores_code_unique ON stores(code) WHERE code IS NOT NULL`.
+- Exporter/importer: `product_categories` key added; `product_images` exports
+  composite-PK rows with `image_id` and `sort_order`; restores write the
+  same shape. `stores.code` is exported and restored; the importer recreates
+  the partial unique index on fresh installs. All v34 additions are additive
+  ALTERs and new tables — existing rows are untouched.

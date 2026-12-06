@@ -30,12 +30,14 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 
 ---
 
-## Table Ownership Map (SQLite) — As of Schema v33
+## Table Ownership Map (SQLite) — As of Schema v34
 
 | Table(s) | Owning Repository | Cross-Module Access | Sync Applicable | Export/Import Status |
 | --- | --- | --- | --- | --- |
 | `users` | `UserRepository` (`SqfliteUserRepository` in `pos_local_engine`) | `session_store` (settings), `sync_pull_applier` (all three), `sync_outbox` (demo check) | ✅ Yes | ✅ Exported/Imported (except pw_hash/salt stripped) |
 | `products` | `ProductRepository` (`SqfliteProductRepository`) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `product_categories` (v34) | `ProductRepository` (`SqfliteProductRepository`) — user-defined categories with soft archive | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `product_images` (v25, rebuilt v34) | `ProductRepository` (`SqfliteProductRepository`) — composite PK `(product_id, image_id)`, legacy backfill `image_id='primary'`, `sort_order=0` | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `sales`, `sale_items`, `counters` | `SaleRepository` (`SqfliteSaleRepository`) | `shift_repository` (summary), `finance_repository` (joins), inventory deduction/void restoration inside the sale transaction, `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `shifts`, `cash_movements`, `cash_movement_photos` | `ShiftRepository` (`SqfliteShiftRepository`) | `sale_repository` (summary), `finance_repository` (reads), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `finance_categories`, `finance_entries` | `FinanceRepository` (`SqfliteFinanceRepository`) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
@@ -49,7 +51,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 | `settings` | `SettingsSessionStore` (wraps `LocalDatabase` KV helpers) | All features (read), owner only (write) | ❌ No | ✅ Exported/Imported (excluding 5 stripped keys) |
 | `sync_outbox` | `SyncOutbox` (enqueue from all repos) | `SyncOutboxRepository`, `SyncPullApplier` | ✅ Yes | ❌ Not in export (plumbing table) |
 
-**Business Tables:** users, products, sales, sale_items, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, suppliers, purchase_orders, purchase_order_lines, purchase_receipts, purchase_receipt_lines, direct_purchases, direct_purchase_lines, devices, audit_logs, counters
+**Business Tables:** users, products, product_categories, product_images, sales, sale_items, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, suppliers, purchase_orders, purchase_order_lines, purchase_receipts, purchase_receipt_lines, direct_purchases, direct_purchase_lines, devices, audit_logs, counters
 
 **Infrastructure Tables:** settings, sync_outbox
 
@@ -184,6 +186,7 @@ Actions that reject any non-owner role with HTTP 403:
 | **Finance** | `FinanceRepository` | `SaleRepository` (via joins) | Settings |
 | **Warehouse/Picklists** | `PicklistRepository` | None (local-only) | — |
 | **Inventory/POS stock** | `InventoryRepository` + `PosInventoryRepository` | `ProductRepository`, `SaleRepository`, sync pull | Sales, Dashboard, Audit, Purchasing |
+| **Product categories / images** | `ProductRepository` | `sync_pull_applier` | Inventory, Sales, Dashboard |
 | **Procurement/Purchasing** | `SupplierRepository` + `PurchaseOrderRepository` + `PurchaseReceiptRepository` | `InventoryRepository` (stores), `ProductRepository` (catalogue), sync pull | Inventory (entry point), Dashboard, Audit |
 | **Users/Staff** | `UserRepository` | `SessionStore`, `LocalDatabase` | pos-api, settings |
 | **Settings** | `LocalDatabase` KV | All features (read) | All features (write via owner) |

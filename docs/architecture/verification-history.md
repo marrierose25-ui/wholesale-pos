@@ -852,3 +852,54 @@ Contract change: `PurchaseOrderRepository.cancelOrder` gained an optional
 `reason` parameter, recorded in the `PO_CANCELLED` audit detail by the SQLite
 implementation. No schema change; receipts remain the sole stock writer and
 outbox owner for receiving.
+
+---
+
+## Inventory Reference UI — Schema v34 Verification (2026-12-06)
+
+Branch `feature/inventory-reference-ui` (from `main` at `008f34d`). All commands run locally on Windows from repo root.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Flutter test suite | `flutter test` (cwd `frontend`) | **985 passed, 1 skipped, 0 failed** |
+| Flutter analyze | `flutter analyze --fatal-infos` (cwd `frontend`) | **exit 0 — no issues** |
+| pos_core analyze | `dart analyze` (cwd `backend/dart/pos_core`) | **clean** |
+| pos_contracts analyze | `dart analyze` (cwd `backend/dart/pos_contracts`) | **clean** |
+| pos_local_engine analyze | `dart analyze` (cwd `backend/dart/pos_local_engine`) | **clean** |
+| pos_cloud_engine analyze | `dart analyze` (cwd `backend/dart/pos_cloud_engine`) | **clean** |
+| Deno check | `deno check pos-api/index.ts sync/index.ts licensing/index.ts` (cwd `backend/supabase/functions`) | **exit 0 — all 3 entry points pass** |
+| Graphify update | `graphify update .` (repo root) | **6124 nodes, 8993 edges, 293 communities** |
+
+### Schema v34 changes verified
+
+- **Local SQLite schemaVersion = 34** — single definition at `backend/dart/pos_local_engine/lib/src/database/local_database.dart:45`
+- **v34 migration**: `product_images` rebuild to composite PK `(product_id, image_id)` with legacy backfill `image_id='primary'`, `sort_order=0`; `product_categories` table added; `products` gained `weight_text`, `description_text`, `image_id`, `code`; `stores` gained `code` + partial unique index `WHERE code IS NOT NULL`
+- **Sync staging**: `SyncEntities.mutable` mirrors server `MUTABLE_ENTITIES` (`sync/index.ts:244`); `direct_purchase` excluded (ledger immutability), `product_category` included
+- **PRAGMA table_info guard**: v34 rebuild checks `imageCols.isNotEmpty` before `product_images` DDL
+- **Transactional outbox (S1)** preserved; offline-first; tenant isolation server-side from verified JWT/activation code
+
+### Test failures fixed this session (7 total)
+
+| Test | Root cause | Fix |
+| --- | --- | --- |
+| `sync_outbox_test` | `direct_purchase` staged as mutable | Removed from mutable set in `pos_contracts` (server is authority) |
+| `stock_operations_migration_test` | v34 crash "no such table: product_images" | Added `imageCols.isNotEmpty` guard in `local_database.dart` |
+| `pos_inventory_stock_test` | Stale `expect(getVersion(), 33)` | Updated to 34 |
+| `product_image_backup_test` (4 tests) | NOT NULL constraint on seed inserts | Fixed inserts with `image_id='primary'`, `sort_order=0` |
+
+All 7 failures individually verified green after fixes. Full suite re-run: **985 passed, 1 skipped, 0 failed**.
+
+### Known limitation (not a regression)
+
+- **Live sync E2E (`sync_matrix_live_test`)**: Requires `MATRIX_CODE`, `MATRIX_USER`, `MATRIX_PASS` for dedicated test tenant — unavailable in this environment. The skipped test self-skips without these credentials. This is the same known limitation from prior stages.
+
+### Documentation updated this session (6 files)
+
+| Document | Scope |
+| --- | --- |
+| `docs/DATABASE.md` | Schema v22→34, v32/v33/v34 migrations, table sections updated |
+| `docs/CLOUD_SYNC.md` | Product categories & multi-image support sync semantics |
+| `docs/api/pos-api.md` | `save_product_image` composite PK semantics |
+| `docs/api/synchronization-api.md` | Dependency pull order with `product_categories` (pos 2), `direct_purchases`/`direct_purchase_lines` (pos 16–17) |
+| `docs/architecture/feature-ownership.md` | Table ownership map v34, business tables, feature cross-reference |
+| `docs/architecture/api-action-inventory.md` | Catalog 5→12, Inventory 11→17, total 75→88 actions |

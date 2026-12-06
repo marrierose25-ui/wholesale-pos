@@ -162,12 +162,13 @@ The client applies each page in one local transaction and persists `next_cursor`
 The native puller requests tables in this order:
 
 1. `users`
-2. `products`
-3. `product_images`
-4. `stores`
-5. `store_inventory`
-6. `picklists`
-7. `picklist_items`
+2. `product_categories`
+3. `products`
+4. `product_images`
+5. `stores`
+6. `store_inventory`
+7. `picklists`
+8. `picklist_items`
 8. `shifts`
 9. `sales`
 10. `sale_items`
@@ -176,6 +177,8 @@ The native puller requests tables in this order:
 13. `void_requests`
 14. `finance_categories`
 15. `finance_entries`
+16. `direct_purchases`
+17. `direct_purchase_lines`
 
 ### Stock movement feed
 
