@@ -43,6 +43,7 @@ class ProductWizardV2 extends StatefulWidget {
 
   /// Backs the catalog write in edit mode. Create mode never needs it.
   final ProductRepository? productRepository;
+  final ProductImageRepository? productImageRepository;
 
   /// The user id recorded on ledger entries written during edit mode.
   final String? actorUserId;
@@ -57,6 +58,7 @@ class ProductWizardV2 extends StatefulWidget {
     required this.onFinished,
     this.existingProduct,
     this.productRepository,
+    this.productImageRepository,
     this.actorUserId,
   });
 
@@ -68,6 +70,7 @@ class ProductWizardV2 extends StatefulWidget {
     required List<Store> stores,
     Product? existingProduct,
     ProductRepository? productRepository,
+    ProductImageRepository? productImageRepository,
     String? actorUserId,
   }) {
     return Navigator.of(context).push<bool>(
@@ -78,6 +81,7 @@ class ProductWizardV2 extends StatefulWidget {
           stores: stores,
           existingProduct: existingProduct,
           productRepository: productRepository,
+          productImageRepository: productImageRepository,
           actorUserId: actorUserId,
           onFinished: (created) => Navigator.of(context).pop(created),
         ),
@@ -108,6 +112,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   // Step 1 state
   final _nameController = TextEditingController();
   final List<String?> _images = List.filled(5, null); // up to 5 images
+  final List<String?> _imageIds = List.filled(5, null);
   String? _unit;
   bool _customUnit = false;
   final _customUnitController = TextEditingController();
@@ -156,7 +161,10 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     super.initState();
     _stores = widget.stores;
     final existing = widget.existingProduct;
-    if (existing != null) _prefillFrom(existing);
+    if (existing != null) {
+      _prefillFrom(existing);
+      _loadExistingImages(existing.id);
+    }
     _initStoreControllers();
     _loadExistingUnitsAndCategories();
     _nameController.addListener(_onNameChanged);
@@ -180,6 +188,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     _isActive = existing.isActive;
     if (existing.imageData != null) {
       _images[0] = existing.imageData;
+      _imageIds[0] = existing.imageId ?? 'primary';
     }
   }
 
@@ -339,6 +348,26 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     return 'Check the highlighted fields.';
   }
 
+  Future<void> _loadExistingImages(String productId) async {
+    final repository = widget.productImageRepository;
+    if (repository == null) return;
+    try {
+      final images = await repository.listImages(productId);
+      if (!mounted) return;
+      setState(() {
+        for (var i = 0; i < images.length && i < 5; i++) {
+          _images[i] = images[i].imageData;
+          _imageIds[i] = images[i].imageId;
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not load product images: $error')),
+      );
+    }
+  }
+
   Future<void> _pickImage(int index) async {
     try {
       final picked = await ImagePicker().pickImage(
@@ -351,7 +380,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       final bytes = await picked.readAsBytes();
       final encoded = await encodeProof(bytes);
       if (encoded == null || !mounted) return;
-      setState(() => _images[index] = encoded);
+      setState(() {
+        final isFirstImage = !_images.any((image) => image != null);
+        _images[index] = encoded;
+        _imageIds[index] ??= isFirstImage ? 'primary' : _uuid.v4();
+      });
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -361,14 +394,43 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   }
 
   void _removeImage(int index) {
-    setState(() => _images[index] = null);
-    // Compact the list - move non-null images to front
-    final compacted = _images.where((i) => i != null).toList();
-    while (compacted.length < 5) {
-      compacted.add(null);
+    setState(() {
+      final remaining = <({String data, String? id})>[];
+      for (var i = 0; i < _images.length; i++) {
+        if (i == index || _images[i] == null) continue;
+        remaining.add((data: _images[i]!, id: _imageIds[i]));
+      }
+      for (var i = 0; i < 5; i++) {
+        _images[i] = i < remaining.length ? remaining[i].data : null;
+        _imageIds[i] = i < remaining.length ? remaining[i].id : null;
+      }
+    });
+  }
+
+  Future<void> _persistImages(String productId) async {
+    final repository = widget.productImageRepository;
+    final selected = <ProductImage>[];
+    for (var i = 0; i < _images.length; i++) {
+      final data = _images[i];
+      if (data == null) continue;
+      final sortOrder = selected.length;
+      final imageId = _imageIds[i] ?? (sortOrder == 0 ? 'primary' : _uuid.v4());
+      selected.add(
+        ProductImage(
+          productId: productId,
+          imageId: imageId,
+          sortOrder: sortOrder,
+          createdAt: DateTime.now().toUtc().toIso8601String(),
+          imageData: data,
+        ),
+      );
+      _imageIds[i] = imageId;
     }
-    for (int i = 0; i < 5; i++) {
-      _images[i] = compacted[i];
+    if (selected.isNotEmpty && repository == null) {
+      throw StateError('Product image storage is unavailable.');
+    }
+    if (repository != null) {
+      await repository.replaceImages(productId: productId, images: selected);
     }
   }
 
@@ -466,6 +528,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           updatedAt: now,
         );
         await productRepository.update(product);
+        await _persistImages(existing.id);
         if (!mounted) return;
         widget.onFinished(true);
         return;
@@ -489,8 +552,10 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         boughtPriceMinorUnits: MoneyUtils.stringToMinorUnits(
           _boughtController.text,
         )!,
-        imageData: _images.first,
-        imageId: _images.first != null ? 'primary' : null,
+        imageData: _images.firstWhere((image) => image != null, orElse: () => null),
+        imageId: _images.indexWhere((image) => image != null) < 0
+            ? null
+            : (_imageIds[_images.indexWhere((image) => image != null)] ?? 'primary'),
         isActive: true,
         createdAt: now,
         updatedAt: now,
@@ -519,6 +584,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         product: product,
         storeStocks: storeStocks,
       );
+      await _persistImages(product.id);
 
       if (!mounted) return;
       widget.onFinished(true);
@@ -889,6 +955,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
                     final temp = _images[index];
                     _images[index] = _images[index - 1];
                     _images[index - 1] = temp;
+                    final tempId = _imageIds[index];
+                    _imageIds[index] = _imageIds[index - 1];
+                    _imageIds[index - 1] = tempId;
                   });
                 },
                 borderRadius: BorderRadius.circular(12),
