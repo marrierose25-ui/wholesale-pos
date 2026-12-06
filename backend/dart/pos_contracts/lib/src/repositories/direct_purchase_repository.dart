@@ -59,7 +59,11 @@ abstract class DirectPurchaseRepository {
   Future<void> discardPendingPurchase(String purchaseId);
 
   /// Purchases, newest first, optionally filtered by store.
-  Future<List<DirectPurchase>> getPurchases({String? storeId, int limit = 200});
+  Future<List<DirectPurchase>> getPurchases({
+    String? storeId,
+    int limit = 200,
+    int offset = 0,
+  });
 
   /// One purchase with its lines, or null when the id is unknown.
   Future<DirectPurchase?> getPurchase(String id);

@@ -30,7 +30,11 @@ abstract class PurchaseReceiptRepository {
   Future<List<PurchaseReceipt>> getReceiptsForOrder(String orderId);
 
   /// All receipts, newest first, optionally filtered by store.
-  Future<List<PurchaseReceipt>> getReceipts({String? storeId, int limit = 200});
+  Future<List<PurchaseReceipt>> getReceipts({
+    String? storeId,
+    int limit = 200,
+    int offset = 0,
+  });
 
   /// Receipt lines for one receipt.
   Future<List<PurchaseReceiptLine>> getReceiptLines(String receiptId);

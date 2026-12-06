@@ -23,6 +23,7 @@ abstract class PurchaseOrderRepository {
     String? supplierId,
     PurchaseOrderStatus? status,
     int limit = 200,
+    int offset = 0,
   });
 
   Future<PurchaseOrder> getOrder(String id);

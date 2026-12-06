@@ -199,6 +199,7 @@ class SqflitePurchaseReceiptRepository implements PurchaseReceiptRepository {
   Future<List<PurchaseReceipt>> getReceipts({
     String? storeId,
     int limit = 200,
+    int offset = 0,
   }) async {
     final rows = await _db.query(
       'purchase_receipts',
@@ -206,6 +207,7 @@ class SqflitePurchaseReceiptRepository implements PurchaseReceiptRepository {
       whereArgs: storeId == null ? null : [storeId],
       orderBy: 'received_at DESC, rowid DESC',
       limit: limit,
+      offset: offset,
     );
     return [for (final r in rows) await _hydrate(_db, r)];
   }

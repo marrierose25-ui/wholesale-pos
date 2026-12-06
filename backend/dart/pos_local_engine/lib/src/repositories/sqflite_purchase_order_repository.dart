@@ -24,6 +24,7 @@ class SqflitePurchaseOrderRepository implements PurchaseOrderRepository {
     String? supplierId,
     PurchaseOrderStatus? status,
     int limit = 200,
+    int offset = 0,
   }) async {
     final where = <String>[];
     final args = <Object?>[];
@@ -41,6 +42,7 @@ class SqflitePurchaseOrderRepository implements PurchaseOrderRepository {
       whereArgs: args.isEmpty ? null : args,
       orderBy: 'created_at DESC, rowid DESC',
       limit: limit,
+      offset: offset,
     );
     return [for (final r in rows) await _hydrate(_db, r)];
   }

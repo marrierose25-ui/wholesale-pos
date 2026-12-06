@@ -12,7 +12,12 @@ Never _unsupported() => throw UnsupportedError(
 class CloudPurchaseOrderRepository implements PurchaseOrderRepository {
   CloudPurchaseOrderRepository(CloudApiClient api);
   @override
-  Future<List<PurchaseOrder>> getOrders({String? supplierId, PurchaseOrderStatus? status, int limit = 200}) => _unsupported();
+  Future<List<PurchaseOrder>> getOrders({
+    String? supplierId,
+    PurchaseOrderStatus? status,
+    int limit = 200,
+    int offset = 0,
+  }) => _unsupported();
   @override
   Future<PurchaseOrder> getOrder(String id) => _unsupported();
   @override

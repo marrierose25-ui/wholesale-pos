@@ -17,7 +17,11 @@ class CloudPurchaseReceiptRepository implements PurchaseReceiptRepository {
   @override
   Future<List<PurchaseReceipt>> getReceiptsForOrder(String orderId) => _unsupported();
   @override
-  Future<List<PurchaseReceipt>> getReceipts({String? storeId, int limit = 200}) => _unsupported();
+  Future<List<PurchaseReceipt>> getReceipts({
+    String? storeId,
+    int limit = 200,
+    int offset = 0,
+  }) => _unsupported();
   @override
   Future<List<PurchaseReceiptLine>> getReceiptLines(String receiptId) => _unsupported();
 }

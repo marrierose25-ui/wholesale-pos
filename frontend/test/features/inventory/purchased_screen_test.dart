@@ -187,13 +187,14 @@ class FakeOrders implements PurchaseOrderRepository {
     String? supplierId,
     PurchaseOrderStatus? status,
     int limit = 200,
+    int offset = 0,
   }) async {
     var rows = List<PurchaseOrder>.of(items);
     if (supplierId != null) {
       rows = rows.where((o) => o.supplierId == supplierId).toList();
     }
     if (status != null) rows = rows.where((o) => o.status == status).toList();
-    return rows;
+    return rows.skip(offset).take(limit).toList();
   }
 
   @override
@@ -371,7 +372,12 @@ class FakeReceipts implements PurchaseReceiptRepository {
   Future<List<PurchaseReceipt>> getReceipts({
     String? storeId,
     int limit = 200,
-  }) async => List.of(items);
+    int offset = 0,
+  }) async => items
+      .where((r) => storeId == null || r.storeId == storeId)
+      .skip(offset)
+      .take(limit)
+      .toList();
 
   @override
   Future<List<PurchaseReceiptLine>> getReceiptLines(String receiptId) async =>
@@ -429,7 +435,12 @@ class FakeDirectPurchases implements DirectPurchaseRepository {
   Future<List<DirectPurchase>> getPurchases({
     String? storeId,
     int limit = 200,
-  }) async => List.of(items);
+    int offset = 0,
+  }) async => items
+      .where((p) => storeId == null || p.storeId == storeId)
+      .skip(offset)
+      .take(limit)
+      .toList();
 
   @override
   Future<DirectPurchase?> getPurchase(String id) async =>

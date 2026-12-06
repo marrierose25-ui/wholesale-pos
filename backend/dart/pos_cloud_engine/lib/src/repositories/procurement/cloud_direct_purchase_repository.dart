@@ -30,6 +30,7 @@ class CloudDirectPurchaseRepository implements DirectPurchaseRepository {
   Future<List<DirectPurchase>> getPurchases({
     String? storeId,
     int limit = 200,
+    int offset = 0,
   }) =>
       _unsupported();
   @override

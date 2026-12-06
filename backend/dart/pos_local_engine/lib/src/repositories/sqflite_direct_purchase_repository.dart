@@ -234,6 +234,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
   Future<List<DirectPurchase>> getPurchases({
     String? storeId,
     int limit = 200,
+    int offset = 0,
   }) async {
     final rows = await _db.query(
       'direct_purchases',
@@ -241,6 +242,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       whereArgs: storeId == null ? null : [storeId],
       orderBy: 'purchased_at DESC, rowid DESC',
       limit: limit,
+      offset: offset,
     );
     return [for (final r in rows) await _hydrate(_db, r)];
   }
