@@ -132,6 +132,9 @@ const ACTION_FEATURES: Record<string, string[]> = {
   delete_store: ["inventory"],
   list_inventory: ["inventory"],
   create_inventory_product: ["inventory"],
+  create_inventory_product_multi: ["inventory"],
+  apply_stock_through_ledger: ["inventory"],
+  reorder_inventory_stock: ["inventory"],
   save_product_image: ["inventory"],
 };
 

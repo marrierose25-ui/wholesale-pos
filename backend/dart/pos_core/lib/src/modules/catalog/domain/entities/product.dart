@@ -3,6 +3,8 @@ class Product {
   final String name;
   final String code;
   final String? category;
+  final String? weightText;
+  final String? descriptionText;
   final String unit;
   final int sellingPriceMinorUnits;
 
@@ -27,6 +29,8 @@ class Product {
     required this.name,
     required this.code,
     this.category,
+    this.weightText,
+    this.descriptionText,
     required this.unit,
     required this.sellingPriceMinorUnits,
     this.boughtPriceMinorUnits = 0,
@@ -43,6 +47,8 @@ class Product {
       'name': name,
       'code': code,
       'category': category,
+      'weight_text': weightText,
+      'description_text': descriptionText,
       'unit': unit,
       'selling_price_minor_units': sellingPriceMinorUnits,
       'bought_price_minor_units': boughtPriceMinorUnits,
@@ -62,6 +68,8 @@ class Product {
       name: map['name'] as String,
       code: map['code'] as String? ?? '',
       category: map['category'] as String?,
+      weightText: map['weight_text'] as String?,
+      descriptionText: map['description_text'] as String?,
       unit: map['unit'] as String? ?? '',
       sellingPriceMinorUnits:
           (map['selling_price_minor_units'] as num?)?.toInt() ?? 0,

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+import 'sqflite_stock_operations_repository.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
@@ -356,20 +357,14 @@ class SqfliteInventoryRepository
     // Build the where clause for distinct products
     final whereParts = <String>['p.deleted_at IS NULL'];
     final whereArgs = <Object>[];
-    if (storeId != null) {
-      // When filtering by store, only include products that have stock in that store
+    // Every listed product must have at least one live stock row.
+    if (storeId == null) {
+      whereParts.add('EXISTS (SELECT 1 FROM store_inventory si WHERE si.product_id = p.id AND si.deleted_at IS NULL)');
+    } else {
       whereParts.add('EXISTS (SELECT 1 FROM store_inventory si WHERE si.product_id = p.id AND si.store_id = ? AND si.deleted_at IS NULL)');
       whereArgs.add(storeId);
     }
-    if (cursor != null) {
-      // Cursor-based pagination: use product.id for stable ordering
-      // Since we sort by code DESC, id DESC as tie-breaker
-      whereParts.add('p.id < ?');
-      whereArgs.add(cursor);
-    }
-
-    // Query distinct products sorted by newest SKU first (code DESC)
-    // Use id DESC as a stable tie-breaker for products with the same code
+    // SKU/code is unique per tenant and is the pagination key.
     final productMaps = await _db.query(
       'products p',
       columns: ['id', 'name', 'code', 'category', 'unit',
@@ -378,7 +373,7 @@ class SqfliteInventoryRepository
                 'created_at', 'updated_at'],
       where: whereParts.join(' AND '),
       whereArgs: whereArgs.isEmpty ? null : whereArgs,
-      orderBy: 'p.code DESC, p.id DESC',
+      orderBy: 'p.code DESC',
       limit: boundedLimit,
     );
     if (productMaps.isEmpty) return (const <InventoryItem>[], null);
@@ -472,9 +467,8 @@ class SqfliteInventoryRepository
       }
     }
 
-    // Next cursor is the product id of the last product in this page
-    final lastProductId = productMaps.last['id'] as String;
-    final nextCursor = lastProductId;
+    // Cursor matches the unique SKU ordering key (code DESC).
+    final nextCursor = productMaps.last['code'] as String;
 
     return (items, nextCursor);
   }
@@ -760,141 +754,16 @@ class SqfliteInventoryRepository
     String? reason,
     required String userId,
   }) async {
-    if (deltaMilliunits == 0) {
-      // No-op: zero delta means no change
-      final current = await _db.query(
-        'store_inventory',
-        columns: ['store_id', 'product_id', 'on_hand_milliunits', 'reorder_milliunits'],
-        where: 'product_id = ? AND store_id = ?',
-        whereArgs: [productId, storeId],
-        limit: 1,
-      );
-      if (current.isEmpty) throw Exception('Store inventory row not found.');
-      final stores = await _db.query(
-        'stores',
-        columns: ['id', 'name'],
-        where: 'id = ?',
-        whereArgs: [storeId],
-        limit: 1,
-      );
-      final storeName = stores.isNotEmpty ? (stores.first['name'] as String?) ?? '' : '';
-      return InventoryItem(
-        product: (await _db.query(
-          'products',
-          where: 'id = ?',
-          whereArgs: [productId],
-          limit: 1,
-        )).map(Product.fromMap).first,
-        stocks: [
-          StoreStock(
-            storeId: storeId,
-            storeName: storeName,
-            onHandMilliunits: (current.first['on_hand_milliunits'] as num?)?.toInt() ?? 0,
-            reorderMilliunits: (current.first['reorder_milliunits'] as num?)?.toInt() ?? 0,
-          ),
-        ],
+    if (deltaMilliunits != 0) {
+      await SqfliteStockOperationsRepository(_db).postAdjustment(
+        storeId: storeId,
+        productId: productId,
+        deltaMilliunits: deltaMilliunits,
+        reason: reason,
+        userId: userId,
       );
     }
-
-    return await _db.transaction((txn) async {
-      // Record the stock operation/movement with correct kind based on delta sign.
-      final opId = '_op_${DateTime.now().millisecondsSinceEpoch}';
-      final isPositive = deltaMilliunits > 0;
-      final kind = isPositive ? 'ADJUSTMENT_IN' : 'ADJUSTMENT_OUT';
-      final quantity = isPositive ? deltaMilliunits : -deltaMilliunits; // Always positive magnitude
-
-      await txn.insert('stock_movements', {
-        'id': opId,
-        'kind': kind,
-        'store_id': storeId,
-        'product_id': productId,
-        'quantity_milliunits': quantity,
-        'occurred_at': DateTime.now().toUtc().toIso8601String(),
-        'created_at': DateTime.now().toUtc().toIso8601String(),
-        'created_by': userId,
-        'cloud_seq': 0,
-        'status': 'PENDING',
-      });
-
-      // Apply the delta atomically via raw SQL — sqflite can't express
-      // "col = col + ?" in a normal update call.
-      await txn.rawUpdate(
-        'UPDATE store_inventory SET on_hand_milliunits = on_hand_milliunits + ? '
-        ', cloud_on_hand_milliunits = cloud_on_hand_milliunits + ? '
-        ', updated_at = ? WHERE product_id = ? AND store_id = ?',
-        [
-          deltaMilliunits,
-          deltaMilliunits,
-          DateTime.now().toIso8601String(),
-          productId,
-          storeId,
-        ],
-      );
-
-      // Return the updated row.
-      final row = await txn.query(
-        'store_inventory',
-        columns: [
-          'id',
-          'store_id',
-          'product_id',
-          'on_hand_milliunits',
-          'reorder_milliunits',
-          'cloud_on_hand_milliunits',
-          'updated_at',
-          'deleted_at',
-        ],
-        where: 'product_id = ? AND store_id = ?',
-        whereArgs: [productId, storeId],
-        limit: 1,
-      );
-      if (row.isEmpty) throw Exception('Store inventory row not found.');
-
-      final productMaps = await _db.query(
-        'products',
-        where: 'id = ?',
-        whereArgs: [productId],
-        limit: 1,
-      );
-      final product = productMaps.isNotEmpty
-          ? Product.fromMap(productMaps.first)
-          : Product(
-              id: productId,
-              name: '',
-              code: '',
-              category: '',
-              unit: '',
-              sellingPriceMinorUnits: 0,
-              boughtPriceMinorUnits: 0,
-              isActive: true,
-              createdAt: DateTime.now(),
-              updatedAt: DateTime.now(),
-            );
-
-      final storeMaps = await _db.query(
-        'stores',
-        columns: ['name'],
-        where: 'id = ?',
-        whereArgs: [storeId],
-        limit: 1,
-      );
-      final storeName = storeMaps.isNotEmpty
-          ? storeMaps.first['name'] as String
-          : '';
-
-      final stocks = [
-        StoreStock(
-          storeId: storeId,
-          storeName: storeName,
-          onHandMilliunits:
-              (row.first['on_hand_milliunits'] as num?)?.toInt() ?? 0,
-          reorderMilliunits:
-              (row.first['reorder_milliunits'] as num?)?.toInt() ?? 0,
-        ),
-      ];
-
-      return InventoryItem(product: product, stocks: stocks);
-    });
+    return _readInventoryItem(productId, storeId);
   }
 
   @override
@@ -905,27 +774,51 @@ class SqfliteInventoryRepository
     String? reason,
     required String userId,
   }) async {
-    // First read the current on-hand.
-    final currentRows = await _db.query(
+    if (newOnHandMilliunits < 0) {
+      throw Exception('On-hand quantity cannot be negative.');
+    }
+    await SqfliteStockOperationsRepository(_db).setOnHandTo(
+      storeId: storeId,
+      productId: productId,
+      newOnHandMilliunits: newOnHandMilliunits,
+      reason: reason,
+      userId: userId,
+    );
+    return _readInventoryItem(productId, storeId);
+  }
+
+  Future<InventoryItem> _readInventoryItem(String productId, String storeId) async {
+    final products = await _db.query(
+      'products',
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [productId],
+      limit: 1,
+    );
+    if (products.isEmpty) throw Exception('Product not found.');
+    final stocks = await _db.query(
       'store_inventory',
-      columns: ['on_hand_milliunits', 'reorder_milliunits'],
-      where: 'product_id = ? AND store_id = ?',
+      where: 'product_id = ? AND store_id = ? AND deleted_at IS NULL',
       whereArgs: [productId, storeId],
       limit: 1,
     );
-    if (currentRows.isEmpty) throw Exception('Store inventory row not found.');
-
-    final currentOnHand =
-        (currentRows.first['on_hand_milliunits'] as num?)?.toInt() ?? 0;
-    final delta = newOnHandMilliunits - currentOnHand;
-
-    // Reuse setOnHandThroughLedger logic with the computed delta.
-    return await setOnHandThroughLedger(
-      productId: productId,
-      storeId: storeId,
-      deltaMilliunits: delta,
-      reason: reason,
-      userId: userId,
+    if (stocks.isEmpty) throw Exception('Store inventory row not found.');
+    final stores = await _db.query(
+      'stores',
+      columns: ['name'],
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [storeId],
+      limit: 1,
+    );
+    return InventoryItem(
+      product: Product.fromMap(products.first),
+      stocks: [
+        StoreStock(
+          storeId: storeId,
+          storeName: stores.isEmpty ? '' : stores.first['name'] as String,
+          onHandMilliunits: (stocks.first['on_hand_milliunits'] as num).toInt(),
+          reorderMilliunits: (stocks.first['reorder_milliunits'] as num).toInt(),
+        ),
+      ],
     );
   }
 

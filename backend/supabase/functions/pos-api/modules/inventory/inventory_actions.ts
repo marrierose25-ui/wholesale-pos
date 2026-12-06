@@ -171,16 +171,11 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
   const storeId = str(body.store_id);
   const delta = Number(body.delta_milliunits);
   const reason = str(body.reason) || null;
-  const userId = str(body.user_id);
-
   if (!productId || !storeId) {
     return json({ ok: false, error: "Product id and store id are required." }, 400);
   }
-  if (!Number.isFinite(delta)) {
-    return json({ ok: false, error: "Delta must be a finite number." }, 400);
-  }
-  if (!userId) {
-    return json({ ok: false, error: "User id is required." }, 400);
+  if (!Number.isSafeInteger(delta)) {
+    return json({ ok: false, error: "Delta must be a safe whole number of milliunits." }, 400);
   }
 
   // Zero delta is a no-op - return current state
@@ -243,7 +238,8 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
       },
       stock_movements: [
         {
-          id: `${opId}:${kind.toLowerCase()}`,
+          id: `${opId}:mv:0`,
+          operation_id: opId,
           kind,
           store_id: storeId,
           product_id: productId,
@@ -254,7 +250,7 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
       ],
       stocktake_lines: []
     },
-    p_actor_id: userId,
+    p_actor_id: ctx.userId,
   });
   if (error) {
     const msg = String(error.message ?? "");
@@ -270,7 +266,28 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
     "STOCK_OPERATION_APPLIED",
     `Stock operation ${opId} applied for product ${productId} at store ${storeId}.`,
   );
-  return json({ ok: true, ...(data ?? {}) });
+  const [productRow, stockRow, storeRow] = await Promise.all([
+    db.from("pos_products").select("*")
+      .eq("customer_id", ctx.customerId).eq("id", productId).single(),
+    db.from("store_inventory").select("*")
+      .eq("customer_id", ctx.customerId).eq("product_id", productId)
+      .eq("store_id", storeId).is("deleted_at", null).single(),
+    db.from("stores").select("name")
+      .eq("customer_id", ctx.customerId).eq("id", storeId).single(),
+  ]);
+  if (productRow.error || stockRow.error) {
+    throw new Error(productRow.error?.message ?? stockRow.error?.message ?? "Could not reload stock.");
+  }
+  return json({
+    ok: true,
+    product: productRow.data,
+    stocks: [{
+      store_id: storeId,
+      store_name: storeRow.data?.name ?? "",
+      on_hand_milliunits: stockRow.data.on_hand_milliunits,
+      reorder_milliunits: stockRow.data.reorder_milliunits,
+    }],
+  });
 }
 
 export async function setStorePosDeduction(db: any, ctx: Ctx, body: any) {
@@ -400,7 +417,7 @@ export async function listInventory(db: any, ctx: Ctx, body: any) {
     .order("id", { ascending: false })
     .limit(limit);
   if (cursor !== null) {
-    productQuery = productQuery.lt("id", cursor);
+    productQuery = productQuery.lt("code", cursor);
   }
   // When filtering by store, only include products with stock in that store
   if (storeId) {
@@ -462,7 +479,7 @@ export async function listInventory(db: any, ctx: Ctx, body: any) {
       storeIds,
       (q) => q.is("deleted_at", null),
     ),
-    byIds("pos_products", "*", "id", productIds, (q) => q.eq("is_active", 1)),
+    byIds("pos_products", "*", "id", productIds),
     // Product photos live in their own table (never on the product row).
     // Only live images are hydrated; a tombstoned row is a deleted photo.
     byIds(
@@ -501,14 +518,10 @@ export async function listInventory(db: any, ctx: Ctx, body: any) {
   ].map(([pid, stocks]): { product: any; stocks: any[] } => ({
     product: productById.get(pid),
     stocks,
-  })).sort((a, b) =>
-    String(a.product.name).toLowerCase().localeCompare(
-      String(b.product.name).toLowerCase(),
-    )
-  );
-  // Next cursor is the product id of the last product in this page
-  const lastProductId = productData[productData.length - 1]?.id || null;
-  return json({ ok: true, items, next_cursor: lastProductId });
+  }));
+  // Cursor matches the unique SKU ordering key (code DESC).
+  const nextCursor = productData[productData.length - 1]?.code || null;
+  return json({ ok: true, items, next_cursor: nextCursor });
 }
 
 // Independent product-photo write: set or replace the image, or pass

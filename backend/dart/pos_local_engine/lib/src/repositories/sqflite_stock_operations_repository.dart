@@ -85,6 +85,54 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
     });
   }
 
+  /// Sets an exact stock target inside the transaction so concurrent stock
+  /// operations cannot make a previously computed delta stale.
+  Future<void> setOnHandTo({
+    required String storeId,
+    required String productId,
+    required int newOnHandMilliunits,
+    String? reason,
+    required String userId,
+  }) async {
+    if (newOnHandMilliunits < 0) {
+      throw Exception('On-hand quantity cannot be negative.');
+    }
+    await _db.transaction((txn) async {
+      await requireFeature(txn, userId, feature: 'inventory');
+      final stock = await _stockRow(txn, storeId, productId);
+      final current = (stock['on_hand_milliunits'] as num).toInt();
+      final delta = newOnHandMilliunits - current;
+      if (delta == 0) return;
+      final now = DateTime.now();
+      final operationId = _uuid.v4();
+      await _insertOperation(txn, {
+        'id': operationId,
+        'kind': 'ADJUSTMENT',
+        'status': 'POSTED',
+        'store_id': storeId,
+        'to_store_id': null,
+        'notes': reason,
+        'created_by': userId,
+        'created_at': now.toIso8601String(),
+        'posted_at': now.toIso8601String(),
+      });
+      await _applyBalanceDelta(
+        txn,
+        stock: stock,
+        deltaMilliunits: delta,
+        kind: delta > 0 ? 'ADJUSTMENT_IN' : 'ADJUSTMENT_OUT',
+        quantityMilliunits: delta.abs(),
+        operationId: operationId,
+        seq: 0,
+        userId: userId,
+        occurredAt: now,
+      );
+      await _audit(txn, userId, 'STOCK_ADJUSTMENT',
+          '$productId @ $storeId set-on-hand=$newOnHandMilliunits');
+      await _enqueue(txn, operationId);
+    });
+  }
+
   @override
   Future<StockOperation> transfer({
     required String fromStoreId,

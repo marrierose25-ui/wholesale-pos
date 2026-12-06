@@ -81,19 +81,35 @@ class InventoryScreenState extends State<InventoryScreen> {
       _hasMore = true;
       _nextCursor = null;
     });
-    final storesResult = await widget.repository.getStores();
-    final inventoryResult = await widget.repository.getInventoryPage(
-      storeId: _storeFilter,
-      limit: _pageSize,
-    );
-    if (!mounted) return;
-    setState(() {
-      _stores = storesResult;
-      _allItems.addAll(inventoryResult.$1);
-      _nextCursor = inventoryResult.$2;
-      _hasMore = _nextCursor != null;
-      _isLoading = false;
-    });
+    try {
+      final storesResult = await widget.repository.getStores();
+      final loaded = <InventoryItem>[];
+      String? cursor;
+      bool hasMore = true;
+      while (loaded.length < _pageSize && hasMore) {
+        final page = await _fetchPage(cursor: cursor);
+        loaded.addAll(_applyClientFilters(page.$1));
+        hasMore = page.$2 != null && page.$2 != cursor;
+        cursor = page.$2;
+        if (page.$1.isEmpty) break;
+      }
+      if (!mounted) return;
+      setState(() {
+        _stores = storesResult;
+        _allItems
+          ..clear()
+          ..addAll(loaded);
+        _nextCursor = cursor;
+        _hasMore = hasMore;
+        _isLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not load inventory: $error')),
+      );
+    }
   }
 
   Future<(List<InventoryItem>, String?)> _fetchPage({String? cursor}) async {
@@ -107,10 +123,10 @@ class InventoryScreenState extends State<InventoryScreen> {
   List<InventoryItem> _applyClientFilters(List<InventoryItem> items) {
     var filtered = items;
 
-    // Active/Inactive filter
-    if (!_showInactive) {
-      filtered = filtered.where((item) => item.product.isActive).toList();
-    }
+    // Active and Inactive are exclusive result sets.
+    filtered = filtered
+        .where((item) => item.product.isActive != _showInactive)
+        .toList();
 
     // Category filter
     if (_selectedCategory != null && _selectedCategory!.isNotEmpty) {
@@ -131,12 +147,7 @@ class InventoryScreenState extends State<InventoryScreen> {
           .toList();
     }
 
-    // Sort by name
-    filtered.sort(
-      (a, b) =>
-          a.product.name.toLowerCase().compareTo(b.product.name.toLowerCase()),
-    );
-
+    // Keep the repository's stable SKU-descending order across pages.
     return filtered;
   }
 
@@ -144,13 +155,21 @@ class InventoryScreenState extends State<InventoryScreen> {
     if (_isLoadingMore || !_hasMore || _nextCursor == null) return;
     setState(() => _isLoadingMore = true);
     try {
-      final result = await _fetchPage(cursor: _nextCursor!);
+      final added = <InventoryItem>[];
+      var cursor = _nextCursor;
+      var hasMore = true;
+      while (added.length < _pageSize && hasMore) {
+        final result = await _fetchPage(cursor: cursor);
+        added.addAll(_applyClientFilters(result.$1));
+        hasMore = result.$2 != null && result.$2 != cursor;
+        cursor = result.$2;
+        if (result.$1.isEmpty) break;
+      }
       if (!mounted) return;
-      final filteredItems = _applyClientFilters(result.$1);
       setState(() {
-        _allItems.addAll(filteredItems);
-        _nextCursor = result.$2;
-        _hasMore = _nextCursor != null;
+        _allItems.addAll(added);
+        _nextCursor = cursor;
+        _hasMore = hasMore;
         _isLoadingMore = false;
       });
     } catch (_) {
