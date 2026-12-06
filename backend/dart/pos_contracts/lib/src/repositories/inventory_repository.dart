@@ -1,8 +1,7 @@
-import 'package:pos_core/inventory.dart';
 import 'package:pos_core/catalog.dart';
+import 'package:pos_core/inventory.dart';
 
 /// Inventory foundation: stores plus the product-to-store stock records.
-///
 /// A store is a location holding stock; [StoreInventory] is the per-store
 /// on-hand/reorder pair for one catalogue [Product]. Quantities are
 /// milliunits. Every write is offline-first: the concrete repository commits
@@ -30,7 +29,7 @@ abstract class InventoryRepository {
   /// Inventory rows for the product list. With [storeId] null ("All stores")
   /// every stocked product appears once with all of its store stocks; with a
   /// store id only products stocked in that store appear, each carrying just
-  /// that store's stock row.
+  /// that Store's stock row.
   Future<List<InventoryItem>> getInventory({String? storeId});
 
   /// The wizard's single logical operation: create the catalogue product AND
@@ -44,5 +43,49 @@ abstract class InventoryRepository {
     required String storeId,
     required int onHandMilliunits,
     required int reorderMilliunits,
+  });
+
+  /// Creates a product AND its initial store stock atomically across
+  /// multiple stores. [product] carries the catalogue fields; each
+  /// [storeId]/[onHandMilliunits]/[reorderMilliunits] defines a stock row.
+  /// Any failure rolls the whole operation back.
+  Future<void> createProductWithStockMulti({
+    required Product product,
+    required List<MultiStoreStock> storeStocks,
+  });
+
+  /// Updates on-hand quantity for [productId] at [storeId] through the
+  /// stock-operation/movement ledger (never directly overwrites balance).
+  /// Records a stock operation and updates the product's on_hand_milliunits
+  /// transactionally. Returns the updated inventory row.
+  Future<InventoryItem> setOnHandThroughLedger({
+    required String productId,
+    required String storeId,
+    required int deltaMilliunits,
+    String? reason,
+    required String userId,
+  });
+
+  /// Reorders the [productId]'s stock at [storeId] to [newOnHand] via the
+  /// ledger. Records a stock operation and the new on-hand balance.
+  Future<InventoryItem> reorderTo({
+    required String productId,
+    required String storeId,
+    required int newOnHandMilliunits,
+    String? reason,
+    required String userId,
+  });
+}
+
+/// Stock record for multi-store creation.
+class MultiStoreStock {
+  final String storeId;
+  final int onHandMilliunits;
+  final int reorderMilliunits;
+
+  const MultiStoreStock({
+    required this.storeId,
+    required this.onHandMilliunits,
+    required this.reorderMilliunits,
   });
 }

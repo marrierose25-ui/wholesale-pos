@@ -14,6 +14,10 @@ class Product {
   /// Optional product photo as a base64 JPEG, compressed through the same
   /// pipeline as register proof photos. Null when the product has no image.
   final String? imageData;
+
+  /// Stable UUID assigned when the image is first saved to product_images.
+  /// Matches the composite PK (product_id, image_id) in the v34 schema.
+  final String? imageId;
   final bool isActive;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -27,6 +31,7 @@ class Product {
     required this.sellingPriceMinorUnits,
     this.boughtPriceMinorUnits = 0,
     this.imageData,
+    this.imageId,
     this.isActive = true,
     required this.createdAt,
     required this.updatedAt,
@@ -44,6 +49,7 @@ class Product {
       'is_active': isActive ? 1 : 0,
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
+      'image_id': imageId,
     };
   }
 
@@ -62,6 +68,7 @@ class Product {
       boughtPriceMinorUnits:
           (map['bought_price_minor_units'] as num?)?.toInt() ?? 0,
       imageData: map['image_data'] as String?,
+      imageId: map['image_id'] as String?,
       isActive: ((map['is_active'] as num?)?.toInt() ?? 1) == 1,
       createdAt: DateTime.parse(map['created_at'] as String),
       updatedAt: DateTime.parse(

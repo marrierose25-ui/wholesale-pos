@@ -11,6 +11,7 @@ export 'src/repositories/finance_repository.dart';
 export 'src/repositories/shift_repository.dart';
 export 'src/repositories/user_repository.dart';
 export 'src/repositories/product_repository.dart';
+export 'src/repositories/product_image_repository.dart';
 export 'src/repositories/picklist_repository.dart';
 export 'src/repositories/inventory_repository.dart';
 export 'src/repositories/stock_operations_repository.dart';
