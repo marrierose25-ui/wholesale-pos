@@ -22,6 +22,7 @@ class ItemDetailScreen extends StatefulWidget {
   final Product product;
   final InventoryRepository repository;
   final StockOperationsRepository? stockOperationsRepository;
+  final ProductRepository? productRepository;
   final User? currentUser;
   final VoidCallback? onDataChanged;
 
@@ -30,6 +31,7 @@ class ItemDetailScreen extends StatefulWidget {
     required this.product,
     required this.repository,
     this.stockOperationsRepository,
+    this.productRepository,
     this.currentUser,
     this.onDataChanged,
   });
@@ -155,13 +157,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   /// and refreshes the per-store stock snapshot the Before/After columns
   /// anchor to.
   Future<void> _refreshAfterEdit() async {
-    // Reload the product from inventory
-    final inventory = await widget.repository.getInventory();
-    final item = inventory
-        .where((i) => i.product.id == _product.id)
-        .firstOrNull;
-    if (item != null && mounted) {
-      setState(() => _product = item.product);
+    final refreshed = await widget.productRepository?.getById(_product.id);
+    if (refreshed != null && mounted) {
+      setState(() => _product = refreshed);
     }
     await _loadStoreStocks();
   }
@@ -238,14 +236,25 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           CupertinoActionSheetAction(
             onPressed: () {
               Navigator.pop(context);
-              _confirmDelete();
+              _confirmToggleActive();
             },
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(CupertinoIcons.trash, color: AppDesign.danger, size: 20),
+                Icon(
+                  _product.isActive
+                      ? CupertinoIcons.pause_circle
+                      : CupertinoIcons.checkmark_circle,
+                  color: _product.isActive ? AppDesign.danger : AppDesign.success,
+                  size: 20,
+                ),
                 const SizedBox(width: 12),
-                Text('Delete', style: TextStyle(color: AppDesign.danger)),
+                Text(
+                  _product.isActive ? 'Deactivate' : 'Reactivate',
+                  style: TextStyle(
+                    color: _product.isActive ? AppDesign.danger : AppDesign.success,
+                  ),
+                ),
               ],
             ),
           ),
@@ -306,35 +315,59 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     if (wizardContext.mounted) Navigator.pop(wizardContext);
   }
 
-  void _confirmDelete() {
+  void _confirmToggleActive() {
+    final repository = widget.productRepository;
+    if (repository == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Product management is unavailable.')),
+      );
+      return;
+    }
+    final wasActive = _product.isActive;
+    final action = wasActive ? 'Deactivate' : 'Reactivate';
     showCupertinoDialog(
       context: context,
-      builder: (_) => CupertinoAlertDialog(
-        title: Text('Delete Item', style: TextStyle(color: AppDesign.textHi)),
+      builder: (dialogContext) => CupertinoAlertDialog(
+        title: Text('${action} Item', style: TextStyle(color: AppDesign.textHi)),
         content: Text(
-          'Delete "${widget.product.name}"? This cannot be undone.',
+          wasActive
+              ? 'Deactivate "${_product.name}"? Existing sales and stock history will be preserved.'
+              : 'Reactivate "${_product.name}"?',
           style: TextStyle(color: AppDesign.textLo),
         ),
         actions: [
           CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
           ),
           CupertinoDialogAction(
-            isDestructiveAction: true,
+            isDestructiveAction: wasActive,
             onPressed: () async {
-              Navigator.pop(context);
-              // TODO: Implement delete
-              if (mounted) {
+              Navigator.pop(dialogContext);
+              try {
+                if (wasActive) {
+                  await repository.deactivate(_product.id);
+                } else {
+                  await repository.reactivate(_product.id);
+                }
+                final refreshed = await repository.getById(_product.id);
+                if (!mounted) return;
+                if (refreshed != null) setState(() => _product = refreshed);
+                widget.onDataChanged?.call();
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Delete — not yet implemented'),
-                    backgroundColor: AppDesign.card,
-                  ),
+                  SnackBar(content: Text('Item ${wasActive ? 'deactivated' : 'reactivated'} successfully.')),
+                );
+              } catch (error) {
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Could not ${action} item: $error')),
                 );
               }
             },
-            child: Text('Delete', style: TextStyle(color: AppDesign.danger)),
+            child: Text(
+              action,
+              style: TextStyle(color: wasActive ? AppDesign.danger : AppDesign.success),
+            ),
           ),
         ],
       ),
@@ -454,8 +487,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         _LabelValueRow(label: 'Base Units', value: _product.unit),
         _LabelValueRow(
           label: 'Weight',
-          value:
-              _product.category ?? '-', // Using category as weight placeholder
+          value: (_product.weightText?.trim().isNotEmpty ?? false)
+              ? _product.weightText!.trim()
+              : '-',
         ),
         _LabelValueRow(
           label: 'Buying Price',
@@ -492,7 +526,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            '—', // Empty state per spec
+            (_product.descriptionText?.trim().isNotEmpty ?? false)
+                ? _product.descriptionText!.trim()
+                : '—',
             style: TextStyle(
               color: AppDesign.textLo,
               fontSize: 13,
