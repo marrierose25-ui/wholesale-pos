@@ -9,6 +9,7 @@ class ProductImage {
   final int sortOrder; // 0 = primary, 1..4 = supplementary
   final String createdAt;
   final String? updatedAt;
+  final String? imageData;
 
   const ProductImage({
     required this.productId,
@@ -16,6 +17,7 @@ class ProductImage {
     required this.sortOrder,
     required this.createdAt,
     this.updatedAt,
+    this.imageData,
   });
 
   Map<String, dynamic> toMap() {
@@ -25,6 +27,7 @@ class ProductImage {
       'sort_order': sortOrder,
       'created_at': createdAt,
       'updated_at': updatedAt,
+      'image_data': imageData,
     };
   }
 
@@ -34,5 +37,6 @@ class ProductImage {
     sortOrder: (map['sort_order'] as num).toInt(),
     createdAt: map['created_at'] as String,
     updatedAt: map['updated_at'] as String?,
+    imageData: map['image_data'] as String?,
   );
 }

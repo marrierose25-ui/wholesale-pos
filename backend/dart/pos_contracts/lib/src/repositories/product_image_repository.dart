@@ -1,14 +1,12 @@
 import 'package:pos_core/catalog.dart';
 
 abstract class ProductImageRepository {
-  /// Saves an image for [productId]. [imageId] is a stable UUID assigned by the
-  /// caller; sortOrder 0 is the primary/hero image. When a product already has
-  /// 5 images, the oldest supplementary image (sortOrder > 0) is evicted.
-  Future<void> saveImage({
+  /// Replaces the complete ordered image set. Implementations enforce the
+  /// five-image limit and represent removals as sync-safe tombstones.
+  /// Sort order must be contiguous beginning at zero.
+  Future<void> replaceImages({
     required String productId,
-    required String imageId,
-    required int sortOrder,
-    required String createdAt,
+    required List<ProductImage> images,
   });
 
   /// Returns the image record for [productId], or null if none exists.
@@ -17,9 +15,11 @@ abstract class ProductImageRepository {
   /// Lists all images for [productId], sorted by sortOrder.
   Future<List<ProductImage>> listImages(String productId);
 
-  /// Deletes an image by [imageId]. The primary image (sortOrder=0) can only
-  /// be deleted if the product has supplementary images to reorder.
-  Future<void> deleteImage(String imageId);
+  /// Deletes one image using its composite product/image identity.
+  Future<void> deleteImage({
+    required String productId,
+    required String imageId,
+  });
 
   /// Reorders images: moves the image at [fromSortOrder] to [toSortOrder].
   Future<void> reorderImages({

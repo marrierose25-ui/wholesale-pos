@@ -11,6 +11,7 @@ export 'src/repositories/register/cloud_shift_repository.dart';
 
 // Catalog (products)
 export 'src/repositories/catalog/cloud_product_repository.dart';
+export 'src/repositories/catalog/cloud_product_image_repository.dart';
 
 // Users
 export 'src/repositories/users/cloud_user_repository.dart';

@@ -17,6 +17,7 @@ export 'src/repositories/sqflite_finance_repository.dart';
 export 'src/repositories/sqflite_shift_repository.dart';
 export 'src/repositories/sqflite_user_repository.dart';
 export 'src/repositories/sqflite_product_repository.dart';
+export 'src/repositories/sqflite_product_image_repository.dart';
 export 'src/repositories/sqflite_picklist_repository.dart';
 export 'src/repositories/sqflite_inventory_repository.dart';
 export 'src/repositories/sqflite_stock_operations_repository.dart';
