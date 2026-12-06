@@ -9,6 +9,7 @@ export {
   listSellableStores,
   listStores,
   resolveInventoryConflict,
+  reorderInventoryStock,
   saveProductImage,
   searchPosProducts,
   setStorePosDeduction,

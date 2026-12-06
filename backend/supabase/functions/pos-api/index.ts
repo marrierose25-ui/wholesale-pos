@@ -170,6 +170,7 @@ export const ACTIONS: Record<string, Handler> = {
   create_inventory_product: inventory.createInventoryProduct,
   create_inventory_product_multi: inventory.createInventoryProductMulti,
   apply_stock_through_ledger: inventory.applyStockThroughLedger,
+  reorder_inventory_stock: inventory.reorderInventoryStock,
   list_inventory_conflicts: inventory.listInventoryConflicts,
   resolve_inventory_conflict: inventory.resolveInventoryConflict,
   save_product_image: inventory.saveProductImage,

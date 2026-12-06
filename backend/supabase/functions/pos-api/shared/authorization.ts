@@ -15,6 +15,7 @@ const FEATURE_KEYS = new Set([
   "audit",
   "register_history",
   "inventory",
+  "purchased",
 ]);
 
 // Permanently owner-only: a feature tick NEVER grants these. Money-integrity

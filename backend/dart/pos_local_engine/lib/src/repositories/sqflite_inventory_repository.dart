@@ -349,10 +349,25 @@ class SqfliteInventoryRepository
     int limit = 20,
     String? cursor,
   }) async {
-    // Page distinct products, not raw stock rows.
-    // The cursor is the product id (UUID). Sort by newest SKU first (code DESC),
-    // with product.id as a stable tie-breaker.
+    // Page by the compound SKU/id order. The id tie-breaker also handles
+    // legacy duplicate SKUs. Cursors are opaque hex-encoded JSON tuples.
     final boundedLimit = limit.clamp(1, 200);
+    String? cursorCode;
+    String? cursorId;
+    if (cursor != null) {
+      try {
+        final decoded = jsonDecode(utf8.decode(_decodeHexCursor(cursor)));
+        if (decoded is! List || decoded.length != 2 ||
+            decoded[0] is! String || decoded[1] is! String ||
+            (decoded[0] as String).isEmpty || (decoded[1] as String).isEmpty) {
+          throw const FormatException('Invalid inventory cursor.');
+        }
+        cursorCode = decoded[0] as String;
+        cursorId = decoded[1] as String;
+      } catch (_) {
+        throw ArgumentError('Inventory page cursor is invalid.');
+      }
+    }
 
     // Build the where clause for distinct products
     final whereParts = <String>['p.deleted_at IS NULL'];
@@ -364,7 +379,13 @@ class SqfliteInventoryRepository
       whereParts.add('EXISTS (SELECT 1 FROM store_inventory si WHERE si.product_id = p.id AND si.store_id = ? AND si.deleted_at IS NULL)');
       whereArgs.add(storeId);
     }
-    // SKU/code is unique per tenant and is the pagination key.
+    if (cursorCode != null && cursorId != null) {
+      whereParts.add(
+        '(COALESCE(p.code, p.id) COLLATE BINARY < ? OR '
+        '(COALESCE(p.code, p.id) COLLATE BINARY = ? AND p.id COLLATE BINARY < ?))',
+      );
+      whereArgs.addAll([cursorCode!, cursorCode!, cursorId!]);
+    }
     final productMaps = await _db.query(
       'products p',
       columns: ['id', 'name', 'code', 'category', 'unit',
@@ -373,10 +394,12 @@ class SqfliteInventoryRepository
                 'created_at', 'updated_at'],
       where: whereParts.join(' AND '),
       whereArgs: whereArgs.isEmpty ? null : whereArgs,
-      orderBy: 'p.code DESC',
-      limit: boundedLimit,
+      orderBy: 'COALESCE(p.code, p.id) COLLATE BINARY DESC, p.id COLLATE BINARY DESC',
+      limit: boundedLimit + 1,
     );
     if (productMaps.isEmpty) return (const <InventoryItem>[], null);
+    final hasMore = productMaps.length > boundedLimit;
+    if (hasMore) productMaps.removeLast();
 
     final productIds = productMaps.map((m) => m['id'] as String).toList();
 
@@ -467,8 +490,14 @@ class SqfliteInventoryRepository
       }
     }
 
-    // Cursor matches the unique SKU ordering key (code DESC).
-    final nextCursor = productMaps.last['code'] as String;
+    // Only return a continuation token when an additional row exists.
+    final last = productMaps.last;
+    final nextCursor = hasMore
+        ? _encodeHexCursor(jsonEncode([
+            (last['code'] as String?) ?? (last['id'] as String),
+            last['id'] as String,
+          ]))
+        : null;
 
     return (items, nextCursor);
   }
@@ -521,6 +550,8 @@ class SqfliteInventoryRepository
       name: name,
       code: product.code.isEmpty ? id : product.code,
       category: product.category,
+      weightText: product.weightText,
+      descriptionText: product.descriptionText,
       unit: product.unit.trim(),
       sellingPriceMinorUnits: product.sellingPriceMinorUnits,
       boughtPriceMinorUnits: product.boughtPriceMinorUnits,
@@ -786,6 +817,135 @@ class SqfliteInventoryRepository
     );
     return _readInventoryItem(productId, storeId);
   }
+
+  static List<int> _decodeHexCursor(String value) {
+    if (value.isEmpty || value.length > 2048 || value.length.isOdd ||
+        !RegExp(r'^[0-9a-f]+
+    final products = await _db.query(
+      'products',
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [productId],
+      limit: 1,
+    );
+    if (products.isEmpty) throw Exception('Product not found.');
+    final stocks = await _db.query(
+      'store_inventory',
+      where: 'product_id = ? AND store_id = ? AND deleted_at IS NULL',
+      whereArgs: [productId, storeId],
+      limit: 1,
+    );
+    if (stocks.isEmpty) throw Exception('Store inventory row not found.');
+    final stores = await _db.query(
+      'stores',
+      columns: ['name'],
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [storeId],
+      limit: 1,
+    );
+    return InventoryItem(
+      product: Product.fromMap(products.first),
+      stocks: [
+        StoreStock(
+          storeId: storeId,
+          storeName: stores.isEmpty ? '' : stores.first['name'] as String,
+          onHandMilliunits: (stocks.first['on_hand_milliunits'] as num).toInt(),
+          reorderMilliunits: (stocks.first['reorder_milliunits'] as num).toInt(),
+        ),
+      ],
+    );
+  }
+
+  // ------------------------------------------------------------------
+  // Outbox
+  // ------------------------------------------------------------------
+
+  static Future<void> _enqueueStore(
+    DatabaseExecutor txn,
+    String storeId,
+  ) async {
+    final rows = await txn.query(
+      'stores',
+      where: 'id = ?',
+      whereArgs: [storeId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final row = Map<String, Object?>.from(rows.first);
+    // SQLite stores booleans as 0/1, while PostgREST and the cloud schema use
+    // JSON booleans. Normalize at the outbox boundary so store eligibility has
+    // the same representation in both sync directions.
+    row['pos_direct_deduction'] = row['pos_direct_deduction'] == 1;
+    await SyncOutbox.upsertRow(
+      txn,
+      entityType: SyncEntities.store,
+      entityId: storeId,
+      row: row,
+    );
+  }
+
+  static Future<void> _enqueueProduct(
+    DatabaseExecutor txn,
+    String productId,
+  ) async {
+    final rows = await txn.query(
+      'products',
+      where: 'id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    await SyncOutbox.upsertRow(
+      txn,
+      entityType: SyncEntities.product,
+      entityId: productId,
+      row: rows.first,
+    );
+  }
+
+  static Future<void> _enqueueInventory(
+    DatabaseExecutor txn,
+    String inventoryId,
+  ) async {
+    final rows = await txn.query(
+      'store_inventory',
+      where: 'id = ?',
+      whereArgs: [inventoryId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final row = Map<String, Object?>.from(rows.first)
+      ..remove('cloud_on_hand_milliunits');
+    await SyncOutbox.upsertRow(
+      txn,
+      entityType: SyncEntities.storeInventory,
+      entityId: inventoryId,
+      row: row,
+    );
+  }
+}
+
+/// POS-facing compatibility name for the finalized SQLite implementation.
+///
+/// The cashier UI was published against this constructor name while the
+/// backend repository was still being integrated. This subclass keeps that
+/// wiring on the same tested lookup and stock implementation instead of a
+/// temporary empty repository stub.
+class SqflitePosInventoryRepository extends SqfliteInventoryRepository {
+  SqflitePosInventoryRepository(Database db) : super(db);
+}
+, caseSensitive: false).hasMatch(value)) {
+      throw const FormatException('Invalid cursor.');
+    }
+    return [
+      for (var i = 0; i < value.length; i += 2)
+        int.parse(value.substring(i, i + 2), radix: 16),
+    ];
+  }
+
+  static String _encodeHexCursor(String value) => utf8
+      .encode(value)
+      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+      .join();
 
   Future<InventoryItem> _readInventoryItem(String productId, String storeId) async {
     final products = await _db.query(

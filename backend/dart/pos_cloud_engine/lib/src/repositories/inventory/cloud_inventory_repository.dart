@@ -137,30 +137,43 @@ class CloudInventoryRepository
 
   @override
   Future<List<InventoryItem>> getInventory({String? storeId}) async {
-    final res = await _api.call('list_inventory', {'store_id': ?storeId});
+    final all = <InventoryItem>[];
+    String? cursor;
+    do {
+      final page = await getInventoryPage(
+        storeId: storeId,
+        limit: 200,
+        cursor: cursor,
+      );
+      all.addAll(page.$1);
+      cursor = page.$2;
+    } while (cursor != null);
+    return all;
+  }
+
+  List<InventoryItem> _parseInventoryItems(dynamic raw) {
+    final rows = raw is List ? raw : const [];
     return [
-      for (final item in (res['items'] as List? ?? const []))
+      for (final item in rows)
         InventoryItem(
           product: Product.fromMap(
             Map<String, dynamic>.from((item as Map)['product'] as Map),
           ),
           stocks: [
-            for (final s in ((item)['stocks'] as List? ?? const []))
+            for (final stock in ((item)['stocks'] as List? ?? const []))
               StoreStock(
-                storeId: (s as Map)['store_id'] as String,
-                storeName: (s)['store_name'] as String? ?? '',
+                storeId: (stock as Map)['store_id'] as String,
+                storeName: (stock)['store_name'] as String? ?? '',
                 onHandMilliunits:
-                    ((s)['on_hand_milliunits'] as num?)?.toInt() ?? 0,
+                    ((stock)['on_hand_milliunits'] as num?)?.toInt() ?? 0,
                 reorderMilliunits:
-                    ((s)['reorder_milliunits'] as num?)?.toInt() ?? 0,
+                    ((stock)['reorder_milliunits'] as num?)?.toInt() ?? 0,
               ),
           ],
         ),
     ];
   }
 
-  /// Fetches a page of inventory with cursor-based pagination.
-  /// Returns a tuple of (items, nextCursor).
   Future<(List<InventoryItem>, String?)> getInventoryPage({
     String? storeId,
     int limit = 20,
@@ -171,27 +184,10 @@ class CloudInventoryRepository
       'limit': limit,
       'cursor': ?cursor,
     });
-    final items = [
-      for (final item in (res['items'] as List? ?? const []))
-        InventoryItem(
-          product: Product.fromMap(
-            Map<String, dynamic>.from((item as Map)['product'] as Map),
-          ),
-          stocks: [
-            for (final s in ((item)['stocks'] as List? ?? const []))
-              StoreStock(
-                storeId: (s as Map)['store_id'] as String,
-                storeName: (s)['store_name'] as String? ?? '',
-                onHandMilliunits:
-                    ((s)['on_hand_milliunits'] as num?)?.toInt() ?? 0,
-                reorderMilliunits:
-                    ((s)['reorder_milliunits'] as num?)?.toInt() ?? 0,
-              ),
-          ],
-        ),
-    ];
-    final nextCursor = res['next_cursor'] as String?;
-    return (items, nextCursor);
+    return (
+      _parseInventoryItems(res['items']),
+      res['next_cursor'] as String?,
+    );
   }
 
   @override
@@ -250,7 +246,6 @@ class CloudInventoryRepository
       'store_id': storeId,
       'delta_milliunits': deltaMilliunits,
       'reason': reason,
-      'user_id': userId,
     });
 
     // Return the updated inventory item (server returns the current state)
@@ -279,27 +274,22 @@ class CloudInventoryRepository
     String? reason,
     required String userId,
   }) async {
-    // First read the current on-hand to compute the delta
-    final current = await getInventory();
-    final currentStock = current
-        .firstWhere(
-          (item) => item.stocks.any((s) => s.storeId == storeId),
-          orElse: () => throw Exception('Store inventory row not found.'),
-        )
-        .stocks
-        .firstWhere((s) => s.storeId == storeId);
-
-    final currentOnHand = currentStock.onHandMilliunits;
-    final delta = newOnHandMilliunits - currentOnHand;
-
-    // Reuse setOnHandThroughLedger logic with the computed delta
-    return await setOnHandThroughLedger(
-      productId: productId,
-      storeId: storeId,
-      deltaMilliunits: delta,
-      reason: reason,
-      userId: userId,
-    );
+    if (newOnHandMilliunits < 0) {
+      throw ArgumentError('On-hand quantity cannot be negative.');
+    }
+    final result = await _api.call('reorder_inventory_stock', {
+      'product_id': productId,
+      'store_id': storeId,
+      'new_on_hand_milliunits': newOnHandMilliunits,
+      'reason': reason,
+    });
+    final items = _parseInventoryItems([
+      {'product': result['product'], 'stocks': result['stocks']},
+    ]);
+    if (items.isEmpty) {
+      throw CloudApiException('Server returned no updated inventory item.');
+    }
+    return items.single;
   }
 }
 
