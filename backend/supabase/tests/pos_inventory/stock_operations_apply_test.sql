@@ -4,7 +4,7 @@
 -- identity-conflict rejection. Run with psql -v ON_ERROR_STOP=1.
 DO $$
 DECLARE
-  v_cust uuid := 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+  v_cust uuid := '77777777-7777-4777-8777-777777777777';
   v_op jsonb;
   v_lines jsonb;
   v_mv jsonb;
@@ -190,7 +190,7 @@ BEGIN
 
   -- 7. Tenant isolation: another tenant cannot see or collide with the op.
   DECLARE
-    v_other uuid := 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+    v_other uuid := '88888888-8888-4888-8888-888888888888';
   BEGIN
     INSERT INTO public.customers (id, name) VALUES (v_other, 'Other Shop');
     INSERT INTO public.pos_users
