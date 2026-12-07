@@ -382,7 +382,7 @@ void main() {
         'store_id': b,
         'product_id': productId,
         'on_hand_milliunits': 5000,
-        'reorder_milliunits': 9000, // below reorder -> RED wins aggregate
+        'reorder_milliunits': 9000, // store B alone is low, total is not
         'created_at': now,
         'updated_at': now,
       });
@@ -398,22 +398,26 @@ void main() {
       final flour = all.firstWhere((i) => i.product.name == 'Flour');
       expect(flour.stocks, hasLength(2));
       expect(flour.totalOnHandMilliunits, 15000);
-      expect(flour.aggregateStatus, StockStatus.low); // risk-first: B is low
+      expect(flour.aggregateStatus, StockStatus.healthy); // 15000 > 11000
       final sugar = all.firstWhere((i) => i.product.name == 'Sugar');
       expect(sugar.aggregateStatus, StockStatus.healthy);
     });
 
-    test('amber when a store sits exactly at reorder', () async {
+    test('amber when combined stock sits exactly at combined reorder',
+        () async {
       final a = await makeStore('A');
       final b = await makeStore('B');
       final productId = await makeStoreProduct(a, b);
       final now = DateTime.now().toIso8601String();
+      // Store A holds 8000/2000; store B holds 4000/10000. Combined
+      // on-hand (12000) equals combined reorder (12000) -> amber, even
+      // though store B alone is below its own reorder mark.
       await db.insert('store_inventory', {
         'id': 'si-eq',
         'store_id': b,
         'product_id': productId,
         'on_hand_milliunits': 4000,
-        'reorder_milliunits': 4000, // exactly at threshold -> amber
+        'reorder_milliunits': 10000,
         'created_at': now,
         'updated_at': now,
       });

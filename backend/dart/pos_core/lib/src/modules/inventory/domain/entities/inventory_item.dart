@@ -41,22 +41,21 @@ class InventoryItem {
   int get totalOnHandMilliunits =>
       stocks.fold(0, (sum, s) => sum + s.onHandMilliunits);
 
-  /// Risk-first status for the "All stores" view: red wins over amber wins
-  /// over green, so a low store can never hide behind a healthy one.
+  /// Aggregate status for the "All stores" view: the combined on-hand is
+  /// compared against the combined reorder threshold, so one store running
+  /// low does not paint the whole product red while the total is healthy.
+  /// Per-store rows keep their own [StoreStock.status] for filtered views.
   StockStatus get aggregateStatus {
     if (stocks.isEmpty) return StockStatus.healthy;
-    var sawReorder = false;
+    var totalOnHand = 0;
+    var totalReorder = 0;
     for (final stock in stocks) {
-      switch (stock.status) {
-        case StockStatus.low:
-          return StockStatus.low;
-        case StockStatus.reorder:
-          sawReorder = true;
-        case StockStatus.healthy:
-          break;
-      }
+      totalOnHand += stock.onHandMilliunits;
+      totalReorder += stock.reorderMilliunits;
     }
-    return sawReorder ? StockStatus.reorder : StockStatus.healthy;
+    if (totalOnHand < totalReorder) return StockStatus.low;
+    if (totalOnHand == totalReorder) return StockStatus.reorder;
+    return StockStatus.healthy;
   }
 
   /// The stock row for one store, or null when the product is not stocked

@@ -703,14 +703,30 @@ void main() {
     expect(find.text('No purchases yet'), findsOneWidget);
   });
 
-  testWidgets('date filter chips render with correct labels', (tester) async {
+  /// Opens the mint date-filter chip and picks an option from the sheet.
+  Future<void> pickDateFilter(WidgetTester tester, String label) async {
+    await tester.tap(find.text('This Month').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label).last);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('date filter chip opens a sheet with range options', (
+    tester,
+  ) async {
     bigScreen(tester);
     final h = _Harness();
     await pump(tester, h);
 
+    // The chip shows the active range (This Month by default).
+    expect(find.text('This Month'), findsOneWidget);
+
+    await tester.tap(find.text('This Month').first);
+    await tester.pumpAndSettle();
+
     expect(find.text('Today'), findsOneWidget);
     expect(find.text('This Week'), findsOneWidget);
-    expect(find.text('This Month'), findsOneWidget);
+    expect(find.text('This Month'), findsWidgets);
     expect(find.text('Custom'), findsOneWidget);
   });
 
@@ -726,8 +742,8 @@ void main() {
 
       expect(find.text('Direct purchase'), findsOneWidget);
       expect(find.text('Flour'), findsOneWidget);
-      // Total: 2000 * 5000 / 1000 = 10,000 minor units = Birr 100.0
-      expect(find.text('Birr 100.0'), findsWidgets);
+      // Total: 2000 * 5000 / 1000 = 10,000 minor units = Birr 100.00
+      expect(find.text('Birr 100.00'), findsWidgets);
       expect(find.text('Completed'), findsOneWidget);
     },
   );
@@ -749,8 +765,8 @@ void main() {
 
     expect(find.text('Acme Supplies'), findsOneWidget);
     expect(find.text('Completed'), findsOneWidget);
-    // 10000 * 500 / 1000 = 5000 minor units = Birr 50.0
-    expect(find.text('Birr 50.0'), findsWidgets);
+    // 10000 * 500 / 1000 = 5000 minor units = Birr 50.00
+    expect(find.text('Birr 50.00'), findsWidgets);
   });
 
   testWidgets('search filters by supplier name', (tester) async {
@@ -818,8 +834,7 @@ void main() {
 
     expect(find.text('Acme Supplies'), findsNWidgets(2));
 
-    await tester.tap(find.text('Today').first);
-    await tester.pumpAndSettle();
+    await pickDateFilter(tester, 'Today');
 
     // Only today's purchase should show
     expect(find.text('Acme Supplies'), findsOneWidget);
@@ -839,8 +854,7 @@ void main() {
     // preceding calendar month and is therefore excluded.
     expect(find.text('Acme Supplies'), findsNWidgets(2));
 
-    await tester.tap(find.text('This Week').first);
-    await tester.pumpAndSettle();
+    await pickDateFilter(tester, 'This Week');
 
     // This week includes today and last week (within 7 days), but not older
     expect(find.text('Acme Supplies'), findsNWidgets(2));
@@ -882,15 +896,15 @@ void main() {
 
     expect(find.text('Flour'), findsOneWidget);
     expect(find.text('Sugar'), findsOneWidget);
-    // Total: (2000*5000 + 5000*4000)/1000 = 30,000 = Birr 300.0
-    expect(find.text('Birr 300.0'), findsWidgets);
-    expect(find.text('Received'), findsOneWidget);
-    expect(find.text('Method'), findsOneWidget);
+    // Total: (2000*5000 + 5000*4000)/1000 = 30,000 = Birr 300.00
+    expect(find.text('Birr 300.00'), findsWidgets);
     expect(find.text('Paid'), findsNothing);
     expect(find.text('Balance'), findsNothing);
   });
 
-  testWidgets('more than 3 items shows "+N more items"', (tester) async {
+  testWidgets('purchase card shows first two items and a more/less toggle', (
+    tester,
+  ) async {
     bigScreen(tester);
     final h = _Harness()
       ..directPurchases.items.add(
@@ -913,7 +927,19 @@ void main() {
       );
     await pump(tester, h);
 
-    expect(find.text('+2 more items'), findsOneWidget);
+    // Collapsed: first two item names in the summary, `more` affordance.
+    expect(find.text('Item 0'), findsOneWidget);
+    expect(find.text('Item 1'), findsOneWidget);
+    expect(find.text('Item 2'), findsNothing);
+    expect(find.text('more'), findsOneWidget);
+
+    await tester.tap(find.text('more'));
+    await tester.pumpAndSettle();
+
+    // Expanded: every remaining line appears and the toggle flips to `less`.
+    expect(find.text('Item 4'), findsOneWidget);
+    expect(find.text('less'), findsOneWidget);
+    expect(find.text('more'), findsNothing);
   });
 
   testWidgets('pull-to-refresh triggers _refreshPurchases', (tester) async {
@@ -969,7 +995,7 @@ void main() {
     expect(find.text('Direct Purchase Details'), findsOneWidget);
     expect(find.text('List Item'), findsOneWidget);
     expect(find.text('Payments'), findsOneWidget);
-    expect(find.text('Received'), findsNWidgets(2));
+    expect(find.text('Received'), findsOneWidget);
 
     // Close preview
     await tester.tap(find.byIcon(CupertinoIcons.back));
@@ -1010,11 +1036,11 @@ void main() {
     await tester.tap(cardFinder);
     await tester.pumpAndSettle();
 
-    expect(find.text('Reference'), findsOneWidget);
-    expect(find.text('dp1'), findsOneWidget);
+    expect(find.text('Order'), findsOneWidget);
+    expect(find.text('DP-DP1'), findsWidgets);
     expect(find.text('Not applicable'), findsOneWidget);
-    expect(find.text('Total'), findsWidgets);
-    expect(find.text('Birr 100.0'), findsWidgets);
+    expect(find.text('Purchase Total'), findsOneWidget);
+    expect(find.text('Birr 100.00'), findsWidgets);
     expect(find.text('Paid'), findsNothing);
     expect(find.text('Balance'), findsNothing);
   });
@@ -1063,12 +1089,14 @@ void main() {
     await tester.tap(find.text('List Item'));
     await tester.pumpAndSettle();
 
-    expect(find.text('1. Flour'), findsOneWidget);
-    expect(find.text('Ordered: 2    Received: 2'), findsOneWidget);
-    expect(find.text('Birr 50.0'), findsOneWidget);
-    expect(find.text('2. Sugar'), findsOneWidget);
-    expect(find.text('Ordered: 5    Received: 5'), findsOneWidget);
-    expect(find.text('Birr 40.0'), findsOneWidget);
+    // Spec items table: name, quantity+unit, unit price, line total.
+    // Names/qty/prices also appear in the card summary behind the modal.
+    expect(find.text('Flour'), findsWidgets);
+    expect(find.text('2 Pc'), findsWidgets);
+    expect(find.text('Birr. 50'), findsWidgets);
+    expect(find.text('Sugar'), findsWidgets);
+    expect(find.text('5 Pc'), findsWidgets);
+    expect(find.text('Birr. 40'), findsWidgets);
   });
 
   testWidgets('direct purchase payment preview shows method without invented amounts', (tester) async {
@@ -1088,7 +1116,7 @@ void main() {
     await tester.tap(find.text('Payments'));
     await tester.pumpAndSettle();
 
-    expect(find.text('CASH'), findsNWidgets(2));
+    expect(find.text('CASH'), findsWidgets);
     expect(find.textContaining('not separately stored'), findsOneWidget);
     expect(find.text('Paid'), findsNothing);
     expect(find.text('Balance'), findsNothing);
@@ -1232,7 +1260,10 @@ void main() {
 
     expect(find.text('Acme Supplies'), findsNWidgets(2));
 
-    await tester.tap(find.text('Custom').first);
+    // Open the date chip sheet and choose Custom.
+    await tester.tap(find.text('This Month').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Custom').last);
     await tester.pumpAndSettle();
 
     // Picker opens - pick start date = today
@@ -1247,39 +1278,22 @@ void main() {
     expect(find.text('Acme Supplies'), findsOneWidget);
   });
 
-  testWidgets('date filter chip highlights when selected', (tester) async {
+  testWidgets('date filter chip label follows the selected range', (
+    tester,
+  ) async {
     bigScreen(tester);
     final h = _Harness()
       ..orders.items.add(_order(id: 'o1', createdAt: _testToday));
     await pump(tester, h);
 
-    final thisWeekChip = find.text('This Week').first;
+    // This Month is the default chip label.
+    expect(find.text('This Month'), findsOneWidget);
 
-    // This Month is default selected
-    expect(
-      find.byWidgetPredicate(
-        (w) =>
-            w is FilterChip &&
-            w.selected &&
-            w.label is Text &&
-            (w.label as Text).data == 'This Month',
-      ),
-      findsOneWidget,
-    );
+    await pickDateFilter(tester, 'This Week');
 
-    await tester.tap(thisWeekChip);
-    await tester.pumpAndSettle();
-
-    expect(
-      find.byWidgetPredicate(
-        (w) =>
-            w is FilterChip &&
-            w.selected &&
-            w.label is Text &&
-            (w.label as Text).data == 'This Week',
-      ),
-      findsOneWidget,
-    );
+    // The chip now reads This Week.
+    expect(find.text('This Week'), findsOneWidget);
+    expect(find.text('This Month'), findsNothing);
   });
 
   testWidgets('search clear button works', (tester) async {

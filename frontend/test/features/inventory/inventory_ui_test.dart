@@ -1,17 +1,15 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:image/image.dart' as img;
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
-import 'package:wholesale_pos_app/features/inventory/inventory_screen.dart';
+import 'package:wholesale_pos_app/features/inventory/inventory_screen_new.dart';
 import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
 
 /// In-memory [InventoryRepository] for widget tests: same contract the
@@ -230,25 +228,29 @@ void main() {
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
       expect(find.text('Inventory'), findsOneWidget);
-      // Empty state renders (exact copy is theme-owned; the stores-empty
-      // variant must mention stores).
-      expect(find.byType(InventoryScreen), findsOneWidget);
+      expect(find.text('Create a store first'), findsOneWidget);
+      expect(find.text('Manage stores'), findsOneWidget);
     });
 
-    testWidgets('lists products with stock and status labels', (tester) async {
+    testWidgets('lists products with letter tiles, qty and status dots', (
+      tester,
+    ) async {
       final repo = FakeInventoryRepository()
         ..stores.add(_store('s1', 'Main Branch'))
         ..items.addAll([
           _item('Berbere', onHand: 8000, reorder: 2000), // healthy -> green
           _item('Teff', onHand: 500, reorder: 2000), // low -> red
-          _item('Salt', onHand: 2000, reorder: 2000), // at reorder -> amber
+          _item('Salt', onHand: 2000, reorder: 2000), // at reorder -> red
         ]);
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
       expect(find.text('Berbere'), findsOneWidget);
       expect(find.text('Teff'), findsOneWidget);
       expect(find.text('Salt'), findsOneWidget);
-      // Green / amber / red status dots (risk-first indicators).
+      // Spec card: qty + unit and green list price.
+      expect(find.text('8 Kg'), findsOneWidget);
+      expect(find.text('Birr. 120'), findsNWidgets(3));
+      // Green / red status dots (risk-first indicators).
       final colors = <Color>{};
       for (final c in tester.widgetList<Container>(find.byType(Container))) {
         final d = c.decoration;
@@ -262,11 +264,6 @@ void main() {
       }
       expect(colors, contains(AppDesign.success));
       expect(colors, contains(AppDesign.danger));
-      expect(colors, contains(AppDesign.warning));
-      // The same status also surfaces as row text.
-      expect(find.textContaining('In stock'), findsWidgets);
-      expect(find.textContaining('Low stock'), findsWidgets);
-      expect(find.textContaining('At reorder level'), findsWidgets);
     });
 
     testWidgets('store filter chips narrow the list', (tester) async {
@@ -285,34 +282,46 @@ void main() {
       expect(find.text('Berbere'), findsOneWidget);
     });
 
-    testWidgets('product avatar renders image when imageData present', (
+    testWidgets('tapping a product card opens the item detail screen', (
       tester,
     ) async {
-      final png = base64Encode(img.encodePng(img.Image(width: 8, height: 8)));
       final repo = FakeInventoryRepository()
         ..stores.add(_store('s1', 'Main'))
-        ..items.add(
-          _item('Berbere', onHand: 8000, reorder: 2000, imageData: png),
-        );
+        ..items.add(_item('Berbere', onHand: 8000, reorder: 2000));
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
-      // The avatar is a CircleAvatar/Container with a MemoryImage; finding
-      // the product row proves hydration didn't break the list.
-      expect(find.text('Berbere'), findsOneWidget);
+      await tester.tap(find.text('Berbere'));
+      await tester.pumpAndSettle();
+      // Detail screen shows the spec segmented tabs.
+      expect(find.text('General'), findsOneWidget);
+      expect(find.text('Sold Items'), findsOneWidget);
+      expect(find.text('Profit And Loss'), findsOneWidget);
     });
 
-    testWidgets(
-      'store management button opens StoresScreen and creates a store',
-      (tester) async {
-        final repo = FakeInventoryRepository()
-          ..stores.add(_store('s1', 'Main'));
-        await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
-        await tester.pumpAndSettle();
-        // The bag icon button opens store management.
-        await tester.tap(find.byIcon(CupertinoIcons.bag).first);
-        await tester.pumpAndSettle();
-      },
-    );
+    testWidgets('overflow menu offers Search, Inactive toggle and Categories', (
+      tester,
+    ) async {
+      final repo = FakeInventoryRepository()
+        ..stores.add(_store('s1', 'Main'))
+        ..items.add(_item('Berbere', onHand: 8000, reorder: 2000));
+      await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+      await tester.pumpAndSettle();
+      expect(find.text('Search'), findsWidgets);
+      expect(find.text('Inactive'), findsWidgets);
+      expect(find.text('Categories'), findsWidgets);
+    });
+
+    testWidgets('store management button opens StoresScreen', (tester) async {
+      final repo = FakeInventoryRepository()
+        ..stores.add(_store('s1', 'Main'));
+      await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Stores'));
+      await tester.pumpAndSettle();
+      expect(find.text('Stores'), findsWidgets);
+    });
   });
 
   group('StoresScreen', () {
@@ -368,17 +377,17 @@ void main() {
     });
   });
 
-  group('ProductWizard', () {
+  group('ProductWizardV2', () {
     Future<void> openWizard(
       WidgetTester tester,
       FakeInventoryRepository repo,
     ) async {
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
-      // Tap the + (add product) circle button — the second Pressable in the
-      // header row, identifiable by its add icon.
-      await tester.tap(find.byIcon(CupertinoIcons.add).first);
+      // The green + FAB opens the two-step wizard.
+      await tester.tap(find.byType(FloatingActionButton));
       await tester.pumpAndSettle();
+      expect(find.text('Inventory Item'), findsOneWidget);
     }
 
     testWidgets('step 1 requires name before advancing', (tester) async {
@@ -390,30 +399,27 @@ void main() {
       expect(find.text('Item name is required.'), findsOneWidget);
     });
 
-    testWidgets('back navigation preserves entered values', (tester) async {
+    testWidgets('step 2 reached after valid step 1; Previous returns', (
+      tester,
+    ) async {
       final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
       await openWizard(tester, repo);
-      // Fill name + prices on step 1.
-      final fields = find.byType(TextField);
-      await tester.enterText(fields.at(0), 'Berbere');
-      // Advance is blocked until unit is chosen; pick the unit dropdown or
-      // type into the unit field if present.
-      // Go forward far enough to exercise Back.
+      await _fillStep1(tester);
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
-      // Whatever step we are on, Back must not lose the name.
-      final back = find.text('Back');
-      if (back.evaluate().isNotEmpty) {
-        await tester.tap(back);
-        await tester.pumpAndSettle();
-      }
+      expect(find.text('Units'), findsOneWidget);
+      expect(find.text('Added Quantities'), findsOneWidget);
+      // Previous returns to step 1 with values preserved.
+      await tester.tap(find.text('Previous'));
+      await tester.pumpAndSettle();
+      expect(find.text('Inventory Item'), findsOneWidget);
       expect(find.text('Berbere'), findsWidgets);
     });
 
     testWidgets('no-store state routes to store creation', (tester) async {
       final repo = FakeInventoryRepository(); // zero stores
       await openWizard(tester, repo);
-      // Complete step 1 so the wizard reaches the store step.
+      // Complete step 1 so the wizard reaches the stock step.
       await _fillStep1(tester);
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
@@ -435,7 +441,7 @@ void main() {
     });
 
     testWidgets(
-      'double-submit prevention: Done tapped twice calls create once',
+      'double-submit prevention: Finish tapped twice calls create once',
       (tester) async {
         final repo = FakeInventoryRepository()
           ..stores.add(_store('s1', 'Main'));
@@ -443,24 +449,24 @@ void main() {
         final gate = Completer<void>();
         repo.createGate = gate.future;
         await openWizard(tester, repo);
-        // Fill the wizard: name, unit, prices, store, quantities.
+        // Fill the wizard: step 1 fields, reorder, warehouse + on-hand.
         await _fillWizard(tester, repo);
-        final done = find.text('Done');
-        await tester.tap(done);
-        await tester.tap(done, warnIfMissed: false);
+        final finish = find.text('Finish');
+        await tester.tap(finish);
+        await tester.tap(finish, warnIfMissed: false);
         gate.complete();
         await tester.pumpAndSettle();
         expect(repo.createCalls, 1);
       },
     );
 
-    testWidgets('successful Done closes only the wizard and keeps Inventory', (
+    testWidgets('successful Finish closes only the wizard and keeps Inventory', (
       tester,
     ) async {
       final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
       await openWizard(tester, repo);
       await _fillWizard(tester, repo);
-      await tester.tap(find.text('Done'));
+      await tester.tap(find.text('Finish'));
       await tester.pumpAndSettle();
 
       expect(repo.createCalls, 1);
@@ -486,30 +492,26 @@ void main() {
       });
       final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
       await openWizard(tester, repo);
-      // Tap the photo affordance; cancellation must not break the step.
-      final photoBtn = find.textContaining('photo', findRichText: true);
-      if (photoBtn.evaluate().isNotEmpty) {
-        await tester.tap(photoBtn.first);
-        await tester.pumpAndSettle();
-      }
-      expect(find.byType(TextField), findsWidgets);
+      // Tap Upload Image; cancellation must not break the step.
+      await tester.tap(find.text('Upload Image'));
+      await tester.pumpAndSettle();
+      expect(find.text('Product Name *'), findsOneWidget);
     });
   });
 }
 
-/// Fills wizard step 1: name, 'Kilograms' unit chip, bought + selling price.
+/// Fills wizard step 1: name, unit, bought + selling price.
 Future<void> _fillStep1(WidgetTester tester) async {
   var fields = find.byType(TextField);
   await tester.enterText(fields.at(0), 'Berbere');
-  await tester.tap(find.text('Kilograms'));
-  await tester.pumpAndSettle();
-  fields = find.byType(TextField);
-  await tester.enterText(fields.at(1), '80');
-  await tester.enterText(fields.at(2), '120');
+  await tester.enterText(fields.at(1), 'Kilograms');
+  await tester.enterText(fields.at(2), '80');
+  await tester.enterText(fields.at(3), '120');
   await tester.pumpAndSettle();
 }
 
-/// Drives the wizard through all three steps with valid input.
+/// Drives the two-step wizard with valid input: step 1 fields, reorder
+/// quantity, then one warehouse row with on-hand stock.
 Future<void> _fillWizard(
   WidgetTester tester,
   FakeInventoryRepository repo,
@@ -518,17 +520,20 @@ Future<void> _fillWizard(
   await tester.tap(find.text('Next'));
   await tester.pumpAndSettle();
 
-  // Step 2: pick the 'Main' store chip, enter on-hand quantity, advance.
-  await tester.tap(find.text('Main'));
-  await tester.pumpAndSettle();
+  // Step 2 "Units": Additional Information is expanded by default.
+  // Fields: SKU (auto), Reorder Quantity, Category.
   var fields = find.byType(TextField);
-  await tester.enterText(fields.last, '10');
-  await tester.pumpAndSettle();
-  await tester.tap(find.text('Next'));
+  await tester.enterText(fields.at(1), '2');
   await tester.pumpAndSettle();
 
-  // Step 3: reorder quantity.
+  // Added Quantities: append a row, pick the 'Main' warehouse, enter on-hand.
+  await tester.tap(find.text('Add Quantity of Warehouse'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Select Warehouse'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Main').last);
+  await tester.pumpAndSettle();
   fields = find.byType(TextField);
-  await tester.enterText(fields.last, '2');
+  await tester.enterText(fields.last, '10');
   await tester.pumpAndSettle();
 }

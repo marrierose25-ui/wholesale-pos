@@ -113,15 +113,13 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   // fails, retries must finish photo persistence instead of creating a duplicate.
   String? _createdProductId;
 
-  // Step 1 state
+  // Step 1 state — spec: free-text fields with autocomplete.
   final _nameController = TextEditingController();
   final List<String?> _images = List.filled(5, null); // up to 5 images
   final List<String?> _imageIds = List.filled(5, null);
   Future<void>? _existingImagesLoad;
   bool _imageLoadFailed = false;
-  String? _unit;
-  bool _customUnit = false;
-  final _customUnitController = TextEditingController();
+  final _unitController = TextEditingController();
   final _boughtController = TextEditingController();
   final _sellingController = TextEditingController();
   final _weightController = TextEditingController();
@@ -133,11 +131,13 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   // Step 2 state
   final _skuController = TextEditingController();
   final _reorderController = TextEditingController();
-  String? _category;
-  bool _customCategory = false;
-  final _customCategoryController = TextEditingController();
-  final Map<String, TextEditingController> _storeQtyControllers = {};
-  final Map<String, TextEditingController> _storeReorderControllers = {};
+  final _categoryController = TextEditingController();
+  bool _additionalInfoExpanded = false;
+
+  /// Spec "Added Quantities": each row pairs a warehouse dropdown with an
+  /// Onhand field; rows are appended by the "Add Quantity of Warehouse"
+  /// button and removed by the trash button.
+  final List<_StoreQtyRow> _qtyRows = [];
   List<Store> _stores = [];
   List<String> _existingUnits = [];
   List<String> _existingCategories = [];
@@ -156,22 +156,16 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   /// Edit mode is on when [widget.existingProduct] is set.
   bool get _editing => widget.existingProduct != null;
 
-  /// The store rows step 2 shows: every store on create, only stocked ones
-  /// on edit (a ledger write needs an existing stock row).
-  List<Store> get _storeRows => _editing
-      ? _stores.where((s) => _stockedStoreIds.contains(s.id)).toList()
-      : _stores;
-
   @override
   void initState() {
     super.initState();
     _stores = widget.stores;
     final existing = widget.existingProduct;
+    _additionalInfoExpanded = !_editing;
     if (existing != null) {
       _prefillFrom(existing);
       _existingImagesLoad = _loadExistingImages(existing.id);
     }
-    _initStoreControllers();
     _loadExistingUnitsAndCategories();
     _nameController.addListener(_onNameChanged);
   }
@@ -181,8 +175,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   void _prefillFrom(Product existing) {
     _nameController.text = existing.name;
     _skuController.text = existing.code;
-    _unit = existing.unit;
-    _category = existing.category;
+    _unitController.text = existing.unit;
+    _categoryController.text = existing.category ?? '';
     _boughtController.text = MoneyUtils.minorUnitsToString(
       existing.boughtPriceMinorUnits,
     );
@@ -202,16 +196,15 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   void dispose() {
     for (final c in [
       _nameController,
-      _customUnitController,
+      _unitController,
       _boughtController,
       _sellingController,
       _weightController,
       _descriptionController,
       _skuController,
       _reorderController,
-      _customCategoryController,
-      ..._storeQtyControllers.values,
-      ..._storeReorderControllers.values,
+      _categoryController,
+      for (final r in _qtyRows) r.qtyController,
     ]) {
       c.dispose();
     }
@@ -239,8 +232,6 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           for (final s in item.stocks) {
             _stockedStoreIds.add(s.storeId);
             _prefilledOnHand[s.storeId] = s.onHandMilliunits;
-            _storeQtyControllers[s.storeId]?.text =
-                MoneyUtils.milliunitsToString(s.onHandMilliunits);
             if (_reorderController.text.isEmpty) {
               _reorderController.text = MoneyUtils.milliunitsToString(
                 s.reorderMilliunits,
@@ -258,17 +249,31 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         if (!_editing && _skuController.text.isEmpty) {
           _autoGenerateSku();
         }
+        // Edit mode: one read-only quantity row per stocked store.
+        if (_editing && _qtyRows.isEmpty) {
+          for (final store in _stores) {
+            if (!_stockedStoreIds.contains(store.id)) continue;
+            final row = _StoreQtyRow(storeId: store.id, store: store);
+            row.qtyController.text = MoneyUtils.milliunitsToString(
+              _prefilledOnHand[store.id] ?? 0,
+            );
+            _qtyRows.add(row);
+          }
+        }
       });
     } catch (_) {
       // ignore - autocomplete is optional
     }
   }
 
-  void _initStoreControllers() {
-    for (final store in _stores) {
-      _storeQtyControllers[store.id] = TextEditingController();
-      _storeReorderControllers[store.id] = TextEditingController();
-    }
+  /// Stores that may still be picked on a row: every store minus the ones
+  /// already claimed by another row.
+  List<Store> _availableStoresFor(_StoreQtyRow row) {
+    final claimed = <String>{
+      for (final r in _qtyRows)
+        if (!identical(r, row) && r.storeId != null) r.storeId!,
+    };
+    return _stores.where((s) => !claimed.contains(s.id)).toList();
   }
 
   void _onNameChanged() {
@@ -283,12 +288,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     _skuController.text = 'SKU-${_nextSkuNumber.toString().padLeft(5, '0')}';
   }
 
-  String get _effectiveUnit =>
-      _customUnit ? _customUnitController.text.trim() : (_unit ?? '');
+  String get _effectiveUnit => _unitController.text.trim();
 
-  String get _effectiveCategory => _customCategory
-      ? _customCategoryController.text.trim()
-      : (_category ?? '');
+  String get _effectiveCategory => _categoryController.text.trim();
 
   bool get _step1Valid {
     if (_nameController.text.trim().isEmpty) return false;
@@ -299,25 +301,28 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     return MoneyUtils.stringToMinorUnits(_sellingController.text) != null;
   }
 
+  /// A quantity row counts when a warehouse is chosen AND the Onhand field
+  /// parses (a typed 0 is a valid association). Rows left completely empty
+  /// are ignored.
+  bool get _hasValidQtyRow {
+    for (final row in _qtyRows) {
+      if (row.storeId == null) continue;
+      if (MoneyUtils.stringToMilliunits(row.qtyController.text) != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool get _step2Valid {
-    if (_editing) return _skuController.text.trim().isNotEmpty;
     if (_skuController.text.trim().isEmpty) return false;
+    if (_editing) return true;
     if (MoneyUtils.stringToMilliunits(_reorderController.text) == null) {
       return false;
     }
-    // Create: at least one store must be explicitly assigned.
+    // Create: at least one warehouse row must be explicitly assigned.
     // A typed zero is a valid association and must be retained for store-delete integrity.
-    bool hasStock = false;
-    for (final store in _storeRows) {
-      final qty = MoneyUtils.stringToMilliunits(
-        _storeQtyControllers[store.id]?.text ?? '',
-      );
-      if (qty != null) {
-        hasStock = true;
-        break;
-      }
-    }
-    return hasStock;
+    return _hasValidQtyRow;
   }
 
   void _goNext() {
@@ -484,7 +489,6 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       if (!mounted) return;
       setState(() {
         _stores = stores;
-        _initStoreControllers();
       });
     } catch (e) {
       if (!mounted) return;
@@ -580,23 +584,22 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         updatedAt: now,
       );
 
+      // Spec: one Reorder Quantity applies to every added warehouse row.
+      final reorder =
+          MoneyUtils.stringToMilliunits(_reorderController.text) ?? 0;
       final storeStocks = <MultiStoreStock>[];
-      for (final store in _storeRows) {
-        final qty = MoneyUtils.stringToMilliunits(
-          _storeQtyControllers[store.id]?.text ?? '',
+      for (final row in _qtyRows) {
+        final storeId = row.storeId;
+        if (storeId == null) continue;
+        final qty = MoneyUtils.stringToMilliunits(row.qtyController.text);
+        if (qty == null) continue;
+        storeStocks.add(
+          MultiStoreStock(
+            storeId: storeId,
+            onHandMilliunits: qty,
+            reorderMilliunits: reorder,
+          ),
         );
-        final reorder = MoneyUtils.stringToMilliunits(
-          _storeReorderControllers[store.id]?.text ?? '',
-        );
-        if (qty != null) {
-          storeStocks.add(
-            MultiStoreStock(
-              storeId: store.id,
-              onHandMilliunits: qty,
-              reorderMilliunits: reorder ?? 0,
-            ),
-          );
-        }
       }
 
       await widget.repository.createProductWithStockMulti(
@@ -619,107 +622,98 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     }
   }
 
+  /// Spec step titles: `Inventory Item` then `Units` — no stepper dots.
+  static const _titles = ['Inventory Item', 'Units'];
+
+  void _handleBack() {
+    if (_saving) return;
+    if (_step > 0) {
+      _goBack();
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final titles = const ['Product', 'Stock & Category'];
-    return Scaffold(
+    return PopScope(
+      // System back must follow the same step rule as the app-bar button:
+      // step 2 returns to step 1 instead of discarding the draft. While
+      // saving, every pop is blocked.
+      canPop: _step == 0 && !_saving,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: Scaffold(
       backgroundColor: AppDesign.bg,
       appBar: AppBar(
         backgroundColor: AppDesign.bgElevated,
         elevation: 0,
         leading: IconButton(
-          icon: Icon(CupertinoIcons.xmark, color: AppDesign.textLo),
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
+          onPressed: _handleBack,
         ),
         title: Text(
-          _editing ? 'Edit product' : 'New product',
-          style: TextStyle(color: AppDesign.textHi, fontSize: 17),
+          _titles[_step],
+          style: TextStyle(
+            color: AppDesign.textHi,
+            fontSize: 16.5,
+            fontWeight: FontWeight.w600,
+            fontFamily: 'Outfit',
+          ),
         ),
+        centerTitle: true,
       ),
       body: SafeArea(
         child: Column(
           children: [
-            // Step indicator
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
-              child: Row(
-                children: [
-                  for (var i = 0; i < 2; i++) ...[
-                    if (i > 0) const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            height: 4,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(2),
-                              color: i <= _step
-                                  ? AppDesign.accent
-                                  : AppDesign.stroke,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '${i + 1}. ${titles[i]}',
-                            style: TextStyle(
-                              color: i == _step
-                                  ? AppDesign.textHi
-                                  : AppDesign.textFaint,
-                              fontSize: 11,
-                              fontWeight: i == _step
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
                 child: _step == 0 ? _buildStep1() : _buildStep2(),
               ),
             ),
-            // Footer buttons
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-              child: Row(
-                children: [
-                  if (_step > 0)
-                    Expanded(
-                      child: GlowButton(
-                        label: 'Back',
-                        height: 48,
-                        onPressed: _saving ? null : _goBack,
-                      ),
-                    ),
-                  if (_step > 0) const SizedBox(width: 12),
-                  Expanded(
-                    flex: 2,
-                    child: GlowButton(
-                      label: _step == 1
-                          ? (_saving
-                              ? 'Saving…'
-                              : (_createdProductId != null
-                                  ? 'Retry photos'
-                                  : 'Done'))
-                          : 'Next',
-                      height: 48,
-                      onPressed: _saving
-                          ? null
-                          : (_step == 1 ? _done : _goNext),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            _buildFooter(),
           ],
         ),
+      ),
+      ),
+    );
+  }
+
+  /// Spec footer: step 1 shows a full-width navy `Next`; step 2 shows
+  /// `Previous` (white pill, navy outline) beside `Finish` (green pill).
+  Widget _buildFooter() {
+    if (_step == 0) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+        child: GlowButton(
+          label: 'Next',
+          height: 50,
+          onPressed: _saving ? null : _goNext,
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+      child: Row(
+        children: [
+          Expanded(
+            child: _OutlinePillButton(
+              label: 'Previous',
+              onPressed: _saving ? null : _goBack,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            flex: 2,
+            child: _FinishButton(
+              saving: _saving,
+              label: _createdProductId != null ? 'Retry photos' : 'Finish',
+              onPressed: _saving ? null : _done,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -789,62 +783,118 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     );
   }
 
+  /// Unit autocomplete suggestions: every unit already in the catalogue
+  /// plus the built-in defaults (free text is always allowed).
+  List<String> get _unitOptions =>
+      <String>{..._existingUnits, ..._defaultUnits}.toList()..sort();
+
+  /// Spec step 1 `Inventory Item`: Upload Image button + thumbnails, then
+  /// Product Name | Unit Type and Bought Price | Selling Price in two
+  /// side-by-side rows. Edit mode adds the Status dropdown below prices.
   Widget _buildStep1() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Images - up to 5, reorderable
-        _fieldLabel('Images (up to 5)'),
+        _fieldLabel('Images(Up to 5 images)'),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [for (int i = 0; i < 5; i++) _buildImageSlot(i)],
-        ),
-        const SizedBox(height: 20),
-
-        _fieldLabel('Item name *'),
-        _textField(
-          controller: _nameController,
-          hint: 'e.g. Berbere 1kg',
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 16),
-
-        _fieldLabel('Unit *'),
-        _buildUnitSelector(),
-        if (_customUnit) ...[
+        _buildUploadImageButton(),
+        if (_images.any((i) => i != null)) ...[
           const SizedBox(height: 10),
-          _textField(
-            controller: _customUnitController,
-            hint: 'Custom unit',
-            onChanged: (_) => setState(() {}),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (var i = 0; i < _images.length; i++)
+                if (_images[i] != null) _buildImageThumb(i),
+            ],
           ),
         ],
-        const SizedBox(height: 16),
+        const SizedBox(height: 20),
 
-        _fieldLabel('Bought price *'),
-        _textField(
-          controller: _boughtController,
-          hint: '0.00',
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _fieldLabel('Product Name *'),
+                  _textField(
+                    controller: _nameController,
+                    hint: 'Enter product name',
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _fieldLabel('Unit Type *'),
+                  _SuggestionField(
+                    controller: _unitController,
+                    hint: 'Enter unit type',
+                    options: _unitOptions,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ],
+              ),
+            ),
           ],
-          onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 16),
 
-        _fieldLabel('Selling price *'),
-        _textField(
-          controller: _sellingController,
-          hint: '0.00',
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _fieldLabel('Bought Price *'),
+                  _textField(
+                    controller: _boughtController,
+                    hint: 'Enter bought price',
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                    ],
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _fieldLabel('Selling Price *'),
+                  _textField(
+                    controller: _sellingController,
+                    hint: 'Enter selling price',
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                    ],
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ],
+              ),
+            ),
           ],
-          onChanged: (_) => setState(() {}),
         ),
+        if (_editing) ...[
+          const SizedBox(height: 16),
+          _fieldLabel('Status'),
+          _buildStatusDropdown(),
+        ],
         const SizedBox(height: 16),
         _fieldLabel('Weight (optional)'),
         _textField(
@@ -865,63 +915,167 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     );
   }
 
-  Widget _buildUnitSelector() {
-    final allUnits = <String>{..._existingUnits, ..._defaultUnits}.toList()
-      ..sort();
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final u in allUnits)
-          Pressable(
-            onTap: () => setState(() {
-              _customUnit = false;
-              _unit = u;
-            }),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-                color: !_customUnit && _unit == u
-                    ? AppDesign.accent.withValues(alpha: 0.15)
-                    : AppDesign.cardSoft,
-                border: Border.all(
-                  color: !_customUnit && _unit == u
-                      ? AppDesign.accent
-                      : AppDesign.stroke,
-                ),
+  /// Spec edit-only Status dropdown: green check `Active` / red cross
+  /// `Inactive`, colored text on the selected option.
+  Widget _buildStatusDropdown() {
+    return PopupMenuButton<bool>(
+      onSelected: (active) => setState(() => _isActive = active),
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: true,
+          child: Row(
+            children: [
+              Icon(
+                CupertinoIcons.checkmark_circle_fill,
+                size: 18,
+                color: AppDesign.success,
               ),
-              child: Text(
-                u,
+              const SizedBox(width: 10),
+              Text(
+                'Active',
                 style: TextStyle(
-                  color: !_customUnit && _unit == u
-                      ? AppDesign.accent
-                      : AppDesign.textLo,
-                  fontSize: 13,
+                  color: AppDesign.success,
                   fontWeight: FontWeight.w600,
                 ),
               ),
-            ),
+            ],
           ),
-        Pressable(
-          onTap: () => setState(() => _customUnit = true),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-              color: _customUnit
-                  ? AppDesign.accent.withValues(alpha: 0.15)
-                  : AppDesign.cardSoft,
-              border: Border.all(
-                color: _customUnit ? AppDesign.accent : AppDesign.stroke,
+        ),
+        PopupMenuItem(
+          value: false,
+          child: Row(
+            children: [
+              Icon(
+                CupertinoIcons.xmark_circle_fill,
+                size: 18,
+                color: AppDesign.danger,
               ),
+              const SizedBox(width: 10),
+              Text(
+                'Inactive',
+                style: TextStyle(
+                  color: AppDesign.danger,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+      child: Container(
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: AppDesign.cardSoft,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppDesign.stroke),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              _isActive
+                  ? CupertinoIcons.checkmark_circle_fill
+                  : CupertinoIcons.xmark_circle_fill,
+              size: 16,
+              color: _isActive ? AppDesign.success : AppDesign.danger,
             ),
-            child: Text(
-              'Other…',
+            const SizedBox(width: 8),
+            Text(
+              _isActive ? 'Active' : 'Inactive',
               style: TextStyle(
-                color: _customUnit ? AppDesign.accent : AppDesign.textLo,
+                color: _isActive ? AppDesign.success : AppDesign.danger,
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Icon(
+              CupertinoIcons.chevron_down,
+              size: 14,
+              color: AppDesign.textLo,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Spec "Upload Image" button: full-width, white fill, navy outline,
+  /// image icon. Fills the first empty of the five image slots.
+  Widget _buildUploadImageButton() {
+    return Pressable(
+      onTap: _saving ? null : _pickFirstImage,
+      child: Container(
+        height: 48,
+        decoration: BoxDecoration(
+          color: AppDesign.card,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppDesign.textHi),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              CupertinoIcons.photo,
+              size: 18,
+              color: AppDesign.textHi,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              'Upload Image',
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                fontFamily: 'Outfit',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _pickFirstImage() {
+    final index = _images.indexWhere((i) => i == null);
+    if (index < 0) return; // all five slots full
+    _pickImage(index);
+  }
+
+  Widget _buildImageThumb(int index) {
+    final image = _images[index]!;
+    return Stack(
+      children: [
+        Container(
+          width: 72,
+          height: 72,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppDesign.stroke),
+            image: DecorationImage(
+              image: MemoryImage(base64Decode(image)),
+              fit: BoxFit.cover,
+            ),
+          ),
+        ),
+        Positioned(
+          right: 0,
+          top: 0,
+          child: InkWell(
+            onTap: () => _removeImage(index),
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppDesign.danger.withValues(alpha: 0.9),
+              ),
+              child: const Icon(
+                CupertinoIcons.xmark,
+                size: 12,
+                color: Colors.white,
               ),
             ),
           ),
@@ -930,166 +1084,143 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     );
   }
 
-  Widget _buildImageSlot(int index) {
-    final image = _images[index];
-    final hasImage = image != null;
-
-    if (hasImage) {
-      return Stack(
-        children: [
-          Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppDesign.stroke),
-              image: DecorationImage(
-                image: MemoryImage(base64Decode(image)),
-                fit: BoxFit.cover,
-              ),
-            ),
-          ),
-          Positioned(
-            right: 0,
-            top: 0,
-            child: InkWell(
-              onTap: () => _removeImage(index),
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppDesign.danger.withValues(alpha: 0.9),
-                ),
-                child: const Icon(
-                  CupertinoIcons.xmark,
-                  size: 12,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ),
-          // Drag handle for reordering (simplified - tap to move left)
-          if (index > 0)
-            Positioned(
-              left: 0,
-              top: 0,
-              child: InkWell(
-                onTap: () {
-                  setState(() {
-                    final temp = _images[index];
-                    _images[index] = _images[index - 1];
-                    _images[index - 1] = temp;
-                    final tempId = _imageIds[index];
-                    _imageIds[index] = _imageIds[index - 1];
-                    _imageIds[index - 1] = tempId;
-                  });
-                },
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: 22,
-                  height: 22,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: AppDesign.accent.withValues(alpha: 0.9),
-                  ),
-                  child: const Icon(
-                    CupertinoIcons.chevron_left,
-                    size: 12,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      );
-    }
-
-    // Empty slot
-    return Pressable(
-      onTap: () => _pickImage(index),
-      child: Container(
-        width: 72,
-        height: 72,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppDesign.stroke, style: BorderStyle.solid),
-          color: AppDesign.cardSoft,
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(CupertinoIcons.photo, size: 24, color: AppDesign.textFaint),
-            const SizedBox(height: 2),
-            Text(
-              'Add',
-              style: TextStyle(color: AppDesign.textFaint, fontSize: 10),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
+  /// Spec step 2 `Units`: collapsible "Additional Information" panel
+  /// (Product No + Reorder Quantity | Category), then "Added Quantities"
+  /// warehouse/on-hand rows.
   Widget _buildStep2() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // SKU (auto-generated, editable)
-        _fieldLabel('SKU'),
-        _textField(
-          controller: _skuController,
-          hint: 'Auto-generated sequential SKU',
-        ),
-        const SizedBox(height: 16),
-
-        // Category autocomplete
-        _fieldLabel('Category'),
-        _buildCategorySelector(),
-        if (_customCategory) ...[
-          const SizedBox(height: 10),
-          _textField(
-            controller: _customCategoryController,
-            hint: 'New category name',
-            onChanged: (_) => setState(() {}),
-          ),
-        ],
-        const SizedBox(height: 16),
-
-        if (_editing) ...[
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: Text('Active item', style: TextStyle(color: AppDesign.textHi)),
-            subtitle: Text(
-              _isActive ? 'Visible in inventory and sales.' : 'Hidden from normal inventory and sales selection.',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+        // Additional Information — expandable panel per spec
+        Pressable(
+          onTap: () =>
+              setState(() => _additionalInfoExpanded = !_additionalInfoExpanded),
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: AppDesign.cardSoft,
+              borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+              border: Border.all(color: AppDesign.stroke),
             ),
-            value: _isActive,
-            onChanged: (value) => setState(() => _isActive = value),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Additional Information',
+                  style: TextStyle(
+                    color: AppDesign.textHi,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'Outfit',
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(
+                  _additionalInfoExpanded
+                      ? CupertinoIcons.chevron_up
+                      : CupertinoIcons.chevron_down,
+                  size: 14,
+                  color: AppDesign.textLo,
+                ),
+              ],
+            ),
           ),
+        ),
+        if (_additionalInfoExpanded) ...[
           const SizedBox(height: 12),
-        ] else ...[
-          _fieldLabel('Reorder quantity *'),
-          _textField(
-            controller: _reorderController,
-            hint: '0 — alert when stock falls to this level',
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [
-              FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-            ],
-            onChanged: (_) => setState(() {}),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppDesign.card,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppDesign.stroke),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _fieldLabel('Product No *'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _textField(
+                        controller: _skuController,
+                        hint: 'SKU',
+                        enabled: _editing,
+                      ),
+                    ),
+                    if (!_editing) ...[
+                      const SizedBox(width: 8),
+                      Pressable(
+                        onTap: _refreshSku,
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppDesign.cardSoft,
+                            border: Border.all(color: AppDesign.stroke),
+                          ),
+                          child: Icon(
+                            CupertinoIcons.arrow_clockwise,
+                            size: 18,
+                            color: AppDesign.accent,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _fieldLabel('Reorder Quantity *'),
+                          _textField(
+                            controller: _reorderController,
+                            hint: 'Enter reorder qua...',
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                RegExp(r'[\d.,]'),
+                              ),
+                            ],
+                            onChanged: (_) => setState(() {}),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _fieldLabel('Category'),
+                          _SuggestionField(
+                            controller: _categoryController,
+                            hint: 'Enter category',
+                            options: _existingCategories,
+                            onChanged: (_) => setState(() {}),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 8),
-          Text(
-            'At this quantity the product is marked at reorder level; below it, marked as low stock in the inventory list.',
-            style: TextStyle(color: AppDesign.textFaint, fontSize: 12),
-          ),
-          const SizedBox(height: 20),
         ],
+        const SizedBox(height: 20),
 
-        // Multi-store quantity rows
-        _fieldLabel(_editing ? 'Stock per store' : 'Opening stock per store *'),
+        // Added Quantities — warehouse / onhand rows
+        _fieldLabel('Added Quantities'),
         if (!_editing && _stores.isEmpty)
           Container(
             padding: const EdgeInsets.all(16),
@@ -1115,158 +1246,488 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
               ],
             ),
           )
-        else if (_editing && _storeRows.isEmpty)
+        else ...[
+          // Column headings per spec
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              'This product has no stock rows yet. Catalog changes are '
-              'saved; per-store stock is tracked in Store Inventory.',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-            ),
-          )
-        else
-          Column(
-            children: [
-              for (final store in _storeRows) ...[
-                _buildStoreQtyRow(store),
-                if (store != _storeRows.last) const SizedBox(height: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Warehouse',
+                    style: TextStyle(
+                      color: AppDesign.textFaint,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 120,
+                  child: Text(
+                    'Onhand',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      color: AppDesign.textFaint,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 40),
               ],
-            ],
+            ),
           ),
+          const SizedBox(height: 6),
+          if (_qtyRows.isEmpty && _editing)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'This product has no stock rows yet. Catalog changes are '
+                'saved; per-store stock is tracked in Store Inventory.',
+                style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+              ),
+            )
+          else
+            for (var i = 0; i < _qtyRows.length; i++) ...[
+              _buildQtyRow(_qtyRows[i]),
+              if (i < _qtyRows.length - 1) const SizedBox(height: 10),
+            ],
+          if (!_editing &&
+              _stores.any(
+                (s) => !_qtyRows.any((r) => r.storeId == s.id),
+              )) ...[
+            const SizedBox(height: 10),
+            _buildAddQuantityButton(),
+          ],
+        ],
         _errorText(_step2Error),
       ],
     );
   }
 
-  Widget _buildCategorySelector() {
-    final allCategories = <String>{..._existingCategories}.toList()..sort();
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final cat in allCategories)
-          Pressable(
-            onTap: () => setState(() {
-              _customCategory = false;
-              _category = cat;
-            }),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-                color: !_customCategory && _category == cat
-                    ? AppDesign.accent.withValues(alpha: 0.15)
-                    : AppDesign.cardSoft,
-                border: Border.all(
-                  color: !_customCategory && _category == cat
-                      ? AppDesign.accent
-                      : AppDesign.stroke,
-                ),
-              ),
-              child: Text(
-                cat,
-                style: TextStyle(
-                  color: !_customCategory && _category == cat
-                      ? AppDesign.accent
-                      : AppDesign.textLo,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-        Pressable(
-          onTap: () => setState(() => _customCategory = true),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-              color: _customCategory
-                  ? AppDesign.accent.withValues(alpha: 0.15)
-                  : AppDesign.cardSoft,
-              border: Border.all(
-                color: _customCategory ? AppDesign.accent : AppDesign.stroke,
-              ),
-            ),
-            child: Text(
-              'New category…',
+  /// Spec "Add Quantity of Warehouse": light-green outlined button that
+  /// appends a warehouse/on-hand row.
+  Widget _buildAddQuantityButton() {
+    return Pressable(
+      onTap: () => setState(() {
+        _qtyRows.add(_StoreQtyRow());
+      }),
+      child: Container(
+        height: 46,
+        decoration: BoxDecoration(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppDesign.success),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(CupertinoIcons.add, size: 16, color: AppDesign.success),
+            const SizedBox(width: 6),
+            Text(
+              'Add Quantity of Warehouse',
               style: TextStyle(
-                color: _customCategory ? AppDesign.accent : AppDesign.textLo,
+                color: AppDesign.success,
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
+                fontFamily: 'Outfit',
               ),
             ),
-          ),
+          ],
         ),
-      ],
+      ),
     );
   }
 
-  // shortcut: per-store reorder level is editable-looking in edit mode but
-  // not persisted — no contract write path for stock rows post-create.
-  // Upgrade when the stock-row update method lands.
-  Widget _buildStoreQtyRow(Store store) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppDesign.card,
-        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-        border: Border.all(color: AppDesign.stroke),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(CupertinoIcons.bag, size: 16, color: AppDesign.textLo),
-              const SizedBox(width: 8),
-              Text(
-                store.name,
+  /// One spec row: `Select Warehouse` dropdown | Onhand numeric input |
+  /// round trash button. Edit mode renders the stocked stores read-only.
+  Widget _buildQtyRow(_StoreQtyRow row) {
+    if (_editing) {
+      final store = row.store ??
+          _stores.where((s) => s.id == row.storeId).firstOrNull;
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppDesign.card,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppDesign.stroke),
+        ),
+        child: Row(
+          children: [
+            Icon(CupertinoIcons.bag, size: 16, color: AppDesign.textLo),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                store?.name ?? row.storeId ?? '—',
                 style: TextStyle(
                   color: AppDesign.textHi,
-                  fontSize: 14,
+                  fontSize: 13.5,
                   fontWeight: FontWeight.w600,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (_editing)
-            Text(
-              'On hand: ${_storeQtyControllers[store.id]?.text ?? '—'}',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-            )
-          else
-            Row(
-              children: [
-                Expanded(
-                  child: _textField(
-                    controller: _storeQtyControllers[store.id]!,
-                    hint: 'Qty on hand',
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                    ],
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _textField(
-                    controller: _storeReorderControllers[store.id]!,
-                    hint: 'Reorder level',
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                    ],
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ),
-              ],
             ),
+            Text(
+              row.qtyController.text.isEmpty ? '0.0' : row.qtyController.text,
+              style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final available = _availableStoresFor(row);
+    final selectedStore = _stores
+        .where((s) => s.id == row.storeId)
+        .firstOrNull;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppDesign.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppDesign.stroke),
+      ),
+      child: Row(
+        children: [
+          // Warehouse dropdown
+          PopupMenuButton<String>(
+            onSelected: (id) => setState(() => row.storeId = id),
+            itemBuilder: (_) => [
+              for (final s in available)
+                PopupMenuItem(
+                  value: s.id,
+                  child: Text(
+                    s.name,
+                    style: TextStyle(color: AppDesign.textHi, fontSize: 13),
+                  ),
+                ),
+            ],
+            child: Container(
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: AppDesign.cardSoft,
+                borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+                border: Border.all(color: AppDesign.stroke),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    CupertinoIcons.bag,
+                    size: 14,
+                    color: AppDesign.textLo,
+                  ),
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 140),
+                    child: Text(
+                      selectedStore?.name ?? 'Select Warehouse',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selectedStore == null
+                            ? AppDesign.textFaint
+                            : AppDesign.textHi,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    CupertinoIcons.chevron_down,
+                    size: 12,
+                    color: AppDesign.textLo,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          // Onhand input
+          Expanded(
+            child: _textField(
+              controller: row.qtyController,
+              hint: '0.0',
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+              ],
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+          const SizedBox(width: 10),
+          // Trash removes the row
+          Pressable(
+            onTap: () => setState(() {
+              _qtyRows.remove(row);
+              row.dispose();
+            }),
+            child: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppDesign.danger.withValues(alpha: 0.12),
+              ),
+              child: Icon(
+                CupertinoIcons.trash,
+                size: 15,
+                color: AppDesign.danger,
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 
+  /// Regenerates the SKU (create mode only — the field is read-only-free
+  /// in edit, so the refresh button is not shown there).
+  void _refreshSku() {
+    if (_editing || !_skuCounterReady) return;
+    setState(() {
+      _nextSkuNumber++;
+      _skuController.text =
+          'SKU-${_nextSkuNumber.toString().padLeft(5, '0')}';
+    });
+  }
+}
+
+/// One editable warehouse/on-hand row in the "Added Quantities" section.
+class _StoreQtyRow {
+  String? storeId;
+  final Store? store;
+  final TextEditingController qtyController = TextEditingController();
+
+  _StoreQtyRow({this.storeId, this.store});
+
+  void dispose() => qtyController.dispose();
+}
+
+/// White pill with a navy outline — the spec's `Previous` button.
+class _OutlinePillButton extends StatelessWidget {
+  final String label;
+  final VoidCallback? onPressed;
+
+  const _OutlinePillButton({required this.label, this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    return Pressable(
+      onTap: onPressed,
+      child: Container(
+        height: 50,
+        decoration: BoxDecoration(
+          color: AppDesign.card,
+          borderRadius: BorderRadius.circular(AppDesign.radiusButton),
+          border: Border.all(color: AppDesign.textHi),
+        ),
+        child: Center(
+          child: Opacity(
+            opacity: enabled ? 1 : 0.5,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                fontFamily: 'Outfit',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Green `Finish` pill; while saving it greys out with a spinner (spec).
+class _FinishButton extends StatelessWidget {
+  final bool saving;
+  final String label;
+  final VoidCallback? onPressed;
+
+  const _FinishButton({
+    required this.saving,
+    required this.label,
+    this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: onPressed,
+      child: Container(
+        height: 50,
+        decoration: BoxDecoration(
+          color: saving ? AppDesign.cardSoft : AppDesign.success,
+          borderRadius: BorderRadius.circular(AppDesign.radiusButton),
+        ),
+        child: Center(
+          child: saving
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CupertinoActivityIndicator(
+                      color: AppDesign.textHi,
+                      radius: 9,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Saving…',
+                      style: TextStyle(
+                        color: AppDesign.textHi,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                        fontFamily: 'Outfit',
+                      ),
+                    ),
+                  ],
+                )
+              : Text(
+                  label,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                    fontFamily: 'Outfit',
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Text field with a suggestion popup — the spec's autocomplete for
+/// Unit Type and Category (Amharic input is free text; suggestions only
+/// help). Options appear while the field is focused and the query matches.
+class _SuggestionField extends StatefulWidget {
+  final TextEditingController controller;
+  final String hint;
+  final List<String> options;
+  final ValueChanged<String>? onChanged;
+
+  const _SuggestionField({
+    required this.controller,
+    required this.hint,
+    required this.options,
+    this.onChanged,
+  });
+
+  @override
+  State<_SuggestionField> createState() => _SuggestionFieldState();
+}
+
+class _SuggestionFieldState extends State<_SuggestionField> {
+  final _focusNode = FocusNode();
+  bool _showSuggestions = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(() {
+      setState(() => _showSuggestions = _focusNode.hasFocus);
+    });
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  List<String> get _matches {
+    final q = widget.controller.text.trim().toLowerCase();
+    if (q.isEmpty) return const [];
+    return widget.options
+        .where((o) => o.toLowerCase().contains(q))
+        .take(6)
+        .toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = _showSuggestions ? _matches : const <String>[];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: widget.controller,
+          focusNode: _focusNode,
+          onChanged: (v) {
+            setState(() {});
+            widget.onChanged?.call(v);
+          },
+          style: TextStyle(color: AppDesign.textHi, fontSize: 15),
+          decoration: InputDecoration(
+            hintText: widget.hint,
+            hintStyle: TextStyle(color: AppDesign.textFaint),
+            filled: true,
+            fillColor: AppDesign.cardSoft,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppDesign.radiusCardSm),
+              borderSide: BorderSide(color: AppDesign.stroke),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppDesign.radiusCardSm),
+              borderSide: BorderSide(color: AppDesign.stroke),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(AppDesign.radiusCardSm),
+              borderSide: BorderSide(color: AppDesign.accent, width: 1.5),
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 14,
+            ),
+          ),
+        ),
+        if (matches.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.only(top: 4),
+            constraints: const BoxConstraints(maxHeight: 180),
+            decoration: BoxDecoration(
+              color: AppDesign.card,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppDesign.stroke),
+              boxShadow: AppDesign.cardShadow(),
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final option in matches)
+                  InkWell(
+                    onTap: () {
+                      widget.controller.text = option;
+                      _focusNode.unfocus();
+                      setState(() {});
+                      widget.onChanged?.call(option);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      child: Text(
+                        option,
+                        style: TextStyle(
+                          color: AppDesign.textHi,
+                          fontSize: 13.5,
+                          fontFamily: 'Outfit',
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
 }

@@ -1149,6 +1149,9 @@ class _MainLayoutState extends State<MainLayout> {
         stockOperationsRepository: nativeBackend.stockOperations,
         productRepository: nativeBackend.products,
         productImageRepository: nativeBackend.productImages,
+        purchaseOrderRepository: nativeBackend.purchaseOrders,
+        purchaseReceiptRepository: nativeBackend.purchaseReceipts,
+        directPurchaseRepository: nativeBackend.directPurchases,
         onDataChanged: _onInventoryDataChanged,
       ),
     );

@@ -354,8 +354,10 @@ class SqfliteInventoryRepository
       }
     }
 
-    // Build the where clause for distinct products
-    final whereParts = <String>['p.deleted_at IS NULL'];
+    // Build the where clause for distinct products. Products have no
+    // deleted_at column — visibility is governed by is_active, which the
+    // screen filters client-side.
+    final whereParts = <String>[];
     final whereArgs = <Object>[];
     // Every listed product must have at least one live stock row.
     if (storeId == null) {

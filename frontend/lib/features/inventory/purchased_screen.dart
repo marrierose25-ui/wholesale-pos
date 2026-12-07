@@ -9,7 +9,7 @@ import 'package:pos_core/inventory.dart';
 
 import '../../core/theme/app_design.dart';
 import '../../core/utils/date_formatter.dart';
-import '../purchasing/purchasing_screen.dart';
+import '../purchasing/new_purchase_screen.dart';
 
 /// Purchased tab (Purchase History) per the reference UI spec.
 ///
@@ -75,8 +75,9 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   int _directOffset = 0;
   bool _directPurchasesHaveMore = true;
 
-  Map<String, String> _supplierNames = {};
+  Map<String, Supplier> _suppliers = {};
   Map<String, Product> _products = {};
+  final Set<String> _expandedPurchases = {};
   int _refreshSequence = 0;
   Timer? _searchDebounce;
 
@@ -254,12 +255,12 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     }
     try {
       final results = await Future.wait([
-        _loadSupplierNames(),
+        _loadSuppliers(),
         _loadProductNames(),
       ]);
       if (!mounted || sequence != _refreshSequence) return;
 
-      _supplierNames = results[0] as Map<String, String>;
+      _suppliers = results[0] as Map<String, Supplier>;
       _products = results[1] as Map<String, Product>;
 
       // Fetch only the first page from each available source on open/refresh.
@@ -281,12 +282,12 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     }
   }
 
-  Future<Map<String, String>> _loadSupplierNames() async {
+  Future<Map<String, Supplier>> _loadSuppliers() async {
     final repo = widget.supplierRepository;
     if (repo == null) return {};
     try {
       final suppliers = await repo.getSuppliers();
-      return {for (final s in suppliers) s.id: s.name};
+      return {for (final s in suppliers) s.id: s};
     } catch (_) {
       return {};
     }
@@ -319,15 +320,22 @@ class PurchasedScreenState extends State<PurchasedScreen> {
           productId: line.productId,
           productName: line.productName,
           qty: MoneyUtils.milliunitsToString(line.quantityMilliunits),
+          unit: line.unit,
           receivedQty: MoneyUtils.milliunitsToString(line.quantityMilliunits),
           unitPriceMinorUnits: line.unitCostMinorUnits,
+          lineTotalMinorUnits: line.lineTotalMinorUnits,
         ),
     ];
+    final date = purchase.purchasedAt;
     return PurchaseRecord(
       id: purchase.id,
+      reference: 'DP-${purchase.id.substring(0, purchase.id.length < 8 ? purchase.id.length : 8).toUpperCase()}',
       supplierName: 'Direct purchase',
+      supplierPhone: null,
       storeId: purchase.storeId,
-      date: purchase.purchasedAt,
+      date: date,
+      startDate: date,
+      endDate: date,
       status: PurchaseStatus.completed,
       isDirectPurchase: true,
       paymentMethod: purchase.paymentMethod.toUpperCase(),
@@ -345,15 +353,24 @@ class PurchasedScreenState extends State<PurchasedScreen> {
           productId: line.productId,
           productName: _products[line.productId]?.name ?? line.productId,
           qty: MoneyUtils.milliunitsToString(line.orderedMilliunits),
+          unit: _products[line.productId]?.unit ?? '',
           receivedQty: MoneyUtils.milliunitsToString(line.receivedMilliunits),
           unitPriceMinorUnits: line.unitCostMinorUnits,
+          lineTotalMinorUnits: line.lineTotalMinorUnits,
         ),
     ];
+    final supplier = _suppliers[order.supplierId];
+    final orderDate = order.submittedAt ?? order.createdAt;
+    final endDate = order.completedAt ?? orderDate;
     return PurchaseRecord(
       id: order.id,
-      supplierName: _supplierNames[order.supplierId] ?? order.supplierId,
+      reference: 'PO-${order.id.substring(0, order.id.length < 8 ? order.id.length : 8).toUpperCase()}',
+      supplierName: supplier?.name ?? order.supplierId,
+      supplierPhone: supplier?.phone,
       storeId: order.storeId,
-      date: order.submittedAt ?? order.createdAt,
+      date: orderDate,
+      startDate: orderDate,
+      endDate: endDate,
       status: switch (order.status) {
         PurchaseOrderStatus.fullyReceived => PurchaseStatus.completed,
         PurchaseOrderStatus.partiallyReceived => PurchaseStatus.partial,
@@ -475,8 +492,8 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            // Date filter chips
-            _buildDateFilterChips(),
+            // Date filter chip row
+            _buildDateChipRow(),
             // Search bar
             _buildSearchBar(),
             // Purchase list
@@ -524,133 +541,216 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       floatingActionButton: _canOpenPurchasing
           ? FloatingActionButton(
               tooltip: 'New purchase',
-              onPressed: _openPurchasing,
-              backgroundColor: AppDesign.accent,
-              foregroundColor: AppDesign.onBlue,
+              // Unique hero tag: sibling tabs share one route subtree.
+              heroTag: 'purchased-new-fab',
+              onPressed: _openNewPurchase,
+              backgroundColor: const Color(0xFF1E9E5A),
+              foregroundColor: Colors.white,
               child: const Icon(CupertinoIcons.add, size: 24),
             )
           : null,
     );
   }
 
+  /// The "+" button opens the single-screen New Purchase form — the
+  /// reference flow. It needs the catalogue, the stores and the direct
+  /// purchase write boundary; without them the FAB stays hidden.
   bool get _canOpenPurchasing =>
-      widget.supplierRepository != null &&
-      widget.purchaseOrderRepository != null &&
-      widget.purchaseReceiptRepository != null &&
+      widget.directPurchaseRepository != null &&
       widget.inventoryRepository != null &&
       widget.productRepository != null;
 
-  Future<void> _openPurchasing() async {
-    final suppliers = widget.supplierRepository;
-    final orders = widget.purchaseOrderRepository;
-    final receipts = widget.purchaseReceiptRepository;
+  Future<void> _openNewPurchase() async {
+    final direct = widget.directPurchaseRepository;
     final inventory = widget.inventoryRepository;
     final products = widget.productRepository;
-    if (suppliers == null ||
-        orders == null ||
-        receipts == null ||
-        inventory == null ||
-        products == null) {
-      return;
-    }
-    await Navigator.of(context).push(
+    if (direct == null || inventory == null || products == null) return;
+    final posted = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => PurchasingScreen(
-          supplierRepository: suppliers,
-          purchaseOrderRepository: orders,
-          purchaseReceiptRepository: receipts,
-          inventoryRepository: inventory,
+        builder: (_) => NewPurchaseScreen(
           productRepository: products,
-          directPurchaseRepository: widget.directPurchaseRepository,
-          currentUser: widget.currentUser,
+          inventoryRepository: inventory,
+          repository: direct,
+          userId: widget.currentUser.id,
           onDataChanged: widget.onDataChanged,
         ),
       ),
     );
-    if (mounted) await _refreshPurchases(silent: true);
+    if (!mounted) return;
+    await _refreshPurchases(silent: true);
+    if (posted == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Purchase recorded.')),
+      );
+    }
   }
 
-  Widget _buildDateFilterChips() {
-    final filters = [
-      DateFilter.today,
-      DateFilter.thisWeek,
-      DateFilter.thisMonth,
-    ];
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+
+
+  /// Mint-green date filter chip next to the screen title, per the reference
+  /// Purchased screen. Tapping opens a sheet with the preset ranges and a
+  /// custom range picker.
+  Widget _buildDateChipRow() {
+    final label = switch (_selectedDateFilter) {
+      DateFilter.today => 'Today',
+      DateFilter.thisWeek => 'This Week',
+      DateFilter.thisMonth => 'This Month',
+      DateFilter.custom =>
+        _customStartDate != null && _customEndDate != null
+            ? '${formatAddisDate(_customStartDate!)} – ${formatAddisDate(_customEndDate!)}'
+            : 'Custom',
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Row(
         children: [
-          ...filters.map((filter) {
-            final selected = _selectedDateFilter == filter;
-            return Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: FilterChip(
-                label: Text(
-                  filter.label,
-                  style: TextStyle(
-                    color: selected ? Colors.white : AppDesign.textHi,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: 'Outfit',
+          GestureDetector(
+            onTap: _showDateFilterSheet,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 7,
+              ),
+              decoration: BoxDecoration(
+                color: const Color(0xFFD9F2E4),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFB7E4C7)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    CupertinoIcons.calendar,
+                    size: 14,
+                    color: const Color(0xFF1E7A46),
                   ),
-                ),
-                selected: selected,
-                onSelected: (_) {
-                  setState(() {
-                    _selectedDateFilter = filter;
-                    _customStartDate = null;
-                    _customEndDate = null;
-                  });
-                  _refreshPurchases();
-                },
-                backgroundColor: AppDesign.cardSoft,
-                selectedColor: const Color(0xFF1F6FD0),
-                checkmarkColor: Colors.white,
-                side: BorderSide(color: AppDesign.stroke),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
-                ),
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      color: Color(0xFF1E7A46),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'Outfit',
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(
+                    CupertinoIcons.chevron_down,
+                    size: 11,
+                    color: Color(0xFF1E7A46),
+                  ),
+                ],
               ),
-            );
-          }),
-          // Custom date chip
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ActionChip(
-              label: Text(
-                _selectedDateFilter == DateFilter.custom
-                    ? 'Custom: ${_customStartDate != null ? formatAddisDate(_customStartDate!) : 'Start'} – ${_customEndDate != null ? formatAddisDate(_customEndDate!) : 'End'}'
-                    : 'Custom',
-                style: TextStyle(
-                  color: _selectedDateFilter == DateFilter.custom
-                      ? Colors.white
-                      : AppDesign.textHi,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  fontFamily: 'Outfit',
-                ),
-              ),
-              onPressed: _showCustomDatePicker,
-              backgroundColor: _selectedDateFilter == DateFilter.custom
-                  ? const Color(0xFF1F6FD0)
-                  : AppDesign.cardSoft,
-              side: BorderSide(color: AppDesign.stroke),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
+          ),
+          const Spacer(),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            icon: Icon(
+              CupertinoIcons.ellipsis,
+              color: AppDesign.textHi,
+              size: 20,
+            ),
+            onSelected: (value) {
+              if (value == 'refresh') _refreshPurchases();
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'refresh',
+                child: Text('Refresh'),
+              ),
+            ],
           ),
         ],
       ),
+    );
+  }
+
+  void _showDateFilterSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (sheetContext) {
+        Widget option(String label, DateFilter filter, {bool custom = false}) {
+          final selected = _selectedDateFilter == filter;
+          return ListTile(
+            dense: true,
+            title: Text(
+              label,
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontSize: 14,
+                fontWeight:
+                    selected ? FontWeight.w600 : FontWeight.w400,
+                fontFamily: 'Outfit',
+              ),
+            ),
+            trailing: selected
+                ? Icon(
+                    CupertinoIcons.check_mark,
+                    size: 18,
+                    color: AppDesign.accent,
+                  )
+                : null,
+            onTap: () {
+              Navigator.pop(sheetContext);
+              if (custom) {
+                _showCustomDatePicker();
+                return;
+              }
+              setState(() {
+                _selectedDateFilter = filter;
+                _customStartDate = null;
+                _customEndDate = null;
+              });
+              _refreshPurchases();
+            },
+          );
+        }
+
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppDesign.stroke,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Filter by date',
+                    style: TextStyle(
+                      color: AppDesign.textHi,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'Outfit',
+                    ),
+                  ),
+                ),
+              ),
+              option('Today', DateFilter.today),
+              option('This Week', DateFilter.thisWeek),
+              option('This Month', DateFilter.thisMonth),
+              option('Custom', DateFilter.custom, custom: true),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -661,7 +761,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
         height: 44,
         decoration: BoxDecoration(
           color: AppDesign.cardSoft,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(22),
           border: Border.all(color: AppDesign.stroke),
         ),
         child: TextField(
@@ -734,23 +834,31 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     );
   }
 
+  /// Purchase card per the reference spec: blue-grey card with a deeper
+  /// header band (supplier + phone, reference on the right), a dotted date
+  /// range row, a compact item summary with a `more`/`less` expander, and a
+  /// big green total footer.
   Widget _buildPurchaseCard(PurchaseRecord purchase) {
+    final expanded = _expandedPurchases.contains(purchase.id);
+    final previewItems = purchase.items.take(2).toList();
     return GestureDetector(
       onTap: () => _showPurchasePreview(purchase),
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: const Color(0xFFE9EEF6),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppDesign.stroke),
-          boxShadow: AppDesign.cardShadow(),
+          border: Border.all(color: const Color(0xFFD4DEEC)),
         ),
+        clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Header
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            // Header band
+            Container(
+              width: double.infinity,
+              color: const Color(0xFFD9E4F2),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
               child: Row(
                 children: [
                   Expanded(
@@ -758,102 +866,275 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          formatAddisDateTime(purchase.date),
-                          style: TextStyle(
-                            color: AppDesign.textHi,
-                            fontSize: 15,
+                          purchase.supplierName,
+                          style: const TextStyle(
+                            color: Color(0xFF1B2B4B),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            fontFamily: 'Outfit',
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if ((purchase.supplierPhone ?? '').isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            purchase.supplierPhone!,
+                            style: const TextStyle(
+                              color: Color(0xFF5A6B8C),
+                              fontSize: 11,
+                              fontFamily: 'Outfit',
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Text(
+                    purchase.reference,
+                    style: const TextStyle(
+                      color: Color(0xFF1F6FD0),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'Outfit',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // Date range row
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+              child: Row(
+                children: [
+                  Text(
+                    _formatCardDate(purchase.startDate),
+                    style: const TextStyle(
+                      color: Color(0xFF1B2B4B),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'Outfit',
+                    ),
+                  ),
+                  Expanded(
+                    child: CustomPaint(
+                      size: const Size(double.infinity, 10),
+                      painter: _DottedArrowPainter(),
+                    ),
+                  ),
+                  Text(
+                    _formatCardDate(purchase.endDate),
+                    style: const TextStyle(
+                      color: Color(0xFF1B2B4B),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'Outfit',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // Item summary: names left, quantities middle, prices right
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 5,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final item in previewItems)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 1.5),
+                            child: Text(
+                              item.productName,
+                              style: const TextStyle(
+                                color: Color(0xFF1B2B4B),
+                                fontSize: 11.5,
+                                fontFamily: 'Outfit',
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        if (purchase.items.isEmpty)
+                          const Text(
+                            '—',
+                            style: TextStyle(
+                              color: Color(0xFF5A6B8C),
+                              fontSize: 11.5,
+                              fontFamily: 'Outfit',
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    flex: 3,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        for (final item in previewItems)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 1.5),
+                            child: Text(
+                              '${item.qty}${item.unit.isEmpty ? '' : ' ${item.unit}'}',
+                              style: const TextStyle(
+                                color: Color(0xFF1B2B4B),
+                                fontSize: 11.5,
+                                fontFamily: 'Outfit',
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 4,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        for (var i = 0; i < previewItems.length; i++) ...[
+                          if (i > 0)
+                            Container(
+                              width: 1,
+                              height: 10,
+                              color: const Color(0xFFB9C6DA),
+                              margin: const EdgeInsets.symmetric(vertical: 2),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 1.5),
+                            child: Text(
+                              _formatPriceCompact(previewItems[i].unitPriceMinorUnits),
+                              style: const TextStyle(
+                                color: Color(0xFF1B2B4B),
+                                fontSize: 11.5,
+                                fontFamily: 'Outfit',
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // Expanded item lines + more/less toggle
+            if (expanded && purchase.items.length > 2)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 2),
+                child: Column(
+                  children: [
+                    for (final item in purchase.items.skip(2))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                item.productName,
+                                style: const TextStyle(
+                                  color: Color(0xFF1B2B4B),
+                                  fontSize: 11.5,
+                                  fontFamily: 'Outfit',
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${item.qty}${item.unit.isEmpty ? '' : ' ${item.unit}'}',
+                              style: const TextStyle(
+                                color: Color(0xFF5A6B8C),
+                                fontSize: 11.5,
+                                fontFamily: 'Outfit',
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Text(
+                              _formatPriceCompact(item.unitPriceMinorUnits),
+                              style: const TextStyle(
+                                color: Color(0xFF1B2B4B),
+                                fontSize: 11.5,
+                                fontFamily: 'Outfit',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            if (purchase.items.length > 2)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: GestureDetector(
+                  onTap: () => setState(() {
+                    expanded
+                        ? _expandedPurchases.remove(purchase.id)
+                        : _expandedPurchases.add(purchase.id);
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 18,
+                          height: 18,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF1E9E5A),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            expanded
+                                ? CupertinoIcons.chevron_up
+                                : CupertinoIcons.chevron_down,
+                            size: 11,
+                            color: Colors.white,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          expanded ? 'less' : 'more',
+                          style: const TextStyle(
+                            color: Color(0xFF1E9E5A),
+                            fontSize: 11.5,
                             fontWeight: FontWeight.w600,
                             fontFamily: 'Outfit',
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          purchase.supplierName,
-                          style: TextStyle(
-                            color: AppDesign.textLo,
-                            fontSize: 12,
-                            fontFamily: 'Outfit',
-                          ),
-                        ),
                       ],
                     ),
-                  ),
-                  _buildStatusBadge(purchase.status),
-                ],
-              ),
-            ),
-            // Expandable items preview
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Column(
-                children: purchase.items.take(3).map((item) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            item.productName,
-                            style: TextStyle(
-                              color: AppDesign.textHi,
-                              fontSize: 12,
-                              fontFamily: 'Outfit',
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${item.qty} × ${_formatPrice(item.unitPriceMinorUnits)}',
-                          style: TextStyle(
-                            color: AppDesign.textLo,
-                            fontSize: 12,
-                            fontFamily: 'Outfit',
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-            if (purchase.items.length > 3)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Text(
-                  '+${purchase.items.length - 3} more items',
-                  style: TextStyle(
-                    color: AppDesign.textFaint,
-                    fontSize: 11,
-                    fontFamily: 'Outfit',
                   ),
                 ),
               ),
-            Divider(height: 1, color: AppDesign.stroke),
-            // Summary footer
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            // Footer: big green total, right aligned
+            Container(
+              width: double.infinity,
+              color: Colors.white,
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  Expanded(
-                    child: _buildSummaryItem(
-                      'Total',
-                      _formatPrice(purchase.totalMinorUnits),
-                    ),
-                  ),
-                  Container(width: 1, height: 24, color: AppDesign.stroke),
-                  Expanded(
-                    child: _buildSummaryItem(
-                      'Received',
-                      _formatPrice(purchase.receivedMinorUnits),
-                    ),
-                  ),
-                  Container(width: 1, height: 24, color: AppDesign.stroke),
-                  Expanded(
-                    child: _buildSummaryItem(
-                      'Method',
-                      purchase.paymentMethod ?? '—',
+                  _buildStatusBadge(purchase.status),
+                  const SizedBox(width: 12),
+                  Text(
+                    _formatBirr(purchase.totalMinorUnits),
+                    style: const TextStyle(
+                      color: Color(0xFF1E9E5A),
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'Outfit',
                     ),
                   ),
                 ],
@@ -864,6 +1145,19 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       ),
     );
   }
+
+  String _formatCardDate(DateTime date) {
+    final d = date.day.toString().padLeft(2, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    return '$d/$m/${date.year}';
+  }
+
+  /// `Birr 4,868,000.80` — grouped, two decimals, per the reference cards.
+  String _formatBirr(int minorUnits) => _birrAmount(minorUnits, period: false);
+
+  /// Compact unit price for summary rows, e.g. `Birr. 6,438.41`.
+  String _formatPriceCompact(int minorUnits) =>
+      _birrAmount(minorUnits, period: true, trimFraction: true);
 
   Widget _buildStatusBadge(PurchaseStatus status) {
     Color bgColor;
@@ -911,37 +1205,6 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     );
   }
 
-  Widget _buildSummaryItem(String label, String value) {
-    return Column(
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            color: AppDesign.textFaint,
-            fontSize: 10,
-            fontWeight: FontWeight.w500,
-            fontFamily: 'Outfit',
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: TextStyle(
-            color: AppDesign.textHi,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            fontFamily: 'Outfit',
-          ),
-        ),
-      ],
-    );
-  }
-
-  String _formatPrice(int minorUnits) {
-    final major = minorUnits / 100;
-    return 'Birr ${major.toStringAsFixed(1)}';
-  }
-
   Future<void> _showPurchasePreview(PurchaseRecord purchase) async {
     var preview = purchase;
     final receiptRepository = widget.purchaseReceiptRepository;
@@ -966,6 +1229,72 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   }
 }
 
+/// Birr amount with thousands separators. `period` selects `Birr. ` (preview
+/// tables) vs `Birr ` (cards/totals); `trimFraction` drops trailing zeros.
+String _birrAmount(
+  int minorUnits, {
+  required bool period,
+  bool trimFraction = false,
+}) {
+  final plain = MoneyUtils.minorUnitsToString(minorUnits);
+  final isNegative = plain.startsWith('-');
+  final unsigned = isNegative ? plain.substring(1) : plain;
+  final parts = unsigned.split('.');
+  final whole = parts[0];
+  final buffer = StringBuffer();
+  for (var i = 0; i < whole.length; i++) {
+    buffer.write(whole[i]);
+    final remaining = whole.length - i - 1;
+    if (remaining > 0 && remaining % 3 == 0) buffer.write(',');
+  }
+  var fraction = parts[1];
+  if (trimFraction) {
+    fraction = fraction.replaceAll(RegExp(r'0+$'), '');
+  }
+  final prefix = period ? 'Birr. ' : 'Birr ';
+  final amount = fraction.isEmpty
+      ? buffer.toString()
+      : '${buffer.toString()}.$fraction';
+  return '${isNegative ? '-' : ''}$prefix$amount';
+}
+
+/// Dotted line with a blue dot at the start and an arrowhead at the end —
+/// the date-range connector on purchase cards.
+class _DottedArrowPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFF8FA3C0)
+      ..strokeWidth = 1.4
+      ..style = PaintingStyle.stroke;
+    final y = size.height / 2;
+    const dotRadius = 3.0;
+    canvas.drawCircle(
+      Offset(0, y),
+      dotRadius,
+      Paint()..color = const Color(0xFF1F6FD0),
+    );
+    var x = dotRadius + 4;
+    final end = size.width - 8;
+    while (x < end) {
+      canvas.drawLine(Offset(x, y), Offset(x + 3, y), paint);
+      x += 6;
+    }
+    final path = Path()
+      ..moveTo(end, y)
+      ..lineTo(end - 6, y - 4)
+      ..lineTo(end - 6, y + 4)
+      ..close();
+    canvas.drawPath(path, Paint()..color = const Color(0xFF1F6FD0));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Purchase status
+enum PurchaseStatus { completed, pending, partial, cancelled }
+
 /// Date filter options for purchase history
 enum DateFilter {
   today('Today'),
@@ -980,9 +1309,13 @@ enum DateFilter {
 /// Purchase record combining PO, receipt, and direct purchase data
 class PurchaseRecord {
   final String id;
+  final String reference;
   final String supplierName;
+  final String? supplierPhone;
   final String storeId;
   final DateTime date;
+  final DateTime startDate;
+  final DateTime endDate;
   final PurchaseStatus status;
   final bool isDirectPurchase;
   final String? paymentMethod;
@@ -993,9 +1326,13 @@ class PurchaseRecord {
 
   const PurchaseRecord({
     required this.id,
+    required this.reference,
     required this.supplierName,
+    required this.supplierPhone,
     required this.storeId,
     required this.date,
+    required this.startDate,
+    required this.endDate,
     required this.status,
     required this.isDirectPurchase,
     required this.paymentMethod,
@@ -1007,9 +1344,13 @@ class PurchaseRecord {
 
   PurchaseRecord withReceipts(List<PurchaseReceipt> value) => PurchaseRecord(
         id: id,
+        reference: reference,
         supplierName: supplierName,
+        supplierPhone: supplierPhone,
         storeId: storeId,
         date: date,
+        startDate: startDate,
+        endDate: endDate,
         status: status,
         isDirectPurchase: isDirectPurchase,
         paymentMethod: paymentMethod,
@@ -1025,20 +1366,21 @@ class PurchaseItem {
   final String productId;
   final String productName;
   final String qty;
+  final String unit;
   final String receivedQty;
   final int unitPriceMinorUnits;
+  final int lineTotalMinorUnits;
 
   const PurchaseItem({
     required this.productId,
     required this.productName,
     required this.qty,
+    required this.unit,
     required this.receivedQty,
     required this.unitPriceMinorUnits,
+    required this.lineTotalMinorUnits,
   });
 }
-
-/// Purchase status
-enum PurchaseStatus { completed, pending, partial, cancelled }
 
 /// Custom date picker sheet
 class _CupertinoDatePickerSheet extends StatefulWidget {
@@ -1158,64 +1500,206 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
 
   Widget _buildItemsTab() {
     final purchase = widget.purchase;
+    final lastReceiptDate = purchase.receipts.isEmpty
+        ? null
+        : purchase.receipts
+            .map((r) => r.receivedAt)
+            .reduce((a, b) => a.isAfter(b) ? a : b);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
       children: [
-        _buildDetailCard(purchase.isDirectPurchase ? 'Purchase Info' : 'Order Info', [
-          _DetailRow('Reference', purchase.id),
-          _DetailRow('Supplier', purchase.isDirectPurchase ? 'Not applicable' : purchase.supplierName),
-          _DetailRow('Date', formatAddisDateTime(purchase.date)),
-          _DetailRow('Store', purchase.storeId),
-          _DetailRow('Status', purchase.status.name.toUpperCase()),
-          _DetailRow('Total', _formatPrice(purchase.totalMinorUnits)),
-        ]),
+        _buildDetailCard(
+          purchase.isDirectPurchase
+              ? 'Purchase Details'
+              : 'Purchase Order Details',
+          [
+            _GridRow(
+              leftLabel: 'Order',
+              leftValue: purchase.reference,
+              rightLabel: 'Supplier',
+              rightValue: purchase.isDirectPurchase
+                  ? 'Not applicable'
+                  : purchase.supplierName,
+            ),
+            _GridRow(
+              leftLabel: 'Order Date',
+              leftValue: formatAddisDate(purchase.date),
+              rightLabel: 'Shipment Date',
+              rightValue: lastReceiptDate != null
+                  ? formatAddisDate(lastReceiptDate)
+                  : '—',
+            ),
+            _GridRow(
+              leftLabel: 'Purchase Total',
+              leftValue: _birrAmount(purchase.totalMinorUnits, period: false),
+              rightLabel: 'Received Value',
+              rightValue:
+                  _birrAmount(purchase.receivedMinorUnits, period: false),
+            ),
+            _GridRow(
+              leftLabel: 'Status',
+              leftValue: purchase.status.name.toUpperCase(),
+              rightLabel: 'Payment Method',
+              rightValue: purchase.paymentMethod ?? 'Not recorded',
+            ),
+            if ((purchase.paymentMethod ?? '').isNotEmpty ||
+                purchase.isDirectPurchase)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: Text(
+                  'Store: ${purchase.storeId}',
+                  style: TextStyle(
+                    color: AppDesign.textFaint,
+                    fontSize: 11,
+                    fontFamily: 'Outfit',
+                  ),
+                ),
+              ),
+          ],
+        ),
         const SizedBox(height: 16),
-        _buildDetailCard('Items (${purchase.items.length})', [
-          ...purchase.items.asMap().entries.map((entry) {
-            final index = entry.key;
-            final item = entry.value;
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${index + 1}. ${item.productName}',
-                          style: TextStyle(
-                            color: AppDesign.textHi,
-                            fontSize: 13,
-                            fontFamily: 'Outfit',
+        // Items table — horizontally scrollable per the reference.
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppDesign.stroke),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                child: Text(
+                  'Items (${purchase.items.length})',
+                  style: TextStyle(
+                    color: AppDesign.textHi,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'Outfit',
+                  ),
+                ),
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  columnSpacing: 24,
+                  headingRowHeight: 36,
+                  dataRowMinHeight: 40,
+                  dataRowMaxHeight: 44,
+                  columns: const [
+                    DataColumn(label: Text('No.')),
+                    DataColumn(label: Text('Item')),
+                    DataColumn(label: Text('Quantity')),
+                    DataColumn(label: Text('Unit Price')),
+                    DataColumn(label: Text('Total')),
+                  ],
+                  rows: [
+                    for (var i = 0; i < purchase.items.length; i++)
+                      DataRow(cells: [
+                        DataCell(Text('${i + 1}')),
+                        DataCell(
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 160),
+                            child: Text(
+                              purchase.items[i].productName,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
-                      ),
-                      Text(
-                        _formatPrice(item.unitPriceMinorUnits),
-                        style: TextStyle(
-                          color: AppDesign.textHi,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          fontFamily: 'Outfit',
+                        DataCell(
+                          Text(
+                            '${purchase.items[i].qty}${purchase.items[i].unit.isEmpty ? '' : ' ${purchase.items[i].unit}'}',
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
+                        DataCell(
+                          Text(
+                            _birrAmount(
+                              purchase.items[i].unitPriceMinorUnits,
+                              period: true,
+                              trimFraction: true,
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          Text(
+                            _birrAmount(
+                              purchase.items[i].lineTotalMinorUnits,
+                              period: true,
+                              trimFraction: true,
+                            ),
+                          ),
+                        ),
+                      ]),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        // Subtotal / Total box per the reference.
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFE8F0FB),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
                   Text(
-                    'Ordered: ${item.qty}    Received: ${item.receivedQty}',
+                    'Sub Total',
                     style: TextStyle(
                       color: AppDesign.textLo,
                       fontSize: 12,
                       fontFamily: 'Outfit',
                     ),
                   ),
+                  Text(
+                    _birrAmount(purchase.totalMinorUnits, period: true),
+                    style: TextStyle(
+                      color: AppDesign.textHi,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'Outfit',
+                    ),
+                  ),
                 ],
               ),
-            );
-          }),
-        ]),
+              const SizedBox(height: 8),
+              Divider(height: 1, color: AppDesign.stroke),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Total',
+                    style: TextStyle(
+                      color: AppDesign.textHi,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'Outfit',
+                    ),
+                  ),
+                  Text(
+                    _birrAmount(purchase.totalMinorUnits, period: false),
+                    style: const TextStyle(
+                      color: Color(0xFF1E9E5A),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'Outfit',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -1244,7 +1728,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
               ),
             ),
           ),
-          _DetailRow('Purchase total', _formatPrice(purchase.totalMinorUnits)),
+          _DetailRow('Purchase total', _birrAmount(purchase.totalMinorUnits, period: false)),
         ]),
       ],
     );
@@ -1354,10 +1838,6 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
     );
   }
 
-  String _formatPrice(int minorUnits) {
-    final major = minorUnits / 100;
-    return 'Birr ${major.toStringAsFixed(1)}';
-  }
 }
 
 class _SegmentedTabs extends StatelessWidget {
@@ -1410,6 +1890,73 @@ class _SegmentedTabs extends StatelessWidget {
           );
         }),
       ),
+    );
+  }
+}
+
+/// Two-column label/value row with hairline dividers, per the reference
+/// Purchase Order Details card.
+class _GridRow extends StatelessWidget {
+  final String leftLabel;
+  final String leftValue;
+  final String rightLabel;
+  final String rightValue;
+
+  const _GridRow({
+    required this.leftLabel,
+    required this.leftValue,
+    required this.rightLabel,
+    required this.rightValue,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Widget cell(String label, String value, {bool alignRight = false}) {
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Column(
+            crossAxisAlignment:
+                alignRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  color: AppDesign.textFaint,
+                  fontSize: 10.5,
+                  fontFamily: 'Outfit',
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                style: TextStyle(
+                  color: AppDesign.textHi,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: 'Outfit',
+                ),
+                textAlign: alignRight ? TextAlign.right : TextAlign.left,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Divider(height: 1, color: AppDesign.stroke),
+        Row(
+          children: [
+            cell(leftLabel, leftValue),
+            Container(width: 1, color: AppDesign.stroke),
+            cell(rightLabel, rightValue, alignRight: true),
+          ],
+        ),
+      ],
     );
   }
 }

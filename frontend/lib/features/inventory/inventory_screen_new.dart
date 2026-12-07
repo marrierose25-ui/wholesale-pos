@@ -28,6 +28,15 @@ class InventoryScreen extends StatefulWidget {
   final ProductRepository? productRepository;
   final ProductImageRepository? productImageRepository;
 
+  /// Optional: open purchase orders feed the detail screen's
+  /// "Future Quantity" row.
+  final PurchaseOrderRepository? purchaseOrderRepository;
+
+  /// Optional: posted receipts and direct purchases feed the detail
+  /// screen's average Buying Price row.
+  final PurchaseReceiptRepository? purchaseReceiptRepository;
+  final DirectPurchaseRepository? directPurchaseRepository;
+
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
 
@@ -39,6 +48,9 @@ class InventoryScreen extends StatefulWidget {
     this.stockOperationsRepository,
     this.productRepository,
     this.productImageRepository,
+    this.purchaseOrderRepository,
+    this.purchaseReceiptRepository,
+    this.directPurchaseRepository,
     this.onDataChanged,
   });
 
@@ -202,7 +214,7 @@ class InventoryScreenState extends State<InventoryScreen> {
   }
 
   void _openWizard() async {
-    await ProductWizardV2.show(
+    final changed = await ProductWizardV2.show(
       context,
       repository: widget.repository,
       stores: _stores,
@@ -211,6 +223,11 @@ class InventoryScreenState extends State<InventoryScreen> {
     );
     widget.onDataChanged?.call();
     await _refresh();
+    if (changed == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Inventory updated!')),
+      );
+    }
   }
 
   void _openConflicts() async {
@@ -324,103 +341,230 @@ class InventoryScreenState extends State<InventoryScreen> {
     );
   }
 
-  void _showCategoriesDialog() {
-    // Collect unique categories from all items (not just current page)
-    final categories = <String>{};
-    for (final item in _allItems) {
-      if (item.product.category?.isNotEmpty ?? false) {
-        categories.add(item.product.category!);
+  /// Spec "Select Category" dialog: All + every category in the catalogue
+  /// (not just the loaded page), selected row highlighted, per-category
+  /// delete via the trash icon.
+  Future<void> _showCategoriesDialog() async {
+    // Resolve the full catalogue so categories on unloaded pages appear.
+    var products = <Product>[];
+    final repo = widget.productRepository;
+    if (repo != null) {
+      try {
+        products = [
+          ...await repo.getAllActive(),
+          ...await repo.getAllInactive(),
+        ];
+      } catch (_) {
+        products = const [];
       }
     }
-    final sortedCategories = categories.toList()..sort();
+    if (products.isEmpty) {
+      products = [for (final i in _allItems) i.product];
+    }
+    final categories = <String>{
+      for (final p in products)
+        if (p.category?.isNotEmpty ?? false) p.category!,
+    }.toList()..sort();
+    if (!mounted) return;
 
-    showDialog(
+    await showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppDesign.card,
-        title: Text(
-          'Filter by Category',
-          style: TextStyle(color: AppDesign.textHi),
-        ),
-        content: SizedBox(
-          width: 300,
-          child: ListView.separated(
-            shrinkWrap: true,
-            itemCount: sortedCategories.length + 1,
-            separatorBuilder: (_, _) => const SizedBox(height: 4),
-            itemBuilder: (context, i) {
-              if (i == 0) {
-                return ListTile(
-                  title: Text(
-                    'All Categories',
-                    style: TextStyle(
-                      color: _selectedCategory == null
-                          ? AppDesign.accent
-                          : AppDesign.textHi,
-                      fontWeight: _selectedCategory == null
-                          ? FontWeight.w600
-                          : FontWeight.w400,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          void applyFilter(String? category) {
+            Navigator.pop(dialogContext);
+            setState(() {
+              _selectedCategory = category;
+              _nextCursor = null;
+              _allItems.clear();
+              _hasMore = true;
+              _loadInitial();
+            });
+          }
+
+          Future<void> deleteCategory(String category) async {
+            final confirmed = await showDialog<bool>(
+              context: dialogContext,
+              builder: (confirmContext) => AlertDialog(
+                backgroundColor: AppDesign.card,
+                title: Text(
+                  'Delete "$category"?',
+                  style: TextStyle(color: AppDesign.textHi),
+                ),
+                content: Text(
+                  'Products in this category become uncategorized. '
+                  'Products and stock history are preserved.',
+                  style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(confirmContext, false),
+                    child: Text(
+                      'Cancel',
+                      style: TextStyle(color: AppDesign.textLo),
                     ),
                   ),
-                  trailing: _selectedCategory == null
-                      ? Icon(
-                          CupertinoIcons.checkmark,
-                          color: AppDesign.accent,
-                          size: 18,
-                        )
-                      : null,
-                  onTap: () {
-                    Navigator.pop(context);
-                    setState(() {
-                      _selectedCategory = null;
-                      _nextCursor = null;
-                      _allItems.clear();
-                      _hasMore = true;
-                      _loadInitial();
-                    });
-                  },
-                );
+                  TextButton(
+                    onPressed: () => Navigator.pop(confirmContext, true),
+                    child: Text(
+                      'Delete',
+                      style: TextStyle(color: AppDesign.danger),
+                    ),
+                  ),
+                ],
+              ),
+            );
+            if (confirmed != true || repo == null) return;
+            try {
+              final now = DateTime.now();
+              for (final p in products) {
+                if (p.category == category) {
+                  await repo.update(
+                    Product(
+                      id: p.id,
+                      name: p.name,
+                      code: p.code,
+                      category: null,
+                      weightText: p.weightText,
+                      descriptionText: p.descriptionText,
+                      unit: p.unit,
+                      sellingPriceMinorUnits: p.sellingPriceMinorUnits,
+                      boughtPriceMinorUnits: p.boughtPriceMinorUnits,
+                      imageData: p.imageData,
+                      imageId: p.imageId,
+                      isActive: p.isActive,
+                      createdAt: p.createdAt,
+                      updatedAt: now,
+                    ),
+                  );
+                }
               }
-              final cat = sortedCategories[i - 1];
-              return ListTile(
-                title: Text(
-                  cat,
-                  style: TextStyle(
-                    color: _selectedCategory == cat
-                        ? AppDesign.accent
-                        : AppDesign.textHi,
-                    fontWeight: _selectedCategory == cat
-                        ? FontWeight.w600
-                        : FontWeight.w400,
+              widget.onDataChanged?.call();
+              if (!dialogContext.mounted) return;
+              Navigator.pop(dialogContext);
+              setState(() {
+                _selectedCategory =
+                    _selectedCategory == category ? null : _selectedCategory;
+                _nextCursor = null;
+                _allItems.clear();
+                _hasMore = true;
+                _loadInitial();
+              });
+            } catch (error) {
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Could not delete category: $error')),
+              );
+            }
+          }
+
+          Widget row({
+            required String label,
+            required bool selected,
+            required VoidCallback onTap,
+            bool deletable = false,
+          }) {
+            return Pressable(
+              onTap: onTap,
+              child: Container(
+                width: double.infinity,
+                margin: const EdgeInsets.symmetric(vertical: 3),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? const Color(0xFFE3F3E8)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: selected
+                        ? const Color(0xFF3DB46D)
+                        : Colors.transparent,
                   ),
                 ),
-                trailing: _selectedCategory == cat
-                    ? Icon(
-                        CupertinoIcons.checkmark,
-                        color: AppDesign.accent,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          color: AppDesign.textHi,
+                          fontSize: 14,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          fontFamily: 'Outfit',
+                        ),
+                      ),
+                    ),
+                    if (deletable && repo != null)
+                      InkWell(
+                        onTap: () => deleteCategory(label),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: Icon(
+                            CupertinoIcons.trash,
+                            size: 16,
+                            color: AppDesign.danger,
+                          ),
+                        ),
+                      ),
+                    if (selected)
+                      const Icon(
+                        CupertinoIcons.checkmark_circle_fill,
                         size: 18,
-                      )
-                    : null,
-                onTap: () {
-                  Navigator.pop(context);
-                  setState(() {
-                    _selectedCategory = cat;
-                    _nextCursor = null;
-                    _allItems.clear();
-                    _hasMore = true;
-                    _loadInitial();
-                  });
-                },
-              );
-            },
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
-          ),
-        ],
+                        color: Color(0xFF3DB46D),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return AlertDialog(
+            backgroundColor: AppDesign.card,
+            title: Text(
+              'Select Category',
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontWeight: FontWeight.w700,
+                fontFamily: 'Outfit',
+              ),
+            ),
+            content: SizedBox(
+              width: 320,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  row(
+                    label: 'All',
+                    selected: _selectedCategory == null,
+                    onTap: () => applyFilter(null),
+                  ),
+                  for (final cat in categories)
+                    row(
+                      label: cat,
+                      selected: _selectedCategory == cat,
+                      deletable: true,
+                      onTap: () => applyFilter(cat),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: Text(
+                  'Cancel',
+                  style: TextStyle(color: AppDesign.textLo),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -435,6 +579,9 @@ class InventoryScreenState extends State<InventoryScreen> {
     });
   }
 
+  /// Spec overflow order: Search, Inactive/Active toggle, Categories.
+  /// (Print and Bulk Upload appear in the reference but were never shown
+  /// working, so no dead menu items are added.)
   Widget _buildAppBarActions() {
     final actions = <Widget>[];
 
@@ -507,19 +654,9 @@ class InventoryScreenState extends State<InventoryScreen> {
             value: 'search',
             child: Row(
               children: [
-                Icon(CupertinoIcons.search, size: 18),
+                Icon(CupertinoIcons.search, size: 18, color: Color(0xFF2B6CB8)),
                 SizedBox(width: 12),
                 Text('Search'),
-              ],
-            ),
-          ),
-          const PopupMenuItem(
-            value: 'categories',
-            child: Row(
-              children: [
-                Icon(CupertinoIcons.tag, size: 18),
-                SizedBox(width: 12),
-                Text('Categories'),
               ],
             ),
           ),
@@ -529,12 +666,25 @@ class InventoryScreenState extends State<InventoryScreen> {
               children: [
                 Icon(
                   _showInactive
-                      ? CupertinoIcons.eye_fill
-                      : CupertinoIcons.eye_slash_fill,
+                      ? CupertinoIcons.checkmark_circle_fill
+                      : CupertinoIcons.nosign,
                   size: 18,
+                  color: _showInactive
+                      ? const Color(0xFF3DB46D)
+                      : const Color(0xFFE04B4B),
                 ),
                 const SizedBox(width: 12),
-                Text(_showInactive ? 'Hide Inactive' : 'Show Inactive'),
+                Text(_showInactive ? 'Active' : 'Inactive'),
+              ],
+            ),
+          ),
+          const PopupMenuItem(
+            value: 'categories',
+            child: Row(
+              children: [
+                Icon(CupertinoIcons.tag, size: 18, color: Color(0xFF2A9D8F)),
+                SizedBox(width: 12),
+                Text('Categories'),
               ],
             ),
           ),
@@ -685,9 +835,12 @@ class InventoryScreenState extends State<InventoryScreen> {
         ),
       ),
       floatingActionButton: FloatingActionButton(
+        // Unique hero tag: the shell keeps every tab alive in one route, so
+        // two default FAB tags crash hero transitions.
+        heroTag: 'inventory-add-fab',
         onPressed: _openWizard,
-        backgroundColor: AppDesign.accent,
-        foregroundColor: AppDesign.onBlue,
+        backgroundColor: const Color(0xFF1E9E5A),
+        foregroundColor: Colors.white,
         child: const Icon(CupertinoIcons.add, size: 24),
       ),
     );
@@ -771,11 +924,12 @@ class InventoryScreenState extends State<InventoryScreen> {
             IconChip(icon: CupertinoIcons.cube_box, size: 56),
             const SizedBox(height: 12),
             Text(
-              _stores.isEmpty ? 'Create a store first' : 'No stock yet',
+              _stores.isEmpty ? 'Create a store first' : 'No Inventory Found',
               style: TextStyle(
                 color: AppDesign.textHi,
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
+                fontFamily: 'Outfit',
               ),
             ),
             const SizedBox(height: 6),
@@ -812,19 +966,16 @@ class InventoryScreenState extends State<InventoryScreen> {
         : (stock?.status ?? StockStatus.healthy);
 
     final isHealthy = status == StockStatus.healthy;
+    // Spec: green dot = healthy stock; red = out of stock or at/below the
+    // reorder quantity. Both `low` and `reorder` read as red on the card.
     final statusColor = isHealthy ? AppDesign.success : AppDesign.danger;
     final qtyColor = isHealthy ? AppDesign.textLo : AppDesign.danger;
-    final statusLabel = switch (status) {
-      StockStatus.healthy => 'In stock',
-      StockStatus.low => 'Low stock',
-      StockStatus.reorder => 'Reorder',
-    };
 
-    // Letter tile avatar - first letter of product name
+    // Letter tile avatar - first character of product name (spec: pale
+    // blue-grey tile, bold centered letter).
     final firstLetter = product.name.isNotEmpty
         ? product.name[0].toUpperCase()
         : '?';
-    final avatarColor = _avatarColorFromName(product.name);
 
     return Pressable(
       onTap: () => _openItemDetail(product),
@@ -847,16 +998,21 @@ class InventoryScreenState extends State<InventoryScreen> {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: avatarColor,
+                    color: AppDesign.isDark
+                        ? const Color(0xFF3A4A63)
+                        : const Color(0xFFC7D4E6),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Center(
                     child: Text(
                       firstLetter,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: AppDesign.isDark
+                            ? Colors.white
+                            : const Color(0xFF1B2B4B),
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
+                        fontFamily: 'Outfit',
                       ),
                     ),
                   ),
@@ -877,7 +1033,7 @@ class InventoryScreenState extends State<InventoryScreen> {
               ],
             ),
             const SizedBox(width: 14),
-            // Product info
+            // Product info: name, qty + unit, SKU in blue (spec layout)
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -889,37 +1045,61 @@ class InventoryScreenState extends State<InventoryScreen> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: AppDesign.textHi,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'Outfit',
                     ),
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 3),
                   Row(
                     children: [
-                      Text(
-                        '${_formatQty(onHand)} ${product.unit}',
-                        style: TextStyle(
-                          color: qtyColor,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
+                      Flexible(
+                        child: Text(
+                          '${_formatQty(onHand)} ${product.unit}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: qtyColor,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            fontFamily: 'Outfit',
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        statusLabel,
-                        style: TextStyle(
-                          color: statusColor,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
+                      if (product.code.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            product.code,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFF2B6CB8),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              fontFamily: 'Outfit',
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ],
               ),
             ),
-            // Store count badge
-            if (_storeFilter == null && item.stocks.length > 1)
+            // Selling price, green semibold (spec: right-aligned)
+            Text(
+              _formatListPrice(product.sellingPriceMinorUnits),
+              style: const TextStyle(
+                color: Color(0xFF3DB46D),
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                fontFamily: 'Outfit',
+              ),
+            ),
+            // Store count badge (multi-store capability, kept subtle)
+            if (_storeFilter == null && item.stocks.length > 1) ...[
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
@@ -927,10 +1107,11 @@ class InventoryScreenState extends State<InventoryScreen> {
                   borderRadius: BorderRadius.circular(AppDesign.radiusPill),
                 ),
                 child: Text(
-                  '${item.stocks.length} stores',
+                  '${item.stocks.length}',
                   style: TextStyle(color: AppDesign.textLo, fontSize: 11),
                 ),
               ),
+            ],
           ],
         ),
       ),
@@ -946,6 +1127,9 @@ class InventoryScreenState extends State<InventoryScreen> {
           stockOperationsRepository: widget.stockOperationsRepository,
           productRepository: widget.productRepository,
           productImageRepository: widget.productImageRepository,
+          purchaseOrderRepository: widget.purchaseOrderRepository,
+          purchaseReceiptRepository: widget.purchaseReceiptRepository,
+          directPurchaseRepository: widget.directPurchaseRepository,
           currentUser: widget.currentUser,
           onDataChanged: widget.onDataChanged,
         ),
@@ -964,22 +1148,19 @@ class InventoryScreenState extends State<InventoryScreen> {
         .replaceAll(RegExp(r'0+$'), '');
   }
 
-  Color _avatarColorFromName(String name) {
-    // Deterministic color from name hash
-    final colors = [
-      const Color(0xFF4A90E2), // Blue
-      const Color(0xFF50C878), // Emerald
-      const Color(0xFFE67E22), // Orange
-      const Color(0xFF9B59B6), // Purple
-      const Color(0xFFE74C3C), // Red
-      const Color(0xFF1ABC9C), // Teal
-      const Color(0xFFF39C12), // Yellow
-      const Color(0xFF34495E), // Dark slate
-    ];
-    int hash = 0;
-    for (final codeUnit in name.codeUnits) {
-      hash = (hash * 31 + codeUnit) % colors.length;
-    }
-    return colors[hash.abs()];
+  /// List price per spec: `Birr. 5800` — period after "Birr", thousands
+  /// separators, decimals only when the amount has a fraction.
+  String _formatListPrice(int minorUnits) {
+    final major = minorUnits / 100;
+    final isWhole = major == major.roundToDouble();
+    final digits = isWhole
+        ? major.round().toString()
+        : major.toStringAsFixed(2);
+    final parts = digits.split('.');
+    final grouped = parts[0].replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (_) => ',',
+    );
+    return 'Birr. $grouped${parts.length > 1 ? '.${parts[1]}' : ''}';
   }
 }
