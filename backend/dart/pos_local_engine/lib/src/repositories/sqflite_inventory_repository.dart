@@ -282,7 +282,7 @@ class SqfliteInventoryRepository
       productMaps.addAll(
         await _db.query(
           'products',
-          where: 'id IN ($placeholders)',
+          where: 'is_active = 1 AND id IN ($placeholders)',
           whereArgs: chunk,
         ),
       );

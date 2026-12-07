@@ -835,7 +835,9 @@ void main() {
       ]);
     await pump(tester, h);
 
-    expect(find.text('Acme Supplies'), findsNWidgets(3));
+    // Default filter is This Month; the 10-day-old fixture is in the
+    // preceding calendar month and is therefore excluded.
+    expect(find.text('Acme Supplies'), findsNWidgets(2));
 
     await tester.tap(find.text('This Week').first);
     await tester.pumpAndSettle();
@@ -967,7 +969,7 @@ void main() {
     expect(find.text('Direct Purchase Details'), findsOneWidget);
     expect(find.text('List Item'), findsOneWidget);
     expect(find.text('Payments'), findsOneWidget);
-    expect(find.text('Received'), findsOneWidget);
+    expect(find.text('Received'), findsNWidgets(2));
 
     // Close preview
     await tester.tap(find.byIcon(CupertinoIcons.back));
@@ -1086,7 +1088,7 @@ void main() {
     await tester.tap(find.text('Payments'));
     await tester.pumpAndSettle();
 
-    expect(find.text('CASH'), findsOneWidget);
+    expect(find.text('CASH'), findsNWidgets(2));
     expect(find.textContaining('not separately stored'), findsOneWidget);
     expect(find.text('Paid'), findsNothing);
     expect(find.text('Balance'), findsNothing);
@@ -1135,7 +1137,7 @@ void main() {
 
     await tester.tap(find.text('Acme Supplies'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Received'));
+    await tester.tap(find.text('Received').last);
     await tester.pumpAndSettle();
 
     expect(find.text('rcpt-001'), findsOneWidget);

@@ -145,7 +145,7 @@ class CloudInventoryRepository
         limit: 200,
         cursor: cursor,
       );
-      all.addAll(page.$1);
+      all.addAll(page.$1.where((item) => item.product.isActive));
       cursor = page.$2;
     } while (cursor != null);
     return all;

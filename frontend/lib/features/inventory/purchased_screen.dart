@@ -142,7 +142,7 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
         receiptsByOrder.putIfAbsent(receipt.orderId, () => []).add(receipt);
       }
 
-      final records = [
+      final records = <PurchaseRecord>[
         ...direct.map(_directToRecord),
         ...orders.map(
           (order) => _orderToRecord(
@@ -154,12 +154,15 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
           .where((record) =>
               _matchesDateFilter(record.date) && _matchesSearch(record))
           .toList()
+          .asMap()
+          .entries
+          .toList()
         ..sort((a, b) {
-          final byDate = b.date.compareTo(a.date);
-          return byDate != 0 ? byDate : b.id.compareTo(a.id);
+          final byDate = b.value.date.compareTo(a.value.date);
+          return byDate != 0 ? byDate : a.key.compareTo(b.key);
         });
 
-      _allPurchases = records;
+      _allPurchases = records.map((entry) => entry.value).toList();
       await _loadPurchases(refresh: true);
     } catch (error) {
       if (!mounted || sequence != _refreshSequence) return;
