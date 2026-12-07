@@ -932,6 +932,10 @@ class _MainLayoutState extends State<MainLayout> {
   /// picklist tables and the sync outbox.
   final GlobalKey<WarehouseScreenState> _warehouseKey =
       GlobalKey<WarehouseScreenState>();
+  final GlobalKey<inventory.InventoryScreenState> _inventoryKey =
+      GlobalKey<inventory.InventoryScreenState>();
+  final GlobalKey<PurchasedScreenState> _purchasedKey =
+      GlobalKey<PurchasedScreenState>();
   late final PicklistRepository _picklistRepository = SqflitePicklistRepository(
     widget.db,
   );
@@ -959,6 +963,8 @@ class _MainLayoutState extends State<MainLayout> {
     _salesKey.currentState?.refresh();
     _financeKey.currentState?.load(silent: true);
     _warehouseKey.currentState?.refresh(silent: true);
+    _inventoryKey.currentState?.refresh(silent: true);
+    _purchasedKey.currentState?.refresh(silent: true);
   }
 
   /// This till just wrote something the rest of the shop has to hear about.
@@ -967,6 +973,14 @@ class _MainLayoutState extends State<MainLayout> {
   /// sale must not wait for that. One call drops the cadence back to the floor
   /// and re-arms the timer for right now (see [SyncService.notifyLocalActivity]).
   void _wakeSync() => widget.syncRuntime?.service.notifyLocalActivity();
+
+  /// A purchasing or inventory write affects more than the screen that made
+  /// it: wake the outbox immediately and refresh both stock and purchase
+  /// history so the new receipt is reflected consistently across tabs.
+  void _onInventoryDataChanged() {
+    _wakeSync();
+    _refreshDataScreens();
+  }
 
   void _loadScreen(int index, {bool silent = false}) {
     if (index < 0 || index >= _navFeatureKeys.length) return;
@@ -981,6 +995,10 @@ class _MainLayoutState extends State<MainLayout> {
         _financeKey.currentState?.load(silent: silent);
       case 'warehouse':
         _warehouseKey.currentState?.refresh(silent: silent);
+      case 'inventory':
+        _inventoryKey.currentState?.refresh(silent: silent);
+      case 'purchased':
+        _purchasedKey.currentState?.refresh(silent: silent);
       case 'reports':
         _reportsKey.currentState?.loadReports();
     }
@@ -1074,11 +1092,15 @@ class _MainLayoutState extends State<MainLayout> {
     add(
       'purchased',
       PurchasedScreen(
+        key: _purchasedKey,
         purchaseOrderRepository: nativeBackend.purchaseOrders,
         purchaseReceiptRepository: nativeBackend.purchaseReceipts,
         directPurchaseRepository: nativeBackend.directPurchases,
         supplierRepository: nativeBackend.suppliers,
         productRepository: nativeBackend.products,
+        inventoryRepository: _inventoryRepository,
+        onDataChanged: _onInventoryDataChanged,
+        embedded: true,
         currentUser: user,
       ),
     );
@@ -1113,13 +1135,14 @@ class _MainLayoutState extends State<MainLayout> {
     add(
       'inventory',
       inventory.InventoryScreen(
+        key: _inventoryKey,
         repository: _inventoryRepository,
         currentUser: user,
         conflictRepository: nativeBackend.inventoryConflicts,
         stockOperationsRepository: nativeBackend.stockOperations,
-        productRepository: widget.productRepository,
+        productRepository: nativeBackend.products,
         productImageRepository: nativeBackend.productImages,
-        onDataChanged: _wakeSync,
+        onDataChanged: _onInventoryDataChanged,
       ),
     );
     add(
