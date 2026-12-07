@@ -1180,6 +1180,24 @@ void main() {
     expect(h.orders.requestedOffsets, isNot(contains(200)));
   });
 
+  testWidgets('empty state supports pull-to-refresh', (tester) async {
+    bigScreen(tester);
+    final h = _Harness();
+    await pump(tester, h);
+
+    expect(h.orders.requestedOffsets, [0]);
+    await tester.drag(
+      find.byType(ListView).first,
+      const Offset(0, 360),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+
+    expect(h.orders.requestedOffsets, [0, 0]);
+    expect(find.text('No purchases yet'), findsOneWidget);
+  });
+
   testWidgets('empty state shows when all repos are null', (tester) async {
     bigScreen(tester);
     await tester.pumpWidget(

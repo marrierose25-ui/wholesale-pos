@@ -483,26 +483,39 @@ class PurchasedScreenState extends State<PurchasedScreen> {
             Expanded(
               child: RefreshIndicator(
                 onRefresh: () => _refreshPurchases(),
-                child: _isLoading && _purchases.isEmpty
-                    ? const Center(child: CupertinoActivityIndicator())
-                    : _purchases.isEmpty
-                    ? _buildEmptyState()
-                    : ListView.builder(
-                        controller: _scrollController,
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-                        itemCount: _purchases.length + (_hasMore ? 1 : 0),
-                        itemBuilder: (context, index) {
-                          if (index == _purchases.length) {
-                            return const Padding(
-                              padding: EdgeInsets.all(16),
-                              child: Center(
-                                child: CupertinoActivityIndicator(),
-                              ),
-                            );
-                          }
-                          return _buildPurchaseCard(_purchases[index]);
-                        },
-                      ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => ListView.builder(
+                    controller: _scrollController,
+                    // Empty and initial-loading states must remain scrollable
+                    // so pull-to-refresh works even before the first purchase.
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+                    itemCount: _purchases.isEmpty
+                        ? 1
+                        : _purchases.length + (_hasMore ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (_purchases.isEmpty) {
+                        return SizedBox(
+                          height: constraints.maxHeight,
+                          child: Center(
+                            child: _isLoading
+                                ? const CupertinoActivityIndicator()
+                                : _buildEmptyState(),
+                          ),
+                        );
+                      }
+                      if (index == _purchases.length) {
+                        return const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Center(
+                            child: CupertinoActivityIndicator(),
+                          ),
+                        );
+                      }
+                      return _buildPurchaseCard(_purchases[index]);
+                    },
+                  ),
+                ),
               ),
             ),
           ],
