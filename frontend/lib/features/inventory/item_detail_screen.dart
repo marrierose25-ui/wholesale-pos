@@ -354,7 +354,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     showCupertinoDialog(
       context: context,
       builder: (dialogContext) => CupertinoAlertDialog(
-        title: Text('${action} Item', style: TextStyle(color: AppDesign.textHi)),
+        title: Text('$action Item', style: TextStyle(color: AppDesign.textHi)),
         content: Text(
           wasActive
               ? 'Deactivate "${_product.name}"? Existing sales and stock history will be preserved.'
@@ -386,7 +386,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               } catch (error) {
                 if (!mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Could not ${action} item: $error')),
+                  SnackBar(content: Text('Could not $action item: $error')),
                 );
               }
             },
