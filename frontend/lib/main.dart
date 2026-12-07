@@ -974,12 +974,19 @@ class _MainLayoutState extends State<MainLayout> {
   /// and re-arms the timer for right now (see [SyncService.notifyLocalActivity]).
   void _wakeSync() => widget.syncRuntime?.service.notifyLocalActivity();
 
-  /// A purchasing or inventory write affects more than the screen that made
-  /// it: wake the outbox immediately and refresh both stock and purchase
-  /// history so the new receipt is reflected consistently across tabs.
+  /// A purchase or receipt changes the stock projection on the inventory
+  /// tab. The Purchased screen refreshes itself when its hub route returns.
+  void _onPurchasedDataChanged() {
+    _wakeSync();
+    _inventoryKey.currentState?.refresh(silent: true);
+  }
+
+  /// Inventory writes are followed by a local list refresh in InventoryScreen.
+  /// Wake sync and refresh purchase history without starting a second
+  /// competing inventory load.
   void _onInventoryDataChanged() {
     _wakeSync();
-    _refreshDataScreens();
+    _purchasedKey.currentState?.refresh(silent: true);
   }
 
   void _loadScreen(int index, {bool silent = false}) {
@@ -1099,7 +1106,7 @@ class _MainLayoutState extends State<MainLayout> {
         supplierRepository: nativeBackend.suppliers,
         productRepository: nativeBackend.products,
         inventoryRepository: _inventoryRepository,
-        onDataChanged: _onInventoryDataChanged,
+        onDataChanged: _onPurchasedDataChanged,
         embedded: true,
         currentUser: user,
       ),
