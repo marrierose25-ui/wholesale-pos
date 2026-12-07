@@ -112,7 +112,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     _directPurchasesHaveMore = widget.directPurchaseRepository != null;
   }
 
-  Future<void> _fetchNextOrderPage() async {
+  Future<void> _fetchNextOrderPage(int sequence) async {
     final repository = widget.purchaseOrderRepository;
     if (repository == null) {
       _ordersHaveMore = false;
@@ -124,13 +124,14 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       limit: _pageSize,
       offset: _orderOffset,
     );
+    if (!mounted || sequence != _refreshSequence) return;
     _orderOffset += rows.length;
     _orderPage = rows;
     _orderPageIndex = 0;
     _ordersHaveMore = rows.length == _pageSize;
   }
 
-  Future<void> _fetchNextDirectPurchasePage() async {
+  Future<void> _fetchNextDirectPurchasePage(int sequence) async {
     final repository = widget.directPurchaseRepository;
     if (repository == null) {
       _directPurchasesHaveMore = false;
@@ -142,20 +143,22 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       limit: _pageSize,
       offset: _directOffset,
     );
+    if (!mounted || sequence != _refreshSequence) return;
     _directOffset += rows.length;
     _directPage = rows;
     _directPageIndex = 0;
     _directPurchasesHaveMore = rows.length == _pageSize;
   }
 
-  Future<void> _ensureNextSourcePages() async {
+  Future<void> _ensureNextSourcePages(int sequence) async {
+    if (!mounted || sequence != _refreshSequence) return;
     final pending = <Future<void>>[];
     if (_orderPageIndex >= _orderPage.length && _ordersHaveMore) {
-      pending.add(_fetchNextOrderPage());
+      pending.add(_fetchNextOrderPage(sequence));
     }
     if (_directPageIndex >= _directPage.length &&
         _directPurchasesHaveMore) {
-      pending.add(_fetchNextDirectPurchasePage());
+      pending.add(_fetchNextDirectPurchasePage(sequence));
     }
     if (pending.isNotEmpty) await Future.wait(pending);
   }
@@ -163,7 +166,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   /// Merge the independently date-ordered purchase streams without fetching
   /// every row first. Repository ordering is aligned with these display dates.
   Future<PurchaseRecord?> _takeNextRecord(int sequence) async {
-    await _ensureNextSourcePages();
+    await _ensureNextSourcePages(sequence);
     if (!mounted || sequence != _refreshSequence) return null;
 
     final order = _orderPageIndex < _orderPage.length
@@ -260,7 +263,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       _products = results[1] as Map<String, Product>;
 
       // Fetch only the first page from each available source on open/refresh.
-      await _ensureNextSourcePages();
+      await _ensureNextSourcePages(sequence);
       if (!mounted || sequence != _refreshSequence) return;
       setState(() => _isLoading = false);
       await _loadPurchases(sequence: sequence, silent: silent);
