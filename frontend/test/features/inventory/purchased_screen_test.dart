@@ -1142,7 +1142,8 @@ void main() {
 
     expect(find.text('rcpt-001'), findsOneWidget);
     expect(find.text('First delivery'), findsOneWidget);
-    expect(find.text('Flour'), findsOneWidget);
+    // The collapsed card behind the preview and receipt details both show it.
+    expect(find.text('Flour'), findsNWidgets(2));
     expect(find.text('4'), findsOneWidget);
   });
 
