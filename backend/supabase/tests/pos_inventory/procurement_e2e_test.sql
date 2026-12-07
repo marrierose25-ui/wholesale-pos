@@ -15,7 +15,7 @@ BEGIN
     (customer_id, entity_type, entity_id, operation, device_id, payload,
      actor_grant_hash, apply_status)
   VALUES (
-    '55555555-5555-5555-5555-555555555555', p_type, p_id,
+    '99999999-9999-4999-8999-999999999999', p_type, p_id,
     'UPSERT', 'fp-proc2', p_payload,
     public.pos_actor_grant_hash(v_grant), 'PENDING')
   ON CONFLICT (customer_id, entity_type, entity_id) DO UPDATE SET
@@ -57,8 +57,8 @@ END $st$;
 
 DO $$
 DECLARE
-  v_cust uuid := '55555555-5555-5555-5555-555555555555';
-  v_other uuid := '44444444-4444-4444-4444-444444444444';
+  v_cust uuid := '99999999-9999-4999-8999-999999999999';
+  v_other uuid := '99999998-9999-4999-8999-999999999998';
   v_grant text;
   v_result jsonb;
   v_onhand bigint;

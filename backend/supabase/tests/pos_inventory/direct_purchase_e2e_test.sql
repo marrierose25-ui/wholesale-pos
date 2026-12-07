@@ -16,7 +16,7 @@ BEGIN
     (customer_id, entity_type, entity_id, operation, device_id, payload,
      actor_grant_hash, apply_status)
   VALUES (
-    '66666666-6666-6666-6666-666666666666', p_type, p_id,
+    '77777776-7776-4776-8776-777777777776', p_type, p_id,
     'UPSERT', 'fp-dp', p_payload,
     public.pos_actor_grant_hash(v_grant), 'PENDING')
   ON CONFLICT (customer_id, entity_type, entity_id) DO UPDATE SET
@@ -73,9 +73,9 @@ DECLARE v_status text;
 BEGIN
   PERFORM pg_temp.stage_dp('direct_purchase', p_id, p_payload);
   PERFORM public.pos_sync_apply(
-    '66666666-6666-6666-6666-666666666666', 500, 'fp-dp');
+    '77777776-7776-4776-8776-777777777776', 500, 'fp-dp');
   SELECT apply_status INTO v_status FROM public.sync_mirror
-   WHERE customer_id = '66666666-6666-6666-6666-666666666666'
+   WHERE customer_id = '77777776-7776-4776-8776-777777777776'
      AND entity_type = 'direct_purchase' AND entity_id = p_id;
   ASSERT v_status = 'REJECTED',
     format('conflicting replay of %s must reject, got %s', p_id, v_status);
@@ -83,7 +83,7 @@ END $st$;
 
 DO $$
 DECLARE
-  v_cust uuid := '66666666-6666-6666-6666-666666666666';
+  v_cust uuid := '77777776-7776-4776-8776-777777777776';
   v_grant text;
   v_result jsonb;
   v_onhand bigint;
