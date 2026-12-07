@@ -1147,7 +1147,7 @@ void main() {
     expect(find.text('4'), findsOneWidget);
   });
 
-  testWidgets('purchase history retrieves records beyond the first 200 rows', (tester) async {
+  testWidgets('purchase history fetches later pages only when needed', (tester) async {
     bigScreen(tester);
     final h = _Harness()
       ..orders.items.addAll(
@@ -1168,7 +1168,16 @@ void main() {
       );
     await pump(tester, h);
 
-    expect(h.orders.requestedOffsets, contains(200));
+    expect(h.orders.requestedOffsets, [0]);
+    expect(find.text('Acme Supplies'), findsWidgets);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -5000));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pump();
+
+    expect(h.orders.requestedOffsets, contains(20));
+    expect(h.orders.requestedOffsets, isNot(contains(200)));
   });
 
   testWidgets('empty state shows when all repos are null', (tester) async {

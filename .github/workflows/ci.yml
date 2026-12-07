@@ -376,3 +376,34 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: bash backend/supabase/tests/pos_inventory/concurrency.sh
+
+      # Aggregate-level inventory operation and purchasing sync suites.
+      # These use isolated tenant fixtures and run against the same cold replay.
+      - name: Stock operations apply SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/stock_operations_apply_test.sql
+      - name: Stock operations sync end-to-end SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/stock_operations_e2e_test.sql
+      - name: Procurement sync end-to-end SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/procurement_e2e_test.sql
+      - name: Direct purchase sync end-to-end SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/direct_purchase_e2e_test.sql

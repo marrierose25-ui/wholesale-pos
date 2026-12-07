@@ -40,7 +40,7 @@ class SqflitePurchaseOrderRepository implements PurchaseOrderRepository {
       'purchase_orders',
       where: where.isEmpty ? null : where.join(' AND '),
       whereArgs: args.isEmpty ? null : args,
-      orderBy: 'created_at DESC, rowid DESC',
+      orderBy: 'COALESCE(submitted_at, created_at) DESC, id ASC',
       limit: limit,
       offset: offset,
     );

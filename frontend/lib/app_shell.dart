@@ -13,6 +13,7 @@ import 'core/theme/app_theme.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/finance/finance_overview_screen.dart';
 import 'features/inventory/inventory_screen_new.dart' as inventory_ui;
+import 'features/inventory/purchased_screen.dart' as purchased_ui;
 import 'features/auth/login_screen.dart';
 import 'features/register/register_screen.dart';
 import 'features/reports/reports_screen.dart';
@@ -277,6 +278,8 @@ class _MainScaffoldState extends State<MainScaffold>
   /// only when the backend exposes an [InventoryRepository].
   final GlobalKey<inventory_ui.InventoryScreenState> _inventoryKey =
       GlobalKey<inventory_ui.InventoryScreenState>();
+  final GlobalKey<purchased_ui.PurchasedScreenState> _purchasedKey =
+      GlobalKey<purchased_ui.PurchasedScreenState>();
 
   /// Drives the quick fade-in that plays whenever a tab becomes visible.
   late final AnimationController _tabFadeController = AnimationController(
@@ -369,6 +372,7 @@ class _MainScaffoldState extends State<MainScaffold>
     _financeKey.currentState?.load(silent: true);
     _warehouseKey.currentState?.refresh(silent: true);
     _inventoryKey.currentState?.refresh(silent: true);
+    _purchasedKey.currentState?.refresh(silent: true);
     _reportsKey.currentState?.loadReports();
   }
 
@@ -389,6 +393,8 @@ class _MainScaffoldState extends State<MainScaffold>
         _warehouseKey.currentState?.refresh(silent: silent);
       case 'inventory':
         _inventoryKey.currentState?.refresh(silent: silent);
+      case 'purchased':
+        _purchasedKey.currentState?.refresh(silent: silent);
       case 'reports':
         _reportsKey.currentState?.loadReports();
     }
@@ -473,6 +479,34 @@ class _MainScaffoldState extends State<MainScaffold>
       ),
     );
     add('pos', salesScreen);
+
+    // Purchase history is a separate destination, gated by the existing
+    // Purchased permission and by a backend with a persisted purchase source.
+    final purchaseOrders = backend.purchaseOrders;
+    final directPurchases = backend.directPurchases;
+    if (user.can('purchased') &&
+        (purchaseOrders != null || directPurchases != null)) {
+      entries.add(
+        _ShellDestination(
+          'purchased',
+          'Purchased',
+          CupertinoIcons.bag,
+          purchased_ui.PurchasedScreen(
+            key: _purchasedKey,
+            purchaseOrderRepository: purchaseOrders,
+            purchaseReceiptRepository: backend.purchaseReceipts,
+            directPurchaseRepository: directPurchases,
+            supplierRepository: backend.suppliers,
+            productRepository: backend.products,
+            inventoryRepository: backend.inventory,
+            onDataChanged: _refreshDataScreens,
+            embedded: true,
+            currentUser: user,
+          ),
+        ),
+      );
+    }
+
     add('register', registerScreen);
     add(
       'finance',

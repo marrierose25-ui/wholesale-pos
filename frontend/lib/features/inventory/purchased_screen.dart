@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,6 +9,7 @@ import 'package:pos_core/inventory.dart';
 
 import '../../core/theme/app_design.dart';
 import '../../core/utils/date_formatter.dart';
+import '../purchasing/purchasing_screen.dart';
 
 /// Purchased tab (Purchase History) per the reference UI spec.
 ///
@@ -21,6 +24,9 @@ class PurchasedScreen extends StatefulWidget {
   final DirectPurchaseRepository? directPurchaseRepository;
   final SupplierRepository? supplierRepository;
   final ProductRepository? productRepository;
+  final InventoryRepository? inventoryRepository;
+  final VoidCallback? onDataChanged;
+  final bool embedded;
   final User currentUser;
 
   const PurchasedScreen({
@@ -30,14 +36,17 @@ class PurchasedScreen extends StatefulWidget {
     this.directPurchaseRepository,
     this.supplierRepository,
     this.productRepository,
+    this.inventoryRepository,
+    this.onDataChanged,
+    this.embedded = false,
     required this.currentUser,
   });
 
   @override
-  State<PurchasedScreen> createState() => _PurchasedScreenState();
+  State<PurchasedScreen> createState() => PurchasedScreenState();
 }
 
-class _PurchasedScreenState extends State<PurchasedScreen> {
+class PurchasedScreenState extends State<PurchasedScreen> {
   // Date filter state
   DateFilter _selectedDateFilter = DateFilter.thisMonth;
   DateTime? _customStartDate;
@@ -47,14 +56,29 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
-  // Pagination state
+  // The purchase stream is merged from two independently paged sources.
+  // At most one page per source is retained, avoiding an unbounded history
+  // scan and keeping the displayed page bounded.
   final List<PurchaseRecord> _purchases = [];
   bool _isLoading = false;
   bool _hasMore = true;
   static const _pageSize = 20;
-
-  // Scroll controller for infinite scroll
   final ScrollController _scrollController = ScrollController();
+
+  List<PurchaseOrder> _orderPage = const [];
+  int _orderPageIndex = 0;
+  int _orderOffset = 0;
+  bool _ordersHaveMore = true;
+
+  List<DirectPurchase> _directPage = const [];
+  int _directPageIndex = 0;
+  int _directOffset = 0;
+  bool _directPurchasesHaveMore = true;
+
+  Map<String, String> _supplierNames = {};
+  Map<String, Product> _products = {};
+  int _refreshSequence = 0;
+  Timer? _searchDebounce;
 
   @override
   void initState() {
@@ -65,55 +89,159 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  // Name lookups for rendering — supplier ids on orders, product ids on lines.
-  Map<String, String> _supplierNames = {};
-  Map<String, Product> _products = {};
+  /// Shell refresh hook. Refreshes the visible purchase page and resets
+  /// source offsets after a purchase or receipt is recorded.
+  Future<void> refresh({bool silent = false}) =>
+      _refreshPurchases(silent: silent);
 
-  /// Merged, newest-first source list; paged in memory.
-  /// shortcut: repos expose no offset param, so one 200-item fetch is
-  /// paged client-side; move to a contract-level offset/limit when the
-  /// purchase-history endpoint lands.
-  List<PurchaseRecord> _allPurchases = const [];
-  int _refreshSequence = 0;
+  void _resetSourcePagination() {
+    _orderPage = const [];
+    _orderPageIndex = 0;
+    _orderOffset = 0;
+    _ordersHaveMore = widget.purchaseOrderRepository != null;
 
-  Future<void> _loadPurchases({bool refresh = false}) async {
-    if (refresh) {
-      _purchases.clear();
-      _hasMore = true;
-      _isLoading = false;
+    _directPage = const [];
+    _directPageIndex = 0;
+    _directOffset = 0;
+    _directPurchasesHaveMore = widget.directPurchaseRepository != null;
+  }
+
+  Future<void> _fetchNextOrderPage() async {
+    final repository = widget.purchaseOrderRepository;
+    if (repository == null) {
+      _ordersHaveMore = false;
+      _orderPage = const [];
+      _orderPageIndex = 0;
+      return;
     }
-    if (!mounted || _isLoading || !_hasMore) return;
+    final rows = await repository.getOrders(
+      limit: _pageSize,
+      offset: _orderOffset,
+    );
+    _orderOffset += rows.length;
+    _orderPage = rows;
+    _orderPageIndex = 0;
+    _ordersHaveMore = rows.length == _pageSize;
+  }
 
+  Future<void> _fetchNextDirectPurchasePage() async {
+    final repository = widget.directPurchaseRepository;
+    if (repository == null) {
+      _directPurchasesHaveMore = false;
+      _directPage = const [];
+      _directPageIndex = 0;
+      return;
+    }
+    final rows = await repository.getPurchases(
+      limit: _pageSize,
+      offset: _directOffset,
+    );
+    _directOffset += rows.length;
+    _directPage = rows;
+    _directPageIndex = 0;
+    _directPurchasesHaveMore = rows.length == _pageSize;
+  }
+
+  Future<void> _ensureNextSourcePages() async {
+    final pending = <Future<void>>[];
+    if (_orderPageIndex >= _orderPage.length && _ordersHaveMore) {
+      pending.add(_fetchNextOrderPage());
+    }
+    if (_directPageIndex >= _directPage.length &&
+        _directPurchasesHaveMore) {
+      pending.add(_fetchNextDirectPurchasePage());
+    }
+    if (pending.isNotEmpty) await Future.wait(pending);
+  }
+
+  /// Merge the independently date-ordered purchase streams without fetching
+  /// every row first. Repository ordering is aligned with these display dates.
+  Future<PurchaseRecord?> _takeNextRecord(int sequence) async {
+    await _ensureNextSourcePages();
+    if (!mounted || sequence != _refreshSequence) return null;
+
+    final order = _orderPageIndex < _orderPage.length
+        ? _orderPage[_orderPageIndex]
+        : null;
+    final direct = _directPageIndex < _directPage.length
+        ? _directPage[_directPageIndex]
+        : null;
+
+    if (order == null && direct == null) return null;
+    if (order == null) {
+      _directPageIndex++;
+      return _directToRecord(direct!);
+    }
+    if (direct == null) {
+      _orderPageIndex++;
+      return _orderToRecord(order);
+    }
+
+    final orderDate = order.submittedAt ?? order.createdAt;
+    final directDate = direct.purchasedAt;
+    final byDate = orderDate.compareTo(directDate);
+    final takeOrder =
+        byDate > 0 || (byDate == 0 && order.id.compareTo(direct.id) <= 0);
+    if (takeOrder) {
+      _orderPageIndex++;
+      return _orderToRecord(order);
+    }
+    _directPageIndex++;
+    return _directToRecord(direct);
+  }
+
+  Future<void> _loadPurchases({
+    int? sequence,
+    bool silent = false,
+  }) async {
+    final activeSequence = sequence ?? _refreshSequence;
+    if (!mounted || _isLoading || !_hasMore) return;
     setState(() => _isLoading = true);
 
+    final added = <PurchaseRecord>[];
     try {
-      final page = _purchases.length;
-      if (page >= _allPurchases.length) {
-        _hasMore = false;
-        if (!mounted) return;
-        setState(() => _isLoading = false);
-        return;
+      // Keep scanning source pages until the display page is full or both
+      // sources are exhausted. Date/search filters are applied before display.
+      while (added.length < _pageSize) {
+        final next = await _takeNextRecord(activeSequence);
+        if (!mounted || activeSequence != _refreshSequence) return;
+        if (next == null) break;
+        if (_matchesDateFilter(next.date) && _matchesSearch(next)) {
+          added.add(next);
+        }
       }
-      final slice = _allPurchases.skip(page).take(_pageSize).toList();
-      if (!mounted) return;
+
+      final moreAvailable =
+          _orderPageIndex < _orderPage.length ||
+          _directPageIndex < _directPage.length ||
+          _ordersHaveMore ||
+          _directPurchasesHaveMore;
+      if (!mounted || activeSequence != _refreshSequence) return;
       setState(() {
-        _purchases.addAll(slice);
-        _hasMore = page + _pageSize < _allPurchases.length;
+        _purchases.addAll(added);
+        _hasMore = moreAvailable;
         _isLoading = false;
       });
-    } catch (_) {
-      if (!mounted) return;
+    } catch (error) {
+      if (!mounted || activeSequence != _refreshSequence) return;
       setState(() => _isLoading = false);
+      if (!silent) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not load purchase history: $error')),
+        );
+      }
     }
   }
 
-  Future<void> _refreshPurchases() async {
+  Future<void> _refreshPurchases({bool silent = false}) async {
     final sequence = ++_refreshSequence;
+    _resetSourcePagination();
     if (mounted) {
       setState(() {
         _purchases.clear();
@@ -125,57 +253,30 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
       final results = await Future.wait([
         _loadSupplierNames(),
         _loadProductNames(),
-        _fetchDirectPurchases(),
-        _fetchOrders(),
-        _fetchReceipts(),
       ]);
       if (!mounted || sequence != _refreshSequence) return;
 
-      final direct = results[2] as List<DirectPurchase>;
-      final orders = results[3] as List<PurchaseOrder>;
-      final receipts = results[4] as List<PurchaseReceipt>;
-
       _supplierNames = results[0] as Map<String, String>;
       _products = results[1] as Map<String, Product>;
-      final receiptsByOrder = <String, List<PurchaseReceipt>>{};
-      for (final receipt in receipts) {
-        receiptsByOrder.putIfAbsent(receipt.orderId, () => []).add(receipt);
-      }
 
-      final records = <PurchaseRecord>[
-        ...direct.map(_directToRecord),
-        ...orders.map(
-          (order) => _orderToRecord(
-            order,
-            receiptsByOrder[order.id] ?? const <PurchaseReceipt>[],
-          ),
-        ),
-      ]
-          .where((record) =>
-              _matchesDateFilter(record.date) && _matchesSearch(record))
-          .toList()
-          .asMap()
-          .entries
-          .toList()
-        ..sort((a, b) {
-          final byDate = b.value.date.compareTo(a.value.date);
-          return byDate != 0 ? byDate : a.key.compareTo(b.key);
-        });
-
-      _allPurchases = records.map((entry) => entry.value).toList();
-      await _loadPurchases(refresh: true);
+      // Fetch only the first page from each available source on open/refresh.
+      await _ensureNextSourcePages();
+      if (!mounted || sequence != _refreshSequence) return;
+      setState(() => _isLoading = false);
+      await _loadPurchases(sequence: sequence, silent: silent);
     } catch (error) {
       if (!mounted || sequence != _refreshSequence) return;
       setState(() {
         _isLoading = false;
         _hasMore = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not load purchase history: $error')),
-      );
+      if (!silent) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not load purchase history: $error')),
+        );
+      }
     }
   }
-
 
   Future<Map<String, String>> _loadSupplierNames() async {
     final repo = widget.supplierRepository;
@@ -208,51 +309,6 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
     }
   }
 
-  Future<List<DirectPurchase>> _fetchDirectPurchases() async {
-    final repo = widget.directPurchaseRepository;
-    if (repo == null) return const [];
-    const pageSize = 200;
-    final all = <DirectPurchase>[];
-    var offset = 0;
-    while (true) {
-      final page = await repo.getPurchases(limit: pageSize, offset: offset);
-      all.addAll(page);
-      if (page.length < pageSize) break;
-      offset += page.length;
-    }
-    return all;
-  }
-
-  Future<List<PurchaseOrder>> _fetchOrders() async {
-    final repo = widget.purchaseOrderRepository;
-    if (repo == null) return const [];
-    const pageSize = 200;
-    final all = <PurchaseOrder>[];
-    var offset = 0;
-    while (true) {
-      final page = await repo.getOrders(limit: pageSize, offset: offset);
-      all.addAll(page);
-      if (page.length < pageSize) break;
-      offset += page.length;
-    }
-    return all;
-  }
-
-  Future<List<PurchaseReceipt>> _fetchReceipts() async {
-    final repo = widget.purchaseReceiptRepository;
-    if (repo == null) return const [];
-    const pageSize = 200;
-    final all = <PurchaseReceipt>[];
-    var offset = 0;
-    while (true) {
-      final page = await repo.getReceipts(limit: pageSize, offset: offset);
-      all.addAll(page);
-      if (page.length < pageSize) break;
-      offset += page.length;
-    }
-    return all;
-  }
-
   PurchaseRecord _directToRecord(DirectPurchase purchase) {
     final items = [
       for (final line in purchase.lines)
@@ -279,10 +335,7 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
     );
   }
 
-  PurchaseRecord _orderToRecord(
-    PurchaseOrder order,
-    List<PurchaseReceipt> receipts,
-  ) {
+  PurchaseRecord _orderToRecord(PurchaseOrder order) {
     final items = [
       for (final line in order.lines)
         PurchaseItem(
@@ -309,7 +362,7 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
       paymentMethod: null,
       totalMinorUnits: order.totalMinorUnits,
       receivedMinorUnits: order.receivedMinorUnits,
-      receipts: receipts,
+      receipts: const [], // Fetched lazily only when the order preview opens.
       items: items,
     );
   }
@@ -352,10 +405,12 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
   }
 
   void _onSearchChanged(String query) {
-    setState(() {
-      _searchQuery = query;
-      _refreshPurchases();
-    });
+    setState(() => _searchQuery = query.trim());
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: 250),
+      () => _refreshPurchases(),
+    );
   }
 
   void _clearSearch() {
@@ -386,32 +441,34 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
       _customStartDate = start;
       _customEndDate = end;
       _selectedDateFilter = DateFilter.custom;
-      _refreshPurchases();
     });
+    _refreshPurchases();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: const Color(0xFFF1F0F5),
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text(
-          'Purchased',
-          style: TextStyle(
-            color: AppDesign.textHi,
-            fontSize: 16.5,
-            fontWeight: FontWeight.w600,
-            fontFamily: 'Outfit',
-          ),
-        ),
-        centerTitle: true,
-      ),
+      appBar: widget.embedded
+          ? null
+          : AppBar(
+              backgroundColor: const Color(0xFFF1F0F5),
+              elevation: 0,
+              leading: IconButton(
+                icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
+                onPressed: () => Navigator.pop(context),
+              ),
+              title: Text(
+                'Purchased',
+                style: TextStyle(
+                  color: AppDesign.textHi,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: 'Outfit',
+                ),
+              ),
+              centerTitle: true,
+            ),
       body: SafeArea(
         child: Column(
           children: [
@@ -448,7 +505,53 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
           ],
         ),
       ),
+      floatingActionButton: _canOpenPurchasing
+          ? FloatingActionButton(
+              tooltip: 'New purchase',
+              onPressed: _openPurchasing,
+              backgroundColor: AppDesign.accent,
+              foregroundColor: AppDesign.onBlue,
+              child: const Icon(CupertinoIcons.add, size: 24),
+            )
+          : null,
     );
+  }
+
+  bool get _canOpenPurchasing =>
+      widget.supplierRepository != null &&
+      widget.purchaseOrderRepository != null &&
+      widget.purchaseReceiptRepository != null &&
+      widget.inventoryRepository != null &&
+      widget.productRepository != null;
+
+  Future<void> _openPurchasing() async {
+    final suppliers = widget.supplierRepository;
+    final orders = widget.purchaseOrderRepository;
+    final receipts = widget.purchaseReceiptRepository;
+    final inventory = widget.inventoryRepository;
+    final products = widget.productRepository;
+    if (suppliers == null ||
+        orders == null ||
+        receipts == null ||
+        inventory == null ||
+        products == null) {
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PurchasingScreen(
+          supplierRepository: suppliers,
+          purchaseOrderRepository: orders,
+          purchaseReceiptRepository: receipts,
+          inventoryRepository: inventory,
+          productRepository: products,
+          directPurchaseRepository: widget.directPurchaseRepository,
+          currentUser: widget.currentUser,
+          onDataChanged: widget.onDataChanged,
+        ),
+      ),
+    );
+    if (mounted) await _refreshPurchases(silent: true);
   }
 
   Widget _buildDateFilterChips() {
@@ -483,8 +586,8 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
                     _selectedDateFilter = filter;
                     _customStartDate = null;
                     _customEndDate = null;
-                    _refreshPurchases();
                   });
+                  _refreshPurchases();
                 },
                 backgroundColor: AppDesign.cardSoft,
                 selectedColor: const Color(0xFF1F6FD0),
@@ -823,10 +926,26 @@ class _PurchasedScreenState extends State<PurchasedScreen> {
     return 'Birr ${major.toStringAsFixed(1)}';
   }
 
-  void _showPurchasePreview(PurchaseRecord purchase) {
+  Future<void> _showPurchasePreview(PurchaseRecord purchase) async {
+    var preview = purchase;
+    final receiptRepository = widget.purchaseReceiptRepository;
+    if (!purchase.isDirectPurchase && receiptRepository != null) {
+      try {
+        final receipts =
+            await receiptRepository.getReceiptsForOrder(purchase.id);
+        preview = purchase.withReceipts(receipts);
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not load purchase receipts: $error')),
+        );
+        return;
+      }
+    }
+    if (!mounted) return;
     showCupertinoModalPopup(
       context: context,
-      builder: (_) => _PurchasePreviewModal(purchase: purchase),
+      builder: (_) => _PurchasePreviewModal(purchase: preview),
     );
   }
 }
@@ -869,6 +988,20 @@ class PurchaseRecord {
     required this.receipts,
     required this.items,
   });
+
+  PurchaseRecord withReceipts(List<PurchaseReceipt> value) => PurchaseRecord(
+        id: id,
+        supplierName: supplierName,
+        storeId: storeId,
+        date: date,
+        status: status,
+        isDirectPurchase: isDirectPurchase,
+        paymentMethod: paymentMethod,
+        totalMinorUnits: totalMinorUnits,
+        receivedMinorUnits: receivedMinorUnits,
+        receipts: value,
+        items: items,
+      );
 }
 
 /// One purchase line; received quantity is a recorded posting, not an estimate.

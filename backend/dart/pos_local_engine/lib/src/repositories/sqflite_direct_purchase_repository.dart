@@ -240,7 +240,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       'direct_purchases',
       where: storeId == null ? null : 'store_id = ?',
       whereArgs: storeId == null ? null : [storeId],
-      orderBy: 'purchased_at DESC, rowid DESC',
+      orderBy: 'purchased_at DESC, id ASC',
       limit: limit,
       offset: offset,
     );
