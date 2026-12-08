@@ -1231,7 +1231,7 @@ class _MainLayoutState extends State<MainLayout> {
           );
         }
 
-        // iPadOS sidebar: 220–240px, secondarySystemGroupedBackground.
+        // Linear sidebar: 220–240px, elevated surface, hairline divider.
         final sidebarWidth = constraints.maxWidth < 900 ? 220.0 : 240.0;
         return Scaffold(
           body: Row(
@@ -1243,20 +1243,26 @@ class _MainLayoutState extends State<MainLayout> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.all(24.0),
+                      padding: const EdgeInsets.all(20.0),
                       child: Row(
                         children: [
                           Container(
                             width: 34,
                             height: 34,
                             decoration: BoxDecoration(
-                              color: AppDesign.blue,
+                              color: AppDesign.primary,
                               borderRadius: BorderRadius.circular(9),
                             ),
-                            child: const Icon(
-                              CupertinoIcons.bag_fill,
-                              color: AppDesign.onBlue,
-                              size: 18,
+                            child: const Center(
+                              child: Text(
+                                'W',
+                                style: TextStyle(
+                                  color: AppDesign.onPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                  fontFamily: AppDesign.fontBody,
+                                ),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -1266,9 +1272,10 @@ class _MainLayoutState extends State<MainLayout> {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
-                                fontSize: 16,
-                                letterSpacing: -0.5,
+                                fontSize: 15,
+                                letterSpacing: -0.3,
                                 color: AppDesign.textHi,
+                                fontFamily: AppDesign.fontBody,
                               ),
                             ),
                           ),
@@ -1284,7 +1291,7 @@ class _MainLayoutState extends State<MainLayout> {
                         ],
                       ),
                     ),
-                    const Divider(),
+                    Divider(color: AppDesign.stroke, height: 1),
                     InkWell(
                       onTap: () {
                         setState(() => _selectedIndex = settingsIndex);
@@ -1300,9 +1307,9 @@ class _MainLayoutState extends State<MainLayout> {
                             Container(
                               width: 32,
                               height: 32,
-                              decoration: const BoxDecoration(
+                              decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: AppDesign.blue,
+                                color: AppDesign.primary,
                               ),
                               child: Center(
                                 child: IdentityAvatar(
@@ -1320,15 +1327,17 @@ class _MainLayoutState extends State<MainLayout> {
                                     widget.currentUser.username,
                                     style: TextStyle(
                                       fontWeight: FontWeight.w600,
-                                      fontSize: 13,
+                                      fontSize: 12.5,
                                       color: AppDesign.textHi,
+                                      fontFamily: AppDesign.fontBody,
                                     ),
                                   ),
                                   Text(
                                     widget.currentUser.role,
                                     style: TextStyle(
-                                      fontSize: 11,
+                                      fontSize: 10.5,
                                       color: AppDesign.textLo,
+                                      fontFamily: AppDesign.fontData,
                                     ),
                                   ),
                                 ],
@@ -1374,7 +1383,7 @@ class _MainLayoutState extends State<MainLayout> {
         child: Container(
           height: 62,
           decoration: BoxDecoration(
-            color: AppDesign.bgElevated.withValues(alpha: 0.92),
+            color: AppDesign.bgElevated,
             borderRadius: BorderRadius.circular(AppDesign.radiusPill),
             border: Border.all(color: AppDesign.stroke),
             boxShadow: AppDesign.cardShadow(),
@@ -1404,12 +1413,22 @@ class _MainLayoutState extends State<MainLayout> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            it.icon,
-            size: 22,
-            color: sel ? AppDesign.accent : AppDesign.textLo,
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: sel
+                  ? AppDesign.accent.withValues(alpha: 0.14)
+                  : Colors.transparent,
+            ),
+            child: Icon(
+              it.icon,
+              size: 22,
+              color: sel ? AppDesign.accent : AppDesign.textLo,
+            ),
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 2),
           Text(
             it.label,
             maxLines: 1,
@@ -1418,6 +1437,7 @@ class _MainLayoutState extends State<MainLayout> {
               fontSize: 10.5,
               fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
               color: sel ? AppDesign.accent : AppDesign.textLo,
+              fontFamily: AppDesign.fontBody,
             ),
           ),
         ],
@@ -1461,6 +1481,7 @@ class _MainLayoutState extends State<MainLayout> {
                     fontSize: 13.5,
                     fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                     color: isSelected ? accent : AppDesign.textLo,
+                    fontFamily: AppDesign.fontBody,
                   ),
                 ),
               ),
@@ -1482,13 +1503,17 @@ class _MainLayoutState extends State<MainLayout> {
               padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
               child: Row(
                 children: [
-                  CircleAvatar(
-                    radius: 18,
-                    backgroundColor: AppDesign.blue,
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppDesign.primary,
+                    ),
                     child: Center(
                       child: IdentityAvatar(
                         identity: widget.currentUser.username,
-                        fontSize: 13,
+                        fontSize: 14,
                       ),
                     ),
                   ),
@@ -1499,13 +1524,19 @@ class _MainLayoutState extends State<MainLayout> {
                       children: [
                         Text(
                           widget.currentUser.username,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                            color: AppDesign.textHi,
+                            fontFamily: AppDesign.fontBody,
+                          ),
                         ),
                         Text(
                           widget.currentUser.role,
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 10.5,
                             color: AppDesign.textLo,
+                            fontFamily: AppDesign.fontData,
                           ),
                         ),
                       ],
@@ -1514,7 +1545,7 @@ class _MainLayoutState extends State<MainLayout> {
                 ],
               ),
             ),
-            const Divider(height: 1),
+            Divider(color: AppDesign.stroke, height: 1),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -1522,9 +1553,28 @@ class _MainLayoutState extends State<MainLayout> {
                   for (final item in drawerItems)
                     ListTile(
                       selected: _selectedIndex == item.index,
-                      selectedTileColor: AppDesign.card,
-                      leading: Icon(item.icon, size: 20),
-                      title: Text(item.label),
+                      selectedTileColor: AppDesign.tertiaryFill,
+                      selectedColor: AppDesign.accent,
+                      leading: Icon(
+                        item.icon,
+                        size: 18,
+                        color: _selectedIndex == item.index
+                            ? AppDesign.accent
+                            : AppDesign.textLo,
+                      ),
+                      title: Text(
+                        item.label,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: _selectedIndex == item.index
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: _selectedIndex == item.index
+                              ? AppDesign.accent
+                              : AppDesign.textLo,
+                          fontFamily: AppDesign.fontBody,
+                        ),
+                      ),
                       onTap: () {
                         setState(() => _selectedIndex = item.index);
                         _loadScreen(item.index, silent: true);

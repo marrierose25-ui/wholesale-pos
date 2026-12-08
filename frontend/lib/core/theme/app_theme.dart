@@ -36,23 +36,23 @@ class AppTheme {
   static Color get surface => AppDesign.card;
   static Color get border => AppDesign.stroke;
   static Color get muted => AppDesign.textLo;
-  static const Color primary = AppDesign.blue;
-  static const Color primaryForeground = AppDesign.onBlue;
+  static const Color primary = AppDesign.primary;
+  static const Color primaryForeground = AppDesign.onPrimary;
   static const Color danger = AppDesign.danger;
   static const Color success = AppDesign.success;
   static const Color warning = AppDesign.warning;
 
-  static const String _font = 'Geist';
+  static const String _font = 'Outfit';
 
   static ThemeData light() => _build(_lightScheme(), false);
   static ThemeData dark() => _build(_darkScheme(), true);
 
   static ColorScheme _darkScheme() => const ColorScheme(
     brightness: Brightness.dark,
-    primary: AppDesign.blue,
+    primary: AppDesign.primary,
     onPrimary: Colors.white,
-    primaryContainer: AppDesign.blueDeep,
-    onPrimaryContainer: Colors.white,
+    primaryContainer: Color(0xFF1E4630),
+    onPrimaryContainer: Color(0xFF5BD694),
     secondary: AppDesign.blueBright,
     onSecondary: Colors.white,
     surface: _darkCard,
@@ -70,15 +70,15 @@ class AppTheme {
 
   static ColorScheme _lightScheme() => const ColorScheme(
     brightness: Brightness.light,
-    primary: AppDesign.blue,
+    primary: AppDesign.primary,
     onPrimary: Colors.white,
-    primaryContainer: Color(0xFFE4ECFF),
-    onPrimaryContainer: AppDesign.blueDeep,
-    secondary: AppDesign.blueBright,
+    primaryContainer: Color(0xFFD9F2E4),
+    onPrimaryContainer: Color(0xFF1E7A46),
+    secondary: AppDesign.blue,
     onSecondary: Colors.white,
     surface: _lightCard,
     onSurface: _lightTextHi,
-    surfaceContainerHighest: Color(0xFFEEF2FB),
+    surfaceContainerHighest: Color(0xFFE3ECF7),
     onSurfaceVariant: _lightTextLo,
     outline: Color(0x330A1330),
     outlineVariant: _lightStroke,
@@ -102,7 +102,7 @@ class AppTheme {
       // InkSparkle is Material 3's fluid highlight — the ripple hugs the
       // finger and settles without the hard edge InkRipple shows.
       splashFactory: InkSparkle.splashFactory,
-      textTheme: _textTheme(scheme),
+      textTheme: _textTheme(scheme).apply(fontFamily: _font),
       iconTheme: IconThemeData(color: scheme.onSurface),
 
       appBarTheme: AppBarTheme(
@@ -111,12 +111,12 @@ class AppTheme {
         foregroundColor: scheme.onSurface,
         elevation: 0,
         scrolledUnderElevation: 0,
-        centerTitle: false,
+        centerTitle: true,
         titleTextStyle: TextStyle(
           color: scheme.onSurface,
-          fontSize: 19,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.4,
+          fontSize: 16.5,
+          fontWeight: FontWeight.w600,
+          fontFamily: _font,
         ),
         iconTheme: IconThemeData(color: scheme.onSurface),
       ),
@@ -134,8 +134,8 @@ class AppTheme {
 
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: AppDesign.blue,
-          foregroundColor: Colors.white,
+          backgroundColor: AppDesign.primary,
+          foregroundColor: AppDesign.onPrimary,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           shape: RoundedRectangleBorder(
@@ -152,8 +152,8 @@ class AppTheme {
 
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppDesign.blue,
-          foregroundColor: Colors.white,
+          backgroundColor: AppDesign.primary,
+          foregroundColor: AppDesign.onPrimary,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           shape: RoundedRectangleBorder(
@@ -252,7 +252,7 @@ class AppTheme {
       chipTheme: ChipThemeData(
         backgroundColor: isDark
             ? Colors.white.withValues(alpha: 0.06)
-            : const Color(0xFFEEF2FB),
+            : const Color(0xFFE3ECF7),
         selectedColor: AppDesign.blue,
         side: BorderSide.none,
         labelStyle: TextStyle(color: scheme.onSurface, fontFamily: _font),
@@ -284,20 +284,23 @@ class AppTheme {
 
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: Colors.transparent,
-        selectedIconTheme: const IconThemeData(color: AppDesign.blueBright),
+        selectedIconTheme: IconThemeData(
+          color: isDark ? AppDesign.blueBright : AppDesign.blue,
+        ),
         unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
-        selectedLabelTextStyle: const TextStyle(
-          color: AppDesign.blueBright,
+        selectedLabelTextStyle: TextStyle(
+          color: isDark ? AppDesign.blueBright : AppDesign.blue,
           fontWeight: FontWeight.w700,
+          fontFamily: _font,
         ),
         unselectedLabelTextStyle: TextStyle(color: scheme.onSurfaceVariant),
       ),
 
       floatingActionButtonTheme: FloatingActionButtonThemeData(
-        backgroundColor: AppDesign.blue,
-        foregroundColor: Colors.white,
+        backgroundColor: AppDesign.primary,
+        foregroundColor: AppDesign.onPrimary,
         elevation: 4,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: const CircleBorder(),
       ),
 
       switchTheme: SwitchThemeData(
@@ -308,7 +311,7 @@ class AppTheme {
         ),
         trackColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? AppDesign.blue
+              ? AppDesign.primary
               : scheme.surfaceContainerHighest,
         ),
         trackOutlineColor: WidgetStatePropertyAll(scheme.outlineVariant),
@@ -322,7 +325,9 @@ class AppTheme {
 
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: isDark ? _darkCardSoft : _lightCard,
+        // Dark charcoal pill per the reference spec — readable in both modes
+        // (the old light-card background made white text invisible in light).
+        backgroundColor: const Color(0xFF2A2A30),
         contentTextStyle: TextStyle(color: Colors.white, fontFamily: _font),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),

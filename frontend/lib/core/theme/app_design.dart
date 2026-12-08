@@ -5,13 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
-/// iOS 17/18 design system — theme-aware.
+/// Inventory-look design system — theme-aware.
 ///
-/// A single source of truth for the look the owner asked for. The surface and
-/// text tokens flip between a near-black navy (dark) and a clean cool-white
-/// (light) palette, while the royal-blue accent + semantic colours stay
-/// constant because they read well on both. Screens compose these tokens and
-/// the shared widgets below instead of hard-coding colours.
+/// A single source of truth for the look the owner asked for: the compact
+/// Inventory/Purchased screens' visual language (Outfit type, navy ink,
+/// pale blue-grey surfaces, green actions, blue selection) applied to the
+/// whole app. The surface and text tokens flip between the light palette
+/// and a derived dark palette, while the green/blue semantics stay
+/// constant because they read well on both. Screens compose these tokens
+/// and the shared widgets below instead of hard-coding colours.
 ///
 /// The active palette is chosen once per frame from the app's theme mode via
 /// [AppDesign.setMode]; every `AppDesign.xxx` colour getter then resolves to
@@ -38,15 +40,43 @@ class AppDesign {
   static Color get textHi => _p.textHi;
   static Color get textLo => _p.textLo;
   static Color get textFaint => _p.textFaint;
+  static Color get textOnPale => _p.textOnPale;
+
+  // ---- Inventory-look surfaces ------------------------------------------
+  // Pale blue-grey fills from the Inventory/Purchased screens. Each has a
+  // dark counterpart in the palette so nothing renders light-only.
+  static Color get appBar => _p.appBar;
+  static Color get panel => _p.panel;
+  static Color get purchaseCard => _p.purchaseCard;
+  static Color get purchaseCardHeader => _p.purchaseCardHeader;
+  static Color get purchaseCardEdge => _p.purchaseCardEdge;
+  static Color get paleLine => _p.paleLine;
+  static Color get tabTrack => _p.tabTrack;
+  static Color get tileFill => _p.tileFill;
+  static Color get chipFill => _p.chipFill;
+  static Color get chipEdge => _p.chipEdge;
+  static Color get chipText => _p.chipText;
+  static Color get selectedFill => _p.selectedFill;
 
   // ---- Brand accent + semantic colours ---------------------------------
-  // iOS systemBlue. A single accent per view, per HIG.
-  // Linear/Vercel indigo accent — replaces the old iOS systemBlue.
-  static const Color blue = Color(0xFF4F46E5);
+  // Primary action green (FAB, Finish/Next, totals, add-actions) — the
+  // inventory look's action colour, per owner decision D1.
+  static const Color primary = Color(0xFF1E9E5A);
+  static const Color onPrimary = Colors.white;
+
+  // Price/money green — list prices and price accents.
+  static const Color price = Color(0xFF3DB46D);
+
+  // Active/selection blue — segmented tabs, selected states, arrows.
+  static const Color blue = Color(0xFF1F6FD0);
   // Brighter tint for icons/active labels on near-black surfaces.
-  static const Color blueBright = Color(0xFF6366F1);
-  static const Color blueDeep = Color(0xFF3730A3);
+  static const Color blueBright = Color(0xFF4C8DFF);
+  static const Color blueDeep = Color(0xFF1A56A8);
   static const Color onBlue = Colors.white;
+
+  /// Link/SKU blue — slightly deeper than [blue] on light surfaces.
+  static Color get link =>
+      isDark ? const Color(0xFF6E9BF5) : const Color(0xFF2B6CB8);
 
   /// The accent to use for icons/labels sitting ON a surface.
   static Color get accent => isDark ? blueBright : blue;
@@ -65,11 +95,11 @@ class AppDesign {
   static const LinearGradient buttonGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [blue, blue],
+    colors: [primary, primary],
   );
 
   // ---- Radii / spacing --------------------------------------------------
-  static const double radiusCard = 12;
+  static const double radiusCard = 13;
   static const double radiusCardSm = 8;
   static const double radiusPill = 999;
   static const double radiusButton = 100;
@@ -117,14 +147,16 @@ class AppDesign {
   );
 
   // ---- Direction B typography -------------------------------------------
-  // Geist for body, Geist Mono for data/monetary values. Both ship as TTF
-  // assets declared in pubspec.yaml, so the family names resolve offline on
-  // every platform (Windows, Android, web) with no runtime fetch and no
-  // google_fonts dependency. If the assets ever go missing the engine falls
-  // back to the platform stack, which is why the app must never depend on
-  // this for legibility.
-  static const String fontBody = 'Geist';
-  static const String fontData = 'Geist Mono';
+  // Outfit for everything — body and data/money alike (owner decision D4:
+  // the previous families are removed entirely). The family ships as TTF assets
+  // declared in pubspec.yaml, so it resolves offline on every platform
+  // (Windows, Android, web) with no runtime fetch and no google_fonts
+  // dependency. If the assets ever go missing the engine falls back to the
+  // platform stack, which is why the app must never depend on this for
+  // legibility. Ethiopic glyphs are not in Outfit and fall back to the
+  // system font, same as before.
+  static const String fontBody = 'Outfit';
+  static const String fontData = 'Outfit';
 
   /// Body text style. Respects the active brightness for colour.
   static TextStyle body({Color? color, double? fontSize, FontWeight? weight}) =>
@@ -145,6 +177,106 @@ class AppDesign {
         fontWeight: weight ?? FontWeight.w500,
         fontFeatures: const [FontFeature.tabularFigures()],
       );
+
+  // ---- Inventory-look type scale -----------------------------------------
+  // Named styles mirroring the Inventory/Purchased screens so screens stop
+  // hand-rolling sizes. All are getters (not const) so colours follow
+  // setMode; fontFamily is the const [fontBody].
+
+  /// Top-level tab header: 22/w700, tight tracking.
+  static TextStyle get typePageTitle => TextStyle(
+    color: textHi,
+    fontSize: 22,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -0.4,
+    fontFamily: fontBody,
+    height: 1.15,
+  );
+
+  /// Header subtitle under [typePageTitle]: 13, secondary colour.
+  static TextStyle get typePageSubtitle => TextStyle(
+    color: textLo,
+    fontSize: 13,
+    fontFamily: fontBody,
+  );
+
+  /// Pushed child-screen app bar title: 16.5/w600, centred.
+  static TextStyle get typeBarTitle => TextStyle(
+    color: textHi,
+    fontSize: 16.5,
+    fontWeight: FontWeight.w600,
+    fontFamily: fontBody,
+  );
+
+  /// List row primary text (item/product name): 13/w700.
+  static TextStyle get typeItemTitle => TextStyle(
+    color: textHi,
+    fontSize: 13,
+    fontWeight: FontWeight.w700,
+    fontFamily: fontBody,
+  );
+
+  /// List row secondary text (qty + unit): 11.5/w500.
+  static TextStyle get typeItemMeta => TextStyle(
+    color: textLo,
+    fontSize: 11.5,
+    fontWeight: FontWeight.w500,
+    fontFamily: fontBody,
+  );
+
+  /// SKU / code / link text: 11/w500 in [link] blue.
+  static TextStyle get typeCode => TextStyle(
+    color: link,
+    fontSize: 11,
+    fontWeight: FontWeight.w500,
+    fontFamily: fontBody,
+  );
+
+  /// Money/price text: 13/w600 in [price] green.
+  static TextStyle get typePrice => TextStyle(
+    color: price,
+    fontSize: 13,
+    fontWeight: FontWeight.w600,
+    fontFamily: fontBody,
+  );
+
+  /// Card/section heading: 13/w600.
+  static TextStyle get typeSectionTitle => TextStyle(
+    color: textHi,
+    fontSize: 13,
+    fontWeight: FontWeight.w600,
+    fontFamily: fontBody,
+  );
+
+  /// Table header cell: 11/w600.
+  static TextStyle get typeTableHead => TextStyle(
+    color: textHi,
+    fontSize: 11,
+    fontWeight: FontWeight.w600,
+    fontFamily: fontBody,
+  );
+
+  /// Table body cell: 11 regular.
+  static TextStyle get typeTableCell => TextStyle(
+    color: textHi,
+    fontSize: 11,
+    fontFamily: fontBody,
+  );
+
+  /// Small caption/label: 11, secondary colour.
+  static TextStyle get typeCaption => TextStyle(
+    color: textLo,
+    fontSize: 11,
+    fontFamily: fontBody,
+  );
+
+  /// Form field label: 12/w600, secondary colour.
+  static TextStyle get typeFieldLabel => TextStyle(
+    color: textLo,
+    fontSize: 12,
+    fontWeight: FontWeight.w600,
+    fontFamily: fontBody,
+  );
 }
 
 /// A brightness-scoped set of surface/text colours. Two const instances
@@ -160,6 +292,19 @@ class AppPalette {
   final Color textHi;
   final Color textLo;
   final Color textFaint;
+  final Color textOnPale;
+  final Color appBar;
+  final Color panel;
+  final Color purchaseCard;
+  final Color purchaseCardHeader;
+  final Color purchaseCardEdge;
+  final Color paleLine;
+  final Color tabTrack;
+  final Color tileFill;
+  final Color chipFill;
+  final Color chipEdge;
+  final Color chipText;
+  final Color selectedFill;
   final List<Color> aurora;
 
   const AppPalette({
@@ -173,6 +318,19 @@ class AppPalette {
     required this.textHi,
     required this.textLo,
     required this.textFaint,
+    required this.textOnPale,
+    required this.appBar,
+    required this.panel,
+    required this.purchaseCard,
+    required this.purchaseCardHeader,
+    required this.purchaseCardEdge,
+    required this.paleLine,
+    required this.tabTrack,
+    required this.tileFill,
+    required this.chipFill,
+    required this.chipEdge,
+    required this.chipText,
+    required this.selectedFill,
     required this.aurora,
   });
 }
@@ -190,6 +348,19 @@ const AppPalette _darkPalette = AppPalette(
   textHi: Color(0xFFFFFFFF),
   textLo: Color(0x99EBEBF5), // label secondary
   textFaint: Color(0x4DFFFFFF), // label tertiary
+  textOnPale: Color(0xFF9DB4CE), // secondary text on pale surfaces
+  appBar: Color(0xFF1A2230),
+  panel: Color(0xFF26334A),
+  purchaseCard: Color(0xFF232F42),
+  purchaseCardHeader: Color(0xFF2C3B52),
+  purchaseCardEdge: Color(0xFF33415C),
+  paleLine: Color(0xFF3A4A63),
+  tabTrack: Color(0x14FFFFFF), // white @ ~8%
+  tileFill: Color(0xFF3A4A63),
+  chipFill: Color(0xFF1E4630),
+  chipEdge: Color(0xFF2E6B47),
+  chipText: Color(0xFF5BD694),
+  selectedFill: Color(0xFF1E3A2C),
   aurora: [Color(0xFF000000), Color(0xFF000000), Color(0xFF000000)],
 );
 
@@ -201,9 +372,22 @@ const AppPalette _lightPalette = AppPalette(
   cardSoft: Color(0xFFF3F4F6),
   stroke: Color(0x14E5E7EB), // #E5E7EB @ ~8% — hairline card border
   strokeStrong: Color(0x26E5E7EB), // #E5E7EB @ ~15%
-  textHi: Color(0xFF111827), // near-black, not pure black
+  textHi: Color(0xFF1B2B4B), // inventory navy — primary text
   textLo: Color(0xFF6B7280), // gray-500
   textFaint: Color(0xFF9CA3AF), // gray-400
+  textOnPale: Color(0xFF5A6B8C), // secondary text on pale-blue surfaces
+  appBar: Color(0xFFF1F0F5), // lavender app bar from the reference
+  panel: Color(0xFFE3ECF7), // pale blue info surface
+  purchaseCard: Color(0xFFE9EEF6),
+  purchaseCardHeader: Color(0xFFD9E4F2),
+  purchaseCardEdge: Color(0xFFD4DEEC),
+  paleLine: Color(0xFFB9C6DA),
+  tabTrack: Color(0xFFE8E8F0), // segmented pill track
+  tileFill: Color(0xFFC7D4E6), // letter tile
+  chipFill: Color(0xFFD9F2E4), // mint filter chip
+  chipEdge: Color(0xFFB7E4C7),
+  chipText: Color(0xFF1E7A46),
+  selectedFill: Color(0xFFE3F3E8), // selected category row
   aurora: [Color(0xFFFAFAFA), Color(0xFFFAFAFA), Color(0xFFFAFAFA)],
 );
 
@@ -240,7 +424,7 @@ class GlassCard extends StatelessWidget {
   const GlassCard({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.all(22),
+    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
     this.radius = AppDesign.radiusCard,
     this.onTap,
     this.gradient,
@@ -251,13 +435,10 @@ class GlassCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final borderRadius = BorderRadius.circular(radius);
-    // Direction B separates cards with a hairline border (#E5E7EB) instead of
-    // relying on tone alone — the Linear/Vercel aesthetic uses outlines.
-    final effectiveBorder =
-        border ??
-        (AppDesign.isDark
-            ? null
-            : Border.all(color: AppDesign.strokeStrong, width: 1));
+    // Inventory-look cards carry a 1px hairline stroke in BOTH modes —
+    // the pale surfaces need the edge to read on the light canvas, and the
+    // same stroke keeps dark cards defined.
+    final effectiveBorder = border ?? Border.all(color: AppDesign.stroke);
     final decoration = BoxDecoration(
       borderRadius: borderRadius,
       gradient: gradient ?? AppDesign.glassFill,
@@ -438,9 +619,7 @@ class PillTabs extends StatelessWidget {
       height: height,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: AppDesign.isDark
-            ? Colors.white.withValues(alpha: 0.05)
-            : AppDesign.cardSoft,
+        color: AppDesign.tabTrack,
         borderRadius: BorderRadius.circular(AppDesign.radiusPill),
         border: Border.all(color: AppDesign.stroke),
       ),
@@ -633,9 +812,10 @@ class SectionHeader extends StatelessWidget {
             title,
             style: TextStyle(
               color: AppDesign.textHi,
-              fontSize: 16,
+              fontSize: 15,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.2,
+              fontFamily: AppDesign.fontBody,
             ),
           ),
         ),
@@ -650,6 +830,7 @@ class SectionHeader extends StatelessWidget {
                   color: AppDesign.accent,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
+                  fontFamily: AppDesign.fontBody,
                 ),
               ),
             ),
@@ -833,7 +1014,7 @@ class IosLargeTitle {
   IosLargeTitle._();
 
   static const double _navHeight = 44;
-  static const double _largeHeight = 56;
+  static const double _largeHeight = 48;
 
   static Widget sliver(
     BuildContext context, {
@@ -891,12 +1072,12 @@ class _IosLargeTitleDelegate extends SliverPersistentHeaderDelegate {
     final t = (shrinkOffset / _largeH).clamp(0.0, 1.0);
     // Smoothstep so the crossfade eases at both ends like UIKit's.
     final s = t * t * (3 - 2 * t);
-    final isDark = AppDesign.isDark;
 
-    // The collapsed bar materialises: grouped-background tint fades in over
-    // the blur as the large title collapses into it.
-    final scrimAlpha = isDark ? 0.55 + 0.40 * s : 0.60 + 0.35 * s;
-    final scrim = isDark ? _darkPalette.card : _lightPalette.bg;
+    // The collapsed bar materialises over the app-bar surface as the large
+    // title collapses into it — the same lavender/charcoal the pushed
+    // screens use.
+    final scrimAlpha = AppDesign.isDark ? 0.55 + 0.40 * s : 0.60 + 0.35 * s;
+    final scrim = AppDesign.appBar;
 
     // The large title shrinks toward its bottom-left corner — the iOS
     // collapse — while the small bar title fades in at the top.
@@ -945,15 +1126,16 @@ class _IosLargeTitleDelegate extends SliverPersistentHeaderDelegate {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: AppDesign.textHi,
-                          fontSize: 17,
+                          fontSize: 16.5,
                           fontWeight: FontWeight.w600,
-                          letterSpacing: -0.3,
+                          fontFamily: AppDesign.fontBody,
                         ),
                       ),
                     ),
                   ),
                 ),
-                // Large title: 34pt bold, tight tracking, collapses upward.
+                // Large title: 22pt bold per the inventory page header,
+                // tight tracking, collapses upward.
                 Positioned(
                   left: 16,
                   right: 16,
@@ -969,10 +1151,11 @@ class _IosLargeTitleDelegate extends SliverPersistentHeaderDelegate {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: AppDesign.textHi,
-                          fontSize: 34,
+                          fontSize: 22,
                           fontWeight: FontWeight.w700,
-                          letterSpacing: -0.8,
-                          height: 1.1,
+                          letterSpacing: -0.4,
+                          height: 1.15,
+                          fontFamily: AppDesign.fontBody,
                         ),
                       ),
                     ),

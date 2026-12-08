@@ -89,7 +89,7 @@ dependencies:
   # deprecated). All UI imports use these packages directly.
   material_ui: ^1.11.0
   cupertino_ui: ^1.1.7
-  # Direction B typography: Geist (body) and Geist Mono (data/monetary values).
+  # Direction B typography: Outfit for body and data/monetary values alike.
   # The TTFs are bundled under assets/fonts and declared below, so no runtime
   # fetch or google_fonts dependency is involved.
 dev_dependencies:
@@ -140,26 +140,8 @@ flutter:
   # the till. The `assets/fonts/` directory must not be listed under `assets:`
   # as well, or every face is bundled twice.
   fonts:
-    - family: Geist
-      fonts:
-        - asset: assets/fonts/Geist-Regular.ttf
-          weight: 400
-        - asset: assets/fonts/Geist-Medium.ttf
-          weight: 500
-        - asset: assets/fonts/Geist-SemiBold.ttf
-          weight: 600
-        - asset: assets/fonts/Geist-Bold.ttf
-          weight: 700
-    - family: Geist Mono
-      fonts:
-        - asset: assets/fonts/GeistMono-Regular.ttf
-          weight: 400
-        - asset: assets/fonts/GeistMono-Medium.ttf
-          weight: 500
-        - asset: assets/fonts/GeistMono-SemiBold.ttf
-          weight: 600
-    # Outfit is scoped to the Direct Purchase screens only; the rest of the
-    # app stays on Geist. Same bundled-TTF approach — no runtime fetch.
+    # Outfit is the single family for the whole app — body and data/money.
+    # Same bundled-TTF approach — no runtime fetch.
     - family: Outfit
       fonts:
         - asset: assets/fonts/Outfit-Regular.ttf

@@ -632,7 +632,7 @@ class _MainScaffoldState extends State<MainScaffold>
           );
         }
 
-        // Linear sidebar: 220–240px, white surface, #E5E7EB hairline divider.
+        // Linear sidebar: 220–240px, elevated surface, hairline divider.
         final sidebarWidth = constraints.maxWidth < 900 ? 220.0 : 240.0;
         return Scaffold(
           body: Row(
@@ -648,24 +648,25 @@ class _MainScaffoldState extends State<MainScaffold>
                       child: Row(
                         children: [
                           Container(
-                            width: 30,
-                            height: 30,
+                            width: 34,
+                            height: 34,
                             decoration: BoxDecoration(
-                              color: AppDesign.blue,
-                              borderRadius: BorderRadius.circular(8),
+                              color: AppDesign.primary,
+                              borderRadius: BorderRadius.circular(9),
                             ),
                             child: const Center(
                               child: Text(
                                 'W',
                                 style: TextStyle(
-                                  color: AppDesign.onBlue,
+                                  color: AppDesign.onPrimary,
                                   fontWeight: FontWeight.w700,
                                   fontSize: 15,
+                                  fontFamily: AppDesign.fontBody,
                                 ),
                               ),
                             ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 12),
                           Flexible(
                             child: Text(
                               'Wholesale POS',
@@ -675,6 +676,7 @@ class _MainScaffoldState extends State<MainScaffold>
                                 fontSize: 15,
                                 letterSpacing: -0.3,
                                 color: AppDesign.textHi,
+                                fontFamily: AppDesign.fontBody,
                               ),
                             ),
                           ),
@@ -705,7 +707,7 @@ class _MainScaffoldState extends State<MainScaffold>
                               height: 32,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: AppDesign.blue,
+                                color: AppDesign.primary,
                               ),
                               child: Center(
                                 child: IdentityAvatar(
@@ -725,6 +727,7 @@ class _MainScaffoldState extends State<MainScaffold>
                                       fontWeight: FontWeight.w600,
                                       fontSize: 12.5,
                                       color: AppDesign.textHi,
+                                      fontFamily: AppDesign.fontBody,
                                     ),
                                   ),
                                   Text(
@@ -774,9 +777,9 @@ class _MainScaffoldState extends State<MainScaffold>
     );
   }
 
-  /// Floating frosted-glass pill bottom nav for phones. Renders exactly the
-  /// role's primary destinations; everything else lives behind the app-bar
-  /// menu icon that opens the drawer.
+  /// Floating pill bottom nav for phones. Renders exactly the role's
+  /// primary destinations; everything else lives behind the app-bar menu
+  /// icon that opens the drawer.
   Widget _mobilePillNav(List<_NavItem> items) {
     return SafeArea(
       top: false,
@@ -787,17 +790,17 @@ class _MainScaffoldState extends State<MainScaffold>
           decoration: BoxDecoration(
             color: AppDesign.bgElevated,
             borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-            border: Border.all(color: AppDesign.stroke.withValues(alpha: 0.3)),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.04),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
+            border: Border.all(color: AppDesign.stroke),
+            boxShadow: AppDesign.cardShadow(),
           ),
-          child: Row(
-            children: [for (final it in items) Expanded(child: _pillItem(it))],
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+            child: Row(
+              children: [
+                for (final it in items) Expanded(child: _pillItem(it)),
+              ],
+            ),
           ),
         ),
       ),
@@ -812,12 +815,22 @@ class _MainScaffoldState extends State<MainScaffold>
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            it.icon,
-            size: 22,
-            color: sel ? AppDesign.accent : AppDesign.textLo,
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: sel
+                  ? AppDesign.accent.withValues(alpha: 0.14)
+                  : Colors.transparent,
+            ),
+            child: Icon(
+              it.icon,
+              size: 22,
+              color: sel ? AppDesign.accent : AppDesign.textLo,
+            ),
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 2),
           Text(
             it.label,
             maxLines: 1,
@@ -826,6 +839,7 @@ class _MainScaffoldState extends State<MainScaffold>
               fontSize: 10.5,
               fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
               color: sel ? AppDesign.accent : AppDesign.textLo,
+              fontFamily: AppDesign.fontBody,
             ),
           ),
         ],
@@ -843,31 +857,30 @@ class _MainScaffoldState extends State<MainScaffold>
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           decoration: BoxDecoration(
-            color: isSelected
-                ? AppDesign.blue.withValues(alpha: 0.08)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
+            // iOS sidebar selection: neutral tertiarySystemFill pill, accent
+            // icon + label — never a solid color block.
+            color: isSelected ? AppDesign.tertiaryFill : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
           ),
           child: Row(
             children: [
               Icon(
                 icon,
-                size: 18,
+                size: 19,
                 color: isSelected ? accent : AppDesign.textLo,
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   label,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: 13.5,
                     fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                     color: isSelected ? accent : AppDesign.textLo,
+                    fontFamily: AppDesign.fontBody,
                   ),
                 ),
               ),
@@ -894,7 +907,7 @@ class _MainScaffoldState extends State<MainScaffold>
                     height: 36,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: AppDesign.blue,
+                      color: AppDesign.primary,
                     ),
                     child: Center(
                       child: IdentityAvatar(
@@ -914,6 +927,7 @@ class _MainScaffoldState extends State<MainScaffold>
                             fontWeight: FontWeight.w600,
                             fontSize: 12.5,
                             color: AppDesign.textHi,
+                            fontFamily: AppDesign.fontBody,
                           ),
                         ),
                         Text(
@@ -930,7 +944,7 @@ class _MainScaffoldState extends State<MainScaffold>
                 ],
               ),
             ),
-            const Divider(height: 1),
+            Divider(color: AppDesign.stroke, height: 1),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -938,7 +952,7 @@ class _MainScaffoldState extends State<MainScaffold>
                   for (final item in drawerItems)
                     ListTile(
                       selected: _selectedIndex == item.index,
-                      selectedTileColor: AppDesign.blue.withValues(alpha: 0.08),
+                      selectedTileColor: AppDesign.tertiaryFill,
                       selectedColor: AppDesign.accent,
                       leading: Icon(
                         item.icon,
@@ -957,6 +971,7 @@ class _MainScaffoldState extends State<MainScaffold>
                           color: _selectedIndex == item.index
                               ? AppDesign.accent
                               : AppDesign.textLo,
+                          fontFamily: AppDesign.fontBody,
                         ),
                       ),
                       onTap: () {

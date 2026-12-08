@@ -475,12 +475,12 @@ class InventoryScreenState extends State<InventoryScreen> {
                 ),
                 decoration: BoxDecoration(
                   color: selected
-                      ? const Color(0xFFE3F3E8)
+                      ? AppDesign.selectedFill
                       : Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: selected
-                        ? const Color(0xFF3DB46D)
+                        ? AppDesign.price
                         : Colors.transparent,
                   ),
                 ),
@@ -495,7 +495,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                           fontWeight: selected
                               ? FontWeight.w600
                               : FontWeight.w400,
-                          fontFamily: 'Outfit',
+                          fontFamily: AppDesign.fontBody,
                         ),
                       ),
                     ),
@@ -516,7 +516,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                       const Icon(
                         CupertinoIcons.checkmark_circle_fill,
                         size: 18,
-                        color: Color(0xFF3DB46D),
+                        color: AppDesign.price,
                       ),
                   ],
                 ),
@@ -531,7 +531,7 @@ class InventoryScreenState extends State<InventoryScreen> {
               style: TextStyle(
                 color: AppDesign.textHi,
                 fontWeight: FontWeight.w700,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
             ),
             content: SizedBox(
@@ -650,11 +650,11 @@ class InventoryScreenState extends State<InventoryScreen> {
           }
         },
         itemBuilder: (_) => [
-          const PopupMenuItem(
+          PopupMenuItem(
             value: 'search',
             child: Row(
               children: [
-                Icon(CupertinoIcons.search, size: 18, color: Color(0xFF2B6CB8)),
+                Icon(CupertinoIcons.search, size: 18, color: AppDesign.link),
                 SizedBox(width: 12),
                 Text('Search'),
               ],
@@ -670,8 +670,8 @@ class InventoryScreenState extends State<InventoryScreen> {
                       : CupertinoIcons.nosign,
                   size: 18,
                   color: _showInactive
-                      ? const Color(0xFF3DB46D)
-                      : const Color(0xFFE04B4B),
+                      ? AppDesign.price
+                      : AppDesign.danger,
                 ),
                 const SizedBox(width: 12),
                 Text(_showInactive ? 'Active' : 'Inactive'),
@@ -839,8 +839,8 @@ class InventoryScreenState extends State<InventoryScreen> {
         // two default FAB tags crash hero transitions.
         heroTag: 'inventory-add-fab',
         onPressed: _openWizard,
-        backgroundColor: const Color(0xFF1E9E5A),
-        foregroundColor: Colors.white,
+        backgroundColor: AppDesign.primary,
+        foregroundColor: AppDesign.onPrimary,
         child: const Icon(CupertinoIcons.add, size: 24),
       ),
     );
@@ -929,7 +929,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                 color: AppDesign.textHi,
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
             ),
             const SizedBox(height: 6),
@@ -998,21 +998,17 @@ class InventoryScreenState extends State<InventoryScreen> {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: AppDesign.isDark
-                        ? const Color(0xFF3A4A63)
-                        : const Color(0xFFC7D4E6),
+                    color: AppDesign.tileFill,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Center(
                     child: Text(
                       firstLetter,
                       style: TextStyle(
-                        color: AppDesign.isDark
-                            ? Colors.white
-                            : const Color(0xFF1B2B4B),
+                        color: AppDesign.textHi,
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
-                        fontFamily: 'Outfit',
+                        fontFamily: AppDesign.fontBody,
                       ),
                     ),
                   ),
@@ -1047,7 +1043,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                       color: AppDesign.textHi,
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
-                      fontFamily: 'Outfit',
+                      fontFamily: AppDesign.fontBody,
                     ),
                   ),
                   const SizedBox(height: 3),
@@ -1062,7 +1058,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                             color: qtyColor,
                             fontSize: 11.5,
                             fontWeight: FontWeight.w500,
-                            fontFamily: 'Outfit',
+                            fontFamily: AppDesign.fontBody,
                           ),
                         ),
                       ),
@@ -1073,11 +1069,11 @@ class InventoryScreenState extends State<InventoryScreen> {
                             product.code,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Color(0xFF2B6CB8),
+                            style: TextStyle(
+                              color: AppDesign.link,
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
-                              fontFamily: 'Outfit',
+                              fontFamily: AppDesign.fontBody,
                             ),
                           ),
                         ),
@@ -1090,11 +1086,11 @@ class InventoryScreenState extends State<InventoryScreen> {
             // Selling price, green semibold (spec: right-aligned)
             Text(
               _formatListPrice(product.sellingPriceMinorUnits),
-              style: const TextStyle(
-                color: Color(0xFF3DB46D),
+              style: TextStyle(
+                color: AppDesign.price,
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
             ),
             // Store count badge (multi-store capability, kept subtle)

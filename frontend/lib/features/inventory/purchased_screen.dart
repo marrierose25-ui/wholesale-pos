@@ -472,7 +472,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       appBar: widget.embedded
           ? null
           : AppBar(
-              backgroundColor: const Color(0xFFF1F0F5),
+              backgroundColor: AppDesign.appBar,
               elevation: 0,
               leading: IconButton(
                 icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
@@ -484,7 +484,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                   color: AppDesign.textHi,
                   fontSize: 16.5,
                   fontWeight: FontWeight.w600,
-                  fontFamily: 'Outfit',
+                  fontFamily: AppDesign.fontBody,
                 ),
               ),
               centerTitle: true,
@@ -544,8 +544,8 @@ class PurchasedScreenState extends State<PurchasedScreen> {
               // Unique hero tag: sibling tabs share one route subtree.
               heroTag: 'purchased-new-fab',
               onPressed: _openNewPurchase,
-              backgroundColor: const Color(0xFF1E9E5A),
-              foregroundColor: Colors.white,
+              backgroundColor: AppDesign.primary,
+              foregroundColor: AppDesign.onPrimary,
               child: const Icon(CupertinoIcons.add, size: 24),
             )
           : null,
@@ -613,9 +613,9 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                 vertical: 7,
               ),
               decoration: BoxDecoration(
-                color: const Color(0xFFD9F2E4),
+                color: AppDesign.chipFill,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: const Color(0xFFB7E4C7)),
+                border: Border.all(color: AppDesign.chipEdge),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -623,23 +623,23 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                   Icon(
                     CupertinoIcons.calendar,
                     size: 14,
-                    color: const Color(0xFF1E7A46),
+                    color: AppDesign.chipText,
                   ),
                   const SizedBox(width: 5),
                   Text(
                     label,
-                    style: const TextStyle(
-                      color: Color(0xFF1E7A46),
+                    style: TextStyle(
+                      color: AppDesign.chipText,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      fontFamily: 'Outfit',
+                      fontFamily: AppDesign.fontBody,
                     ),
                   ),
                   const SizedBox(width: 4),
-                  const Icon(
+                  Icon(
                     CupertinoIcons.chevron_down,
                     size: 11,
-                    color: Color(0xFF1E7A46),
+                    color: AppDesign.chipText,
                   ),
                 ],
               ),
@@ -671,7 +671,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   void _showDateFilterSheet() {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: AppDesign.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -687,7 +687,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                 fontSize: 14,
                 fontWeight:
                     selected ? FontWeight.w600 : FontWeight.w400,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
             ),
             trailing: selected
@@ -737,7 +737,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                       color: AppDesign.textHi,
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
-                      fontFamily: 'Outfit',
+                      fontFamily: AppDesign.fontBody,
                     ),
                   ),
                 ),
@@ -772,7 +772,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
             hintStyle: TextStyle(
               color: AppDesign.textFaint,
               fontSize: 13,
-              fontFamily: 'Outfit',
+              fontFamily: AppDesign.fontBody,
             ),
             prefixIcon: Icon(
               CupertinoIcons.search,
@@ -798,7 +798,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
           style: TextStyle(
             color: AppDesign.textHi,
             fontSize: 13,
-            fontFamily: 'Outfit',
+            fontFamily: AppDesign.fontBody,
           ),
         ),
       ),
@@ -820,7 +820,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                 color: AppDesign.textHi,
                 fontSize: 15,
                 fontWeight: FontWeight.w600,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
             ),
             const SizedBox(height: 4),
@@ -846,9 +846,9 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(
-          color: const Color(0xFFE9EEF6),
+          color: AppDesign.purchaseCard,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFFD4DEEC)),
+          border: Border.all(color: AppDesign.purchaseCardEdge),
         ),
         clipBehavior: Clip.antiAlias,
         child: Column(
@@ -857,7 +857,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
             // Header band
             Container(
               width: double.infinity,
-              color: const Color(0xFFD9E4F2),
+              color: AppDesign.purchaseCardHeader,
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
               child: Row(
                 children: [
@@ -867,11 +867,11 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                       children: [
                         Text(
                           purchase.supplierName,
-                          style: const TextStyle(
-                            color: Color(0xFF1B2B4B),
+                          style: TextStyle(
+                            color: AppDesign.textHi,
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
-                            fontFamily: 'Outfit',
+                            fontFamily: AppDesign.fontBody,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -880,10 +880,10 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                           const SizedBox(height: 2),
                           Text(
                             purchase.supplierPhone!,
-                            style: const TextStyle(
-                              color: Color(0xFF5A6B8C),
+                            style: TextStyle(
+                              color: AppDesign.textOnPale,
                               fontSize: 11,
-                              fontFamily: 'Outfit',
+                              fontFamily: AppDesign.fontBody,
                             ),
                           ),
                         ],
@@ -892,11 +892,11 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                   ),
                   Text(
                     purchase.reference,
-                    style: const TextStyle(
-                      color: Color(0xFF1F6FD0),
+                    style: TextStyle(
+                      color: AppDesign.accent,
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      fontFamily: 'Outfit',
+                      fontFamily: AppDesign.fontBody,
                     ),
                   ),
                 ],
@@ -909,11 +909,11 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                 children: [
                   Text(
                     _formatCardDate(purchase.startDate),
-                    style: const TextStyle(
-                      color: Color(0xFF1B2B4B),
+                    style: TextStyle(
+                      color: AppDesign.textHi,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
-                      fontFamily: 'Outfit',
+                      fontFamily: AppDesign.fontBody,
                     ),
                   ),
                   Expanded(
@@ -924,11 +924,11 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                   ),
                   Text(
                     _formatCardDate(purchase.endDate),
-                    style: const TextStyle(
-                      color: Color(0xFF1B2B4B),
+                    style: TextStyle(
+                      color: AppDesign.textHi,
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
-                      fontFamily: 'Outfit',
+                      fontFamily: AppDesign.fontBody,
                     ),
                   ),
                 ],
@@ -950,22 +950,22 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                             padding: const EdgeInsets.symmetric(vertical: 1.5),
                             child: Text(
                               item.productName,
-                              style: const TextStyle(
-                                color: Color(0xFF1B2B4B),
+                              style: TextStyle(
+                                color: AppDesign.textHi,
                                 fontSize: 11.5,
-                                fontFamily: 'Outfit',
+                                fontFamily: AppDesign.fontBody,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         if (purchase.items.isEmpty)
-                          const Text(
+                          Text(
                             '—',
                             style: TextStyle(
-                              color: Color(0xFF5A6B8C),
+                              color: AppDesign.textOnPale,
                               fontSize: 11.5,
-                              fontFamily: 'Outfit',
+                              fontFamily: AppDesign.fontBody,
                             ),
                           ),
                       ],
@@ -981,10 +981,10 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                             padding: const EdgeInsets.symmetric(vertical: 1.5),
                             child: Text(
                               '${item.qty}${item.unit.isEmpty ? '' : ' ${item.unit}'}',
-                              style: const TextStyle(
-                                color: Color(0xFF1B2B4B),
+                              style: TextStyle(
+                                color: AppDesign.textHi,
                                 fontSize: 11.5,
-                                fontFamily: 'Outfit',
+                                fontFamily: AppDesign.fontBody,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1004,17 +1004,17 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                             Container(
                               width: 1,
                               height: 10,
-                              color: const Color(0xFFB9C6DA),
+                              color: AppDesign.paleLine,
                               margin: const EdgeInsets.symmetric(vertical: 2),
                             ),
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 1.5),
                             child: Text(
                               _formatPriceCompact(previewItems[i].unitPriceMinorUnits),
-                              style: const TextStyle(
-                                color: Color(0xFF1B2B4B),
+                              style: TextStyle(
+                                color: AppDesign.textHi,
                                 fontSize: 11.5,
-                                fontFamily: 'Outfit',
+                                fontFamily: AppDesign.fontBody,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1041,10 +1041,10 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                             Expanded(
                               child: Text(
                                 item.productName,
-                                style: const TextStyle(
-                                  color: Color(0xFF1B2B4B),
+                                style: TextStyle(
+                                  color: AppDesign.textHi,
                                   fontSize: 11.5,
-                                  fontFamily: 'Outfit',
+                                  fontFamily: AppDesign.fontBody,
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -1053,19 +1053,19 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                             const SizedBox(width: 8),
                             Text(
                               '${item.qty}${item.unit.isEmpty ? '' : ' ${item.unit}'}',
-                              style: const TextStyle(
-                                color: Color(0xFF5A6B8C),
+                              style: TextStyle(
+                                color: AppDesign.textOnPale,
                                 fontSize: 11.5,
-                                fontFamily: 'Outfit',
+                                fontFamily: AppDesign.fontBody,
                               ),
                             ),
                             const SizedBox(width: 12),
                             Text(
                               _formatPriceCompact(item.unitPriceMinorUnits),
-                              style: const TextStyle(
-                                color: Color(0xFF1B2B4B),
+                              style: TextStyle(
+                                color: AppDesign.textHi,
                                 fontSize: 11.5,
-                                fontFamily: 'Outfit',
+                                fontFamily: AppDesign.fontBody,
                               ),
                             ),
                           ],
@@ -1092,7 +1092,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                           width: 18,
                           height: 18,
                           decoration: const BoxDecoration(
-                            color: Color(0xFF1E9E5A),
+                            color: AppDesign.primary,
                             shape: BoxShape.circle,
                           ),
                           child: Icon(
@@ -1100,17 +1100,17 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                                 ? CupertinoIcons.chevron_up
                                 : CupertinoIcons.chevron_down,
                             size: 11,
-                            color: Colors.white,
+                            color: AppDesign.onPrimary,
                           ),
                         ),
                         const SizedBox(width: 6),
                         Text(
                           expanded ? 'less' : 'more',
-                          style: const TextStyle(
-                            color: Color(0xFF1E9E5A),
+                          style: TextStyle(
+                            color: AppDesign.primary,
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
-                            fontFamily: 'Outfit',
+                            fontFamily: AppDesign.fontBody,
                           ),
                         ),
                       ],
@@ -1121,7 +1121,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
             // Footer: big green total, right aligned
             Container(
               width: double.infinity,
-              color: Colors.white,
+              color: AppDesign.card,
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.end,
@@ -1130,11 +1130,11 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                   const SizedBox(width: 12),
                   Text(
                     _formatBirr(purchase.totalMinorUnits),
-                    style: const TextStyle(
-                      color: Color(0xFF1E9E5A),
+                    style: TextStyle(
+                      color: AppDesign.primary,
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
-                      fontFamily: 'Outfit',
+                      fontFamily: AppDesign.fontBody,
                     ),
                   ),
                 ],
@@ -1199,7 +1199,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
           color: textColor,
           fontSize: 10,
           fontWeight: FontWeight.w600,
-          fontFamily: 'Outfit',
+          fontFamily: AppDesign.fontBody,
         ),
       ),
     );
@@ -1264,7 +1264,7 @@ class _DottedArrowPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xFF8FA3C0)
+      ..color = AppDesign.paleLine
       ..strokeWidth = 1.4
       ..style = PaintingStyle.stroke;
     final y = size.height / 2;
@@ -1272,7 +1272,7 @@ class _DottedArrowPainter extends CustomPainter {
     canvas.drawCircle(
       Offset(0, y),
       dotRadius,
-      Paint()..color = const Color(0xFF1F6FD0),
+      Paint()..color = AppDesign.accent,
     );
     var x = dotRadius + 4;
     final end = size.width - 8;
@@ -1285,7 +1285,7 @@ class _DottedArrowPainter extends CustomPainter {
       ..lineTo(end - 6, y - 4)
       ..lineTo(end - 6, y + 4)
       ..close();
-    canvas.drawPath(path, Paint()..color = const Color(0xFF1F6FD0));
+    canvas.drawPath(path, Paint()..color = AppDesign.accent);
   }
 
   @override
@@ -1457,7 +1457,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
     final purchase = widget.purchase;
     return CupertinoPageScaffold(
       navigationBar: CupertinoNavigationBar(
-        backgroundColor: const Color(0xFFF1F0F5),
+        backgroundColor: AppDesign.appBar,
         middle: Text(
           purchase.isDirectPurchase
               ? 'Direct Purchase Details'
@@ -1466,7 +1466,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
             color: AppDesign.textHi,
             fontSize: 16,
             fontWeight: FontWeight.w600,
-            fontFamily: 'Outfit',
+            fontFamily: AppDesign.fontBody,
           ),
         ),
         leading: CupertinoNavigationBarBackButton(
@@ -1551,7 +1551,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
                   style: TextStyle(
                     color: AppDesign.textFaint,
                     fontSize: 11,
-                    fontFamily: 'Outfit',
+                    fontFamily: AppDesign.fontBody,
                   ),
                 ),
               ),
@@ -1561,7 +1561,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
         // Items table — horizontally scrollable per the reference.
         Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: AppDesign.card,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: AppDesign.stroke),
           ),
@@ -1576,7 +1576,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
                     color: AppDesign.textHi,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    fontFamily: 'Outfit',
+                    fontFamily: AppDesign.fontBody,
                   ),
                 ),
               ),
@@ -1644,7 +1644,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color: const Color(0xFFE8F0FB),
+            color: AppDesign.panel,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Column(
@@ -1657,7 +1657,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
                     style: TextStyle(
                       color: AppDesign.textLo,
                       fontSize: 12,
-                      fontFamily: 'Outfit',
+                      fontFamily: AppDesign.fontBody,
                     ),
                   ),
                   Text(
@@ -1666,7 +1666,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
                       color: AppDesign.textHi,
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      fontFamily: 'Outfit',
+                      fontFamily: AppDesign.fontBody,
                     ),
                   ),
                 ],
@@ -1683,16 +1683,16 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
                       color: AppDesign.textHi,
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
-                      fontFamily: 'Outfit',
+                      fontFamily: AppDesign.fontBody,
                     ),
                   ),
                   Text(
                     _birrAmount(purchase.totalMinorUnits, period: false),
-                    style: const TextStyle(
-                      color: Color(0xFF1E9E5A),
+                    style: TextStyle(
+                      color: AppDesign.primary,
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
-                      fontFamily: 'Outfit',
+                      fontFamily: AppDesign.fontBody,
                     ),
                   ),
                 ],
@@ -1724,7 +1724,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
                 color: AppDesign.textLo,
                 fontSize: 12,
                 height: 1.45,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
             ),
           ),
@@ -1764,7 +1764,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
                   color: AppDesign.textHi,
                   fontSize: 15,
                   fontWeight: FontWeight.w600,
-                  fontFamily: 'Outfit',
+                  fontFamily: AppDesign.fontBody,
                 ),
               ),
               const SizedBox(height: 5),
@@ -1812,7 +1812,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
   Widget _buildDetailCard(String title, List<Widget> children) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppDesign.card,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppDesign.stroke),
         boxShadow: AppDesign.cardShadow(),
@@ -1828,7 +1828,7 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
                 color: AppDesign.textHi,
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
             ),
           ),
@@ -1856,7 +1856,7 @@ class _SegmentedTabs extends StatelessWidget {
     return Container(
       height: 40,
       decoration: BoxDecoration(
-        color: const Color(0xFFE8E8F0),
+        color: AppDesign.tabTrack,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
@@ -1871,7 +1871,7 @@ class _SegmentedTabs extends StatelessWidget {
                 margin: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
                   color: selected
-                      ? const Color(0xFF1F6FD0)
+                      ? AppDesign.accent
                       : Colors.transparent,
                   borderRadius: BorderRadius.circular(17),
                 ),
@@ -1879,10 +1879,10 @@ class _SegmentedTabs extends StatelessWidget {
                 child: Text(
                   tabs[i],
                   style: TextStyle(
-                    color: selected ? Colors.white : const Color(0xFF1B2B4B),
+                    color: selected ? Colors.white : AppDesign.textHi,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    fontFamily: 'Outfit',
+                    fontFamily: AppDesign.fontBody,
                   ),
                 ),
               ),
@@ -1924,7 +1924,7 @@ class _GridRow extends StatelessWidget {
                 style: TextStyle(
                   color: AppDesign.textFaint,
                   fontSize: 10.5,
-                  fontFamily: 'Outfit',
+                  fontFamily: AppDesign.fontBody,
                 ),
               ),
               const SizedBox(height: 2),
@@ -1934,7 +1934,7 @@ class _GridRow extends StatelessWidget {
                   color: AppDesign.textHi,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
-                  fontFamily: 'Outfit',
+                  fontFamily: AppDesign.fontBody,
                 ),
                 textAlign: alignRight ? TextAlign.right : TextAlign.left,
                 maxLines: 1,
@@ -1980,7 +1980,7 @@ class _DetailRow extends StatelessWidget {
               style: TextStyle(
                 color: AppDesign.textLo,
                 fontSize: 12,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
             ),
           ),
@@ -1992,7 +1992,7 @@ class _DetailRow extends StatelessWidget {
                 color: AppDesign.textHi,
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
               textAlign: TextAlign.right,
             ),

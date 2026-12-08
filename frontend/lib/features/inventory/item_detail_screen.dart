@@ -625,7 +625,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     return Scaffold(
       backgroundColor: AppDesign.bg,
       appBar: AppBar(
-        backgroundColor: const Color(0xFFF1F0F5),
+        backgroundColor: AppDesign.appBar,
         elevation: 0,
         leading: IconButton(
           icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
@@ -637,7 +637,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             color: AppDesign.textHi,
             fontSize: 16.5,
             fontWeight: FontWeight.w600,
-            fontFamily: 'Outfit',
+            fontFamily: AppDesign.fontBody,
           ),
         ),
         centerTitle: true,
@@ -778,7 +778,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFFE3ECF7),
+        color: AppDesign.panel,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppDesign.stroke),
       ),
@@ -791,7 +791,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               color: AppDesign.textHi,
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              fontFamily: 'Outfit',
+              fontFamily: AppDesign.fontBody,
             ),
           ),
           const SizedBox(height: 8),
@@ -802,7 +802,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             style: TextStyle(
               color: AppDesign.textLo,
               fontSize: 13,
-              fontFamily: 'Outfit',
+              fontFamily: AppDesign.fontBody,
             ),
           ),
         ],
@@ -913,7 +913,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               color: AppDesign.textHi,
               fontSize: 16,
               fontWeight: FontWeight.w600,
-              fontFamily: 'Outfit',
+              fontFamily: AppDesign.fontBody,
             ),
           ),
           const SizedBox(height: 6),
@@ -922,7 +922,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             style: TextStyle(
               color: AppDesign.textLo,
               fontSize: 13,
-              fontFamily: 'Outfit',
+              fontFamily: AppDesign.fontBody,
             ),
           ),
         ],
@@ -941,7 +941,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         children: [
           Container(
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: AppDesign.card,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: AppDesign.stroke),
               boxShadow: AppDesign.cardShadow(),
@@ -960,7 +960,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                           color: AppDesign.textHi,
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
-                          fontFamily: 'Outfit',
+                          fontFamily: AppDesign.fontBody,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -969,7 +969,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                         style: TextStyle(
                           color: AppDesign.textLo,
                           fontSize: 11,
-                          fontFamily: 'Outfit',
+                          fontFamily: AppDesign.fontBody,
                         ),
                       ),
                     ],
@@ -999,10 +999,10 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                               vertical: 5,
                             ),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFD9F2E4),
+                              color: AppDesign.chipFill,
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
-                                color: const Color(0xFFB7E4C7),
+                                color: AppDesign.chipEdge,
                               ),
                             ),
                             child: Row(
@@ -1016,17 +1016,17 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                 const SizedBox(width: 5),
                                 Text(
                                   'Date: $_dateFilterLabel',
-                                  style: const TextStyle(
-                                    color: Color(0xFF1E7A44),
+                                  style: TextStyle(
+                                    color: AppDesign.chipText,
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
                                 const SizedBox(width: 5),
-                                const Icon(
+                                Icon(
                                   CupertinoIcons.xmark,
                                   size: 11,
-                                  color: Color(0xFF1E7A44),
+                                  color: AppDesign.chipText,
                                 ),
                               ],
                             ),
@@ -1072,7 +1072,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                 color: AppDesign.textHi,
                 fontSize: 15,
                 fontWeight: FontWeight.w600,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
             ),
             const SizedBox(height: 4),
@@ -1105,7 +1105,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         children: [
           // Header row
           Container(
-            color: const Color(0xFFE3ECF7),
+            color: AppDesign.panel,
             child: Row(
               children: columns.map((c) {
                 return SizedBox(
@@ -1121,7 +1121,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                         color: AppDesign.textHi,
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        fontFamily: 'Outfit',
+                        fontFamily: AppDesign.fontBody,
                       ),
                     ),
                   ),
@@ -1190,7 +1190,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                             style: TextStyle(
                               color: AppDesign.textHi,
                               fontSize: 11,
-                              fontFamily: 'Outfit',
+                              fontFamily: AppDesign.fontBody,
                             ),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -1239,7 +1239,7 @@ class _SegmentedPillTabs extends StatelessWidget {
     return Container(
       height: 40,
       decoration: BoxDecoration(
-        color: const Color(0xFFE8E8F0), // Pale track
+        color: AppDesign.tabTrack, // Pale track
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
@@ -1254,7 +1254,7 @@ class _SegmentedPillTabs extends StatelessWidget {
                 margin: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
                   color: selected
-                      ? const Color(0xFF1F6FD0)
+                      ? AppDesign.accent
                       : Colors.transparent,
                   borderRadius: BorderRadius.circular(17),
                 ),
@@ -1262,10 +1262,10 @@ class _SegmentedPillTabs extends StatelessWidget {
                 child: Text(
                   tabs[i],
                   style: TextStyle(
-                    color: selected ? Colors.white : const Color(0xFF1B2B4B),
+                    color: selected ? Colors.white : AppDesign.textHi,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    fontFamily: 'Outfit',
+                    fontFamily: AppDesign.fontBody,
                   ),
                 ),
               ),
@@ -1287,7 +1287,7 @@ class _SectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppDesign.card,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppDesign.stroke),
         boxShadow: AppDesign.cardShadow(),
@@ -1303,7 +1303,7 @@ class _SectionCard extends StatelessWidget {
                 color: AppDesign.textHi,
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
             ),
           ),
@@ -1338,7 +1338,7 @@ class _LabelValueRow extends StatelessWidget {
                   style: TextStyle(
                     color: AppDesign.textLo,
                     fontSize: 11,
-                    fontFamily: 'Outfit',
+                    fontFamily: AppDesign.fontBody,
                   ),
                 ),
               ),
@@ -1357,7 +1357,7 @@ class _LabelValueRow extends StatelessWidget {
                     color: AppDesign.textHi,
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
-                    fontFamily: 'Outfit',
+                    fontFamily: AppDesign.fontBody,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1397,7 +1397,7 @@ class _WarehouseRow extends StatelessWidget {
                 color: isTotal ? AppDesign.textHi : AppDesign.textLo,
                 fontSize: 13,
                 fontWeight: isTotal ? FontWeight.w600 : FontWeight.w400,
-                fontFamily: 'Outfit',
+                fontFamily: AppDesign.fontBody,
               ),
             ),
           ),
@@ -1407,7 +1407,7 @@ class _WarehouseRow extends StatelessWidget {
               color: isTotal ? AppDesign.textHi : AppDesign.textLo,
               fontSize: 13,
               fontWeight: isTotal ? FontWeight.w600 : FontWeight.w400,
-              fontFamily: 'Outfit',
+              fontFamily: AppDesign.fontBody,
             ),
           ),
         ],
@@ -1446,7 +1446,7 @@ class _TransactionFilterDropdown extends StatelessWidget {
               color: AppDesign.textHi,
               fontSize: 13,
               fontWeight: FontWeight.w500,
-              fontFamily: 'Outfit',
+              fontFamily: AppDesign.fontBody,
             ),
           ),
           GestureDetector(
