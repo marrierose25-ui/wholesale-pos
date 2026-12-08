@@ -415,15 +415,37 @@ class DataImporter {
         .toList();
 
     final users = data['users'] as List;
-    if (!users.any(
+    // The actor must be an active owner — enforced against the live database
+    // at the top of this function. When the backup also contains that owner,
+    // their row keeps their live credentials. A backup that does NOT contain
+    // the actor (for example a fresh-install demo seed created on another
+    // machine, or a backup migrating to a new device) is still restorable:
+    // their live credentials are transferred onto the backup's first active
+    // owner row instead, so the person who performed the restore can sign in
+    // with the password they just set.
+    final backupHasRequester = users.any(
       (row) =>
+          row is Map &&
           row['id'] == requestingUserId &&
           row['role'] == 'OWNER' &&
           row['is_active'] == 1,
-    )) {
-      throw Exception(
-        'Backup must retain the active owner performing the restore.',
-      );
+    );
+    String? credentialTargetId;
+    if (!backupHasRequester) {
+      for (final row in users) {
+        if (row is Map &&
+            row['role'] == 'OWNER' &&
+            row['is_active'] == 1 &&
+            row['deleted_at'] == null) {
+          credentialTargetId = row['id'] as String?;
+          break;
+        }
+      }
+      if (credentialTargetId == null) {
+        throw Exception(
+          'Backup must retain an active owner account to restore onto.',
+        );
+      }
     }
 
     // Capture the restoring owner's live credentials before the table replace
@@ -495,7 +517,9 @@ class DataImporter {
         //    that no password can match, so it stays unusable until the owner
         //    resets it from the Users screen.
         if (user['password_hash'] == null || user['salt'] == null) {
-          if (user['id'] == requestingUserId && ownerCred.isNotEmpty) {
+          if ((user['id'] == requestingUserId ||
+                  user['id'] == credentialTargetId) &&
+              ownerCred.isNotEmpty) {
             user['password_hash'] = ownerCred.first['password_hash'];
             user['salt'] = ownerCred.first['salt'];
           } else {
