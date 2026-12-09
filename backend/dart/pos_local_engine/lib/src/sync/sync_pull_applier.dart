@@ -2158,6 +2158,7 @@ class SyncPullApplier {
       final unit = _str(row['unit']);
       final qty = _nullableInt(row['quantity_milliunits']);
       final cost = _nullableInt(row['unit_cost_minor_units']);
+      final unitFactor = _nullableInt(row['unit_factor_milliunits']);
       final lineNo = _nullableInt(row['line_no']);
       if (id == null ||
           purchaseId == null ||
@@ -2176,10 +2177,20 @@ class SyncPullApplier {
         '''
         INSERT OR IGNORE INTO direct_purchase_lines (
           id, purchase_id, line_no, product_id, product_name, unit,
-          quantity_milliunits, unit_cost_minor_units
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          quantity_milliunits, unit_cost_minor_units, unit_factor_milliunits
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ''',
-        [id, purchaseId, lineNo, productId, productName, unit, qty, cost],
+        [
+          id,
+          purchaseId,
+          lineNo,
+          productId,
+          productName,
+          unit,
+          qty,
+          cost,
+          unitFactor,
+        ],
       );
       count++;
     }

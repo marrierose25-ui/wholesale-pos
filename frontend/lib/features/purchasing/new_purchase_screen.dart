@@ -45,6 +45,10 @@ class NewPurchaseScreen extends StatefulWidget {
 /// One editable purchase line: product pick + quantity + unit price.
 class _PurchaseLine {
   Product? product;
+
+  /// Index into the product's unit chain the quantity/price are quoted
+  /// in: 0 is the biggest unit, 1..n the configured smaller units.
+  int billedUnitIndex = 0;
   final TextEditingController quantity = TextEditingController();
   final TextEditingController price = TextEditingController();
   final FocusNode quantityFocus = FocusNode();
@@ -66,12 +70,14 @@ class _ReviewLine {
   final _PurchaseLine row;
   final int quantityMilliunits;
   final int unitCostMinorUnits;
+  final int unitFactorMilliunits;
   final int totalMinorUnits;
 
   const _ReviewLine({
     required this.row,
     required this.quantityMilliunits,
     required this.unitCostMinorUnits,
+    required this.unitFactorMilliunits,
     required this.totalMinorUnits,
   });
 }
@@ -320,6 +326,8 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
           row: row,
           quantityMilliunits: qty,
           unitCostMinorUnits: price,
+          unitFactorMilliunits:
+              product.unitFactorMilliunitsAt(row.billedUnitIndex),
           totalMinorUnits: total,
         ),
       );
@@ -369,12 +377,13 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
           for (final l in review.lines)
             DirectPurchaseLineInput(
               productId: l.row.productId!,
-              // Quantities stay in the biggest unit ([Product.unit]) —
-              // the same unit the line's `unit` snapshot and unit cost
-              // are quoted in. The repository converts to smallest-unit
-              // milliunits for the stock posting.
+              // Quantity and unit price are quoted in the unit the
+              // operator picked on the row; `unitFactorMilliunits`
+              // snapshots that unit's conversion so the repository can
+              // post the correct smallest-unit stock quantity.
               quantityMilliunits: l.quantityMilliunits,
               unitCostMinorUnits: l.unitCostMinorUnits,
+              unitFactorMilliunits: l.unitFactorMilliunits,
             ),
         ],
         notes: notes.isEmpty ? null : notes,
@@ -781,19 +790,22 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
 
   Widget _itemField(_PurchaseLine row) {
     final product = row.product;
-    return Pressable(
-      onTap: _busy ? null : () => _pickProduct(row),
-      child: _fieldShell(
-        width: _itemWidth,
-        child: Row(
-          children: [
-            Expanded(
+    final multiUnit = product != null && product.unitOptionCount > 1;
+    return _fieldShell(
+      width: _itemWidth,
+      child: Row(
+        children: [
+          Expanded(
+            child: Pressable(
+              onTap: _busy ? null : () => _pickProduct(row),
               child: Text(
                 product == null
                     ? 'Select Item'
-                    : product.unit.isEmpty
+                    : multiUnit
                         ? product.name
-                        : '${product.name} · ${product.unit}',
+                        : product.unit.isEmpty
+                            ? product.name
+                            : '${product.name} · ${product.unit}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -805,14 +817,53 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
                 ),
               ),
             ),
+          ),
+          if (multiUnit) ...[
             const SizedBox(width: 6),
-            Icon(
+            Pressable(
+              onTap: _busy ? null : () => _pickUnit(row),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: AppDesign.card,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppDesign.stroke),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      product.unitLabelAt(row.billedUnitIndex),
+                      style: TextStyle(
+                        color: AppDesign.textHi,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    Icon(
+                      CupertinoIcons.chevron_down,
+                      size: 10,
+                      color: AppDesign.textFaint,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 6),
+          Pressable(
+            onTap: _busy ? null : () => _pickProduct(row),
+            child: Icon(
               CupertinoIcons.chevron_down,
               size: 12,
               color: AppDesign.textFaint,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -879,7 +930,23 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       builder: (_) => _ProductPickerSheet(products: _products),
     );
     if (product == null || !mounted) return;
-    setState(() => row.product = product);
+    setState(() {
+      row.product = product;
+      row.billedUnitIndex = 0;
+    });
+  }
+
+  /// Unit picker for multi-unit products: the quantity and unit price on
+  /// the row are quoted per the selected unit.
+  Future<void> _pickUnit(_PurchaseLine row) async {
+    final product = row.product;
+    if (product == null || product.unitOptionCount <= 1) return;
+    final picked = await showCupertinoModalPopup<int>(
+      context: context,
+      builder: (_) => _UnitPickerSheet(product: product),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => row.billedUnitIndex = picked);
   }
 
   Widget _addItemButton() {
@@ -1259,6 +1326,70 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
                   ),
                 ],
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Unit picker for a multi-unit product line: returns the chain index
+/// the quantity and unit price should be quoted in.
+class _UnitPickerSheet extends StatelessWidget {
+  final Product product;
+
+  const _UnitPickerSheet({required this.product});
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.bottomCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: Container(
+          decoration: BoxDecoration(
+            color: AppDesign.card,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                  child: Text(
+                    'Purchase unit — ${product.name}',
+                    style: TextStyle(
+                      color: AppDesign.textHi,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                for (var i = 0; i < product.unitOptionCount; i++)
+                  ListTile(
+                    dense: true,
+                    title: Text(
+                      product.unitLabelAt(i),
+                      style: TextStyle(color: AppDesign.textHi, fontSize: 14),
+                    ),
+                    subtitle: i == 0
+                        ? null
+                        : Text(
+                            '1 ${product.parentUnitLabelAt(i)} = '
+                            '${MoneyUtils.milliunitsToString(product.packUnits[i - 1].factorMilliunits)} '
+                            '${product.unitLabelAt(i)}',
+                            style: TextStyle(
+                              color: AppDesign.textLo,
+                              fontSize: 12,
+                            ),
+                          ),
+                    onTap: () => Navigator.of(context).pop(i),
+                  ),
+                const SizedBox(height: 8),
+              ],
             ),
           ),
         ),

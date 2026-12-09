@@ -1,5 +1,5 @@
 {
-  "user_version": 38,
+  "user_version": 39,
   "tables": {
     "audit_logs": {
       "sql": "CREATE TABLE audit_logs (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)",
@@ -367,7 +367,7 @@
       "unique_constraints": []
     },
     "direct_purchase_lines": {
-      "sql": "CREATE TABLE direct_purchase_lines (id TEXT PRIMARY KEY, purchase_id TEXT NOT NULL, line_no INTEGER NOT NULL CHECK (line_no > 0), product_id TEXT NOT NULL, product_name TEXT NOT NULL, unit TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), unit_cost_minor_units INTEGER NOT NULL CHECK (unit_cost_minor_units >= 0), FOREIGN KEY(purchase_id) REFERENCES direct_purchases(id), FOREIGN KEY(product_id) REFERENCES products(id))",
+      "sql": "CREATE TABLE direct_purchase_lines (id TEXT PRIMARY KEY, purchase_id TEXT NOT NULL, line_no INTEGER NOT NULL CHECK (line_no > 0), product_id TEXT NOT NULL, product_name TEXT NOT NULL, unit TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), unit_cost_minor_units INTEGER NOT NULL CHECK (unit_cost_minor_units >= 0), unit_factor_milliunits INTEGER, FOREIGN KEY(purchase_id) REFERENCES direct_purchases(id), FOREIGN KEY(product_id) REFERENCES products(id))",
       "columns": [
         {
           "name": "id",
@@ -422,6 +422,13 @@
           "name": "unit_cost_minor_units",
           "type": "INTEGER",
           "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "unit_factor_milliunits",
+          "type": "INTEGER",
+          "not_null": 0,
           "default": null,
           "primary_key": 0
         }

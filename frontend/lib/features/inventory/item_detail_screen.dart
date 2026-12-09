@@ -241,12 +241,19 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   /// remaining stock cost". With no purchase history the product's stored
   /// bought price is kept.
   Future<void> _loadBuyPriceAverage() async {
+    // Weighted average per smallest stock unit. Each line's quantity is
+    // billed in its own unit, so the numerator stays in billed
+    // qty × billed cost while the denominator converts every line to
+    // stock milliunits through its snapshotted unit factor — algebraically
+    // identical to averaging cost per stock unit without lossy per-line
+    // cost division.
     var purchasesWeighted = 0;
     var purchasesQty = 0;
-    void addPurchase(int qtyMilli, int unitCost) {
+    final biggestFactor = _product.unitFactorMilliunitsAt(0);
+    void addPurchase(int qtyMilli, int unitCost, int unitFactor) {
       if (qtyMilli <= 0) return;
       purchasesWeighted += qtyMilli * unitCost;
-      purchasesQty += qtyMilli;
+      purchasesQty += (qtyMilli * unitFactor + 500) ~/ 1000;
     }
 
     // Each source is guarded independently: a missing repository or a
@@ -257,9 +264,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         for (final receipt in await receiptRepo.getReceipts(limit: 500)) {
           for (final line in receipt.lines) {
             if (line.productId == _product.id) {
+              // Receipt lines are always billed in the biggest unit.
               addPurchase(
                 line.quantityMilliunits,
                 line.unitCostMinorUnits,
+                biggestFactor,
               );
             }
           }
@@ -277,6 +286,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               addPurchase(
                 line.quantityMilliunits,
                 line.unitCostMinorUnits,
+                // NULL factor = pre-multi-unit row billed in the
+                // biggest unit.
+                line.unitFactorMilliunits ?? biggestFactor,
               );
             }
           }
@@ -550,6 +562,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       existingProduct: _product,
       productRepository: productRepository,
       productImageRepository: widget.productImageRepository,
+      stockOperationsRepository: widget.stockOperationsRepository,
       actorUserId: widget.currentUser?.id,
     );
     if (changed == true) {
@@ -777,12 +790,6 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                     '${_product.packUnits[i].priceMinorUnits == null ? '' : ' · ${_formatPrice(_product.packUnits[i].priceMinorUnits!)}'}',
             ].join(', '),
           ),
-        _LabelValueRow(
-          label: 'Weight',
-          value: (_product.weightText?.trim().isNotEmpty ?? false)
-              ? _product.weightText!.trim()
-              : '-',
-        ),
         _LabelValueRow(
           label: 'Buying Price',
           value: _formatPrice(

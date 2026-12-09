@@ -220,6 +220,7 @@ class InventoryScreenState extends State<InventoryScreen> {
       stores: _stores,
       productRepository: widget.productRepository,
       productImageRepository: widget.productImageRepository,
+      stockOperationsRepository: widget.stockOperationsRepository,
     );
     widget.onDataChanged?.call();
     await _refresh();
@@ -428,6 +429,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                       weightText: p.weightText,
                       descriptionText: p.descriptionText,
                       unit: p.unit,
+                      packUnits: p.packUnits,
                       sellingPriceMinorUnits: p.sellingPriceMinorUnits,
                       boughtPriceMinorUnits: p.boughtPriceMinorUnits,
                       imageData: p.imageData,

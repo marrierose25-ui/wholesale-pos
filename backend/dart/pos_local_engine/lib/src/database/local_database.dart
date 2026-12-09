@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 38;
+  static const int schemaVersion = 39;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -1033,6 +1033,24 @@ class LocalDatabase {
       // misinterpreted. Stock quantities are unaffected — they were and
       // remain smallest-unit milliunits.
       await db.execute('UPDATE products SET pack_units_json = NULL');
+    }
+    if (oldVersion < 39) {
+      // Schema v39: direct-purchase lines may now be billed in any
+      // configured unit, not only the product's biggest unit.
+      // `unit_factor_milliunits` snapshots the billed-unit -> smallest-unit
+      // conversion per line (same semantics as
+      // `sale_items.unit_factor_milliunits`); NULL marks rows written
+      // before multi-unit purchasing, which were always billed in the
+      // biggest unit.
+      final lineCols = await db.rawQuery(
+        'PRAGMA table_info(direct_purchase_lines)',
+      );
+      if (!lineCols.any((c) => c['name'] == 'unit_factor_milliunits')) {
+        await db.execute(
+          'ALTER TABLE direct_purchase_lines '
+          'ADD COLUMN unit_factor_milliunits INTEGER',
+        );
+      }
     }
     if (pause != null) await pause('late');
   }
@@ -2203,6 +2221,7 @@ class LocalDatabase {
           CHECK (quantity_milliunits > 0),
         unit_cost_minor_units INTEGER NOT NULL
           CHECK (unit_cost_minor_units >= 0),
+        unit_factor_milliunits INTEGER,
         FOREIGN KEY(purchase_id) REFERENCES direct_purchases(id),
         FOREIGN KEY(product_id) REFERENCES products(id)
       )

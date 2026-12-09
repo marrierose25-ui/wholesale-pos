@@ -45,6 +45,10 @@ class ProductWizardV2 extends StatefulWidget {
   final ProductRepository? productRepository;
   final ProductImageRepository? productImageRepository;
 
+  /// Movement ledger used by the edit-mode packaging guard: a conversion
+  /// change is refused once stock or transaction history exists.
+  final StockOperationsRepository? stockOperationsRepository;
+
   /// The user id recorded on ledger entries written during edit mode.
   final String? actorUserId;
 
@@ -59,6 +63,7 @@ class ProductWizardV2 extends StatefulWidget {
     this.existingProduct,
     this.productRepository,
     this.productImageRepository,
+    this.stockOperationsRepository,
     this.actorUserId,
   });
 
@@ -71,6 +76,7 @@ class ProductWizardV2 extends StatefulWidget {
     Product? existingProduct,
     ProductRepository? productRepository,
     ProductImageRepository? productImageRepository,
+    StockOperationsRepository? stockOperationsRepository,
     String? actorUserId,
   }) {
     return Navigator.of(context).push<bool>(
@@ -82,6 +88,7 @@ class ProductWizardV2 extends StatefulWidget {
           existingProduct: existingProduct,
           productRepository: productRepository,
           productImageRepository: productImageRepository,
+          stockOperationsRepository: stockOperationsRepository,
           actorUserId: actorUserId,
           onFinished: (created) => Navigator.of(context).pop(created),
         ),
@@ -129,7 +136,6 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   final List<_PackUnitRow> _packRows = [];
   final _boughtController = TextEditingController();
   final _sellingController = TextEditingController();
-  final _weightController = TextEditingController();
   final _descriptionController = TextEditingController();
   bool _isActive = true;
   int _nextSkuNumber = 1;
@@ -190,7 +196,6 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     _sellingController.text = MoneyUtils.minorUnitsToString(
       existing.sellingPriceMinorUnits,
     );
-    _weightController.text = existing.weightText ?? '';
     _descriptionController.text = existing.descriptionText ?? '';
     _isActive = existing.isActive;
     for (final pack in existing.packUnits) {
@@ -219,7 +224,6 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       _unitController,
       _boughtController,
       _sellingController,
-      _weightController,
       _descriptionController,
       _skuController,
       _reorderController,
@@ -364,6 +368,78 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
               : MoneyUtils.stringToMinorUnits(row.priceController.text),
         ),
   ];
+
+  /// Unit labels a stock-quantity row may be entered in: the biggest unit
+  /// first, then each configured smaller unit in chain order.
+  List<String> get _entryUnitLabels => [
+    _effectiveUnit,
+    for (final row in _packRows)
+      if (row.unitController.text.trim().isNotEmpty)
+        row.unitController.text.trim(),
+  ];
+
+  /// Auto-derived sell price for pack row [packIndex] (chain unit index
+  /// packIndex + 1), or null when the selling price is not yet valid.
+  String? _derivedPriceHint(int packIndex) {
+    final packs = _packUnits;
+    if (packIndex >= packs.length) return null;
+    final sellingMinor = MoneyUtils.stringToMinorUnits(
+      _sellingController.text,
+    );
+    if (sellingMinor == null) return null;
+    final unitIndex = packIndex + 1;
+    final perBilled = Product.unitFactorMilliunitsForChain(unitIndex, packs);
+    final perBiggest = Product.unitFactorMilliunitsForChain(0, packs);
+    if (perBilled <= 0 || perBiggest <= 0) return null;
+    final derived =
+        (sellingMinor * perBilled + perBiggest ~/ 2) ~/ perBiggest;
+    return 'Auto: ${MoneyUtils.minorUnitsToString(derived)} per '
+        '${packs[packIndex].unit}';
+  }
+
+  /// §7 guard: refuses a packaging-conversion change once the product has
+  /// stock or movement history. Compares only the factor chain — relabeling
+  /// a unit without changing how stock converts stays allowed.
+  Future<String?> _packConversionBlockReason() async {
+    final existing = widget.existingProduct;
+    if (existing == null) return null;
+    final oldFactors = [for (final p in existing.packUnits) p.factorMilliunits];
+    final newFactors = [for (final p in _packUnits) p.factorMilliunits];
+    final unchanged = oldFactors.length == newFactors.length &&
+        List.generate(
+          oldFactors.length,
+          (i) => oldFactors[i] == newFactors[i],
+        ).every((same) => same);
+    if (unchanged) return null;
+
+    var hasStock = false;
+    try {
+      final inventory = await widget.repository.getInventory();
+      for (final item in inventory) {
+        if (item.product.id != existing.id) continue;
+        if (item.stocks.any((s) => s.onHandMilliunits != 0)) hasStock = true;
+      }
+    } catch (_) {
+      // Stock check is best-effort; the movement check below still guards.
+    }
+    var hasHistory = false;
+    final ops = widget.stockOperationsRepository;
+    if (ops != null) {
+      try {
+        hasHistory = (await ops.getMovements(
+          productId: existing.id,
+          limit: 1,
+        ))
+            .isNotEmpty;
+      } catch (_) {
+        // Same best-effort posture as the stock check.
+      }
+    }
+    if (!hasStock && !hasHistory) return null;
+    return 'This product already has stock or transaction history, so its '
+        'unit conversion cannot be changed here. A controlled stock '
+        'conversion or reconciliation is required first.';
+  }
 
   String get _effectiveCategory => _categoryController.text.trim();
 
@@ -597,6 +673,15 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         return;
       }
       if (_editing) {
+        final blockReason = await _packConversionBlockReason();
+        if (blockReason != null) {
+          if (!mounted) return;
+          setState(() {
+            _saving = false;
+            _step2Error = blockReason;
+          });
+          return;
+        }
         final existing = widget.existingProduct!;
         final productRepository = widget.productRepository;
         if (productRepository == null) {
@@ -609,9 +694,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           name: _nameController.text.trim(),
           code: _skuController.text.trim(),
           category: _effectiveCategory.isEmpty ? null : _effectiveCategory,
-          weightText: _weightController.text.trim().isEmpty
-              ? null
-              : _weightController.text.trim(),
+          weightText: existing.weightText,
           descriptionText: _descriptionController.text.trim().isEmpty
               ? null
               : _descriptionController.text.trim(),
@@ -641,9 +724,6 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         name: _nameController.text.trim(),
         code: _skuController.text.trim(),
         category: _effectiveCategory.isEmpty ? null : _effectiveCategory,
-        weightText: _weightController.text.trim().isEmpty
-            ? null
-            : _weightController.text.trim(),
         descriptionText: _descriptionController.text.trim().isEmpty
             ? null
             : _descriptionController.text.trim(),
@@ -664,14 +744,16 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         updatedAt: now,
       );
 
-      // Quantities are entered in the biggest unit ([Product.unit]); stock
-      // is stored in smallest-unit milliunits, so scale by the chain
-      // factor (1.0 for single-unit products).
-      final stockFactor = product.unitFactorMilliunitsAt(0);
-      int toStockMilliunits(int enteredMilliunits) =>
-          (enteredMilliunits * stockFactor + 500) ~/ 1000;
+      // Quantities may be entered in any configured unit; each row carries
+      // the label it was typed in and is converted through the product's
+      // unit chain to smallest-unit stock milliunits.
+      int toStockMilliunits(int enteredMilliunits, [int unitIndex = 0]) =>
+          (enteredMilliunits * product.unitFactorMilliunitsAt(unitIndex) +
+                  500) ~/
+              1000;
 
-      // Spec: one Reorder Quantity applies to every added warehouse row.
+      // Spec: one Reorder Quantity applies to every added warehouse row and
+      // is quoted in the biggest unit.
       final reorder = toStockMilliunits(
         MoneyUtils.stringToMilliunits(_reorderController.text) ?? 0,
       );
@@ -681,10 +763,20 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         if (storeId == null) continue;
         final qty = MoneyUtils.stringToMilliunits(row.qtyController.text);
         if (qty == null) continue;
+        final unitIndex = _unitIndexForLabel(row.billedUnitLabel, product);
+        if (unitIndex < 0) {
+          setState(() {
+            _saving = false;
+            _step2Error =
+                'A quantity was entered in a unit that no longer exists. '
+                'Fix the warehouse rows and try again.';
+          });
+          return;
+        }
         storeStocks.add(
           MultiStoreStock(
             storeId: storeId,
-            onHandMilliunits: toStockMilliunits(qty),
+            onHandMilliunits: toStockMilliunits(qty, unitIndex),
             reorderMilliunits: reorder,
           ),
         );
@@ -1022,13 +1114,6 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           _buildStatusDropdown(),
         ],
         const SizedBox(height: 16),
-        _fieldLabel('Weight (optional)'),
-        _textField(
-          controller: _weightController,
-          hint: 'e.g. 1 kg',
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: 16),
         _fieldLabel('Description (optional)'),
         _textField(
           controller: _descriptionController,
@@ -1122,6 +1207,19 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             ],
             onChanged: (_) => setState(() {}),
           ),
+          if (row.priceController.text.trim().isEmpty) ...[
+            const SizedBox(height: 4),
+            Builder(
+              builder: (_) {
+                final hint = _derivedPriceHint(index);
+                if (hint == null) return const SizedBox.shrink();
+                return Text(
+                  hint,
+                  style: TextStyle(color: AppDesign.textFaint, fontSize: 11.5),
+                );
+              },
+            ),
+          ],
         ],
       ),
     );
@@ -1659,7 +1757,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             ),
           ),
           const SizedBox(width: 10),
-          // Onhand input — quoted in the biggest unit ([Product.unit]).
+          // Onhand input — the unit picker beside it chooses which
+          // configured unit the quantity is quoted in.
           Expanded(
             child: _textField(
               controller: row.qtyController,
@@ -1673,7 +1772,10 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
               onChanged: (_) => setState(() {}),
             ),
           ),
-          if (_effectiveUnit.isNotEmpty) ...[
+          if (_entryUnitLabels.length > 1) ...[
+            const SizedBox(width: 8),
+            _buildQtyUnitPicker(row),
+          ] else if (_effectiveUnit.isNotEmpty) ...[
             const SizedBox(width: 8),
             Text(
               _effectiveUnit,
@@ -1706,6 +1808,61 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     );
   }
 
+  /// Resolves a quantity row's unit label to its chain index on [product]:
+  /// 0 is the biggest unit, 1..n map onto `packUnits` in order. Returns -1
+  /// when the label no longer matches any configured unit.
+  static int _unitIndexForLabel(String? label, Product product) {
+    if (label == null || label == product.unit) return 0;
+    for (var i = 0; i < product.packUnits.length; i++) {
+      if (product.packUnits[i].unit == label) return i + 1;
+    }
+    return -1;
+  }
+
+  /// Compact unit picker for a create-mode quantity row. Only rendered
+  /// when the product has more than one sellable/stock-entry unit.
+  Widget _buildQtyUnitPicker(_StoreQtyRow row) {
+    final labels = _entryUnitLabels;
+    final selected = row.billedUnitLabel ?? labels.first;
+    return PopupMenuButton<String>(
+      onSelected: (label) => setState(() => row.billedUnitLabel = label),
+      itemBuilder: (_) => [
+        for (final label in labels)
+          PopupMenuItem(
+            value: label,
+            child: Text(
+              label,
+              style: TextStyle(color: AppDesign.textHi, fontSize: 12.5),
+            ),
+          ),
+      ],
+      child: Container(
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: AppDesign.cardSoft,
+          borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+          border: Border.all(color: AppDesign.stroke),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              selected,
+              style: TextStyle(color: AppDesign.textHi, fontSize: 12.5),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              CupertinoIcons.chevron_down,
+              size: 12,
+              color: AppDesign.textLo,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// Regenerates the SKU (create mode only — the field is read-only-free
   /// in edit, so the refresh button is not shown there).
   void _refreshSku() {
@@ -1723,6 +1880,9 @@ class _StoreQtyRow {
   String? storeId;
   final Store? store;
   final TextEditingController qtyController = TextEditingController();
+
+  /// Unit label the quantity is quoted in; null means the biggest unit.
+  String? billedUnitLabel;
 
   _StoreQtyRow({this.storeId, this.store});
 

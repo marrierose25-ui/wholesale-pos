@@ -304,11 +304,52 @@ String _stockText(_OpsData data, String? productId, int milliunits) {
   return p.formatStockBreakdown(milliunits);
 }
 
-/// " (Piece)" suffix for quantity entry fields — entries are always in
-/// the smallest stock unit so they map 1:1 onto stored milliunits.
-String _qtyUnitSuffix(_OpsData data, String? productId) {
-  final unit = _findProduct(data, productId)?.stockUnit ?? '';
-  return unit.isEmpty ? '' : ' ($unit)';
+/// Effective entry-unit index for [product]: the picker choice, or the
+/// smallest stock unit when the operator never touched the picker.
+int _entryUnitIndex(Product? product, int? selected) {
+  final count = product?.unitOptionCount ?? 1;
+  if (count <= 1) return 0;
+  return (selected ?? count - 1).clamp(0, count - 1);
+}
+
+/// Converts a quantity typed in unit [unitIndex] of [product] into
+/// smallest-unit stock milliunits (same half-up chain math as sales).
+int _stockMilliunitsForEntry(Product product, int enteredMilliunits, int unitIndex) =>
+    (enteredMilliunits * product.unitFactorMilliunitsAt(unitIndex) + 500) ~/
+    1000;
+
+/// " (Carton)"-style suffix for the unit the operator picked.
+String _entryUnitSuffix(Product? product, int unitIndex) {
+  if (product == null || product.unitOptionCount <= 1) return '';
+  return ' (${product.unitLabelAt(unitIndex)})';
+}
+
+/// Compact unit picker shown only for multi-unit products.
+Widget _unitPicker({
+  required Product? product,
+  required int unitIndex,
+  required ValueChanged<int> onSelected,
+}) {
+  if (product == null || product.unitOptionCount <= 1) {
+    return const SizedBox.shrink();
+  }
+  return Padding(
+    padding: const EdgeInsets.only(top: 10),
+    child: DropdownButtonFormField<int>(
+      initialValue: unitIndex,
+      decoration: _inputDecoration('Entry unit'),
+      items: [
+        for (var i = 0; i < product.unitOptionCount; i++)
+          DropdownMenuItem(
+            value: i,
+            child: Text(product.unitLabelAt(i)),
+          ),
+      ],
+      onChanged: (v) {
+        if (v != null) onSelected(v);
+      },
+    ),
+  );
 }
 
 /// Shared dropdown row styling.
@@ -379,6 +420,7 @@ class _AdjustTabState extends State<_AdjustTab> {
   String? _storeId;
   String? _productId;
   bool _increase = true;
+  int? _unitIndex;
   final _qty = TextEditingController();
   final _reason = TextEditingController();
   final _notes = TextEditingController();
@@ -400,16 +442,24 @@ class _AdjustTabState extends State<_AdjustTab> {
         .toList();
   }
 
+  Product? get _product => _findProduct(widget.data, _productId);
+
   Future<void> _submit() async {
-    final qty = MoneyUtils.stringToMilliunits(_qty.text.trim());
+    final entered = MoneyUtils.stringToMilliunits(_qty.text.trim());
     if (_storeId == null) return setState(() => _error = 'Pick a store.');
     if (_productId == null) return setState(() => _error = 'Pick a product.');
-    if (qty == null || qty <= 0) {
+    final product = _product;
+    if (product == null) {
+      return setState(() => _error = 'Pick a product.');
+    }
+    if (entered == null || entered <= 0) {
       return setState(() => _error = 'Enter a quantity greater than zero.');
     }
     if (_reason.text.trim().isEmpty) {
       return setState(() => _error = 'A reason is required.');
     }
+    final unitIndex = _entryUnitIndex(product, _unitIndex);
+    final qty = _stockMilliunitsForEntry(product, entered, unitIndex);
     final delta = _increase ? qty : -qty;
     final onHand = widget.onHand(_storeId!, _productId!);
     if (onHand != null && onHand + delta < 0) {
@@ -458,7 +508,10 @@ class _AdjustTabState extends State<_AdjustTab> {
                 child: Text(i.product.name),
               ),
           ],
-          onChanged: (v) => setState(() => _productId = v),
+          onChanged: (v) => setState(() {
+            _productId = v;
+            _unitIndex = null;
+          }),
         ),
         if (onHand != null) ...[
           const SizedBox(height: 10),
@@ -481,11 +534,18 @@ class _AdjustTabState extends State<_AdjustTab> {
           ],
         ),
         const SizedBox(height: 14),
-        _FieldLabel('Quantity${_qtyUnitSuffix(widget.data, _productId)}'),
+        _FieldLabel(
+          'Quantity${_entryUnitSuffix(_product, _entryUnitIndex(_product, _unitIndex))}',
+        ),
         TextField(
           controller: _qty,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: _inputDecoration('e.g. 2.5'),
+        ),
+        _unitPicker(
+          product: _product,
+          unitIndex: _entryUnitIndex(_product, _unitIndex),
+          onSelected: (v) => setState(() => _unitIndex = v),
         ),
         const SizedBox(height: 14),
         _FieldLabel('Reason *'),
@@ -579,6 +639,7 @@ class _TransferTabState extends State<_TransferTab> {
   String? _from;
   String? _to;
   String? _product;
+  int? _unitIndex;
   final _qty = TextEditingController();
   final _reason = TextEditingController();
   String? _error;
@@ -597,20 +658,25 @@ class _TransferTabState extends State<_TransferTab> {
         .toList();
   }
 
+  Product? get _selectedProduct => _findProduct(widget.data, _product);
+
   Future<void> _submit() async {
-    final qty = MoneyUtils.stringToMilliunits(_qty.text.trim());
+    final entered = MoneyUtils.stringToMilliunits(_qty.text.trim());
     if (_from == null || _to == null) {
       return setState(() => _error = 'Pick both stores.');
     }
     if (_from == _to) {
       return setState(() => _error = 'Source and destination must differ.');
     }
-    if (_product == null) {
+    final product = _selectedProduct;
+    if (_product == null || product == null) {
       return setState(() => _error = 'Pick a product.');
     }
-    if (qty == null || qty <= 0) {
+    if (entered == null || entered <= 0) {
       return setState(() => _error = 'Enter a quantity greater than zero.');
     }
+    final unitIndex = _entryUnitIndex(product, _unitIndex);
+    final qty = _stockMilliunitsForEntry(product, entered, unitIndex);
     final available = widget.onHand(_from!, _product!);
     if (available != null && qty > available) {
       return setState(
@@ -640,6 +706,7 @@ class _TransferTabState extends State<_TransferTab> {
           onChanged: (v) => setState(() {
             _from = v;
             _product = null;
+            _unitIndex = null;
           }),
         ),
         const SizedBox(height: 14),
@@ -665,7 +732,10 @@ class _TransferTabState extends State<_TransferTab> {
                 child: Text(i.product.name),
               ),
           ],
-          onChanged: (v) => setState(() => _product = v),
+          onChanged: (v) => setState(() {
+            _product = v;
+            _unitIndex = null;
+          }),
         ),
         if (available != null) ...[
           const SizedBox(height: 10),
@@ -676,11 +746,18 @@ class _TransferTabState extends State<_TransferTab> {
           ),
         ],
         const SizedBox(height: 14),
-        _FieldLabel('Quantity${_qtyUnitSuffix(widget.data, _product)}'),
+        _FieldLabel(
+          'Quantity${_entryUnitSuffix(_selectedProduct, _entryUnitIndex(_selectedProduct, _unitIndex))}',
+        ),
         TextField(
           controller: _qty,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: _inputDecoration('e.g. 2.5'),
+        ),
+        _unitPicker(
+          product: _selectedProduct,
+          unitIndex: _entryUnitIndex(_selectedProduct, _unitIndex),
+          onSelected: (v) => setState(() => _unitIndex = v),
         ),
         const SizedBox(height: 14),
         _FieldLabel('Reason'),
@@ -733,6 +810,10 @@ class _StocktakeTabState extends State<_StocktakeTab> {
   StockOperation? _draft;
   List<StockOperation> _drafts = [];
   final Map<String, TextEditingController> _counts = {};
+
+  /// Per-product entry-unit override; absent means the smallest stock
+  /// unit, which keeps the expected-quantity prefill exact.
+  final Map<String, int> _countUnitIndex = {};
   String? _error;
 
   /// Blind count hides the expected quantity so the operator counts what is
@@ -784,6 +865,7 @@ class _StocktakeTabState extends State<_StocktakeTab> {
     }
     setState(() {
       _counts.clear();
+      _countUnitIndex.clear();
       _blindCount = !_blindCount;
     });
   }
@@ -793,6 +875,7 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       _storeId = id;
       _draft = null;
       _counts.clear();
+      _countUnitIndex.clear();
       _error = null;
     });
   }
@@ -810,7 +893,15 @@ class _StocktakeTabState extends State<_StocktakeTab> {
               'Every count must be a quantity of zero or more.',
         );
       }
-      counted[entry.key] = qty;
+      final product = _findProduct(widget.data, entry.key);
+      if (product == null) {
+        return setState(() => _error = 'A counted product is no longer listed.');
+      }
+      final unitIndex = _entryUnitIndex(
+        product,
+        _countUnitIndex[entry.key],
+      );
+      counted[entry.key] = _stockMilliunitsForEntry(product, qty, unitIndex);
     }
     if (counted.isEmpty) {
       return setState(() => _error = 'Enter at least one count.');
@@ -1064,7 +1155,60 @@ class _StocktakeTabState extends State<_StocktakeTab> {
               decoration: _inputDecoration('counted'),
             ),
           ),
+          if (item.product.unitOptionCount > 1) ...[
+            const SizedBox(width: 6),
+            _countUnitPicker(item.product),
+          ],
         ],
+      ),
+    );
+  }
+
+  /// Compact per-row unit picker for multi-unit products. Switching units
+  /// clears the typed count — a number quoted in one unit must never be
+  /// silently reinterpreted as another.
+  Widget _countUnitPicker(Product product) {
+    final unitIndex = _entryUnitIndex(
+      product,
+      _countUnitIndex[product.id],
+    );
+    return PopupMenuButton<int>(
+      onSelected: (v) => setState(() {
+        _countUnitIndex[product.id] = v;
+        _counts[product.id]?.clear();
+      }),
+      itemBuilder: (_) => [
+        for (var i = 0; i < product.unitOptionCount; i++)
+          PopupMenuItem(
+            value: i,
+            child: Text(
+              product.unitLabelAt(i),
+              style: TextStyle(color: AppDesign.textHi, fontSize: 12.5),
+            ),
+          ),
+      ],
+      child: Container(
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: AppDesign.cardSoft,
+          borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+          border: Border.all(color: AppDesign.stroke),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              product.unitLabelAt(unitIndex),
+              style: TextStyle(color: AppDesign.textHi, fontSize: 12),
+            ),
+            Icon(
+              CupertinoIcons.chevron_down,
+              size: 12,
+              color: AppDesign.textLo,
+            ),
+          ],
+        ),
       ),
     );
   }
