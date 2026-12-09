@@ -64,7 +64,7 @@ class SqfliteInventoryRepository
     final boundedLimit = limit.clamp(1, 50);
     final rows = await _db.rawQuery(
       '''
-      SELECT p.id, p.name, p.code, p.category, p.unit,
+      SELECT p.id, p.name, p.code, p.category, p.unit, p.pack_units_json,
              p.selling_price_minor_units, p.is_active,
              p.created_at, p.updated_at,
              si.on_hand_milliunits, s.name AS store_name
@@ -375,7 +375,7 @@ class SqfliteInventoryRepository
     }
     final productMaps = await _db.query(
       'products p',
-      columns: ['id', 'name', 'code', 'category', 'unit',
+      columns: ['id', 'name', 'code', 'category', 'unit', 'pack_units_json',
                 'selling_price_minor_units', 'bought_price_minor_units',
                 'weight_text', 'description_text', 'is_active',
                 'created_at', 'updated_at'],

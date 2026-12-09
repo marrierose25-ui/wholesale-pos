@@ -37,6 +37,7 @@ class CloudSaleRepository implements SaleRepository {
       json = await _api.call('insert_sale', {
         'sale': sale.toMap(),
         'items': sale.items.map((item) => item.toMap()).toList(),
+        'payments': sale.payments.map((p) => p.toMap()).toList(),
       });
     } on CloudApiException catch (error) {
       final response = error.response;
@@ -221,6 +222,7 @@ class CloudSaleRepository implements SaleRepository {
       deviceId: (row['device_id'] as String?) ?? '',
       shiftId: (row['shift_id'] as String?) ?? '',
       customerName: row['customer_name'] as String?,
+      customerId: row['customer_id'] as String?,
       paymentMethod: row['payment_method'] as String? ?? 'CASH',
       subtotalMinorUnits: _asInt(row['subtotal_minor_units']),
       discountMinorUnits: _asInt(row['discount_minor_units']),
@@ -246,7 +248,28 @@ class CloudSaleRepository implements SaleRepository {
                 .map(SaleItem.fromMap)
                 .toList()
           : const [],
+      payments: _paymentsFromRow(row['payments']),
     );
+  }
+
+  /// The server hydrates `payments` alongside `items` for mixed-payment
+  /// sales; older sales carry none and read through the header fields.
+  static List<SalePayment> _paymentsFromRow(Object? value) {
+    if (value is! List) return const [];
+    return value
+        .whereType<Map<String, dynamic>>()
+        .map(
+          (row) => SalePayment(
+            id: row['id'] as String,
+            saleId: row['sale_id'] as String? ?? '',
+            method: row['method'] as String? ?? 'CASH',
+            amountMinorUnits: _asInt(row['amount_minor_units']),
+            createdAt: row['created_at'] == null
+                ? DateTime.fromMillisecondsSinceEpoch(0)
+                : DateTime.parse(row['created_at'] as String),
+          ),
+        )
+        .toList();
   }
 
   static int _asInt(Object? value) => (value as num?)?.toInt() ?? 0;

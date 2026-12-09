@@ -35,6 +35,7 @@ class CloudBackend extends AppBackend {
   late final CloudShiftRepository _shifts = CloudShiftRepository(_api);
   late final CloudFinanceRepository _finance = CloudFinanceRepository(_api);
   late final CloudPicklistRepository _picklists = CloudPicklistRepository(_api);
+  late final CloudCreditRepository _credit = CloudCreditRepository(_api);
   late final CloudInventoryRepository _inventory = CloudInventoryRepository(
     _api,
   );
@@ -79,6 +80,8 @@ class CloudBackend extends AppBackend {
   InventoryConflictRepository? get inventoryConflicts => _inventory;
   @override
   PosInventoryRepository? get posInventory => _inventory;
+  @override
+  CreditRepository get credit => _credit;
   @override
   SessionStore get session => _session;
   @override

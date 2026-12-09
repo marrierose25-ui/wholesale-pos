@@ -289,8 +289,9 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// Picks the product, enters qty + price, picks the store and a payment
-  /// method — everything the Post button needs.
+  /// Picks the product, enters qty + price and picks the store —
+  /// everything the Post button needs. Payment method is no longer asked;
+  /// every purchase posts as CASH.
   Future<void> fillForm(WidgetTester tester, {String store = 'Main Store'}) async {
     await tester.tap(find.text('Select Item'));
     await tester.pumpAndSettle();
@@ -316,8 +317,6 @@ void main() {
     expect(find.text('Post Purchase'), findsOneWidget);
 
     await fillForm(tester);
-    await tester.tap(find.text('Cash'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Post Purchase'));
     await tester.pumpAndSettle();
 
@@ -339,7 +338,7 @@ void main() {
     expect(repo.discarded, [repo.calls.single.purchaseId]);
   });
 
-  testWidgets('post stays disabled until store, items and payment are set',
+  testWidgets('post stays disabled until store and items are set',
       (tester) async {
     phoneScreen(tester);
     final repo = _FakeDirectPurchaseRepository();
@@ -352,18 +351,12 @@ void main() {
     expect(repo.calls, isEmpty);
 
     await fillForm(tester);
-    // Store + items but no payment method yet.
-    expect(find.text('Pick a payment method.'), findsOneWidget);
-    await tester.tap(find.text('Post Purchase'));
-    await tester.pumpAndSettle();
-    expect(repo.calls, isEmpty);
-
-    await tester.tap(find.text('Bank'));
-    await tester.pumpAndSettle();
+    // Store + items is everything the form asks for now — no payment
+    // method step — and every purchase records as CASH.
     await tester.tap(find.text('Post Purchase'));
     await tester.pumpAndSettle();
     expect(repo.calls, hasLength(1));
-    expect(repo.calls.single.paymentMethod, 'BANK');
+    expect(repo.calls.single.paymentMethod, 'CASH');
   });
 
   testWidgets('an invalid row blocks the post with its reason',
@@ -383,8 +376,6 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Main Store'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Cash'));
-    await tester.pumpAndSettle();
 
     expect(find.text('Enter a valid unit price.'), findsOneWidget);
     await tester.tap(find.text('Post Purchase'));
@@ -399,8 +390,6 @@ void main() {
     await pump(tester, repo);
 
     await fillForm(tester);
-    await tester.tap(find.text('Cash'));
-    await tester.pumpAndSettle();
 
     repo.failOnce = true;
     await tester.tap(find.text('Post Purchase'));

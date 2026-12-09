@@ -34,6 +34,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   late final PurchaseOrderRepository _purchaseOrders;
   late final PurchaseReceiptRepository _purchaseReceipts;
   late final DirectPurchaseRepository _directPurchases;
+  late final CreditRepository _credit;
   late final InventoryConflictRepository _inventoryConflicts =
       NativeInventoryConflictRepository(
         db: _db,
@@ -161,6 +162,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
     PurchaseOrderRepository? purchaseOrders,
     PurchaseReceiptRepository? purchaseReceipts,
     DirectPurchaseRepository? directPurchases,
+    CreditRepository? credit,
     SessionStore? session,
   }) : _db = db,
        _products = products ?? SqfliteProductRepository(db),
@@ -181,6 +183,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
            purchaseReceipts ?? SqflitePurchaseReceiptRepository(db),
        _directPurchases =
            directPurchases ?? SqfliteDirectPurchaseRepository(db),
+       _credit = credit ?? SqfliteCreditRepository(db),
        _session = session ?? SettingsSessionStore(db),
        _localDataOps = SqliteLocalDataOps(db);
 
@@ -219,6 +222,8 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   PurchaseReceiptRepository? get purchaseReceipts => _purchaseReceipts;
   @override
   DirectPurchaseRepository? get directPurchases => _directPurchases;
+  @override
+  CreditRepository get credit => _credit;
   @override
   SessionStore get session => _session;
 

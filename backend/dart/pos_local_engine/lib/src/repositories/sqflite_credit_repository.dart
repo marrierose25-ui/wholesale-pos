@@ -1,0 +1,271 @@
+import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
+
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/pos_core.dart';
+
+import '../sync/sync_outbox.dart';
+
+/// SQLite [CreditRepository]: the receivables directory and repayment
+/// ledger. Balances are always derived — loan tenders on completed sales
+/// minus recorded repayments — never stored, so a voided sale or a synced
+/// repayment corrects the figure everywhere at once.
+class SqfliteCreditRepository implements CreditRepository {
+  final Database _db;
+  static const _uuid = Uuid();
+
+  SqfliteCreditRepository(this._db);
+
+  static const _customerColumns =
+      'id, name, phone, notes, created_at, updated_at, deleted_at';
+
+  /// Loan amount one sale row contributes to its customer's debt. Sales
+  /// with `sale_payments` rows use their LOAN tender; sales written before
+  /// the table existed fall back to the header (a LOAN sale owed its full
+  /// total, anything else owed nothing).
+  static const _saleLoanSql =
+      'COALESCE('
+      '(SELECT SUM(sp.amount_minor_units) FROM sale_payments sp '
+      "WHERE sp.sale_id = s.id AND sp.method = 'LOAN'), "
+      "CASE WHEN s.payment_method = 'LOAN' "
+      'THEN s.total_minor_units ELSE 0 END)';
+
+  @override
+  Future<List<PosCustomer>> listCustomers() async {
+    final rows = await _db.query(
+      'pos_customers',
+      columns: _customerColumns.split(', '),
+      where: 'deleted_at IS NULL',
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    return rows.map(PosCustomer.fromMap).toList();
+  }
+
+  @override
+  Future<List<CustomerCredit>> listCustomerCredits() async {
+    final customers = await listCustomers();
+    if (customers.isEmpty) return const [];
+
+    final debtRows = await _db.rawQuery('''
+      SELECT s.customer_id AS customer_id, SUM($_saleLoanSql) AS debt
+      FROM sales s
+      WHERE s.customer_id IS NOT NULL AND s.status = 'COMPLETED'
+      GROUP BY s.customer_id
+    ''');
+    final debtByCustomer = <String, int>{
+      for (final r in debtRows)
+        r['customer_id'] as String: (r['debt'] as num).toInt(),
+    };
+
+    final repaidRows = await _db.rawQuery('''
+      SELECT customer_id, SUM(cash_minor_units + bank_minor_units) AS repaid
+      FROM credit_repayments
+      GROUP BY customer_id
+    ''');
+    final repaidByCustomer = <String, int>{
+      for (final r in repaidRows)
+        r['customer_id'] as String: (r['repaid'] as num).toInt(),
+    };
+
+    final credits = [
+      for (final c in customers)
+        CustomerCredit(
+          customer: c,
+          outstandingMinorUnits:
+              (debtByCustomer[c.id] ?? 0) - (repaidByCustomer[c.id] ?? 0),
+        ),
+    ]..sort((a, b) => b.outstandingMinorUnits.compareTo(
+        a.outstandingMinorUnits,
+      ));
+    return credits;
+  }
+
+  @override
+  Future<void> saveCustomer(PosCustomer customer) async {
+    final name = customer.name.trim();
+    if (name.isEmpty) throw Exception('Customer name is required.');
+    final now = DateTime.now();
+    final row = PosCustomer(
+      id: customer.id.isEmpty ? _uuid.v4() : customer.id,
+      name: name,
+      phone: _blankToNull(customer.phone),
+      notes: _blankToNull(customer.notes),
+      createdAt: customer.createdAt,
+      updatedAt: now,
+      deletedAt: customer.deletedAt,
+    );
+    await _db.transaction((txn) async {
+      await txn.insert(
+        'pos_customers',
+        row.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await _enqueueCustomer(txn, row.id);
+    });
+  }
+
+  @override
+  Future<void> deleteCustomer(String customerId) async {
+    await _db.transaction((txn) async {
+      final updated = await txn.update(
+        'pos_customers',
+        {'deleted_at': DateTime.now().toIso8601String()},
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [customerId],
+      );
+      if (updated == 0) throw Exception('Customer not found.');
+      await _enqueueCustomer(txn, customerId);
+    });
+  }
+
+  @override
+  Future<int> customerDebtMinorUnits(String customerId) async {
+    final rows = await _db.rawQuery(
+      '''
+      SELECT COALESCE(SUM($_saleLoanSql), 0) AS debt
+      FROM sales s
+      WHERE s.customer_id = ? AND s.status = 'COMPLETED'
+      ''',
+      [customerId],
+    );
+    return (rows.first['debt'] as num).toInt();
+  }
+
+  @override
+  Future<int> customerRepaidMinorUnits(String customerId) async {
+    final rows = await _db.rawQuery(
+      '''
+      SELECT COALESCE(SUM(cash_minor_units + bank_minor_units), 0) AS repaid
+      FROM credit_repayments WHERE customer_id = ?
+      ''',
+      [customerId],
+    );
+    return (rows.first['repaid'] as num).toInt();
+  }
+
+  @override
+  Future<int> customerOutstandingMinorUnits(String customerId) async =>
+      await customerDebtMinorUnits(customerId) -
+      await customerRepaidMinorUnits(customerId);
+
+  @override
+  Future<List<CreditRepayment>> listRepayments({String? customerId}) async {
+    final rows = await _db.query(
+      'credit_repayments',
+      where: customerId == null ? null : 'customer_id = ?',
+      whereArgs: customerId == null ? null : [customerId],
+      orderBy: 'created_at DESC, rowid DESC',
+    );
+    return rows.map(CreditRepayment.fromMap).toList();
+  }
+
+  @override
+  Future<void> recordRepayment({
+    required String id,
+    required String customerId,
+    required int cashMinorUnits,
+    required int bankMinorUnits,
+    String? note,
+    String? shiftId,
+    required String createdBy,
+    required DateTime createdAt,
+  }) async {
+    if (cashMinorUnits < 0 ||
+        bankMinorUnits < 0 ||
+        cashMinorUnits + bankMinorUnits <= 0) {
+      throw Exception('Enter a repayment amount greater than zero.');
+    }
+    await _db.transaction((txn) async {
+      final customer = await txn.query(
+        'pos_customers',
+        columns: ['id'],
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [customerId],
+        limit: 1,
+      );
+      if (customer.isEmpty) throw Exception('Customer not found.');
+
+      final debtRows = await txn.rawQuery(
+        'SELECT COALESCE(SUM($_saleLoanSql), 0) AS debt '
+        "FROM sales s WHERE s.customer_id = ? AND s.status = 'COMPLETED'",
+        [customerId],
+      );
+      final repaidRows = await txn.rawQuery(
+        'SELECT COALESCE(SUM(cash_minor_units + bank_minor_units), 0) '
+        'AS repaid FROM credit_repayments WHERE customer_id = ?',
+        [customerId],
+      );
+      final outstanding =
+          (debtRows.first['debt'] as num).toInt() -
+          (repaidRows.first['repaid'] as num).toInt();
+      final amount = cashMinorUnits + bankMinorUnits;
+      if (amount > outstanding) {
+        throw Exception(
+          'Repayment exceeds the outstanding balance of '
+          '${MoneyUtils.formatBr(outstanding)}.',
+        );
+      }
+      if (shiftId != null) {
+        final shift = await txn.query(
+          'shifts',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [shiftId],
+          limit: 1,
+        );
+        if (shift.isEmpty) throw Exception('Shift not found.');
+      }
+
+      final repayment = CreditRepayment(
+        id: id.isEmpty ? _uuid.v4() : id,
+        customerId: customerId,
+        cashMinorUnits: cashMinorUnits,
+        bankMinorUnits: bankMinorUnits,
+        note: _blankToNull(note),
+        shiftId: shiftId,
+        createdBy: createdBy,
+        createdAt: createdAt,
+      );
+      await txn.insert('credit_repayments', repayment.toMap());
+      await SyncOutbox.upsert(
+        txn,
+        entityType: SyncEntities.creditRepayment,
+        entityId: repayment.id,
+        payload: {'repayment': repayment.toMap()},
+      );
+      await txn.insert('audit_logs', {
+        'id': _uuid.v4(),
+        'user_id': createdBy,
+        'action': 'CREDIT_REPAYMENT',
+        'details':
+            'Customer: $customerId, Amount: '
+            '${MoneyUtils.formatBr(amount)}',
+        'created_at': DateTime.now().toIso8601String(),
+      });
+    });
+  }
+
+  Future<void> _enqueueCustomer(
+    DatabaseExecutor txn,
+    String customerId,
+  ) async {
+    final rows = await txn.query(
+      'pos_customers',
+      where: 'id = ?',
+      whereArgs: [customerId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    await SyncOutbox.upsert(
+      txn,
+      entityType: SyncEntities.posCustomer,
+      entityId: customerId,
+      payload: {'customer': rows.first},
+    );
+  }
+
+  static String? _blankToNull(String? v) {
+    final t = v?.trim();
+    return (t == null || t.isEmpty) ? null : t;
+  }
+}

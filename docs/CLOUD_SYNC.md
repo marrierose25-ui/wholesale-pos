@@ -546,6 +546,24 @@ quantity, and available balance inside the sale transaction. A conditional
 oversell. Sale rows, line snapshots, stock, audit, outbox, and the movement commit
 or roll back together. Manual lines never touch inventory.
 
+**Pack units (v37 columns, v38 semantics):** a product's units form a
+biggest → smallest chain — `products.unit` is the biggest (and the unit
+prices are quoted per), each `pack_units_json` entry is the next-smaller
+unit with a factor counting how many fit inside the unit above, and every
+stored quantity is counted in the smallest unit. A sale line may bill in
+any unit of the chain. `sale_items.unit_factor_milliunits` snapshots how
+many smallest-unit milliunits 1000 billed milliunits contain at sale time;
+every deduction path — local `baseMilliunitsFor`, server
+`pos_apply_stock_movement`, and the sync restore — converts
+`billing_quantity_milliunits × factor` (round half up) before touching
+stock, so `quantity_milliunits` in `stock_movements` is always smallest
+units. Voids restore the stored deduction quantity verbatim, and
+`quantity_text` keeps the unit the cashier actually sold ("2 Carton").
+Products carry their unit chain as `pack_units_json` (each entry may hold an
+optional `price_minor_units` sell price for that unit); the sync product
+upsert only overwrites it when the payload contains the key, so an older
+client's edit cannot wipe packs.
+
 Each inventory line has stable movement ids:
 
 ```text
@@ -671,37 +689,37 @@ counter with TTL). This is a real decision for scale, not a bug.
 
 ## Procurement (schema v32 / migration 20261220000000)
 
-- Entities: `supplier`, `purchase_order`, `purchase_receipt` outbox types;
+* Entities: `supplier`, `purchase_order`, `purchase_receipt` outbox types;
   suppliers and orders are mutable (newest-wins), receipts are staged
   mutable but server-idempotent.
-- Pull order: `suppliers` → `purchase_orders` → `purchase_order_lines` →
+* Pull order: `suppliers` → `purchase_orders` → `purchase_order_lines` →
   `purchase_receipts` → `purchase_receipt_lines`, all before
   `stock_movements`; the receipt's `PURCHASE_RECEIPT` operation header
   arrives via the `stock_operations` feed.
-- `pos_apply_purchase_receipt` is the sole server path for a receipt's
+* `pos_apply_purchase_receipt` is the sole server path for a receipt's
   stock effect: it locks the PO row (serializing concurrent receipts),
   validates lines against server-persisted `ordered/received` quantities,
   inserts receipt + lines, delegates stock posting to
   `pos_apply_stock_operation` (single authoritative balance path), then
   recomputes received projections and PO status — all atomic.
-- Idempotency: receipt id + full line content must match or the apply
+* Idempotency: receipt id + full line content must match or the apply
   raises `PURCHASE_RECEIPT_IDENTITY_CONFLICT`; deterministic movement ids
   (`rcpt-<receiptId>:mv:<seq>`) and existing-row checks make replay a
   no-op. The order-row `FOR UPDATE` lock makes two receipts competing for
   the last outstanding units serialize — the loser rejects.
-- `received_milliunits` is never trusted from the client; the server
+* `received_milliunits` is never trusted from the client; the server
   recomputes it from inserted receipt lines. PO status derives from live
   projections: any outstanding → PARTIALLY_RECEIVED, none → FULLY_RECEIVED.
-- Archived suppliers block new POs locally but never block receiving
+* Archived suppliers block new POs locally but never block receiving
   against an already-ordered PO.
-- Pull: receipts/lines are insert-or-ignore (immutable); PO status never
+* Pull: receipts/lines are insert-or-ignore (immutable); PO status never
   regresses below local progress except to CANCELLED; received quantities
   take MAX(local, cloud) so own pending receipts are not regressed — the
   stock effect itself arrives once via the cloud_seq movement watermark.
 
 ## Direct purchases (schema v33 / migration 20261222000000)
 
-- Entities: `direct_purchase` outbox type; staged IMMUTABLE — absent from
+* Entities: `direct_purchase` outbox type; staged IMMUTABLE — absent from
   both `MUTABLE_ENTITIES` (edge function) and `SyncEntities.mutable`
   (contract mirror). A posted purchase is a ledger row, so a duplicate
   push never replaces the staged payload, and a deferred purchase
@@ -709,29 +727,29 @@ counter with TTL). This is a real decision for scale, not a bug.
   PENDING-row grant refresh still applies). `direct_purchase_lines` are
   carried inside the same payload (`payloadKeys`), so the header, its
   lines, and the stock legs travel as one staged aggregate.
-- Pull order: `direct_purchases` → `direct_purchase_lines`, both in the
+* Pull order: `direct_purchases` → `direct_purchase_lines`, both in the
   inventory pull group before `stock_movements`; the purchase's
   `PURCHASE_RECEIPT` operation header (`dp-<purchaseId>`) and movement
   legs arrive via the `stock_operations` feed like any other posting.
-- `pos_apply_direct_purchase` is the sole server apply path: it
+* `pos_apply_direct_purchase` is the sole server apply path: it
   validates the payment method (`CASH`/`BANK`/`LOAN`), `POSTED` status,
   actor and store references, and every line (positive milliunits,
   non-negative minor-unit cost, non-empty name/unit snapshots, existing
   product) BEFORE writing anything — all inside the apply transaction.
-- Idempotency: same purchase id + identical content returns quietly;
+* Idempotency: same purchase id + identical content returns quietly;
   same id + different content raises an identity conflict. Deterministic
   movement ids (`dp-<purchaseId>:mv:<seq>`) make replay a no-op, and the
   stock effect delegates to `pos_apply_stock_operation` — the single
   authoritative balance path shared with sales and receipts.
-- Attribution: the stored `purchased_by` and the stock-operation actor
+* Attribution: the stored `purchased_by` and the stock-operation actor
   are the verified grant actor resolved by `pos_resolve_actor_grant`,
   never the payload's `purchased_by` — a same-tenant id in the payload
   cannot re-attribute the purchase, and a deferred row whose grant was
   refreshed by a later pusher still converges instead of rejecting.
-- Defer-on-missing-deps: if the store or any line's product has not
+* Defer-on-missing-deps: if the store or any line's product has not
   landed yet, the mirror row stays `PENDING` with `DEFERRED:` apply
   error rather than failing permanently.
-- Local side: `SqfliteDirectPurchaseRepository.createPurchase` writes the
+* Local side: `SqfliteDirectPurchaseRepository.createPurchase` writes the
   header, lines, POSTED `stock_operations` row, movements, balance
   deltas, audit and the sole `direct_purchase` outbox entry in one
   transaction; caller-supplied `purchaseId` makes confirm retries
@@ -740,39 +758,102 @@ counter with TTL). This is a real decision for scale, not a bug.
 
 ## Product categories (schema v34 / migration 20261223000000)
 
-- Entity: `product_category` outbox type; staged MUTABLE (in both
+* Entity: `product_category` outbox type; staged MUTABLE (in both
   `MUTABLE_ENTITIES` and `SyncEntities.mutable`). Categories can be
   created, renamed, archived/unarchived; newest-wins on conflict.
-- Pull order: `product_categories` before `products` and `product_images`
+* Pull order: `product_categories` before `products` and `product_images`
   so products can reference the category id they carry.
-- Server apply: inserts/updates are idempotent upserts on the composite
+* Server apply: inserts/updates are idempotent upserts on the composite
   `(customer_id, id)` PK; `archived` soft-delete is a normal column update.
   Categories are reference data — they never carry a balance effect and do
   not interact with `stock_movements` or `store_inventory`.
-- Local side: categories live in the `product_categories` table; `products`
+* Local side: categories live in the `product_categories` table; `products`
   carries a nullable `category` TEXT FK to `product_categories.id`. The
   importer restores `product_categories` before `products` so the FK
   resolves.
 
 ## Multi-image product support (schema v34 / migration 20261223000000)
 
-- Entity: `product_image` outbox type; staged MUTABLE (in both
+* Entity: `product_image` outbox type; staged MUTABLE (in both
   `MUTABLE_ENTITIES` and `SyncEntities.mutable`). A product can have up
   to 5 images, each with a stable `image_id`, `sort_order` (0 = hero),
   compressed JPEG bytes, and timestamps.
-- Cloud schema: `product_images` table has composite PK
+* Cloud schema: `product_images` table has composite PK
   `(customer_id, product_id, image_id)` with `onConflict:
   "customer_id,product_id,image_id"`. The hero image's `image_id` is
   mirrored onto `products.image_id` so the catalogue row references its
   primary photo without a join.
-- Pull order: `product_images` after `products` and `product_categories`
+* Pull order: `product_images` after `products` and `product_categories`
   (the puller pages one table at a time in dependency order; see §12
   Client).
-- Local side: `product_images` rebuilt to composite PK `(product_id,
+* Local side: `product_images` rebuilt to composite PK `(product_id,
   image_id)` with legacy rows backfilled `image_id = 'primary'`,
   `sort_order = 0`. Fresh installs create the same composite-PK table
   directly via `_createProductImagesTable`. The hero image
   (`sort_order = 0`) mirrors `image_id` onto `products.image_id`.
-- Backup/restore: `product_images` exports composite-PK rows with
+* Backup/restore: `product_images` exports composite-PK rows with
   `image_id` and `sort_order`; restores write the same shape.
   Pre-v34 backups restore an empty `product_images` table.
+
+## Mixed sale payments (schema v35 / migration 20261227000000)
+
+* The sale outbox payload gains a `payments` array beside `sale`/`items`:
+  `{id, sale_id, method, amount_minor_units, created_at}` per tender
+  (`CASH`/`BANK`/`LOAN`). The header `payment_method` is derived from the
+  split (`deriveSalePaymentMethod`): nothing collected → `LOAN`, one
+  tender → `CASH`/`BANK`, otherwise `MIXED`.
+* Server: `sale_payments` mirrors `sale_items`' tenancy shape — composite
+  PK `(customer_id, id)`, FK `(customer_id, sale_id)` → `sales`, method
+  CHECK, positive amount, `received_at` trigger. `pos_create_sale` gains a
+  12th argument `p_payments`: it validates the split sums to the
+  recomputed total with distinct methods and a matching derived header,
+  then inserts the rows in the same transaction as the sale.
+* Pull: `sale_payments` is a pull table applied insert-or-ignore like
+  `sale_items`; pre-v35 sales have no rows and every reader falls back to
+  the header method, so old data keeps reporting correctly.
+* Reporting/drawer: revenue trend, dashboard stats, product summary,
+  cashier performance and the shift drawer math sum tenders from
+  `sale_payments` with the same header fallback — a `MIXED` sale's cash
+  feeds the drawer, its loan does not.
+* pos-api `insert_sale` validates each payment's shape and forwards
+  `p_payments`; `MIXED` is an accepted header method.
+* Backup/restore: `data_exporter`/`data_importer` carry `sale_payments`;
+  pre-v35 backups restore an empty table and rely on the header fallback.
+
+## Customer credit / receivables (schema v36 / migration 20261228000000)
+
+* New entities: `pos_customer` (MUTABLE — renames, phone/notes edits and
+  soft-deletes are newest-wins) and `credit_repayment` (append-only
+  ledger, not in `SyncEntities.mutable`). Payload keys are `customer` and
+  `repayment`.
+* `sales.customer_id` locally is the POS credit customer; server-side it
+  maps to `sales.credit_customer_id` — the existing `sales.customer_id`
+  stays the tenant key and is never taken from the payload.
+* Server schema: `pos_customers` (composite PK `(customer_id, id)`,
+  tenant-scoped, soft-delete) and `credit_repayments` (composite PK
+  `(customer_id, id)`, composite FK to `pos_customers`, CHECK that
+  cash+bank > 0, `received_at` trigger).
+* `pos_credit_customer_balances(p_customer)` derives every balance:
+  `SUM(LOAN sale_payments on COMPLETED sales) − SUM(repayments)`, joined
+  per `pos_customer_id`. `pos_record_credit_repayment` validates the
+  customer exists and is not deleted, the split is positive, and the
+  amount does not exceed the outstanding balance — all inside the apply
+  transaction; replays are idempotent no-ops.
+* `pos_create_sale` gains a 13th argument `p_credit_customer_id`
+  (defaulted): when present it stamps `sales.credit_customer_id`, which
+  is what puts the loan portion on the customer's account.
+* pos-api credit actions (`list_credit_customers`,
+  `list_credit_customer_credits`, `credit_customer_balance`,
+  `save_credit_customer`, `delete_credit_customer`,
+  `list_credit_repayments`, `record_credit_repayment`) are gated on the
+  `pos` feature — the same tick as the loan sales that create the debt.
+  `insert_sale` forwards `sale.customer_id` as `p_credit_customer_id`.
+* Pull order: `pos_customers` then `credit_repayments`; the applier skips
+  a repayment whose customer has not landed yet (a later page brings
+  both) and resolves `shift_id`/`created_by` through the same
+  ensure-parent helpers sales use.
+* Local side: `SqfliteCreditRepository` derives balances with the same
+  rule (sale_payments LOAN tender with header fallback for pre-v35 rows,
+  minus repayments), validates repayments transactionally, and stages
+  `pos_customer`/`credit_repayment` outbox entries — repayments are
+  ledger-owned so a training account's collections never sync.

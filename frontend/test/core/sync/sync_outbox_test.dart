@@ -7,6 +7,8 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/sync/sync_service.dart';
 
+import '../../helpers/sale_fixtures.dart';
+
 /// A test double that records what it was asked to push. Can be told to throw
 /// to simulate the network dropping mid-sync.
 class RecordingBackend implements SyncBackend {
@@ -83,6 +85,7 @@ void main() {
       'status': 'OPEN',
       'opened_at': DateTime.now().toIso8601String(),
     });
+    await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
   });
 
   tearDown(() async {
@@ -103,13 +106,11 @@ void main() {
       changeMinorUnits: 0,
       createdAt: DateTime.now(),
       items: [
-        SaleItem(
+        sellableSaleItem(
           id: 'item-$id',
           saleId: id,
-          productId: 'MANUAL',
-          productNameSnapshot: 'Sugar',
-          unitPriceSnapshotMinorUnits: 5000,
-          quantityText: '1',
+          productName: 'Sugar',
+          unitPriceMinorUnits: 5000,
           billingQuantityMilliunits: 1000,
           lineTotalMinorUnits: 5000,
         ),

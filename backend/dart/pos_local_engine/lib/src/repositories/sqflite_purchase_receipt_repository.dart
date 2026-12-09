@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../sync/sync_outbox.dart';
@@ -123,6 +124,26 @@ class SqflitePurchaseReceiptRepository implements PurchaseReceiptRepository {
       });
 
       var seq = 0;
+      // Order/receipt quantities are quoted in each product's biggest
+      // unit; stock stores smallest-unit milliunits. The pack-unit chain
+      // factor is cached per product for the conversion.
+      final stockFactors = <String, Future<int>>{};
+      Future<int> stockFactorFor(String productId) =>
+          stockFactors.putIfAbsent(productId, () async {
+            final rows = await txn.query(
+              'products',
+              columns: ['pack_units_json'],
+              where: 'id = ?',
+              whereArgs: [productId],
+              limit: 1,
+            );
+            return Product.unitFactorMilliunitsForChain(
+              0,
+              Product.packUnitsFromJson(
+                rows.isEmpty ? null : rows.first['pack_units_json'],
+              ),
+            );
+          });
       for (final input in lines) {
         final line = byId[input.orderLineId]!;
         final receiptLineId = _uuid.v4();
@@ -139,6 +160,10 @@ class SqflitePurchaseReceiptRepository implements PurchaseReceiptRepository {
         // destination stock row when needed and writes the immutable
         // PURCHASE_RECEIPT movement. The conditional UPDATE also guards
         // the (impossible-for-receipts) negative case uniformly.
+        final stockQty =
+            (input.quantityMilliunits * (await stockFactorFor(line.productId)) +
+                    500) ~/
+                1000;
         final stock = await _posting.stockRowOrCreate(
           txn,
           storeId,
@@ -147,9 +172,9 @@ class SqflitePurchaseReceiptRepository implements PurchaseReceiptRepository {
         await _posting.applyBalanceDelta(
           txn,
           stock: stock,
-          deltaMilliunits: input.quantityMilliunits,
+          deltaMilliunits: stockQty,
           kind: 'PURCHASE_RECEIPT',
-          quantityMilliunits: input.quantityMilliunits,
+          quantityMilliunits: stockQty,
           operationId: operationId,
           seq: seq++,
           userId: userId,

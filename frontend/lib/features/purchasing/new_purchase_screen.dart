@@ -78,11 +78,10 @@ class _ReviewLine {
 
 class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
   static const _uuid = Uuid();
-  static const _methods = <(String, String)>[
-    ('CASH', 'Cash'),
-    ('BANK', 'Bank'),
-    ('LOAN', 'Loan'),
-  ];
+
+  /// Purchases no longer ask how they were paid — the form records the
+  /// total only and every new purchase is stamped CASH.
+  static const _paymentMethod = 'CASH';
 
   bool _loading = true;
   String? _loadError;
@@ -91,7 +90,6 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
 
   final List<_PurchaseLine> _lines = [_PurchaseLine()];
   Store? _store;
-  String? _paymentMethod;
   final _notesController = TextEditingController();
   String? _purchaseId;
   bool _busy = false;
@@ -345,7 +343,6 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     return !_busy &&
         !_loading &&
         _loadError == null &&
-        _paymentMethod != null &&
         _store != null &&
         r.invalidReason == null;
   }
@@ -358,7 +355,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     if (!_canPost) return;
     final review = _review;
     final store = _store!;
-    final paymentMethod = _paymentMethod!;
+    final paymentMethod = _paymentMethod;
     final notes = _notesController.text.trim();
     setState(() {
       _busy = true;
@@ -372,6 +369,10 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
           for (final l in review.lines)
             DirectPurchaseLineInput(
               productId: l.row.productId!,
+              // Quantities stay in the biggest unit ([Product.unit]) —
+              // the same unit the line's `unit` snapshot and unit cost
+              // are quoted in. The repository converts to smallest-unit
+              // milliunits for the stock posting.
               quantityMilliunits: l.quantityMilliunits,
               unitCostMinorUnits: l.unitCostMinorUnits,
             ),
@@ -501,7 +502,6 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       );
     }
     final review = _review;
-    final selectedIndex = _methods.indexWhere((m) => m.$1 == _paymentMethod);
     return Column(
       children: [
         Expanded(
@@ -513,16 +513,6 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
                 _storeSection(),
                 const SizedBox(height: 16),
                 _itemsSection(),
-                const SizedBox(height: 16),
-                _sectionLabel('Payment Method'),
-                PillTabs(
-                  labels: [for (final m in _methods) m.$2],
-                  selected: selectedIndex,
-                  onSelect: (i) => setState(() {
-                    _paymentMethod = _methods[i].$1;
-                    _error = null;
-                  }),
-                ),
                 const SizedBox(height: 16),
                 _sectionLabel('Notes (optional)'),
                 TextField(
@@ -799,7 +789,11 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
           children: [
             Expanded(
               child: Text(
-                product?.name ?? 'Select Item',
+                product == null
+                    ? 'Select Item'
+                    : product.unit.isEmpty
+                        ? product.name
+                        : '${product.name} · ${product.unit}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -954,11 +948,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
   Widget _postBar(String? invalidReason) {
     final enabled = _canPost;
     final hint = invalidReason ??
-        (_store == null
-            ? 'Select a receiving store.'
-            : _paymentMethod == null
-                ? 'Pick a payment method.'
-                : null);
+        (_store == null ? 'Select a receiving store.' : null);
     return SafeArea(
       top: false,
       child: Padding(

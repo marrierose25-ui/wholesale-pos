@@ -178,6 +178,28 @@
   - **Known duplication, deliberately left alone**: `main.dart` (`MainLayout`) and `app_shell.dart` (`MainScaffold`) are two parallel shells - native and web - so every shell change has to be made twice. That is why the avatar fix lives in `app_design.dart`: the first attempt landed in the web shell only, whose sidebar no Windows user sees. Merging them is a separate, riskier change.
   - Verification: `flutter analyze --no-pub` clean, **637 tests passing** (was 635; +2 back-button), 1 skipped by design, and `flutter build windows --debug` succeeds. The redesign itself was verified live on Windows: activation bypass, first-run owner creation, dashboard, POS, a real 10,000.00 Br sale, and Register all behaved, with the till database backed up and restored byte-identically afterwards.
 
+- **Phase 28**: Inventory-only POS checkout — Phase A of the sales modernization (2026-12):
+  - The old two-dialog sale flow (`_SaleDialog` → `_PaymentDialog`, free-text "manual" lines, optional store) is replaced by `NewSaleScreen` (`lib/features/sales/new_sale_screen.dart`), a single-screen checkout modelled on `NewPurchaseScreen`: mandatory **Selling Store** picker → multi-line item rows (store-scoped product picker with stock-on-hand, editable quantity/unit price, live line + grand totals) → customer → payment method (Cash/Bank/Loan, still single-tender) → reason → **Complete Sale**.
+  - `SqfliteSaleRepository._validateLineItem` now rejects new sale lines that are not inventory-backed: `product_id` must be a real catalogue id (never `MANUAL`), `stock_store_id` required, positive billing milliunits, non-negative money fields, and `line_total == price × qty − discount` verified in integer minor units. Historical `MANUAL`/null-store rows are untouched on read/restore/sync.
+  - Stock deduction, oversell guard, movement identities, outbox enqueue and void restoration were already transactional and are unchanged — the new UI feeds them strictly valid input.
+  - The dev-seed in `app_shell.dart` was updated to seed sellable stock instead of manual sales.
+  - Tests: repository/core suites converted to inventory fixtures via `test/helpers/sale_fixtures.dart` (`seedSellableStock`, `sellableSaleItem`, `FakePosInventoryRepository`); sales widget tests rewritten for the single-screen flow (store scoping, store-switch line clearing, oversell blocking, payment-method gating, 320px keyboard layout, system-back behaviour). `flutter analyze --fatal-infos` clean; **974 frontend tests passing**.
+  - Docs updated: `docs/DATABASE.md` (sale_items write rule), `docs/user-guide/cashier-guide.md` (new checkout steps), `docs/MANUAL_QA_TEST_PLAN.md` (QA-03/QA-14 reworded — manual items are historical-only), this file.
+  - **Not in this phase:** mixed Cash+Bank payment splits (`sale_payments` child table — Phase B), customer credit/loan repayment domain (Phase C). Single-tender payment is unchanged.
+  - Note: `docs/architecture/architecture-rules.md` lists `sales_screen.dart` and POS widget tests as owned by the independent cashier-interface agent; this work was explicitly directed by the project owner and supersedes that restriction for the checkout redesign.
+- **Phase 29**: Mixed payments and customer credit — Phases B & C of the sales modernization (2026-12):
+  - **Phase B — `sale_payments` (schema v35 / migration `20261227000000_sale_payments.sql`):** every sale's tenders are child rows (`CASH`/`BANK`/`LOAN`, positive minor units, distinct methods, summing exactly to the total); the header `payment_method` is derived (`deriveSalePaymentMethod`: none → `LOAN`, one → `CASH`/`BANK`, else `MIXED`). `SqfliteSaleRepository._validatePayments` enforces the split in the same transaction as the stock deduction; the outbox payload carries `payments` beside `sale`/`items`. Server: `sale_payments` table (composite tenancy PK, FK to `sales`), `pos_create_sale` 12-arg `p_payments` validation+insert, sync apply forwards them, reporting/drawer RPCs sum tenders with a header fallback for pre-v35 rows. pos-api `insert_sale` validates and forwards the split and accepts `MIXED`. Checkout UI replaced the single-method pills with Cash/Bank tender fields and a computed loan remainder. Reporting, shift drawer math, revenue trend, dashboard stats, product summary, cashier performance, pull applier, backup/restore and the cloud repository all read tenders with legacy fallback.
+  - **Phase C — customer credit (schema v36 / migration `20261228000000_customer_credit.sql`):** new `pos_customers` receivables directory + append-only `credit_repayments` ledger locally and server-side; `sales.customer_id` links a sale's loan to its debtor (server `sales.credit_customer_id` — the tenant `customer_id` is untouched). Balances are always derived: `SUM(LOAN tenders on COMPLETED sales) − SUM(repayments)`. `CreditRepository` contract with `SqfliteCreditRepository` (transactional validation: customer exists, positive split, amount ≤ outstanding, shift exists; outbox + audit in the same transaction) and `CloudCreditRepository` (seven pos-api actions gated on `pos`). `pos_record_credit_repayment` + `pos_credit_customer_balances` RPCs; `pos_create_sale` gained `p_credit_customer_id`; sync pushes `pos_customer`/`credit_repayment` entities and pulls `pos_customers`/`credit_repayments` with parent-before-child ordering. New **Credit** tab (POS permission) lists customers by outstanding balance, collects Cash/Bank repayments attributed to the open shift, and manages the directory; the checkout requires picking/creating a credit customer whenever a loan remainder exists.
+  - Tests: `sale_payments_test.dart` (8 tests — mixed/pure-loan persistence, sum/duplicate/foreign-id rejection, legacy fallback, outbox payload, tender-split reporting) and `credit_repository_test.dart` (10 tests — directory, debt derivation, mixed-sale LOAN-only debt, repayment splits/overpay/zero/unknown-customer rejection, void dropping debt, soft-delete preserving history, outbox staging). Schema snapshots regenerated for v36 (`UPDATE_DB_SCHEMA_SNAPSHOTS=1`, 38/38 fixture migrations green). `flutter analyze --fatal-infos` clean.
+  - Docs updated: `docs/DATABASE.md` (v35/v36 tables + migration notes), `docs/CLOUD_SYNC.md` (both sync sections), `docs/architecture/feature-ownership.md` (ownership map v36, action matrix, cross-references), this file.
+- **Phase 30**: Checkout UX round — two-step sale, customer directory, purchase simplification (2026-12):
+  - `NewSaleScreen` is now two steps: step 1 = selling store + item rows + **required** directory customer, step 2 = Cash/Bank split, loan remainder, reason, Complete Sale. System back on step 2 returns to step 1 (`PopScope`, same contract as the picklist flow) instead of discarding the cart; the header chevron mirrors it.
+  - **Customer is mandatory on every sale**, picked from `pos_customers` — the free-text customer field is gone and `Sale.customerName`/`customerId` always come from the directory record. `Walk-in Customer` (`id = 'walk-in'`) is seeded on first directory load and preselected, so anonymous sales need no extra taps; a backend without `CreditRepository` cannot open the checkout at all.
+  - New **Customers** tab (`features/customers/customers_screen.dart`) in both shells — directory CRUD (name/phone/notes, outstanding balance column, soft-delete) over the existing `CreditRepository`, gated on the `pos` tick beside Credit. `CreditScreen` remains the receivables desk.
+  - `NewPurchaseScreen` no longer asks for a payment method — the form shows store, items, notes and total only; every new purchase records `CASH`. Durable-intent recovery still honours the method stored on older pending intents.
+  - Compact shells (`main.dart`, `app_shell.dart`): the top bar is now a slim menu strip with no title — tab screens already draw their own titled header, and the duplicated title read as a second header on every screen.
+  - Tests: sale widget tests updated for the two-step flow plus a shared `FakeCreditRepository` fixture; purchase tests updated for the removed payment step. `flutter analyze --fatal-infos` clean.
+
 ## Verification
 
 - Load test (`frontend/tools/k6_load_test.js`, k6 v2.2.0): 910 requests, **0.00% failed**, every check passing. The two Edge Function scenarios ran at 1→20 virtual users: pos-api median 292 ms / p95 685 ms / p99 919 ms, sync gateway median 269 ms / p95 684 ms. Both gates answered correctly under load (403 unknown activation code, 401 missing licence) rather than erroring. Read-only by design — the authenticated sale path was measured in Phase 21.
@@ -606,11 +628,54 @@ tests passing** (+17). L3 deep review: 0 findings.
 one described above and not a stale build. The Windows zip was deliberately left
 alone: this phase ships Android and Web only.
 
+### Usability round + multi-unit selling (Phase 33)
+
+- **FAB shape**: the extended floating action buttons rendered as a green
+stadium/pill that read as a disturbing blob on several screens; they now use a
+rounded-rectangle shape via `floatingActionButtonTheme` overrides on
+Customers, Credit, Finance overview/person and User management.
+- **Credit desk rules**: the Credit tab no longer offers add/remove customer
+(directory management lives only on Customers), lists only customers with a
+non-zero outstanding balance, and derives loaned/repaid from completed sales
+minus repayments — a paid-off customer drops off the list while their
+repayment history is preserved, and voided sales/refunds disappear from the
+balance automatically.
+- **Item-detail menu**: the 3-dot overflow on item details switched from an
+Cupertino action sheet to an AppDesign bottom sheet matching the rest of the
+app.
+- **Multi-unit selling — schema v37 columns, v38 semantics**: a product's
+units form a biggest → smallest chain — `products.unit` is the biggest unit
+(prices are quoted per it) and `products.pack_units_json` lists smaller
+sub-units, each factor counting how many fit inside the unit above
+(e.g. `Carton → Pack = 12 → Piece = 10`). The product wizard edits the chain
+("N per 1 of the unit above") and enters opening stock in the biggest unit,
+converted to smallest-unit milliunits on save. The sale screen's per-line
+**Unit** column offers every unit biggest → smallest, re-derives an
+untouched price per billed unit, and snapshots the conversion on
+`sale_items.unit_factor_milliunits`; every deduction path (local
+`sqflite_sale_repository`, server `pos_apply_stock_movement`,
+`pos_create_sale_unchecked`, sync apply, restore, purchase posting) converts
+billed qty × factor to smallest units with identical round-half-up math.
+History keeps the billed unit ("2 Carton") while stock is always counted in
+the smallest unit; inventory totals and movement history render as a
+`1 Carton + 3 Piece`-style breakdown. Each smaller unit can carry its own
+sell price (`price_minor_units` inside `pack_units_json` — no schema change);
+units without one charge a proportional share of the biggest-unit price.
+Purchases always post in the biggest unit and convert to smallest units at
+the repository boundary. Schema v38 cleared v37-format `pack_units_json`
+values (semantics flipped pre-release).
+- Server migration `20261229000000_product_pack_units.sql` adds the two
+columns and re-creates `pos_apply_stock_movement`,
+`pos_create_sale_unchecked`, `pos_sync_apply_inventory_base`,
+`pos_create_inventory_product` and `pos_create_inventory_product_multi`;
+pos-api exposes `pack_units_json` on product list/search/save/update and the
+inventory product-creation RPCs.
+
 ## Next Up
 
 - Stock/inventory movements and low-stock alerts.
 - Purchases, suppliers, and cost tracking. *(Partially done — Slice 3 on `feature/wholesale-pos-operations`: supplier directory, purchase-order lifecycle and partial goods receiving UI over the v32 procurement repositories; supplier payments, purchase returns and broader cost reporting remain.)*
-- Credit sales, customer accounts, and receivables.
+- ~~Credit sales, customer accounts, and receivables.~~ *(Done — Phase 29: `sale_payments` mixed tenders + `pos_customers`/`credit_repayments` credit domain.)*
 - Discounts and tax rules beyond the current zero-discount cart.
 - Returns/refunds as a separate document rather than void-only.
 - Fractional quantities for kg/litre products.

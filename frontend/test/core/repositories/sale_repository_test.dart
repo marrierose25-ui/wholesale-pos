@@ -6,6 +6,8 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../../helpers/sale_fixtures.dart';
+
 void main() {
   late Database db;
   late SaleRepository repository;
@@ -35,6 +37,9 @@ void main() {
       'status': 'OPEN',
       'opened_at': DateTime.now().toIso8601String(),
     });
+    // New sales are inventory-only: every line needs a stocked product in a
+    // POS-enabled store.
+    await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
   });
 
   tearDown(() async {
@@ -73,13 +78,11 @@ void main() {
         receiptNumber: 'REC-001',
         totalMinorUnits: 5000,
         items: [
-          SaleItem(
+          sellableSaleItem(
             id: 'item-1',
             saleId: 'sale-1',
-            productId: 'MANUAL',
-            productNameSnapshot: 'Sugar',
-            unitPriceSnapshotMinorUnits: 5000,
-            quantityText: '1',
+            productName: 'Sugar',
+            unitPriceMinorUnits: 5000,
             billingQuantityMilliunits: 1000,
             lineTotalMinorUnits: 5000,
           ),
@@ -101,39 +104,33 @@ void main() {
     },
   );
 
-  test(
-    'Saves a descriptive quantity with a manually entered line amount',
-    () async {
-      // "2 boxes and 1 piece" cannot be a number; the total was typed by hand
-      // and the billing quantity is stored as NULL, never guessed.
-      final sale = buildSale(
-        id: 'sale-2',
-        receiptNumber: 'REC-002',
-        totalMinorUnits: 137500,
-        customerName: 'Kebede Trading',
-        items: [
-          SaleItem(
-            id: 'item-2',
-            saleId: 'sale-2',
-            productId: 'MANUAL',
-            productNameSnapshot: 'Berbere',
-            unitPriceSnapshotMinorUnits: 25000,
-            quantityText: '2 boxes and 1 piece',
-            billingQuantityMilliunits: null,
-            lineTotalMinorUnits: 137500,
-            notes: 'mixed boxes',
-          ),
-        ],
-      );
+  test('Rejects a line without a numeric billing quantity', () async {
+    // "2 boxes and 1 piece" cannot be a number; new sales may no longer be
+    // billed by a hand-entered amount — every line needs a real quantity.
+    final sale = buildSale(
+      id: 'sale-2',
+      receiptNumber: 'REC-002',
+      totalMinorUnits: 137500,
+      customerName: 'Kebede Trading',
+      items: [
+        SaleItem(
+          id: 'item-2',
+          saleId: 'sale-2',
+          productId: 'prod-1',
+          stockStoreId: 'store-1',
+          productNameSnapshot: 'Berbere',
+          unitPriceSnapshotMinorUnits: 25000,
+          quantityText: '2 boxes and 1 piece',
+          billingQuantityMilliunits: null,
+          lineTotalMinorUnits: 137500,
+          notes: 'mixed boxes',
+        ),
+      ],
+    );
 
-      await repository.saveSale(sale);
-
-      final items = await db.query('sale_items');
-      expect(items.single['quantity_text'], '2 boxes and 1 piece');
-      expect(items.single['billing_quantity_milliunits'], isNull);
-      expect(items.single['notes'], 'mixed boxes');
-    },
-  );
+    await expectLater(repository.saveSale(sale), throwsException);
+    expect(await db.query('sale_items'), isEmpty);
+  });
 
   test('Rejects a line total that does not match price and quantity', () async {
     // The cashier described "2 boxes" but the total is for a single box.
@@ -143,13 +140,11 @@ void main() {
       receiptNumber: 'REC-003',
       totalMinorUnits: 5000,
       items: [
-        SaleItem(
+        sellableSaleItem(
           id: 'item-3',
           saleId: 'sale-3',
-          productId: 'MANUAL',
-          productNameSnapshot: 'Sugar',
-          unitPriceSnapshotMinorUnits: 5000,
-          quantityText: '2 boxes',
+          productName: 'Sugar',
+          unitPriceMinorUnits: 5000,
           billingQuantityMilliunits: 2000,
           lineTotalMinorUnits: 5000, // correct value would be 10000
         ),
@@ -161,7 +156,9 @@ void main() {
     expect(await db.query('sale_items'), isEmpty);
   });
 
-  test('Rejects a manual line amount of zero', () async {
+  test('Rejects a free-text manual line', () async {
+    // Manual sale lines are gone for new sales: productId 'MANUAL' can never
+    // carry a stock deduction, so the write is refused outright.
     final sale = buildSale(
       id: 'sale-4',
       receiptNumber: 'REC-004',
@@ -184,6 +181,30 @@ void main() {
     expect(await db.query('sales'), isEmpty);
   });
 
+  test('Rejects an inventory line without a selected store', () async {
+    final sale = buildSale(
+      id: 'sale-4b',
+      receiptNumber: 'REC-004B',
+      totalMinorUnits: 5000,
+      items: [
+        SaleItem(
+          id: 'item-4b',
+          saleId: 'sale-4b',
+          productId: 'prod-1',
+          productNameSnapshot: 'Sugar',
+          unitPriceSnapshotMinorUnits: 5000,
+          quantityText: '1',
+          billingQuantityMilliunits: 1000,
+          lineTotalMinorUnits: 5000,
+        ),
+      ],
+    );
+
+    await expectLater(repository.saveSale(sale), throwsException);
+    expect(await db.query('sales'), isEmpty);
+    expect(await db.query('stock_movements'), isEmpty);
+  });
+
   test('rejects a sale when its referenced shift is closed', () async {
     await db.update(
       'shifts',
@@ -196,13 +217,11 @@ void main() {
       receiptNumber: 'REC-CLOSED',
       totalMinorUnits: 100,
       items: [
-        SaleItem(
+        sellableSaleItem(
           id: 'closed-item',
           saleId: 'closed-shift-sale',
-          productId: 'MANUAL',
-          productNameSnapshot: 'Manual item',
-          unitPriceSnapshotMinorUnits: 100,
-          quantityText: '1',
+          productName: 'Manual item',
+          unitPriceMinorUnits: 100,
           billingQuantityMilliunits: 1000,
           lineTotalMinorUnits: 100,
         ),
@@ -228,15 +247,14 @@ void main() {
           totalMinorUnits: 5000,
           customerName: 'Kebede Trading',
           items: [
-            SaleItem(
+            sellableSaleItem(
               id: 'item-sugar',
               saleId: sugarSaleId,
-              productId: 'MANUAL',
-              productNameSnapshot: 'Sugar 50kg',
-              unitPriceSnapshotMinorUnits: 5000,
-              quantityText: '1 bag',
+              productName: 'Sugar 50kg',
+              unitPriceMinorUnits: 5000,
               billingQuantityMilliunits: 1000,
               lineTotalMinorUnits: 5000,
+              quantityText: '1 bag',
               notes: 'deliver tomorrow',
             ),
           ],
@@ -248,13 +266,11 @@ void main() {
           receiptNumber: 'REC-FLOUR',
           totalMinorUnits: 1500,
           items: [
-            SaleItem(
+            sellableSaleItem(
               id: 'item-flour',
               saleId: flourSaleId,
-              productId: 'MANUAL',
-              productNameSnapshot: 'Flour',
-              unitPriceSnapshotMinorUnits: 1500,
-              quantityText: '1',
+              productName: 'Flour',
+              unitPriceMinorUnits: 1500,
               billingQuantityMilliunits: 1000,
               lineTotalMinorUnits: 1500,
             ),

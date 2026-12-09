@@ -56,7 +56,8 @@ class SqfliteSaleRepository implements SaleRepository {
           sale.discountMinorUnits < 0 ||
           sale.totalMinorUnits !=
               sale.subtotalMinorUnits - sale.discountMinorUnits ||
-          !{'CASH', 'BANK', 'LOAN'}.contains(sale.paymentMethod)) {
+          !{'CASH', 'BANK', 'LOAN', 'MIXED'}
+              .contains(sale.paymentMethod)) {
         throw Exception('Sale contains invalid totals or payment method.');
       }
       var itemSubtotal = 0;
@@ -64,19 +65,28 @@ class SqfliteSaleRepository implements SaleRepository {
         _validateLineItem(item);
         itemSubtotal += item.lineTotalMinorUnits;
       }
-      if (itemSubtotal != sale.subtotalMinorUnits ||
-          (sale.paymentMethod == 'CASH' &&
+      if (itemSubtotal != sale.subtotalMinorUnits) {
+        throw Exception('Sale totals do not match the line items or payment.');
+      }
+      if (sale.payments.isNotEmpty) {
+        _validatePayments(sale);
+      } else if ((sale.paymentMethod == 'CASH' &&
               (sale.amountPaidMinorUnits < sale.totalMinorUnits ||
                   sale.changeMinorUnits !=
                       sale.amountPaidMinorUnits - sale.totalMinorUnits)) ||
           // BANK and LOAN both settle for exactly the total: no cash was
           // tendered at the till (a loan is money owed, not money collected).
           (sale.paymentMethod != 'CASH' &&
+              sale.paymentMethod != 'MIXED' &&
               (sale.amountPaidMinorUnits != sale.totalMinorUnits ||
                   sale.changeMinorUnits != 0))) {
         throw Exception('Sale totals do not match the line items or payment.');
       }
       await txn.insert('sales', sale.toMap());
+
+      for (final payment in sale.payments) {
+        await txn.insert('sale_payments', payment.toMap());
+      }
 
       for (final item in sale.items) {
         await txn.insert('sale_items', item.toMap());
@@ -101,15 +111,20 @@ class SqfliteSaleRepository implements SaleRepository {
     });
   }
 
-  /// A line item is valid when either
-  /// (a) it has a numeric billing quantity and its total is exactly
-  ///     price x quantity minus the line discount, or
-  /// (b) it has no billing quantity and the total was entered manually,
-  ///     in which case the quantity is only a description.
-  /// Descriptive quantities are never interpreted as numbers.
+  /// A line item is valid when it is backed by a real catalogue product and
+  /// a selected store, carries a positive numeric billing quantity, and its
+  /// total is exactly price x quantity minus the line discount. Free-text
+  /// "manual" lines and hand-entered line amounts are rejected: every new
+  /// sale must originate from inventory so stock is always deducted. Rows
+  /// written before this rule (productId 'MANUAL', null stock_store_id,
+  /// null billing quantity) are historical data — they are read, restored
+  /// and synced through their dedicated paths and never re-validated here.
   static void _validateLineItem(SaleItem item) {
     if (item.productNameSnapshot.trim().isEmpty ||
         item.quantityText.trim().isEmpty ||
+        item.productId.trim().isEmpty ||
+        item.productId == 'MANUAL' ||
+        item.stockStoreId == null ||
         item.unitPriceSnapshotMinorUnits < 0 ||
         item.lineDiscountMinorUnits < 0 ||
         item.lineTotalMinorUnits < 0) {
@@ -117,45 +132,82 @@ class SqfliteSaleRepository implements SaleRepository {
     }
 
     final milliunits = item.billingQuantityMilliunits;
-    if (item.productId == 'MANUAL') {
-      if (item.stockStoreId != null) {
-        throw Exception('Manual sale lines cannot select an inventory store.');
-      }
-    } else if (item.productId.trim().isEmpty ||
-        item.stockStoreId == null ||
-        milliunits == null ||
-        milliunits <= 0) {
-      // Historical rows without a store still load, restore and sync through
-      // their dedicated paths. A newly recorded real-product sale must identify
-      // the store whose stock backs it rather than silently becoming inventory-
-      // free.
+    if (milliunits == null ||
+        milliunits <= 0 ||
+        (item.unitFactorMilliunits != null &&
+            item.unitFactorMilliunits! <= 0)) {
       throw Exception(
         'Inventory-linked sale lines require a product, selected store, and '
         'positive quantity.',
       );
     }
-    if (milliunits != null) {
-      if (milliunits < 0) {
-        throw Exception('Sale contains an invalid line item.');
-      }
-      final base = MoneyUtils.tryLineTotalMinorUnits(
-        item.unitPriceSnapshotMinorUnits,
-        milliunits,
-      );
-      if (base == null) {
-        throw Exception('A line item total is too large.');
-      }
-      if (item.lineDiscountMinorUnits > base ||
-          item.lineTotalMinorUnits != base - item.lineDiscountMinorUnits) {
-        throw Exception(
-          'A line total does not match its unit price and quantity.',
-        );
-      }
-    } else if (item.lineTotalMinorUnits == 0) {
-      // Manual totals must be positive; a zero line adds nothing and is
-      // almost certainly a mistake.
-      throw Exception('A manually entered line amount is required.');
+    final base = MoneyUtils.tryLineTotalMinorUnits(
+      item.unitPriceSnapshotMinorUnits,
+      milliunits,
+    );
+    if (base == null) {
+      throw Exception('A line item total is too large.');
     }
+    if (item.lineDiscountMinorUnits > base ||
+        item.lineTotalMinorUnits != base - item.lineDiscountMinorUnits) {
+      throw Exception(
+        'A line total does not match its unit price and quantity.',
+      );
+    }
+  }
+
+  /// A payments list is valid when every tender is positive, names a known
+  /// method, belongs to this sale, uses each method at most once, and sums
+  /// exactly to the sale total. The header `paymentMethod` must be the value
+  /// [deriveSalePaymentMethod] computes from the split, and the flat
+  /// amount-paid/change fields keep their per-method contract: CASH records
+  /// the tendered amount with change, MIXED records the collected cash+bank
+  /// with no change, BANK/LOAN settle for the total as before.
+  static void _validatePayments(Sale sale) {
+    final seen = <String>{};
+    var allocated = 0;
+    for (final payment in sale.payments) {
+      if (payment.id.trim().isEmpty ||
+          payment.saleId != sale.id ||
+          !{'CASH', 'BANK', 'LOAN'}.contains(payment.method) ||
+          payment.amountMinorUnits <= 0 ||
+          !seen.add(payment.method)) {
+        throw Exception('Sale contains an invalid payment.');
+      }
+      allocated += payment.amountMinorUnits;
+    }
+    if (allocated != sale.totalMinorUnits ||
+        deriveSalePaymentMethod(sale.payments) != sale.paymentMethod) {
+      throw Exception('Sale payments do not match the sale total.');
+    }
+    final collected = sale.payments
+        .where((p) => p.method == 'CASH' || p.method == 'BANK')
+        .fold(0, (sum, p) => sum + p.amountMinorUnits);
+    final valid = switch (sale.paymentMethod) {
+      'CASH' =>
+        sale.amountPaidMinorUnits >= sale.totalMinorUnits &&
+            sale.changeMinorUnits ==
+                sale.amountPaidMinorUnits - sale.totalMinorUnits,
+      'MIXED' =>
+        sale.amountPaidMinorUnits == collected && sale.changeMinorUnits == 0,
+      _ =>
+        sale.amountPaidMinorUnits == sale.totalMinorUnits &&
+            sale.changeMinorUnits == 0,
+    };
+    if (!valid) {
+      throw Exception('Sale totals do not match the line items or payment.');
+    }
+  }
+
+  /// Converts a billed quantity (milliunits of the unit the price was quoted
+  /// per) into stock milliunits of the product's smallest unit. A null or
+  /// 1000 factor means the line was billed in the smallest unit already.
+  /// The result is what `store_inventory` and the movement ledger always
+  /// speak.
+  static int baseMilliunitsFor(int billedMilliunits, int? factorMilliunits) {
+    final factor = factorMilliunits ?? 1000;
+    if (factor <= 0 || factor == 1000) return billedMilliunits;
+    return (billedMilliunits * factor + 500) ~/ 1000;
   }
 
   /// Applies one inventory-linked line inside the caller's transaction. The
@@ -169,7 +221,10 @@ class SqfliteSaleRepository implements SaleRepository {
   }) async {
     final storeId = item.stockStoreId;
     if (storeId == null) return;
-    final quantity = item.billingQuantityMilliunits!;
+    final quantity = baseMilliunitsFor(
+      item.billingQuantityMilliunits!,
+      item.unitFactorMilliunits,
+    );
     final rows = await txn.rawQuery(
       '''
       SELECT si.id, si.on_hand_milliunits
@@ -875,11 +930,21 @@ class SqfliteSaleRepository implements SaleRepository {
       whereArgs: [saleId],
       orderBy: 'rowid ASC',
     );
+    final payments = await txn.query(
+      'sale_payments',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+      orderBy: 'rowid ASC',
+    );
     await SyncOutbox.upsert(
       txn,
       entityType: SyncEntities.sale,
       entityId: saleId,
-      payload: {'sale': saleRow.first, 'items': items},
+      payload: {
+        'sale': saleRow.first,
+        'items': items,
+        'payments': payments,
+      },
     );
   }
 
@@ -904,6 +969,13 @@ class SqfliteSaleRepository implements SaleRepository {
 
     final ids = saleMaps.map((map) => map['id'] as String).toList();
     final itemsBySale = <String, List<SaleItem>>{};
+    final paymentsBySale = <String, List<SalePayment>>{};
+    // sale_payments only exists from schema v35; guard for databases that
+    // were opened before the upgrade finished (tests build minimal schemas).
+    final hasPaymentsTable = (await _db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'sale_payments'",
+    )).isNotEmpty;
     const chunkSize = 400;
     for (var start = 0; start < ids.length; start += chunkSize) {
       final end = start + chunkSize > ids.length
@@ -921,6 +993,17 @@ class SqfliteSaleRepository implements SaleRepository {
         final item = SaleItem.fromMap(row);
         itemsBySale.putIfAbsent(item.saleId, () => []).add(item);
       }
+      if (!hasPaymentsTable) continue;
+      final paymentMaps = await _db.query(
+        'sale_payments',
+        where: 'sale_id IN ($placeholders)',
+        whereArgs: chunk,
+        orderBy: 'rowid ASC',
+      );
+      for (final row in paymentMaps) {
+        final payment = SalePayment.fromMap(row);
+        paymentsBySale.putIfAbsent(payment.saleId, () => []).add(payment);
+      }
     }
 
     return saleMaps.map((map) {
@@ -932,6 +1015,7 @@ class SqfliteSaleRepository implements SaleRepository {
         deviceId: map['device_id'] as String,
         shiftId: map['shift_id'] as String? ?? '',
         customerName: map['customer_name'] as String?,
+        customerId: map['customer_id'] as String?,
         paymentMethod: map['payment_method'] as String,
         subtotalMinorUnits: map['subtotal_minor_units'] as int,
         discountMinorUnits: map['discount_minor_units'] as int,
@@ -953,6 +1037,7 @@ class SqfliteSaleRepository implements SaleRepository {
         hasPendingVoidRequest:
             (map['has_pending_void_request'] as int? ?? 0) == 1,
         items: itemsBySale[saleId] ?? const [],
+        payments: paymentsBySale[saleId] ?? const [],
       );
     }).toList();
   }

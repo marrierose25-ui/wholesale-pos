@@ -27,8 +27,24 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
     return json({ ok: false, error: "Sale requires a receipt number." }, 400);
   }
   const payment = str(sale.payment_method).toUpperCase();
-  if (!["CASH", "BANK", "LOAN"].includes(payment)) {
+  if (!["CASH", "BANK", "LOAN", "MIXED"].includes(payment)) {
     return json({ ok: false, error: "Invalid payment method." }, 400);
+  }
+  // Mixed-payment tenders: [{id, sale_id, method, amount_minor_units,
+  // created_at}]. The RPC validates them against the recomputed total; the
+  // API only checks the envelope shape so a malformed body fails fast.
+  const payments = Array.isArray(body.payments) ? body.payments : null;
+  if (payments !== null) {
+    for (const p of payments) {
+      if (
+        p == null || typeof p !== "object" ||
+        !["CASH", "BANK", "LOAN"].includes(str(p.method).toUpperCase()) ||
+        !Number.isFinite(Number(p.amount_minor_units)) ||
+        Number(p.amount_minor_units) <= 0
+      ) {
+        return json({ ok: false, error: "Invalid payment allocation." }, 400);
+      }
+    }
   }
   const { data, error } = await db.rpc("pos_create_sale", {
     p_customer: ctx.customerId,
@@ -44,6 +60,10 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
       ? null
       : str(sale.customer_name) || null,
     p_sale_id: str(sale.id) || null,
+    p_payments: payments,
+    p_credit_customer_id: sale.customer_id == null
+      ? null
+      : str(sale.customer_id) || null,
   });
   if (error) return rpcFailure(error.message);
   const res = typeof data === "string" ? JSON.parse(data) : (data ?? {});

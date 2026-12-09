@@ -20,6 +20,7 @@ class FakeInventoryRepository implements InventoryRepository {
   int createCalls = 0;
   bool failCreate = false;
   Future<void>? createGate;
+  Product? lastCreatedProduct;
 
   @override
   Future<List<Store>> getStores() async => List.of(stores);
@@ -80,6 +81,7 @@ class FakeInventoryRepository implements InventoryRepository {
     required int reorderMilliunits,
   }) async {
     createCalls++;
+    lastCreatedProduct = product;
     if (createGate != null) await createGate;
     if (failCreate) throw Exception('duplicate product name');
     final now = DateTime.now();
@@ -473,6 +475,44 @@ void main() {
       expect(find.byType(InventoryScreen), findsOneWidget);
       expect(find.text('Inventory'), findsOneWidget);
       expect(find.text('Berbere'), findsOneWidget);
+    });
+
+    testWidgets('pack units entered on step 1 reach the created product', (
+      tester,
+    ) async {
+      final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
+      await openWizard(tester, repo);
+      await _fillStep1(tester);
+      // Add one smaller-unit row: 1 Kilograms = 1000 Grams.
+      await tester.tap(find.text('Add smaller unit'));
+      await tester.pumpAndSettle();
+      var fields = find.byType(TextField);
+      await tester.enterText(fields.at(4), 'Grams');
+      await tester.enterText(fields.at(5), '1000');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      // Step 2: reorder quantity + warehouse on-hand, then Finish.
+      fields = find.byType(TextField);
+      await tester.enterText(fields.at(1), '2');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add Quantity of Warehouse'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select Warehouse'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Main').last);
+      await tester.pumpAndSettle();
+      fields = find.byType(TextField);
+      await tester.enterText(fields.last, '10');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finish'));
+      await tester.pumpAndSettle();
+
+      expect(repo.createCalls, 1);
+      final packs = repo.lastCreatedProduct!.packUnits;
+      expect(packs, hasLength(1));
+      expect(packs.single.unit, 'Grams');
+      expect(packs.single.factorMilliunits, 1000000);
     });
 
     testWidgets('image picker cancellation keeps image optional', (

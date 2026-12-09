@@ -14,6 +14,10 @@ import 'package:pos_contracts/pos_contracts.dart';
 class SyncApplyReport {
   final int sales;
   final int saleItems;
+
+  /// Payment allocation rows (`sale_payments`) pulled for mixed-payment
+  /// sales. Counted with the sale children, not the ledger headers.
+  final int salePayments;
   final int shifts;
   final int cashMovements;
   final int voidRequests;
@@ -67,11 +71,17 @@ class SyncApplyReport {
   /// Product categories applied from the cloud. Mutable master data — a
   /// rename or archive rides the upsert channel like products and stores.
   final int productCategories;
+
+  /// Customer credit applied from the cloud: the receivables directory
+  /// (mutable) and the append-only repayment ledger.
+  final int posCustomers;
+  final int creditRepayments;
   final int skipped;
 
   const SyncApplyReport({
     this.sales = 0,
     this.saleItems = 0,
+    this.salePayments = 0,
     this.shifts = 0,
     this.cashMovements = 0,
     this.voidRequests = 0,
@@ -95,6 +105,8 @@ class SyncApplyReport {
     this.inventoryStockAdjustments = 0,
     this.productImages = 0,
     this.productCategories = 0,
+    this.posCustomers = 0,
+    this.creditRepayments = 0,
     this.skipped = 0,
   });
 
@@ -103,6 +115,7 @@ class SyncApplyReport {
   int get inserted =>
       sales +
       saleItems +
+      salePayments +
       shifts +
       cashMovements +
       voidRequests +
@@ -125,11 +138,14 @@ class SyncApplyReport {
       inventoryConflicts +
       inventoryStockAdjustments +
       productImages +
-      productCategories;
+      productCategories +
+      posCustomers +
+      creditRepayments;
 
   SyncApplyReport operator +(SyncApplyReport other) => SyncApplyReport(
     sales: sales + other.sales,
     saleItems: saleItems + other.saleItems,
+    salePayments: salePayments + other.salePayments,
     shifts: shifts + other.shifts,
     cashMovements: cashMovements + other.cashMovements,
     voidRequests: voidRequests + other.voidRequests,
@@ -154,6 +170,8 @@ class SyncApplyReport {
         inventoryStockAdjustments + other.inventoryStockAdjustments,
     productImages: productImages + other.productImages,
     productCategories: productCategories + other.productCategories,
+    posCustomers: posCustomers + other.posCustomers,
+    creditRepayments: creditRepayments + other.creditRepayments,
     skipped: skipped + other.skipped,
   );
 
@@ -217,6 +235,7 @@ class SyncPullApplier {
   Future<SyncApplyReport> apply(SyncPullResult page) async {
     var sales = 0,
         saleItems = 0,
+        salePayments = 0,
         shifts = 0,
         cash = 0,
         voids = 0,
@@ -240,6 +259,8 @@ class SyncPullApplier {
         inventoryStockAdjustments = 0,
         productImages = 0,
         productCategories = 0,
+        posCustomers = 0,
+        creditRepayments = 0,
         skipped = 0;
 
     await db.transaction((txn) async {
@@ -277,6 +298,18 @@ class SyncPullApplier {
         txn,
         page.changes['finance_categories'] ?? const [],
       );
+      // Credit directory lands before the repayment ledger that points at
+      // it, and before sales so a pulled loan sale's customer_id resolves.
+      posCustomers = await _applyPosCustomers(
+        txn,
+        page.changes['pos_customers'] ?? const [],
+      );
+      final repays = await _applyCreditRepayments(
+        txn,
+        page.changes['credit_repayments'] ?? const [],
+      );
+      creditRepayments = repays.$1;
+      skipped += repays.$2;
       // Warehouse Picklists land here: independent of the ledger, but the
       // header must exist before its items point at it (the local FK on
       // `picklist_items.picklist_id` rejects an orphan).
@@ -299,6 +332,14 @@ class SyncPullApplier {
       );
       saleItems = lines.$1;
       skipped += lines.$2;
+      // Payment allocations land with the other sale children: the parent
+      // sale must already be local or the row has nothing to attach to.
+      final tenders = await _applySalePayments(
+        txn,
+        page.changes['sale_payments'] ?? const [],
+      );
+      salePayments = tenders.$1;
+      skipped += tenders.$2;
       // Stock operations land before their movements: a movement's
       // operation_id foreign-keys stock_operations, and a POSTED echo is
       // what tells this device its own queued op reached the cloud.
@@ -370,6 +411,7 @@ class SyncPullApplier {
     return SyncApplyReport(
       sales: sales,
       saleItems: saleItems,
+      salePayments: salePayments,
       shifts: shifts,
       cashMovements: cash,
       voidRequests: voids,
@@ -392,6 +434,8 @@ class SyncPullApplier {
       inventoryConflicts: inventoryConflicts,
       inventoryStockAdjustments: inventoryStockAdjustments,
       productImages: productImages,
+      posCustomers: posCustomers,
+      creditRepayments: creditRepayments,
       productCategories: productCategories,
       skipped: skipped,
     );
@@ -905,6 +949,7 @@ class SyncPullApplier {
         'device_id': deviceId,
         'shift_id': shiftId,
         'customer_name': _str(row['customer_name']),
+        'customer_id': _str(row['customer_id']),
         'payment_method': _str(row['payment_method']) ?? 'CASH',
         'subtotal_minor_units': _int(row['subtotal_minor_units']),
         'discount_minor_units': _int(row['discount_minor_units']),
@@ -994,9 +1039,155 @@ class SyncPullApplier {
         'billing_quantity_milliunits': _nullableInt(
           row['billing_quantity_milliunits'],
         ),
+        'unit_factor_milliunits': _nullableInt(row['unit_factor_milliunits']),
         'line_discount_minor_units': _int(row['line_discount_minor_units']),
         'line_total_minor_units': _int(row['line_total_minor_units']),
         'notes': _str(row['notes']),
+      });
+    }
+    return (created, skipped);
+  }
+
+  /// Payment allocation rows for mixed-payment sales. Same contract as
+  /// [_applySaleItems]: additive only, skipped (never guessed) when the
+  /// parent sale has not landed on this device yet. `sale_payments` exists
+  /// from schema v35; a database that has not reached it simply records
+  /// nothing rather than failing the whole page.
+  Future<(int, int)> _applySalePayments(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return (0, 0);
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'sale_payments'",
+    );
+    if (tables.isEmpty) return (0, rows.length);
+    var created = 0;
+    var skipped = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      if (await _exists(txn, 'sale_payments', id)) continue;
+      final saleId = _str(row['sale_id']);
+      if (saleId == null || !await _exists(txn, 'sales', saleId)) {
+        skipped++;
+        continue;
+      }
+      created += await _insert(txn, 'sale_payments', {
+        'id': id,
+        'sale_id': saleId,
+        'method': (_str(row['method']) ?? 'CASH').toUpperCase(),
+        'amount_minor_units': _int(row['amount_minor_units']),
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+      });
+    }
+    return (created, skipped);
+  }
+
+  /// Credit customers are mutable master data: a rename or a soft-delete
+  /// rides the upsert channel newest-wins, gated by [_outdated] like the
+  /// finance categories. `pos_customers` exists from schema v36; an older
+  /// database records nothing rather than failing the page.
+  Future<int> _applyPosCustomers(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return 0;
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'pos_customers'",
+    );
+    if (tables.isEmpty) return 0;
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final name = _str(row['name']);
+      if (id == null || id.isEmpty || name == null || name.isEmpty) {
+        continue;
+      }
+      final values = <String, Object?>{
+        'id': id,
+        'name': name,
+        'phone': _str(row['phone']),
+        'notes': _str(row['notes']),
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
+        'deleted_at': _localIso(row['deleted_at']),
+      };
+      if (!await _exists(txn, 'pos_customers', id)) {
+        count += await _insert(txn, 'pos_customers', values);
+        continue;
+      }
+      if (await _hasPending(txn, 'pos_customer', id)) continue;
+      final local = await txn.query(
+        'pos_customers',
+        columns: const ['updated_at'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (local.isEmpty ||
+          !_outdated(local.first['updated_at'], values['updated_at'])) {
+        continue;
+      }
+      await _safely(txn, () async {
+        await txn.update(
+          'pos_customers',
+          values,
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
+      count++;
+    }
+    return count;
+  }
+
+  /// Repayments are append-only ledger rows: additive like
+  /// [_applySalePayments], skipped when the customer has not landed on this
+  /// device yet (a later page brings both). `credit_repayments` exists from
+  /// schema v36.
+  Future<(int, int)> _applyCreditRepayments(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return (0, 0);
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'credit_repayments'",
+    );
+    if (tables.isEmpty) return (0, rows.length);
+    var created = 0;
+    var skipped = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      if (await _exists(txn, 'credit_repayments', id)) continue;
+      final customerId = _str(row['customer_id']);
+      final createdBy = _str(row['created_by']);
+      if (customerId == null ||
+          createdBy == null ||
+          !await _exists(txn, 'pos_customers', customerId)) {
+        skipped++;
+        continue;
+      }
+      // The cashier and shift are NOT NULL foreign keys; resolve them like
+      // a sale's parents so an unknown one becomes the placeholder row
+      // instead of a silently dropped repayment.
+      final shiftId = row['shift_id'] == null
+          ? null
+          : await _ensureShift(txn, row['shift_id']);
+      await _ensureUser(txn, createdBy);
+      created += await _insert(txn, 'credit_repayments', {
+        'id': id,
+        'customer_id': customerId,
+        'cash_minor_units': _int(row['cash_minor_units']),
+        'bank_minor_units': _int(row['bank_minor_units']),
+        'note': _str(row['note']),
+        'shift_id': shiftId,
+        'created_by': createdBy,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
       });
     }
     return (created, skipped);
@@ -1166,6 +1357,7 @@ class SyncPullApplier {
         'weight_text': _str(row['weight_text']),
         'description_text': _str(row['description_text']),
         'image_id': _str(row['image_id']),
+        'pack_units_json': _str(row['pack_units_json']),
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
       };

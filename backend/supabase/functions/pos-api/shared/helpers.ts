@@ -157,6 +157,7 @@ export async function hydrateItems(db: any, ctx: Ctx, sales: any[]) {
   if (!sales.length) return;
   const ids = sales.map((s) => s.id);
   const bySale: Record<string, any[]> = {};
+  const byPayments: Record<string, any[]> = {};
   const CHUNK = 500;
   for (let i = 0; i < ids.length; i += CHUNK) {
     const chunk = ids.slice(i, i + CHUNK);
@@ -164,8 +165,20 @@ export async function hydrateItems(db: any, ctx: Ctx, sales: any[]) {
       .eq("customer_id", ctx.customerId).in("sale_id", chunk);
     if (error) throw new Error(`hydrateItems: ${error.message}`);
     for (const it of strip(items)) (bySale[it.sale_id] ??= []).push(it);
+    // Mixed-payment tenders ride along so the client can show the cash /
+    // bank / loan split. Sales without rows keep the legacy header shape.
+    const { data: payments, error: payErr } = await db
+      .from("sale_payments").select("*")
+      .eq("customer_id", ctx.customerId).in("sale_id", chunk);
+    if (payErr) throw new Error(`hydrateItems: ${payErr.message}`);
+    for (const p of strip(payments)) {
+      (byPayments[p.sale_id] ??= []).push(p);
+    }
   }
-  for (const s of sales) s.items = bySale[s.id] ?? [];
+  for (const s of sales) {
+    s.items = bySale[s.id] ?? [];
+    s.payments = byPayments[s.id] ?? [];
+  }
 }
 
 export async function usernamesById(

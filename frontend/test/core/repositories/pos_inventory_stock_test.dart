@@ -131,6 +131,7 @@ void main() {
     int? lineTotal,
     String productName = 'Sugar',
     String quantityText = '1',
+    int? unitFactor,
   }) {
     final total = lineTotal ?? ((unitPrice * (quantity ?? 1000)) ~/ 1000);
     return Sale(
@@ -155,6 +156,7 @@ void main() {
           unitPriceSnapshotMinorUnits: unitPrice,
           quantityText: quantityText,
           billingQuantityMilliunits: quantity,
+          unitFactorMilliunits: unitFactor,
           lineTotalMinorUnits: total,
         ),
       ],
@@ -222,6 +224,33 @@ void main() {
   );
 
   test(
+    'pack-unit sale deducts base units converted by the unit factor',
+    () async {
+      // Selling 1 pack (factor 4000 milliunits = 4 base units) of prod-1
+      // must deduct 4000 base milliunits, not the billed 1000.
+      final sale = buildSale(
+        id: 'sale-pack',
+        itemId: 'item-pack',
+        quantity: 1000,
+        unitPrice: 16000,
+        unitFactor: 4000,
+        quantityText: '1 Pack',
+        productName: 'Sugar (Pack)',
+      );
+
+      await repository.saveSale(sale);
+
+      final item = (await db.query('sale_items')).single;
+      expect(item['unit_factor_milliunits'], 4000);
+      expect(item['billing_quantity_milliunits'], 1000);
+      expect(await onHand('stock-1'), 1000);
+
+      final movement = (await db.query('stock_movements')).single;
+      expect(movement['quantity_milliunits'], 4000);
+    },
+  );
+
+  test(
     'insufficient stock rolls back sale, stock, audit, movement and outbox',
     () async {
       final sale = buildSale(
@@ -267,24 +296,28 @@ void main() {
     },
   );
 
-  test('manual sale lines do not deduct stock', () async {
-    await repository.saveSale(
-      buildSale(
-        id: 'sale-manual',
-        itemId: 'item-manual',
-        productId: 'MANUAL',
-        storeId: null,
-        quantity: null,
-        quantityText: 'two bags',
-        lineTotal: 5000,
+  test('manual sale lines are rejected for new sales', () async {
+    // A free-text line can never carry a stock deduction, so the repository
+    // refuses to write it at all — inventory-only selling is mandatory.
+    await expectLater(
+      repository.saveSale(
+        buildSale(
+          id: 'sale-manual',
+          itemId: 'item-manual',
+          productId: 'MANUAL',
+          storeId: null,
+          quantity: null,
+          quantityText: 'two bags',
+          lineTotal: 5000,
+        ),
       ),
+      throwsException,
     );
 
-    expect(await onHand('stock-1'), 5000);
+    expect(await db.query('sales'), isEmpty);
+    expect(await db.query('sale_items'), isEmpty);
     expect(await db.query('stock_movements'), isEmpty);
-    final item = (await db.query('sale_items')).single;
-    expect(item['product_id'], 'MANUAL');
-    expect(item['stock_store_id'], isNull);
+    expect(await onHand('stock-1'), 5000);
   });
 
   test('new real-product sale lines require a selected store', () async {
@@ -297,7 +330,7 @@ void main() {
         ),
       ),
       throwsA(
-        predicate((error) => '$error'.contains('Inventory-linked sale lines')),
+        predicate((error) => '$error'.contains('invalid line item')),
       ),
     );
 
@@ -468,15 +501,19 @@ void main() {
     expect(await onHand('stock-1'), 5000);
   });
 
-  test('manual sale void does not affect inventory', () async {
-    await repository.saveSale(
-      buildSale(
-        id: 'sale-manual-void',
-        itemId: 'item-manual-void',
-        productId: 'MANUAL',
-        storeId: null,
-      ),
+  test('historical manual sale void does not affect inventory', () async {
+    // Manual lines predate the inventory-only rule: they exist in old books
+    // but can no longer be written. Insert the historical pair directly,
+    // then prove voiding it still touches no stock.
+    final sale = buildSale(
+      id: 'sale-manual-void',
+      itemId: 'item-manual-void',
+      productId: 'MANUAL',
+      storeId: null,
     );
+    await db.insert('sales', sale.toMap());
+    await db.insert('sale_items', sale.items.single.toMap());
+
     await repository.voidSale('sale-manual-void', 'owner-1', 'mistake');
 
     expect(await onHand('stock-1'), 5000);
@@ -582,7 +619,7 @@ void main() {
 
     legacy = await LocalDatabase.openAt(path);
     try {
-      expect(await legacy.getVersion(), 34);
+      expect(await legacy.getVersion(), LocalDatabase.schemaVersion);
       final stock = (await legacy.query(
         'store_inventory',
         where: 'id = ?',

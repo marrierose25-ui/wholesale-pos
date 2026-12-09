@@ -27,7 +27,6 @@ Therefore the PR's final verification is **pending**, not passed. Earlier workfl
 
 ---
 
-
 **Date:** 2026-11-21
 **Version:** Stage 10 completion
 **Purpose:** Record exact test counts, commands, and verification evidence across Stages 1–10.
@@ -649,8 +648,8 @@ Corrections in this commit:
   `trustedSourceAddress` renamed to `bestEffortSourceAddress` in
   `pos-api/shared/helpers.ts` and the self-contained `licensing` copy;
   comments in `licensing/index.ts`, `pos-api/shared/auth.ts`, and
-  `pos-api/index.ts` state the guarantee is carried by the durable global
-  + per-code buckets. New tests pin parsing behaviour separately from the
+  `pos-api/index.ts` state the guarantee is carried by the durable
+  global + per-code buckets. New tests pin parsing behaviour separately from the
   trust assumption: rotating the rightmost entry mints fresh buckets
   (served, not throttled) while a missing header shares the bounded
   "unknown" bucket — on both `licensing` and `pos-api` public actions.

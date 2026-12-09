@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'product_pack_unit.dart';
+
 class Product {
   final String id;
   final String name;
@@ -6,6 +10,13 @@ class Product {
   final String? weightText;
   final String? descriptionText;
   final String unit;
+
+  /// Smaller units contained inside [unit], ordered biggest → smallest.
+  /// [unit] itself is the biggest unit and the one prices are quoted per;
+  /// every stored stock quantity is kept in milliunits of the smallest
+  /// unit in the chain so fractional packs stay exact. Persisted as a
+  /// JSON array in the `pack_units_json` column.
+  final List<ProductPackUnit> packUnits;
   final int sellingPriceMinorUnits;
 
   /// Purchase/cost price in minor units. Defaults to 0 for products created
@@ -32,6 +43,7 @@ class Product {
     this.weightText,
     this.descriptionText,
     required this.unit,
+    this.packUnits = const [],
     required this.sellingPriceMinorUnits,
     this.boughtPriceMinorUnits = 0,
     this.imageData,
@@ -50,6 +62,9 @@ class Product {
       'weight_text': weightText,
       'description_text': descriptionText,
       'unit': unit,
+      'pack_units_json': packUnits.isEmpty
+          ? null
+          : jsonEncode([for (final u in packUnits) u.toMap()]),
       'selling_price_minor_units': sellingPriceMinorUnits,
       'bought_price_minor_units': boughtPriceMinorUnits,
       'is_active': isActive ? 1 : 0,
@@ -71,6 +86,7 @@ class Product {
       weightText: map['weight_text'] as String?,
       descriptionText: map['description_text'] as String?,
       unit: map['unit'] as String? ?? '',
+      packUnits: _parsePackUnits(map['pack_units_json']),
       sellingPriceMinorUnits:
           (map['selling_price_minor_units'] as num?)?.toInt() ?? 0,
       boughtPriceMinorUnits:
@@ -83,5 +99,157 @@ class Product {
         (map['updated_at'] as String?) ?? map['created_at'] as String,
       ),
     );
+  }
+
+  /// Number of sellable units: [unit] plus every entry in [packUnits].
+  int get unitOptionCount => packUnits.length + 1;
+
+  /// Label of sellable unit [index]: 0 is [unit] (biggest), indexes
+  /// 1..n map onto [packUnits] in order (smallest last).
+  String unitLabelAt(int index) =>
+      index <= 0 ? unit : packUnits[index - 1].unit;
+
+  /// Label of the unit directly above sellable unit [index], or null for
+  /// the biggest unit itself.
+  String? parentUnitLabelAt(int index) =>
+      index <= 0 ? null : unitLabelAt(index - 1);
+
+  /// Label of the smallest unit — the one every stored quantity is
+  /// counted in.
+  String get stockUnit => packUnits.isEmpty ? unit : packUnits.last.unit;
+
+  /// `unit_factor_milliunits` for a quantity billed in sellable unit
+  /// [index]: smallest-unit milliunits deducted per 1000 billed
+  /// milliunits. The smallest unit always yields 1000; bigger units
+  /// yield proportionally more (a carton of 12 pieces → 12000).
+  ///
+  /// Equivalently, this is the number of smallest-unit milliunits in one
+  /// whole unit at [index], which is what stock-entry fields multiply by
+  /// to reach stored milliunits.
+  int unitFactorMilliunitsAt(int index) =>
+      unitFactorMilliunitsForChain(index, packUnits);
+
+  /// Chain math shared with repositories that only hold the raw
+  /// `pack_units_json` value: [index] 0 is the biggest unit, indexes
+  /// 1..n map onto [packUnits] in order.
+  static int unitFactorMilliunitsForChain(
+    int index,
+    List<ProductPackUnit> packUnits,
+  ) {
+    final count = packUnits.length + 1;
+    if (count <= 1) return 1000;
+    final clamped = index.clamp(0, count - 1);
+    // Walk up from the smallest unit: each level multiplies by how many
+    // of it fit inside the unit above (factorMilliunits / 1000).
+    var factor = 1000;
+    for (var k = count - 1; k > clamped; k--) {
+      factor =
+          (factor * packUnits[k - 1].factorMilliunits + 500) ~/ 1000;
+    }
+    return factor;
+  }
+
+  /// Sell price per sellable unit [index] in minor units. Index 0 is
+  /// [unit] (the biggest unit, quoted at [sellingPriceMinorUnits]);
+  /// indexes 1..n use the pack unit's configured
+  /// [ProductPackUnit.priceMinorUnits] when set, otherwise a proportional
+  /// share of the biggest-unit price derived through the unit chain.
+  int priceForUnitIndex(int index) {
+    final count = unitOptionCount;
+    if (count <= 1) return sellingPriceMinorUnits;
+    final clamped = index.clamp(0, count - 1);
+    if (clamped == 0) return sellingPriceMinorUnits;
+    final configured = packUnits[clamped - 1].priceMinorUnits;
+    if (configured != null) return configured;
+    final perBilled = unitFactorMilliunitsAt(clamped);
+    final perBiggest = unitFactorMilliunitsAt(0);
+    return (sellingPriceMinorUnits * perBilled + perBiggest ~/ 2) ~/
+        perBiggest;
+  }
+
+  /// Parses a `pack_units_json` column value tolerantly — repositories
+  /// that work on raw rows use this instead of [Product.fromMap].
+  static List<ProductPackUnit> packUnitsFromJson(Object? raw) =>
+      _parsePackUnits(raw);
+
+  /// Whole-unit breakdown of a stored stock quantity, biggest → smallest.
+  /// Bigger units take as many whole units as fit; the smallest unit
+  /// absorbs the remainder and may be fractional (e.g. 15.5 pieces).
+  /// Each entry's `milliunits` is the amount expressed in that unit.
+  /// A zero quantity yields a single zero entry in the stock unit.
+  List<({int milliunits, String unit})> decomposeStock(
+    int smallestMilliunits,
+  ) {
+    final negative = smallestMilliunits < 0;
+    var remaining = smallestMilliunits.abs();
+    final parts = <({int milliunits, String unit})>[];
+    for (var i = 0; i < unitOptionCount - 1; i++) {
+      final perUnit = unitFactorMilliunitsAt(i);
+      if (perUnit <= 0) continue;
+      final count = remaining ~/ perUnit;
+      if (count > 0) {
+        parts.add((milliunits: count * 1000, unit: unitLabelAt(i)));
+        remaining -= count * perUnit;
+      }
+    }
+    if (remaining > 0 || parts.isEmpty) {
+      parts.add((milliunits: remaining, unit: stockUnit));
+    }
+    if (negative) {
+      return [
+        for (final p in parts)
+          (milliunits: -p.milliunits, unit: p.unit),
+      ];
+    }
+    return parts;
+  }
+
+  /// "1 Carton + 3.5 Pieces" style breakdown of a stored stock quantity.
+  /// Single-unit products render as a plain "30 kg".
+  String formatStockBreakdown(int smallestMilliunits) {
+    if (unitOptionCount == 1) {
+      return '${_milliToString(smallestMilliunits)} $unit';
+    }
+    final negative = smallestMilliunits < 0;
+    final magnitude = negative ? -smallestMilliunits : smallestMilliunits;
+    final text = [
+      for (final p in decomposeStock(magnitude))
+        '${_milliToString(p.milliunits)} ${p.unit}',
+    ].join(' + ');
+    return negative ? '-($text)' : text;
+  }
+
+  /// Milliunits → short decimal ("1.5"), trailing zeros dropped. Mirrors
+  /// `MoneyUtils.milliunitsToString` in pos_contracts, which pos_core
+  /// cannot depend on.
+  static String _milliToString(int milliunits) {
+    final isNegative = milliunits < 0;
+    final absValue = milliunits.abs();
+    final whole = absValue ~/ 1000;
+    var fraction = (absValue % 1000).toString().padLeft(3, '0');
+    while (fraction.length > 1 && fraction.endsWith('0')) {
+      fraction = fraction.substring(0, fraction.length - 1);
+    }
+    final formatted = fraction == '0' ? '$whole' : '$whole.$fraction';
+    return isNegative ? '-$formatted' : formatted;
+  }
+
+  /// Tolerant reader: a malformed or absent JSON blob yields no pack units
+  /// rather than failing the whole product hydration.
+  static List<ProductPackUnit> _parsePackUnits(Object? raw) {
+    if (raw is! String || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return [
+        for (final entry in decoded)
+          if (entry is Map<String, dynamic> &&
+              (entry['unit'] as String? ?? '').trim().isNotEmpty &&
+              ((entry['factor_milliunits'] as num?)?.toInt() ?? 0) > 0)
+            ProductPackUnit.fromMap(entry),
+      ];
+    } catch (_) {
+      return const [];
+    }
   }
 }

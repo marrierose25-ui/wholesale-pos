@@ -53,6 +53,15 @@ class DataExporter {
     final products = await db.query('products');
     final sales = await db.query('sales');
     final saleItems = await db.query('sale_items');
+    // v35 mixed-payment allocations. Optional in backups taken before the
+    // table existed; guarded so an older on-disk schema still exports.
+    final salePaymentsTable = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'sale_payments'",
+    );
+    final salePayments = salePaymentsTable.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : await db.query('sale_payments');
     final voidRequests = await db.query('void_requests');
     final shifts = await db.query('shifts');
     final cashMovements = await db.query('cash_movements');
@@ -136,6 +145,21 @@ class DataExporter {
     ];
     // v34: category names are business data too.
     final productCategories = await db.query('product_categories');
+    // v36 customer credit: the receivables directory and repayment ledger.
+    // Optional like sale_payments — a pre-v36 backup carries neither.
+    final creditTables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('pos_customers', 'credit_repayments')",
+    );
+    final creditTableNames = creditTables
+        .map((r) => r['name'] as String)
+        .toSet();
+    final posCustomers = creditTableNames.contains('pos_customers')
+        ? await db.query('pos_customers')
+        : const <Map<String, dynamic>>[];
+    final creditRepayments = creditTableNames.contains('credit_repayments')
+        ? await db.query('credit_repayments')
+        : const <Map<String, dynamic>>[];
 
     final exportData = {
       'exported_at': DateTime.now().toIso8601String(),
@@ -144,6 +168,7 @@ class DataExporter {
       'products': products,
       'sales': sales,
       'sale_items': saleItems,
+      'sale_payments': salePayments,
       'void_requests': voidRequests,
       'shifts': shifts,
       'cash_movements': cashMovementsWithPhotos,
@@ -167,6 +192,8 @@ class DataExporter {
       'direct_purchase_lines': directPurchaseLines,
       'product_images': productImages,
       'product_categories': productCategories,
+      'pos_customers': posCustomers,
+      'credit_repayments': creditRepayments,
     };
 
     final jsonString = const JsonEncoder.withIndent('  ').convert(exportData);

@@ -7,7 +7,7 @@ export async function listProducts(db: any, ctx: Ctx, body: any) {
   // cashier without granting inventory management or exposing cost prices.
   const columns = ctx.canSeePurchasePrice
     ? "*"
-    : "id, name, code, category, unit, selling_price_minor_units, is_active, created_at, updated_at";
+    : "id, name, code, category, unit, pack_units_json, selling_price_minor_units, is_active, created_at, updated_at";
   const { data, error } = await db.from("pos_products").select(columns)
     .eq("customer_id", ctx.customerId).eq("is_active", inactive ? 0 : 1)
     .order("name", { ascending: true });

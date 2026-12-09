@@ -413,6 +413,20 @@ class DataImporter {
     final saleItems = (data['sale_items'] as List)
         .map((row) => _normalizeSaleItem(row as Map))
         .toList();
+    // v35 mixed-payment allocations. Optional: backups taken before the
+    // table existed simply carry no payment rows (their sales keep the
+    // legacy single-method header semantics).
+    final salePayments = data['sale_payments'] is List
+        ? data['sale_payments'] as List
+        : <dynamic>[];
+    // v36 customer credit tables. Optional: backups taken before the credit
+    // domain existed restore with an empty directory and ledger.
+    final posCustomers = data['pos_customers'] is List
+        ? data['pos_customers'] as List
+        : <dynamic>[];
+    final creditRepayments = data['credit_repayments'] is List
+        ? data['credit_repayments'] as List
+        : <dynamic>[];
 
     final users = data['users'] as List;
     // The actor must be an active owner — enforced against the live database
@@ -483,8 +497,12 @@ class DataImporter {
       await txn.delete('direct_purchases');
       await txn.delete('stocktake_lines');
       await txn.delete('stock_operations');
+      await txn.delete('sale_payments');
       await txn.delete('sale_items');
       await txn.delete('sales');
+      // Credit children before their customer parents.
+      await txn.delete('credit_repayments');
+      await txn.delete('pos_customers');
       await txn.delete('shifts');
       await txn.delete('finance_entries');
       await txn.delete('finance_categories');
@@ -641,6 +659,24 @@ class DataImporter {
       for (var row in saleItems) {
         await txn.insert('sale_items', Map<String, dynamic>.from(row));
       }
+      for (var row in salePayments) {
+        await txn.insert(
+          'sale_payments',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in posCustomers) {
+        await txn.insert(
+          'pos_customers',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in creditRepayments) {
+        await txn.insert(
+          'credit_repayments',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
       for (var row in stockMovements) {
         final movement = Map<String, dynamic>.from(row as Map);
         movement['status'] ??= movement['cloud_seq'] == null
@@ -773,6 +809,7 @@ class DataImporter {
       'billing_quantity_milliunits': isLegacy
           ? legacyQuantity * 1000
           : row['billing_quantity_milliunits'],
+      'unit_factor_milliunits': row['unit_factor_milliunits'],
       'line_discount_minor_units': row['line_discount_minor_units'] ?? 0,
       'line_total_minor_units': row['line_total_minor_units'],
       'notes': row['notes'],

@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 import '../../core/theme/app_design.dart';
 
@@ -56,7 +57,9 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
 
   void _refresh() {
     final future = _load();
-    setState(() => _future = future);
+    setState(() {
+      _future = future;
+    });
   }
 
   String _storeName(_OpsData data, String id) {
@@ -282,6 +285,32 @@ class _OpsData {
   const _OpsData({required this.stores, required this.items});
 }
 
+/// Product lookup for unit-aware quantity labels.
+Product? _findProduct(_OpsData data, String? id) {
+  if (id == null) return null;
+  for (final i in data.items) {
+    if (i.product.id == id) return i.product;
+  }
+  return null;
+}
+
+/// Stored quantities are smallest-unit milliunits; render them broken
+/// down across the product's unit chain ("1 Carton + 3 Piece").
+String _stockText(_OpsData data, String? productId, int milliunits) {
+  final p = _findProduct(data, productId);
+  if (p == null || p.unit.isEmpty) {
+    return MoneyUtils.milliunitsToString(milliunits);
+  }
+  return p.formatStockBreakdown(milliunits);
+}
+
+/// " (Piece)" suffix for quantity entry fields — entries are always in
+/// the smallest stock unit so they map 1:1 onto stored milliunits.
+String _qtyUnitSuffix(_OpsData data, String? productId) {
+  final unit = _findProduct(data, productId)?.stockUnit ?? '';
+  return unit.isEmpty ? '' : ' ($unit)';
+}
+
 /// Shared dropdown row styling.
 class _FieldLabel extends StatelessWidget {
   final String text;
@@ -434,7 +463,7 @@ class _AdjustTabState extends State<_AdjustTab> {
         if (onHand != null) ...[
           const SizedBox(height: 10),
           Text(
-            'On hand: ${MoneyUtils.milliunitsToString(onHand)}',
+            'On hand: ${_stockText(widget.data, _productId, onHand)}',
             style: TextStyle(color: AppDesign.textLo, fontSize: 13),
           ),
         ],
@@ -452,7 +481,7 @@ class _AdjustTabState extends State<_AdjustTab> {
           ],
         ),
         const SizedBox(height: 14),
-        _FieldLabel('Quantity'),
+        _FieldLabel('Quantity${_qtyUnitSuffix(widget.data, _productId)}'),
         TextField(
           controller: _qty,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -586,7 +615,7 @@ class _TransferTabState extends State<_TransferTab> {
     if (available != null && qty > available) {
       return setState(
         () => _error =
-            'Only ${MoneyUtils.milliunitsToString(available)} available at source.',
+            'Only ${_stockText(widget.data, _product, available)} available at source.',
       );
     }
     setState(() => _error = null);
@@ -641,12 +670,13 @@ class _TransferTabState extends State<_TransferTab> {
         if (available != null) ...[
           const SizedBox(height: 10),
           Text(
-            'Available at source: ${MoneyUtils.milliunitsToString(available)}',
+            'Available at source: '
+            '${_stockText(widget.data, _product, available)}',
             style: TextStyle(color: AppDesign.textLo, fontSize: 13),
           ),
         ],
         const SizedBox(height: 14),
-        _FieldLabel('Quantity'),
+        _FieldLabel('Quantity${_qtyUnitSuffix(widget.data, _product)}'),
         TextField(
           controller: _qty,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -1016,9 +1046,13 @@ class _StocktakeTabState extends State<_StocktakeTab> {
             ),
           ),
           if (!_blindCount)
-            Text(
-              'exp ${MoneyUtils.milliunitsToString(stock.onHandMilliunits)}',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+            Flexible(
+              child: Text(
+                'exp ${item.product.formatStockBreakdown(stock.onHandMilliunits)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+              ),
             ),
           const SizedBox(width: 10),
           SizedBox(
@@ -1105,10 +1139,14 @@ class _StocktakeTabState extends State<_StocktakeTab> {
               style: TextStyle(color: AppDesign.textHi, fontSize: 13),
             ),
           ),
-          Text(
-            '${MoneyUtils.milliunitsToString(line.systemMilliunits)} → '
-            '${MoneyUtils.milliunitsToString(line.countedMilliunits)}',
-            style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+          Flexible(
+            child: Text(
+              '${_stockText(widget.data, line.productId, line.systemMilliunits)} → '
+              '${_stockText(widget.data, line.productId, line.countedMilliunits)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+            ),
           ),
           const SizedBox(width: 10),
           Text(
@@ -1236,7 +1274,9 @@ class _HistoryTabState extends State<_HistoryTab> {
     _movements.clear();
     _hasMore = false;
     final f = _load();
-    setState(() => _future = f);
+    setState(() {
+      _future = f;
+    });
   }
 
   String _kindLabel(String kind) => switch (kind) {
@@ -1554,7 +1594,9 @@ class _HistoryTabState extends State<_HistoryTab> {
                 ),
               ),
               Text(
-                '${delta > 0 ? '+' : ''}${MoneyUtils.milliunitsToString(delta)}',
+                delta == 0
+                    ? '±0'
+                    : '${delta > 0 ? '+' : ''}${_stockText(widget.data, m.productId, delta)}',
                 style: TextStyle(
                   color: color,
                   fontSize: 14,
@@ -1566,7 +1608,7 @@ class _HistoryTabState extends State<_HistoryTab> {
           const SizedBox(height: 4),
           Text(
             '${_kindLabel(m.kind)} · ${widget.storeName(m.storeId)} · '
-            '${MoneyUtils.milliunitsToString(m.quantityMilliunits)} · '
+            '${_stockText(widget.data, m.productId, m.quantityMilliunits)} · '
             '${when.day}/${when.month}/${when.year} ${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}'
             '${m.createdBy != null ? ' · ${m.createdBy}' : ''}'
             '${m.operationId != null ? ' · op ${m.operationId!.substring(0, m.operationId!.length > 8 ? 8 : m.operationId!.length)}' : ''}',

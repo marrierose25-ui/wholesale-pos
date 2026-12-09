@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../sync/sync_outbox.dart';
@@ -113,7 +114,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
         if (products.containsKey(input.productId)) continue;
         final rows = await txn.query(
           'products',
-          columns: ['id', 'name', 'unit', 'is_active'],
+          columns: ['id', 'name', 'unit', 'pack_units_json', 'is_active'],
           where: 'id = ? AND is_active = 1',
           whereArgs: [input.productId],
           limit: 1,
@@ -174,7 +175,15 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
 
         // Stock posting through the shared primitive: creates the
         // destination stock row when needed and writes the immutable
-        // PURCHASE_RECEIPT movement.
+        // PURCHASE_RECEIPT movement. Line quantities are quoted in the
+        // biggest unit (`unit` snapshot); stock stores smallest-unit
+        // milliunits, so the delta converts through the pack-unit chain.
+        final stockFactor = Product.unitFactorMilliunitsForChain(
+          0,
+          Product.packUnitsFromJson(product['pack_units_json']),
+        );
+        final stockQty =
+            (input.quantityMilliunits * stockFactor + 500) ~/ 1000;
         final stock = await _posting.stockRowOrCreate(
           txn,
           storeId,
@@ -183,9 +192,9 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
         await _posting.applyBalanceDelta(
           txn,
           stock: stock,
-          deltaMilliunits: input.quantityMilliunits,
+          deltaMilliunits: stockQty,
           kind: 'PURCHASE_RECEIPT',
-          quantityMilliunits: input.quantityMilliunits,
+          quantityMilliunits: stockQty,
           operationId: operationId,
           seq: seq++,
           userId: userId,

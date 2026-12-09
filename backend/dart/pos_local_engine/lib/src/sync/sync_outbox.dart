@@ -43,6 +43,11 @@ class SyncOutbox {
       'created_by',
       'completed_by',
     ]),
+    // A debt collection is money like any other: a training account's
+    // repayments stay on its own till.
+    SyncEntities.creditRepayment: _LedgerOwner('credit_repayments', [
+      'created_by',
+    ]),
   };
 
   /// True when this row was written by an account flagged `is_demo`.

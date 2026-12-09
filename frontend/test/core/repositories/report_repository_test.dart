@@ -4,6 +4,8 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../../helpers/sale_fixtures.dart';
+
 void main() {
   late Database db;
   late SaleRepository repository;
@@ -32,6 +34,7 @@ void main() {
       'status': 'OPEN',
       'opened_at': DateTime.now().toIso8601String(),
     });
+    await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
   });
 
   tearDown(() async {
@@ -60,13 +63,11 @@ void main() {
         changeMinorUnits: 0,
         createdAt: createdAt,
         items: [
-          SaleItem(
+          sellableSaleItem(
             id: 'item-$id',
             saleId: id,
-            productId: 'MANUAL',
-            productNameSnapshot: product,
-            unitPriceSnapshotMinorUnits: totalMinorUnits,
-            quantityText: '1',
+            productName: product,
+            unitPriceMinorUnits: totalMinorUnits,
             billingQuantityMilliunits: 1000,
             lineTotalMinorUnits: totalMinorUnits,
           ),
@@ -216,34 +217,37 @@ void main() {
     },
   );
 
-  test('Manual-amount lines report no numeric quantity', () async {
-    await repository.saveSale(
-      Sale(
-        id: 'sale-manual',
-        receiptNumber: 'REC-MANUAL',
-        cashierId: 'cashier-1',
-        deviceId: 'device-1',
-        shiftId: 'shift-1',
-        subtotalMinorUnits: 2500,
-        discountMinorUnits: 0,
-        totalMinorUnits: 2500,
-        amountPaidMinorUnits: 2500,
-        changeMinorUnits: 0,
-        createdAt: DateTime.now(),
-        items: [
-          SaleItem(
-            id: 'item-manual',
-            saleId: 'sale-manual',
-            productId: 'MANUAL',
-            productNameSnapshot: 'Mixed Boxes',
-            unitPriceSnapshotMinorUnits: 2500,
-            quantityText: '2 boxes and 1 piece',
-            billingQuantityMilliunits: null,
-            lineTotalMinorUnits: 2500,
-          ),
-        ],
-      ),
-    );
+  test('Historical manual-amount lines report no numeric quantity', () async {
+    // Manual lines can no longer be written, but rows recorded before the
+    // inventory-only rule still have to read and report correctly. Insert the
+    // historical pair directly — saveSale would (correctly) reject it now.
+    final now = DateTime.now().toIso8601String();
+    await db.insert('sales', {
+      'id': 'sale-manual',
+      'receipt_number': 'REC-MANUAL',
+      'cashier_id': 'cashier-1',
+      'device_id': 'device-1',
+      'shift_id': 'shift-1',
+      'payment_method': 'CASH',
+      'subtotal_minor_units': 2500,
+      'discount_minor_units': 0,
+      'total_minor_units': 2500,
+      'amount_paid_minor_units': 2500,
+      'change_minor_units': 0,
+      'status': 'COMPLETED',
+      'created_at': now,
+    });
+    await db.insert('sale_items', {
+      'id': 'item-manual',
+      'sale_id': 'sale-manual',
+      'product_id': 'MANUAL',
+      'product_name_snapshot': 'Mixed Boxes',
+      'unit_price_snapshot_minor_units': 2500,
+      'quantity_text': '2 boxes and 1 piece',
+      'billing_quantity_milliunits': null,
+      'line_discount_minor_units': 0,
+      'line_total_minor_units': 2500,
+    });
 
     final summary = await repository.getProductSalesSummary();
     expect(summary.single['product_name_snapshot'], 'Mixed Boxes');

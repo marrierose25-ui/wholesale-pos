@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 34;
+  static const int schemaVersion = 38;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -939,6 +939,101 @@ class LocalDatabase {
         );
       }
     }
+    if (oldVersion < 35) {
+      // Schema v35: mixed payments. `sale_payments` records how a sale's
+      // total was actually tendered — CASH collected at the till, BANK
+      // transferred, and LOAN left outstanding as customer credit. Rows sum
+      // to `sales.total_minor_units`; `sales.payment_method` stays a derived
+      // header ('CASH'/'BANK'/'LOAN'/'MIXED'). Sales written before this
+      // table have no rows and are read through the header fields.
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS sale_payments (
+          id TEXT PRIMARY KEY,
+          sale_id TEXT NOT NULL,
+          method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK', 'LOAN')),
+          amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0),
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS sale_payments_sale_id '
+        'ON sale_payments(sale_id)',
+      );
+    }
+    if (oldVersion < 36) {
+      // Schema v36: customer credit. `pos_customers` is the receivables
+      // directory; `credit_repayments` is the append-only collection
+      // ledger; `sales.customer_id` links a sale's loan portion to the
+      // customer who owes it (null for legacy loans, which still carry the
+      // free-text customer_name).
+      final saleCols = await db.rawQuery('PRAGMA table_info(sales)');
+      if (!saleCols.any((c) => c['name'] == 'customer_id')) {
+        await db.execute('ALTER TABLE sales ADD COLUMN customer_id TEXT');
+      }
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS pos_customers (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          phone TEXT,
+          notes TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT,
+          deleted_at TEXT
+        )
+      ''');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS credit_repayments (
+          id TEXT PRIMARY KEY,
+          customer_id TEXT NOT NULL,
+          cash_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_units >= 0),
+          bank_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (bank_minor_units >= 0),
+          note TEXT,
+          shift_id TEXT,
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(customer_id) REFERENCES pos_customers(id),
+          FOREIGN KEY(shift_id) REFERENCES shifts(id),
+          FOREIGN KEY(created_by) REFERENCES users(id),
+          CHECK (cash_minor_units + bank_minor_units > 0)
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS credit_repayments_customer_id '
+        'ON credit_repayments(customer_id)',
+      );
+    }
+    if (oldVersion < 37) {
+      // Schema v37: sellable pack units. `products.pack_units_json` holds a
+      // JSON array of {unit, factor_milliunits} — extra units a product can
+      // be billed in (e.g. carton = 12 pieces). Stock always stays in the
+      // base `unit`; `sale_items.unit_factor_milliunits` snapshots the
+      // billed-unit -> base-unit conversion per line so deduction,
+      // restoration, sync and cloud apply all move the same base quantity.
+      final productCols = await db.rawQuery('PRAGMA table_info(products)');
+      if (!productCols.any((c) => c['name'] == 'pack_units_json')) {
+        await db.execute(
+          'ALTER TABLE products ADD COLUMN pack_units_json TEXT',
+        );
+      }
+      final itemCols = await db.rawQuery('PRAGMA table_info(sale_items)');
+      if (!itemCols.any((c) => c['name'] == 'unit_factor_milliunits')) {
+        await db.execute(
+          'ALTER TABLE sale_items ADD COLUMN unit_factor_milliunits INTEGER',
+        );
+      }
+    }
+    if (oldVersion < 38) {
+      // Schema v38: pack-unit semantics flipped before release. v37 stored
+      // bigger pack units whose factor counted base units per pack; v38
+      // stores smaller sub-units whose factor counts how many fit inside
+      // the unit above, with `products.unit` now the biggest unit. The two
+      // formats are indistinguishable in the JSON blob, and the feature
+      // never shipped, so existing entries are cleared rather than
+      // misinterpreted. Stock quantities are unaffected — they were and
+      // remain smallest-unit milliunits.
+      await db.execute('UPDATE products SET pack_units_json = NULL');
+    }
     if (pause != null) await pause('late');
   }
 
@@ -1436,6 +1531,11 @@ class LocalDatabase {
       'CREATE INDEX IF NOT EXISTS sale_items_sale_id ON sale_items(sale_id)',
     );
     await indexOn(
+      'sale_payments',
+      'CREATE INDEX IF NOT EXISTS sale_payments_sale_id '
+          'ON sale_payments(sale_id)',
+    );
+    await indexOn(
       'audit_logs',
       'CREATE INDEX IF NOT EXISTS audit_logs_created_at '
           'ON audit_logs(created_at)',
@@ -1561,6 +1661,7 @@ class LocalDatabase {
         weight_text TEXT,
         description_text TEXT,
         image_id TEXT,
+        pack_units_json TEXT,
         is_active INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -1623,6 +1724,7 @@ class LocalDatabase {
         device_id TEXT NOT NULL,
         shift_id TEXT NOT NULL,
         customer_name TEXT,
+        customer_id TEXT,
         payment_method TEXT NOT NULL DEFAULT 'CASH',
         subtotal_minor_units INTEGER NOT NULL,
         discount_minor_units INTEGER NOT NULL,
@@ -1652,12 +1754,60 @@ class LocalDatabase {
         unit_price_snapshot_minor_units INTEGER NOT NULL,
         quantity_text TEXT NOT NULL,
         billing_quantity_milliunits INTEGER,
+        unit_factor_milliunits INTEGER,
         line_discount_minor_units INTEGER NOT NULL DEFAULT 0,
         line_total_minor_units INTEGER NOT NULL,
         notes TEXT,
         FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE
       )
     ''');
+
+    // Mixed payments (schema 35): the tender allocation behind each sale.
+    batch.execute('''
+      CREATE TABLE sale_payments (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL,
+        method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK', 'LOAN')),
+        amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE
+      )
+    ''');
+
+    // Customer credit (schema 36): the receivables directory and the
+    // append-only repayment ledger.
+    batch.execute('''
+      CREATE TABLE pos_customers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        phone TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT,
+        deleted_at TEXT
+      )
+    ''');
+
+    batch.execute('''
+      CREATE TABLE credit_repayments (
+        id TEXT PRIMARY KEY,
+        customer_id TEXT NOT NULL,
+        cash_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_units >= 0),
+        bank_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (bank_minor_units >= 0),
+        note TEXT,
+        shift_id TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(customer_id) REFERENCES pos_customers(id),
+        FOREIGN KEY(shift_id) REFERENCES shifts(id),
+        FOREIGN KEY(created_by) REFERENCES users(id),
+        CHECK (cash_minor_units + bank_minor_units > 0)
+      )
+    ''');
+    batch.execute(
+      'CREATE INDEX IF NOT EXISTS credit_repayments_customer_id '
+      'ON credit_repayments(customer_id)',
+    );
 
     batch.execute('''
       CREATE TABLE finance_categories (

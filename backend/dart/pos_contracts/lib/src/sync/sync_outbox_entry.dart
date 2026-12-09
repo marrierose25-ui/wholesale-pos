@@ -96,6 +96,8 @@ abstract final class SyncEntities {
   static const String purchaseReceipt = 'purchase_receipt';
   static const String directPurchase = 'direct_purchase';
   static const String productCategory = 'product_category';
+  static const String posCustomer = 'pos_customer';
+  static const String creditRepayment = 'credit_repayment';
 
   /// Master data: the newest payload wins, so a later edit of the same id must
   /// replace what is already staged rather than be dropped as a duplicate.
@@ -125,6 +127,9 @@ abstract final class SyncEntities {
     supplier,
     purchaseOrder,
     purchaseReceipt,
+    // A credit customer's name/phone/notes are edited in place; the newest
+    // payload wins. Deletes arrive as soft-deletes inside the same payload.
+    posCustomer,
   };
 
   /// Payload key each entity type is filed under, so the gateway and the
@@ -149,6 +154,8 @@ abstract final class SyncEntities {
     purchaseReceipt: 'purchase_receipt',
     directPurchase: 'direct_purchase',
     productCategory: 'product_category',
+    posCustomer: 'pos_customer',
+    creditRepayment: 'credit_repayment',
   };
 }
 

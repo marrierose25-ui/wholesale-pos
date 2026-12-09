@@ -90,6 +90,60 @@ void main() {
       expect(restored.lineTotalMinorUnits, 2167500);
       expect(restored.notes, isNull);
     });
+
+    test('stockQuantityMilliunits converts billed units to base units', () {
+      SaleItem line(int billed, int? factor) => SaleItem(
+        id: 'i',
+        saleId: 's',
+        productId: 'p',
+        productNameSnapshot: 'Item',
+        unitPriceSnapshotMinorUnits: 1000,
+        quantityText: '1',
+        billingQuantityMilliunits: billed,
+        unitFactorMilliunits: factor,
+        lineTotalMinorUnits: 1000,
+      );
+
+      // Base-unit lines (null or 1000) deduct exactly the billed quantity.
+      expect(line(2000, null).stockQuantityMilliunits, 2000);
+      expect(line(2000, 1000).stockQuantityMilliunits, 2000);
+      // A carton of 12 pieces billed as 1 carton deducts 12 pieces.
+      expect(line(1000, 12000).stockQuantityMilliunits, 12000);
+      // Half a carton deducts 6 pieces; fractional milliunits round half up.
+      expect(line(500, 12000).stockQuantityMilliunits, 6000);
+      expect(line(333, 1500).stockQuantityMilliunits, 500);
+      // Manual-total lines have no stock quantity at all.
+      expect(
+        SaleItem(
+          id: 'm',
+          saleId: 's',
+          productId: 'MANUAL',
+          productNameSnapshot: 'Misc',
+          unitPriceSnapshotMinorUnits: 100,
+          quantityText: 'some',
+          lineTotalMinorUnits: 100,
+        ).stockQuantityMilliunits,
+        isNull,
+      );
+    });
+
+    test('round-trips unit_factor_milliunits', () {
+      final item = SaleItem(
+        id: 'i',
+        saleId: 's',
+        productId: 'p',
+        stockStoreId: 'store-1',
+        productNameSnapshot: 'Soda 500ml',
+        unitPriceSnapshotMinorUnits: 12000,
+        quantityText: '2 Carton',
+        billingQuantityMilliunits: 2000,
+        unitFactorMilliunits: 24000,
+        lineTotalMinorUnits: 24000,
+      );
+      final restored = SaleItem.fromMap(item.toMap());
+      expect(restored.unitFactorMilliunits, 24000);
+      expect(restored.stockQuantityMilliunits, 48000);
+    });
   });
 
   group('Store', () {
@@ -304,6 +358,157 @@ void main() {
       expect(p.code, '');
       expect(p.unit, '');
       expect(p.updatedAt, DateTime(2026, 1, 1));
+    });
+
+    test('round-trips pack units and tolerates malformed JSON', () {
+      final now = DateTime(2026, 11, 18);
+      final product = Product(
+        id: 'p1',
+        name: 'Soda 500ml',
+        code: 'SODA-1',
+        unit: 'Carton',
+        packUnits: const [
+          ProductPackUnit(unit: 'Pack', factorMilliunits: 2000),
+          ProductPackUnit(
+            unit: 'Piece',
+            factorMilliunits: 6000,
+            priceMinorUnits: 250,
+          ),
+        ],
+        sellingPriceMinorUnits: 1500,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final restored = Product.fromMap(product.toMap());
+      expect(restored.packUnits, hasLength(2));
+      expect(restored.packUnits.first.unit, 'Pack');
+      expect(restored.packUnits.first.factorMilliunits, 2000);
+      expect(restored.packUnits.first.priceMinorUnits, isNull);
+      expect(restored.packUnits.last.priceMinorUnits, 250);
+
+      // Empty pack list serializes as null, not '[]'.
+      final plain = Product(
+        id: 'p2',
+        name: 'Plain',
+        code: 'P-2',
+        unit: 'kg',
+        sellingPriceMinorUnits: 100,
+        createdAt: now,
+        updatedAt: now,
+      );
+      expect(plain.toMap()['pack_units_json'], isNull);
+      expect(Product.fromMap(plain.toMap()).packUnits, isEmpty);
+
+      // Malformed or partial entries degrade to fewer/no units, never throw.
+      final messy = Product.fromMap({
+        'id': 'p3',
+        'name': 'Messy',
+        'code': 'M-1',
+        'unit': 'pcs',
+        'selling_price_minor_units': 100,
+        'is_active': 1,
+        'created_at': '2026-01-01T00:00:00.000',
+        'pack_units_json': '[{"unit":"","factor_milliunits":5},'
+            '{"unit":"Box","factor_milliunits":0},'
+            '{"unit":"Pack","factor_milliunits":6000}]',
+      });
+      expect(messy.packUnits, hasLength(1));
+      expect(messy.packUnits.single.unit, 'Pack');
+      expect(
+        Product.fromMap({
+          'id': 'p4',
+          'name': 'Bad',
+          'code': 'B-1',
+          'unit': 'pc',
+          'selling_price_minor_units': 1,
+          'is_active': 1,
+          'created_at': '2026-01-01T00:00:00.000',
+          'pack_units_json': 'not json',
+        }).packUnits,
+        isEmpty,
+      );
+    });
+
+    test('unit chain converts billing units to smallest-unit stock', () {
+      // Carton → 2 Packs → 6 Pieces each: 1 carton = 12 pieces.
+      final product = Product(
+        id: 'p1',
+        name: 'Soda',
+        code: 'SODA',
+        unit: 'Carton',
+        packUnits: const [
+          ProductPackUnit(unit: 'Pack', factorMilliunits: 2000),
+          ProductPackUnit(unit: 'Piece', factorMilliunits: 6000),
+        ],
+        sellingPriceMinorUnits: 12000,
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      );
+
+      expect(product.unitOptionCount, 3);
+      expect(product.stockUnit, 'Piece');
+      expect(product.unitLabelAt(0), 'Carton');
+      expect(product.unitLabelAt(2), 'Piece');
+      expect(product.parentUnitLabelAt(1), 'Carton');
+      expect(product.parentUnitLabelAt(2), 'Pack');
+      expect(product.parentUnitLabelAt(0), isNull);
+
+      // unit_factor_milliunits: smallest-unit milliunits per 1000 billed.
+      expect(product.unitFactorMilliunitsAt(0), 12000);
+      expect(product.unitFactorMilliunitsAt(1), 6000);
+      expect(product.unitFactorMilliunitsAt(2), 1000);
+
+      // Stock decomposition: whole bigger units plus the smallest-unit
+      // remainder.
+      expect(product.formatStockBreakdown(15000), '1 Carton + 3 Piece');
+      expect(product.formatStockBreakdown(7000), '1 Pack + 1 Piece');
+      expect(product.formatStockBreakdown(15500), '1 Carton + 3.5 Piece');
+      expect(product.formatStockBreakdown(0), '0 Piece');
+      expect(product.formatStockBreakdown(-15000), '-(1 Carton + 3 Piece)');
+    });
+
+    test('per-unit prices: configured wins, otherwise proportional', () {
+      // Carton = 12000 minor (₺120), Pack = 12 per carton, Piece = 6 per
+      // pack → 1 carton = 72 pieces. Piece has a configured ₺2 price.
+      final product = Product(
+        id: 'p1',
+        name: 'Soda',
+        code: 'SODA',
+        unit: 'Carton',
+        packUnits: const [
+          ProductPackUnit(unit: 'Pack', factorMilliunits: 12000),
+          ProductPackUnit(
+            unit: 'Piece',
+            factorMilliunits: 6000,
+            priceMinorUnits: 200,
+          ),
+        ],
+        sellingPriceMinorUnits: 12000,
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      );
+
+      expect(product.priceForUnitIndex(0), 12000);
+      // Pack has no configured price: 12000 × 6000 / 72000 = 1000.
+      expect(product.priceForUnitIndex(1), 1000);
+      // Piece is configured: ₺2 regardless of the proportional share.
+      expect(product.priceForUnitIndex(2), 200);
+    });
+
+    test('single-unit products keep plain quantity formatting', () {
+      final product = Product(
+        id: 'p1',
+        name: 'Sugar',
+        code: 'SUG',
+        unit: 'kg',
+        sellingPriceMinorUnits: 100,
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      );
+      expect(product.unitOptionCount, 1);
+      expect(product.stockUnit, 'kg');
+      expect(product.unitFactorMilliunitsAt(0), 1000);
+      expect(product.formatStockBreakdown(30500), '30.5 kg');
     });
   });
 

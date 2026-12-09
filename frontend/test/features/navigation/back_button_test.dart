@@ -4,10 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
-import 'package:pos_contracts/pos_contracts.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/create_picklist_screen.dart';
+
+import '../../helpers/sale_fixtures.dart';
 
 // The system back button is a second navigation path that no widget test was
 // exercising: every guard lived on an AppBar button, and back bypassed it.
@@ -45,7 +46,9 @@ void main() {
     await db.close();
   });
 
-  testWidgets('system back does not discard a half-typed sale', (tester) async {
+  testWidgets('system back leaves the sale form without recording anything', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -57,6 +60,9 @@ void main() {
       }
     }
 
+    final inventory = FakePosInventoryRepository()
+      ..stores = [PosSellableStore(id: 's-1', name: 'Main Store')];
+
     await tester.runAsync(() async {
       await tester.pumpWidget(
         MaterialApp(
@@ -65,6 +71,8 @@ void main() {
             body: SalesScreen(
               saleRepository: SqfliteSaleRepository(db),
               shiftRepository: SqfliteShiftRepository(db),
+              inventoryRepository: inventory,
+              creditRepository: SqfliteCreditRepository(db),
               deviceId: 'test-device',
               currentUser: owner,
               onSaleCompleted: () {},
@@ -76,24 +84,31 @@ void main() {
 
       await tester.tap(find.byIcon(CupertinoIcons.plus));
       await pumpFrames();
-      expect(find.text('Price (Br)'), findsOneWidget);
+      expect(find.text('New Sale'), findsOneWidget);
 
-      await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Sugar');
-      await tester.enterText(find.widgetWithText(TextField, 'Quantity'), '2');
+      // Half-fill the form: pick the store and type a quantity.
+      await tester.tap(find.byIcon(CupertinoIcons.house).first);
+      await pumpFrames(10);
+      await tester.tap(find.text('Main Store').last);
+      await pumpFrames(5);
+      await tester.enterText(
+        find.widgetWithText(TextField, '0.0').first,
+        '5',
+      );
       await tester.pump();
 
-      // The Android back button used to pop the modal and throw the draft away
-      // even though barrierDismissible was false. maybePop() is the exact code
-      // path the platform back button runs.
-      await tester.state<NavigatorState>(find.byType(Navigator).first).maybePop();
-      await pumpFrames(12);
+      // The checkout is a full route now, so the platform back button pops it
+      // like any other screen — and nothing may be recorded on the way out.
+      await Navigator.of(
+        tester.element(find.text('New Sale')),
+      ).maybePop();
+      await tester.pumpAndSettle();
+      await pumpFrames(4);
 
-      expect(
-        find.text('Price (Br)'),
-        findsOneWidget,
-        reason: 'system back must not dismiss the New Sale sheet',
-      );
-      expect(find.text('Sugar'), findsOneWidget);
+      expect(find.text('New Sale'), findsNothing);
+      expect(find.text('Point of Sale'), findsOneWidget);
+      expect(await db.query('sales'), isEmpty);
+      expect(await db.query('sale_items'), isEmpty);
     });
   });
 

@@ -36,6 +36,8 @@ import 'features/inventory/inventory_screen_new.dart' as inventory;
 import 'features/inventory/purchased_screen.dart';
 import 'features/licensing/activation_screen.dart';
 import 'features/register/register_screen.dart';
+import 'features/credit/credit_screen.dart' as credit_screen;
+import 'features/customers/customers_screen.dart' as customers_screen;
 import 'features/reports/reports_screen.dart';
 import 'features/startup/unsupported_database_view.dart';
 import 'features/sales/sales_screen.dart';
@@ -953,6 +955,10 @@ class _MainLayoutState extends State<MainLayout> {
       ? _inventoryRepository as PosInventoryRepository
       : null;
 
+  /// Customer credit directory for loan sales and the Credit tab.
+  late final CreditRepository _creditRepository =
+      SqfliteCreditRepository(widget.db);
+
   /// Silent background refreshes so every data screen shows the latest
   /// figures. Each loader is guarded by its GlobalKey, so a screen the account
   /// can't open (null currentState) is simply skipped.
@@ -1047,6 +1053,7 @@ class _MainLayoutState extends State<MainLayout> {
       saleRepository: widget.saleRepository,
       shiftRepository: widget.shiftRepository,
       inventoryRepository: _posInventory,
+      creditRepository: _creditRepository,
       deviceId: widget.deviceId,
       currentUser: user,
       onSaleCompleted: onSaleCompleted,
@@ -1096,6 +1103,36 @@ class _MainLayoutState extends State<MainLayout> {
       ),
     );
     add('pos', salesScreen);
+    // Credit / receivables rides the same till permission as the loan sales
+    // that create the debt.
+    if (user.can('pos')) {
+      entries.add(
+        _ShellDestination(
+          'credit',
+          'Credit',
+          CupertinoIcons.money_dollar_circle,
+          credit_screen.CreditScreen(
+            creditRepository: _creditRepository,
+            shiftRepository: widget.shiftRepository,
+            currentUser: user,
+            onDataChanged: _wakeSync,
+          ),
+        ),
+      );
+      // The customer directory feeds the checkout picker and the Credit
+      // desk — same till permission, same repository.
+      entries.add(
+        _ShellDestination(
+          'customers',
+          'Customers',
+          CupertinoIcons.person_2,
+          customers_screen.CustomersScreen(
+            creditRepository: _creditRepository,
+            onDataChanged: _wakeSync,
+          ),
+        ),
+      );
+    }
     add(
       'purchased',
       PurchasedScreen(
@@ -1203,25 +1240,21 @@ class _MainLayoutState extends State<MainLayout> {
       builder: (context, constraints) {
         final isCompact = constraints.maxWidth < 600;
         if (isCompact) {
-          final title = allNavItems
-              .firstWhere(
-                (i) => i.index == _selectedIndex,
-                orElse: () =>
-                    _NavItem(settingsIndex, CupertinoIcons.gear, 'Settings'),
-              )
-              .label;
           return Scaffold(
             key: _scaffoldKey,
             backgroundColor: AppDesign.bg,
             // extendBody:false keeps each child screen's body (and its FAB) above
             // the floating pill; extendBody:true let them drop behind the nav.
             extendBody: false,
+            // Slim menu strip only — every tab screen draws its own titled
+            // header, so a second title here read as a duplicate header.
             appBar: AppBar(
+              toolbarHeight: 44,
+              backgroundColor: AppDesign.bg,
               leading: IconButton(
                 icon: const Icon(CupertinoIcons.line_horizontal_3),
                 onPressed: () => _scaffoldKey.currentState?.openDrawer(),
               ),
-              title: Text(title),
             ),
             drawer: _buildDrawer(context, drawerItems),
             body: _backGuard(

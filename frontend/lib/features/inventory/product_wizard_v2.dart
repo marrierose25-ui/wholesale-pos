@@ -120,6 +120,13 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   Future<void>? _existingImagesLoad;
   bool _imageLoadFailed = false;
   final _unitController = TextEditingController();
+
+  /// Extra smaller units inside [Product.unit] (e.g. Pack, then Piece).
+  /// [Product.unit] is the biggest unit — the one prices are quoted per —
+  /// and each row records one smaller unit plus how many of it fit inside
+  /// the unit directly above, which the sale line turns into the stock
+  /// deduction factor.
+  final List<_PackUnitRow> _packRows = [];
   final _boughtController = TextEditingController();
   final _sellingController = TextEditingController();
   final _weightController = TextEditingController();
@@ -186,6 +193,19 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     _weightController.text = existing.weightText ?? '';
     _descriptionController.text = existing.descriptionText ?? '';
     _isActive = existing.isActive;
+    for (final pack in existing.packUnits) {
+      final row = _PackUnitRow();
+      row.unitController.text = pack.unit;
+      row.containsController.text = MoneyUtils.milliunitsToString(
+        pack.factorMilliunits,
+      );
+      if (pack.priceMinorUnits != null) {
+        row.priceController.text = MoneyUtils.minorUnitsToString(
+          pack.priceMinorUnits!,
+        );
+      }
+      _packRows.add(row);
+    }
     if (existing.imageData != null) {
       _images[0] = existing.imageData;
       _imageIds[0] = existing.imageId ?? 'primary';
@@ -205,6 +225,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       _reorderController,
       _categoryController,
       for (final r in _qtyRows) r.qtyController,
+      for (final r in _packRows) ...[
+        r.unitController,
+        r.containsController,
+        r.priceController,
+      ],
     ]) {
       c.dispose();
     }
@@ -233,8 +258,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             _stockedStoreIds.add(s.storeId);
             _prefilledOnHand[s.storeId] = s.onHandMilliunits;
             if (_reorderController.text.isEmpty) {
+              // Stored reorder is smallest-unit milliunits; the field is
+              // quoted in the biggest unit.
+              final factor = existing.unitFactorMilliunitsAt(0);
               _reorderController.text = MoneyUtils.milliunitsToString(
-                s.reorderMilliunits,
+                (s.reorderMilliunits * 1000 + factor ~/ 2) ~/ factor,
               );
             }
           }
@@ -250,11 +278,14 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           _autoGenerateSku();
         }
         // Edit mode: one read-only quantity row per stocked store.
-        if (_editing && _qtyRows.isEmpty) {
+        final edited = widget.existingProduct;
+        if (_editing && edited != null && _qtyRows.isEmpty) {
           for (final store in _stores) {
             if (!_stockedStoreIds.contains(store.id)) continue;
             final row = _StoreQtyRow(storeId: store.id, store: store);
-            row.qtyController.text = MoneyUtils.milliunitsToString(
+            // Read-only display: show the stock broken down across the
+            // unit chain (e.g. "1 Carton + 3 Piece").
+            row.qtyController.text = edited.formatStockBreakdown(
               _prefilledOnHand[store.id] ?? 0,
             );
             _qtyRows.add(row);
@@ -290,6 +321,50 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
 
   String get _effectiveUnit => _unitController.text.trim();
 
+  /// First sub-unit row problem, or null when every row is either empty or
+  /// complete. Rows chain downward: each unit must be unique across the
+  /// whole chain and record how many of it fit inside the unit above.
+  String? get _packRowsError {
+    final seen = <String>{_effectiveUnit.toLowerCase()};
+    var parent = _effectiveUnit;
+    for (final row in _packRows) {
+      final unit = row.unitController.text.trim();
+      final contains = row.containsController.text.trim();
+      final price = row.priceController.text.trim();
+      if (unit.isEmpty && contains.isEmpty && price.isEmpty) continue;
+      if (unit.isEmpty) return 'Name every smaller unit or clear the row.';
+      if (!seen.add(unit.toLowerCase())) {
+        return '"$unit" is already used by another unit.';
+      }
+      final perParent = MoneyUtils.stringToMilliunits(contains);
+      if (perParent == null || perParent <= 0) {
+        return '"$unit" needs how many fit inside 1 $parent.';
+      }
+      if (price.isNotEmpty) {
+        final priceMinor = MoneyUtils.stringToMinorUnits(price);
+        if (priceMinor == null || priceMinor < 0) {
+          return '"$unit" has an invalid price — leave it empty to price '
+              'it automatically.';
+        }
+      }
+      parent = unit;
+    }
+    return null;
+  }
+
+  List<ProductPackUnit> get _packUnits => [
+    for (final row in _packRows)
+      if (row.unitController.text.trim().isNotEmpty)
+        ProductPackUnit(
+          unit: row.unitController.text.trim(),
+          factorMilliunits:
+              MoneyUtils.stringToMilliunits(row.containsController.text) ?? 0,
+          priceMinorUnits: row.priceController.text.trim().isEmpty
+              ? null
+              : MoneyUtils.stringToMinorUnits(row.priceController.text),
+        ),
+  ];
+
   String get _effectiveCategory => _categoryController.text.trim();
 
   bool get _step1Valid {
@@ -298,7 +373,10 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     if (MoneyUtils.stringToMinorUnits(_boughtController.text) == null) {
       return false;
     }
-    return MoneyUtils.stringToMinorUnits(_sellingController.text) != null;
+    if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
+      return false;
+    }
+    return _packRowsError == null;
   }
 
   /// A quantity row counts when a warehouse is chosen AND the Onhand field
@@ -356,7 +434,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
       return 'Selling price must be a non-negative amount.';
     }
-    return 'Check the highlighted fields.';
+    return _packRowsError ?? 'Check the highlighted fields.';
   }
 
   Future<void> _loadExistingImages(String productId) async {
@@ -538,6 +616,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
               ? null
               : _descriptionController.text.trim(),
           unit: _effectiveUnit,
+          packUnits: _packUnits,
           sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
             _sellingController.text,
           )!,
@@ -569,6 +648,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             ? null
             : _descriptionController.text.trim(),
         unit: _effectiveUnit,
+        packUnits: _packUnits,
         sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
           _sellingController.text,
         )!,
@@ -584,9 +664,17 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         updatedAt: now,
       );
 
+      // Quantities are entered in the biggest unit ([Product.unit]); stock
+      // is stored in smallest-unit milliunits, so scale by the chain
+      // factor (1.0 for single-unit products).
+      final stockFactor = product.unitFactorMilliunitsAt(0);
+      int toStockMilliunits(int enteredMilliunits) =>
+          (enteredMilliunits * stockFactor + 500) ~/ 1000;
+
       // Spec: one Reorder Quantity applies to every added warehouse row.
-      final reorder =
-          MoneyUtils.stringToMilliunits(_reorderController.text) ?? 0;
+      final reorder = toStockMilliunits(
+        MoneyUtils.stringToMilliunits(_reorderController.text) ?? 0,
+      );
       final storeStocks = <MultiStoreStock>[];
       for (final row in _qtyRows) {
         final storeId = row.storeId;
@@ -596,7 +684,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         storeStocks.add(
           MultiStoreStock(
             storeId: storeId,
-            onHandMilliunits: qty,
+            onHandMilliunits: toStockMilliunits(qty),
             reorderMilliunits: reorder,
           ),
         );
@@ -890,6 +978,44 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             ),
           ],
         ),
+        const SizedBox(height: 16),
+        _fieldLabel('Smaller Units (optional)'),
+        Text(
+          'The unit above is the biggest one — the Selling Price is per '
+          'that unit and stock is counted in the smallest unit listed here. '
+          'Each row is a smaller unit, how many fit inside the unit above '
+          '(e.g. 1 Carton = 12 Pieces), and an optional price per unit — '
+          'leave the price empty to charge a proportional share of the '
+          'biggest-unit price. Selling any unit deducts the right amount '
+          'of stock.',
+          style: TextStyle(color: AppDesign.textFaint, fontSize: 12, height: 1.35),
+        ),
+        const SizedBox(height: 8),
+        for (var i = 0; i < _packRows.length; i++) _buildPackRow(i),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => setState(() => _packRows.add(_PackUnitRow())),
+            icon: Icon(
+              CupertinoIcons.add,
+              size: 14,
+              color: AppDesign.accent,
+            ),
+            label: Text(
+              'Add smaller unit',
+              style: TextStyle(
+                color: AppDesign.accent,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        ),
         if (_editing) ...[
           const SizedBox(height: 16),
           _fieldLabel('Status'),
@@ -912,6 +1038,92 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         ),
         _errorText(_step1Error),
       ],
+    );
+  }
+
+  /// One sub-unit row: unit label, how many of it fit inside the unit
+  /// above, and a remove button. "Contains" is stored as per-parent
+  /// milliunits — the same number the sale line's deduction factor uses.
+  Widget _buildPackRow(int index) {
+    final row = _packRows[index];
+    // The parent is the unit directly above: the product's main unit for
+    // the first row, otherwise the previous row's label.
+    final parent = index == 0
+        ? (_effectiveUnit.isEmpty ? 'unit' : _effectiveUnit)
+        : (_packRows[index - 1].unitController.text.trim().isEmpty
+            ? 'unit'
+            : _packRows[index - 1].unitController.text.trim());
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 2,
+                child: _textField(
+                  controller: row.unitController,
+                  hint: 'e.g. Piece',
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _textField(
+                  controller: row.containsController,
+                  hint: 'Qty',
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                  ],
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: Text(
+                  'per $parent',
+                  style: TextStyle(color: AppDesign.textLo, fontSize: 12.5),
+                ),
+              ),
+              IconButton(
+                onPressed: () {
+                  final removed = _packRows.removeAt(index);
+                  removed.unitController.dispose();
+                  removed.containsController.dispose();
+                  removed.priceController.dispose();
+                  setState(() {});
+                },
+                icon: Icon(
+                  CupertinoIcons.trash,
+                  size: 18,
+                  color: AppDesign.danger,
+                ),
+                tooltip: 'Remove smaller unit',
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          _textField(
+            controller: row.priceController,
+            hint:
+                'Price per ${row.unitController.text.trim().isEmpty ? 'unit' : row.unitController.text.trim()} (optional — auto)',
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: true,
+            ),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+            ],
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1179,7 +1391,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _fieldLabel('Reorder Quantity *'),
+                          _fieldLabel(
+                            'Reorder Quantity${_effectiveUnit.isEmpty ? '' : ' ($_effectiveUnit)'} *',
+                          ),
                           _textField(
                             controller: _reorderController,
                             hint: 'Enter reorder qua...',
@@ -1265,7 +1479,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
                 SizedBox(
                   width: 120,
                   child: Text(
-                    'Onhand',
+                    'Onhand${_effectiveUnit.isEmpty ? '' : ' ($_effectiveUnit)'}',
                     textAlign: TextAlign.right,
                     style: TextStyle(
                       color: AppDesign.textFaint,
@@ -1445,7 +1659,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             ),
           ),
           const SizedBox(width: 10),
-          // Onhand input
+          // Onhand input — quoted in the biggest unit ([Product.unit]).
           Expanded(
             child: _textField(
               controller: row.qtyController,
@@ -1459,6 +1673,13 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
               onChanged: (_) => setState(() {}),
             ),
           ),
+          if (_effectiveUnit.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            Text(
+              _effectiveUnit,
+              style: TextStyle(color: AppDesign.textLo, fontSize: 12.5),
+            ),
+          ],
           const SizedBox(width: 10),
           // Trash removes the row
           Pressable(
@@ -1506,6 +1727,24 @@ class _StoreQtyRow {
   _StoreQtyRow({this.storeId, this.store});
 
   void dispose() => qtyController.dispose();
+}
+
+/// One editable pack-unit row in the wizard: the pack label plus how many
+/// base units it contains (parsed through [MoneyUtils.stringToMilliunits],
+/// which yields exactly the factor the sale line stores).
+class _PackUnitRow {
+  final TextEditingController unitController = TextEditingController();
+  final TextEditingController containsController = TextEditingController();
+
+  /// Optional sell price per this unit; empty means "derive from the
+  /// biggest unit's price".
+  final TextEditingController priceController = TextEditingController();
+
+  void dispose() {
+    unitController.dispose();
+    containsController.dispose();
+    priceController.dispose();
+  }
 }
 
 /// White pill with a navy outline — the spec's `Previous` button.

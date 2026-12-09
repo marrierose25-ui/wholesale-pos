@@ -1051,7 +1051,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                     children: [
                       Flexible(
                         child: Text(
-                          '${_formatQty(onHand)} ${product.unit}',
+                          product.formatStockBreakdown(onHand),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -1133,15 +1133,6 @@ class InventoryScreenState extends State<InventoryScreen> {
     );
     widget.onDataChanged?.call();
     await _refresh();
-  }
-
-  String _formatQty(int milliunits) {
-    if (milliunits % 1000 == 0) {
-      return (milliunits / 1000).toStringAsFixed(0);
-    }
-    return (milliunits / 1000)
-        .toStringAsFixed(3)
-        .replaceAll(RegExp(r'0+$'), '');
   }
 
   /// List price per spec: `Birr. 5800` — period after "Birr", thousands

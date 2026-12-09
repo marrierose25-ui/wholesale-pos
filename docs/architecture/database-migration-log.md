@@ -13,7 +13,6 @@ These statements describe the checked source and CI baseline, not a test against
 
 ---
 
-
 **Status:** characterisation only. No production file, SQL statement, migration
 branch, schema version, index, trigger, constraint, or foreign key was changed to
 produce this document, its fixtures, or its tests.
