@@ -68,7 +68,13 @@ BEGIN
   -- Walk from the smallest unit upward: each step multiplies by how many
   -- of the lower unit fit inside the unit above (per-parent milliunits,
   -- half-up — identical to Product.unitFactorMilliunitsForChain).
-  FOR i IN REVERSE 0 .. (v_count - 1) LOOP
+  -- REVERSE counts DOWN from the first bound toward the second, so the
+  -- bounds must be written high..low: (v_count - 1) down to 0 walks the
+  -- pack array from the smallest unit back to the biggest. Written the
+  -- other way round (0 .. v_count-1) the loop is empty for any chain
+  -- deeper than one level and every multi-level product would validate
+  -- only the 1000 smallest-unit factor.
+  FOR i IN REVERSE (v_count - 1) .. 0 LOOP
     v_acc := (v_acc
               * CASE WHEN jsonb_typeof(v_packs->i->'factor_milliunits')
                           = 'number'
@@ -119,6 +125,8 @@ DECLARE
   v_line     jsonb;
   v_qty      bigint;
   v_cost     bigint;
+  v_factor   bigint;
+  v_factors  bigint[];
   v_seen     int;
   v_now      timestamptz := now();
 BEGIN
@@ -242,6 +250,20 @@ BEGIN
       WHERE pp.customer_id = p_customer AND pp.id = v_line->>'product_id'
     ) THEN
       RAISE EXCEPTION 'INVENTORY_DEPENDENCY_MISSING: product has not landed yet.';
+    END IF;
+    -- The billed-unit factor is a snapshot, but it must still be one of
+    -- the product's configured chain factors — never a client-invented
+    -- number. NULL (pre-multi-unit rows, always billed in the biggest
+    -- unit) skips the check; a product that has not landed is already
+    -- rejected above.
+    IF jsonb_typeof(v_line->'unit_factor_milliunits') = 'number' THEN
+      v_factor := (v_line->>'unit_factor_milliunits')::bigint;
+      v_factors := public.pos_product_unit_factors(
+        p_customer, v_line->>'product_id');
+      IF v_factors IS NOT NULL AND NOT (v_factor = ANY(v_factors)) THEN
+        RAISE EXCEPTION
+          'Direct purchase line bills a unit the product is not configured for.';
+      END IF;
     END IF;
   END LOOP;
 

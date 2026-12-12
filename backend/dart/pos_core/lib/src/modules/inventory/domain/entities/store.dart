@@ -14,6 +14,10 @@ class Store {
   /// never used to infer warehouse/direct-store behavior.
   final bool posDirectDeduction;
 
+  /// When true, sales at this store auto-generate a warehouse picklist.
+  /// Requires `posDirectDeduction` to be true as well.
+  final bool autoPicklist;
+
   /// When set, the store is deleted. Reads filter it out; the row stays so
   /// the tombstone can sync to other devices.
   final DateTime? deletedAt;
@@ -24,6 +28,7 @@ class Store {
     required this.id,
     required this.name,
     this.posDirectDeduction = false,
+    this.autoPicklist = false,
     this.deletedAt,
     required this.createdAt,
     required this.updatedAt,
@@ -36,6 +41,7 @@ class Store {
       'id': id,
       'name': name,
       'pos_direct_deduction': posDirectDeduction ? 1 : 0,
+      'auto_picklist': autoPicklist ? 1 : 0,
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
       'deleted_at': deletedAt?.toIso8601String(),
@@ -51,6 +57,11 @@ class Store {
           map['pos_direct_deduction'] == 1 ||
           map['pos_direct_deduction'] == 'true' ||
           map['pos_direct_deduction'] == '1',
+      autoPicklist:
+          map['auto_picklist'] == true ||
+          map['auto_picklist'] == 1 ||
+          map['auto_picklist'] == 'true' ||
+          map['auto_picklist'] == '1',
       deletedAt: map['deleted_at'] == null
           ? null
           : DateTime.parse(map['deleted_at'] as String),

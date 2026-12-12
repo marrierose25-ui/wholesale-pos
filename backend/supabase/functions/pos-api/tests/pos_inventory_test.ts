@@ -69,6 +69,7 @@ function baseSeed(): Record<string, Row[]> {
         customer_id: CID,
         name: "Direct Store",
         pos_direct_deduction: true,
+        auto_picklist: true,
         deleted_at: null,
         created_at: NOW,
         updated_at: NOW,
@@ -270,6 +271,7 @@ Deno.test("POS-only user cannot manage stores or inventory", async () => {
     const action of [
       "create_store",
       "set_store_pos_deduction",
+      "set_store_auto_picklist",
       "delete_store",
       "list_inventory",
       "create_inventory_product",
@@ -309,6 +311,28 @@ Deno.test("only the cloud owner can classify a store for POS deduction", async (
   assertEquals(owner.status, 200);
   assertEquals(
     db.table("stores").find((row) => row.id === "direct")?.pos_direct_deduction,
+    false,
+  );
+});
+
+Deno.test("only the cloud owner can toggle warehouse auto-picklist", async () => {
+  const db = createMockDb(baseSeed());
+
+  const cashier = await callAs(
+    db,
+    "set_store_auto_picklist",
+    { id: "direct", enabled: false },
+    { id: "user-inventory-only", role: "CASHIER" },
+  );
+  assertEquals(cashier.status, 403);
+
+  const owner = await ownerCall(db, "set_store_auto_picklist", {
+    id: "direct",
+    enabled: false,
+  });
+  assertEquals(owner.status, 200);
+  assertEquals(
+    db.table("stores").find((row) => row.id === "direct")?.auto_picklist,
     false,
   );
 });

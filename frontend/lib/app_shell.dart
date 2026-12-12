@@ -589,8 +589,7 @@ class _MainScaffoldState extends State<MainScaffold>
     );
     // Warehouse Picklists. Only rendered when the backend seam exposes a
     // repository. The tab is shown when the account holds either warehouse
-    // tick (create or fill); the screen itself renders only the job that
-    // account is allowed to do.
+    // tick; picklists arrive automatically from POS sales.
     final picklists = backend.picklists;
     if (picklists != null &&
         (user.can(FeatureDef.warehouse) ||

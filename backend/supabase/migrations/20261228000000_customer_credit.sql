@@ -734,7 +734,7 @@ BEGIN
           NULLIF(s->>'customer_name', ''),
           rec.entity_id,
           rec.payload->'payments',
-          NULLIF(s->>'customer_id', '');
+          NULLIF(s->>'customer_id', ''));
 
       ELSIF rec.entity_type = 'pos_customer' THEN
         -- Mutable master data: newest payload wins, soft-delete included.

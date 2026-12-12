@@ -144,6 +144,13 @@ class SqfliteInventoryRepository
   }
 
   @override
+  Future<void> setStoreAutoPicklist(String id, bool enabled) async {
+    throw Exception(
+      'Owner authorization is required to change a store POS setting.',
+    );
+  }
+
+  @override
   Future<void> setStorePosDirectDeductionAsOwner(
     String id,
     bool enabled, {
@@ -181,6 +188,44 @@ class SqfliteInventoryRepository
     });
   }
 
+  @override
+  Future<void> setStoreAutoPicklistAsOwner(
+    String id,
+    bool enabled, {
+    required String userId,
+  }) async {
+    await _db.transaction((txn) async {
+      final actor = await txn.query(
+        'users',
+        columns: const ['role', 'is_active'],
+        where: 'id = ?',
+        whereArgs: [userId],
+        limit: 1,
+      );
+      if (actor.isEmpty ||
+          actor.single['role'] != 'OWNER' ||
+          actor.single['is_active'] != 1) {
+        throw Exception('Only an active owner can classify a POS store.');
+      }
+      final rows = await txn.query(
+        'stores',
+        columns: ['id'],
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw Exception('Store not found.');
+      final now = DateTime.now().toIso8601String();
+      await txn.update(
+        'stores',
+        {'auto_picklist': enabled ? 1 : 0, 'updated_at': now},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await _enqueueStore(txn, id);
+    });
+  }
+
   /// Case-insensitive, whitespace-insensitive duplicate check against live
   /// stores. The `stores_name_unique` index is the hard backstop for races;
   /// this check exists to return a friendly message first.
@@ -211,28 +256,37 @@ class SqfliteInventoryRepository
       );
       if (rows.isEmpty) throw Exception('Store not found.');
 
-      // "Empty" means no product-to-store association at all — a zero
-      // quantity still counts as stocked. Nothing else references stores in
-      // this release; the tombstone (not a physical delete) is what lets the
-      // deletion reach the other devices.
-      final stocked = await txn.query(
-        'store_inventory',
-        columns: ['id'],
-        where: 'store_id = ? AND deleted_at IS NULL',
-        whereArgs: [id],
+      // A store is deletable when every product's on-hand at that store is
+      // zero — zero-stock rows are cleaned up together with the store.
+      final zeroStockCheck = await txn.rawQuery(
+        '''
+        SELECT COUNT(*) AS c
+        FROM store_inventory
+        WHERE store_id = ? AND deleted_at IS NULL AND on_hand_milliunits != 0
+        ''',
+        [id],
       );
-      if (stocked.isNotEmpty) {
+      final nonZero = zeroStockCheck.single['c'] as int;
+      if (nonZero > 0) {
         throw Exception(
-          'This store still has ${stocked.length} product(s) in stock. '
-          'Remove its inventory before deleting it.',
+          'This store still has stock. Remove all inventory before deleting it.',
         );
       }
 
       final nowText = DateTime.now().toIso8601String();
+      // Soft-delete the store.
       await txn.update(
         'stores',
         {'deleted_at': nowText, 'updated_at': nowText},
         where: 'id = ?',
+        whereArgs: [id],
+      );
+      // Clean up all zero-stock rows for this store (they contribute nothing
+      // and would otherwise leave ghost data).
+      await txn.update(
+        'store_inventory',
+        {'deleted_at': nowText, 'updated_at': nowText},
+        where: 'store_id = ? AND deleted_at IS NULL',
         whereArgs: [id],
       );
       await _enqueueStore(txn, id);
@@ -895,6 +949,9 @@ class SqfliteInventoryRepository
     final row = Map<String, Object?>.from(rows.first);
     // SQLite stores booleans as 0/1; cloud JSON uses booleans.
     row['pos_direct_deduction'] = row['pos_direct_deduction'] == 1;
+    if (row.containsKey('auto_picklist')) {
+      row['auto_picklist'] = row['auto_picklist'] == 1;
+    }
     await SyncOutbox.upsertRow(
       txn,
       entityType: SyncEntities.store,

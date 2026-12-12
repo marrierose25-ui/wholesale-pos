@@ -371,6 +371,36 @@ export async function setStorePosDeduction(db: any, ctx: Ctx, body: any) {
   return json({ ok: true });
 }
 
+export async function setStoreAutoPicklist(db: any, ctx: Ctx, body: any) {
+  const id = str(body.id);
+  if (!id) return json({ ok: false, error: "Missing store id." }, 400);
+  if (typeof body.enabled !== "boolean") {
+    return json({ ok: false, error: "Enabled must be a boolean." }, 400);
+  }
+  const { data, error } = await db.from("stores")
+    .update({
+      auto_picklist: body.enabled,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("customer_id", ctx.customerId)
+    .eq("id", id)
+    .is("deleted_at", null)
+    .select("id")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return json({ ok: false, error: "Store not found." }, 404);
+  await audit(
+    db,
+    ctx.customerId,
+    ctx.userId,
+    "STORE_AUTO_PICKLIST_UPDATED",
+    `Store ${id} warehouse auto-picklist ${
+      body.enabled ? "enabled" : "disabled"
+    }.`,
+  );
+  return json({ ok: true });
+}
+
 export async function createStore(db: any, ctx: Ctx, body: any) {
   const name = str(body.name);
   if (!name) {

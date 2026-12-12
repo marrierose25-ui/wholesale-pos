@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 39;
+  static const int schemaVersion = 41;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -738,6 +738,8 @@ class LocalDatabase {
         CREATE TABLE IF NOT EXISTS stores (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
+          pos_direct_deduction INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1)),
+          auto_picklist INTEGER NOT NULL DEFAULT 0 CHECK (auto_picklist IN (0, 1)),
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
           deleted_at TEXT
@@ -1050,6 +1052,80 @@ class LocalDatabase {
           'ALTER TABLE direct_purchase_lines '
           'ADD COLUMN unit_factor_milliunits INTEGER',
         );
+      }
+    }
+    if (oldVersion < 40) {
+      // Schema v40: POS sale → warehouse picklist link. `stores.auto_picklist`
+      // opts a POS-deduction store into generating a picklist per sale, and
+      // `picklists.sale_id` records which sale an auto picklist fulfils (NULL
+      // for manual lists). Sale fulfilment is derived at read time from the
+      // completed picklist, so no sales column is needed. Additive only.
+      final storeTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'stores'",
+      );
+      if (storeTable.isNotEmpty) {
+        final storeCols = await db.rawQuery('PRAGMA table_info(stores)');
+        if (!storeCols.any((c) => c['name'] == 'auto_picklist')) {
+          await db.execute(
+            'ALTER TABLE stores ADD COLUMN auto_picklist '
+            'INTEGER NOT NULL DEFAULT 0 CHECK (auto_picklist IN (0, 1))',
+          );
+        }
+      }
+      // Minimal test fixtures may predate the picklists table entirely;
+      // PRAGMA table_info returns [] for a missing table, so guard on
+      // existence before altering.
+      final picklistTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'picklists'",
+      );
+      if (picklistTable.isNotEmpty) {
+        final picklistCols = await db.rawQuery(
+          'PRAGMA table_info(picklists)',
+        );
+        if (!picklistCols.any((c) => c['name'] == 'sale_id')) {
+          await db.execute('ALTER TABLE picklists ADD COLUMN sale_id TEXT');
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS picklists_sale_id '
+            'ON picklists(sale_id)',
+          );
+        }
+      }
+    }
+    if (oldVersion < 41) {
+      // Schema v41: convergence fix. Early v40 builds added
+      // `stores.auto_picklist` before `picklists.sale_id` existed in the same
+      // step, so databases already at v40 never received the picklists column.
+      // Re-run both guards idempotently; fresh v40+ installs no-op here.
+      final storeTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'stores'",
+      );
+      if (storeTable.isNotEmpty) {
+        final storeCols = await db.rawQuery('PRAGMA table_info(stores)');
+        if (!storeCols.any((c) => c['name'] == 'auto_picklist')) {
+          await db.execute(
+            'ALTER TABLE stores ADD COLUMN auto_picklist '
+            'INTEGER NOT NULL DEFAULT 0 CHECK (auto_picklist IN (0, 1))',
+          );
+        }
+      }
+      final picklistTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'picklists'",
+      );
+      if (picklistTable.isNotEmpty) {
+        final picklistCols = await db.rawQuery(
+          'PRAGMA table_info(picklists)',
+        );
+        if (!picklistCols.any((c) => c['name'] == 'sale_id')) {
+          await db.execute('ALTER TABLE picklists ADD COLUMN sale_id TEXT');
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS picklists_sale_id '
+            'ON picklists(sale_id)',
+          );
+        }
       }
     }
     if (pause != null) await pause('late');
@@ -1882,6 +1958,7 @@ class LocalDatabase {
         customer_name TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'PENDING',
         created_by TEXT NOT NULL,
+        sale_id TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         deleted_at TEXT
@@ -1928,6 +2005,8 @@ class LocalDatabase {
         code TEXT UNIQUE,
         pos_direct_deduction INTEGER NOT NULL DEFAULT 0
           CHECK (pos_direct_deduction IN (0, 1)),
+        auto_picklist INTEGER NOT NULL DEFAULT 0
+          CHECK (auto_picklist IN (0, 1)),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         deleted_at TEXT

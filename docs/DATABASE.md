@@ -1,4 +1,4 @@
-# Database Schema (SQLite, schema version 37)
+# Database Schema (SQLite, schema version 41)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
 > timestamped migrations under `backend/supabase/migrations/`. SQLite schema v38
@@ -366,7 +366,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `37`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `40`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -405,6 +405,9 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v36: customer credit — `sales.customer_id` (loan link), `pos_customers` receivables directory, `credit_repayments` append-only collection ledger with customer/shift/user foreign keys and indexes
 - v37: multi-unit selling — `products.pack_units_json` (extra sellable units with their base-unit factors) and `sale_items.unit_factor_milliunits` (per-line snapshot of how many base units one billed unit contains, so deduction stays correct if the product's packs change later)
 - v38: pack-unit semantics flip (pre-release correction) — `unit` becomes the biggest unit, `pack_units_json` entries become smaller sub-units chained downward (each factor = count per unit above ×1000), and all stored quantities are counted in the smallest unit; existing `pack_units_json` values are cleared because the v37 format is indistinguishable and never shipped
+- v39: direct-purchase lines may be billed in any configured unit — `direct_purchase_lines.unit_factor_milliunits` snapshots the billed-unit → smallest-unit conversion per line (NULL marks pre-multi-unit rows, always billed in the biggest unit)
+- v40: POS sale → warehouse picklist link — `stores.auto_picklist` (per-store opt-in: POS sales auto-generate a picklist) and `picklists.sale_id` (which sale an auto picklist fulfils; NULL for manual lists). Sale fulfilment is derived at read time from the completed picklist — no `sales` column needed, and the flag is consistent on every device because picklists sync
+- v41: convergence fix — databases that reached v40 before `picklists.sale_id` was added to the same step re-run both v40 column guards idempotently so the picklists column is guaranteed present
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step

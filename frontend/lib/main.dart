@@ -1157,9 +1157,9 @@ class _MainLayoutState extends State<MainLayout> {
         currentUser: user,
       ),
     );
-    // Warehouse Picklists: independent of Sales/Register/Finance. Shown when
-    // the account holds either warehouse tick (create or fill); the screen
-    // renders only the job that account is allowed to do, owner sees both.
+    // Warehouse Picklists: independent of Sales/Register/Finance. Picklists
+    // arrive automatically from POS sales, so the tab is a single fill queue
+    // shown when the account holds either warehouse tick.
     if (user.can(FeatureDef.warehouse) || user.can(FeatureDef.warehouseFill)) {
       final def = kFeatures.firstWhere((f) => f.key == FeatureDef.warehouse);
       entries.add(

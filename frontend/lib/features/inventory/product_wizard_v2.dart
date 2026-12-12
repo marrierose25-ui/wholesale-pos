@@ -383,16 +383,13 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   String? _derivedPriceHint(int packIndex) {
     final packs = _packUnits;
     if (packIndex >= packs.length) return null;
-    final sellingMinor = MoneyUtils.stringToMinorUnits(
-      _sellingController.text,
-    );
+    final sellingMinor = MoneyUtils.stringToMinorUnits(_sellingController.text);
     if (sellingMinor == null) return null;
     final unitIndex = packIndex + 1;
     final perBilled = Product.unitFactorMilliunitsForChain(unitIndex, packs);
     final perBiggest = Product.unitFactorMilliunitsForChain(0, packs);
     if (perBilled <= 0 || perBiggest <= 0) return null;
-    final derived =
-        (sellingMinor * perBilled + perBiggest ~/ 2) ~/ perBiggest;
+    final derived = (sellingMinor * perBilled + perBiggest ~/ 2) ~/ perBiggest;
     return 'Auto: ${MoneyUtils.minorUnitsToString(derived)} per '
         '${packs[packIndex].unit}';
   }
@@ -405,7 +402,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     if (existing == null) return null;
     final oldFactors = [for (final p in existing.packUnits) p.factorMilliunits];
     final newFactors = [for (final p in _packUnits) p.factorMilliunits];
-    final unchanged = oldFactors.length == newFactors.length &&
+    final unchanged =
+        oldFactors.length == newFactors.length &&
         List.generate(
           oldFactors.length,
           (i) => oldFactors[i] == newFactors[i],
@@ -429,8 +427,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         hasHistory = (await ops.getMovements(
           productId: existing.id,
           limit: 1,
-        ))
-            .isNotEmpty;
+        )).isNotEmpty;
       } catch (_) {
         // Same best-effort posture as the stock check.
       }
@@ -654,9 +651,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     if (_saving) return;
     if (!_step2Valid) {
       setState(() {
-        _step2Error = _editing
-            ? 'Enter a valid SKU.'
-            : 'Enter a valid reorder quantity and assign at least one store. Use 0 for a zero-stock association.';
+        _step2Error = _editing ? 'Enter a valid SKU.' : 'Enter a valid reorder quantity and assign at least one store. Use 0 for a zero-stock association.';
       });
       return;
     }
@@ -735,10 +730,14 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         boughtPriceMinorUnits: MoneyUtils.stringToMinorUnits(
           _boughtController.text,
         )!,
-        imageData: _images.firstWhere((image) => image != null, orElse: () => null),
+        imageData: _images.firstWhere(
+          (image) => image != null,
+          orElse: () => null,
+        ),
         imageId: _images.indexWhere((image) => image != null) < 0
             ? null
-            : (_imageIds[_images.indexWhere((image) => image != null)] ?? 'primary'),
+            : (_imageIds[_images.indexWhere((image) => image != null)] ??
+                  'primary'),
         isActive: true,
         createdAt: now,
         updatedAt: now,
@@ -749,8 +748,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       // unit chain to smallest-unit stock milliunits.
       int toStockMilliunits(int enteredMilliunits, [int unitIndex = 0]) =>
           (enteredMilliunits * product.unitFactorMilliunitsAt(unitIndex) +
-                  500) ~/
-              1000;
+              500) ~/
+          1000;
 
       // Spec: one Reorder Quantity applies to every added warehouse row and
       // is quoted in the biggest unit.
@@ -825,38 +824,38 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         if (!didPop) _handleBack();
       },
       child: Scaffold(
-      backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: AppDesign.bgElevated,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
-          onPressed: _handleBack,
+        backgroundColor: AppDesign.bg,
+        appBar: AppBar(
+          backgroundColor: AppDesign.bgElevated,
+          elevation: 0,
+          leading: IconButton(
+            icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
+            onPressed: _handleBack,
+          ),
+          title: Text(
+            _titles[_step],
+            style: TextStyle(
+              color: AppDesign.textHi,
+              fontSize: 16.5,
+              fontWeight: FontWeight.w600,
+              fontFamily: AppDesign.fontBody,
+            ),
+          ),
+          centerTitle: true,
         ),
-        title: Text(
-          _titles[_step],
-          style: TextStyle(
-            color: AppDesign.textHi,
-            fontSize: 16.5,
-            fontWeight: FontWeight.w600,
-            fontFamily: AppDesign.fontBody,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                  child: _step == 0 ? _buildStep1() : _buildStep2(),
+                ),
+              ),
+              _buildFooter(),
+            ],
           ),
         ),
-        centerTitle: true,
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-                child: _step == 0 ? _buildStep1() : _buildStep2(),
-              ),
-            ),
-            _buildFooter(),
-          ],
-        ),
-      ),
       ),
     );
   }
@@ -1080,7 +1079,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           'leave the price empty to charge a proportional share of the '
           'biggest-unit price. Selling any unit deducts the right amount '
           'of stock.',
-          style: TextStyle(color: AppDesign.textFaint, fontSize: 12, height: 1.35),
+          style: TextStyle(
+            color: AppDesign.textFaint,
+            fontSize: 12,
+            height: 1.35,
+          ),
         ),
         const SizedBox(height: 8),
         for (var i = 0; i < _packRows.length; i++) _buildPackRow(i),
@@ -1088,11 +1091,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
             onPressed: () => setState(() => _packRows.add(_PackUnitRow())),
-            icon: Icon(
-              CupertinoIcons.add,
-              size: 14,
-              color: AppDesign.accent,
-            ),
+            icon: Icon(CupertinoIcons.add, size: 14, color: AppDesign.accent),
             label: Text(
               'Add smaller unit',
               style: TextStyle(
@@ -1136,8 +1135,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     final parent = index == 0
         ? (_effectiveUnit.isEmpty ? 'unit' : _effectiveUnit)
         : (_packRows[index - 1].unitController.text.trim().isEmpty
-            ? 'unit'
-            : _packRows[index - 1].unitController.text.trim());
+              ? 'unit'
+              : _packRows[index - 1].unitController.text.trim());
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
@@ -1199,9 +1198,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             controller: row.priceController,
             hint:
                 'Price per ${row.unitController.text.trim().isEmpty ? 'unit' : row.unitController.text.trim()} (optional — auto)',
-            keyboardType: const TextInputType.numberWithOptions(
-              decimal: true,
-            ),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
             ],
@@ -1228,84 +1225,76 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   /// Spec edit-only Status dropdown: green check `Active` / red cross
   /// `Inactive`, colored text on the selected option.
   Widget _buildStatusDropdown() {
-    return PopupMenuButton<bool>(
-      onSelected: (active) => setState(() => _isActive = active),
-      itemBuilder: (_) => [
-        PopupMenuItem(
-          value: true,
-          child: Row(
-            children: [
-              Icon(
-                CupertinoIcons.checkmark_circle_fill,
-                size: 18,
-                color: AppDesign.success,
-              ),
-              const SizedBox(width: 10),
-              Text(
-                'Active',
-                style: TextStyle(
+    return Builder(
+      builder: (anchorContext) => Pressable(
+        onTap: () async {
+          final picked = await showAnchoredPanel<bool>(
+            context: anchorContext,
+            panelBuilder: (panelContext, close) => AnchoredOptionsPanel<bool>(
+              options: [
+                AnchoredOption(
+                  value: true,
+                  title: 'Active',
                   color: AppDesign.success,
-                  fontWeight: FontWeight.w600,
+                  leading: Icon(
+                    CupertinoIcons.checkmark_circle_fill,
+                    size: 16,
+                    color: AppDesign.success,
+                  ),
+                  selected: _isActive,
                 ),
-              ),
-            ],
+                AnchoredOption(
+                  value: false,
+                  title: 'Inactive',
+                  color: AppDesign.danger,
+                  leading: Icon(
+                    CupertinoIcons.xmark_circle_fill,
+                    size: 16,
+                    color: AppDesign.danger,
+                  ),
+                  selected: !_isActive,
+                ),
+              ],
+              close: close,
+            ),
+          );
+          if (picked != null) setState(() => _isActive = picked);
+        },
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: AppDesign.cardSoft,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppDesign.stroke),
           ),
-        ),
-        PopupMenuItem(
-          value: false,
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                CupertinoIcons.xmark_circle_fill,
-                size: 18,
-                color: AppDesign.danger,
+                _isActive
+                    ? CupertinoIcons.checkmark_circle_fill
+                    : CupertinoIcons.xmark_circle_fill,
+                size: 16,
+                color: _isActive ? AppDesign.success : AppDesign.danger,
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Text(
-                'Inactive',
+                _isActive ? 'Active' : 'Inactive',
                 style: TextStyle(
-                  color: AppDesign.danger,
+                  color: _isActive ? AppDesign.success : AppDesign.danger,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
               ),
+              const SizedBox(width: 6),
+              Icon(
+                CupertinoIcons.chevron_down,
+                size: 14,
+                color: AppDesign.textLo,
+              ),
             ],
           ),
-        ),
-      ],
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: AppDesign.cardSoft,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppDesign.stroke),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              _isActive
-                  ? CupertinoIcons.checkmark_circle_fill
-                  : CupertinoIcons.xmark_circle_fill,
-              size: 16,
-              color: _isActive ? AppDesign.success : AppDesign.danger,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              _isActive ? 'Active' : 'Inactive',
-              style: TextStyle(
-                color: _isActive ? AppDesign.success : AppDesign.danger,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Icon(
-              CupertinoIcons.chevron_down,
-              size: 14,
-              color: AppDesign.textLo,
-            ),
-          ],
         ),
       ),
     );
@@ -1326,11 +1315,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              CupertinoIcons.photo,
-              size: 18,
-              color: AppDesign.textHi,
-            ),
+            Icon(CupertinoIcons.photo, size: 18, color: AppDesign.textHi),
             const SizedBox(width: 8),
             Text(
               'Upload Image',
@@ -1403,8 +1388,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       children: [
         // Additional Information — expandable panel per spec
         Pressable(
-          onTap: () =>
-              setState(() => _additionalInfoExpanded = !_additionalInfoExpanded),
+          onTap: () => setState(
+            () => _additionalInfoExpanded = !_additionalInfoExpanded,
+          ),
           child: Container(
             height: 44,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -1606,9 +1592,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
               if (i < _qtyRows.length - 1) const SizedBox(height: 10),
             ],
           if (!_editing &&
-              _stores.any(
-                (s) => !_qtyRows.any((r) => r.storeId == s.id),
-              )) ...[
+              _stores.any((s) => !_qtyRows.any((r) => r.storeId == s.id))) ...[
             const SizedBox(height: 10),
             _buildAddQuantityButton(),
           ],
@@ -1656,8 +1640,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   /// round trash button. Edit mode renders the stocked stores read-only.
   Widget _buildQtyRow(_StoreQtyRow row) {
     if (_editing) {
-      final store = row.store ??
-          _stores.where((s) => s.id == row.storeId).firstOrNull;
+      final store =
+          row.store ?? _stores.where((s) => s.id == row.storeId).firstOrNull;
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
@@ -1689,9 +1673,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     }
 
     final available = _availableStoresFor(row);
-    final selectedStore = _stores
-        .where((s) => s.id == row.storeId)
-        .firstOrNull;
+    final selectedStore = _stores.where((s) => s.id == row.storeId).firstOrNull;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -1702,57 +1684,62 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       child: Row(
         children: [
           // Warehouse dropdown
-          PopupMenuButton<String>(
-            onSelected: (id) => setState(() => row.storeId = id),
-            itemBuilder: (_) => [
-              for (final s in available)
-                PopupMenuItem(
-                  value: s.id,
-                  child: Text(
-                    s.name,
-                    style: TextStyle(color: AppDesign.textHi, fontSize: 13),
-                  ),
+          Builder(
+            builder: (anchorContext) => Pressable(
+              onTap: () async {
+                final picked = await showAnchoredPanel<String>(
+                  context: anchorContext,
+                  panelBuilder: (panelContext, close) =>
+                      AnchoredOptionsPanel<String>(
+                        options: [
+                          for (final s in available)
+                            AnchoredOption(
+                              value: s.id,
+                              title: s.name,
+                              selected: s.id == row.storeId,
+                            ),
+                        ],
+                        close: close,
+                      ),
+                );
+                if (picked != null) setState(() => row.storeId = picked);
+              },
+              child: Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: AppDesign.cardSoft,
+                  borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+                  border: Border.all(color: AppDesign.stroke),
                 ),
-            ],
-            child: Container(
-              height: 40,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: AppDesign.cardSoft,
-                borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-                border: Border.all(color: AppDesign.stroke),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    CupertinoIcons.bag,
-                    size: 14,
-                    color: AppDesign.textLo,
-                  ),
-                  const SizedBox(width: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 140),
-                    child: Text(
-                      selectedStore?.name ?? 'Select Warehouse',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: selectedStore == null
-                            ? AppDesign.textFaint
-                            : AppDesign.textHi,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(CupertinoIcons.bag, size: 14, color: AppDesign.textLo),
+                    const SizedBox(width: 6),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 140),
+                      child: Text(
+                        selectedStore?.name ?? 'Select Warehouse',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: selectedStore == null
+                              ? AppDesign.textFaint
+                              : AppDesign.textHi,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    CupertinoIcons.chevron_down,
-                    size: 12,
-                    color: AppDesign.textLo,
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    Icon(
+                      CupertinoIcons.chevron_down,
+                      size: 12,
+                      color: AppDesign.textLo,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1824,40 +1811,48 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   Widget _buildQtyUnitPicker(_StoreQtyRow row) {
     final labels = _entryUnitLabels;
     final selected = row.billedUnitLabel ?? labels.first;
-    return PopupMenuButton<String>(
-      onSelected: (label) => setState(() => row.billedUnitLabel = label),
-      itemBuilder: (_) => [
-        for (final label in labels)
-          PopupMenuItem(
-            value: label,
-            child: Text(
-              label,
-              style: TextStyle(color: AppDesign.textHi, fontSize: 12.5),
+    return Builder(
+      builder: (anchorContext) => Pressable(
+        onTap: () async {
+          final picked = await showAnchoredPanel<String>(
+            context: anchorContext,
+            panelBuilder: (panelContext, close) => AnchoredOptionsPanel<String>(
+              options: [
+                for (final label in labels)
+                  AnchoredOption(
+                    value: label,
+                    title: label,
+                    selected: label == selected,
+                  ),
+              ],
+              close: close,
             ),
+          );
+          if (picked != null) setState(() => row.billedUnitLabel = picked);
+        },
+        child: Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: AppDesign.cardSoft,
+            borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+            border: Border.all(color: AppDesign.stroke),
           ),
-      ],
-      child: Container(
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          color: AppDesign.cardSoft,
-          borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-          border: Border.all(color: AppDesign.stroke),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              selected,
-              style: TextStyle(color: AppDesign.textHi, fontSize: 12.5),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              CupertinoIcons.chevron_down,
-              size: 12,
-              color: AppDesign.textLo,
-            ),
-          ],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                selected,
+                style: TextStyle(color: AppDesign.textHi, fontSize: 12.5),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                CupertinoIcons.chevron_down,
+                size: 12,
+                color: AppDesign.textLo,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1869,8 +1864,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     if (_editing || !_skuCounterReady) return;
     setState(() {
       _nextSkuNumber++;
-      _skuController.text =
-          'SKU-${_nextSkuNumber.toString().padLeft(5, '0')}';
+      _skuController.text = 'SKU-${_nextSkuNumber.toString().padLeft(5, '0')}';
     });
   }
 }

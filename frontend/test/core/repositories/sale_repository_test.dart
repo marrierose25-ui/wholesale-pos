@@ -478,4 +478,129 @@ void main() {
       );
     });
   });
+
+  group('auto picklist', () {
+    test(
+      'a sale at an auto-picklist store generates a linked warehouse picklist',
+      () async {
+        await db.update(
+          'stores',
+          {'auto_picklist': 1},
+          where: 'id = ?',
+          whereArgs: ['store-1'],
+        );
+        final sale = buildSale(
+          id: 'sale-auto-1',
+          receiptNumber: 'REC-A1',
+          totalMinorUnits: 10000,
+          customerName: 'Kebede Trading',
+          items: [
+            sellableSaleItem(
+              id: 'item-a1',
+              saleId: 'sale-auto-1',
+              productName: 'Sugar',
+              unitPriceMinorUnits: 5000,
+              billingQuantityMilliunits: 2000,
+              lineTotalMinorUnits: 10000,
+            ),
+          ],
+        );
+
+        await repository.saveSale(sale);
+
+        final picklists = await db.query('picklists');
+        expect(picklists, hasLength(1));
+        expect(picklists.single['sale_id'], 'sale-auto-1');
+        expect(picklists.single['customer_name'], 'Kebede Trading');
+        expect(picklists.single['status'], 'PENDING');
+
+        final lines = await db.query('picklist_items');
+        expect(lines, hasLength(1));
+        expect(lines.single['product_name'], 'Sugar');
+        expect(lines.single['requested_qty'], 2);
+        expect(lines.single['unit'], 'piece');
+        expect(lines.single['unit_price_minor_units'], 5000);
+      },
+    );
+
+    test('a sale at a store without auto-picklist creates no picklist', () async {
+      final sale = buildSale(
+        id: 'sale-auto-2',
+        receiptNumber: 'REC-A2',
+        totalMinorUnits: 5000,
+        items: [
+          sellableSaleItem(
+            id: 'item-a2',
+            saleId: 'sale-auto-2',
+            productName: 'Sugar',
+            unitPriceMinorUnits: 5000,
+            billingQuantityMilliunits: 1000,
+            lineTotalMinorUnits: 5000,
+          ),
+        ],
+      );
+
+      await repository.saveSale(sale);
+
+      expect(await db.query('picklists'), isEmpty);
+    });
+
+    test(
+      'completing the auto picklist stamps the sale as warehouse-fulfilled',
+      () async {
+        await db.update(
+          'stores',
+          {'auto_picklist': 1},
+          where: 'id = ?',
+          whereArgs: ['store-1'],
+        );
+        final sale = buildSale(
+          id: 'sale-auto-3',
+          receiptNumber: 'REC-A3',
+          totalMinorUnits: 5000,
+          items: [
+            sellableSaleItem(
+              id: 'item-a3',
+              saleId: 'sale-auto-3',
+              productName: 'Sugar',
+              unitPriceMinorUnits: 5000,
+              billingQuantityMilliunits: 1000,
+              lineTotalMinorUnits: 5000,
+            ),
+          ],
+        );
+        await repository.saveSale(sale);
+
+        final picklists = await SqflitePicklistRepository(db).getPicklists();
+        expect(picklists, hasLength(1));
+        final picklist = picklists.single;
+        final lines = await SqflitePicklistRepository(db).getItems(
+          picklist.id,
+        );
+        expect(lines, hasLength(1));
+
+        // Fulfil every line → the header derives COMPLETED.
+        await SqflitePicklistRepository(db).updateItemQuantities(
+          picklist.id,
+          [
+            PicklistItem(
+              id: lines.single.id,
+              picklistId: picklist.id,
+              productName: lines.single.productName,
+              requestedQty: lines.single.requestedQty,
+              takenQty: lines.single.requestedQty,
+              unit: lines.single.unit,
+              unitPriceMinorUnits: lines.single.unitPriceMinorUnits,
+              lineTotalMinorUnits: lines.single.lineTotalMinorUnits,
+              updatedAt: DateTime.now(),
+            ),
+          ],
+        );
+
+        final sales = await repository.getSales();
+        final fulfilled = sales.firstWhere((s) => s.id == 'sale-auto-3');
+        expect(fulfilled.warehouseFulfilledAt, isNotNull);
+      },
+    );
+  });
 }

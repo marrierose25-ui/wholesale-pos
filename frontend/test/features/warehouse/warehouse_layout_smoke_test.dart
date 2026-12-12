@@ -9,19 +9,16 @@ import 'package:wholesale_pos_app/features/warehouse/picklist_detail_screen.dart
 import 'package:wholesale_pos_app/features/warehouse/warehouse_history_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
 
-// Layout and behaviour guard for the redesigned Warehouse flow: the shop
-// worker's New List form, the warehouse worker's tick-box fill screen, the
-// permission split between "new" and "to fill", and the date -> customer ->
-// taken history drill-down. Renders at a real phone width and a desktop width
-// and fails on any RenderFlex overflow.
+// Layout and behaviour guard for the Warehouse flow: the single fill queue
+// (picklists now arrive from POS sales), the tick-box fill screen, and the
+// date -> customer -> taken history drill-down. Renders at a real phone width
+// and a desktop width and fails on any RenderFlex overflow.
 class _FakeRepo implements PicklistRepository {
   _FakeRepo({
-    this.customers = const [],
     this.picklists = const [],
     this.items = const [],
   });
 
-  final List<PicklistCustomer> customers;
   final List<Picklist> picklists;
   List<PicklistItem> items;
   bool toggled = false;
@@ -33,7 +30,7 @@ class _FakeRepo implements PicklistRepository {
   String? deletedPicklistId;
 
   @override
-  Future<List<PicklistCustomer>> getCustomers() async => customers;
+  Future<List<PicklistCustomer>> getCustomers() async => const [];
 
   @override
   Future<List<PicklistItem>> getItems(String picklistId) async {
@@ -163,131 +160,6 @@ Future<void> _pump(WidgetTester tester, Widget home, Size size) async {
 }
 
 void main() {
-  testWidgets('create list is a two-step screen with an empty quantity', (
-    tester,
-  ) async {
-    final repo = _FakeRepo(
-      customers: [
-        PicklistCustomer(
-          id: 'c1',
-          name: 'Aymen',
-          createdAt: DateTime(2026, 11, 6),
-        ),
-      ],
-    );
-    await _pump(
-      tester,
-      WarehouseScreen(
-        repository: repo,
-        currentUser: _staff([FeatureDef.warehouse]),
-      ),
-      const Size(390, 844),
-    );
-    await tester.pumpAndSettle();
-
-    // Step one: the + opens the customer step, not the product form.
-    await tester.tap(find.byIcon(CupertinoIcons.plus));
-    await tester.pumpAndSettle();
-    expect(find.text('Step 1 of 2'), findsOneWidget);
-    expect(find.text('Select Customer'), findsOneWidget);
-    expect(find.text('Next'), findsOneWidget);
-
-    await tester.tap(find.text('Next'));
-    await tester.pump();
-    expect(find.text('Choose a customer.'), findsOneWidget);
-
-    await tester.tap(find.text('Select Customer'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Aymen').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Next'));
-    await tester.pumpAndSettle();
-
-    // Step two: item detail with an explicit quantity, never a default 1.
-    expect(find.text('Step 2 of 2'), findsOneWidget);
-    expect(find.text('Send to Warehouse'), findsOneWidget);
-    expect(find.text('Karton'), findsOneWidget);
-
-    final fields = find.byType(TextField);
-    expect(tester.widget<TextField>(fields.at(1)).controller?.text, isEmpty);
-
-    await tester.enterText(fields.at(0), 'Sugar');
-    await tester.enterText(fields.at(1), '5');
-    await tester.enterText(fields.at(2), '45.50');
-    await tester.pump();
-
-    expect(find.text('227.50 Br'), findsNWidgets(2));
-
-    // The unit is a fixed-choice dropdown, not a text field.
-    await tester.tap(find.text('Karton').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Derzen').last);
-    await tester.pumpAndSettle();
-    expect(find.text('Derzen'), findsOneWidget);
-
-    await tester.tap(find.text('Add Product'));
-    await tester.pumpAndSettle();
-    expect(find.text('PRODUCT 2'), findsOneWidget);
-
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('shop worker sends the unit and quantities to the repository', (
-    tester,
-  ) async {
-    final repo = _FakeRepo(
-      customers: [
-        PicklistCustomer(
-          id: 'c1',
-          name: 'Aymen',
-          createdAt: DateTime(2026, 11, 6),
-        ),
-      ],
-    );
-    await _pump(
-      tester,
-      WarehouseScreen(
-        repository: repo,
-        currentUser: _staff([FeatureDef.warehouse]),
-      ),
-      const Size(390, 844),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byIcon(CupertinoIcons.plus));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Select Customer'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Aymen').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Next'));
-    await tester.pumpAndSettle();
-
-    final fields = find.byType(TextField);
-    await tester.enterText(fields.at(0), 'Sugar');
-    await tester.enterText(fields.at(1), '5');
-    await tester.enterText(fields.at(2), '45.50');
-    await tester.pump();
-
-    await tester.tap(find.text('Karton').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Derzen').last);
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Send to Warehouse'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Step 2 of 2'), findsNothing);
-    expect(repo.createdHeader?.customerName, 'Aymen');
-    expect(repo.createdItems, hasLength(1));
-    final line = repo.createdItems!.single;
-    expect(line.productName, 'Sugar');
-    expect(line.requestedQty, 5);
-    expect(line.unit, 'Derzen');
-    expect(line.unitPriceMinorUnits, 4550);
-    expect(line.lineTotalMinorUnits, 22750);
-  });
-
   testWidgets('completed list shows ticked boxes and hides money', (
     tester,
   ) async {
@@ -337,7 +209,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('shop worker sees only the New List screen', (tester) async {
+  testWidgets('warehouse tick now opens the same fill queue', (tester) async {
     final repo = _FakeRepo(
       picklists: [_picklist(id: 'p1', customer: 'Open Order')],
     );
@@ -351,13 +223,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('New List'), findsOneWidget);
-    // The action is now a single large + circle, not a labelled card.
-    expect(find.byIcon(CupertinoIcons.plus), findsOneWidget);
-    expect(find.text('Lists to fill'), findsNothing);
-    // History is read-only and available to the shop side too (with money).
-    expect(find.text('History'), findsOneWidget);
+    // Manual creation is gone: no + button, no mode switch — just the queue.
+    expect(find.text('Lists to fill'), findsOneWidget);
+    expect(find.text('Open Order'), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.plus), findsNothing);
     expect(find.text('To Fill'), findsNothing);
+    expect(find.text('New List'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -413,6 +284,10 @@ void main() {
     expect(find.text('Finished Order'), findsNothing);
     expect(find.text('NEW LIST'), findsNothing);
     expect(find.textContaining('Br'), findsNothing);
+    // History lives in the app-bar overflow menu now.
+    expect(find.text('History'), findsNothing);
+    await tester.tap(find.byTooltip('Warehouse options'));
+    await tester.pumpAndSettle();
     expect(find.text('History'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -446,6 +321,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // History is opened with money on for a fill-only worker too.
+    await tester.tap(find.byTooltip('Warehouse options'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('6 November 2026'));
@@ -459,9 +336,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('owner gets a switch between filling and creating', (
-    tester,
-  ) async {
+  testWidgets('owner sees the same single fill queue', (tester) async {
     final repo = _FakeRepo(
       picklists: [_picklist(id: 'p1', customer: 'Open Order')],
     );
@@ -472,15 +347,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('To Fill'), findsOneWidget);
     expect(find.text('Lists to fill'), findsOneWidget);
-
-    await tester.tap(find.text('New List'));
-    await tester.pumpAndSettle();
-    // The mode switch itself has an add icon; the body's large + circle is the
-    // second one.
-    expect(find.byIcon(CupertinoIcons.plus), findsNWidgets(2));
-    expect(find.text('Lists to fill'), findsNothing);
+    expect(find.text('Open Order'), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.plus), findsNothing);
+    expect(find.text('To Fill'), findsNothing);
+    expect(find.text('New List'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -647,7 +518,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+    // The card's own ⋯ menu (the app bar has one too — target by tooltip).
+    await tester.tap(find.byTooltip('List actions'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete list'));
     await tester.pumpAndSettle();

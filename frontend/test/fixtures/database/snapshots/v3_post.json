@@ -1,5 +1,5 @@
 {
-  "user_version": 39,
+  "user_version": 41,
   "tables": {
     "audit_logs": {
       "sql": "CREATE TABLE audit_logs (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)",
@@ -1260,7 +1260,7 @@
       "unique_constraints": []
     },
     "picklists": {
-      "sql": "CREATE TABLE picklists (id TEXT PRIMARY KEY, customer_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)",
+      "sql": "CREATE TABLE picklists (id TEXT PRIMARY KEY, customer_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, sale_id TEXT)",
       "columns": [
         {
           "name": "id",
@@ -1310,10 +1310,27 @@
           "not_null": 0,
           "default": null,
           "primary_key": 0
+        },
+        {
+          "name": "sale_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
         }
       ],
       "foreign_keys": [],
-      "indexes": [],
+      "indexes": [
+        {
+          "name": "picklists_sale_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "sale_id"
+          ],
+          "sql": "CREATE INDEX picklists_sale_id ON picklists(sale_id)"
+        }
+      ],
       "unique_constraints": []
     },
     "pos_customers": {
@@ -3008,7 +3025,7 @@
       "unique_constraints": []
     },
     "stores": {
-      "sql": "CREATE TABLE stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, pos_direct_deduction INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1)), code TEXT)",
+      "sql": "CREATE TABLE stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, pos_direct_deduction INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1)), auto_picklist INTEGER NOT NULL DEFAULT 0 CHECK (auto_picklist IN (0, 1)), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, code TEXT)",
       "columns": [
         {
           "name": "id",
@@ -3022,6 +3039,20 @@
           "type": "TEXT",
           "not_null": 1,
           "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "pos_direct_deduction",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
+          "primary_key": 0
+        },
+        {
+          "name": "auto_picklist",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
           "primary_key": 0
         },
         {
@@ -3043,13 +3074,6 @@
           "type": "TEXT",
           "not_null": 0,
           "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "pos_direct_deduction",
-          "type": "INTEGER",
-          "not_null": 1,
-          "default": "0",
           "primary_key": 0
         },
         {

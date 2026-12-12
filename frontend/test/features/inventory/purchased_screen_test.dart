@@ -545,7 +545,9 @@ final _testYesterday = _testToday.subtract(const Duration(days: 1));
 final _testLastWeek = _testToday.subtract(const Duration(days: 5));
 // A date within "This Month" (Nov 1–Dec 31 for Dec 6) but outside "This Week"
 // (7 days back = Nov 29). 10 days ago = Nov 26 fits both.
-final _testOlder = _testToday.subtract(const Duration(days: 10));
+// Middle of the previous calendar month: always outside "This Month" and
+// older than 7 days, regardless of which day of the month the suite runs.
+final _testOlder = DateTime(_testNow.year, _testNow.month - 1, 15);
 
 Supplier _supplier(String id, String name, {bool archived = false}) => Supplier(
   id: id,

@@ -158,7 +158,12 @@ DirectPurchase _directPurchase(String id, DateTime at) {
   );
 }
 
-DirectPurchaseLine _directLine(String purchaseId, int qtyMilli, int cost) {
+DirectPurchaseLine _directLine(
+  String purchaseId,
+  int qtyMilli,
+  int cost, {
+  int? unitFactorMilliunits,
+}) {
   return DirectPurchaseLine(
     id: 'dl-$purchaseId',
     purchaseId: purchaseId,
@@ -168,6 +173,7 @@ DirectPurchaseLine _directLine(String purchaseId, int qtyMilli, int cost) {
     unit: 'kg',
     quantityMilliunits: qtyMilli,
     unitCostMinorUnits: cost,
+    unitFactorMilliunits: unitFactorMilliunits,
   );
 }
 
@@ -191,12 +197,13 @@ Widget _screen({
   PurchaseReceiptRepository? receipts,
   DirectPurchaseRepository? purchases,
   StockOperationsRepository? stockOps,
+  Product? product,
 }) {
-  final product = _product();
+  final p = product ?? _product();
   return MaterialApp(
     home: ItemDetailScreen(
-      product: product,
-      repository: _FakeInventory([_item(product)], [_store()]),
+      product: p,
+      repository: _FakeInventory([_item(p)], [_store()]),
       stockOperationsRepository: stockOps,
       purchaseReceiptRepository: receipts,
       directPurchaseRepository: purchases,
@@ -266,6 +273,71 @@ void main() {
     expect(find.text('Birr 50.00'), findsOneWidget);
   });
 
+  testWidgets('Buying Price averages per biggest unit for multi-unit '
+      'products', (tester) async {
+    // Carton = 6 Pieces. Purchases: 1 carton @ 120.00 billed in cartons
+    // (factor 6000) + 3 pieces @ 20.00 billed in pieces (factor 1000).
+    // Per stock unit: (12000*1000*? ...) — total cost 120.00+60.00=180.00
+    // over 9 pieces -> 20.00/piece -> 120.00/carton. The card must show
+    // the per-carton figure, matching the catalog price basis, not the
+    // per-piece 20.00.
+    final now = DateTime(2026, 1, 1);
+    final product = Product(
+      id: 'p2',
+      name: 'Soda',
+      code: 'SKU-2',
+      unit: 'Carton',
+      packUnits: const [
+        ProductPackUnit(unit: 'Piece', factorMilliunits: 6000),
+      ],
+      sellingPriceMinorUnits: 15000,
+      boughtPriceMinorUnits: 11000,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await tester.pumpWidget(
+      _screen(
+        product: product,
+        purchases: _FakeDirectPurchases([
+          _directPurchase('dp1', DateTime(2026, 1, 3)),
+          _directPurchase('dp2', DateTime(2026, 1, 4)),
+        ], {
+          'dp1': [
+            DirectPurchaseLine(
+              id: 'dl-carton',
+              purchaseId: 'dp1',
+              lineNo: 1,
+              productId: 'p2',
+              productName: 'Soda',
+              unit: 'Carton',
+              quantityMilliunits: 1000,
+              unitCostMinorUnits: 12000,
+              unitFactorMilliunits: 6000,
+            ),
+          ],
+          'dp2': [
+            DirectPurchaseLine(
+              id: 'dl-pieces',
+              purchaseId: 'dp2',
+              lineNo: 1,
+              productId: 'p2',
+              productName: 'Soda',
+              unit: 'Piece',
+              quantityMilliunits: 3000,
+              unitCostMinorUnits: 2000,
+              unitFactorMilliunits: 1000,
+            ),
+          ],
+        }),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 180.00 total / 9 pieces = 20.00/piece = 120.00/carton.
+    expect(find.text('Birr 120.00'), findsOneWidget);
+    expect(find.text('Birr 20.00'), findsNothing);
+  });
+
   testWidgets('General tab falls back to stored prices without history', (
     tester,
   ) async {
@@ -274,5 +346,12 @@ void main() {
 
     expect(find.text('Birr 888.00'), findsOneWidget);
     expect(find.text('Birr 999.00'), findsOneWidget);
+  });
+
+  testWidgets('the unused Weight row is not shown', (tester) async {
+    await tester.pumpWidget(_screen());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Weight'), findsNothing);
   });
 }

@@ -308,6 +308,84 @@ void main() {
       expect(signed, 50);
     });
 
+    test('getMovements hydrates sale partner and line pricing', () async {
+      final now = DateTime.now().toIso8601String();
+      await db.insert('devices', {
+        'id': 'device-1',
+        'name': 'PC',
+        'platform': 'Windows',
+      });
+      await db.insert('shifts', {
+        'id': 'shift-1',
+        'cashier_id': ownerId,
+        'opening_cash_minor_units': 0,
+        'status': 'CLOSED',
+        'opened_at': now,
+      });
+      await db.insert('pos_customers', {
+        'id': 'cust-1',
+        'name': 'Almaz Trading',
+        'created_at': now,
+      });
+      await db.insert('sales', {
+        'id': 'sale-1',
+        'receipt_number': 'REC-1',
+        'cashier_id': ownerId,
+        'device_id': 'device-1',
+        'shift_id': 'shift-1',
+        'customer_id': 'cust-1',
+        'subtotal_minor_units': 24000,
+        'discount_minor_units': 0,
+        'total_minor_units': 24000,
+        'amount_paid_minor_units': 24000,
+        'change_minor_units': 0,
+        'status': 'COMPLETED',
+        'created_at': now,
+      });
+      await db.insert('sale_items', {
+        'id': 'sale-item-1',
+        'sale_id': 'sale-1',
+        'product_id': 'prod-1',
+        'stock_store_id': 'store-a',
+        'product_name_snapshot': 'Berbere',
+        'unit_price_snapshot_minor_units': 12000,
+        'quantity_text': '2 Carton',
+        'billing_quantity_milliunits': 2000,
+        'unit_factor_milliunits': 6000,
+        'line_total_minor_units': 24000,
+      });
+      await db.insert('stock_movements', {
+        'id': 'mv-sale-1',
+        'sale_id': 'sale-1',
+        'sale_item_id': 'sale-item-1',
+        'kind': 'SALE_DEDUCTION',
+        'store_id': 'store-a',
+        'product_id': 'prod-1',
+        'quantity_milliunits': 12000,
+        'occurred_at': now,
+        'created_at': now,
+        'created_by': ownerId,
+        'status': 'PENDING',
+      });
+      await repo.postAdjustment(
+        storeId: 'store-a',
+        productId: 'prod-1',
+        deltaMilliunits: 100,
+        userId: ownerId,
+      );
+
+      final movements = await repo.getMovements(productId: 'prod-1');
+      final saleMovement = movements.singleWhere((m) => m.id == 'mv-sale-1');
+      expect(saleMovement.partnerName, 'Almaz Trading');
+      expect(saleMovement.quantityText, '2 Carton');
+      expect(saleMovement.unitPriceMinorUnits, 12000);
+      expect(saleMovement.lineTotalMinorUnits, 24000);
+
+      final adjustment = movements.singleWhere((m) => m.saleId == null);
+      expect(adjustment.partnerName, isNull);
+      expect(adjustment.unitPriceMinorUnits, isNull);
+    });
+
     test('getLowStock returns products at/below reorder threshold',
         () async {
       // prod-1: on_hand 10000 > reorder 2000 -> healthy, not listed.

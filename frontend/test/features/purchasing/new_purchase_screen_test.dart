@@ -195,6 +195,8 @@ class _FakeInventory implements InventoryRepository {
   @override
   Future<void> setStorePosDirectDeduction(String id, bool enabled) async {}
   @override
+  Future<void> setStoreAutoPicklist(String id, bool enabled) async {}
+  @override
   Future<void> deleteStore(String id) async {}
   @override
   Future<List<InventoryItem>> getInventory({String? storeId}) async => [];

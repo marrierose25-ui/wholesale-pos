@@ -175,6 +175,7 @@ export const ACTIONS: Record<string, Handler> = {
   search_pos_products: inventory.searchPosProducts,
   create_store: inventory.createStore,
   set_store_pos_deduction: inventory.setStorePosDeduction,
+  set_store_auto_picklist: inventory.setStoreAutoPicklist,
   delete_store: inventory.deleteStore,
   list_inventory: inventory.listInventory,
   list_product_images: inventory.listProductImages,

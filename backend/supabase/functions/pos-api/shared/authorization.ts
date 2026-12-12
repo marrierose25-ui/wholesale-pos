@@ -34,6 +34,7 @@ const OWNER_ONLY = new Set([
   "list_inventory_conflicts",
   "resolve_inventory_conflict",
   "set_store_pos_deduction",
+  "set_store_auto_picklist",
   // Account administration + credential/status mutations.
   "reset_password",
   "set_user_active",

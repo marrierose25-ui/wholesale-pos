@@ -86,9 +86,7 @@ class _SaleLine {
   String get billingUnit {
     final p = product;
     if (p == null) return '';
-    return p.unitLabelAt(
-      billedUnitIndex.clamp(0, p.unitOptionCount - 1),
-    );
+    return p.unitLabelAt(billedUnitIndex.clamp(0, p.unitOptionCount - 1));
   }
 
   /// Smallest-unit milliunits deducted per 1000 billed milliunits — the
@@ -108,9 +106,7 @@ class _SaleLine {
     if (p == null || p.unitOptionCount <= 1) {
       return p?.sellingPriceMinorUnits ?? 0;
     }
-    return p.priceForUnitIndex(
-      billedUnitIndex.clamp(0, p.unitOptionCount - 1),
-    );
+    return p.priceForUnitIndex(billedUnitIndex.clamp(0, p.unitOptionCount - 1));
   }
 
   /// Converts a billed quantity into base-unit milliunits — the same
@@ -227,44 +223,40 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
 
   /// Opens the credit-customer picker: existing directory entries plus a
   /// "new customer" row that collects name/phone inline.
-  Future<void> _pickCreditCustomer() async {
+  Future<void> _pickCreditCustomer(BuildContext anchorContext) async {
     final credit = widget.creditRepository;
     if (credit == null) return;
     if (!_creditCustomersLoaded) await _loadCreditCustomers();
-    if (!mounted) return;
-    final picked = await showModalBottomSheet<PosCustomer>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 8),
-              for (final c in _creditCustomers)
-                ListTile(
-                  leading: const Icon(CupertinoIcons.person),
-                  title: Text(c.name),
-                  subtitle: c.phone == null ? null : Text(c.phone!),
-                  onTap: () => Navigator.of(sheetContext).pop(c),
-                ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(CupertinoIcons.person_badge_plus),
-                title: const Text('New customer'),
-                onTap: () => Navigator.of(sheetContext).pop(
-                  PosCustomer(
-                    id: '',
-                    name: '',
-                    createdAt: _epochDate,
-                  ),
-                ),
+    if (!mounted || !anchorContext.mounted) return;
+    final newCustomer = PosCustomer(id: '', name: '', createdAt: _epochDate);
+    final picked = await showAnchoredPanel<PosCustomer>(
+      context: anchorContext,
+      panelBuilder: (panelContext, close) => AnchoredOptionsPanel<PosCustomer>(
+        options: [
+          for (final c in _creditCustomers)
+            AnchoredOption(
+              value: c,
+              title: c.name,
+              subtitle: c.phone,
+              leading: Icon(
+                CupertinoIcons.person,
+                size: 16,
+                color: AppDesign.textLo,
               ),
-              const SizedBox(height: 8),
-            ],
+              selected: _creditCustomer?.id == c.id,
+            ),
+          AnchoredOption(
+            value: newCustomer,
+            title: 'New customer',
+            leading: Icon(
+              CupertinoIcons.person_badge_plus,
+              size: 16,
+              color: AppDesign.accent,
+            ),
           ),
-        );
-      },
+        ],
+        close: close,
+      ),
     );
     if (picked == null || !mounted) return;
     if (picked.id.isNotEmpty) {
@@ -426,7 +418,8 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     // them: quantities are summed per product before comparing to stock.
     final requestedByProduct = <String, int>{};
     for (final row in _lines) {
-      final touched = row.match != null ||
+      final touched =
+          row.match != null ||
           row.quantity.text.trim().isNotEmpty ||
           row.price.text.trim().isNotEmpty;
       if (!touched) continue;
@@ -531,9 +524,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
 
   bool get _canPost {
     final reason = _reasonController.text.trim();
-    return _canNext &&
-        _loanRemainder != null &&
-        reason.isNotEmpty;
+    return _canNext && _loanRemainder != null && reason.isNotEmpty;
   }
 
   Future<void> _post() async {
@@ -568,7 +559,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
             final quantityText = billingUnit.isEmpty
                 ? MoneyUtils.milliunitsToString(quantityMilliunits)
                 : '${MoneyUtils.milliunitsToString(quantityMilliunits)} '
-                    '$billingUnit';
+                      '$billingUnit';
             return SaleItem(
               id: _uuid.v4(),
               saleId: saleId,
@@ -849,16 +840,16 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   }
 
   Widget _sectionLabel(String text) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: AppDesign.textLo,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(
+      text,
+      style: TextStyle(
+        color: AppDesign.textLo,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
 
   // -- Selling store ----------------------------------------------------
 
@@ -868,46 +859,50 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _sectionLabel('Selling Store'),
-        Pressable(
-          onTap: _busy ? null : _pickStore,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: AppDesign.card,
-              borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-              border: Border.all(
-                color: store == null ? AppDesign.accent : AppDesign.stroke,
-              ),
-              boxShadow: AppDesign.cardShadow(),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  CupertinoIcons.house,
-                  size: 18,
-                  color: store == null ? AppDesign.textFaint : AppDesign.accent,
+        Builder(
+          builder: (anchorContext) => Pressable(
+            onTap: _busy ? null : () => _pickStore(anchorContext),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppDesign.card,
+                borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+                border: Border.all(
+                  color: store == null ? AppDesign.accent : AppDesign.stroke,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    store?.name ?? 'Select Store',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: store == null
-                          ? AppDesign.textFaint
-                          : AppDesign.textHi,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
+                boxShadow: AppDesign.cardShadow(),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    CupertinoIcons.house,
+                    size: 18,
+                    color: store == null
+                        ? AppDesign.textFaint
+                        : AppDesign.accent,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      store?.name ?? 'Select Store',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: store == null
+                            ? AppDesign.textFaint
+                            : AppDesign.textHi,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-                Icon(
-                  CupertinoIcons.chevron_down,
-                  size: 14,
-                  color: AppDesign.textLo,
-                ),
-              ],
+                  Icon(
+                    CupertinoIcons.chevron_down,
+                    size: 14,
+                    color: AppDesign.textLo,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -923,10 +918,20 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     );
   }
 
-  Future<void> _pickStore() async {
-    final picked = await showCupertinoModalPopup<PosSellableStore>(
-      context: context,
-      builder: (_) => _StorePickerSheet(stores: _stores, selected: _store),
+  Future<void> _pickStore(BuildContext anchorContext) async {
+    final picked = await showAnchoredPanel<PosSellableStore>(
+      context: anchorContext,
+      panelBuilder: (context, close) => AnchoredOptionsPanel<PosSellableStore>(
+        options: [
+          for (final s in _stores)
+            AnchoredOption(
+              value: s,
+              title: s.name,
+              selected: _store?.id == s.id,
+            ),
+        ],
+        close: close,
+      ),
     );
     if (picked == null || !mounted) return;
     if (picked.id != _store?.id) _onStorePicked(picked);
@@ -984,8 +989,8 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
           textAlign: center
               ? TextAlign.center
               : right
-                  ? TextAlign.right
-                  : TextAlign.left,
+              ? TextAlign.right
+              : TextAlign.left,
           style: TextStyle(
             color: AppDesign.textLo,
             fontSize: 12,
@@ -1095,53 +1100,57 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   Widget _itemField(_SaleLine row) {
     final match = row.match;
     final product = match?.product;
-    return Pressable(
-      onTap: _busy || _store == null ? null : () => _pickProduct(row),
-      child: _fieldShell(
-        width: _itemWidth,
-        child: Row(
-          children: [
-            _productThumb(product?.imageData),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    product?.name ?? 'Select Item',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: product == null
-                          ? AppDesign.textFaint
-                          : AppDesign.textHi,
-                      fontSize: 13,
-                      height: 1.2,
-                    ),
-                  ),
-                  if (match != null)
+    return Builder(
+      builder: (anchorContext) => Pressable(
+        onTap: _busy || _store == null
+            ? null
+            : () => _pickProduct(row, anchorContext),
+        child: _fieldShell(
+          width: _itemWidth,
+          child: Row(
+            children: [
+              _productThumb(product?.imageData),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      '${product!.formatStockBreakdown(match.onHandMilliunits)} '
-                      'in stock',
+                      product?.name ?? 'Select Item',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: AppDesign.textFaint,
-                        fontSize: 11,
+                        color: product == null
+                            ? AppDesign.textFaint
+                            : AppDesign.textHi,
+                        fontSize: 13,
                         height: 1.2,
                       ),
                     ),
-                ],
+                    if (match != null)
+                      Text(
+                        '${product!.formatStockBreakdown(match.onHandMilliunits)} '
+                        'in stock',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppDesign.textFaint,
+                          fontSize: 11,
+                          height: 1.2,
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-            Icon(
-              CupertinoIcons.chevron_down,
-              size: 12,
-              color: AppDesign.textFaint,
-            ),
-          ],
+              const SizedBox(width: 6),
+              Icon(
+                CupertinoIcons.chevron_down,
+                size: 12,
+                color: AppDesign.textFaint,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1191,11 +1200,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         textAlign: TextAlign.center,
         textAlignVertical: TextAlignVertical.center,
-        style: TextStyle(
-          color: AppDesign.textHi,
-          fontSize: 13,
-          height: 1.2,
-        ),
+        style: TextStyle(color: AppDesign.textHi, fontSize: 13, height: 1.2),
         decoration: InputDecoration.collapsed(
           hintText: '0.0',
           hintStyle: TextStyle(
@@ -1227,9 +1232,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: product == null
-                    ? AppDesign.textFaint
-                    : AppDesign.textHi,
+                color: product == null ? AppDesign.textFaint : AppDesign.textHi,
                 fontSize: 12,
                 height: 1.2,
               ),
@@ -1247,9 +1250,11 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       ),
     );
     if (!hasUnits) return chip;
-    return Pressable(
-      onTap: _busy ? null : () => _pickUnit(row),
-      child: chip,
+    return Builder(
+      builder: (anchorContext) => Pressable(
+        onTap: _busy ? null : () => _pickUnit(row, anchorContext),
+        child: chip,
+      ),
     );
   }
 
@@ -1261,11 +1266,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         textAlign: TextAlign.right,
         textAlignVertical: TextAlignVertical.center,
-        style: TextStyle(
-          color: AppDesign.textHi,
-          fontSize: 13,
-          height: 1.2,
-        ),
+        style: TextStyle(color: AppDesign.textHi, fontSize: 13, height: 1.2),
         decoration: InputDecoration.collapsed(
           hintText: 'Price',
           hintStyle: TextStyle(
@@ -1287,10 +1288,10 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       onTap: _busy
           ? null
           : () => setState(() {
-                _lines.remove(row);
-                row.dispose();
-                if (_lines.isEmpty) _lines.add(_SaleLine());
-              }),
+              _lines.remove(row);
+              row.dispose();
+              if (_lines.isEmpty) _lines.add(_SaleLine());
+            }),
       child: Container(
         width: _removeWidth,
         height: _removeWidth,
@@ -1299,27 +1300,25 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
           color: AppDesign.cardSoft,
           border: Border.all(color: AppDesign.stroke),
         ),
-        child: Icon(
-          CupertinoIcons.clear,
-          size: 14,
-          color: AppDesign.textLo,
-        ),
+        child: Icon(CupertinoIcons.clear, size: 14, color: AppDesign.textLo),
       ),
     );
   }
 
   void _addLine() => setState(() => _lines.add(_SaleLine()));
 
-  Future<void> _pickProduct(_SaleLine row) async {
+  Future<void> _pickProduct(_SaleLine row, BuildContext anchorContext) async {
     final store = _store;
     if (store == null) return;
-    final match = await showCupertinoModalPopup<PosInventoryProductMatch>(
-      context: context,
-      builder: (_) => _ProductPickerSheet(
+    final match = await showAnchoredPanel<PosInventoryProductMatch>(
+      context: anchorContext,
+      width: 320,
+      panelBuilder: (context, close) => _ProductPickerPanel(
         inventoryRepository: widget.inventoryRepository,
         storeId: store.id,
         storeName: store.name,
         initialProducts: _storeProducts,
+        close: close,
       ),
     );
     if (match == null || !mounted) return;
@@ -1339,82 +1338,36 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// biggest → smallest. Switching the billed unit re-derives an untouched
   /// price from the catalogue (per-biggest-unit) price; a hand-typed price
   /// is never overwritten.
-  Future<void> _pickUnit(_SaleLine row) async {
+  Future<void> _pickUnit(_SaleLine row, BuildContext anchorContext) async {
     final product = row.product;
     if (product == null || product.unitOptionCount <= 1) return;
-    // A record keeps "picked a unit" distinct from "sheet dismissed".
-    final selected = await showModalBottomSheet<int>(
-      context: context,
-      backgroundColor: AppDesign.bgElevated,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetContext) {
-        Widget option(int index, String label, String? subtitle) {
-          final isSelected = row.billedUnitIndex == index;
-          return ListTile(
-            title: Text(
-              label,
-              style: TextStyle(color: AppDesign.textHi, fontSize: 15),
+    final selected = await showAnchoredPanel<int>(
+      context: anchorContext,
+      width: 230,
+      panelBuilder: (context, close) => AnchoredOptionsPanel<int>(
+        options: [
+          for (var i = 0; i < product.unitOptionCount; i++)
+            AnchoredOption(
+              value: i,
+              title: product.unitLabelAt(i),
+              subtitle: i == 0
+                  ? 'Biggest unit · '
+                        '${MoneyUtils.formatBr(product.priceForUnitIndex(0))}'
+                  : '1 ${product.parentUnitLabelAt(i)} = '
+                        '${MoneyUtils.milliunitsToString(product.packUnits[i - 1].factorMilliunits)} '
+                        '${product.unitLabelAt(i)} · '
+                        '${MoneyUtils.formatBr(product.priceForUnitIndex(i))}',
+              selected: row.billedUnitIndex == i,
             ),
-            subtitle: subtitle == null
-                ? null
-                : Text(
-                    subtitle,
-                    style: TextStyle(color: AppDesign.textFaint, fontSize: 12),
-                  ),
-            trailing: isSelected
-                ? Icon(
-                    CupertinoIcons.checkmark,
-                    color: AppDesign.accent,
-                    size: 18,
-                  )
-                : null,
-            onTap: () => Navigator.of(sheetContext).pop(index),
-          );
-        }
-
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-                child: Text(
-                  'Sell ${product.name} as',
-                  style: TextStyle(
-                    color: AppDesign.textHi,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              for (var i = 0; i < product.unitOptionCount; i++)
-                option(
-                  i,
-                  product.unitLabelAt(i),
-                  i == 0
-                      ? 'Biggest unit · '
-                          '${MoneyUtils.formatBr(product.priceForUnitIndex(0))}'
-                      : '1 ${product.parentUnitLabelAt(i)} = '
-                          '${MoneyUtils.milliunitsToString(product.packUnits[i - 1].factorMilliunits)} '
-                          '${product.unitLabelAt(i)} · '
-                          '${MoneyUtils.formatBr(product.priceForUnitIndex(i))}',
-                ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-      },
+        ],
+        close: close,
+      ),
     );
     if (selected == null || !mounted) return;
     setState(() {
       row.billedUnitIndex = selected;
       if (row.priceIsAuto) {
-        row.price.text = MoneyUtils.minorUnitsToString(
-          row.priceForUnit(),
-        );
+        row.price.text = MoneyUtils.minorUnitsToString(row.priceForUnit());
       }
       _error = null;
     });
@@ -1457,51 +1410,53 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   Widget _creditCustomerField() {
     final customer = _creditCustomer;
     final repo = widget.creditRepository;
-    return InkWell(
-      onTap: repo == null ? null : _pickCreditCustomer,
-      borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: AppDesign.cardSoft,
-          borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-          border: Border.all(
-            color: customer == null ? AppDesign.warning : AppDesign.stroke,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              CupertinoIcons.person,
-              size: 18,
-              color: customer == null ? AppDesign.warning : AppDesign.textLo,
+    return Builder(
+      builder: (anchorContext) => InkWell(
+        onTap: repo == null ? null : () => _pickCreditCustomer(anchorContext),
+        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: AppDesign.cardSoft,
+            borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+            border: Border.all(
+              color: customer == null ? AppDesign.warning : AppDesign.stroke,
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                customer?.name ??
-                    (repo == null
-                        ? 'Customer directory unavailable'
-                        : 'Select customer *'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: customer == null
-                      ? AppDesign.warning
-                      : AppDesign.textHi,
-                  fontSize: 14,
-                  fontWeight: customer == null
-                      ? FontWeight.w600
-                      : FontWeight.w400,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                CupertinoIcons.person,
+                size: 18,
+                color: customer == null ? AppDesign.warning : AppDesign.textLo,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  customer?.name ??
+                      (repo == null
+                          ? 'Customer directory unavailable'
+                          : 'Select customer *'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: customer == null
+                        ? AppDesign.warning
+                        : AppDesign.textHi,
+                    fontSize: 14,
+                    fontWeight: customer == null
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                  ),
                 ),
               ),
-            ),
-            Icon(
-              CupertinoIcons.chevron_down,
-              size: 16,
-              color: AppDesign.textLo,
-            ),
-          ],
+              Icon(
+                CupertinoIcons.chevron_down,
+                size: 16,
+                color: AppDesign.textLo,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1511,10 +1466,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// only types what was actually tendered; whatever is left becomes the
   /// customer's outstanding credit (LOAN payment row).
   Widget _paymentSplit() {
-    Widget tenderField(
-      String label,
-      TextEditingController controller,
-    ) {
+    Widget tenderField(String label, TextEditingController controller) {
       return TextField(
         controller: controller,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -1531,13 +1483,9 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       children: [
         Row(
           children: [
-            Expanded(
-              child: tenderField('Cash received', _cashController),
-            ),
+            Expanded(child: tenderField('Cash received', _cashController)),
             const SizedBox(width: 12),
-            Expanded(
-              child: tenderField('Bank transfer', _bankController),
-            ),
+            Expanded(child: tenderField('Bank transfer', _bankController)),
           ],
         ),
         const SizedBox(height: 10),
@@ -1580,8 +1528,8 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                   loan == null
                       ? '—'
                       : loan == 0
-                          ? 'Paid'
-                          : MoneyUtils.formatBr(loan),
+                      ? 'Paid'
+                      : MoneyUtils.formatBr(loan),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.right,
@@ -1652,18 +1600,19 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     final onPaymentStep = _step == 1;
     final enabled = onPaymentStep ? _canPost : _canNext;
     final reason = _reasonController.text.trim();
-    final hint = invalidReason ??
+    final hint =
+        invalidReason ??
         (_store == null
             ? 'Select a store.'
             : _creditCustomer == null
-                ? 'Select a customer.'
-                : !onPaymentStep
-                    ? null
-                    : _loanRemainder == null
-                        ? 'Cash + bank cannot exceed the total.'
-                        : reason.isEmpty
-                            ? 'Enter a reason for this sale.'
-                            : null);
+            ? 'Select a customer.'
+            : !onPaymentStep
+            ? null
+            : _loanRemainder == null
+            ? 'Cash + bank cannot exceed the total.'
+            : reason.isEmpty
+            ? 'Enter a reason for this sale.'
+            : null);
     return SafeArea(
       top: false,
       child: Padding(
@@ -1692,16 +1641,16 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                   ),
                 ),
                 onPressed: enabled
-                    ? (onPaymentStep
-                        ? _post
-                        : () => setState(() => _step = 1))
+                    ? (onPaymentStep ? _post : () => setState(() => _step = 1))
                     : null,
                 child: _busy
                     ? const CupertinoActivityIndicator()
                     : Text(
                         onPaymentStep ? 'Complete Sale' : 'Next',
                         style: TextStyle(
-                          color: enabled ? AppDesign.onBlue : AppDesign.textFaint,
+                          color: enabled
+                              ? AppDesign.onBlue
+                              : AppDesign.textFaint,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -1715,129 +1664,31 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
 }
 
 /// Store picker bottom sheet — same chrome as the purchase store picker.
-class _StorePickerSheet extends StatelessWidget {
-  final List<PosSellableStore> stores;
-  final PosSellableStore? selected;
-
-  const _StorePickerSheet({required this.stores, this.selected});
-
-  @override
-  Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final height = (media.size.height * 0.5).clamp(200.0, 420.0);
-    return Align(
-      alignment: Alignment.bottomCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Container(
-          height: height,
-          decoration: BoxDecoration(
-            color: AppDesign.card,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: SafeArea(
-              top: false,
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-                    child: Text(
-                      'Selling Store',
-                      style: TextStyle(
-                        color: AppDesign.textHi,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-                      itemCount: stores.length,
-                      separatorBuilder: (_, _) => Divider(
-                        height: 1,
-                        color: AppDesign.stroke,
-                      ),
-                      itemBuilder: (context, i) {
-                        final store = stores[i];
-                        final isSelected = selected?.id == store.id;
-                        return InkWell(
-                          onTap: () => Navigator.of(context).pop(store),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 12,
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  CupertinoIcons.house,
-                                  size: 18,
-                                  color: isSelected
-                                      ? AppDesign.accent
-                                      : AppDesign.textLo,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    store.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: AppDesign.textHi,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                if (isSelected)
-                                  Icon(
-                                    CupertinoIcons.checkmark,
-                                    size: 16,
-                                    color: AppDesign.accent,
-                                  ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Store-scoped product picker shown as a bottom sheet. Shows the product
-/// image, name, unit, catalogue selling price and the stock on hand in the
-/// selected store — never the purchase/cost price. Typing debounces a
-/// server-side search so products beyond the first browse page stay
-/// reachable.
-class _ProductPickerSheet extends StatefulWidget {
+/// Store-scoped product picker shown as a compact anchored dropdown.
+/// Shows the product image, name, unit, catalogue selling price and the
+/// stock on hand in the selected store — never the purchase/cost price.
+/// Typing debounces a server-side search so products beyond the first
+/// browse page stay reachable.
+class _ProductPickerPanel extends StatefulWidget {
   final PosInventoryRepository inventoryRepository;
   final String storeId;
   final String storeName;
   final List<PosInventoryProductMatch> initialProducts;
+  final void Function(PosInventoryProductMatch? match) close;
 
-  const _ProductPickerSheet({
+  const _ProductPickerPanel({
     required this.inventoryRepository,
     required this.storeId,
     required this.storeName,
     required this.initialProducts,
+    required this.close,
   });
 
   @override
-  State<_ProductPickerSheet> createState() => _ProductPickerSheetState();
+  State<_ProductPickerPanel> createState() => _ProductPickerPanelState();
 }
 
-class _ProductPickerSheetState extends State<_ProductPickerSheet> {
+class _ProductPickerPanelState extends State<_ProductPickerPanel> {
   final _search = TextEditingController();
   Timer? _debounce;
   int _seq = 0;
@@ -1897,96 +1748,64 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final height = (media.size.height * 0.6).clamp(280.0, 480.0);
-    return Align(
-      alignment: Alignment.bottomCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Container(
-          height: height,
-          decoration: BoxDecoration(
-            color: AppDesign.card,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: SafeArea(
-              top: false,
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-                    child: Container(
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: AppDesign.cardSoft,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      alignment: Alignment.centerLeft,
-                      child: TextField(
-                        key: const Key('product_picker_search'),
-                        controller: _search,
-                        autofocus: true,
-                        style: TextStyle(
-                          color: AppDesign.textHi,
-                          fontSize: 13,
-                        ),
-                        decoration: InputDecoration.collapsed(
-                          hintText: 'Search ${widget.storeName} stock',
-                          hintStyle: TextStyle(
-                            color: AppDesign.textFaint,
-                            fontSize: 13,
-                          ),
-                        ),
-                        onChanged: _onQueryChanged,
-                      ),
-                    ),
+    return SizedBox(
+      height: 300,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+            child: Container(
+              height: 32,
+              decoration: BoxDecoration(
+                color: AppDesign.cardSoft,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              alignment: Alignment.centerLeft,
+              child: TextField(
+                key: const Key('product_picker_search'),
+                controller: _search,
+                autofocus: true,
+                style: TextStyle(color: AppDesign.textHi, fontSize: 13),
+                decoration: InputDecoration.collapsed(
+                  hintText: 'Search ${widget.storeName} stock',
+                  hintStyle: TextStyle(
+                    color: AppDesign.textFaint,
+                    fontSize: 13,
                   ),
-                  Expanded(
-                    child: _searching && _results.isEmpty
-                        ? const Center(child: CupertinoActivityIndicator())
-                        : _results.isEmpty
-                            ? Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(24),
-                                  child: Text(
-                                    _error ??
-                                        (widget.initialProducts.isEmpty &&
-                                                _search.text.trim().isEmpty
-                                            ? 'No products stocked in '
-                                                '${widget.storeName} yet.'
-                                            : 'No matching products'),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: AppDesign.textLo,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                              )
-                            : ListView.separated(
-                                padding: const EdgeInsets.fromLTRB(
-                                  8,
-                                  0,
-                                  8,
-                                  12,
-                                ),
-                                itemCount: _results.length,
-                                separatorBuilder: (_, _) => Divider(
-                                  height: 1,
-                                  color: AppDesign.stroke,
-                                ),
-                                itemBuilder: (context, i) =>
-                                    _matchTile(_results[i]),
-                              ),
-                  ),
-                ],
+                ),
+                onChanged: _onQueryChanged,
               ),
             ),
           ),
-        ),
+          Expanded(
+            child: _searching && _results.isEmpty
+                ? const Center(child: CupertinoActivityIndicator())
+                : _results.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        _error ??
+                            (widget.initialProducts.isEmpty &&
+                                    _search.text.trim().isEmpty
+                                ? 'No products stocked in '
+                                      '${widget.storeName} yet.'
+                                : 'No matching products'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                    itemCount: _results.length,
+                    separatorBuilder: (_, _) =>
+                        Divider(height: 1, color: AppDesign.stroke),
+                    itemBuilder: (context, i) => _matchTile(_results[i]),
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -1999,7 +1818,7 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
         ? null
         : base64Decode(product.imageData!);
     return InkWell(
-      onTap: () => Navigator.of(context).pop(match),
+      onTap: () => widget.close(match),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Row(
@@ -2051,10 +1870,7 @@ class _ProductPickerSheetState extends State<_ProductPickerSheet> {
                     '$stockLabel',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 12,
-                    ),
+                    style: TextStyle(color: AppDesign.textLo, fontSize: 12),
                   ),
                 ],
               ),

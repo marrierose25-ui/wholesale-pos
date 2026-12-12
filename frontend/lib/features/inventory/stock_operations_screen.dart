@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
+
 import '../../core/theme/app_design.dart';
 
 /// Stock operations hub: adjustments, transfers, stocktakes and the movement
@@ -96,15 +97,13 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
       widget.onDataChanged?.call();
       _refresh();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(success)),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(success)));
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -120,23 +119,38 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.fromLTRB(12, 16, 20, 8),
+              child: Row(
                 children: [
-                  Text(
-                    'Stock operations',
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.4,
-                    ),
+                  IconButton(
+                    tooltip: 'Back to Inventory',
+                    icon: const Icon(CupertinoIcons.back),
+                    color: AppDesign.textHi,
+                    onPressed: () => Navigator.of(context).maybePop(),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Adjustments, transfers, counts and history',
-                    style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Stock operations',
+                          style: TextStyle(
+                            color: AppDesign.textHi,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Adjustments, transfers, counts and history',
+                          style: TextStyle(
+                            color: AppDesign.textLo,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -150,10 +164,7 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
                     (_Tab.transfer, 'Transfer'),
                     (_Tab.stocktake, 'Stocktake'),
                     (_Tab.history, 'History'),
-                  ]) ...[
-                    _tabChip(tab, label),
-                    const SizedBox(width: 8),
-                  ],
+                  ]) ...[_tabChip(tab, label), const SizedBox(width: 8)],
                 ],
               ),
             ),
@@ -180,67 +191,69 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
                   final data = snapshot.data!;
                   return switch (_tab) {
                     _Tab.adjust => _AdjustTab(
-                        data: data,
-                        busy: _busy,
-                        storeName: (id) => _storeName(data, id),
-                        productName: (id) => _productName(data, id),
-                        onHand: (s, p) => _onHand(data, s, p),
-                        onSubmit: (storeId, productId, delta, reason, notes) =>
-                            _run(
-                          () => widget.repository.postAdjustment(
-                            storeId: storeId,
-                            productId: productId,
-                            deltaMilliunits: delta,
-                            reason: reason.isEmpty ? null : reason,
-                            userId: widget.currentUser.id,
-                          ).then((_) {}),
-                          'Stock adjusted.',
-                        ),
-                      ),
+                      data: data,
+                      busy: _busy,
+                      storeName: (id) => _storeName(data, id),
+                      productName: (id) => _productName(data, id),
+                      onHand: (s, p) => _onHand(data, s, p),
+                      onSubmit: (storeId, productId, delta, reason, notes) =>
+                          _run(
+                            () => widget.repository
+                                .postAdjustment(
+                                  storeId: storeId,
+                                  productId: productId,
+                                  deltaMilliunits: delta,
+                                  reason: reason.isEmpty ? null : reason,
+                                  userId: widget.currentUser.id,
+                                )
+                                .then((_) {}),
+                            'Stock adjusted.',
+                          ),
+                    ),
                     _Tab.transfer => _TransferTab(
-                        data: data,
-                        busy: _busy,
-                        storeName: (id) => _storeName(data, id),
-                        productName: (id) => _productName(data, id),
-                        onHand: (s, p) => _onHand(data, s, p),
-                        onSubmit: (from, to, product, qty, reason) => _run(
-                          () => widget.repository
-                              .transfer(
-                                fromStoreId: from,
-                                toStoreId: to,
-                                productId: product,
-                                quantityMilliunits: qty,
-                                reason: reason.isEmpty ? null : reason,
-                                userId: widget.currentUser.id,
-                              )
-                              .then((_) {}),
-                          'Transfer posted.',
-                        ),
+                      data: data,
+                      busy: _busy,
+                      storeName: (id) => _storeName(data, id),
+                      productName: (id) => _productName(data, id),
+                      onHand: (s, p) => _onHand(data, s, p),
+                      onSubmit: (from, to, product, qty, reason) => _run(
+                        () => widget.repository
+                            .transfer(
+                              fromStoreId: from,
+                              toStoreId: to,
+                              productId: product,
+                              quantityMilliunits: qty,
+                              reason: reason.isEmpty ? null : reason,
+                              userId: widget.currentUser.id,
+                            )
+                            .then((_) {}),
+                        'Transfer posted.',
                       ),
+                    ),
                     _Tab.stocktake => _StocktakeTab(
-                        data: data,
-                        busy: _busy,
-                        repository: widget.repository,
-                        userId: widget.currentUser.id,
-                        storeName: (id) => _storeName(data, id),
-                        productName: (id) => _productName(data, id),
-                        onHand: (s, p) => _onHand(data, s, p),
-                        onChanged: () {
-                          widget.onDataChanged?.call();
-                          _refresh();
-                        },
-                      ),
+                      data: data,
+                      busy: _busy,
+                      repository: widget.repository,
+                      userId: widget.currentUser.id,
+                      storeName: (id) => _storeName(data, id),
+                      productName: (id) => _productName(data, id),
+                      onHand: (s, p) => _onHand(data, s, p),
+                      onChanged: () {
+                        widget.onDataChanged?.call();
+                        _refresh();
+                      },
+                    ),
                     _Tab.history => _HistoryTab(
-                        data: data,
-                        repository: widget.repository,
-                        storeName: (id) => _storeName(data, id),
-                        productName: (id) => _productName(data, id),
-                        userId: widget.currentUser.id,
-                        onChanged: () {
-                          widget.onDataChanged?.call();
-                          _refresh();
-                        },
-                      ),
+                      data: data,
+                      repository: widget.repository,
+                      storeName: (id) => _storeName(data, id),
+                      productName: (id) => _productName(data, id),
+                      userId: widget.currentUser.id,
+                      onChanged: () {
+                        widget.onDataChanged?.call();
+                        _refresh();
+                      },
+                    ),
                   };
                 },
               ),
@@ -314,7 +327,11 @@ int _entryUnitIndex(Product? product, int? selected) {
 
 /// Converts a quantity typed in unit [unitIndex] of [product] into
 /// smallest-unit stock milliunits (same half-up chain math as sales).
-int _stockMilliunitsForEntry(Product product, int enteredMilliunits, int unitIndex) =>
+int _stockMilliunitsForEntry(
+  Product product,
+  int enteredMilliunits,
+  int unitIndex,
+) =>
     (enteredMilliunits * product.unitFactorMilliunitsAt(unitIndex) + 500) ~/
     1000;
 
@@ -335,15 +352,12 @@ Widget _unitPicker({
   }
   return Padding(
     padding: const EdgeInsets.only(top: 10),
-    child: DropdownButtonFormField<int>(
-      initialValue: unitIndex,
-      decoration: _inputDecoration('Entry unit'),
-      items: [
+    child: AppDropdownField<int>(
+      value: unitIndex,
+      hint: 'Entry unit',
+      options: [
         for (var i = 0; i < product.unitOptionCount; i++)
-          DropdownMenuItem(
-            value: i,
-            child: Text(product.unitLabelAt(i)),
-          ),
+          AnchoredOption(value: i, title: product.unitLabelAt(i)),
       ],
       onChanged: (v) {
         if (v != null) onSelected(v);
@@ -358,36 +372,36 @@ class _FieldLabel extends StatelessWidget {
   const _FieldLabel(this.text);
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: AppDesign.textLo,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(
+      text,
+      style: TextStyle(
+        color: AppDesign.textLo,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
 }
 
 InputDecoration _inputDecoration(String hint) => InputDecoration(
-      hintText: hint,
-      hintStyle: TextStyle(color: AppDesign.textLo.withValues(alpha: 0.5)),
-      filled: true,
-      fillColor: AppDesign.cardSoft,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-        borderSide: BorderSide(color: AppDesign.stroke),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-        borderSide: BorderSide(color: AppDesign.stroke),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-        borderSide: BorderSide(color: AppDesign.accent),
-      ),
-    );
+  hintText: hint,
+  hintStyle: TextStyle(color: AppDesign.textLo.withValues(alpha: 0.5)),
+  filled: true,
+  fillColor: AppDesign.cardSoft,
+  border: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+    borderSide: BorderSide(color: AppDesign.stroke),
+  ),
+  enabledBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+    borderSide: BorderSide(color: AppDesign.stroke),
+  ),
+  focusedBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+    borderSide: BorderSide(color: AppDesign.accent),
+  ),
+);
 
 class _AdjustTab extends StatefulWidget {
   final _OpsData data;
@@ -401,7 +415,8 @@ class _AdjustTab extends StatefulWidget {
     int deltaMilliunits,
     String reason,
     String notes,
-  ) onSubmit;
+  )
+  onSubmit;
 
   const _AdjustTab({
     required this.data,
@@ -426,6 +441,23 @@ class _AdjustTabState extends State<_AdjustTab> {
   final _notes = TextEditingController();
   String? _error;
 
+  /// Quick reasons keep the mandatory audit note fast to write; "Other"
+  /// clears the field so the operator types their own.
+  static const _reasonPresets = [
+    'Damaged',
+    'Expired',
+    'Stock count',
+    'Opening stock',
+    'Other',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    // Rebuild on every keystroke so the after-stock preview stays live.
+    _qty.addListener(() => setState(() {}));
+  }
+
   @override
   void dispose() {
     _qty.dispose();
@@ -434,15 +466,42 @@ class _AdjustTabState extends State<_AdjustTab> {
     super.dispose();
   }
 
-  /// Products stocked at the selected store.
-  List<InventoryItem> get _stocked {
-    if (_storeId == null) return const [];
-    return widget.data.items
-        .where((i) => i.stocks.any((s) => s.storeId == _storeId))
-        .toList();
-  }
+  /// Every catalogue product is adjustable at every store — including ones
+  /// with no stock row yet, which is how opening stock gets added.
+  List<InventoryItem> get _products => widget.data.items;
 
   Product? get _product => _findProduct(widget.data, _productId);
+
+  int? get _onHandNow => _storeId == null || _productId == null
+      ? null
+      : widget.onHand(_storeId!, _productId!);
+
+  /// Dropdown subtitle for a product at the selected store.
+  String _onHandSubtitle(String storeId, String productId) {
+    final h = widget.onHand(storeId, productId);
+    return h == null
+        ? 'Not stocked here'
+        : 'On hand ${_stockText(widget.data, productId, h)}';
+  }
+
+  /// Live projection of the pending adjustment: signed stock delta and the
+  /// resulting on-hand. Null until store, product and a positive quantity
+  /// are all present.
+  ({int delta, int after})? _preview() {
+    final product = _product;
+    if (_storeId == null || _productId == null || product == null) {
+      return null;
+    }
+    final entered = MoneyUtils.stringToMilliunits(_qty.text.trim());
+    if (entered == null || entered <= 0) return null;
+    final qty = _stockMilliunitsForEntry(
+      product,
+      entered,
+      _entryUnitIndex(product, _unitIndex),
+    );
+    final delta = _increase ? qty : -qty;
+    return (delta: delta, after: (_onHandNow ?? 0) + delta);
+  }
 
   Future<void> _submit() async {
     final entered = MoneyUtils.stringToMilliunits(_qty.text.trim());
@@ -461,8 +520,9 @@ class _AdjustTabState extends State<_AdjustTab> {
     final unitIndex = _entryUnitIndex(product, _unitIndex);
     final qty = _stockMilliunitsForEntry(product, entered, unitIndex);
     final delta = _increase ? qty : -qty;
-    final onHand = widget.onHand(_storeId!, _productId!);
-    if (onHand != null && onHand + delta < 0) {
+    // A product with no stock row at this store has zero on hand.
+    final available = _onHandNow ?? 0;
+    if (delta < 0 && -delta > available) {
       return setState(() => _error = 'That would take stock below zero.');
     }
     setState(() => _error = null);
@@ -477,35 +537,45 @@ class _AdjustTabState extends State<_AdjustTab> {
 
   @override
   Widget build(BuildContext context) {
-    final onHand = _storeId == null || _productId == null
-        ? null
-        : widget.onHand(_storeId!, _productId!);
+    final preview = _preview();
+    final onHand = _onHandNow;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
       children: [
         _FieldLabel('Store'),
-        DropdownButtonFormField<String>(
-          initialValue: _storeId,
-          decoration: _inputDecoration('Select store'),
-          items: [
+        AppDropdownField<String>(
+          value: _storeId,
+          hint: 'Select store',
+          searchable: true,
+          searchHint: 'Search stores…',
+          options: [
             for (final s in widget.data.stores)
-              DropdownMenuItem(value: s.id, child: Text(s.name)),
+              AnchoredOption(value: s.id, title: s.name),
           ],
           onChanged: (v) => setState(() {
             _storeId = v;
             _productId = null;
+            _unitIndex = null;
           }),
         ),
         const SizedBox(height: 14),
         _FieldLabel('Product'),
-        DropdownButtonFormField<String>(
-          initialValue: _productId,
-          decoration: _inputDecoration('Select product'),
-          items: [
-            for (final i in _stocked)
-              DropdownMenuItem(
+        AppDropdownField<String>(
+          value: _productId,
+          hint: _storeId == null
+              ? 'Select store first'
+              : 'Select product',
+          enabled: _storeId != null,
+          searchable: true,
+          searchHint: 'Search products…',
+          options: [
+            for (final i in _products)
+              AnchoredOption(
                 value: i.product.id,
-                child: Text(i.product.name),
+                title: i.product.name,
+                subtitle: _storeId == null
+                    ? null
+                    : _onHandSubtitle(_storeId!, i.product.id),
               ),
           ],
           onChanged: (v) => setState(() {
@@ -513,12 +583,9 @@ class _AdjustTabState extends State<_AdjustTab> {
             _unitIndex = null;
           }),
         ),
-        if (onHand != null) ...[
+        if (onHand != null || preview != null) ...[
           const SizedBox(height: 10),
-          Text(
-            'On hand: ${_stockText(widget.data, _productId, onHand)}',
-            style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-          ),
+          _stockPreview(onHand, preview),
         ],
         const SizedBox(height: 14),
         _FieldLabel('Direction'),
@@ -549,19 +616,51 @@ class _AdjustTabState extends State<_AdjustTab> {
         ),
         const SizedBox(height: 14),
         _FieldLabel('Reason *'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final preset in _reasonPresets)
+              Pressable(
+                onTap: () => setState(() {
+                  _reason.text = preset == 'Other' ? '' : preset;
+                }),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+                    color: AppDesign.cardSoft,
+                    border: Border.all(color: AppDesign.stroke),
+                  ),
+                  child: Text(
+                    preset,
+                    style: TextStyle(
+                      color: AppDesign.textLo,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
         TextField(
           controller: _reason,
           decoration: _inputDecoration('Why is stock changing?'),
         ),
         const SizedBox(height: 14),
         _FieldLabel('Notes'),
-        TextField(
-          controller: _notes,
-          decoration: _inputDecoration('Optional'),
-        ),
+        TextField(controller: _notes, decoration: _inputDecoration('Optional')),
         if (_error != null) ...[
           const SizedBox(height: 12),
-          Text(_error!, style: TextStyle(color: AppDesign.danger, fontSize: 13)),
+          Text(
+            _error!,
+            style: TextStyle(color: AppDesign.danger, fontSize: 13),
+          ),
         ],
         const SizedBox(height: 18),
         GlowButton(
@@ -570,6 +669,54 @@ class _AdjustTabState extends State<_AdjustTab> {
           onPressed: widget.busy ? null : _submit,
         ),
       ],
+    );
+  }
+
+  /// Compact strip showing current on-hand and the projected balance after
+  /// this adjustment — turns a blind form into a checked one.
+  Widget _stockPreview(int? onHand, ({int delta, int after})? preview) {
+    final negative = preview != null && preview.after < 0;
+    final color = negative
+        ? AppDesign.danger
+        : preview == null
+        ? AppDesign.textLo
+        : AppDesign.textHi;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppDesign.cardSoft,
+        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+        border: Border.all(
+          color: negative ? AppDesign.danger : AppDesign.stroke,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            CupertinoIcons.chart_bar,
+            size: 16,
+            color: negative ? AppDesign.danger : AppDesign.textLo,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              preview == null
+                  ? (onHand == null
+                        ? 'Not stocked at this store'
+                        : 'On hand ${_stockText(widget.data, _productId, onHand)}')
+                  : 'On hand ${_stockText(widget.data, _productId, onHand ?? 0)} → '
+                        '${_stockText(widget.data, _productId, preview.after)}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: color,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -591,7 +738,11 @@ class _AdjustTabState extends State<_AdjustTab> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 16, color: selected ? AppDesign.accent : AppDesign.textLo),
+            Icon(
+              icon,
+              size: 16,
+              color: selected ? AppDesign.accent : AppDesign.textLo,
+            ),
             const SizedBox(width: 6),
             Text(
               label,
@@ -620,7 +771,8 @@ class _TransferTab extends StatefulWidget {
     String product,
     int qty,
     String reason,
-  ) onSubmit;
+  )
+  onSubmit;
 
   const _TransferTab({
     required this.data,
@@ -690,46 +842,105 @@ class _TransferTabState extends State<_TransferTab> {
 
   @override
   Widget build(BuildContext context) {
-    final available =
-        _from == null || _product == null ? null : widget.onHand(_from!, _product!);
+    final available = _from == null || _product == null
+        ? null
+        : widget.onHand(_from!, _product!);
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
       children: [
         _FieldLabel('From store'),
-        DropdownButtonFormField<String>(
-          initialValue: _from,
-          decoration: _inputDecoration('Select source'),
-          items: [
+        AppDropdownField<String>(
+          value: _from,
+          hint: 'Select source',
+          searchable: true,
+          searchHint: 'Search stores…',
+          options: [
             for (final s in widget.data.stores)
-              DropdownMenuItem(value: s.id, child: Text(s.name)),
+              AnchoredOption(value: s.id, title: s.name),
           ],
           onChanged: (v) => setState(() {
             _from = v;
             _product = null;
             _unitIndex = null;
+            // A destination equal to the new source is no longer selectable.
+            if (_to == v) _to = null;
           }),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Pressable(
+            onTap: _from != null &&
+                    _to != null &&
+                    widget.data.stores.length > 1
+                ? () => setState(() {
+                    final tmp = _from;
+                    _from = _to;
+                    _to = tmp;
+                    _product = null;
+                    _unitIndex = null;
+                  })
+                : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: 4,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.swap_horiz,
+                    size: 14,
+                    color: AppDesign.textLo,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Swap',
+                    style: TextStyle(
+                      color: AppDesign.textLo,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 2),
         _FieldLabel('To store'),
-        DropdownButtonFormField<String>(
-          initialValue: _to,
-          decoration: _inputDecoration('Select destination'),
-          items: [
+        AppDropdownField<String>(
+          value: _to,
+          hint: 'Select destination',
+          searchable: true,
+          searchHint: 'Search stores…',
+          options: [
+            // The destination can never equal the source — offering it
+            // would only produce a guaranteed validation error.
             for (final s in widget.data.stores)
-              DropdownMenuItem(value: s.id, child: Text(s.name)),
+              if (s.id != _from)
+                AnchoredOption(value: s.id, title: s.name),
           ],
           onChanged: (v) => setState(() => _to = v),
         ),
         const SizedBox(height: 14),
         _FieldLabel('Product'),
-        DropdownButtonFormField<String>(
-          initialValue: _product,
-          decoration: _inputDecoration('Select product'),
-          items: [
+        AppDropdownField<String>(
+          value: _product,
+          hint: _from == null
+              ? 'Select source first'
+              : 'Select product',
+          enabled: _from != null,
+          searchable: true,
+          searchHint: 'Search products…',
+          options: [
             for (final i in _stockedAtSource)
-              DropdownMenuItem(
+              AnchoredOption(
                 value: i.product.id,
-                child: Text(i.product.name),
+                title: i.product.name,
+                subtitle:
+                    'On hand ${_stockText(widget.data, i.product.id, widget.onHand(_from!, i.product.id) ?? 0)}',
               ),
           ],
           onChanged: (v) => setState(() {
@@ -767,7 +978,10 @@ class _TransferTabState extends State<_TransferTab> {
         ),
         if (_error != null) ...[
           const SizedBox(height: 12),
-          Text(_error!, style: TextStyle(color: AppDesign.danger, fontSize: 13)),
+          Text(
+            _error!,
+            style: TextStyle(color: AppDesign.danger, fontSize: 13),
+          ),
         ],
         const SizedBox(height: 18),
         GlowButton(
@@ -841,14 +1055,15 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       if (mounted) {
         setState(() {
           _drafts = ops
-              .where((o) =>
-                  o.kind == StockOperationKind.stocktake &&
-                  o.status == StockOperationStatus.draft)
+              .where(
+                (o) =>
+                    o.kind == StockOperationKind.stocktake &&
+                    o.status == StockOperationStatus.draft,
+              )
               .toList();
         });
       }
-    } catch (_) {
-    }
+    } catch (_) {}
   }
 
   /// Products stocked at the selected store, with live on-hand.
@@ -889,18 +1104,16 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       final qty = MoneyUtils.stringToMilliunits(entry.value.text.trim());
       if (qty == null || qty < 0) {
         return setState(
-          () => _error =
-              'Every count must be a quantity of zero or more.',
+          () => _error = 'Every count must be a quantity of zero or more.',
         );
       }
       final product = _findProduct(widget.data, entry.key);
       if (product == null) {
-        return setState(() => _error = 'A counted product is no longer listed.');
+        return setState(
+          () => _error = 'A counted product is no longer listed.',
+        );
       }
-      final unitIndex = _entryUnitIndex(
-        product,
-        _countUnitIndex[entry.key],
-      );
+      final unitIndex = _entryUnitIndex(product, _countUnitIndex[entry.key]);
       counted[entry.key] = _stockMilliunitsForEntry(product, qty, unitIndex);
     }
     if (counted.isEmpty) {
@@ -921,9 +1134,8 @@ class _StocktakeTabState extends State<_StocktakeTab> {
           _draft = op;
           _counts.clear();
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Stocktake started.')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Stocktake started.')));
       }
     } catch (e) {
       if (mounted) {
@@ -942,9 +1154,8 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       await _loadDrafts();
       if (mounted) {
         setState(() => _draft = null);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Stocktake posted.')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Stocktake posted.')));
       }
     } catch (e) {
       if (mounted) {
@@ -976,17 +1187,18 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       children: [
         if (_drafts.isNotEmpty) ...[
           _FieldLabel('Open stocktakes'),
-          for (final d in _drafts)
-            _draftRow(d),
+          for (final d in _drafts) _draftRow(d),
           const SizedBox(height: 16),
         ],
         _FieldLabel('Store'),
-        DropdownButtonFormField<String>(
-          initialValue: _storeId,
-          decoration: _inputDecoration('Select store to count'),
-          items: [
+        AppDropdownField<String>(
+          value: _storeId,
+          hint: 'Select store to count',
+          searchable: true,
+          searchHint: 'Search stores…',
+          options: [
             for (final s in widget.data.stores)
-              DropdownMenuItem(value: s.id, child: Text(s.name)),
+              AnchoredOption(value: s.id, title: s.name),
           ],
           onChanged: _selectStore,
         ),
@@ -1008,17 +1220,13 @@ class _StocktakeTabState extends State<_StocktakeTab> {
                         ? AppDesign.accent.withValues(alpha: 0.15)
                         : AppDesign.cardSoft,
                     border: Border.all(
-                      color: _blindCount
-                          ? AppDesign.accent
-                          : AppDesign.stroke,
+                      color: _blindCount ? AppDesign.accent : AppDesign.stroke,
                     ),
                   ),
                   child: Text(
                     _blindCount ? 'Blind count on' : 'Blind count',
                     style: TextStyle(
-                      color: _blindCount
-                          ? AppDesign.accent
-                          : AppDesign.textLo,
+                      color: _blindCount ? AppDesign.accent : AppDesign.textLo,
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
                     ),
@@ -1041,12 +1249,14 @@ class _StocktakeTabState extends State<_StocktakeTab> {
               style: TextStyle(color: AppDesign.textLo, fontSize: 13),
             )
           else
-            for (final item in _stocked)
-              _countRow(item),
+            for (final item in _stocked) _countRow(item),
         ],
         if (_error != null) ...[
           const SizedBox(height: 12),
-          Text(_error!, style: TextStyle(color: AppDesign.danger, fontSize: 13)),
+          Text(
+            _error!,
+            style: TextStyle(color: AppDesign.danger, fontSize: 13),
+          ),
         ],
         if (_storeId != null && _stocked.isNotEmpty) ...[
           const SizedBox(height: 18),
@@ -1110,19 +1320,16 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       (s) => s.storeId == _storeId,
       orElse: () => item.stocks.first,
     );
-    final controller = _counts.putIfAbsent(
-      item.product.id,
-      () {
-        final c = TextEditingController();
-        // Prefill with the expected quantity unless blind counting is on —
-        // the operator edits only the lines that differ, which keeps
-        // counting fast and honest.
-        if (!_blindCount) {
-          c.text = MoneyUtils.milliunitsToString(stock.onHandMilliunits);
-        }
-        return c;
-      },
-    );
+    final controller = _counts.putIfAbsent(item.product.id, () {
+      final c = TextEditingController();
+      // Prefill with the expected quantity unless blind counting is on —
+      // the operator edits only the lines that differ, which keeps
+      // counting fast and honest.
+      if (!_blindCount) {
+        c.text = MoneyUtils.milliunitsToString(stock.onHandMilliunits);
+      }
+      return c;
+    });
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
@@ -1150,8 +1357,9 @@ class _StocktakeTabState extends State<_StocktakeTab> {
             width: 90,
             child: TextField(
               controller: controller,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: _inputDecoration('counted'),
             ),
           ),
@@ -1168,46 +1376,53 @@ class _StocktakeTabState extends State<_StocktakeTab> {
   /// clears the typed count — a number quoted in one unit must never be
   /// silently reinterpreted as another.
   Widget _countUnitPicker(Product product) {
-    final unitIndex = _entryUnitIndex(
-      product,
-      _countUnitIndex[product.id],
-    );
-    return PopupMenuButton<int>(
-      onSelected: (v) => setState(() {
-        _countUnitIndex[product.id] = v;
-        _counts[product.id]?.clear();
-      }),
-      itemBuilder: (_) => [
-        for (var i = 0; i < product.unitOptionCount; i++)
-          PopupMenuItem(
-            value: i,
-            child: Text(
-              product.unitLabelAt(i),
-              style: TextStyle(color: AppDesign.textHi, fontSize: 12.5),
+    final unitIndex = _entryUnitIndex(product, _countUnitIndex[product.id]);
+    return Builder(
+      builder: (anchorContext) => Pressable(
+        onTap: () async {
+          final picked = await showAnchoredPanel<int>(
+            context: anchorContext,
+            panelBuilder: (panelContext, close) => AnchoredOptionsPanel<int>(
+              options: [
+                for (var i = 0; i < product.unitOptionCount; i++)
+                  AnchoredOption(
+                    value: i,
+                    title: product.unitLabelAt(i),
+                    selected: i == unitIndex,
+                  ),
+              ],
+              close: close,
             ),
+          );
+          if (picked != null) {
+            setState(() {
+              _countUnitIndex[product.id] = picked;
+              _counts[product.id]?.clear();
+            });
+          }
+        },
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: AppDesign.cardSoft,
+            borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+            border: Border.all(color: AppDesign.stroke),
           ),
-      ],
-      child: Container(
-        height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        decoration: BoxDecoration(
-          color: AppDesign.cardSoft,
-          borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-          border: Border.all(color: AppDesign.stroke),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              product.unitLabelAt(unitIndex),
-              style: TextStyle(color: AppDesign.textHi, fontSize: 12),
-            ),
-            Icon(
-              CupertinoIcons.chevron_down,
-              size: 12,
-              color: AppDesign.textLo,
-            ),
-          ],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                product.unitLabelAt(unitIndex),
+                style: TextStyle(color: AppDesign.textHi, fontSize: 12),
+              ),
+              Icon(
+                CupertinoIcons.chevron_down,
+                size: 12,
+                color: AppDesign.textLo,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1232,11 +1447,13 @@ class _StocktakeTabState extends State<_StocktakeTab> {
           style: TextStyle(color: AppDesign.textLo, fontSize: 13),
         ),
         const SizedBox(height: 14),
-        for (final line in lines)
-          _varianceRow(line),
+        for (final line in lines) _varianceRow(line),
         if (_error != null) ...[
           const SizedBox(height: 12),
-          Text(_error!, style: TextStyle(color: AppDesign.danger, fontSize: 13)),
+          Text(
+            _error!,
+            style: TextStyle(color: AppDesign.danger, fontSize: 13),
+          ),
         ],
         const SizedBox(height: 18),
         GlowButton(
@@ -1263,8 +1480,8 @@ class _StocktakeTabState extends State<_StocktakeTab> {
     final color = delta == 0
         ? AppDesign.textLo
         : delta > 0
-            ? AppDesign.success
-            : AppDesign.danger;
+        ? AppDesign.success
+        : AppDesign.danger;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1424,27 +1641,26 @@ class _HistoryTabState extends State<_HistoryTab> {
   }
 
   String _kindLabel(String kind) => switch (kind) {
-        'SALE_DEDUCTION' => 'Sale',
-        'VOID_RESTORATION' => 'Void restore',
-        'ADJUSTMENT_IN' => 'Adjustment +',
-        'ADJUSTMENT_OUT' => 'Adjustment −',
-        'TRANSFER_OUT' => 'Transfer out',
-        'TRANSFER_IN' => 'Transfer in',
-        'STOCKTAKE_IN' => 'Stocktake +',
-        'STOCKTAKE_OUT' => 'Stocktake −',
-        'PURCHASE_RECEIPT' => 'Purchase',
-        'SALE_RETURN' => 'Sale return',
-        _ => kind,
-      };
+    'SALE_DEDUCTION' => 'Sale',
+    'VOID_RESTORATION' => 'Void restore',
+    'ADJUSTMENT_IN' => 'Adjustment +',
+    'ADJUSTMENT_OUT' => 'Adjustment −',
+    'TRANSFER_OUT' => 'Transfer out',
+    'TRANSFER_IN' => 'Transfer in',
+    'STOCKTAKE_IN' => 'Stocktake +',
+    'STOCKTAKE_OUT' => 'Stocktake −',
+    'PURCHASE_RECEIPT' => 'Purchase',
+    'SALE_RETURN' => 'Sale return',
+    _ => kind,
+  };
 
   int _signedDelta(StockMovementEntry m) => switch (m.kind) {
-        'SALE_DEDUCTION' ||
-        'ADJUSTMENT_OUT' ||
-        'TRANSFER_OUT' ||
-        'STOCKTAKE_OUT' =>
-          -m.quantityMilliunits,
-        _ => m.quantityMilliunits,
-      };
+    'SALE_DEDUCTION' ||
+    'ADJUSTMENT_OUT' ||
+    'TRANSFER_OUT' ||
+    'STOCKTAKE_OUT' => -m.quantityMilliunits,
+    _ => m.quantityMilliunits,
+  };
 
   Future<void> _cancelDraft(StockOperation op) async {
     try {
@@ -1475,10 +1691,10 @@ class _HistoryTabState extends State<_HistoryTab> {
               _filterDropdown<String?>(
                 hint: 'Type',
                 value: _kindFilter,
-                items: [
-                  const DropdownMenuItem(value: null, child: Text('All types')),
+                options: [
+                  const AnchoredOption(value: null, title: 'All types'),
                   for (final k in _kinds)
-                    DropdownMenuItem(value: k, child: Text(_kindLabel(k))),
+                    AnchoredOption(value: k, title: _kindLabel(k)),
                 ],
                 onChanged: (v) {
                   _kindFilter = v;
@@ -1489,10 +1705,10 @@ class _HistoryTabState extends State<_HistoryTab> {
               _filterDropdown<String>(
                 hint: 'Store',
                 value: _storeFilter ?? '',
-                items: [
-                  const DropdownMenuItem(value: '', child: Text('All stores')),
+                options: [
+                  const AnchoredOption(value: '', title: 'All stores'),
                   for (final s in widget.data.stores)
-                    DropdownMenuItem(value: s.id, child: Text(s.name)),
+                    AnchoredOption(value: s.id, title: s.name),
                 ],
                 onChanged: (v) {
                   _storeFilter = v.isEmpty ? null : v;
@@ -1503,13 +1719,11 @@ class _HistoryTabState extends State<_HistoryTab> {
               _filterDropdown<String>(
                 hint: 'Product',
                 value: _productFilter ?? '',
-                items: [
-                  const DropdownMenuItem(value: '', child: Text('All products')),
+                searchable: true,
+                options: [
+                  const AnchoredOption(value: '', title: 'All products'),
                   for (final i in widget.data.items)
-                    DropdownMenuItem(
-                      value: i.product.id,
-                      child: Text(i.product.name),
-                    ),
+                    AnchoredOption(value: i.product.id, title: i.product.name),
                 ],
                 onChanged: (v) {
                   _productFilter = v.isEmpty ? null : v;
@@ -1547,9 +1761,11 @@ class _HistoryTabState extends State<_HistoryTab> {
               }
               final data = snapshot.data!;
               final drafts = data.operations
-                  .where((o) =>
-                      o.kind == StockOperationKind.stocktake &&
-                      o.status == StockOperationStatus.draft)
+                  .where(
+                    (o) =>
+                        o.kind == StockOperationKind.stocktake &&
+                        o.status == StockOperationStatus.draft,
+                  )
                   .toList();
               if (data.movements.isEmpty && drafts.isEmpty) {
                 return Center(
@@ -1588,7 +1804,7 @@ class _HistoryTabState extends State<_HistoryTab> {
                                 _loadingMore
                                     ? 'Loading…'
                                     : 'Load older movements '
-                                        '(${_movements.length} shown)',
+                                          '(${_movements.length} shown)',
                                 style: TextStyle(
                                   color: AppDesign.accent,
                                   fontSize: 12,
@@ -1625,23 +1841,31 @@ class _HistoryTabState extends State<_HistoryTab> {
   Widget _filterDropdown<T>({
     required String hint,
     required T value,
-    required List<DropdownMenuItem<T>> items,
+    required List<AnchoredOption<T>> options,
     required ValueChanged<T> onChanged,
+    bool searchable = false,
   }) {
     return SizedBox(
+      width: 140,
       height: 36,
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          value: value,
-          hint: Text(hint, style: TextStyle(color: AppDesign.textLo, fontSize: 12)),
-          items: items,
-          onChanged: (v) => onChanged(v as T),
-        ),
+      child: AppDropdownField<T>(
+        value: value,
+        hint: hint,
+        dense: true,
+        searchable: searchable,
+        options: options,
+        onChanged: (v) {
+          if (v is T) onChanged(v);
+        },
       ),
     );
   }
 
-  Widget _dateChip(String label, DateTime? value, ValueChanged<DateTime?> onPick) {
+  Widget _dateChip(
+    String label,
+    DateTime? value,
+    ValueChanged<DateTime?> onPick,
+  ) {
     return Pressable(
       onTap: () async {
         final now = DateTime.now();
@@ -1709,8 +1933,8 @@ class _HistoryTabState extends State<_HistoryTab> {
     final color = delta < 0
         ? AppDesign.danger
         : delta > 0
-            ? AppDesign.success
-            : AppDesign.textLo;
+        ? AppDesign.success
+        : AppDesign.textLo;
     final when = m.occurredAt.toLocal();
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -1751,11 +1975,19 @@ class _HistoryTabState extends State<_HistoryTab> {
           ),
           const SizedBox(height: 4),
           Text(
-            '${_kindLabel(m.kind)} · ${widget.storeName(m.storeId)} · '
-            '${_stockText(widget.data, m.productId, m.quantityMilliunits)} · '
-            '${when.day}/${when.month}/${when.year} ${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}'
-            '${m.createdBy != null ? ' · ${m.createdBy}' : ''}'
-            '${m.operationId != null ? ' · op ${m.operationId!.substring(0, m.operationId!.length > 8 ? 8 : m.operationId!.length)}' : ''}',
+            [
+              _kindLabel(m.kind),
+              widget.storeName(m.storeId),
+              if (m.saleId != null)
+                m.partnerName ?? 'Walk-in customer',
+              _stockText(widget.data, m.productId, m.quantityMilliunits),
+              '${when.day}/${when.month}/${when.year} '
+                  '${when.hour.toString().padLeft(2, '0')}:'
+                  '${when.minute.toString().padLeft(2, '0')}',
+              if (m.createdBy != null) m.createdBy!,
+              if (m.operationId != null)
+                'op ${m.operationId!.substring(0, m.operationId!.length > 8 ? 8 : m.operationId!.length)}',
+            ].join(' · '),
             style: TextStyle(color: AppDesign.textLo, fontSize: 12),
           ),
         ],

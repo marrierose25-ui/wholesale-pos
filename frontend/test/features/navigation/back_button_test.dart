@@ -6,7 +6,6 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
-import 'package:wholesale_pos_app/features/warehouse/create_picklist_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
@@ -109,68 +108,6 @@ void main() {
       expect(find.text('Point of Sale'), findsOneWidget);
       expect(await db.query('sales'), isEmpty);
       expect(await db.query('sale_items'), isEmpty);
-    });
-  });
-
-  testWidgets('system back on step 2 returns to step 1, not out of the flow', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    Future<void> pumpFrames([int n = 8]) async {
-      for (var i = 0; i < n; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 40));
-        await tester.pump(const Duration(milliseconds: 40));
-      }
-    }
-
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.dark(),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => CreatePicklistScreen(
-                        repository: SqflitePicklistRepository(db),
-                        currentUser: owner,
-                      ),
-                    ),
-                  ),
-                  child: const Text('open'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await pumpFrames(3);
-
-      await tester.tap(find.text('open'));
-      await pumpFrames();
-      expect(find.text('Step 1 of 2'), findsOneWidget);
-
-      // Step 1 -> step 2.
-      await tester.enterText(find.byType(TextField).first, 'Abebe Kebede');
-      await tester.pump();
-      await tester.tap(find.text('Next'));
-      await pumpFrames();
-      expect(find.text('Step 2 of 2'), findsOneWidget);
-
-      await tester.state<NavigatorState>(find.byType(Navigator).first).maybePop();
-      await pumpFrames(12);
-
-      expect(
-        find.text('Step 1 of 2'),
-        findsOneWidget,
-        reason: 'back on step 2 must return to the customer step',
-      );
-      expect(find.text('New List'), findsOneWidget);
     });
   });
 }

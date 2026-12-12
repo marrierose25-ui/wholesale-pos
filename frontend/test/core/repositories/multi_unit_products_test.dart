@@ -23,7 +23,7 @@ void main() {
   }) =>
       Product(
         id: id,
-        name: 'Cooking Oil',
+        name: 'Cooking Oil $id',
         code: 'OIL-$id',
         unit: 'Carton',
         packUnits: [
@@ -149,6 +149,67 @@ void main() {
       final items = await inventory.getInventory(storeId: storeId);
       expect(items.single.product.unitOptionCount, 1);
       expect(items.single.product.packUnits, isEmpty);
+    });
+
+    test('4 and 8 pieces per carton round-trip with derived prices', () async {
+      for (final (id, pieces) in [('prod-4', 4), ('prod-8', 8)]) {
+        await inventory.createProductWithStock(
+          product: packProduct(id: id, piecesPerCarton: pieces),
+          storeId: storeId,
+          onHandMilliunits: pieces * 1000,
+          reorderMilliunits: 0,
+        );
+        final stored = await productById(id);
+        expect(stored!.packUnits.single.factorMilliunits, pieces * 1000);
+        // 12000 minor per carton / pieces, half-up: 4→3000, 8→1500.
+        expect(
+          stored.priceForUnitIndex(1),
+          (12000 + pieces ~/ 2) ~/ pieces,
+        );
+      }
+    });
+
+    test('productRepository.update keeps pack units and custom piece price',
+        () async {
+      // Mirrors the category-delete rebuild in inventory_screen_new.dart:
+      // a Product copy must carry packUnits through repo.update or the
+      // configuration is silently wiped.
+      final products = SqfliteProductRepository(db);
+      await inventory.createProductWithStockMulti(
+        product: packProduct(piecePrice: 2100),
+        storeStocks: [
+          MultiStoreStock(
+            storeId: storeId,
+            onHandMilliunits: 6000,
+            reorderMilliunits: 0,
+          ),
+        ],
+      );
+      final existing = (await productById('prod-pack'))!;
+      await products.update(
+        Product(
+          id: existing.id,
+          name: existing.name,
+          code: existing.code,
+          category: null, // the category-delete path clears this field
+          weightText: existing.weightText,
+          descriptionText: existing.descriptionText,
+          unit: existing.unit,
+          packUnits: existing.packUnits,
+          sellingPriceMinorUnits: existing.sellingPriceMinorUnits,
+          boughtPriceMinorUnits: existing.boughtPriceMinorUnits,
+          imageData: existing.imageData,
+          imageId: existing.imageId,
+          isActive: existing.isActive,
+          createdAt: existing.createdAt,
+          updatedAt: DateTime.now(),
+        ),
+      );
+      final after = await productById('prod-pack');
+      expect(after!.packUnits, hasLength(1));
+      expect(after.packUnits.single.factorMilliunits, 6000);
+      expect(after.packUnits.single.priceMinorUnits, 2100);
+      expect(after.category, isNull);
     });
   });
 

@@ -14,5 +14,6 @@ export {
   resolveInventoryConflict,
   saveProductImage,
   searchPosProducts,
+  setStoreAutoPicklist,
   setStorePosDeduction,
 } from "./inventory_actions.ts";

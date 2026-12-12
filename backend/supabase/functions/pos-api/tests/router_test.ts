@@ -564,6 +564,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "search_pos_products",
   "create_store",
   "set_store_pos_deduction",
+  "set_store_auto_picklist",
   "delete_store",
   "list_inventory",
   "list_product_images",

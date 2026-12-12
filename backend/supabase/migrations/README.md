@@ -4,7 +4,7 @@
 Supabase CLI applies every `*.sql` here, in filename order, and records each
 in `supabase_migrations.schema_migrations`.
 
-## Active chain (in order)
+## Active chain (in order — 36 files)
 
 | File | Represents |
 | --- | --- |
@@ -22,18 +22,61 @@ in `supabase_migrations.schema_migrations`.
 | `20261206000000_request3_late_reversal_dedup.sql` | Request 3 — late-arriving reversal deduplication and audited operator reconciliation |
 | `20261207000000_request3_reason_drift_audited_link.sql` | Request 3 — reason-drift safety and audited manual reversal linking |
 | `20261208000000_request3_manual_link_amount.sql` | Request 3 — exact amount equality for manual legacy-reversal links |
+| `20261209000000_inventory_foundation.sql` | Inventory foundation — `stores` + `store_inventory` cloud tables (tombstone deletes), `pos_products` cost price/image; rides the `sync_mirror` → `pos_sync_apply` path |
+| `20261210000000_inventory_sync_apply.sql` | Inventory sync — `pos_sync_apply` gains `store`, `store_inventory`, `product_image` branches; atomic image persistence in the web product-creation RPC |
+| `20261211000000_inventory_integrity.sql` | Inventory integrity — composite FKs + non-negative quantity CHECKs on `store_inventory`, RESTRICT deletes |
 | `20261212000000_pos_store_eligibility.sql` | POS inventory — explicit fail-closed direct-deduction store classification and tenant-aware original-store references on sale lines |
-| `20261213000000_pos_stock_movement_ledger.sql` | POS inventory — durable idempotent stock movements, balance-write guards, movement sequencing, and persisted inventory conflicts |
-| `20261214000000_pos_inventory_sale.sql` | POS inventory — transactional inventory-aware cloud sales, dependency checks, and conflict status reporting |
-| `20261215000000_pos_inventory_sync_void.sql` | POS inventory — inventory-aware synchronization, applied-only movement feeds, owner conflict resolution, and idempotent void restoration |
+| `20261213000000_pos_stock_movement_ledger.sql` | POS inventory — durable idempotent stock movements, balance-write guards, movement sequencing, persisted inventory conflicts |
+| `20261214000000_pos_inventory_sale.sql` | POS inventory — transactional inventory-aware cloud sales, dependency checks, conflict status reporting |
+| `20261215000000_pos_inventory_sync_void.sql` | POS inventory — inventory-aware synchronization, applied-only movement feeds, owner conflict resolution, idempotent void restoration |
+| `20261216000000_pos_inventory_conflict_resolution.sql` | POS inventory — owner acknowledgement releases a sale's sync hold only after all line conflicts resolve; never mutates stock |
+| `20261217000000_pos_store_sync_owner_gate.sql` | POS inventory — store direct-deduction classification is owner-only on the sync path too |
+| `20261218000000_pos_inventory_physical_reconciliation.sql` | POS inventory — owner reconciliation records physically counted stock via an immutable adjustment ledger |
+| `20261219000000_stock_operations_sync.sql` | Stock operations — `stock_operations`/`stocktake_lines` mirrors, non-sale movement kinds, adjustment/transfer/stocktake sync |
+| `20261220000000_procurement_sync.sql` | Procurement — `suppliers`, `purchase_orders`/`_lines`, `purchase_receipts`/`_lines` mirrors + `pos_apply_purchase_receipt` |
+| `20261222000000_direct_purchase_sync.sql` | Direct purchases — `direct_purchases`/`_lines` mirrors + `pos_apply_direct_purchase` (note: no `20261221…` file exists; numbering gap is intentional) |
+| `20261223000000_inventory_reference_foundation.sql` | Inventory reference — cloud parity for local v34: product weight/description/image, tenant-unique SKU, store codes, categories |
+| `20261224000000_multi_store_inventory_product.sql` | Multi-store product creation — `pos_create_inventory_product_multi` RPC (atomic product + opening stock across stores) |
+| `20261225000000_inventory_reference_hardening.sql` | Inventory reference — safe cloud paging (`pos_list_inventory_page`) and atomic set-on-hand |
+| `20261226000000_inventory_images.sql` | Product images — `pos_replace_product_images` ordered photo-set replacement, tombstone deletes |
+| `20261227000000_sale_payments.sql` | Mixed payments — `sale_payments` tender allocation (CASH/BANK/LOAN), derived `sales.payment_method` |
+| `20261228000000_customer_credit.sql` | Customer credit — `pos_customers` directory + `credit_repayments` ledger; replaces `pos_create_sale` with the 13-arg signature (adds `p_payments`, `p_credit_customer_id`) |
+| `20261229000000_product_pack_units.sql` | Carton/Piece — `pos_products.pack_units_json`, `sale_items.unit_factor_milliunits`, unit-aware `pos_apply_stock_movement`/`pos_create_sale_unchecked` |
+| `20261230000000_purchase_unit_factor_and_sale_factor_check.sql` | Multi-unit cloud validation — `direct_purchase_lines.unit_factor_milliunits`, `pos_product_unit_factors` helper, server-side factor validation in `pos_create_sale_unchecked` and `pos_apply_direct_purchase` |
+| `20261231000000_store_auto_picklist.sql` | Warehouse auto-picklist — `stores.auto_picklist` (owner-gated like `pos_direct_deduction`), `picklists.sale_id` sale link carried through `pos_sync_apply_inventory_base`, `pos_sync_apply` owner-gate/propagation/audit for the new flag |
+
+The latest active migration is `20261231000000_store_auto_picklist.sql`.
 
 ## Deployment and ordering safeguards
 
-The complete 21-file chain was replayed locally on 2026-11-28 against an empty PostgreSQL 17 scratch database: all 21 migrations applied successfully, followed by the inventory integrity suite and three-session concurrency suite. The SQL gates include same-batch store classification plus first-sale deferral, concurrent oversell/replay, and sync/direct-sale lock ordering. CI [run #39](https://github.com/marrierose25-ui/wholesale-pos/actions/runs/45895098268) verified only the earlier 14-file chain and is not evidence for the four POS inventory migrations. No remote CI run for `feature/pos-inventory-core` exists at the time of this writing. Neither local replay nor CI proves that a customer/production Supabase project has the same migration history. Before deployment, compare the remote `supabase_migrations.schema_migrations` versions with this active chain; do not infer production state from cold replay or README status.
+The complete 35-file chain was cold-replayed on 2026-12-09 against an empty
+PostgreSQL 17 scratch database: all 35 migrations applied in filename order,
+followed by the POS inventory integrity suite, the direct-purchase E2E suite,
+and the multi-unit factor regression suite (23 assertions). Earlier partial
+replays (14-file, 21-file chains) are historical evidence only.
 
-The latest active migration is `20261215000000_pos_inventory_sync_void.sql`. Do not rename or reorder a migration that may already have been applied. New migrations must sort after the current latest version unless a reviewed migration-history repair explicitly establishes a safe alternative. The POS inventory migrations are forward-only and must not be applied to production as part of this feature verification.
+**Cold replay is NOT production reconciliation.** A cold replay proves the
+files compose on an empty database; it says nothing about which versions a
+real project has already recorded. Verified remote history (2026-12-09,
+`supabase migration list --linked` on the linked production project): the
+remote `supabase_migrations.schema_migrations` contains ONLY the ten archived
+versions (`20261031000000`…`20261111000000`); the baseline `20261030000000`
+and every forward migration are unrecorded remotely. Before ANY deployment,
+re-run `supabase migration list --linked` and reconcile per
+`docs/architecture/migration-history-repair.md` — never execute the baseline
+against a populated database.
 
-Historical one-off scripts under `docs/*.sql` are not the active migration chain. In particular, `docs/supabase_pos_integrity.sql` declares itself superseded and says not to apply it to production. Destructive bootstrap/reset scripts must never be run against a populated customer database.
+Do not rename or reorder a migration that may already have been applied. New
+migrations must sort after `20261231000000` unless a reviewed
+migration-history repair explicitly establishes a safe alternative. All
+migrations are forward-only and must not be applied to production without
+explicit owner authorization.
+
+Historical one-off scripts under `docs/*.sql` are not the active migration
+chain. In particular, `docs/supabase_pos_integrity.sql` declares itself
+superseded and says not to apply it to production. Destructive
+bootstrap/reset scripts must never be run against a populated customer
+database.
 
 ## Archived migrations
 
@@ -58,6 +101,10 @@ A brand-new database is built by applying this directory from empty:
 docker run --rm -d --name pos-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:17
 bash backend/supabase/scripts/replay_migrations.sh
 ```
+
+The script ends with object/signature assertions, including the current
+13-argument `pos_create_sale` signature — update it whenever a migration
+legitimately changes an asserted signature.
 
 CI runs the same replay plus object/security assertions — see
 `.github/workflows/ci.yml` (`supabase-replay` job).

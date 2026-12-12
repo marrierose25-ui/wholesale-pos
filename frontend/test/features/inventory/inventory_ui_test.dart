@@ -47,6 +47,23 @@ class FakeInventoryRepository implements InventoryRepository {
       id: store.id,
       name: store.name,
       posDirectDeduction: enabled,
+      autoPicklist: store.autoPicklist,
+      deletedAt: store.deletedAt,
+      createdAt: store.createdAt,
+      updatedAt: DateTime.now(),
+    );
+  }
+
+  @override
+  Future<void> setStoreAutoPicklist(String id, bool enabled) async {
+    final index = stores.indexWhere((store) => store.id == id);
+    if (index < 0) throw Exception('Store not found.');
+    final store = stores[index];
+    stores[index] = Store(
+      id: store.id,
+      name: store.name,
+      posDirectDeduction: store.posDirectDeduction,
+      autoPicklist: enabled,
       deletedAt: store.deletedAt,
       createdAt: store.createdAt,
       updatedAt: DateTime.now(),
@@ -268,20 +285,25 @@ void main() {
       expect(colors, contains(AppDesign.danger));
     });
 
-    testWidgets('store filter chips narrow the list', (tester) async {
+    testWidgets('store selector narrows the list', (tester) async {
       final repo = FakeInventoryRepository()
         ..stores.addAll([_store('s1', 'Main'), _store('s2', 'Branch')])
         ..items.add(_item('Berbere', onHand: 8000, reorder: 2000));
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
+      // The compact selector shows the current scope; stores live in its
+      // anchored panel.
       expect(find.text('All stores'), findsOneWidget);
-      expect(find.text('Main'), findsWidgets);
+      await tester.tap(find.byType(AppDropdownField<String?>));
+      await tester.pumpAndSettle();
+      expect(find.text('Main'), findsOneWidget);
       expect(find.text('Branch'), findsOneWidget);
-      await tester.tap(find.text('Branch'));
+      await tester.tap(find.text('Branch').last);
       await tester.pumpAndSettle();
       // Filtered view still renders the shared item (fake returns it for
       // any store filter that has stock).
       expect(find.text('Berbere'), findsOneWidget);
+      expect(find.text('Branch'), findsWidgets);
     });
 
     testWidgets('tapping a product card opens the item detail screen', (
@@ -315,12 +337,14 @@ void main() {
       expect(find.text('Categories'), findsWidgets);
     });
 
-    testWidgets('store management button opens StoresScreen', (tester) async {
+    testWidgets('overflow menu opens StoresScreen', (tester) async {
       final repo = FakeInventoryRepository()
         ..stores.add(_store('s1', 'Main'));
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Stores'));
+      await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Manage stores'));
       await tester.pumpAndSettle();
       expect(find.text('Stores'), findsWidgets);
     });

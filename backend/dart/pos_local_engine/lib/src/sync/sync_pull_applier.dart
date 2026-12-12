@@ -1573,6 +1573,7 @@ class SyncPullApplier {
         'customer_name': customerName,
         'status': _str(row['status']) ?? 'PENDING',
         'created_by': _str(row['created_by']) ?? '',
+        'sale_id': _str(row['sale_id']),
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
         // Soft-delete tombstone: a list removed on any device leaves this row
@@ -1693,6 +1694,7 @@ class SyncPullApplier {
         'deleted_at': _localIso(row['deleted_at']),
         // Missing classification on an older cloud row fails closed.
         'pos_direct_deduction': _int(row['pos_direct_deduction']),
+        'auto_picklist': _int(row['auto_picklist']),
       };
 
       if (!await _exists(txn, 'stores', id)) {

@@ -36,6 +36,11 @@ class Sale {
   /// the sale row itself.
   final bool hasPendingVoidRequest;
 
+  /// Derived at read time: the `updated_at` of the completed warehouse
+  /// picklist auto-generated for this sale (stores with `autoPicklist`
+  /// enabled). Null while no linked picklist is COMPLETED.
+  final DateTime? warehouseFulfilledAt;
+
   final List<SaleItem> items;
 
   /// Tender allocation for mixed payments. Empty for sales written before
@@ -66,6 +71,7 @@ class Sale {
     this.syncedAt,
     this.cashierName,
     this.hasPendingVoidRequest = false,
+    this.warehouseFulfilledAt,
     required this.items,
     this.payments = const [],
   });

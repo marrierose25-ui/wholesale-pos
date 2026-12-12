@@ -105,14 +105,30 @@ void main() {
       await repository.createProductWithStock(
         product: draft(),
         storeId: storeId,
-        onHandMilliunits: 0, // zero quantity still counts as stocked
+        onHandMilliunits: 500,
         reorderMilliunits: 500,
       );
       expect(
         () => repository.deleteStore(storeId),
-        throwsA(predicate((e) => '$e'.contains('in stock'))),
+        throwsA(predicate((e) => '$e'.contains('stock'))),
       );
       expect(await repository.getStores(), hasLength(1));
+    });
+
+    test('deletes a store whose stock rows are all zero', () async {
+      final storeId = await makeStore('Zeroed');
+      await repository.createProductWithStock(
+        product: draft(),
+        storeId: storeId,
+        onHandMilliunits: 0,
+        reorderMilliunits: 500,
+      );
+      await repository.deleteStore(storeId);
+      expect(await repository.getStores(), isEmpty);
+      // Zero-stock rows are tombstoned together with the store.
+      final stockRows = await db.query('store_inventory');
+      expect(stockRows, isNotEmpty);
+      expect(stockRows.every((r) => r['deleted_at'] != null), isTrue);
     });
 
     test('allows re-creating a deleted store name', () async {

@@ -478,6 +478,129 @@ void main() {
       },
     );
 
+    testWidgets(
+      'a carton+piece product sells pieces: unit chip, derived price and '
+      'factor snapshot',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final now = DateTime(2026, 1, 1);
+        final oil = Product(
+          id: 'p-oil',
+          name: 'Cooking Oil',
+          code: '',
+          unit: 'Carton',
+          packUnits: const [
+            ProductPackUnit(
+              unit: 'Piece',
+              factorMilliunits: 6000,
+            ),
+          ],
+          sellingPriceMinorUnits: 120000, // 1,200.00 Br per carton
+          boughtPriceMinorUnits: 90000,
+          createdAt: now,
+          updatedAt: now,
+        );
+        final inventory = FakePosInventoryRepository()
+          ..stores = [store('s-1', 'Main Store')]
+          ..results['s-1'] = [
+            match(oil, storeId: 's-1', storeName: 'Main Store'),
+          ];
+        final sales = _FakeSales();
+
+        await tester.runAsync(() async {
+          await tester.pumpWidget(host(sales: sales, inventory: inventory));
+          await pumpFrames(tester);
+          await openSaleForm(tester);
+          await pickStore(tester, 'Main Store');
+          await pickProduct(tester, 'Cooking Oil');
+
+          // The unit chip defaults to the biggest unit and is tappable.
+          expect(find.text('Carton'), findsOneWidget);
+          await tester.tap(find.text('Carton').first);
+          await pumpFrames(tester, 5);
+          // The anchored unit menu lists every configured unit.
+          expect(find.text('Piece'), findsOneWidget);
+          expect(find.textContaining('Biggest unit'), findsOneWidget);
+          await tester.tap(find.text('Piece').last);
+          await pumpFrames(tester, 5);
+
+          // Auto price re-derived: 1,200.00 / 6 = 200.00 per piece.
+          expect(
+            tester
+                .widget<TextField>(
+                  find.widgetWithText(TextField, 'Price').first,
+                )
+                .controller!
+                .text,
+            '200.00',
+          );
+
+          await enterQuantity(tester, '3');
+          await tester.tap(find.text('Next'));
+          await pumpFrames(tester, 5);
+          // 3 pieces × 200.00 = 600.00 tendered in cash.
+          await tester.enterText(
+            find.widgetWithText(TextField, 'Cash received'),
+            '600',
+          );
+          await enterReason(tester, 'Piece sale');
+          await tester.tap(find.text('Complete Sale'));
+          for (var i = 0; i < 50; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            await tester.pump(const Duration(milliseconds: 20));
+          }
+        });
+
+        expect(sales.saved, hasLength(1));
+        final item = sales.saved.single.items.single;
+        expect(item.productId, 'p-oil');
+        expect(item.stockStoreId, 's-1');
+        // Billed in Piece: factor 1000, 3 piece-milliunits = 3000.
+        expect(item.unitFactorMilliunits, 1000);
+        expect(item.billingQuantityMilliunits, 3000);
+        expect(item.unitPriceSnapshotMinorUnits, 20000);
+        expect(item.quantityText, '3 Piece');
+        expect(item.lineTotalMinorUnits, 60000);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('a single-unit product shows no unit picker', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final inventory = FakePosInventoryRepository()
+        ..stores = [store('s-1', 'Main Store')]
+        ..results['s-1'] = [
+          match(
+            product('p-1', 'Sugar 1kg', unit: 'kg'),
+            storeId: 's-1',
+            storeName: 'Main Store',
+          ),
+        ];
+
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          host(sales: _FakeSales(), inventory: inventory),
+        );
+        await pumpFrames(tester);
+        await openSaleForm(tester);
+        await pickStore(tester, 'Main Store');
+        await pickProduct(tester, 'Sugar 1kg');
+
+        // Unit chip renders the unit but tapping it opens no unit sheet.
+        expect(find.text('kg'), findsOneWidget);
+        await tester.tap(find.text('kg').first);
+        await pumpFrames(tester, 5);
+        expect(find.textContaining('Sell Sugar 1kg as'), findsNothing);
+      });
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('Next stays disabled until store, line and customer are '
         'valid, then Complete Sale needs a reason', (tester) async {
       tester.view.physicalSize = const Size(390, 844);

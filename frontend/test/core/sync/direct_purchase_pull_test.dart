@@ -220,4 +220,26 @@ void main() {
     expect(await db.query('direct_purchases'), isEmpty);
     expect(await db.query('direct_purchase_lines'), isEmpty);
   });
+
+  test('a billed-unit factor on a pulled line lands and hydrates', () async {
+    final applier = SyncPullApplier(db);
+    final line = _line(unit: 'Carton')..['unit_factor_milliunits'] = 6000;
+    await applier.apply(_page({'stock_operations': [_op()]}));
+    await applier.apply(
+      _page({
+        'direct_purchases': [_purchase()],
+        'direct_purchase_lines': [line],
+      }),
+    );
+
+    final stored = (await db.query('direct_purchase_lines')).single;
+    expect(stored['unit'], 'Carton');
+    expect(stored['unit_factor_milliunits'], 6000);
+
+    // The hydrated entity exposes the snapshot for cost/history readers.
+    final repo = SqfliteDirectPurchaseRepository(db);
+    final purchase = await repo.getPurchase(_purchaseId);
+    expect(purchase!.lines.single.unitFactorMilliunits, 6000);
+    expect(purchase.lines.single.unit, 'Carton');
+  });
 }

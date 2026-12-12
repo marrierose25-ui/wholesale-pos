@@ -7,6 +7,7 @@ import 'feature_gate.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/sales.dart';
+import 'package:pos_core/warehouse.dart';
 
 import 'sqflite_reporting_repository.dart';
 
@@ -98,6 +99,8 @@ class SqfliteSaleRepository implements SaleRepository {
         );
       }
 
+      await _createAutoPicklistForSale(txn, sale);
+
       await txn.insert('audit_logs', {
         'id': const Uuid().v4(),
         'user_id': sale.cashierId,
@@ -119,6 +122,115 @@ class SqfliteSaleRepository implements SaleRepository {
   /// written before this rule (productId 'MANUAL', null stock_store_id,
   /// null billing quantity) are historical data — they are read, restored
   /// and synced through their dedicated paths and never re-validated here.
+  /// When a sale line draws stock from a store flagged `auto_picklist`, the
+  /// warehouse needs a picklist without anyone opening "New List". One
+  /// picklist per sale covers every flagged line; `sale_id` links it back so
+  /// completion can stamp `sales.warehouse_fulfilled_at`.
+  static Future<void> _createAutoPicklistForSale(
+    Transaction txn,
+    Sale sale,
+  ) async {
+    final storeIds = <String>{
+      for (final item in sale.items)
+        if (item.stockStoreId != null) item.stockStoreId!,
+    };
+    if (storeIds.isEmpty) return;
+
+    final placeholders = List.filled(storeIds.length, '?').join(',');
+    final autoRows = await txn.query(
+      'stores',
+      columns: ['id'],
+      where: 'id IN ($placeholders) AND deleted_at IS NULL '
+          'AND pos_direct_deduction = 1 AND auto_picklist = 1',
+      whereArgs: storeIds.toList(),
+    );
+    if (autoRows.isEmpty) return;
+    final autoStoreIds = autoRows.map((r) => r['id'] as String).toSet();
+
+    final now = DateTime.now();
+    final nowText = now.toIso8601String();
+    final picklistId = const Uuid().v4();
+    final customer = (sale.customerName ?? '').trim().isNotEmpty
+        ? sale.customerName!.trim()
+        : 'Walk-in customer';
+    await txn.insert('picklists', {
+      'id': picklistId,
+      'customer_name': customer,
+      'status': Picklist.statusPending,
+      'created_by': sale.cashierId,
+      'sale_id': sale.id,
+      'created_at': sale.createdAt.toIso8601String(),
+      'updated_at': nowText,
+      'deleted_at': null,
+    });
+    await SyncOutbox.upsertRow(
+      txn,
+      entityType: SyncEntities.picklist,
+      entityId: picklistId,
+      row: (await txn.query(
+        'picklists',
+        where: 'id = ?',
+        whereArgs: [picklistId],
+        limit: 1,
+      )).single,
+    );
+
+    for (final item in sale.items) {
+      final storeId = item.stockStoreId;
+      if (storeId == null || !autoStoreIds.contains(storeId)) continue;
+      final billed = item.billingQuantityMilliunits;
+      if (billed == null || billed <= 0) continue;
+      // Whole billed units to pick — the same quantity the cashier sold,
+      // rounded half up like every other quantity conversion.
+      final requestedQty = (billed + 500) ~/ 1000;
+      if (requestedQty <= 0) continue;
+      final unit = await _productUnitLabel(txn, item.productId);
+      final itemId = const Uuid().v4();
+      await txn.insert('picklist_items', {
+        'id': itemId,
+        'picklist_id': picklistId,
+        'product_name': item.productNameSnapshot,
+        'requested_qty': requestedQty,
+        'taken_qty': 0,
+        'unit': unit,
+        'unit_price_minor_units': item.unitPriceSnapshotMinorUnits,
+        'line_total_minor_units': item.lineTotalMinorUnits,
+        'updated_at': nowText,
+        'deleted_at': null,
+      });
+      await SyncOutbox.upsertRow(
+        txn,
+        entityType: SyncEntities.picklistItem,
+        entityId: itemId,
+        row: (await txn.query(
+          'picklist_items',
+          where: 'id = ?',
+          whereArgs: [itemId],
+          limit: 1,
+        )).single,
+      );
+    }
+  }
+
+  /// Best-effort unit label for an auto-picklist line: the product's selling
+  /// (biggest) unit. Pack-unit-billed lines keep the count the cashier sold;
+  /// the label is display-only on the picklist.
+  static Future<String?> _productUnitLabel(
+    Transaction txn,
+    String productId,
+  ) async {
+    final rows = await txn.query(
+      'products',
+      columns: ['unit'],
+      where: 'id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final unit = rows.single['unit'] as String?;
+    return (unit == null || unit.trim().isEmpty) ? null : unit;
+  }
+
   static void _validateLineItem(SaleItem item) {
     if (item.productNameSnapshot.trim().isEmpty ||
         item.quantityText.trim().isEmpty ||
@@ -564,7 +676,10 @@ class SqfliteSaleRepository implements SaleRepository {
         EXISTS (
           SELECT 1 FROM void_requests vr
           WHERE vr.sale_id = sales.id AND vr.status = 'PENDING'
-        ) AS has_pending_void_request
+        ) AS has_pending_void_request,
+        (SELECT MAX(p.updated_at) FROM picklists p
+         WHERE p.sale_id = sales.id AND p.status = 'COMPLETED'
+           AND p.deleted_at IS NULL) AS warehouse_fulfilled_at
       FROM sales
       LEFT JOIN users ON sales.cashier_id = users.id
     ''');
@@ -894,7 +1009,10 @@ class SqfliteSaleRepository implements SaleRepository {
         EXISTS (
           SELECT 1 FROM void_requests vr
           WHERE vr.sale_id = sales.id AND vr.status = 'PENDING'
-        ) AS has_pending_void_request
+        ) AS has_pending_void_request,
+        (SELECT MAX(p.updated_at) FROM picklists p
+         WHERE p.sale_id = sales.id AND p.status = 'COMPLETED'
+           AND p.deleted_at IS NULL) AS warehouse_fulfilled_at
       FROM sales
       LEFT JOIN users ON sales.cashier_id = users.id
       WHERE sales.id IN ($placeholders)
@@ -1036,6 +1154,9 @@ class SqfliteSaleRepository implements SaleRepository {
         cashierName: map['cashier_name'] as String?,
         hasPendingVoidRequest:
             (map['has_pending_void_request'] as int? ?? 0) == 1,
+        warehouseFulfilledAt: map['warehouse_fulfilled_at'] == null
+            ? null
+            : DateTime.parse(map['warehouse_fulfilled_at'] as String),
         items: itemsBySale[saleId] ?? const [],
         payments: paymentsBySale[saleId] ?? const [],
       );

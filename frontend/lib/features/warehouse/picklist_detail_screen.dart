@@ -5,8 +5,6 @@ import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
-
-
 import '../../core/theme/app_design.dart';
 
 import 'warehouse_shared.dart';
@@ -292,6 +290,32 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
                       formatPicklistDate(widget.picklist.createdAt),
                       style: TextStyle(color: AppDesign.textLo, fontSize: 11.5),
                     ),
+                    if (widget.picklist.saleId != null) ...[
+                      const SizedBox(height: 3),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            CupertinoIcons.bag,
+                            size: 11,
+                            color: AppDesign.isDark
+                                ? AppDesign.accent
+                                : AppDesign.blue,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'POS sale',
+                            style: TextStyle(
+                              color: AppDesign.isDark
+                                  ? AppDesign.accent
+                                  : AppDesign.blue,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -403,7 +427,11 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     return GlassCard(
       child: Column(
         children: [
-          Icon(CupertinoIcons.exclamationmark_circle, color: AppDesign.danger, size: 28),
+          Icon(
+            CupertinoIcons.exclamationmark_circle,
+            color: AppDesign.danger,
+            size: 28,
+          ),
           const SizedBox(height: 8),
           Text(
             _error!,
@@ -423,11 +451,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
         padding: const EdgeInsets.symmetric(vertical: 24),
         child: Column(
           children: [
-            Icon(
-              CupertinoIcons.cube_box,
-              size: 30,
-              color: AppDesign.textFaint,
-            ),
+            Icon(CupertinoIcons.cube_box, size: 30, color: AppDesign.textFaint),
             const SizedBox(height: 8),
             Text(
               'No products on this list.',
@@ -725,21 +749,14 @@ class _EditItemDialogState extends State<_EditItemDialog> {
                   const SizedBox(width: 10),
                   Expanded(
                     flex: 4,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _unit,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Unit',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: [
+                    child: AppDropdownField<String>(
+                      value: _unit,
+                      hint: 'Unit',
+                      options: [
                         for (final unit in unitOptions)
-                          DropdownMenuItem(
+                          AnchoredOption(
                             value: unit,
-                            child: Text(
-                              unit.isEmpty ? '—' : unit,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            title: unit.isEmpty ? '—' : unit,
                           ),
                       ],
                       onChanged: (value) => setState(() => _unit = value ?? ''),
