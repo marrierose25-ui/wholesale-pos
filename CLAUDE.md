@@ -27,6 +27,15 @@ Do not rely on memory or this file alone. Read the relevant document first:
 Focused rule files live in `.claude/rules/` — they summarize and point back to
 these documents; the documents win on any conflict.
 
+## Implementing a task spec
+
+Task specs are one file each in `docs/tasks/TASK-XX-slug.md` (template and loop
+in `docs/tasks/README.md`). When told to implement a task, follow
+`.workbuddy-ai/skills/implementation-agent/SKILL.md`: production Supabase is off
+limits, the red test comes before the fix, the diff stays minimal, no git
+operations, verification is local-only, and the report uses its fixed format.
+If a spec is ambiguous, stop and ask the architect — do not choose.
+
 ## Non-negotiables (summary — details in the docs above)
 
 - **Architecture boundaries:** `pos_core` is pure Dart; `pos_contracts` is
