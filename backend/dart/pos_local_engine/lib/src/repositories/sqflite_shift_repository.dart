@@ -318,12 +318,15 @@ class SqfliteShiftRepository implements ShiftRepository {
     );
 
     // Debt collections taken at this till: the cash portion lands in the
-    // drawer and the bank portion in bank takings, exactly like a tender.
+    // drawer and the bank portion in bank takings, exactly like a tender. A
+    // collection taken by the training account is practice money and stays
+    // out, for the same reason a demo sale does.
     final creditCollections = await _db.rawQuery(
       '''
       SELECT COALESCE(SUM(cash_minor_units), 0) AS cash_total,
              COALESCE(SUM(bank_minor_units), 0) AS bank_total
       FROM credit_repayments WHERE shift_id = ?
+        AND ${notDemoOperator('created_by')}
     ''',
       [shift.id],
     );

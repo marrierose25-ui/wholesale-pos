@@ -73,8 +73,13 @@ class CloudCreditRepository implements CreditRepository {
       }).then((_) {});
 
   @override
-  Future<void> deleteCustomer(String customerId) =>
-      _api.call('delete_credit_customer', {'id': customerId}).then((_) {});
+  Future<void> deleteCustomer(
+    String customerId, {
+    required String actorUserId,
+  }) => _api.call('delete_credit_customer', {
+    'id': customerId,
+    'actor_user_id': actorUserId,
+  }).then((_) {});
 
   @override
   Future<int> customerDebtMinorUnits(String customerId) async {

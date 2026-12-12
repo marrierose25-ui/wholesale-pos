@@ -42,6 +42,10 @@ const OWNER_ONLY = new Set([
   "set_user_permissions",
   "set_user_phone",
   "delete_user",
+  // Removing a credit customer hides the person who owes the shop money.
+  // A cashier must not be able to erase a debtor from the receivables list,
+  // so this stays with the owner whatever `pos` is ticked.
+  "delete_credit_customer",
   // Device / license administration: an owner session is required — a bare
   // activation code or device fingerprint is NOT proof of ownership.
   "list_devices",
@@ -70,7 +74,6 @@ const ACTION_FEATURES: Record<string, string[]> = {
   list_credit_customer_credits: ["pos"],
   credit_customer_balance: ["pos"],
   save_credit_customer: ["pos"],
-  delete_credit_customer: ["pos"],
   list_credit_repayments: ["pos"],
   record_credit_repayment: ["pos"],
   list_sellable_stores: ["pos"],

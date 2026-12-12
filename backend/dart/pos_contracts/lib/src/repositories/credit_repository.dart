@@ -36,7 +36,15 @@ abstract class CreditRepository {
 
   /// Soft-deletes a customer. Their sales and repayments are preserved —
   /// the debt history must survive the directory entry.
-  Future<void> deleteCustomer(String customerId);
+  ///
+  /// Only an active owner may remove a customer, and only once the
+  /// outstanding balance is zero: deleting a debtor would hide the person
+  /// who owes the shop money while leaving the debt unreachable in the
+  /// directory. [actorUserId] is the operator performing the removal.
+  Future<void> deleteCustomer(
+    String customerId, {
+    required String actorUserId,
+  });
 
   /// Loan tenders booked against [customerId] on completed sales,
   /// in minor units.

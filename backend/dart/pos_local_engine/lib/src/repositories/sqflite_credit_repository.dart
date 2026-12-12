@@ -30,6 +30,15 @@ class SqfliteCreditRepository implements CreditRepository {
       "CASE WHEN s.payment_method = 'LOAN' "
       'THEN s.total_minor_units ELSE 0 END)';
 
+  /// Money one repayment row has actually settled. A collection taken by the
+  /// training account is practice money — it never pays down a real debt, the
+  /// same way a demo sale never earns real revenue (see `notDemoOperator`).
+  /// Rows written before the outbox guard existed are still on this till, so
+  /// the exclusion has to be made here rather than assumed upstream.
+  static const _repaidSql =
+      'CASE WHEN created_by IN (SELECT id FROM users WHERE is_demo = 1) '
+      'THEN 0 ELSE cash_minor_units + bank_minor_units END';
+
   @override
   Future<List<PosCustomer>> listCustomers() async {
     final rows = await _db.query(
@@ -58,7 +67,7 @@ class SqfliteCreditRepository implements CreditRepository {
     };
 
     final repaidRows = await _db.rawQuery('''
-      SELECT customer_id, SUM(cash_minor_units + bank_minor_units) AS repaid
+      SELECT customer_id, SUM($_repaidSql) AS repaid
       FROM credit_repayments
       GROUP BY customer_id
     ''');
@@ -105,8 +114,44 @@ class SqfliteCreditRepository implements CreditRepository {
   }
 
   @override
-  Future<void> deleteCustomer(String customerId) async {
+  Future<void> deleteCustomer(
+    String customerId, {
+    required String actorUserId,
+  }) async {
     await _db.transaction((txn) async {
+      // CR-04: removing a customer is an owner action. A cashier who could
+      // delete would hide the debtor whose money the owner is chasing.
+      final actors = await txn.query(
+        'users',
+        columns: ['role', 'is_active'],
+        where: 'id = ?',
+        whereArgs: [actorUserId],
+        limit: 1,
+      );
+      if (actors.isEmpty ||
+          actors.first['role'] != 'OWNER' ||
+          actors.first['is_active'] != 1) {
+        throw Exception('Only an active owner can remove a customer.');
+      }
+      // A customer with an outstanding balance must stay in the directory;
+      // soft-deleting them would strand the debt off the receivables list.
+      final debtRows = await txn.rawQuery(
+        'SELECT COALESCE(SUM($_saleLoanSql), 0) AS debt '
+        "FROM sales s WHERE s.customer_id = ? AND s.status = 'COMPLETED'",
+        [customerId],
+      );
+      final repaidRows = await txn.rawQuery(
+        'SELECT COALESCE(SUM($_repaidSql), 0) '
+        'AS repaid FROM credit_repayments WHERE customer_id = ?',
+        [customerId],
+      );
+      final outstanding = (debtRows.first['debt'] as num).toInt() -
+          (repaidRows.first['repaid'] as num).toInt();
+      if (outstanding != 0) {
+        throw Exception(
+          'This customer still owes money. Settle the balance first.',
+        );
+      }
       final updated = await txn.update(
         'pos_customers',
         {'deleted_at': DateTime.now().toIso8601String()},
@@ -135,7 +180,7 @@ class SqfliteCreditRepository implements CreditRepository {
   Future<int> customerRepaidMinorUnits(String customerId) async {
     final rows = await _db.rawQuery(
       '''
-      SELECT COALESCE(SUM(cash_minor_units + bank_minor_units), 0) AS repaid
+      SELECT COALESCE(SUM($_repaidSql), 0) AS repaid
       FROM credit_repayments WHERE customer_id = ?
       ''',
       [customerId],
@@ -191,7 +236,7 @@ class SqfliteCreditRepository implements CreditRepository {
         [customerId],
       );
       final repaidRows = await txn.rawQuery(
-        'SELECT COALESCE(SUM(cash_minor_units + bank_minor_units), 0) '
+        'SELECT COALESCE(SUM($_repaidSql), 0) '
         'AS repaid FROM credit_repayments WHERE customer_id = ?',
         [customerId],
       );
@@ -214,6 +259,26 @@ class SqfliteCreditRepository implements CreditRepository {
           limit: 1,
         );
         if (shift.isEmpty) throw Exception('Shift not found.');
+      }
+      // CR-07: a cash collection is money physically entering a drawer, so it
+      // belongs to a register that is open right now. The screen passes the
+      // active shift, which can be null after a close; checking only that a
+      // shift row exists let a collection land on a shift the cashier had
+      // already counted and closed, so the cash was never in anyone's drawer.
+      // A bank transfer moves no cash and needs no register at all.
+      if (cashMinorUnits > 0) {
+        final open = shiftId == null
+            ? const <Map<String, Object?>>[]
+            : await txn.query(
+                'shifts',
+                columns: ['id'],
+                where: "id = ? AND status = 'OPEN'",
+                whereArgs: [shiftId],
+                limit: 1,
+              );
+        if (open.isEmpty) {
+          throw Exception('Open the register before taking cash.');
+        }
       }
 
       final repayment = CreditRepayment(

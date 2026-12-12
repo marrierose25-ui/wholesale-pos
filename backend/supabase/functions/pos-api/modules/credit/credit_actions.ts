@@ -146,6 +146,22 @@ export async function deleteCreditCustomer(
 ): Promise<Response> {
   const id = str(body.id);
   if (!id) return json({ ok: false, error: "id is required." }, 400);
+  // CR-04: deleting a debtor would hide the person who owes the shop money
+  // while the debt stays on the books. The balance comes from the same RPC
+  // the receivables list uses, so the directory and this check cannot drift.
+  const { data: balances, error: bErr } = await db.rpc(
+    "pos_credit_customer_balances",
+    { p_customer: ctx.customerId },
+  );
+  if (bErr) throw new Error(bErr.message);
+  const row = (balances ?? []).find((b: any) => b.pos_customer_id === id);
+  const outstanding = Number(row?.outstanding_minor_units ?? 0);
+  if (outstanding !== 0) {
+    return json({
+      ok: false,
+      error: "This customer still owes money. Settle the balance first.",
+    }, 409);
+  }
   const { error } = await db.from("pos_customers").update({
     deleted_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),

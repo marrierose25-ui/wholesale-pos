@@ -447,6 +447,75 @@ Deno.test("insert_sale validates items and payment method", async () => {
   assertEquals(rpc!.params.p_payment, "CASH");
 });
 
+// ---------------------------------------------------------------------------
+// Credit: CR-04 deleting a debtor
+// ---------------------------------------------------------------------------
+
+// pos_credit_customer_balances has no default handler: the shape mirrors the
+// RPC's real output, so the guard reads outstanding_minor_units exactly as it
+// does in production.
+function creditDb(outstanding: number): MockDb {
+  return createMockDb(
+    {
+      ...baseSeed(),
+      pos_customers: [{
+        id: "c1",
+        customer_id: CID,
+        name: "Kebede",
+        deleted_at: null,
+        updated_at: "2026-01-01T00:00:00Z",
+      }],
+      pos_users: [
+        userRow(),
+        userRow({
+          id: CASHIER_ID,
+          username: "0922222222",
+          role: "CASHIER",
+          permissions: ["pos"],
+        }),
+      ],
+    },
+    {
+      pos_credit_customer_balances: () => [{
+        pos_customer_id: "c1",
+        outstanding_minor_units: outstanding,
+      }],
+    },
+  );
+}
+
+Deno.test("delete_credit_customer is owner-only", async () => {
+  const db = creditDb(0);
+  const r = await cashierCall(db, "delete_credit_customer", { id: "c1" });
+  assertEquals(r.status, 403);
+  assertEquals(r.json.error, "Owner access required.");
+  // The row must survive a rejected delete.
+  const live = db.table("pos_customers").filter((c) => c.deleted_at === null);
+  assertEquals(live.length, 1);
+});
+
+Deno.test("delete_credit_customer refuses a customer who still owes money", async () => {
+  const db = creditDb(5000);
+  const r = await ownerCall(db, "delete_credit_customer", { id: "c1" });
+  assertEquals(r.status, 409);
+  assertEquals(
+    r.json.error,
+    "This customer still owes money. Settle the balance first.",
+  );
+  const live = db.table("pos_customers").filter((c) => c.deleted_at === null);
+  assertEquals(live.length, 1, "a debtor must not be soft-deleted");
+});
+
+Deno.test("delete_credit_customer soft-deletes a settled customer", async () => {
+  const db = creditDb(0);
+  const r = await ownerCall(db, "delete_credit_customer", { id: "c1" });
+  assertEquals(r.status, 200);
+  assertEquals(r.json.ok, true);
+  const row = db.table("pos_customers").find((c) => c.id === "c1");
+  assert(row, "customer row must still exist (soft delete)");
+  assert(row!.deleted_at, "expected deleted_at to be set");
+});
+
 Deno.test("next_receipt_number returns string receipt", async () => {
   const db = createMockDb(baseSeed());
   const r = await ownerCall(db, "next_receipt_number");
