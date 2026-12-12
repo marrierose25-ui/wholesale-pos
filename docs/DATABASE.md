@@ -373,7 +373,7 @@ created the table) was repaired by gating each index on verified table
 existence inside `_createIndexesAndTriggers`; deferred indexes are created by
 the later step that creates their table, all inside the same atomic
 transaction. `frontend/test/core/database/historical_fixture_migration_test.dart`
-exercises every shipped schema version — v2 through v33 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
+upgrades genuine fixture files for v2–v24 (v2 and v5 are documented reconstructions; v1 predates the first commit and v7, v11, v18, v23 were never stamped by a shipped build) to the current schema. There are no genuine fixtures for v25–v34 yet: those versions are guarded by the fresh-schema snapshots in `frontend/test/fixtures/database/snapshots/` (`fresh_v25.json` … `fresh_v34.json`).
 
 **Downgrade protection:** if the on-disk `user_version` is newer than this
 build's `schemaVersion`, the open is refused with

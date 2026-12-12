@@ -12,7 +12,7 @@ summary — the document wins on conflict.
   (repositories, `AppBackend`, sync contracts, `LocalDataOps`, licensing
   contracts). Depends only on `pos_core` + `meta`.
 - `backend/dart/pos_local_engine` — SQLite/native persistence: `Sqflite*`
-  repositories, `LocalDatabase` (single `schemaVersion = 22`), outbox, backup/
+  repositories, `LocalDatabase` (single `schemaVersion`, currently 34), outbox, backup/
   restore, licensing implementations.
 - `backend/dart/pos_cloud_engine` — cloud transport and cloud repositories
   (`SupabaseSyncBackend`, `SyncGatewayBackend`, `Cloud*Repository`). No
@@ -38,5 +38,6 @@ summary — the document wins on conflict.
   `CloudBackend`) vs `pos_cloud_engine` cloud repos — consolidation pending.
 - Dead file: `frontend/lib/core/sync/sync_gateway_backend.dart` (production
   uses the `pos_cloud_engine` version).
-- Documented legacy gap: pre-v6 databases cannot migrate to v22 (see
-  `database-safety.md`).
+- Historical fixtures stop at v24: versions v25+ are guarded only by the fresh
+  schema snapshots (`frontend/test/fixtures/database/snapshots/`), not by
+  genuine upgrade fixtures (see `database-safety.md`).
