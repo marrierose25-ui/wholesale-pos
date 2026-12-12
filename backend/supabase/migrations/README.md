@@ -45,8 +45,10 @@ in `supabase_migrations.schema_migrations`.
 | `20261230000000_purchase_unit_factor_and_sale_factor_check.sql` | Multi-unit cloud validation — `direct_purchase_lines.unit_factor_milliunits`, `pos_product_unit_factors` helper, server-side factor validation in `pos_create_sale_unchecked` and `pos_apply_direct_purchase` |
 | `20261231000000_store_auto_picklist.sql` | Warehouse auto-picklist — `stores.auto_picklist` (owner-gated like `pos_direct_deduction`), `picklists.sale_id` sale link carried through `pos_sync_apply_inventory_base`, `pos_sync_apply` owner-gate/propagation/audit for the new flag |
 | `20270101000000_credit_pull_columns.sql` | Credit pull columns — `pos_customers.received_at` + touch trigger so the table can be pulled; `(customer_id, received_at, id)` pull indexes on `pos_customers`, `sale_payments`, `credit_repayments` |
+| `20270102000000_credit_sync_fixes.sql` | Credit sync fixes — `pos_sync_apply_inventory_base` branch work: `pos_customer` is mutable and applies newest-wins with a `pos` feature check; `credit_repayment` takes the resolved actor as `created_by` and re-homes the cash leg onto the server shift; `pos_record_credit_repayment` locks the customer row and refuses an overpayment; a void that would strand a repayment is refused |
+| `20270103000000_drawer_repayments.sql` | Drawer repayments — `pos_credit_customer_balances` excludes practice money from the derived balance; `pos_expected_cash`, `pos_shift_summary` and `pos_shift_counters` count collections as drawer money; `pos_close_shift_unchecked` includes them in the expected cash |
 
-The latest active migration is `20270101000000_credit_pull_columns.sql`.
+The latest active migration is `20270103000000_drawer_repayments.sql`.
 
 ## Deployment and ordering safeguards
 

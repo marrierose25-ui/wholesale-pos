@@ -888,3 +888,33 @@ counter with TTL). This is a real decision for scale, not a bug.
   minus repayments), validates repayments transactionally, and stages
   `pos_customer`/`credit_repayment` outbox entries — repayments are
   ledger-owned so a training account's collections never sync.
+
+### Phase 3 hardening (migration 20270102000000 / 20270103000000)
+
+* **A stale customer push cannot undo a newer edit.** The `pos_customer`
+  branch applies only when the incoming `updated_at` is strictly newer than
+  the stored one (a tie keeps the stored row), and requires the resolved
+  actor to hold `pos`.
+* **Removing a customer is an owner act and needs a settled balance.** Both
+  the pos-api action (`OWNER_ONLY`) and the sync branch refuse a tombstone
+  from a non-owner or while `pos_credit_customer_balances` is non-zero, so a
+  debtor can never be hidden from the receivables list.
+* **A MIXED sale needs its allocations.** `pos_create_sale` refuses a MIXED
+  header with no `sale_payments` rows and a LOAN part with no live credit
+  customer.
+* **A collection records the resolved actor.** The `credit_repayment` branch
+  writes `created_by` from the verified actor, never from the payload claim.
+  A cash leg is re-homed onto the server's open shift (`pos_ensure_shift`);
+  a bank-only collection needs no shift.
+* **A void may not leave a customer in credit.** `pos_void_sale`,
+  `pos_approve_void` and the `void_request` branch refuse a void whose
+  surviving debt would be smaller than what has already been collected.
+* **Collections are drawer money.** `pos_expected_cash`,
+  `pos_shift_summary`, `pos_shift_counters` and `pos_close_shift_unchecked`
+  add the cash leg to expected cash and report `credit_cash` / `credit_bank`
+  separately — the same arithmetic `SqfliteShiftRepository` has always used,
+  so a browser and a till closing the same shift agree.
+* **Practice money settles nothing.** `pos_is_demo` excludes a training
+  account's collections from the drawer *and* from
+  `pos_credit_customer_balances`, mirroring `notDemoOperator` natively.
+

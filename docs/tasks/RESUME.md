@@ -1,7 +1,13 @@
 # Resume here — Phase 3 of the credit/multi-unit remediation
 
-Branch `feature/pos-credit-multiunit`. Nothing is committed; the owner commits
-per phase. Written 2026-12-12 at the end of the session that finished Phase 2.
+Branch `feature/pos-credit-multiunit`. Written 2026-12-12 at the end of the
+session that finished Phase 2, updated at the end of Phase 3.
+
+**All four phases (0, 1, 2, 3) are complete and verified.** The per-phase
+reports — files changed, tests added, red-before output, exact command
+counts, docs updated, what could not be verified and why, questions for the
+architect — are in **`docs/tasks/PHASE-REPORT.md`**. Evidence per change is
+in `docs/architecture/verification-history.md`.
 
 ## Done
 
@@ -10,14 +16,25 @@ per phase. Written 2026-12-12 at the end of the session that finished Phase 2.
 | 2.1 (DB-01) | **complete** — v31 rebuild no longer damages the ledger; v42 repairs installs already damaged | `stock_ledger_repair_fixture_test.dart` (17), `migration_test.dart` v42 group (14), real `v30` + `v31_damaged` fixtures |
 | 2.2 (DB-02/03) | **complete** except the "one read transaction" sub-item (skipped deliberately: it means rewriting every query in a 200-line function for no behavioural change) | `backup_purchasing_test.dart` (5) |
 | 3.1 (CR-02) | **complete** (cloud-repo half has no test — `pos_cloud_engine` has no test dir) | `credit_customer_pull_test.dart` (1) |
-| 3.2 (CR-03) | **complete** except its psql test | cold replay 38 migrations, `deno check`, 19 Deno tests |
-| 3.5 (CR-06) | **native half only** — server half pending | `sale_payments_test.dart` (12) |
-| 3.7 (CR-08) | **native half only** — server half pending | `void_credit_guard_test.dart` (4) |
+| 3.2 (CR-03) | **complete** | `credit_guards_test.sql` 3.2a–3.2d; Deno router 29 |
+| 3.3 (CR-04) | **complete** | `credit_guards_test.sql` 3.3a–c; `router_test.ts` CR-04 group; `credit_repository_test.dart` |
+| 3.4 (CR-09) | **complete** | `credit_guards_test.sql` 3.4a–3.4f |
+| 3.5 (CR-06) | **complete** | `credit_guards_test.sql` 3.5a–e; `sale_payments_test.dart` (12) |
+| 3.6 (CR-07/11/12) | **complete** | `credit_repayment_shift_test.dart` (7); `credit_guards_test.sql` 3.6–3.6d; `concurrency.sh` |
+| 3.7 (CR-08) | **complete** | `credit_guards_test.sql` 3.7a–e; `void_credit_guard_test.dart` (4) |
+| 3.8 (CR-13) | **complete** | `mixed_tender_label_test.dart` (7) |
 
-Full suite at that point: **1052 passed, 1 skipped, 0 failed**;
-`flutter analyze --fatal-infos` exit 0.
+Full suite at the end of Phase 3: **1068 passed, 1 skipped, 0 failed**;
+`flutter analyze --fatal-infos` exit 0; `deno check` clean; **83 Deno tests**;
+cold replay **39 migrations**; **290 SQL assertions** across 14 suites plus the
+credit concurrency script.
 
 ## Remaining
+
+Nothing. Phases 0–3 are complete and verified; the owner has committed and
+pushed the branch.
+
+## Phase 3 notes
 
 - **3.3** — `CreditRepository.deleteCustomer` gains `{required String actorUserId}`;
   update Sqflite + Cloud implementations and every caller (use

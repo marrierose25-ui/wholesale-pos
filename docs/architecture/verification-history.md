@@ -1080,3 +1080,65 @@ applying only when `EXCLUDED.updated_at > stored.updated_at`.
 **Not verified:** no psql test was written for the branch, so "older updated_at
 ignored / newer applied / actor without pos rejected" is proven only by the
 migration compiling and the chain replaying — not by an assertion.
+
+---
+
+## Phase 3 — credit guards, drawer repayments and mixed-tender reporting (2026-12-12)
+
+Branch `feature/pos-credit-multiunit`. Tasks 3.3, 3.4, 3.5-server, 3.6,
+3.7-server, 3.8 and the 3.2 psql test. Local-only verification; no Supabase
+command was run and production was never contacted.
+
+The SQL gates ran against the **throwaway local PostgreSQL 18.6 cluster**
+(`%TEMP%\pg_replay_42`, port 55437) because Docker Desktop returns HTTP 500
+on both named pipes — the same substitution recorded for Task 3.2. The chain
+is protocol-compatible with the `postgres:17` container the CI recipe names;
+the CI container itself was never exercised.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Flutter analyze | `flutter analyze --fatal-infos` (cwd `frontend`) | **exit 0 — no issues** (63.8s) |
+| Flutter test | `flutter test` (cwd `frontend`) | **1068 passed, 1 skipped, 0 failed** (8m50s) |
+| pos_core analyze | `dart analyze` | **clean — no issues** |
+| pos_contracts analyze | `dart analyze` | **clean — no issues** |
+| pos_local_engine analyze | `dart analyze` | **3 warnings, exit 2** — the same pre-existing `unnecessary_non_null_assertion` ×3 at `sqflite_inventory_repository.dart:428` (file untouched by this phase) |
+| pos_cloud_engine analyze | `dart analyze` | **clean — no issues** |
+| Deno check | `deno check` on `pos-api/index.ts`, `sync/index.ts`, `licensing/index.ts` | **exit 0 — all 3 pass** |
+| Deno tests | `deno test --allow-env --allow-read` over `licensing/tests/`, `pos-api/tests/`, `sync/tests/` | **118 passed, 0 failed** (pos-api 83, sync 19, licensing 16) |
+| PG cold replay | `replay_migrations.sh` on the scratch cluster | **exit 0 — 39 migrations applied** |
+| SQL gates (CI order) | all 22 psql/bash gates, sequentially, on a fresh replay | **22 passed, 0 failed** |
+| SQL assertions | 15 psql suites | **322 PASS, 0 FAIL** |
+| Credit guards | `psql -f backend/supabase/tests/credit/credit_guards_test.sql` | **38 PASS, 0 FAIL** (3.2a–d, 3.3a–c, 3.4a–f, 3.5a–e, 3.6/3.6b–d, 3.7a–e) |
+| Credit concurrency | `bash backend/supabase/tests/credit/concurrency.sh` | **ALL PASSED** (overpayment race + two-device apply) |
+| graphify | `graphify update .` | 7372 nodes, 10609 edges, 365 communities |
+
+**New tests this phase:** `backend/supabase/tests/credit/credit_guards_test.sql`
+(38 assertions), `backend/supabase/tests/credit/concurrency.sh`,
+`frontend/test/core/repositories/credit_repayment_shift_test.dart` (7),
+`frontend/test/features/sales/mixed_tender_label_test.dart` (7), and the
+CR-04 group in `backend/supabase/functions/pos-api/tests/router_test.ts`. The
+two SQL suites are now wired into `.github/workflows/ci.yml` as gates.
+
+**Red-first, captured before each fix this phase:** `FAIL 3.4a expected cash
+includes the collection: got 2500, want 2900`; 3.6 native 5 of 7 failing
+(drawer 3000 want 1000, balance 3000 want 5000); `FAIL 3.4f settles no real
+debt`.
+
+**What changed.** `20270102000000_credit_sync_fixes.sql` refuses a customer
+delete from a non-owner and refuses one while the derived balance is
+non-zero; the `credit_repayment` sync branch takes the resolved actor as
+`created_by` and re-homes the cash leg onto the server shift;
+`pos_record_credit_repayment` locks the customer row and refuses an
+overpayment. `20270103000000_drawer_repayments.sql` replaces
+`pos_credit_customer_balances`, `pos_shift_summary`, `pos_expected_cash`,
+`pos_shift_counters` and `pos_close_shift_unchecked` — collections are drawer
+money in all five, and practice money settles nothing. Natively, a cash
+repayment needs an OPEN shift and demo collections leave the real balance
+alone; `SaleTender.describe` gives both report surfaces one formatter.
+
+**Not verified:** production and staging, by design. The `pos_cloud_engine`
+half of the 3.3 delete contract has no test — that package has no test
+directory. `request3_acceptance` passes on a fresh replay but not in a
+repeated sweep: it does a global `DELETE FROM sale_items` that earlier
+inventory suites leave referenced by `stock_movements` (pre-existing ordering
+coupling, not a regression).

@@ -670,6 +670,20 @@ columns and re-creates `pos_apply_stock_movement`,
 `pos_create_inventory_product` and `pos_create_inventory_product_multi`;
 pos-api exposes `pack_units_json` on product list/search/save/update and the
 inventory product-creation RPCs.
+- **Credit/multi-unit remediation (Phases 0–3, `feature/pos-credit-multiunit`)**:
+  the branch is complete and verified. Phase 0 closed the sync-apply
+  `jsonb_typeof` defect and the unchecked-RPC grant boundary; Phase 1 added the
+  keyset pull cursor, the credit pull columns and parent-before-child orphan
+  handling; Phase 2 repaired the v31 stock-ledger damage (v42 now heals
+  already-damaged installs), added the five procurement tables to
+  backup/restore, named the debtor rather than the tenant on pulled loan sales,
+  and added the native MIXED-allocation and void-stranding guards; Phase 3
+  finished the server halves — owner-only deletion of a settled customer,
+  collections as drawer money in every shift total, a `FOR UPDATE` repayment
+  that refuses overpayment, and a void that refuses to strand a repayment — plus
+  the mixed-tender report label shared by both surfaces. Full report:
+  `docs/tasks/PHASE-REPORT.md`; evidence:
+  `docs/architecture/verification-history.md`.
 
 ## Next Up
 

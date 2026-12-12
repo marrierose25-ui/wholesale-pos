@@ -60,6 +60,26 @@ or `UNRECONCILED`. If the sale was preserved but its stock deduction was rejecte
 or remains incomplete, the response is HTTP 409 with the sale `id` and durable
 `conflict_ids`; callers must not report inventory synchronization as successful.
 
+## Credit Module
+
+| Action | Method | Requires Auth | Summary |
+| -------- | -------- | -------------- | --------- |
+| `list_credit_customers` | POST | POS | Credit customer directory |
+| `list_credit_customer_credits` | POST | POS | Every customer with their derived balance |
+| `credit_customer_balance` | POST | POS | One customer's debt / repaid / outstanding |
+| `save_credit_customer` | POST | POS | Create or rename a credit customer |
+| `delete_credit_customer` | POST | OWNER_ONLY | Soft-delete a customer whose balance is zero |
+| `list_credit_repayments` | POST | POS | Repayment ledger, newest first |
+| `record_credit_repayment` | POST | POS | Collect cash and/or bank against a debt |
+
+Balances are always derived (`SUM(LOAN sale_payments on COMPLETED sales) −
+SUM(credit_repayments)`), never stored. `delete_credit_customer` returns HTTP
+409 `"This customer still owes money. Settle the balance first."` when the
+outstanding figure is non-zero — a debtor must not vanish from the
+receivables list. `record_credit_repayment` refuses an amount above the
+outstanding balance and, for a cash collection, needs an open shift to put
+the drawer leg on.
+
 ## Register Module
 
 | Action | Method | Requires Auth | Summary |
@@ -149,10 +169,11 @@ or remains incomplete, the response is HTTP 409 with the sale `id` and durable
 | register | 0 | 9 | 0 | 9 |
 | finance | 0 | 14 | 0 | 14 |
 | warehouse | 0 | 10 | 0 | 10 |
+| credit | 0 | 6 | 1 | 7 |
 | reporting | 0 | 4 | 0 | 4 |
 | users | 0 | 1 | 6 | 7 |
 | licensing | 0 | 0 | 2 | 2 |
-| **Total** | **4** | **57** | **14** | **75** |
+| **Total** | **4** | **63** | **15** | **82** |
 
 OWNER_ONLY actions reject non-owner roles with HTTP 403 `"Owner access required."`.
 POS, INVENTORY, and the other uppercase labels denote feature gates rather than

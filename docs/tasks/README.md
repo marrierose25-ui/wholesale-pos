@@ -27,3 +27,6 @@ ordinary questions about the codebase.
 Tracked in `docs/PROGRESS.md` (phase level) and
 `docs/architecture/verification-history.md` (evidence per change). A task is not
 done until its evidence line is in `verification-history.md`.
+
+The credit/multi-unit remediation (Phases 0–3) is complete. Its per-phase
+reports are in `PHASE-REPORT.md`; the handover state is in `RESUME.md`.
