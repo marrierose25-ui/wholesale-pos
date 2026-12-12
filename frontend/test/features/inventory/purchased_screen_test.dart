@@ -543,9 +543,21 @@ final _testNow = DateTime.now();
 final _testToday = DateTime(_testNow.year, _testNow.month, _testNow.day);
 final _testYesterday = _testToday.subtract(const Duration(days: 1));
 final _testLastWeek = _testToday.subtract(const Duration(days: 5));
-// A date within "This Month" (Nov 1–Dec 31 for Dec 6) but outside "This Week"
-// (7 days back = Nov 29). 10 days ago = Nov 26 fits both.
-final _testOlder = _testToday.subtract(const Duration(days: 10));
+// A date outside both "This Week" (more than 7 days back) and "This Month"
+// (in the previous calendar month), whatever day the suite runs on: the
+// earlier of 10 days ago and the last day of the previous month. A plain
+// "10 days ago" only left the current month on days 1–10, so the suite
+// failed from the 11th of every month onward.
+final _testOlder = () {
+  final tenDaysAgo = _testToday.subtract(const Duration(days: 10));
+  final lastDayOfPreviousMonth = DateTime(_testToday.year, _testToday.month, 0);
+  return tenDaysAgo.isBefore(lastDayOfPreviousMonth)
+      ? tenDaysAgo
+      : lastDayOfPreviousMonth;
+}();
+
+bool _inCurrentMonth(DateTime d) =>
+    d.year == _testToday.year && d.month == _testToday.month;
 
 Supplier _supplier(String id, String name, {bool archived = false}) => Supplier(
   id: id,
@@ -850,9 +862,16 @@ void main() {
       ]);
     await pump(tester, h);
 
-    // Default filter is This Month; the 10-day-old fixture is in the
-    // preceding calendar month and is therefore excluded.
-    expect(find.text('Acme Supplies'), findsNWidgets(2));
+    // Default filter is This Month. The older fixture is always in the
+    // previous calendar month; the 5-day-old one is too on days 1–5, so the
+    // expected count follows the calendar instead of assuming a run date.
+    final inThisMonth = [
+      _testToday,
+      _testLastWeek,
+      _testOlder,
+    ].where(_inCurrentMonth).length;
+    expect(_inCurrentMonth(_testOlder), isFalse);
+    expect(find.text('Acme Supplies'), findsNWidgets(inThisMonth));
 
     await pickDateFilter(tester, 'This Week');
 
