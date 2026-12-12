@@ -13,7 +13,9 @@
 | `dart test` pos_core | 35 passed |
 | `deno fmt --check backend/supabase/functions` | clean after fix |
 | `deno check` / `deno test` | **not run** — esm.sh / deno.land blocked by the container network policy |
-| Supabase cold replay (`replay_migrations.sh`) | **not run** — needs PostgreSQL 17 (`MAINTAIN` privilege); only PG16 available |
+| Supabase cold replay (`replay_migrations.sh`) + every CI SQL test | 36 migrations applied; all suites pass (H1, Request 2/3, financial integrity, inventory, POS inventory, multi-unit factors). Run on **PostgreSQL 16** against a throwaway copy with the PG17-only `MAINTAIN` grant stripped; CI's PG17 run is authoritative |
+
+Replay fixes on PR #5: `20261231000000_store_auto_picklist.sql` called `jsonb_typeof(... ->> 'auto_picklist')` (text) inside `pos_sync_apply`, failing every sync apply; three new migrations re-granted `service_role` EXECUTE on `pos_create_sale_unchecked` / `pos_close_shift_unchecked`, reopening the Request 3 boundary (caught by acceptance check B1). Both corrected in the unmerged migration files.
 
 ## Current verified CI — 2026-11-27
 

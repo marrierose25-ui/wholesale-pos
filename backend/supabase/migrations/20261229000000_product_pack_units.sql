@@ -566,10 +566,11 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.pos_create_sale_unchecked(
   uuid, text, text, text, text, jsonb, text, bigint, bigint, text, text)
-  FROM PUBLIC, anon, authenticated;
+  FROM PUBLIC, anon, authenticated, service_role;
+-- Request 3 boundary: unchecked RPCs are never reachable by service_role.
 GRANT EXECUTE ON FUNCTION public.pos_create_sale_unchecked(
   uuid, text, text, text, text, jsonb, text, bigint, bigint, text, text)
-  TO service_role, postgres;
+  TO postgres;
 
 -- ---------------------------------------------------------------------------
 -- 3. pos_sync_apply_inventory_base: product upsert learns pack_units_json

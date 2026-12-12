@@ -156,7 +156,7 @@ SELECT pg_temp.expect_true('B1 unchecked RPCs deny service_role',
 
 SELECT pg_temp.expect_true('B1 wrappers still allow service_role',
   has_function_privilege('service_role',
-    'public.pos_create_sale(uuid,text,text,text,text,jsonb,text,bigint,bigint,text,text)', 'EXECUTE')
+    'public.pos_create_sale(uuid,text,text,text,text,jsonb,text,bigint,bigint,text,text,jsonb,text)', 'EXECUTE')
   AND has_function_privilege('service_role',
     'public.pos_add_cash_movement(uuid,text,text,text,bigint,text,text,text,text)', 'EXECUTE')
   AND has_function_privilege('service_role',

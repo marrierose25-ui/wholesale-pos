@@ -24,6 +24,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # subosito/flutter-action's setup.sh extracts the SDK with `unzip`,
+      # which the current windows-latest image no longer ships in Git Bash.
+      - name: Ensure unzip is available (Windows runner)
+        shell: bash
+        working-directory: .
+        run: command -v unzip || choco install unzip -y --no-progress
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -407,3 +414,10 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/direct_purchase_e2e_test.sql
+      - name: Multi-unit sale/purchase factor checks
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/multi_unit_factors_test.sql

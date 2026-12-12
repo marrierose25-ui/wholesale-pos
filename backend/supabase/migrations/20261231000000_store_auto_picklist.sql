@@ -1664,7 +1664,7 @@ BEGIN
         WHEN jsonb_typeof(m.payload->'store'->'auto_picklist') = 'boolean'
           THEN CASE WHEN (m.payload->'store'->>'auto_picklist')::boolean
             THEN 'enabled' ELSE 'disabled' END
-        WHEN jsonb_typeof(m.payload->'store'->>'auto_picklist') = 'number'
+        WHEN jsonb_typeof(m.payload->'store'->'auto_picklist') = 'number'
           THEN CASE WHEN (m.payload->'store'->>'auto_picklist')::numeric = 1
             THEN 'enabled' ELSE 'disabled' END
         ELSE 'unchanged'
