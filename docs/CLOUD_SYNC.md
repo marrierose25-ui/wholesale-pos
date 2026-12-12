@@ -407,6 +407,18 @@ enforced in code and covered by a test.
   the queue; the Settings sync tile shows "N waiting: reason". Gateway HTTP
   calls time out (push and pull 60 s, recover 30 s) and a timeout is an
   ordinary retryable failure.
+* **Refused stock operations** (INV-04). When the server rejects a
+  `stock_operation` (transfer, adjustment, stocktake) and the entry is
+  quarantined, its local `PENDING` stock movements are marked `REJECTED` and
+  on-hand is re-projected, so the till no longer shows stock the cloud never
+  accepted. A retry, or a late `applied` answer, puts them back to
+  `PENDING`. The refusal is visible in the quarantine list; no server-side
+  conflict row is written.
+* **Device business time** (BIZ-01). A sale or cash movement replayed through
+  sync keeps the time it happened on the till: `pos_sync_apply` restamps
+  `created_at` from the payload, clamped to the window now − 7 days … now +
+  10 minutes (`pos_clamp_business_time`, migration 20270108). Duplicates are
+  never restamped.
 * **Per-actor finance attribution** (Request 3 acceptance).
   `sync_mirror.actor_grant_hashes` carries one grant digest per actor the
   payload names (`created_by`, `completed_by`, `deleted_by`), so a finance

@@ -1142,3 +1142,44 @@ directory. `request3_acceptance` passes on a fresh replay but not in a
 repeated sweep: it does a global `DELETE FROM sale_items` that earlier
 inventory suites leave referenced by `stock_movements` (pre-existing ordering
 coupling, not a regression).
+
+## Phases 4–9 — final verification before any staging run (2026-12-12)
+
+Branch `claude/project-thread-vt7utz` (draft PR #6, base
+`feature/pos-credit-multiunit`). Local SQLite `schemaVersion = 43`. Run in a
+cloud container; no Supabase project was linked, pushed to or deployed.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter analyze --fatal-infos` | No issues found |
+| Full Flutter suite (includes fresh-install vs upgrade schema snapshots for every fixture, v2–v43) | `cd frontend && flutter test` | 1120 passed, 2 skipped, 0 failed |
+| Edge Function type check | `deno check` on `pos-api/index.ts`, `sync/index.ts`, `licensing/index.ts` | exit 0 on all three |
+| Edge Function format | `deno fmt --check backend/supabase/functions` | 52 files, clean |
+| Edge Function tests | `deno test --allow-all` in `backend/supabase/functions` | 124 passed, 0 failed |
+| Cold migration replay + every CI SQL gate | empty PostgreSQL 17, `replay_migrations.sh`, then each SQL test wired into `.github/workflows/ci.yml` (including `business_time_test.sql`) | 26 of 26 PASS |
+
+**Phase commits:** Phase 4+5 `cf024f5`, Phase 6 `2248741`, Phase 7
+`b70ff4e`, Phase 8 `12f1ba2`, Phase 9 (this docs pass). Red-first: each
+fix's new test was run and seen failing before the fix (or failing to
+compile where the fix adds the API under test, e.g. UI-04's
+`lockAppAfterRestore`).
+
+**Not verified (cannot be from here):** production and staging Supabase (by
+design, untouched); the live multi-device sync matrix
+(`sync_matrix_live_test`, needs a staging project); real receipt printers,
+barcode scanners and cash drawers; Windows/Android release builds on real
+hardware. `pos_cloud_engine` still has no test directory of its own.
+
+**To deploy to a STAGING project for the live matrix (nothing deployed):**
+
+- Server migrations, in order, after the ones already on the base branch:
+  `20270101000000_credit_pull_columns.sql`,
+  `20270102000000_credit_sync_fixes.sql`,
+  `20270103000000_drawer_repayments.sql`,
+  `20270104000000_picklist_unit_fixes.sql`,
+  `20270106000000_revoke_default_privileges.sql`,
+  `20270107000000_security_hygiene.sql`,
+  `20270108000000_sync_business_time.sql` (20270105 is reserved and unused).
+  Staging must first be brought to the base branch's chain through
+  `20261231000000_store_auto_picklist.sql`.
+- Edge Functions: `pos-api`, `sync`, `licensing` (all three changed).

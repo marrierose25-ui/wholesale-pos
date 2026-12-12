@@ -1,5 +1,7 @@
 # Database Target Architecture — Stage 5 Proposal
 
+> **Superseded (2026-12-12):** historical snapshot. Schema and version facts here are out of date; the current SQLite schema is `LocalDatabase.schemaVersion = 43` (see `docs/DATABASE.md`).
+
 **Status:** proposal only. **Nothing in this document is implemented.**
 No production code, schema, SQL, migration, repository, startup, sync, or
 deployment file was changed to produce it. Stage 6 requires separate approval.

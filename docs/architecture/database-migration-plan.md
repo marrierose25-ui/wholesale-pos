@@ -1,3 +1,5 @@
+> **Superseded (2026-12-12):** historical snapshot. Schema and version facts here are out of date; the current SQLite schema is `LocalDatabase.schemaVersion = 43` (see `docs/DATABASE.md`).
+
 <!-- markdownlint-disable MD024 -->
 
 # Database Migration Plan — Stage 6 Proposal
