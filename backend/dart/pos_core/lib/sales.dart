@@ -3,4 +3,5 @@ library;
 
 export 'src/modules/sales/domain/entities/sale.dart';
 export 'src/modules/sales/domain/entities/sale_item.dart';
+export 'src/modules/sales/domain/entities/sale_payment.dart';
 export 'src/modules/sales/domain/entities/void_request.dart';

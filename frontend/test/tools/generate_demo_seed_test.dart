@@ -645,8 +645,6 @@ Future<String> _seed(Database db) async {
     int discount = 0,
     String? customer,
     required List<({Product p, int qtyMilli, int? lineDiscount})> lines,
-    String? manualDescription,
-    int manualTotal = 0,
     DateTime? at,
   }) async {
     final saleId = _uuid.v4();
@@ -666,16 +664,6 @@ Future<String> _seed(Database db) async {
           lineTotalMinorUnits:
               (l.p.sellingPriceMinorUnits * l.qtyMilli ~/ 1000) -
               (l.lineDiscount ?? 0),
-        ),
-      if (manualTotal > 0)
-        SaleItem(
-          id: _uuid.v4(),
-          saleId: saleId,
-          productId: 'MANUAL',
-          productNameSnapshot: manualDescription ?? 'Manual charge',
-          unitPriceSnapshotMinorUnits: manualTotal,
-          quantityText: '1',
-          lineTotalMinorUnits: manualTotal,
         ),
     ];
     // saveSale requires subtotal == sum(line_total) exactly.
@@ -781,8 +769,6 @@ Future<String> _seed(Database db) async {
     paymentMethod: 'CASH',
     paid: 850000,
     customer: 'Phone order',
-    manualDescription: 'Delivery fee',
-    manualTotal: 50000,
     lines: [
       (p: detergent, qtyMilli: 10000, lineDiscount: null),
     ],

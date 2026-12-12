@@ -157,8 +157,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     if (_orderPageIndex >= _orderPage.length && _ordersHaveMore) {
       pending.add(_fetchNextOrderPage(sequence));
     }
-    if (_directPageIndex >= _directPage.length &&
-        _directPurchasesHaveMore) {
+    if (_directPageIndex >= _directPage.length && _directPurchasesHaveMore) {
       pending.add(_fetchNextDirectPurchasePage(sequence));
     }
     if (pending.isNotEmpty) await Future.wait(pending);
@@ -200,10 +199,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     return _directToRecord(direct);
   }
 
-  Future<void> _loadPurchases({
-    int? sequence,
-    bool silent = false,
-  }) async {
+  Future<void> _loadPurchases({int? sequence, bool silent = false}) async {
     final activeSequence = sequence ?? _refreshSequence;
     if (!mounted || _isLoading || !_hasMore) return;
     setState(() => _isLoading = true);
@@ -329,7 +325,8 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     final date = purchase.purchasedAt;
     return PurchaseRecord(
       id: purchase.id,
-      reference: 'DP-${purchase.id.substring(0, purchase.id.length < 8 ? purchase.id.length : 8).toUpperCase()}',
+      reference:
+          'DP-${purchase.id.substring(0, purchase.id.length < 8 ? purchase.id.length : 8).toUpperCase()}',
       supplierName: 'Direct purchase',
       supplierPhone: null,
       storeId: purchase.storeId,
@@ -364,7 +361,8 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     final endDate = order.completedAt ?? orderDate;
     return PurchaseRecord(
       id: order.id,
-      reference: 'PO-${order.id.substring(0, order.id.length < 8 ? order.id.length : 8).toUpperCase()}',
+      reference:
+          'PO-${order.id.substring(0, order.id.length < 8 ? order.id.length : 8).toUpperCase()}',
       supplierName: supplier?.name ?? order.supplierId,
       supplierPhone: supplier?.phone,
       storeId: order.storeId,
@@ -395,8 +393,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     final monthStart = DateTime(now.year, now.month, 1);
     final nextMonthStart = DateTime(now.year, now.month + 1, 1);
     return switch (_selectedDateFilter) {
-      DateFilter.today =>
-        !date.isBefore(today) && date.isBefore(tomorrow),
+      DateFilter.today => !date.isBefore(today) && date.isBefore(tomorrow),
       DateFilter.thisWeek =>
         !date.isBefore(today.subtract(const Duration(days: 7))) &&
             date.isBefore(tomorrow),
@@ -406,7 +403,9 @@ class PurchasedScreenState extends State<PurchasedScreen> {
         _customStartDate != null &&
             _customEndDate != null &&
             !date.isBefore(dayStart(_customStartDate!)) &&
-            date.isBefore(dayStart(_customEndDate!).add(const Duration(days: 1))),
+            date.isBefore(
+              dayStart(_customEndDate!).add(const Duration(days: 1)),
+            ),
     };
   }
 
@@ -475,7 +474,11 @@ class PurchasedScreenState extends State<PurchasedScreen> {
               backgroundColor: AppDesign.appBar,
               elevation: 0,
               leading: IconButton(
-                icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
+                icon: Icon(
+                  CupertinoIcons.back,
+                  color: AppDesign.textHi,
+                  size: 24,
+                ),
                 onPressed: () => Navigator.pop(context),
               ),
               title: Text(
@@ -524,9 +527,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                       if (index == _purchases.length) {
                         return const Padding(
                           padding: EdgeInsets.all(16),
-                          child: Center(
-                            child: CupertinoActivityIndicator(),
-                          ),
+                          child: Center(child: CupertinoActivityIndicator()),
                         );
                       }
                       return _buildPurchaseCard(_purchases[index]);
@@ -579,14 +580,10 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     if (!mounted) return;
     await _refreshPurchases(silent: true);
     if (posted == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Purchase recorded.')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Purchase recorded.')));
     }
   }
-
-
-
 
   /// Mint-green date filter chip next to the screen title, per the reference
   /// Purchased screen. Tapping opens a sheet with the preset ranges and a
@@ -605,43 +602,45 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Row(
         children: [
-          GestureDetector(
-            onTap: _showDateFilterSheet,
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 7,
-              ),
-              decoration: BoxDecoration(
-                color: AppDesign.chipFill,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: AppDesign.chipEdge),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    CupertinoIcons.calendar,
-                    size: 14,
-                    color: AppDesign.chipText,
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    label,
-                    style: TextStyle(
+          Builder(
+            builder: (anchorContext) => GestureDetector(
+              onTap: () => _showDateFilterSheet(anchorContext),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: AppDesign.chipFill,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppDesign.chipEdge),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      CupertinoIcons.calendar,
+                      size: 14,
                       color: AppDesign.chipText,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: AppDesign.fontBody,
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    CupertinoIcons.chevron_down,
-                    size: 11,
-                    color: AppDesign.chipText,
-                  ),
-                ],
+                    const SizedBox(width: 5),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: AppDesign.chipText,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      CupertinoIcons.chevron_down,
+                      size: 11,
+                      color: AppDesign.chipText,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -657,10 +656,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
               if (value == 'refresh') _refreshPurchases();
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'refresh',
-                child: Text('Refresh'),
-              ),
+              PopupMenuItem(value: 'refresh', child: Text('Refresh')),
             ],
           ),
         ],
@@ -668,90 +664,37 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     );
   }
 
-  void _showDateFilterSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppDesign.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (sheetContext) {
-        Widget option(String label, DateFilter filter, {bool custom = false}) {
-          final selected = _selectedDateFilter == filter;
-          return ListTile(
-            dense: true,
-            title: Text(
-              label,
-              style: TextStyle(
-                color: AppDesign.textHi,
-                fontSize: 14,
-                fontWeight:
-                    selected ? FontWeight.w600 : FontWeight.w400,
-                fontFamily: AppDesign.fontBody,
-              ),
+  Future<void> _showDateFilterSheet(BuildContext anchorContext) async {
+    final picked = await showAnchoredPanel<DateFilter>(
+      context: anchorContext,
+      panelBuilder: (panelContext, close) => AnchoredOptionsPanel<DateFilter>(
+        options: [
+          for (final (label, filter) in [
+            ('Today', DateFilter.today),
+            ('This Week', DateFilter.thisWeek),
+            ('This Month', DateFilter.thisMonth),
+            ('Custom', DateFilter.custom),
+          ])
+            AnchoredOption(
+              value: filter,
+              title: label,
+              selected: _selectedDateFilter == filter,
             ),
-            trailing: selected
-                ? Icon(
-                    CupertinoIcons.check_mark,
-                    size: 18,
-                    color: AppDesign.accent,
-                  )
-                : null,
-            onTap: () {
-              Navigator.pop(sheetContext);
-              if (custom) {
-                _showCustomDatePicker();
-                return;
-              }
-              setState(() {
-                _selectedDateFilter = filter;
-                _customStartDate = null;
-                _customEndDate = null;
-              });
-              _refreshPurchases();
-            },
-          );
-        }
-
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 10),
-              Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppDesign.stroke,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Filter by date',
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: AppDesign.fontBody,
-                    ),
-                  ),
-                ),
-              ),
-              option('Today', DateFilter.today),
-              option('This Week', DateFilter.thisWeek),
-              option('This Month', DateFilter.thisMonth),
-              option('Custom', DateFilter.custom, custom: true),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-      },
+        ],
+        close: close,
+      ),
     );
+    if (picked == null || !mounted) return;
+    if (picked == DateFilter.custom) {
+      _showCustomDatePicker();
+      return;
+    }
+    setState(() {
+      _selectedDateFilter = picked;
+      _customStartDate = null;
+      _customEndDate = null;
+    });
+    _refreshPurchases();
   }
 
   Widget _buildSearchBar() {
@@ -1010,7 +953,9 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 1.5),
                             child: Text(
-                              _formatPriceCompact(previewItems[i].unitPriceMinorUnits),
+                              _formatPriceCompact(
+                                previewItems[i].unitPriceMinorUnits,
+                              ),
                               style: TextStyle(
                                 color: AppDesign.textHi,
                                 fontSize: 11.5,
@@ -1210,8 +1155,9 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     final receiptRepository = widget.purchaseReceiptRepository;
     if (!purchase.isDirectPurchase && receiptRepository != null) {
       try {
-        final receipts =
-            await receiptRepository.getReceiptsForOrder(purchase.id);
+        final receipts = await receiptRepository.getReceiptsForOrder(
+          purchase.id,
+        );
         preview = purchase.withReceipts(receipts);
       } catch (error) {
         if (!mounted) return;
@@ -1343,22 +1289,22 @@ class PurchaseRecord {
   });
 
   PurchaseRecord withReceipts(List<PurchaseReceipt> value) => PurchaseRecord(
-        id: id,
-        reference: reference,
-        supplierName: supplierName,
-        supplierPhone: supplierPhone,
-        storeId: storeId,
-        date: date,
-        startDate: startDate,
-        endDate: endDate,
-        status: status,
-        isDirectPurchase: isDirectPurchase,
-        paymentMethod: paymentMethod,
-        totalMinorUnits: totalMinorUnits,
-        receivedMinorUnits: receivedMinorUnits,
-        receipts: value,
-        items: items,
-      );
+    id: id,
+    reference: reference,
+    supplierName: supplierName,
+    supplierPhone: supplierPhone,
+    storeId: storeId,
+    date: date,
+    startDate: startDate,
+    endDate: endDate,
+    status: status,
+    isDirectPurchase: isDirectPurchase,
+    paymentMethod: paymentMethod,
+    totalMinorUnits: totalMinorUnits,
+    receivedMinorUnits: receivedMinorUnits,
+    receipts: value,
+    items: items,
+  );
 }
 
 /// One purchase line; received quantity is a recorded posting, not an estimate.
@@ -1489,8 +1435,8 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
               child: _selectedTab == 0
                   ? _buildItemsTab()
                   : _selectedTab == 1
-                      ? _buildPaymentsTab()
-                      : _buildReceivedTab(),
+                  ? _buildPaymentsTab()
+                  : _buildReceivedTab(),
             ),
           ],
         ),
@@ -1503,8 +1449,8 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
     final lastReceiptDate = purchase.receipts.isEmpty
         ? null
         : purchase.receipts
-            .map((r) => r.receivedAt)
-            .reduce((a, b) => a.isAfter(b) ? a : b);
+              .map((r) => r.receivedAt)
+              .reduce((a, b) => a.isAfter(b) ? a : b);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
       children: [
@@ -1533,8 +1479,10 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
               leftLabel: 'Purchase Total',
               leftValue: _birrAmount(purchase.totalMinorUnits, period: false),
               rightLabel: 'Received Value',
-              rightValue:
-                  _birrAmount(purchase.receivedMinorUnits, period: false),
+              rightValue: _birrAmount(
+                purchase.receivedMinorUnits,
+                period: false,
+              ),
             ),
             _GridRow(
               leftLabel: 'Status',
@@ -1596,41 +1544,43 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
                   ],
                   rows: [
                     for (var i = 0; i < purchase.items.length; i++)
-                      DataRow(cells: [
-                        DataCell(Text('${i + 1}')),
-                        DataCell(
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 160),
-                            child: Text(
-                              purchase.items[i].productName,
-                              overflow: TextOverflow.ellipsis,
+                      DataRow(
+                        cells: [
+                          DataCell(Text('${i + 1}')),
+                          DataCell(
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 160),
+                              child: Text(
+                                purchase.items[i].productName,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
-                        ),
-                        DataCell(
-                          Text(
-                            '${purchase.items[i].qty}${purchase.items[i].unit.isEmpty ? '' : ' ${purchase.items[i].unit}'}',
-                          ),
-                        ),
-                        DataCell(
-                          Text(
-                            _birrAmount(
-                              purchase.items[i].unitPriceMinorUnits,
-                              period: true,
-                              trimFraction: true,
+                          DataCell(
+                            Text(
+                              '${purchase.items[i].qty}${purchase.items[i].unit.isEmpty ? '' : ' ${purchase.items[i].unit}'}',
                             ),
                           ),
-                        ),
-                        DataCell(
-                          Text(
-                            _birrAmount(
-                              purchase.items[i].lineTotalMinorUnits,
-                              period: true,
-                              trimFraction: true,
+                          DataCell(
+                            Text(
+                              _birrAmount(
+                                purchase.items[i].unitPriceMinorUnits,
+                                period: true,
+                                trimFraction: true,
+                              ),
                             ),
                           ),
-                        ),
-                      ]),
+                          DataCell(
+                            Text(
+                              _birrAmount(
+                                purchase.items[i].lineTotalMinorUnits,
+                                period: true,
+                                trimFraction: true,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
               ),
@@ -1711,7 +1661,10 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
       children: [
         _buildDetailCard('Payment Information', [
           if (purchase.isDirectPurchase)
-            _DetailRow('Recorded method', purchase.paymentMethod ?? 'Not recorded')
+            _DetailRow(
+              'Recorded method',
+              purchase.paymentMethod ?? 'Not recorded',
+            )
           else
             const _DetailRow('Recorded method', 'Not recorded'),
           Padding(
@@ -1728,7 +1681,10 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
               ),
             ),
           ),
-          _DetailRow('Purchase total', _birrAmount(purchase.totalMinorUnits, period: false)),
+          _DetailRow(
+            'Purchase total',
+            _birrAmount(purchase.totalMinorUnits, period: false),
+          ),
         ]),
       ],
     );
@@ -1741,7 +1697,10 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
         children: [
           _buildDetailCard('Stock Posting', [
-            const _DetailRow('Receipt status', 'Posted with the direct purchase'),
+            const _DetailRow(
+              'Receipt status',
+              'Posted with the direct purchase',
+            ),
             _DetailRow('Receiving store', purchase.storeId),
             for (final item in purchase.items)
               _DetailRow(item.productName, item.receivedQty),
@@ -1756,7 +1715,11 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(CupertinoIcons.cube_box, color: AppDesign.textFaint, size: 48),
+              Icon(
+                CupertinoIcons.cube_box,
+                color: AppDesign.textFaint,
+                size: 48,
+              ),
               const SizedBox(height: 12),
               Text(
                 'No goods receipts posted',
@@ -1782,20 +1745,26 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
       children: [
         for (final receipt in purchase.receipts) ...[
-          _buildDetailCard('Receipt · ${formatAddisDateTime(receipt.receivedAt)}', [
-            _DetailRow('Receipt ID', receipt.id),
-            _DetailRow('Receiving store', receipt.storeId),
-            _DetailRow('Received by', receipt.receivedBy),
-            if ((receipt.destinationOverrideReason ?? '').isNotEmpty)
-              _DetailRow('Store override', receipt.destinationOverrideReason!),
-            if ((receipt.notes ?? '').isNotEmpty)
-              _DetailRow('Notes', receipt.notes!),
-            for (final line in receipt.lines)
-              _DetailRow(
-                _productName(line.productId),
-                MoneyUtils.milliunitsToString(line.quantityMilliunits),
-              ),
-          ]),
+          _buildDetailCard(
+            'Receipt · ${formatAddisDateTime(receipt.receivedAt)}',
+            [
+              _DetailRow('Receipt ID', receipt.id),
+              _DetailRow('Receiving store', receipt.storeId),
+              _DetailRow('Received by', receipt.receivedBy),
+              if ((receipt.destinationOverrideReason ?? '').isNotEmpty)
+                _DetailRow(
+                  'Store override',
+                  receipt.destinationOverrideReason!,
+                ),
+              if ((receipt.notes ?? '').isNotEmpty)
+                _DetailRow('Notes', receipt.notes!),
+              for (final line in receipt.lines)
+                _DetailRow(
+                  _productName(line.productId),
+                  MoneyUtils.milliunitsToString(line.quantityMilliunits),
+                ),
+            ],
+          ),
           const SizedBox(height: 12),
         ],
       ],
@@ -1837,7 +1806,6 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
       ),
     );
   }
-
 }
 
 class _SegmentedTabs extends StatelessWidget {
@@ -1870,9 +1838,7 @@ class _SegmentedTabs extends StatelessWidget {
                 curve: Curves.easeOut,
                 margin: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
-                  color: selected
-                      ? AppDesign.accent
-                      : Colors.transparent,
+                  color: selected ? AppDesign.accent : Colors.transparent,
                   borderRadius: BorderRadius.circular(17),
                 ),
                 alignment: Alignment.center,
@@ -1916,8 +1882,9 @@ class _GridRow extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Column(
-            crossAxisAlignment:
-                alignRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            crossAxisAlignment: alignRight
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
             children: [
               Text(
                 label,

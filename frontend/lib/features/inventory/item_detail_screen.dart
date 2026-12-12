@@ -238,15 +238,26 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   /// purchase: received receipt lines and direct-purchase lines, each with
   /// its snapshotted cost. Sales and stock movements do not affect it —
   /// it answers "what do we pay per unit on average", not "what does the
-  /// remaining stock cost". With no purchase history the product's stored
-  /// bought price is kept.
+  /// remaining stock cost". The result is quoted per the product's biggest
+  /// unit so it sits on the same basis as the catalog bought/selling
+  /// prices. With no purchase history the product's stored bought price
+  /// is kept.
   Future<void> _loadBuyPriceAverage() async {
+    // Weighted average per smallest stock unit. Each line's quantity is
+    // billed in its own unit, so the numerator stays in billed
+    // qty × billed cost while the denominator converts every line to
+    // stock milliunits through its snapshotted unit factor — algebraically
+    // identical to averaging cost per stock unit without lossy per-line
+    // cost division. The per-stock-unit result is then scaled by the
+    // biggest unit's factor so the displayed price matches the catalog
+    // price basis (per biggest unit).
     var purchasesWeighted = 0;
     var purchasesQty = 0;
-    void addPurchase(int qtyMilli, int unitCost) {
+    final biggestFactor = _product.unitFactorMilliunitsAt(0);
+    void addPurchase(int qtyMilli, int unitCost, int unitFactor) {
       if (qtyMilli <= 0) return;
       purchasesWeighted += qtyMilli * unitCost;
-      purchasesQty += qtyMilli;
+      purchasesQty += (qtyMilli * unitFactor + 500) ~/ 1000;
     }
 
     // Each source is guarded independently: a missing repository or a
@@ -257,9 +268,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         for (final receipt in await receiptRepo.getReceipts(limit: 500)) {
           for (final line in receipt.lines) {
             if (line.productId == _product.id) {
+              // Receipt lines are always billed in the biggest unit.
               addPurchase(
                 line.quantityMilliunits,
                 line.unitCostMinorUnits,
+                biggestFactor,
               );
             }
           }
@@ -269,14 +282,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     final purchaseRepo = widget.directPurchaseRepository;
     if (purchaseRepo != null) {
       try {
-        for (final purchase
-            in await purchaseRepo.getPurchases(limit: 500)) {
-          for (final line
-              in await purchaseRepo.getPurchaseLines(purchase.id)) {
+        for (final purchase in await purchaseRepo.getPurchases(limit: 500)) {
+          for (final line in await purchaseRepo.getPurchaseLines(purchase.id)) {
             if (line.productId == _product.id) {
               addPurchase(
                 line.quantityMilliunits,
                 line.unitCostMinorUnits,
+                // NULL factor = pre-multi-unit row billed in the
+                // biggest unit.
+                line.unitFactorMilliunits ?? biggestFactor,
               );
             }
           }
@@ -286,9 +300,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
 
     if (!mounted) return;
     setState(() {
-      _averageBuyPriceMinorUnits = purchasesQty > 0
-          ? (purchasesWeighted + purchasesQty ~/ 2) ~/ purchasesQty
-          : null;
+      if (purchasesQty > 0) {
+        // Minor units per smallest stock unit → per biggest unit.
+        final perStockUnit =
+            (purchasesWeighted + purchasesQty ~/ 2) ~/ purchasesQty;
+        _averageBuyPriceMinorUnits =
+            (perStockUnit * biggestFactor + 500) ~/ 1000;
+      } else {
+        _averageBuyPriceMinorUnits = null;
+      }
     });
   }
 
@@ -320,131 +340,127 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     }
   }
 
-  void _showOverflowMenu() {
-    showCupertinoModalPopup(
+  void _showOverflowMenu(BuildContext anchorContext) {
+    showModalBottomSheet<void>(
       context: context,
-      builder: (_) => CupertinoActionSheet(
-        title: Text('Actions', style: TextStyle(color: AppDesign.textHi)),
-        actions: [
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(context);
-              _showFilterByDate();
-            },
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  CupertinoIcons.calendar,
-                  color: AppDesign.success,
-                  size: 20,
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  'Filter By Date',
-                  style: TextStyle(color: AppDesign.textHi),
-                ),
-              ],
+      backgroundColor: AppDesign.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (sheetContext) {
+        Widget action(
+          IconData icon,
+          Color color,
+          String label,
+          VoidCallback onTap,
+        ) {
+          return ListTile(
+            leading: Icon(icon, color: color, size: 22),
+            title: Text(
+              label,
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
             ),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(context);
-              _openEditWizard();
+            onTap: () {
+              Navigator.pop(sheetContext);
+              onTap();
             },
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(CupertinoIcons.pencil, color: AppDesign.accent, size: 20),
-                const SizedBox(width: 12),
-                Text('Edit', style: TextStyle(color: AppDesign.textHi)),
-              ],
-            ),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(context);
-              _confirmToggleActive();
-            },
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  _product.isActive
-                      ? CupertinoIcons.trash
-                      : CupertinoIcons.arrow_counterclockwise_circle,
-                  color: _product.isActive ? AppDesign.danger : AppDesign.success,
-                  size: 20,
+          );
+        }
+
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 8),
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppDesign.stroke,
+                  borderRadius: BorderRadius.circular(2),
                 ),
-                const SizedBox(width: 12),
-                Text(
-                  _product.isActive ? 'Delete' : 'Restore',
-                  style: TextStyle(
-                    color: _product.isActive ? AppDesign.danger : AppDesign.success,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Actions',
+                    style: TextStyle(
+                      color: AppDesign.textLo,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.4,
+                    ),
                   ),
                 ),
-              ],
-            ),
+              ),
+              action(
+                CupertinoIcons.calendar,
+                AppDesign.success,
+                'Filter By Date',
+                () => _showFilterByDate(anchorContext),
+              ),
+              action(
+                CupertinoIcons.pencil,
+                AppDesign.accent,
+                'Edit',
+                _openEditWizard,
+              ),
+              action(
+                _product.isActive
+                    ? CupertinoIcons.trash
+                    : CupertinoIcons.arrow_counterclockwise_circle,
+                _product.isActive ? AppDesign.danger : AppDesign.success,
+                _product.isActive ? 'Delete' : 'Restore',
+                _confirmToggleActive,
+              ),
+              action(CupertinoIcons.printer, AppDesign.textLo, 'Print', () {}),
+              const Divider(height: 1),
+              ListTile(
+                title: Text(
+                  'Cancel',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppDesign.textLo,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                onTap: () => Navigator.pop(sheetContext),
+              ),
+              const SizedBox(height: 8),
+            ],
           ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(context);
-              // Print not implemented
-            },
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(CupertinoIcons.printer, color: AppDesign.textLo, size: 20),
-                const SizedBox(width: 12),
-                Text('Print', style: TextStyle(color: AppDesign.textHi)),
-              ],
-            ),
-          ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(context),
-          child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
-        ),
-      ),
+        );
+      },
     );
   }
 
   /// "Filter By Date" on the Sold Items ledger: presets plus a custom
   /// start/end range, applied through the repository's day-bounded
   /// `occurred_at` filter.
-  Future<void> _showFilterByDate() async {
+  Future<void> _showFilterByDate(BuildContext anchorContext) async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final choice = await showCupertinoModalPopup<String>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: AppDesign.stroke,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 8),
-            for (final (label, value) in [
-              ('All time', 'all'),
-              ('Today', 'today'),
-              ('This Week', 'week'),
-              ('This Month', 'month'),
-              ('Custom range…', 'custom'),
-            ])
-              CupertinoActionSheetAction(
-                onPressed: () => Navigator.pop(sheetContext, value),
-                child: Text(label, style: TextStyle(color: AppDesign.textHi)),
-              ),
-            const SizedBox(height: 8),
-          ],
-        ),
+    final choice = await showAnchoredPanel<String>(
+      context: anchorContext,
+      panelBuilder: (panelContext, close) => AnchoredOptionsPanel<String>(
+        options: [
+          for (final (label, value) in [
+            ('All time', 'all'),
+            ('Today', 'today'),
+            ('This Week', 'week'),
+            ('This Month', 'month'),
+            ('Custom range…', 'custom'),
+          ])
+            AnchoredOption(value: value, title: label),
+        ],
+        close: close,
       ),
     );
     if (choice == null || !mounted) return;
@@ -538,6 +554,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       existingProduct: _product,
       productRepository: productRepository,
       productImageRepository: widget.productImageRepository,
+      stockOperationsRepository: widget.stockOperationsRepository,
       actorUserId: widget.currentUser?.id,
     );
     if (changed == true) {
@@ -545,9 +562,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       widget.onDataChanged?.call();
       if (mounted) {
         // Spec: finish returns to the detail page with a confirmation.
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Inventory updated!')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Inventory updated!')));
       }
     }
   }
@@ -562,24 +578,22 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     }
     final wasActive = _product.isActive;
     final action = wasActive ? 'Delete' : 'Restore';
-    showCupertinoDialog(
+    showDialog<void>(
       context: context,
-      builder: (dialogContext) => CupertinoAlertDialog(
-        title: Text('$action Item', style: TextStyle(color: AppDesign.textHi)),
+      builder: (dialogContext) => AlertDialog(
+        title: Text('$action Item'),
         content: Text(
           wasActive
               ? 'Delete "${_product.name}"? The item is hidden from inventory '
                     'and sales; existing sales and stock history are preserved.'
               : 'Restore "${_product.name}"?',
-          style: TextStyle(color: AppDesign.textLo),
         ),
         actions: [
-          CupertinoDialogAction(
+          TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
+            child: const Text('Cancel'),
           ),
-          CupertinoDialogAction(
-            isDestructiveAction: wasActive,
+          TextButton(
             onPressed: () async {
               Navigator.pop(dialogContext);
               try {
@@ -610,7 +624,10 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             },
             child: Text(
               action,
-              style: TextStyle(color: wasActive ? AppDesign.danger : AppDesign.success),
+              style: TextStyle(
+                color: wasActive ? AppDesign.danger : AppDesign.success,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -642,13 +659,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         ),
         centerTitle: true,
         actions: [
-          IconButton(
-            icon: Icon(
-              CupertinoIcons.ellipsis,
-              color: AppDesign.textLo,
-              size: 22,
+          Builder(
+            builder: (anchorContext) => IconButton(
+              icon: Icon(
+                CupertinoIcons.ellipsis,
+                color: AppDesign.textLo,
+                size: 22,
+              ),
+              onPressed: () => _showOverflowMenu(anchorContext),
             ),
-            onPressed: _showOverflowMenu,
           ),
         ],
       ),
@@ -752,13 +771,18 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           value: _product.code, // SKU/code
         ),
         _LabelValueRow(label: 'Item Name', value: _product.name),
-        _LabelValueRow(label: 'Base Units', value: _product.unit),
-        _LabelValueRow(
-          label: 'Weight',
-          value: (_product.weightText?.trim().isNotEmpty ?? false)
-              ? _product.weightText!.trim()
-              : '-',
-        ),
+        _LabelValueRow(label: 'Largest Unit', value: _product.unit),
+        if (_product.packUnits.isNotEmpty)
+          _LabelValueRow(
+            label: 'Smaller Units',
+            value: [
+              for (var i = 0; i < _product.packUnits.length; i++)
+                '1 ${_product.parentUnitLabelAt(i + 1)} = '
+                    '${MoneyUtils.milliunitsToString(_product.packUnits[i].factorMilliunits)} '
+                    '${_product.unitLabelAt(i + 1)}'
+                    '${_product.packUnits[i].priceMinorUnits == null ? '' : ' · ${_formatPrice(_product.packUnits[i].priceMinorUnits!)}'}',
+            ].join(', '),
+          ),
         _LabelValueRow(
           label: 'Buying Price',
           value: _formatPrice(
@@ -816,7 +840,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       rows.add(
         _WarehouseRow(
           warehouseName: _storeNames[stock.storeId] ?? stock.storeId,
-          quantity: MoneyUtils.milliunitsToString(stock.onHandMilliunits),
+          quantity: _product.formatStockBreakdown(stock.onHandMilliunits),
           isTotal: false,
         ),
       );
@@ -834,7 +858,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     rows.add(
       _WarehouseRow(
         warehouseName: 'Total',
-        quantity: MoneyUtils.milliunitsToString(_totalOnHand),
+        quantity: _product.formatStockBreakdown(_totalOnHand),
         isTotal: true,
       ),
     );
@@ -857,7 +881,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                   Text(
                     _futureQuantityMilliunits == null
                         ? '—'
-                        : MoneyUtils.milliunitsToString(
+                        : _product.formatStockBreakdown(
                             _futureQuantityMilliunits!,
                           ),
                     style: TextStyle(
@@ -879,7 +903,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    MoneyUtils.milliunitsToString(_totalOnHand),
+                    _product.formatStockBreakdown(_totalOnHand),
                     style: TextStyle(
                       color: AppDesign.textHi,
                       fontSize: 13,
@@ -1001,9 +1025,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                             decoration: BoxDecoration(
                               color: AppDesign.chipFill,
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: AppDesign.chipEdge,
-                              ),
+                              border: Border.all(color: AppDesign.chipEdge),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -1145,7 +1167,10 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                           value = '${i + 1}';
                           break;
                         case 'Partner':
-                          value = _storeNames[m.storeId] ?? m.storeId;
+                          value = m.partnerName ??
+                              (m.saleId != null
+                                  ? 'Walk-in customer'
+                                  : (_storeNames[m.storeId] ?? m.storeId));
                           break;
                         case 'Type':
                           value = _kindLabel(m.kind);
@@ -1157,23 +1182,30 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                               .first;
                           break;
                         case 'Before':
-                          value =
-                              '${MoneyUtils.milliunitsToString(_beforeBalance(i))} ${_product.unit}';
-                          break;
-                        case 'Qty':
-                          value = MoneyUtils.milliunitsToString(
-                            m.signedDeltaMilliunits,
+                          value = _product.formatStockBreakdown(
+                            _beforeBalance(i),
                           );
                           break;
+                        case 'Qty':
+                          value = m.quantityText ??
+                              _product.formatStockBreakdown(
+                                m.signedDeltaMilliunits,
+                              );
+                          break;
                         case 'After':
-                          value =
-                              '${MoneyUtils.milliunitsToString(_afterBalance(i))} ${_product.unit}';
+                          value = _product.formatStockBreakdown(
+                            _afterBalance(i),
+                          );
                           break;
                         case 'Price':
-                          value = '—';
+                          value = m.unitPriceMinorUnits != null
+                              ? _formatPrice(m.unitPriceMinorUnits!)
+                              : '—';
                           break;
                         case 'Total':
-                          value = '—';
+                          value = m.lineTotalMinorUnits != null
+                              ? _formatPrice(m.lineTotalMinorUnits!)
+                              : '—';
                           break;
                         default:
                           value = '';
@@ -1253,9 +1285,7 @@ class _SegmentedPillTabs extends StatelessWidget {
                 curve: Curves.easeOut,
                 margin: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
-                  color: selected
-                      ? AppDesign.accent
-                      : Colors.transparent,
+                  color: selected ? AppDesign.accent : Colors.transparent,
                   borderRadius: BorderRadius.circular(17),
                 ),
                 alignment: Alignment.center,
@@ -1429,70 +1459,55 @@ class _TransactionFilterDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: AppDesign.cardSoft,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppDesign.stroke),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            selectedValue,
-            style: TextStyle(
-              color: AppDesign.textHi,
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              fontFamily: AppDesign.fontBody,
+    return Pressable(
+      onTap: () => _showDropdown(context),
+      child: Container(
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: AppDesign.cardSoft,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppDesign.stroke),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              selectedValue,
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                fontFamily: AppDesign.fontBody,
+              ),
             ),
-          ),
-          GestureDetector(
-            onTap: () => _showDropdown(context),
-            child: Icon(
+            Icon(
               CupertinoIcons.chevron_down,
               color: AppDesign.textLo,
               size: 18,
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
   void _showDropdown(BuildContext context) {
-    showCupertinoModalPopup(
+    showAnchoredPanel<String>(
       context: context,
-      builder: (_) => CupertinoActionSheet(
-        title: Text(
-          'Transaction Type',
-          style: TextStyle(color: AppDesign.textHi),
-        ),
-        actions: _options.map((opt) {
-          return CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(context);
-              onChanged(opt);
-            },
-            child: Text(
-              opt,
-              style: TextStyle(
-                color: opt == selectedValue
-                    ? AppDesign.accent
-                    : AppDesign.textHi,
-                fontWeight: opt == selectedValue
-                    ? FontWeight.w600
-                    : FontWeight.w400,
-              ),
+      panelBuilder: (panelContext, close) => AnchoredOptionsPanel<String>(
+        options: [
+          for (final opt in _options)
+            AnchoredOption(
+              value: opt,
+              title: opt,
+              selected: opt == selectedValue,
             ),
-          );
-        }).toList(),
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(context),
-          child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
-        ),
+        ],
+        close: (value) {
+          if (value != null) onChanged(value);
+          close(value);
+        },
       ),
     );
   }
@@ -1554,4 +1569,3 @@ class _LedgerDatePickerSheetState extends State<_LedgerDatePickerSheet> {
     );
   }
 }
-

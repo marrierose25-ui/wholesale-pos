@@ -1,4 +1,5 @@
 import 'sale_item.dart';
+import 'sale_payment.dart';
 
 class Sale {
   final String id;
@@ -7,6 +8,11 @@ class Sale {
   final String deviceId;
   final String shiftId;
   final String? customerName;
+
+  /// The credit customer this sale's loan portion is booked against.
+  /// Null for cash/bank sales and for loans recorded before the credit
+  /// directory existed (those still carry [customerName] as free text).
+  final String? customerId;
   final String paymentMethod;
   final int subtotalMinorUnits;
   final int discountMinorUnits;
@@ -30,7 +36,17 @@ class Sale {
   /// the sale row itself.
   final bool hasPendingVoidRequest;
 
+  /// Derived at read time: the `updated_at` of the completed warehouse
+  /// picklist auto-generated for this sale (stores with `autoPicklist`
+  /// enabled). Null while no linked picklist is COMPLETED.
+  final DateTime? warehouseFulfilledAt;
+
   final List<SaleItem> items;
+
+  /// Tender allocation for mixed payments. Empty for sales written before
+  /// the `sale_payments` table existed — those are read through the flat
+  /// `paymentMethod`/`amountPaidMinorUnits` header fields instead.
+  final List<SalePayment> payments;
 
   Sale({
     required this.id,
@@ -39,6 +55,7 @@ class Sale {
     required this.deviceId,
     required this.shiftId,
     this.customerName,
+    this.customerId,
     this.paymentMethod = 'CASH',
     required this.subtotalMinorUnits,
     required this.discountMinorUnits,
@@ -54,7 +71,9 @@ class Sale {
     this.syncedAt,
     this.cashierName,
     this.hasPendingVoidRequest = false,
+    this.warehouseFulfilledAt,
     required this.items,
+    this.payments = const [],
   });
 
   Map<String, dynamic> toMap() {
@@ -65,6 +84,7 @@ class Sale {
       'device_id': deviceId,
       'shift_id': shiftId,
       'customer_name': customerName,
+      'customer_id': customerId,
       'payment_method': paymentMethod,
       'subtotal_minor_units': subtotalMinorUnits,
       'discount_minor_units': discountMinorUnits,
@@ -79,5 +99,35 @@ class Sale {
       'created_at': createdAt.toIso8601String(),
       'synced_at': syncedAt?.toIso8601String(),
     };
+  }
+
+  /// Cash + bank actually collected at the till (the loan portion is credit,
+  /// not money received). Falls back to the header fields for sales that
+  /// predate `sale_payments`.
+  int get collectedMinorUnits {
+    if (payments.isEmpty) {
+      return paymentMethod == 'CASH' || paymentMethod == 'BANK'
+          ? totalMinorUnits
+          : 0;
+    }
+    var collected = 0;
+    for (final payment in payments) {
+      if (payment.method == 'CASH' || payment.method == 'BANK') {
+        collected += payment.amountMinorUnits;
+      }
+    }
+    return collected;
+  }
+
+  /// The outstanding credit portion of this sale (0 when fully paid).
+  int get loanMinorUnits {
+    if (payments.isEmpty) {
+      return paymentMethod == 'LOAN' ? totalMinorUnits : 0;
+    }
+    var loan = 0;
+    for (final payment in payments) {
+      if (payment.method == 'LOAN') loan += payment.amountMinorUnits;
+    }
+    return loan;
   }
 }

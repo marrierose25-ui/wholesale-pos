@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../sync/sync_outbox.dart';
@@ -78,11 +79,47 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
     return _db.transaction((txn) async {
       await requireFeature(txn, userId, feature: 'inventory');
 
+      // Validate every line BEFORE writing anything: positive qty,
+      // non-negative price, existing active product. The same product may
+      // legitimately appear on several rows (bought at different prices),
+      // so there is deliberately no duplicate-product rejection. Each
+      // line's billed unit is resolved against the product's pack chain
+      // here so the idempotent-replay check and the stock posting below
+      // share one authoritative conversion.
+      final products = <String, Map<String, Object?>>{};
+      final billedUnits = <({int factor, String unit})>[];
+      for (final input in lines) {
+        if (input.quantityMilliunits <= 0) {
+          throw Exception('Purchase quantities must be positive.');
+        }
+        if (input.unitCostMinorUnits < 0) {
+          throw Exception('Purchase prices cannot be negative.');
+        }
+        var product = products[input.productId];
+        if (product == null) {
+          final rows = await txn.query(
+            'products',
+            columns: ['id', 'name', 'unit', 'pack_units_json', 'is_active'],
+            where: 'id = ? AND is_active = 1',
+            whereArgs: [input.productId],
+            limit: 1,
+          );
+          if (rows.isEmpty) {
+            throw Exception(
+              'Product not found or inactive: ${input.productId}',
+            );
+          }
+          product = rows.first;
+          products[input.productId] = product;
+        }
+        billedUnits.add(_resolveBilledUnit(product, input));
+      }
+
       // Idempotent replay: an existing purchase with this id returns
       // only when the COMPLETE request identity matches — header (store,
       // method, normalized notes, purchaser) plus every line in order
-      // (product, quantity, unit cost). Anything else is an idempotency
-      // conflict, never silent success.
+      // (product, quantity, unit cost, billed-unit factor). Anything else
+      // is an idempotency conflict, never silent success.
       final existing = await _purchaseOrNull(txn, purchaseDbId);
       if (existing != null) {
         _requireIdenticalPurchase(
@@ -92,37 +129,12 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
           notes: notes,
           userId: userId,
           lines: lines,
+          billedUnits: billedUnits,
         );
         return existing;
       }
 
       await _posting.requireLiveStore(txn, storeId);
-
-      // Validate every line BEFORE writing anything: positive qty,
-      // non-negative price, existing active product. The same product may
-      // legitimately appear on several rows (bought at different prices),
-      // so there is deliberately no duplicate-product rejection.
-      final products = <String, Map<String, Object?>>{};
-      for (final input in lines) {
-        if (input.quantityMilliunits <= 0) {
-          throw Exception('Purchase quantities must be positive.');
-        }
-        if (input.unitCostMinorUnits < 0) {
-          throw Exception('Purchase prices cannot be negative.');
-        }
-        if (products.containsKey(input.productId)) continue;
-        final rows = await txn.query(
-          'products',
-          columns: ['id', 'name', 'unit', 'is_active'],
-          where: 'id = ? AND is_active = 1',
-          whereArgs: [input.productId],
-          limit: 1,
-        );
-        if (rows.isEmpty) {
-          throw Exception('Product not found or inactive: ${input.productId}');
-        }
-        products[input.productId] = rows.first;
-      }
 
       // Explicit UTC so the stored instant matches the cloud timestamptz
       // representation exactly (no device-timezone offset ambiguity).
@@ -155,26 +167,32 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       });
 
       var seq = 0;
-      var lineNo = 0;
-      for (final input in lines) {
-        lineNo++;
+      for (var i = 0; i < lines.length; i++) {
+        final input = lines[i];
+        final lineNo = i + 1;
         final product = products[input.productId]!;
+        final billed = billedUnits[i];
         await txn.insert('direct_purchase_lines', {
           'id': _uuid.v4(),
           'purchase_id': purchaseDbId,
           'line_no': lineNo,
           'product_id': input.productId,
           // Snapshots: history must not depend on the catalogue keeping
-          // its current name/unit forever.
+          // its current name/unit forever. `unit` is the billed unit's
+          // label; `unit_factor_milliunits` its chain conversion.
           'product_name': product['name'] as String,
-          'unit': product['unit'] as String,
+          'unit': billed.unit,
           'quantity_milliunits': input.quantityMilliunits,
           'unit_cost_minor_units': input.unitCostMinorUnits,
+          'unit_factor_milliunits': billed.factor,
         });
 
         // Stock posting through the shared primitive: creates the
         // destination stock row when needed and writes the immutable
-        // PURCHASE_RECEIPT movement.
+        // PURCHASE_RECEIPT movement. The billed quantity converts to
+        // smallest-unit stock milliunits through the snapshotted factor.
+        final stockQty =
+            (input.quantityMilliunits * billed.factor + 500) ~/ 1000;
         final stock = await _posting.stockRowOrCreate(
           txn,
           storeId,
@@ -183,9 +201,9 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
         await _posting.applyBalanceDelta(
           txn,
           stock: stock,
-          deltaMilliunits: input.quantityMilliunits,
+          deltaMilliunits: stockQty,
           kind: 'PURCHASE_RECEIPT',
-          quantityMilliunits: input.quantityMilliunits,
+          quantityMilliunits: stockQty,
           operationId: operationId,
           seq: seq++,
           userId: userId,
@@ -270,6 +288,36 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       orderBy: 'line_no ASC',
     );
     return [for (final r in rows) DirectPurchaseLine.fromMap(r)];
+  }
+
+  /// Resolves which configured unit [input] bills in. A null
+  /// `unitFactorMilliunits` means the product's biggest unit (the
+  /// historical default); an explicit factor must equal one of the
+  /// product's chain factors — matched from the smallest unit upward so
+  /// equal factor values can never alias a larger unit. Returns the
+  /// resolved factor plus the billed unit's display label for the
+  /// line snapshot.
+  static ({int factor, String unit}) _resolveBilledUnit(
+    Map<String, Object?> product,
+    DirectPurchaseLineInput input,
+  ) {
+    final packs = Product.packUnitsFromJson(product['pack_units_json']);
+    final count = packs.length + 1;
+    int factorAt(int i) =>
+        Product.unitFactorMilliunitsForChain(i, packs);
+    final requested = input.unitFactorMilliunits;
+    if (requested == null) {
+      return (factor: factorAt(0), unit: product['unit'] as String);
+    }
+    for (var i = count - 1; i >= 0; i--) {
+      if (factorAt(i) == requested) {
+        return (
+          factor: requested,
+          unit: i == 0 ? product['unit'] as String : packs[i - 1].unit,
+        );
+      }
+    }
+    throw Exception('Unknown unit for product: ${input.productId}');
   }
 
   // ------------------------------------------------------------------
@@ -385,6 +433,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
     required String? notes,
     required String userId,
     required List<DirectPurchaseLineInput> lines,
+    required List<({int factor, String unit})> billedUnits,
   }) {
     final sameHeader = existing.storeId == storeId &&
         existing.paymentMethod == paymentMethod &&
@@ -395,9 +444,14 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       for (var i = 0; i < lines.length; i++) {
         final e = existing.lines[i];
         final n = lines[i];
+        // Rows written before multi-unit purchasing carry a NULL factor;
+        // their billed unit was always the biggest, so the factor is not
+        // part of their recorded identity.
+        final storedFactor = e.unitFactorMilliunits;
         if (e.productId != n.productId ||
             e.quantityMilliunits != n.quantityMilliunits ||
-            e.unitCostMinorUnits != n.unitCostMinorUnits) {
+            e.unitCostMinorUnits != n.unitCostMinorUnits ||
+            (storedFactor != null && storedFactor != billedUnits[i].factor)) {
           sameLines = false;
           break;
         }

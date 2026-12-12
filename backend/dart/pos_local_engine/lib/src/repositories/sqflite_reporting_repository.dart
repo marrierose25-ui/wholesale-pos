@@ -10,6 +10,22 @@ class SqfliteReportingRepository implements ReportingRepository {
 
   SqfliteReportingRepository(this._db);
 
+  /// Minor units one sale actually collected through [method] ('CASH' or
+  /// 'BANK'). Sales with `sale_payments` rows use their tender amounts;
+  /// older sales fall back to the header, where a CASH/BANK sale collected
+  /// its full total and anything else collected nothing. The loan portion
+  /// of a mixed sale is credit, never collected money.
+  static String _tenderSql(String method) =>
+      'COALESCE('
+      '(SELECT SUM(sp.amount_minor_units) FROM sale_payments sp '
+      'WHERE sp.sale_id = sales.id AND sp.method = \'$method\'), '
+      'CASE WHEN sales.payment_method = \'$method\' '
+      'THEN sales.total_minor_units ELSE 0 END)';
+
+  /// Cash + bank collected on one sale row — the revenue figure.
+  static final String _collectedSql =
+      '(${_tenderSql('CASH')} + ${_tenderSql('BANK')})';
+
   @override
   Future<List<Map<String, dynamic>>> getRevenueTrend(
     DateRange period, {
@@ -20,10 +36,10 @@ class SqfliteReportingRepository implements ReportingRepository {
       '''
       SELECT substr(created_at, 1, 10) AS day,
         COUNT(*) AS count,
-        COALESCE(SUM(total_minor_units), 0) AS total
+        COALESCE(SUM($_collectedSql), 0) AS total
       FROM sales
       WHERE status = 'COMPLETED'
-        AND payment_method IN ('CASH', 'BANK')
+        AND payment_method <> 'LOAN'
         AND ${notDemoOperator('cashier_id')}
         AND created_at >= ? AND created_at < ?
       GROUP BY day
@@ -51,23 +67,23 @@ class SqfliteReportingRepository implements ReportingRepository {
         'AND ${notDemoOperator('cashier_id')}';
 
     // Count every completed sale (loans included); sum money only from the
-    // methods that actually collected it (CASH, BANK).
+    // tenders that actually collected it (cash + bank rows, with the header
+    // fallback for pre-v35 sales).
     final revenueRow = await _db.rawQuery('''
       SELECT COUNT(*) AS count,
-             COALESCE(SUM(CASE WHEN payment_method IN ('CASH', 'BANK')
-                               THEN total_minor_units ELSE 0 END), 0) AS total
+             COALESCE(SUM($_collectedSql), 0) AS total
       FROM sales
       WHERE $completed
     ''', rangeArgs);
 
     final cashRow = await _db.rawQuery('''
-      SELECT COALESCE(SUM(total_minor_units), 0) AS total
-      FROM sales WHERE $completed AND payment_method = 'CASH'
+      SELECT COALESCE(SUM(${_tenderSql('CASH')}), 0) AS total
+      FROM sales WHERE $completed AND payment_method <> 'LOAN'
     ''', rangeArgs);
 
     final bankRow = await _db.rawQuery('''
-      SELECT COALESCE(SUM(total_minor_units), 0) AS total
-      FROM sales WHERE $completed AND payment_method = 'BANK'
+      SELECT COALESCE(SUM(${_tenderSql('BANK')}), 0) AS total
+      FROM sales WHERE $completed AND payment_method <> 'LOAN'
     ''', rangeArgs);
 
     // Sales rung up in the period that were later voided.
@@ -167,7 +183,7 @@ class SqfliteReportingRepository implements ReportingRepository {
       JOIN sales ON si.sale_id = sales.id
       WHERE sales.status = 'COMPLETED'
         AND ${notDemoOperator('sales.cashier_id')}
-        AND sales.payment_method IN ('CASH', 'BANK')$rangeClause
+        AND sales.payment_method IN ('CASH', 'BANK', 'MIXED')$rangeClause
       GROUP BY si.product_name_snapshot
       ORDER BY total_revenue DESC
     ''', rangeArgs);
@@ -191,7 +207,7 @@ class SqfliteReportingRepository implements ReportingRepository {
       JOIN users ON sales.cashier_id = users.id
       WHERE sales.status = 'COMPLETED'
         AND ${notDemoOperator('sales.cashier_id')}
-        AND sales.payment_method IN ('CASH', 'BANK')$rangeClause
+        AND sales.payment_method IN ('CASH', 'BANK', 'MIXED')$rangeClause
       GROUP BY users.id, users.username
       ORDER BY total_revenue DESC
     ''', rangeArgs);

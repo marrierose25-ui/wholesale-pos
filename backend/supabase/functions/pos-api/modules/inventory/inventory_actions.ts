@@ -68,7 +68,7 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
   const productIds = [...new Set(stock.map((row: any) => row.product_id))];
   let productQuery = db.from("pos_products")
     .select(
-      "id, name, code, category, unit, selling_price_minor_units, is_active, created_at, updated_at",
+      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, is_active, created_at, updated_at",
     )
     .eq("customer_id", ctx.customerId)
     .eq("is_active", 1)
@@ -102,6 +102,7 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
         code: row.code,
         category: row.category,
         unit: row.unit,
+        pack_units_json: row.pack_units_json ?? null,
         selling_price_minor_units: row.selling_price_minor_units,
         is_active: row.is_active,
         created_at: row.created_at,
@@ -364,6 +365,36 @@ export async function setStorePosDeduction(db: any, ctx: Ctx, body: any) {
     ctx.userId,
     "STORE_POS_DEDUCTION_UPDATED",
     `Store ${id} direct POS deduction ${
+      body.enabled ? "enabled" : "disabled"
+    }.`,
+  );
+  return json({ ok: true });
+}
+
+export async function setStoreAutoPicklist(db: any, ctx: Ctx, body: any) {
+  const id = str(body.id);
+  if (!id) return json({ ok: false, error: "Missing store id." }, 400);
+  if (typeof body.enabled !== "boolean") {
+    return json({ ok: false, error: "Enabled must be a boolean." }, 400);
+  }
+  const { data, error } = await db.from("stores")
+    .update({
+      auto_picklist: body.enabled,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("customer_id", ctx.customerId)
+    .eq("id", id)
+    .is("deleted_at", null)
+    .select("id")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return json({ ok: false, error: "Store not found." }, 404);
+  await audit(
+    db,
+    ctx.customerId,
+    ctx.userId,
+    "STORE_AUTO_PICKLIST_UPDATED",
+    `Store ${id} warehouse auto-picklist ${
       body.enabled ? "enabled" : "disabled"
     }.`,
   );
@@ -701,6 +732,9 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
       unit: str(p.unit),
       selling_price_minor_units: sell,
       bought_price_minor_units: buy,
+      pack_units_json: typeof p.pack_units_json === "string"
+        ? p.pack_units_json
+        : null,
       image_data: str(p.image_data) || undefined,
     },
     p_store_id: storeId,
@@ -789,6 +823,9 @@ export async function createInventoryProductMulti(
       weight_text: str(p.weight_text) || undefined,
       description_text: str(p.description_text) || undefined,
       image_id: str(p.image_id) || undefined,
+      pack_units_json: typeof p.pack_units_json === "string"
+        ? p.pack_units_json
+        : null,
     },
     p_store_stocks: storeStocks.map((s: any) => ({
       store_id: str(s.store_id),

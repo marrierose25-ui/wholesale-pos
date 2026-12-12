@@ -30,15 +30,16 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 
 ---
 
-## Table Ownership Map (SQLite) — As of Schema v34
+## Table Ownership Map (SQLite) — As of Schema v38
 
 | Table(s) | Owning Repository | Cross-Module Access | Sync Applicable | Export/Import Status |
 | --- | --- | --- | --- | --- |
 | `users` | `UserRepository` (`SqfliteUserRepository` in `pos_local_engine`) | `session_store` (settings), `sync_pull_applier` (all three), `sync_outbox` (demo check) | ✅ Yes | ✅ Exported/Imported (except pw_hash/salt stripped) |
-| `products` | `ProductRepository` (`SqfliteProductRepository`) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `products` (incl. v37 `pack_units_json` smaller-unit chain — `unit` is the biggest, stock counts in the smallest) | `ProductRepository` (`SqfliteProductRepository`) | `sync_pull_applier`, `data_exporter/importer`, `sqflite_inventory_repository` (sale-screen lookup selects `pack_units_json`) | ✅ Yes | ✅ Exported/Imported |
 | `product_categories` (v34) | `ProductRepository` (`SqfliteProductRepository`) — user-defined categories with soft archive | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `product_images` (v25, rebuilt v34) | `ProductRepository` (`SqfliteProductRepository`) — composite PK `(product_id, image_id)`, legacy backfill `image_id='primary'`, `sort_order=0` | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
-| `sales`, `sale_items`, `counters` | `SaleRepository` (`SqfliteSaleRepository`) | `shift_repository` (summary), `finance_repository` (joins), inventory deduction/void restoration inside the sale transaction, `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `sales`, `sale_items` (incl. v37 `unit_factor_milliunits` billed→smallest-unit snapshot), `sale_payments` (v35), `counters` | `SaleRepository` (`SqfliteSaleRepository`) | `shift_repository` (summary), `finance_repository` (joins), `credit_repository` (reads LOAN tenders for balances), inventory deduction/void restoration inside the sale transaction, `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `pos_customers`, `credit_repayments` (v36) | `CreditRepository` (`SqfliteCreditRepository`) — receivables directory + append-only repayment ledger; balances derived, never stored | `sale_repository` (writes `sales.customer_id` link), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `shifts`, `cash_movements`, `cash_movement_photos` | `ShiftRepository` (`SqfliteShiftRepository`) | `sale_repository` (summary), `finance_repository` (reads), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `finance_categories`, `finance_entries` | `FinanceRepository` (`SqfliteFinanceRepository`) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `picklists`, `picklist_items`, `picklist_customers` | `PicklistRepository` (`SqflitePicklistRepository`) | `sync_pull_applier` | ✅ Yes | ✅ Exported/Imported |
@@ -51,7 +52,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 | `settings` | `SettingsSessionStore` (wraps `LocalDatabase` KV helpers) | All features (read), owner only (write) | ❌ No | ✅ Exported/Imported (excluding 5 stripped keys) |
 | `sync_outbox` | `SyncOutbox` (enqueue from all repos) | `SyncOutboxRepository`, `SyncPullApplier` | ✅ Yes | ❌ Not in export (plumbing table) |
 
-**Business Tables:** users, products, product_categories, product_images, sales, sale_items, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, suppliers, purchase_orders, purchase_order_lines, purchase_receipts, purchase_receipt_lines, direct_purchases, direct_purchase_lines, devices, audit_logs, counters
+**Business Tables:** users, products, product_categories, product_images, sales, sale_items, sale_payments, pos_customers, credit_repayments, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, suppliers, purchase_orders, purchase_order_lines, purchase_receipts, purchase_receipt_lines, direct_purchases, direct_purchase_lines, devices, audit_logs, counters
 
 **Infrastructure Tables:** settings, sync_outbox
 
@@ -116,6 +117,7 @@ Contrary to earlier documentation, there is **ONE shared shell** with **TWO entr
 | --- | --- | --- | --- |
 | `dashboard_summary`, `revenue_trend` | `dashboard` | Dashboard | pos-api |
 | `list_products`, `next_receipt_number`, `insert_sale`, `request_void`, `list_sellable_stores`, `search_pos_products` | `pos` | Cashier catalogue lookup / Sales | pos-api |
+| `list_credit_customers`, `list_credit_customer_credits`, `credit_customer_balance`, `save_credit_customer`, `delete_credit_customer`, `list_credit_repayments`, `record_credit_repayment` | `pos` | Customer credit / receivables | pos-api |
 | `save_product`, `update_product`, `deactivate_product`, `reactivate_product` | `inventory` | Catalogue management | pos-api |
 | `get_shift`, `ensure_shift`, `register_snapshot`, `open_shift`, `close_shift`, `add_cash_movement`, `shift_summary` | `register` | Shift / Register | pos-api |
 | `finance_*` | `finance` | Finance | pos-api |
@@ -180,7 +182,8 @@ Actions that reject any non-owner role with HTTP 403:
 
 | Feature | Owning Module | Depends On | Is Depended On By |
 | --- | --- | --- | --- |
-| **Sales** | `SaleRepository` | `ShiftRepository`, `FinanceRepository` | Dashboard, Register, Audit |
+| **Sales** | `SaleRepository` | `ShiftRepository`, `FinanceRepository`, `CreditRepository` (loan link) | Dashboard, Register, Audit, Credit |
+| **Credit** | `CreditRepository` | `SaleRepository` (reads LOAN tenders), `ShiftRepository` (drawer attribution) | Sales (loan remainder picker), Dashboard, Audit |
 | **Register** | `ShiftRepository` | `SaleRepository` | Dashboard, Audit |
 | **Dashboard** | Multiple repos read | `SaleRepository`, `FinanceRepository`, `PicklistRepository`, `ShiftRepository` | Register, Audit |
 | **Finance** | `FinanceRepository` | `SaleRepository` (via joins) | Settings |
@@ -198,9 +201,10 @@ Actions that reject any non-owner role with HTTP 403:
 ## Notes
 
 1. **Single source of truth for server schema:** `backend/supabase/migrations/` (21 timestamped files). `docs/postgres_schema.sql` is reference only.
-2. **Domain entities in pos_core:** `Sale`, `SaleItem`, `VoidRequest`, `Shift`, `Product`, `User`, `FinanceEntry`, `FinanceCategory`, `Picklist`, `PicklistItem`, `PicklistCustomer`, `Device` — all in `backend/dart/pos_core/lib/src/modules/`.
+2. **Domain entities in pos_core:** `Sale`, `SaleItem`, `SalePayment`, `VoidRequest`, `Shift`, `Product`, `User`, `FinanceEntry`, `FinanceCategory`, `Picklist`, `PicklistItem`, `PicklistCustomer`, `Device`, `PosCustomer`, `CreditRepayment` — all in `backend/dart/pos_core/lib/src/modules/`.
 3. **No active layering violations:** All 5 previously-documented violations were from deleted pre-migration files; resolved in Stages 1-3.
 4. **Feature-gate vs owner-only:** `ACTION_FEATURES` controls feature-based access; the 14 `OWNER_ONLY` actions always reject non-owners. POS lookup permission does not grant catalogue, stock, store, or conflict-management mutations.
 5. **Shell convergence:** `app_shell.dart` is shared; entry points differ only in backend construction. Full seam convergence deferred.
-6. **Purchasing UI:** `frontend/lib/features/purchasing/` (hub + supplier forms, PO detail/form, receiving, receipt detail) is reached from a header button inside `InventoryScreen`, rendered only when the backend exposes all three procurement repositories (`AppBackend.suppliers`/`purchaseOrders`/`purchaseReceipts`) — the web `CloudBackend` leaves them null, so the entry point never appears there. Writes are gated by the same `inventory` feature tick the repositories enforce; the UI itself performs no SQL, stock mutation, or outbox writes. Purchase orders never move stock — only `postReceipt` does, atomically with its `PURCHASE_RECEIPT` stock operation; receipts are immutable in the UI (no edit/delete/reversal affordances). The three-step Direct Purchase flow (items → store → payment/review) shares the hub entry point but is gated separately on `AppBackend.directPurchases` (`SqfliteDirectPurchaseRepository` natively; `CloudDirectPurchaseRepository` is an unsupported stub and web `CloudBackend` leaves the getter null, so the "Direct purchase" button hides when the repo is absent — e.g. tests or partial backends). Confirm posts through `DirectPurchaseRepository.createPurchase` with a caller-supplied idempotency key; the UI performs no SQL, stock mutation, or outbox writes.
-6. **Settings export:** 5 keys stripped from JSON export; password hashes/salts also stripped.
+6. **Purchasing UI:** `frontend/lib/features/purchasing/` (hub + supplier forms, PO detail/form, receiving, receipt detail) is reached from a header button inside `InventoryScreen`, rendered only when the backend exposes all three procurement repositories (`AppBackend.suppliers`/`purchaseOrders`/`purchaseReceipts`) — the web `CloudBackend` leaves them null, so the entry point never appears there. Writes are gated by the same `inventory` feature tick the repositories enforce; the UI itself performs no SQL, stock mutation, or outbox writes. Purchase orders never move stock — only `postReceipt` does, atomically with its `PURCHASE_RECEIPT` stock operation; receipts are immutable in the UI (no edit/delete/reversal affordances). The Direct Purchase form (items → store → notes/review; no payment-method step — every purchase records `CASH`) shares the hub entry point but is gated separately on `AppBackend.directPurchases` (`SqfliteDirectPurchaseRepository` natively; `CloudDirectPurchaseRepository` is an unsupported stub and web `CloudBackend` leaves the getter null, so the "Direct purchase" button hides when the repo is absent — e.g. tests or partial backends). Confirm posts through `DirectPurchaseRepository.createPurchase` with a caller-supplied idempotency key; the UI performs no SQL, stock mutation, or outbox writes.
+7. **Settings export:** 5 keys stripped from JSON export; password hashes/salts also stripped.
+8. **Checkout & customer surfaces:** `NewSaleScreen` is a two-step route (store/items/customer → payment); every sale requires a `pos_customers` directory entry — `Walk-in Customer` (`id = 'walk-in'`) is seeded on first load as the anonymous default. `CustomersScreen` (`features/customers/`) is the directory CRUD surface; `CreditScreen` remains the receivables desk. Both tabs gate on the `pos` tick and share `CreditRepository`; the UI performs no SQL — all writes flow through the repository contracts.

@@ -1,5 +1,22 @@
 # Verification History — Wholesale POS
 
+## Local branch review — feature/pos-credit-multiunit — 2026-12-12
+
+**Base:** `074e04f` plus review fixes (deno fmt on `deno_shim.d.ts`; fresh-schema `picklists_sale_id` index; v25 upgrade step restored to its applied shape; snapshots regenerated). Run in a cloud container, **not** GitHub Actions.
+
+| Gate | Result |
+|---|---|
+| `flutter analyze --fatal-infos` (frontend, Flutter 3.50.3) | no issues |
+| `flutter test` (frontend) | **1009 passed, 2 skipped, 0 failed** |
+| `dart analyze --fatal-infos` pos_core / pos_contracts / pos_cloud_engine | no issues |
+| `dart analyze --fatal-infos` pos_local_engine | 3 `unnecessary_non_null_assertion` warnings (pre-existing on `main`; not a CI gate) |
+| `dart test` pos_core | 35 passed |
+| `deno fmt --check backend/supabase/functions` | clean after fix |
+| `deno check` / `deno test` | **not run** — esm.sh / deno.land blocked by the container network policy |
+| Supabase cold replay (`replay_migrations.sh`) + every CI SQL test | 36 migrations applied; all suites pass (H1, Request 2/3, financial integrity, inventory, POS inventory, multi-unit factors). Run on **PostgreSQL 16** against a throwaway copy with the PG17-only `MAINTAIN` grant stripped; CI's PG17 run is authoritative |
+
+Replay fixes on PR #5: `20261231000000_store_auto_picklist.sql` called `jsonb_typeof(... ->> 'auto_picklist')` (text) inside `pos_sync_apply`, failing every sync apply; three new migrations re-granted `service_role` EXECUTE on `pos_create_sale_unchecked` / `pos_close_shift_unchecked`, reopening the Request 3 boundary (caught by acceptance check B1). Both corrected in the unmerged migration files.
+
 ## Current verified CI — 2026-11-27
 
 **Commit:** `81960c34d30f78733e1f3bfc9b0d834b19bf84ca` (`fix(request3): require amount equality in manual legacy-reversal link`).
@@ -26,7 +43,6 @@ The source fixes are being reviewed on [PR #1](https://github.com/marrierose25-u
 Therefore the PR's final verification is **pending**, not passed. Earlier workflow runs on intermediate PR commits were cancelled or superseded; they are not treated as final-head evidence. This section must be updated from the final head's completed run before merging.
 
 ---
-
 
 **Date:** 2026-11-21
 **Version:** Stage 10 completion
@@ -649,8 +665,8 @@ Corrections in this commit:
   `trustedSourceAddress` renamed to `bestEffortSourceAddress` in
   `pos-api/shared/helpers.ts` and the self-contained `licensing` copy;
   comments in `licensing/index.ts`, `pos-api/shared/auth.ts`, and
-  `pos-api/index.ts` state the guarantee is carried by the durable global
-  + per-code buckets. New tests pin parsing behaviour separately from the
+  `pos-api/index.ts` state the guarantee is carried by the durable
+  global + per-code buckets. New tests pin parsing behaviour separately from the
   trust assumption: rotating the rightmost entry mints fresh buckets
   (served, not throttled) while a missing header shares the bounded
   "unknown" bucket — on both `licensing` and `pos-api` public actions.

@@ -218,7 +218,7 @@ Per STRICT SOURCE PROTECTION, the following must remain unchanged:
 | **API contracts** | pos-api action signatures | No breaking rename or reinterpretation; additive conflict/lookup fields are allowed |
 | **Sync implementation** | sync backends, pull applier | Changes must preserve outbox, idempotency, cursor, and no-data-loss guarantees |
 | **Licensing implementation** | Ed25519 license validator, device activation | Out of scope unless separately authorized |
-| **Agent 1 UI files** | `frontend/lib/features/sales/sales_screen.dart` and POS screen widget tests | Owned by the independent cashier-interface agent; backend work must not modify them |
+| **Agent 1 UI files** | `frontend/lib/features/sales/sales_screen.dart`, `frontend/lib/features/sales/new_sale_screen.dart` and POS screen widget tests | Owned by the independent cashier-interface agent; backend work must not modify them. **Exception (Phase 28):** the project owner explicitly directed the inventory-only checkout redesign, which rebuilt this flow; further backend changes must still not modify these UI files without owner direction |
 | **Secrets** | Any actual secrets/credentials | Never document actual secrets |
 | **Shell implementations** | `main.dart`, `app_shell.dart` | Duplicated navigation preserved as-is; convergence deferred |
 | **Layering violations** | 5 files where core → features imports | Pre-existing findings; preserved as-is per Stage 9 constraints |

@@ -57,6 +57,7 @@ import {
 import { publicSourceAllowed } from "./shared/auth.ts";
 import type { Ctx } from "./shared/types.ts";
 import * as catalog from "./modules/catalog/index.ts";
+import * as credit from "./modules/credit/index.ts";
 import * as finance from "./modules/finance/index.ts";
 import * as inventory from "./modules/inventory/index.ts";
 import * as licensing from "./modules/licensing/index.ts";
@@ -110,6 +111,15 @@ export const ACTIONS: Record<string, Handler> = {
   list_void_requests: sales.listVoidRequests,
   approve_void: (db, ctx, body) => sales.decideVoid(db, ctx, body, "APPROVED"),
   reject_void: (db, ctx, body) => sales.decideVoid(db, ctx, body, "REJECTED"),
+
+  // Customer credit / receivables
+  list_credit_customers: credit.listCreditCustomers,
+  list_credit_customer_credits: credit.listCreditCustomerCredits,
+  credit_customer_balance: credit.creditCustomerBalance,
+  save_credit_customer: credit.saveCreditCustomer,
+  delete_credit_customer: credit.deleteCreditCustomer,
+  list_credit_repayments: credit.listCreditRepayments,
+  record_credit_repayment: credit.recordCreditRepayment,
 
   // Shifts + cash
   get_shift: register.getActiveShift,
@@ -165,6 +175,7 @@ export const ACTIONS: Record<string, Handler> = {
   search_pos_products: inventory.searchPosProducts,
   create_store: inventory.createStore,
   set_store_pos_deduction: inventory.setStorePosDeduction,
+  set_store_auto_picklist: inventory.setStoreAutoPicklist,
   delete_store: inventory.deleteStore,
   list_inventory: inventory.listInventory,
   list_product_images: inventory.listProductImages,

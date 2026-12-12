@@ -11,9 +11,42 @@ declare namespace Deno {
   function serve(
     handler: (request: Request) => Response | Promise<Response>,
   ): void;
+  function test(name: string, fn: () => void | Promise<void>): void;
+  function readTextFile(path: string | URL): Promise<string>;
   const env: {
     get(key: string): string | undefined;
+    set(key: string, value: string): void;
+    has(key: string): boolean;
+    delete(key: string): boolean;
   };
+}
+
+declare module "jsr:@std/assert@1" {
+  export const assert: (
+    condition: unknown,
+    message?: string,
+  ) => asserts condition;
+  export const assertEquals: (actual: unknown, expected: unknown) => void;
+  export const assertExists: (value: unknown) => void;
+  export const assertStringIncludes: (actual: string, expected: string) => void;
+  export const assertRejects: (
+    fn: () => Promise<unknown>,
+    ...args: unknown[]
+  ) => Promise<void>;
+}
+
+declare module "https://deno.land/std@0.224.0/assert/mod.ts" {
+  export const assert: (
+    condition: unknown,
+    message?: string,
+  ) => asserts condition;
+  export const assertEquals: (actual: unknown, expected: unknown) => void;
+  export const assertExists: (value: unknown) => void;
+  export const assertStringIncludes: (actual: string, expected: string) => void;
+  export const assertRejects: (
+    fn: () => Promise<unknown>,
+    ...args: unknown[]
+  ) => Promise<void>;
 }
 
 declare module "https://esm.sh/@supabase/supabase-js@2.39.0" {

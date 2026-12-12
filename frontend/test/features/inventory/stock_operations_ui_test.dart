@@ -6,6 +6,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
+import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/features/inventory/stock_operations_screen.dart';
 
 class FakeInventoryRepo implements InventoryRepository {
@@ -31,6 +32,8 @@ class FakeInventoryRepo implements InventoryRepository {
   Future<void> createStore(String name) async {}
   @override
   Future<void> setStorePosDirectDeduction(String id, bool enabled) async {}
+  @override
+  Future<void> setStoreAutoPicklist(String id, bool enabled) async {}
   @override
   Future<void> deleteStore(String id) async {}
   @override
@@ -119,6 +122,7 @@ class FakeStockOpsRepo implements StockOperationsRepository {
   String? lastTransferFrom;
   String? lastTransferTo;
   int? lastTransferQty;
+  int? lastAdjustDelta;
   List<StockMovementEntry> movementRows = [];
   final List<int> getMovementsOffsets = [];
 
@@ -162,6 +166,7 @@ class FakeStockOpsRepo implements StockOperationsRepository {
       throw Exception(failMessage ?? 'repository failure');
     }
     adjustments++;
+    lastAdjustDelta = deltaMilliunits;
     return _op();
   }
 
@@ -320,7 +325,7 @@ Future<void> _pickDropdown(
   int index,
   String option,
 ) async {
-  await tester.tap(find.byType(DropdownButtonFormField<String>).at(index));
+  await tester.tap(find.byType(AppDropdownField<String>).at(index));
   await tester.pumpAndSettle();
   await tester.tap(find.text(option).last);
   await tester.pumpAndSettle();
@@ -395,6 +400,74 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('adjustment entered in Carton posts converted stock milliunits',
+      (tester) async {
+    bigScreen(tester);
+    final now = DateTime(2026, 1, 1);
+    final oil = Product(
+      id: 'p-oil',
+      name: 'Cooking Oil',
+      code: '',
+      unit: 'Carton',
+      packUnits: const [
+        ProductPackUnit(unit: 'Piece', factorMilliunits: 6000),
+      ],
+      sellingPriceMinorUnits: 120000,
+      boughtPriceMinorUnits: 90000,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final packInv = FakeInventoryRepo(
+      stores: [_store('s1', 'Main'), _store('s2', 'Branch')],
+      items: [
+        InventoryItem(
+          product: oil,
+          stocks: [
+            StoreStock(
+              storeId: 's1',
+              storeName: 'Main',
+              onHandMilliunits: 30000,
+              reorderMilliunits: 0,
+            ),
+          ],
+        ),
+      ],
+    );
+    final ops = FakeStockOpsRepo();
+    await tester.pumpWidget(_wrap(ops, packInv));
+    await tester.pumpAndSettle();
+
+    await _pickDropdown(tester, 0, 'Main');
+    await _pickDropdown(tester, 1, 'Cooking Oil');
+
+    // The entry-unit picker defaults to the smallest unit (Piece); switch
+    // to Carton and enter 2 — the repository must receive 12 pieces of
+    // stock milliunits (2 × 6000), not 2.
+    await tester.tap(find.byType(AppDropdownField<int>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Carton').last);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '2');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Why is stock changing?'),
+      'Stock count',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Post adjustment'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Post adjustment'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(ops.adjustments, 1);
+    expect(ops.lastAdjustDelta, 12000);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('decrease below zero is blocked client-side', (tester) async {
     bigScreen(tester);
     final ops = FakeStockOpsRepo();
@@ -453,7 +526,7 @@ void main() {
     expect(find.text('Stock adjusted.'), findsNothing);
   });
 
-  testWidgets('transfer rejects identical source and destination', (
+  testWidgets('transfer clears a destination that becomes the source', (
     tester,
   ) async {
     bigScreen(tester);
@@ -463,10 +536,12 @@ void main() {
     await tester.tap(find.text('Transfer'));
     await tester.pumpAndSettle();
 
-    // Both dropdowns default to the first store option list.
+    // Pick Main → Branch, then switch the source to Branch: the equal
+    // destination is dropped instead of posting a same-store "transfer".
     await _pickDropdown(tester, 0, 'Main');
-    await _pickDropdown(tester, 1, 'Main');
-    await _pickDropdown(tester, 2, 'Flour');
+    await _pickDropdown(tester, 1, 'Branch');
+    await _pickDropdown(tester, 0, 'Branch');
+    await _pickDropdown(tester, 2, 'Sugar');
 
     await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '1');
     await tester.scrollUntilVisible(
@@ -477,7 +552,7 @@ void main() {
     await tester.tap(find.text('Post transfer'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Source and destination must differ.'), findsOneWidget);
+    expect(find.text('Pick both stores.'), findsOneWidget);
     expect(ops.transfers, 0);
   });
 

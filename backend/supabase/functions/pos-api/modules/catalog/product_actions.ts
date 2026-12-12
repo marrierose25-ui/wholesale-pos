@@ -36,6 +36,7 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
     code: p.code ?? null,
     category: p.category ?? null,
     unit: p.unit ?? null,
+    pack_units_json: p.pack_units_json ?? null,
     selling_price_minor_units: p.selling_price_minor_units ?? 0,
     is_active: p.is_active ?? 1,
     updated_at: new Date().toISOString(),

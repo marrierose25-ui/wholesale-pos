@@ -112,7 +112,7 @@ const PULL_TABLES: Record<string, { from: string; select: string }> = {
   products: {
     from: "pos_products",
     select:
-      "id, name, code, category, unit, selling_price_minor_units, bought_price_minor_units, is_active, created_at, updated_at, received_at",
+      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, bought_price_minor_units, is_active, created_at, updated_at, received_at",
   },
   // Inventory foundation: stores and per-store stock. Both are mutable
   // master data, read straight through like the picklist tables.
@@ -129,6 +129,9 @@ const PULL_TABLES: Record<string, { from: string; select: string }> = {
   shifts: { from: "shifts", select: "*" },
   sales: { from: "sales", select: "*" },
   sale_items: { from: "sale_items", select: "*" },
+  // Mixed-payment tenders (cash/bank collected, loan outstanding). Children
+  // of the sale aggregate; pushed inside the sale payload, pulled as rows.
+  sale_payments: { from: "sale_payments", select: "*" },
   // Applied movements are the authoritative cross-device stock feed. Rejected
   // deductions stay in the owner conflict queue and never move a balance.
   stock_movements: {
@@ -180,6 +183,10 @@ const PULL_TABLES: Record<string, { from: string; select: string }> = {
   // their own mirror tables read straight through with no column masking.
   picklists: { from: "picklists", select: "*" },
   picklist_items: { from: "picklist_items", select: "*" },
+  // Customer credit: the receivables directory (mutable) and the
+  // append-only repayment ledger.
+  pos_customers: { from: "pos_customers", select: "*" },
+  credit_repayments: { from: "credit_repayments", select: "*" },
 };
 const TABLES = Object.keys(PULL_TABLES);
 
@@ -232,6 +239,12 @@ const ENTITY_ALIAS: Record<string, string> = {
   direct_purchases: "direct_purchase",
   direct_purchase: "direct_purchase",
   directPurchases: "direct_purchase",
+  pos_customers: "pos_customer",
+  pos_customer: "pos_customer",
+  posCustomer: "pos_customer",
+  credit_repayments: "credit_repayment",
+  credit_repayment: "credit_repayment",
+  creditRepayment: "credit_repayment",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is

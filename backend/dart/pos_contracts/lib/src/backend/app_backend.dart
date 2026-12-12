@@ -6,6 +6,7 @@ import '../repositories/inventory_repository.dart';
 import '../repositories/picklist_repository.dart';
 import '../repositories/product_repository.dart';
 import '../repositories/product_image_repository.dart';
+import '../repositories/credit_repository.dart';
 import '../repositories/direct_purchase_repository.dart';
 import '../repositories/purchase_order_repository.dart';
 import '../repositories/purchase_receipt_repository.dart';
@@ -79,6 +80,12 @@ abstract class AppBackend {
   /// receipt repositories above — a backend may support it without the
   /// rest of procurement. Null by default: no repository, no UI.
   DirectPurchaseRepository? get directPurchases => null;
+
+  /// Customer credit / receivables: the POS-side directory of parties who
+  /// owe money on loan sales plus the repayment ledger. Null by default —
+  /// a backend without the feature exposes no credit UI and loan sales
+  /// keep their free-text customer name.
+  CreditRepository? get credit => null;
 
   /// Persists the opaque "stay signed in" session.
   SessionStore get session;

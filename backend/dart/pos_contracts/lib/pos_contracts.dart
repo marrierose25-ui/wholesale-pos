@@ -21,6 +21,7 @@ export 'src/repositories/supplier_repository.dart';
 export 'src/repositories/purchase_order_repository.dart';
 export 'src/repositories/purchase_receipt_repository.dart';
 export 'src/repositories/direct_purchase_repository.dart';
+export 'src/repositories/credit_repository.dart';
 
 export 'src/auth/session_store.dart';
 

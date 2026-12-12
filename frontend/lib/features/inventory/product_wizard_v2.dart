@@ -45,6 +45,10 @@ class ProductWizardV2 extends StatefulWidget {
   final ProductRepository? productRepository;
   final ProductImageRepository? productImageRepository;
 
+  /// Movement ledger used by the edit-mode packaging guard: a conversion
+  /// change is refused once stock or transaction history exists.
+  final StockOperationsRepository? stockOperationsRepository;
+
   /// The user id recorded on ledger entries written during edit mode.
   final String? actorUserId;
 
@@ -59,6 +63,7 @@ class ProductWizardV2 extends StatefulWidget {
     this.existingProduct,
     this.productRepository,
     this.productImageRepository,
+    this.stockOperationsRepository,
     this.actorUserId,
   });
 
@@ -71,6 +76,7 @@ class ProductWizardV2 extends StatefulWidget {
     Product? existingProduct,
     ProductRepository? productRepository,
     ProductImageRepository? productImageRepository,
+    StockOperationsRepository? stockOperationsRepository,
     String? actorUserId,
   }) {
     return Navigator.of(context).push<bool>(
@@ -82,6 +88,7 @@ class ProductWizardV2 extends StatefulWidget {
           existingProduct: existingProduct,
           productRepository: productRepository,
           productImageRepository: productImageRepository,
+          stockOperationsRepository: stockOperationsRepository,
           actorUserId: actorUserId,
           onFinished: (created) => Navigator.of(context).pop(created),
         ),
@@ -120,9 +127,15 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   Future<void>? _existingImagesLoad;
   bool _imageLoadFailed = false;
   final _unitController = TextEditingController();
+
+  /// Extra smaller units inside [Product.unit] (e.g. Pack, then Piece).
+  /// [Product.unit] is the biggest unit — the one prices are quoted per —
+  /// and each row records one smaller unit plus how many of it fit inside
+  /// the unit directly above, which the sale line turns into the stock
+  /// deduction factor.
+  final List<_PackUnitRow> _packRows = [];
   final _boughtController = TextEditingController();
   final _sellingController = TextEditingController();
-  final _weightController = TextEditingController();
   final _descriptionController = TextEditingController();
   bool _isActive = true;
   int _nextSkuNumber = 1;
@@ -183,9 +196,21 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     _sellingController.text = MoneyUtils.minorUnitsToString(
       existing.sellingPriceMinorUnits,
     );
-    _weightController.text = existing.weightText ?? '';
     _descriptionController.text = existing.descriptionText ?? '';
     _isActive = existing.isActive;
+    for (final pack in existing.packUnits) {
+      final row = _PackUnitRow();
+      row.unitController.text = pack.unit;
+      row.containsController.text = MoneyUtils.milliunitsToString(
+        pack.factorMilliunits,
+      );
+      if (pack.priceMinorUnits != null) {
+        row.priceController.text = MoneyUtils.minorUnitsToString(
+          pack.priceMinorUnits!,
+        );
+      }
+      _packRows.add(row);
+    }
     if (existing.imageData != null) {
       _images[0] = existing.imageData;
       _imageIds[0] = existing.imageId ?? 'primary';
@@ -199,12 +224,16 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       _unitController,
       _boughtController,
       _sellingController,
-      _weightController,
       _descriptionController,
       _skuController,
       _reorderController,
       _categoryController,
       for (final r in _qtyRows) r.qtyController,
+      for (final r in _packRows) ...[
+        r.unitController,
+        r.containsController,
+        r.priceController,
+      ],
     ]) {
       c.dispose();
     }
@@ -233,8 +262,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             _stockedStoreIds.add(s.storeId);
             _prefilledOnHand[s.storeId] = s.onHandMilliunits;
             if (_reorderController.text.isEmpty) {
+              // Stored reorder is smallest-unit milliunits; the field is
+              // quoted in the biggest unit.
+              final factor = existing.unitFactorMilliunitsAt(0);
               _reorderController.text = MoneyUtils.milliunitsToString(
-                s.reorderMilliunits,
+                (s.reorderMilliunits * 1000 + factor ~/ 2) ~/ factor,
               );
             }
           }
@@ -250,11 +282,14 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           _autoGenerateSku();
         }
         // Edit mode: one read-only quantity row per stocked store.
-        if (_editing && _qtyRows.isEmpty) {
+        final edited = widget.existingProduct;
+        if (_editing && edited != null && _qtyRows.isEmpty) {
           for (final store in _stores) {
             if (!_stockedStoreIds.contains(store.id)) continue;
             final row = _StoreQtyRow(storeId: store.id, store: store);
-            row.qtyController.text = MoneyUtils.milliunitsToString(
+            // Read-only display: show the stock broken down across the
+            // unit chain (e.g. "1 Carton + 3 Piece").
+            row.qtyController.text = edited.formatStockBreakdown(
               _prefilledOnHand[store.id] ?? 0,
             );
             _qtyRows.add(row);
@@ -290,6 +325,119 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
 
   String get _effectiveUnit => _unitController.text.trim();
 
+  /// First sub-unit row problem, or null when every row is either empty or
+  /// complete. Rows chain downward: each unit must be unique across the
+  /// whole chain and record how many of it fit inside the unit above.
+  String? get _packRowsError {
+    final seen = <String>{_effectiveUnit.toLowerCase()};
+    var parent = _effectiveUnit;
+    for (final row in _packRows) {
+      final unit = row.unitController.text.trim();
+      final contains = row.containsController.text.trim();
+      final price = row.priceController.text.trim();
+      if (unit.isEmpty && contains.isEmpty && price.isEmpty) continue;
+      if (unit.isEmpty) return 'Name every smaller unit or clear the row.';
+      if (!seen.add(unit.toLowerCase())) {
+        return '"$unit" is already used by another unit.';
+      }
+      final perParent = MoneyUtils.stringToMilliunits(contains);
+      if (perParent == null || perParent <= 0) {
+        return '"$unit" needs how many fit inside 1 $parent.';
+      }
+      if (price.isNotEmpty) {
+        final priceMinor = MoneyUtils.stringToMinorUnits(price);
+        if (priceMinor == null || priceMinor < 0) {
+          return '"$unit" has an invalid price — leave it empty to price '
+              'it automatically.';
+        }
+      }
+      parent = unit;
+    }
+    return null;
+  }
+
+  List<ProductPackUnit> get _packUnits => [
+    for (final row in _packRows)
+      if (row.unitController.text.trim().isNotEmpty)
+        ProductPackUnit(
+          unit: row.unitController.text.trim(),
+          factorMilliunits:
+              MoneyUtils.stringToMilliunits(row.containsController.text) ?? 0,
+          priceMinorUnits: row.priceController.text.trim().isEmpty
+              ? null
+              : MoneyUtils.stringToMinorUnits(row.priceController.text),
+        ),
+  ];
+
+  /// Unit labels a stock-quantity row may be entered in: the biggest unit
+  /// first, then each configured smaller unit in chain order.
+  List<String> get _entryUnitLabels => [
+    _effectiveUnit,
+    for (final row in _packRows)
+      if (row.unitController.text.trim().isNotEmpty)
+        row.unitController.text.trim(),
+  ];
+
+  /// Auto-derived sell price for pack row [packIndex] (chain unit index
+  /// packIndex + 1), or null when the selling price is not yet valid.
+  String? _derivedPriceHint(int packIndex) {
+    final packs = _packUnits;
+    if (packIndex >= packs.length) return null;
+    final sellingMinor = MoneyUtils.stringToMinorUnits(_sellingController.text);
+    if (sellingMinor == null) return null;
+    final unitIndex = packIndex + 1;
+    final perBilled = Product.unitFactorMilliunitsForChain(unitIndex, packs);
+    final perBiggest = Product.unitFactorMilliunitsForChain(0, packs);
+    if (perBilled <= 0 || perBiggest <= 0) return null;
+    final derived = (sellingMinor * perBilled + perBiggest ~/ 2) ~/ perBiggest;
+    return 'Auto: ${MoneyUtils.minorUnitsToString(derived)} per '
+        '${packs[packIndex].unit}';
+  }
+
+  /// §7 guard: refuses a packaging-conversion change once the product has
+  /// stock or movement history. Compares only the factor chain — relabeling
+  /// a unit without changing how stock converts stays allowed.
+  Future<String?> _packConversionBlockReason() async {
+    final existing = widget.existingProduct;
+    if (existing == null) return null;
+    final oldFactors = [for (final p in existing.packUnits) p.factorMilliunits];
+    final newFactors = [for (final p in _packUnits) p.factorMilliunits];
+    final unchanged =
+        oldFactors.length == newFactors.length &&
+        List.generate(
+          oldFactors.length,
+          (i) => oldFactors[i] == newFactors[i],
+        ).every((same) => same);
+    if (unchanged) return null;
+
+    var hasStock = false;
+    try {
+      final inventory = await widget.repository.getInventory();
+      for (final item in inventory) {
+        if (item.product.id != existing.id) continue;
+        if (item.stocks.any((s) => s.onHandMilliunits != 0)) hasStock = true;
+      }
+    } catch (_) {
+      // Stock check is best-effort; the movement check below still guards.
+    }
+    var hasHistory = false;
+    final ops = widget.stockOperationsRepository;
+    if (ops != null) {
+      try {
+        hasHistory = (await ops.getMovements(
+          productId: existing.id,
+          limit: 1,
+        )).isNotEmpty;
+      } catch (_) {
+        // Same best-effort posture as the stock check.
+      }
+    }
+    if (!hasStock && !hasHistory) return null;
+    return 'This product already has stock or transaction history, so its '
+        'unit conversion cannot be changed here. A controlled stock '
+        'conversion or reconciliation is required first.';
+  }
+
   String get _effectiveCategory => _categoryController.text.trim();
 
   bool get _step1Valid {
@@ -298,7 +446,10 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     if (MoneyUtils.stringToMinorUnits(_boughtController.text) == null) {
       return false;
     }
-    return MoneyUtils.stringToMinorUnits(_sellingController.text) != null;
+    if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
+      return false;
+    }
+    return _packRowsError == null;
   }
 
   /// A quantity row counts when a warehouse is chosen AND the Onhand field
@@ -356,7 +507,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
       return 'Selling price must be a non-negative amount.';
     }
-    return 'Check the highlighted fields.';
+    return _packRowsError ?? 'Check the highlighted fields.';
   }
 
   Future<void> _loadExistingImages(String productId) async {
@@ -500,9 +651,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     if (_saving) return;
     if (!_step2Valid) {
       setState(() {
-        _step2Error = _editing
-            ? 'Enter a valid SKU.'
-            : 'Enter a valid reorder quantity and assign at least one store. Use 0 for a zero-stock association.';
+        _step2Error = _editing ? 'Enter a valid SKU.' : 'Enter a valid reorder quantity and assign at least one store. Use 0 for a zero-stock association.';
       });
       return;
     }
@@ -519,6 +668,15 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         return;
       }
       if (_editing) {
+        final blockReason = await _packConversionBlockReason();
+        if (blockReason != null) {
+          if (!mounted) return;
+          setState(() {
+            _saving = false;
+            _step2Error = blockReason;
+          });
+          return;
+        }
         final existing = widget.existingProduct!;
         final productRepository = widget.productRepository;
         if (productRepository == null) {
@@ -531,13 +689,12 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           name: _nameController.text.trim(),
           code: _skuController.text.trim(),
           category: _effectiveCategory.isEmpty ? null : _effectiveCategory,
-          weightText: _weightController.text.trim().isEmpty
-              ? null
-              : _weightController.text.trim(),
+          weightText: existing.weightText,
           descriptionText: _descriptionController.text.trim().isEmpty
               ? null
               : _descriptionController.text.trim(),
           unit: _effectiveUnit,
+          packUnits: _packUnits,
           sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
             _sellingController.text,
           )!,
@@ -562,41 +719,63 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         name: _nameController.text.trim(),
         code: _skuController.text.trim(),
         category: _effectiveCategory.isEmpty ? null : _effectiveCategory,
-        weightText: _weightController.text.trim().isEmpty
-            ? null
-            : _weightController.text.trim(),
         descriptionText: _descriptionController.text.trim().isEmpty
             ? null
             : _descriptionController.text.trim(),
         unit: _effectiveUnit,
+        packUnits: _packUnits,
         sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
           _sellingController.text,
         )!,
         boughtPriceMinorUnits: MoneyUtils.stringToMinorUnits(
           _boughtController.text,
         )!,
-        imageData: _images.firstWhere((image) => image != null, orElse: () => null),
+        imageData: _images.firstWhere(
+          (image) => image != null,
+          orElse: () => null,
+        ),
         imageId: _images.indexWhere((image) => image != null) < 0
             ? null
-            : (_imageIds[_images.indexWhere((image) => image != null)] ?? 'primary'),
+            : (_imageIds[_images.indexWhere((image) => image != null)] ??
+                  'primary'),
         isActive: true,
         createdAt: now,
         updatedAt: now,
       );
 
-      // Spec: one Reorder Quantity applies to every added warehouse row.
-      final reorder =
-          MoneyUtils.stringToMilliunits(_reorderController.text) ?? 0;
+      // Quantities may be entered in any configured unit; each row carries
+      // the label it was typed in and is converted through the product's
+      // unit chain to smallest-unit stock milliunits.
+      int toStockMilliunits(int enteredMilliunits, [int unitIndex = 0]) =>
+          (enteredMilliunits * product.unitFactorMilliunitsAt(unitIndex) +
+              500) ~/
+          1000;
+
+      // Spec: one Reorder Quantity applies to every added warehouse row and
+      // is quoted in the biggest unit.
+      final reorder = toStockMilliunits(
+        MoneyUtils.stringToMilliunits(_reorderController.text) ?? 0,
+      );
       final storeStocks = <MultiStoreStock>[];
       for (final row in _qtyRows) {
         final storeId = row.storeId;
         if (storeId == null) continue;
         final qty = MoneyUtils.stringToMilliunits(row.qtyController.text);
         if (qty == null) continue;
+        final unitIndex = _unitIndexForLabel(row.billedUnitLabel, product);
+        if (unitIndex < 0) {
+          setState(() {
+            _saving = false;
+            _step2Error =
+                'A quantity was entered in a unit that no longer exists. '
+                'Fix the warehouse rows and try again.';
+          });
+          return;
+        }
         storeStocks.add(
           MultiStoreStock(
             storeId: storeId,
-            onHandMilliunits: qty,
+            onHandMilliunits: toStockMilliunits(qty, unitIndex),
             reorderMilliunits: reorder,
           ),
         );
@@ -645,38 +824,38 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         if (!didPop) _handleBack();
       },
       child: Scaffold(
-      backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: AppDesign.bgElevated,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
-          onPressed: _handleBack,
+        backgroundColor: AppDesign.bg,
+        appBar: AppBar(
+          backgroundColor: AppDesign.bgElevated,
+          elevation: 0,
+          leading: IconButton(
+            icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
+            onPressed: _handleBack,
+          ),
+          title: Text(
+            _titles[_step],
+            style: TextStyle(
+              color: AppDesign.textHi,
+              fontSize: 16.5,
+              fontWeight: FontWeight.w600,
+              fontFamily: AppDesign.fontBody,
+            ),
+          ),
+          centerTitle: true,
         ),
-        title: Text(
-          _titles[_step],
-          style: TextStyle(
-            color: AppDesign.textHi,
-            fontSize: 16.5,
-            fontWeight: FontWeight.w600,
-            fontFamily: AppDesign.fontBody,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                  child: _step == 0 ? _buildStep1() : _buildStep2(),
+                ),
+              ),
+              _buildFooter(),
+            ],
           ),
         ),
-        centerTitle: true,
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-                child: _step == 0 ? _buildStep1() : _buildStep2(),
-              ),
-            ),
-            _buildFooter(),
-          ],
-        ),
-      ),
       ),
     );
   }
@@ -890,18 +1069,49 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             ),
           ],
         ),
+        const SizedBox(height: 16),
+        _fieldLabel('Smaller Units (optional)'),
+        Text(
+          'The unit above is the biggest one — the Selling Price is per '
+          'that unit and stock is counted in the smallest unit listed here. '
+          'Each row is a smaller unit, how many fit inside the unit above '
+          '(e.g. 1 Carton = 12 Pieces), and an optional price per unit — '
+          'leave the price empty to charge a proportional share of the '
+          'biggest-unit price. Selling any unit deducts the right amount '
+          'of stock.',
+          style: TextStyle(
+            color: AppDesign.textFaint,
+            fontSize: 12,
+            height: 1.35,
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (var i = 0; i < _packRows.length; i++) _buildPackRow(i),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => setState(() => _packRows.add(_PackUnitRow())),
+            icon: Icon(CupertinoIcons.add, size: 14, color: AppDesign.accent),
+            label: Text(
+              'Add smaller unit',
+              style: TextStyle(
+                color: AppDesign.accent,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 36),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        ),
         if (_editing) ...[
           const SizedBox(height: 16),
           _fieldLabel('Status'),
           _buildStatusDropdown(),
         ],
-        const SizedBox(height: 16),
-        _fieldLabel('Weight (optional)'),
-        _textField(
-          controller: _weightController,
-          hint: 'e.g. 1 kg',
-          onChanged: (_) => setState(() {}),
-        ),
         const SizedBox(height: 16),
         _fieldLabel('Description (optional)'),
         _textField(
@@ -915,87 +1125,176 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     );
   }
 
+  /// One sub-unit row: unit label, how many of it fit inside the unit
+  /// above, and a remove button. "Contains" is stored as per-parent
+  /// milliunits — the same number the sale line's deduction factor uses.
+  Widget _buildPackRow(int index) {
+    final row = _packRows[index];
+    // The parent is the unit directly above: the product's main unit for
+    // the first row, otherwise the previous row's label.
+    final parent = index == 0
+        ? (_effectiveUnit.isEmpty ? 'unit' : _effectiveUnit)
+        : (_packRows[index - 1].unitController.text.trim().isEmpty
+              ? 'unit'
+              : _packRows[index - 1].unitController.text.trim());
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 2,
+                child: _textField(
+                  controller: row.unitController,
+                  hint: 'e.g. Piece',
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _textField(
+                  controller: row.containsController,
+                  hint: 'Qty',
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                  ],
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: Text(
+                  'per $parent',
+                  style: TextStyle(color: AppDesign.textLo, fontSize: 12.5),
+                ),
+              ),
+              IconButton(
+                onPressed: () {
+                  final removed = _packRows.removeAt(index);
+                  removed.unitController.dispose();
+                  removed.containsController.dispose();
+                  removed.priceController.dispose();
+                  setState(() {});
+                },
+                icon: Icon(
+                  CupertinoIcons.trash,
+                  size: 18,
+                  color: AppDesign.danger,
+                ),
+                tooltip: 'Remove smaller unit',
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          _textField(
+            controller: row.priceController,
+            hint:
+                'Price per ${row.unitController.text.trim().isEmpty ? 'unit' : row.unitController.text.trim()} (optional — auto)',
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+            ],
+            onChanged: (_) => setState(() {}),
+          ),
+          if (row.priceController.text.trim().isEmpty) ...[
+            const SizedBox(height: 4),
+            Builder(
+              builder: (_) {
+                final hint = _derivedPriceHint(index);
+                if (hint == null) return const SizedBox.shrink();
+                return Text(
+                  hint,
+                  style: TextStyle(color: AppDesign.textFaint, fontSize: 11.5),
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   /// Spec edit-only Status dropdown: green check `Active` / red cross
   /// `Inactive`, colored text on the selected option.
   Widget _buildStatusDropdown() {
-    return PopupMenuButton<bool>(
-      onSelected: (active) => setState(() => _isActive = active),
-      itemBuilder: (_) => [
-        PopupMenuItem(
-          value: true,
-          child: Row(
-            children: [
-              Icon(
-                CupertinoIcons.checkmark_circle_fill,
-                size: 18,
-                color: AppDesign.success,
-              ),
-              const SizedBox(width: 10),
-              Text(
-                'Active',
-                style: TextStyle(
+    return Builder(
+      builder: (anchorContext) => Pressable(
+        onTap: () async {
+          final picked = await showAnchoredPanel<bool>(
+            context: anchorContext,
+            panelBuilder: (panelContext, close) => AnchoredOptionsPanel<bool>(
+              options: [
+                AnchoredOption(
+                  value: true,
+                  title: 'Active',
                   color: AppDesign.success,
-                  fontWeight: FontWeight.w600,
+                  leading: Icon(
+                    CupertinoIcons.checkmark_circle_fill,
+                    size: 16,
+                    color: AppDesign.success,
+                  ),
+                  selected: _isActive,
                 ),
-              ),
-            ],
+                AnchoredOption(
+                  value: false,
+                  title: 'Inactive',
+                  color: AppDesign.danger,
+                  leading: Icon(
+                    CupertinoIcons.xmark_circle_fill,
+                    size: 16,
+                    color: AppDesign.danger,
+                  ),
+                  selected: !_isActive,
+                ),
+              ],
+              close: close,
+            ),
+          );
+          if (picked != null) setState(() => _isActive = picked);
+        },
+        child: Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: AppDesign.cardSoft,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppDesign.stroke),
           ),
-        ),
-        PopupMenuItem(
-          value: false,
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                CupertinoIcons.xmark_circle_fill,
-                size: 18,
-                color: AppDesign.danger,
+                _isActive
+                    ? CupertinoIcons.checkmark_circle_fill
+                    : CupertinoIcons.xmark_circle_fill,
+                size: 16,
+                color: _isActive ? AppDesign.success : AppDesign.danger,
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Text(
-                'Inactive',
+                _isActive ? 'Active' : 'Inactive',
                 style: TextStyle(
-                  color: AppDesign.danger,
+                  color: _isActive ? AppDesign.success : AppDesign.danger,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
               ),
+              const SizedBox(width: 6),
+              Icon(
+                CupertinoIcons.chevron_down,
+                size: 14,
+                color: AppDesign.textLo,
+              ),
             ],
           ),
-        ),
-      ],
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: AppDesign.cardSoft,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppDesign.stroke),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              _isActive
-                  ? CupertinoIcons.checkmark_circle_fill
-                  : CupertinoIcons.xmark_circle_fill,
-              size: 16,
-              color: _isActive ? AppDesign.success : AppDesign.danger,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              _isActive ? 'Active' : 'Inactive',
-              style: TextStyle(
-                color: _isActive ? AppDesign.success : AppDesign.danger,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Icon(
-              CupertinoIcons.chevron_down,
-              size: 14,
-              color: AppDesign.textLo,
-            ),
-          ],
         ),
       ),
     );
@@ -1016,11 +1315,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              CupertinoIcons.photo,
-              size: 18,
-              color: AppDesign.textHi,
-            ),
+            Icon(CupertinoIcons.photo, size: 18, color: AppDesign.textHi),
             const SizedBox(width: 8),
             Text(
               'Upload Image',
@@ -1093,8 +1388,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       children: [
         // Additional Information — expandable panel per spec
         Pressable(
-          onTap: () =>
-              setState(() => _additionalInfoExpanded = !_additionalInfoExpanded),
+          onTap: () => setState(
+            () => _additionalInfoExpanded = !_additionalInfoExpanded,
+          ),
           child: Container(
             height: 44,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -1179,7 +1475,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _fieldLabel('Reorder Quantity *'),
+                          _fieldLabel(
+                            'Reorder Quantity${_effectiveUnit.isEmpty ? '' : ' ($_effectiveUnit)'} *',
+                          ),
                           _textField(
                             controller: _reorderController,
                             hint: 'Enter reorder qua...',
@@ -1265,7 +1563,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
                 SizedBox(
                   width: 120,
                   child: Text(
-                    'Onhand',
+                    'Onhand${_effectiveUnit.isEmpty ? '' : ' ($_effectiveUnit)'}',
                     textAlign: TextAlign.right,
                     style: TextStyle(
                       color: AppDesign.textFaint,
@@ -1294,9 +1592,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
               if (i < _qtyRows.length - 1) const SizedBox(height: 10),
             ],
           if (!_editing &&
-              _stores.any(
-                (s) => !_qtyRows.any((r) => r.storeId == s.id),
-              )) ...[
+              _stores.any((s) => !_qtyRows.any((r) => r.storeId == s.id))) ...[
             const SizedBox(height: 10),
             _buildAddQuantityButton(),
           ],
@@ -1344,8 +1640,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   /// round trash button. Edit mode renders the stocked stores read-only.
   Widget _buildQtyRow(_StoreQtyRow row) {
     if (_editing) {
-      final store = row.store ??
-          _stores.where((s) => s.id == row.storeId).firstOrNull;
+      final store =
+          row.store ?? _stores.where((s) => s.id == row.storeId).firstOrNull;
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
@@ -1377,9 +1673,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     }
 
     final available = _availableStoresFor(row);
-    final selectedStore = _stores
-        .where((s) => s.id == row.storeId)
-        .firstOrNull;
+    final selectedStore = _stores.where((s) => s.id == row.storeId).firstOrNull;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -1390,62 +1684,68 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       child: Row(
         children: [
           // Warehouse dropdown
-          PopupMenuButton<String>(
-            onSelected: (id) => setState(() => row.storeId = id),
-            itemBuilder: (_) => [
-              for (final s in available)
-                PopupMenuItem(
-                  value: s.id,
-                  child: Text(
-                    s.name,
-                    style: TextStyle(color: AppDesign.textHi, fontSize: 13),
-                  ),
+          Builder(
+            builder: (anchorContext) => Pressable(
+              onTap: () async {
+                final picked = await showAnchoredPanel<String>(
+                  context: anchorContext,
+                  panelBuilder: (panelContext, close) =>
+                      AnchoredOptionsPanel<String>(
+                        options: [
+                          for (final s in available)
+                            AnchoredOption(
+                              value: s.id,
+                              title: s.name,
+                              selected: s.id == row.storeId,
+                            ),
+                        ],
+                        close: close,
+                      ),
+                );
+                if (picked != null) setState(() => row.storeId = picked);
+              },
+              child: Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: AppDesign.cardSoft,
+                  borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+                  border: Border.all(color: AppDesign.stroke),
                 ),
-            ],
-            child: Container(
-              height: 40,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: AppDesign.cardSoft,
-                borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-                border: Border.all(color: AppDesign.stroke),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    CupertinoIcons.bag,
-                    size: 14,
-                    color: AppDesign.textLo,
-                  ),
-                  const SizedBox(width: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 140),
-                    child: Text(
-                      selectedStore?.name ?? 'Select Warehouse',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: selectedStore == null
-                            ? AppDesign.textFaint
-                            : AppDesign.textHi,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(CupertinoIcons.bag, size: 14, color: AppDesign.textLo),
+                    const SizedBox(width: 6),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 140),
+                      child: Text(
+                        selectedStore?.name ?? 'Select Warehouse',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: selectedStore == null
+                              ? AppDesign.textFaint
+                              : AppDesign.textHi,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    CupertinoIcons.chevron_down,
-                    size: 12,
-                    color: AppDesign.textLo,
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    Icon(
+                      CupertinoIcons.chevron_down,
+                      size: 12,
+                      color: AppDesign.textLo,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
           const SizedBox(width: 10),
-          // Onhand input
+          // Onhand input — the unit picker beside it chooses which
+          // configured unit the quantity is quoted in.
           Expanded(
             child: _textField(
               controller: row.qtyController,
@@ -1459,6 +1759,16 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
               onChanged: (_) => setState(() {}),
             ),
           ),
+          if (_entryUnitLabels.length > 1) ...[
+            const SizedBox(width: 8),
+            _buildQtyUnitPicker(row),
+          ] else if (_effectiveUnit.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            Text(
+              _effectiveUnit,
+              style: TextStyle(color: AppDesign.textLo, fontSize: 12.5),
+            ),
+          ],
           const SizedBox(width: 10),
           // Trash removes the row
           Pressable(
@@ -1485,14 +1795,76 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     );
   }
 
+  /// Resolves a quantity row's unit label to its chain index on [product]:
+  /// 0 is the biggest unit, 1..n map onto `packUnits` in order. Returns -1
+  /// when the label no longer matches any configured unit.
+  static int _unitIndexForLabel(String? label, Product product) {
+    if (label == null || label == product.unit) return 0;
+    for (var i = 0; i < product.packUnits.length; i++) {
+      if (product.packUnits[i].unit == label) return i + 1;
+    }
+    return -1;
+  }
+
+  /// Compact unit picker for a create-mode quantity row. Only rendered
+  /// when the product has more than one sellable/stock-entry unit.
+  Widget _buildQtyUnitPicker(_StoreQtyRow row) {
+    final labels = _entryUnitLabels;
+    final selected = row.billedUnitLabel ?? labels.first;
+    return Builder(
+      builder: (anchorContext) => Pressable(
+        onTap: () async {
+          final picked = await showAnchoredPanel<String>(
+            context: anchorContext,
+            panelBuilder: (panelContext, close) => AnchoredOptionsPanel<String>(
+              options: [
+                for (final label in labels)
+                  AnchoredOption(
+                    value: label,
+                    title: label,
+                    selected: label == selected,
+                  ),
+              ],
+              close: close,
+            ),
+          );
+          if (picked != null) setState(() => row.billedUnitLabel = picked);
+        },
+        child: Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: AppDesign.cardSoft,
+            borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+            border: Border.all(color: AppDesign.stroke),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                selected,
+                style: TextStyle(color: AppDesign.textHi, fontSize: 12.5),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                CupertinoIcons.chevron_down,
+                size: 12,
+                color: AppDesign.textLo,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Regenerates the SKU (create mode only — the field is read-only-free
   /// in edit, so the refresh button is not shown there).
   void _refreshSku() {
     if (_editing || !_skuCounterReady) return;
     setState(() {
       _nextSkuNumber++;
-      _skuController.text =
-          'SKU-${_nextSkuNumber.toString().padLeft(5, '0')}';
+      _skuController.text = 'SKU-${_nextSkuNumber.toString().padLeft(5, '0')}';
     });
   }
 }
@@ -1503,9 +1875,30 @@ class _StoreQtyRow {
   final Store? store;
   final TextEditingController qtyController = TextEditingController();
 
+  /// Unit label the quantity is quoted in; null means the biggest unit.
+  String? billedUnitLabel;
+
   _StoreQtyRow({this.storeId, this.store});
 
   void dispose() => qtyController.dispose();
+}
+
+/// One editable pack-unit row in the wizard: the pack label plus how many
+/// base units it contains (parsed through [MoneyUtils.stringToMilliunits],
+/// which yields exactly the factor the sale line stores).
+class _PackUnitRow {
+  final TextEditingController unitController = TextEditingController();
+  final TextEditingController containsController = TextEditingController();
+
+  /// Optional sell price per this unit; empty means "derive from the
+  /// biggest unit's price".
+  final TextEditingController priceController = TextEditingController();
+
+  void dispose() {
+    unitController.dispose();
+    containsController.dispose();
+    priceController.dispose();
+  }
 }
 
 /// White pill with a navy outline — the spec's `Previous` button.

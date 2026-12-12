@@ -265,11 +265,22 @@ class SqfliteShiftRepository implements ShiftRepository {
     // cashier counts against holds only money the shop actually took.
     final notDemoSale = notDemoOperator('cashier_id');
     final notDemoMovement = notDemoOperator('user_id');
+    // Drawer takings are the tenders actually collected: a mixed sale adds
+    // only its cash portion to the drawer and its bank portion to bank
+    // takings; the loan portion is credit, never money received. Sales
+    // without sale_payments rows (pre-v35) fall back to the header, where
+    // CASH/BANK collected the full total.
+    String tender(String method) =>
+        'COALESCE('
+        '(SELECT SUM(sp.amount_minor_units) FROM sale_payments sp '
+        'WHERE sp.sale_id = sales.id AND sp.method = \'$method\'), '
+        'CASE WHEN sales.payment_method = \'$method\' '
+        'THEN sales.total_minor_units ELSE 0 END)';
     final cashSales = await _db.rawQuery(
       '''
-      SELECT SUM(total_minor_units) as total
+      SELECT SUM(${tender('CASH')}) as total
       FROM sales
-      WHERE status = 'COMPLETED' AND payment_method = 'CASH'
+      WHERE status = 'COMPLETED' AND payment_method <> 'LOAN'
         AND $notDemoSale AND shift_id = ?
     ''',
       [shift.id],
@@ -277,9 +288,9 @@ class SqfliteShiftRepository implements ShiftRepository {
 
     final bankSales = await _db.rawQuery(
       '''
-      SELECT SUM(total_minor_units) as total
+      SELECT SUM(${tender('BANK')}) as total
       FROM sales
-      WHERE status = 'COMPLETED' AND payment_method = 'BANK'
+      WHERE status = 'COMPLETED' AND payment_method <> 'LOAN'
         AND $notDemoSale AND shift_id = ?
     ''',
       [shift.id],
@@ -306,8 +317,23 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
-    final cashTotal = (cashSales.first['total'] as int?) ?? 0;
-    final bankTotal = (bankSales.first['total'] as int?) ?? 0;
+    // Debt collections taken at this till: the cash portion lands in the
+    // drawer and the bank portion in bank takings, exactly like a tender.
+    final creditCollections = await _db.rawQuery(
+      '''
+      SELECT COALESCE(SUM(cash_minor_units), 0) AS cash_total,
+             COALESCE(SUM(bank_minor_units), 0) AS bank_total
+      FROM credit_repayments WHERE shift_id = ?
+    ''',
+      [shift.id],
+    );
+
+    final cashTotal =
+        ((cashSales.first['total'] as int?) ?? 0) +
+        ((creditCollections.first['cash_total'] as num?)?.toInt() ?? 0);
+    final bankTotal =
+        ((bankSales.first['total'] as int?) ?? 0) +
+        ((creditCollections.first['bank_total'] as num?)?.toInt() ?? 0);
     final voidTotal = (voids.first['total'] as int?) ?? 0;
 
     final deposits = (cashMovements.first['deposits'] as int?) ?? 0;
@@ -353,15 +379,30 @@ class SqfliteShiftRepository implements ShiftRepository {
     final start = day.start.toIso8601String();
     final end = day.end.toIso8601String();
 
+    String tender(String method) =>
+        'COALESCE('
+        '(SELECT SUM(sp.amount_minor_units) FROM sale_payments sp '
+        'WHERE sp.sale_id = sales.id AND sp.method = \'$method\'), '
+        'CASE WHEN sales.payment_method = \'$method\' '
+        'THEN sales.total_minor_units ELSE 0 END)';
     final sales = await _db.rawQuery(
       '''
       SELECT
-        COALESCE(SUM(CASE WHEN payment_method = 'CASH' THEN total_minor_units ELSE 0 END), 0) AS cash_sales,
-        COALESCE(SUM(CASE WHEN payment_method = 'BANK' THEN total_minor_units ELSE 0 END), 0) AS bank_sales
+        COALESCE(SUM(${tender('CASH')}), 0) AS cash_sales,
+        COALESCE(SUM(${tender('BANK')}), 0) AS bank_sales
       FROM sales
       WHERE status = 'COMPLETED' AND ${notDemoOperator('cashier_id')}
         AND shift_id = ?
         AND created_at >= ? AND created_at < ?
+    ''',
+      [shift.id, start, end],
+    );
+    final credit = await _db.rawQuery(
+      '''
+      SELECT COALESCE(SUM(cash_minor_units), 0) AS cash_total,
+             COALESCE(SUM(bank_minor_units), 0) AS bank_total
+      FROM credit_repayments
+      WHERE shift_id = ? AND created_at >= ? AND created_at < ?
     ''',
       [shift.id, start, end],
     );
@@ -380,8 +421,12 @@ class SqfliteShiftRepository implements ShiftRepository {
     int asInt(Object? v) => (v as num?)?.toInt() ?? 0;
     return {
       'balance': summary['expected_cash'] ?? 0,
-      'today_cash_sales': asInt(sales.first['cash_sales']),
-      'today_bank_sales': asInt(sales.first['bank_sales']),
+      'today_cash_sales':
+          asInt(sales.first['cash_sales']) +
+          asInt(credit.first['cash_total']),
+      'today_bank_sales':
+          asInt(sales.first['bank_sales']) +
+          asInt(credit.first['bank_total']),
       'today_deposits': asInt(movements.first['deposits']),
       'today_withdrawals': asInt(movements.first['withdrawals']),
     };
@@ -393,10 +438,18 @@ class SqfliteShiftRepository implements ShiftRepository {
   /// cash was never counted in `cash_sales`, so it must not be subtracted
   /// again), which is why `shift_id <> voided_shift_id` is required here.
   Future<int> _cashRefundsForShift(String shiftId) async {
+    // Only the cash tender leaves the drawer; a voided mixed sale refunds
+    // its cash portion here while the bank/loan portions were never cash.
     final rows = await _db.rawQuery(
       '''
-      SELECT COALESCE(SUM(total_minor_units), 0) AS total FROM sales
-      WHERE status = 'VOIDED' AND payment_method = 'CASH'
+      SELECT COALESCE(SUM(
+        COALESCE(
+          (SELECT SUM(sp.amount_minor_units) FROM sale_payments sp
+           WHERE sp.sale_id = sales.id AND sp.method = 'CASH'),
+          CASE WHEN sales.payment_method = 'CASH'
+               THEN sales.total_minor_units ELSE 0 END)
+      ), 0) AS total FROM sales
+      WHERE status = 'VOIDED' AND payment_method <> 'LOAN'
         AND ${notDemoOperator('cashier_id')}
         AND voided_shift_id = ? AND shift_id <> ?
     ''',
@@ -423,8 +476,14 @@ class SqfliteShiftRepository implements ShiftRepository {
       final currentShift = Shift.fromMap(rows.first);
       final notDemoSale = notDemoOperator('cashier_id');
       final notDemoMovement = notDemoOperator('user_id');
+      String tender(String method) =>
+          'COALESCE('
+          '(SELECT SUM(sp.amount_minor_units) FROM sale_payments sp '
+          'WHERE sp.sale_id = sales.id AND sp.method = \'$method\'), '
+          'CASE WHEN sales.payment_method = \'$method\' '
+          'THEN sales.total_minor_units ELSE 0 END)';
       final cashSales = await txn.rawQuery(
-        "SELECT COALESCE(SUM(total_minor_units), 0) AS total FROM sales WHERE status = 'COMPLETED' AND payment_method = 'CASH' AND $notDemoSale AND shift_id = ?",
+        "SELECT COALESCE(SUM(${tender('CASH')}), 0) AS total FROM sales WHERE status = 'COMPLETED' AND payment_method <> 'LOAN' AND $notDemoSale AND shift_id = ?",
         [shift.id],
       );
       final movements = await txn.rawQuery(
@@ -434,12 +493,18 @@ class SqfliteShiftRepository implements ShiftRepository {
       // Only cross-shift cash refunds reduce this drawer; see
       // [_cashRefundsForShift] for the same-shift netting rule.
       final cashVoids = await txn.rawQuery(
-        "SELECT COALESCE(SUM(total_minor_units), 0) AS total FROM sales WHERE status = 'VOIDED' AND payment_method = 'CASH' AND $notDemoSale AND voided_shift_id = ? AND shift_id <> ?",
+        "SELECT COALESCE(SUM(${tender('CASH')}), 0) AS total FROM sales WHERE status = 'VOIDED' AND payment_method <> 'LOAN' AND $notDemoSale AND voided_shift_id = ? AND shift_id <> ?",
         [shift.id, shift.id],
+      );
+      final creditCash = await txn.rawQuery(
+        'SELECT COALESCE(SUM(cash_minor_units), 0) AS total '
+        'FROM credit_repayments WHERE shift_id = ?',
+        [shift.id],
       );
       final expected =
           currentShift.openingCashMinorUnits +
           (cashSales.first['total'] as int) +
+          ((creditCash.first['total'] as num?)?.toInt() ?? 0) +
           (movements.first['total'] as int) -
           (cashVoids.first['total'] as int);
       await txn.update(

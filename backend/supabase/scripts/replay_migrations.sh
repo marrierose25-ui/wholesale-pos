@@ -91,7 +91,7 @@ BEGIN
     ('public.rate_limit_hit(text,integer,integer,boolean)'),
     ('public.rate_limit_reset(text)'),
     ('public.try_reserve_seat(text,text,text)'),
-    ('public.pos_create_sale(uuid,text,text,text,text,jsonb,text,bigint,bigint,text,text)'),
+    ('public.pos_create_sale(uuid,text,text,text,text,jsonb,text,bigint,bigint,text,text,jsonb,text)'),
     ('public.pos_sync_apply(uuid,integer)'),
     ('public.pos_sync_apply(uuid,integer,text)'),
     ('public.pos_create_inventory_product(uuid,text,jsonb,text,bigint,bigint)'),

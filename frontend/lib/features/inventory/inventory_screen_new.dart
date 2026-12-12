@@ -220,6 +220,7 @@ class InventoryScreenState extends State<InventoryScreen> {
       stores: _stores,
       productRepository: widget.productRepository,
       productImageRepository: widget.productImageRepository,
+      stockOperationsRepository: widget.stockOperationsRepository,
     );
     widget.onDataChanged?.call();
     await _refresh();
@@ -428,6 +429,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                       weightText: p.weightText,
                       descriptionText: p.descriptionText,
                       unit: p.unit,
+                      packUnits: p.packUnits,
                       sellingPriceMinorUnits: p.sellingPriceMinorUnits,
                       boughtPriceMinorUnits: p.boughtPriceMinorUnits,
                       imageData: p.imageData,
@@ -603,41 +605,18 @@ class InventoryScreenState extends State<InventoryScreen> {
       );
     }
 
-    if (widget.stockOperationsRepository != null &&
-        widget.currentUser != null) {
-      actions.add(
-        Padding(
-          padding: const EdgeInsets.only(right: 4),
-          child: IconButton(
-            tooltip: 'Stock Operations',
-            icon: Icon(
-              CupertinoIcons.arrow_branch,
-              color: AppDesign.textLo,
-              size: 22,
-            ),
-            onPressed: _openStockOperations,
-          ),
-        ),
-      );
-    }
-
-    actions.add(
-      Padding(
-        padding: const EdgeInsets.only(right: 4),
-        child: IconButton(
-          tooltip: 'Stores',
-          icon: Icon(CupertinoIcons.bag, color: AppDesign.textLo, size: 22),
-          onPressed: _openStores,
-        ),
-      ),
-    );
-
-    // Overflow menu with Search, Categories, Active/Inactive toggle
+    // Overflow menu: navigation destinations first, then view filters.
     actions.add(
       PopupMenuButton<String>(
         icon: Icon(CupertinoIcons.ellipsis, color: AppDesign.textLo, size: 22),
         onSelected: (value) {
           switch (value) {
+            case 'stock_operations':
+              _openStockOperations();
+              break;
+            case 'stores':
+              _openStores();
+              break;
             case 'search':
               _showSearchDialog();
               break;
@@ -650,6 +629,33 @@ class InventoryScreenState extends State<InventoryScreen> {
           }
         },
         itemBuilder: (_) => [
+          if (widget.stockOperationsRepository != null &&
+              widget.currentUser != null)
+            PopupMenuItem(
+              value: 'stock_operations',
+              child: Row(
+                children: [
+                  Icon(
+                    CupertinoIcons.arrow_branch,
+                    size: 18,
+                    color: AppDesign.textLo,
+                  ),
+                  SizedBox(width: 12),
+                  Text('Stock operations'),
+                ],
+              ),
+            ),
+          PopupMenuItem(
+            value: 'stores',
+            child: Row(
+              children: [
+                Icon(CupertinoIcons.bag, size: 18, color: AppDesign.textLo),
+                SizedBox(width: 12),
+                Text('Manage stores'),
+              ],
+            ),
+          ),
+          const PopupMenuDivider(),
           PopupMenuItem(
             value: 'search',
             child: Row(
@@ -736,24 +742,28 @@ class InventoryScreenState extends State<InventoryScreen> {
                 ],
               ),
             ),
-            // Store filter chips: "All stores" + one per store
-            if (_stores.isNotEmpty) ...[
-              SizedBox(
-                height: 44,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  children: [
-                    _buildFilterChip(null, 'All stores'),
-                    for (final store in _stores) ...[
-                      const SizedBox(width: 8),
-                      _buildFilterChip(store.id, store.name),
-                    ],
+            // Compact store selector: one field instead of a chip strip, so
+            // the header stays slim no matter how many stores exist.
+            if (_stores.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                child: AppDropdownField<String?>(
+                  value: _storeFilter,
+                  hint: 'All stores',
+                  dense: true,
+                  prefixIcon: CupertinoIcons.bag,
+                  options: [
+                    const AnchoredOption(value: null, title: 'All stores'),
+                    for (final store in _stores)
+                      AnchoredOption(value: store.id, title: store.name),
                   ],
+                  onChanged: (v) {
+                    if (v == _storeFilter) return;
+                    setState(() => _storeFilter = v);
+                    _refresh();
+                  },
                 ),
               ),
-              const SizedBox(height: 6),
-            ],
             // Active filter indicator
             if (_showInactive ||
                 _selectedCategory != null ||
@@ -842,37 +852,6 @@ class InventoryScreenState extends State<InventoryScreen> {
         backgroundColor: AppDesign.primary,
         foregroundColor: AppDesign.onPrimary,
         child: const Icon(CupertinoIcons.add, size: 24),
-      ),
-    );
-  }
-
-  Widget _buildFilterChip(String? storeId, String label) {
-    final selected = _storeFilter == storeId;
-    return Pressable(
-      onTap: () {
-        if (_storeFilter == storeId) return;
-        setState(() => _storeFilter = storeId);
-        _refresh();
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-          color: selected
-              ? AppDesign.accent.withValues(alpha: 0.15)
-              : AppDesign.cardSoft,
-          border: Border.all(
-            color: selected ? AppDesign.accent : AppDesign.stroke,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? AppDesign.accent : AppDesign.textLo,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
       ),
     );
   }
@@ -1051,7 +1030,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                     children: [
                       Flexible(
                         child: Text(
-                          '${_formatQty(onHand)} ${product.unit}',
+                          product.formatStockBreakdown(onHand),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -1133,15 +1112,6 @@ class InventoryScreenState extends State<InventoryScreen> {
     );
     widget.onDataChanged?.call();
     await _refresh();
-  }
-
-  String _formatQty(int milliunits) {
-    if (milliunits % 1000 == 0) {
-      return (milliunits / 1000).toStringAsFixed(0);
-    }
-    return (milliunits / 1000)
-        .toStringAsFixed(3)
-        .replaceAll(RegExp(r'0+$'), '');
   }
 
   /// List price per spec: `Birr. 5800` — period after "Birr", thousands

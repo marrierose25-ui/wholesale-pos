@@ -1,5 +1,5 @@
 {
-  "user_version": 34,
+  "user_version": 41,
   "tables": {
     "audit_logs": {
       "sql": "CREATE TABLE audit_logs (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)",
@@ -218,6 +218,111 @@
       "indexes": [],
       "unique_constraints": []
     },
+    "credit_repayments": {
+      "sql": "CREATE TABLE credit_repayments (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, cash_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_units >= 0), bank_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (bank_minor_units >= 0), note TEXT, shift_id TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL, FOREIGN KEY(customer_id) REFERENCES pos_customers(id), FOREIGN KEY(shift_id) REFERENCES shifts(id), FOREIGN KEY(created_by) REFERENCES users(id), CHECK (cash_minor_units + bank_minor_units > 0))",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "customer_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "cash_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
+          "primary_key": 0
+        },
+        {
+          "name": "bank_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
+          "primary_key": 0
+        },
+        {
+          "name": "note",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "shift_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "users",
+          "from": "created_by",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "shifts",
+          "from": "shift_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 2,
+          "seq": 0,
+          "table": "pos_customers",
+          "from": "customer_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "credit_repayments_customer_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "customer_id"
+          ],
+          "sql": "CREATE INDEX credit_repayments_customer_id ON credit_repayments(customer_id)"
+        }
+      ],
+      "unique_constraints": []
+    },
     "devices": {
       "sql": "CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL, license_key TEXT, last_sync_at TEXT)",
       "columns": [
@@ -262,7 +367,7 @@
       "unique_constraints": []
     },
     "direct_purchase_lines": {
-      "sql": "CREATE TABLE direct_purchase_lines (id TEXT PRIMARY KEY, purchase_id TEXT NOT NULL, line_no INTEGER NOT NULL CHECK (line_no > 0), product_id TEXT NOT NULL, product_name TEXT NOT NULL, unit TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), unit_cost_minor_units INTEGER NOT NULL CHECK (unit_cost_minor_units >= 0), FOREIGN KEY(purchase_id) REFERENCES direct_purchases(id), FOREIGN KEY(product_id) REFERENCES products(id))",
+      "sql": "CREATE TABLE direct_purchase_lines (id TEXT PRIMARY KEY, purchase_id TEXT NOT NULL, line_no INTEGER NOT NULL CHECK (line_no > 0), product_id TEXT NOT NULL, product_name TEXT NOT NULL, unit TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), unit_cost_minor_units INTEGER NOT NULL CHECK (unit_cost_minor_units >= 0), unit_factor_milliunits INTEGER, FOREIGN KEY(purchase_id) REFERENCES direct_purchases(id), FOREIGN KEY(product_id) REFERENCES products(id))",
       "columns": [
         {
           "name": "id",
@@ -317,6 +422,13 @@
           "name": "unit_cost_minor_units",
           "type": "INTEGER",
           "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "unit_factor_milliunits",
+          "type": "INTEGER",
+          "not_null": 0,
           "default": null,
           "primary_key": 0
         }
@@ -1148,7 +1260,7 @@
       "unique_constraints": []
     },
     "picklists": {
-      "sql": "CREATE TABLE picklists (id TEXT PRIMARY KEY, customer_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)",
+      "sql": "CREATE TABLE picklists (id TEXT PRIMARY KEY, customer_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, sale_id TEXT)",
       "columns": [
         {
           "name": "id",
@@ -1189,6 +1301,80 @@
           "name": "updated_at",
           "type": "TEXT",
           "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "deleted_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "sale_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "name": "picklists_sale_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "sale_id"
+          ],
+          "sql": "CREATE INDEX picklists_sale_id ON picklists(sale_id)"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "pos_customers": {
+      "sql": "CREATE TABLE pos_customers (id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT, deleted_at TEXT)",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "name",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "phone",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "notes",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "not_null": 0,
           "default": null,
           "primary_key": 0
         },
@@ -1309,7 +1495,7 @@
       "unique_constraints": []
     },
     "products": {
-      "sql": "CREATE TABLE products (id TEXT PRIMARY KEY, name TEXT NOT NULL, code TEXT UNIQUE NOT NULL, category TEXT, unit TEXT NOT NULL, selling_price_minor_units INTEGER NOT NULL, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, bought_price_minor_units INTEGER NOT NULL DEFAULT 0, weight_text TEXT, description_text TEXT, image_id TEXT)",
+      "sql": "CREATE TABLE products (id TEXT PRIMARY KEY, name TEXT NOT NULL, code TEXT UNIQUE NOT NULL, category TEXT, unit TEXT NOT NULL, selling_price_minor_units INTEGER NOT NULL, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, bought_price_minor_units INTEGER NOT NULL DEFAULT 0, weight_text TEXT, description_text TEXT, image_id TEXT, pack_units_json TEXT)",
       "columns": [
         {
           "name": "id",
@@ -1397,6 +1583,13 @@
         },
         {
           "name": "image_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "pack_units_json",
           "type": "TEXT",
           "not_null": 0,
           "default": null,
@@ -1841,7 +2034,7 @@
       "unique_constraints": []
     },
     "sale_items": {
-      "sql": "CREATE TABLE sale_items (id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, product_id TEXT NOT NULL, product_name_snapshot TEXT NOT NULL, unit_price_snapshot_minor_units INTEGER NOT NULL, quantity_text TEXT NOT NULL, billing_quantity_milliunits INTEGER, line_discount_minor_units INTEGER NOT NULL DEFAULT 0, line_total_minor_units INTEGER NOT NULL, notes TEXT, stock_store_id TEXT, FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE)",
+      "sql": "CREATE TABLE sale_items (id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, product_id TEXT NOT NULL, product_name_snapshot TEXT NOT NULL, unit_price_snapshot_minor_units INTEGER NOT NULL, quantity_text TEXT NOT NULL, billing_quantity_milliunits INTEGER, line_discount_minor_units INTEGER NOT NULL DEFAULT 0, line_total_minor_units INTEGER NOT NULL, notes TEXT, stock_store_id TEXT, unit_factor_milliunits INTEGER, FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE)",
       "columns": [
         {
           "name": "id",
@@ -1919,6 +2112,13 @@
           "not_null": 0,
           "default": null,
           "primary_key": 0
+        },
+        {
+          "name": "unit_factor_milliunits",
+          "type": "INTEGER",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
         }
       ],
       "foreign_keys": [
@@ -1955,8 +2155,72 @@
       ],
       "unique_constraints": []
     },
+    "sale_payments": {
+      "sql": "CREATE TABLE sale_payments (id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK', 'LOAN')), amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0), created_at TEXT NOT NULL, FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE)",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "sale_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "method",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "amount_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "sales",
+          "from": "sale_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sale_payments_sale_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "sale_id"
+          ],
+          "sql": "CREATE INDEX sale_payments_sale_id ON sale_payments(sale_id)"
+        }
+      ],
+      "unique_constraints": []
+    },
     "sales": {
-      "sql": "CREATE TABLE sales (id TEXT PRIMARY KEY, receipt_number TEXT UNIQUE NOT NULL, cashier_id TEXT NOT NULL, device_id TEXT NOT NULL, shift_id TEXT NOT NULL, customer_name TEXT, payment_method TEXT NOT NULL DEFAULT 'CASH', subtotal_minor_units INTEGER NOT NULL, discount_minor_units INTEGER NOT NULL, total_minor_units INTEGER NOT NULL, amount_paid_minor_units INTEGER NOT NULL, change_minor_units INTEGER NOT NULL, status TEXT NOT NULL, void_reason TEXT, created_at TEXT NOT NULL, synced_at TEXT, voided_at TEXT, voided_by TEXT, voided_shift_id TEXT, FOREIGN KEY(cashier_id) REFERENCES users(id), FOREIGN KEY(device_id) REFERENCES devices(id), FOREIGN KEY(shift_id) REFERENCES shifts(id))",
+      "sql": "CREATE TABLE sales (id TEXT PRIMARY KEY, receipt_number TEXT UNIQUE NOT NULL, cashier_id TEXT NOT NULL, device_id TEXT NOT NULL, shift_id TEXT NOT NULL, customer_name TEXT, payment_method TEXT NOT NULL DEFAULT 'CASH', subtotal_minor_units INTEGER NOT NULL, discount_minor_units INTEGER NOT NULL, total_minor_units INTEGER NOT NULL, amount_paid_minor_units INTEGER NOT NULL, change_minor_units INTEGER NOT NULL, status TEXT NOT NULL, void_reason TEXT, created_at TEXT NOT NULL, synced_at TEXT, voided_at TEXT, voided_by TEXT, voided_shift_id TEXT, customer_id TEXT, FOREIGN KEY(cashier_id) REFERENCES users(id), FOREIGN KEY(device_id) REFERENCES devices(id), FOREIGN KEY(shift_id) REFERENCES shifts(id))",
       "columns": [
         {
           "name": "id",
@@ -2086,6 +2350,13 @@
         },
         {
           "name": "voided_shift_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "customer_id",
           "type": "TEXT",
           "not_null": 0,
           "default": null,
@@ -2764,7 +3035,7 @@
       "unique_constraints": []
     },
     "stores": {
-      "sql": "CREATE TABLE stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, pos_direct_deduction INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1)), code TEXT)",
+      "sql": "CREATE TABLE stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, pos_direct_deduction INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1)), code TEXT, auto_picklist INTEGER NOT NULL DEFAULT 0 CHECK (auto_picklist IN (0, 1)))",
       "columns": [
         {
           "name": "id",
@@ -2813,6 +3084,13 @@
           "type": "TEXT",
           "not_null": 0,
           "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "auto_picklist",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
           "primary_key": 0
         }
       ],

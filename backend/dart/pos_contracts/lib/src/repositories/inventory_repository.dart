@@ -21,6 +21,12 @@ abstract class InventoryRepository {
   /// classifies them.
   Future<void> setStorePosDirectDeduction(String id, bool enabled);
 
+  /// Explicitly enables or disables automatic warehouse picklist generation for
+  /// a live store. Requires the store to have `posDirectDeduction` enabled for
+  /// the auto-picklist behavior to take effect. Existing stores default to
+  /// disabled until an authorized owner classifies them.
+  Future<void> setStoreAutoPicklist(String id, bool enabled);
+
   /// Deletes a store, but only when no product is stocked in it — including
   /// records whose quantity is zero. Throws with a human-readable reason
   /// when the store still holds inventory; never cascades products away.

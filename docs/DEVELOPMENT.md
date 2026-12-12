@@ -136,6 +136,11 @@ deno test --allow-env --allow-read backend/supabase/functions/licensing/tests/
 deno test --allow-env --allow-read backend/supabase/functions/pos-api/tests/
 deno test --allow-env --allow-read backend/supabase/functions/sync/tests/
 
+The Edge Functions are Deno code; the IDE's TypeScript server does not
+understand `jsr:`/`https://` imports or the `Deno` global. The editor-only
+`backend/supabase/functions/tsconfig.json` + `deno_shim.d.ts` silence those
+false positives — they change nothing at deploy time (Deno ignores them).
+
 # 9. PostgreSQL cold replay + POS inventory SQL gates (scratch database only)
 bash backend/supabase/scripts/replay_migrations.sh
 psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/pos_inventory_integrity_test.sql

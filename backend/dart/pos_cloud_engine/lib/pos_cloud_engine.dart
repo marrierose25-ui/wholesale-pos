@@ -29,3 +29,4 @@ export 'src/repositories/procurement/cloud_purchase_order_repository.dart';
 export 'src/repositories/procurement/cloud_purchase_receipt_repository.dart';
 export 'src/repositories/procurement/cloud_supplier_repository.dart';
 export 'src/repositories/procurement/cloud_direct_purchase_repository.dart';
+export 'src/repositories/credit/cloud_credit_repository.dart';

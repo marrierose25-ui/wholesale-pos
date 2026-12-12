@@ -1,7 +1,7 @@
-# Database Schema (SQLite, schema version 34)
+# Database Schema (SQLite, schema version 41)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
-> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v34
+> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v41
 > includes the inventory foundation, fail-closed direct-POS store eligibility,
 > sale-line store snapshots, non-negative stock guards, the durable POS stock
 > movement ledger, the cloud-authoritative stock baseline with pending/applied/
@@ -54,6 +54,7 @@ Deleting an account is a two-step, owner-only action. An account that never reco
 - `weight_text` TEXT (nullable) — free-form weight specification (e.g., "500g", "1kg")
 - `description_text` TEXT (nullable) — free-form product description
 - `image_id` TEXT (nullable) — stable image identity for the composite PK; nullable — products without a photo carry no image row
+- `pack_units_json` TEXT (nullable, v37; semantics v38) — JSON array of smaller sub-units ordered biggest → smallest (`{unit, factor_milliunits, price_minor_units?}`), where each factor is how many of that unit fit inside the unit directly above (×1000) and the optional price is the sell price per that unit (absent = proportional share of the biggest-unit price). `unit` is the biggest unit and prices are quoted per it; every stored quantity is counted in the smallest unit (the last pack entry, or `unit` when no packs exist)
 - `is_active` INTEGER, `created_at`, `updated_at`
 
 Fresh installs carry `code` as NOT NULL (every create path sets it); the nullability difference on upgraded databases is invisible to the app because every pre-v34 row is backfilled with its `id` at migration time.
@@ -166,7 +167,8 @@ A partial unique index (`one_open_shift`) plus insert/update triggers enforce at
 
 - `id` TEXT PK, `receipt_number` TEXT UNIQUE (`REC-YYYYMMDD-NNNN`, sequential per day)
 - `cashier_id` FK -> users, `device_id` FK -> devices, `shift_id` FK -> shifts
-- `customer_name`, `payment_method` (`CASH`/`BANK`/`LOAN`). `LOAN` is recorded in history but collects no money, so it is excluded from the dashboard revenue, the reports aggregates and the register drawer math (only `CASH` feeds the drawer; `BANK`/`LOAN` never do).
+- `customer_name` TEXT free text, `customer_id` TEXT (v36) — links the sale's loan portion to a `pos_customers` receivables record; null for walk-in sales
+- `payment_method` (`CASH`/`BANK`/`LOAN`/`MIXED`). The header names the shape of the sale; the actual tenders live in `sale_payments` (v35). `LOAN`/`MIXED` leave money outstanding as customer credit and are excluded from the dashboard revenue, the reports aggregates and the register drawer math; only `CASH`/`BANK` tenders feed those figures.
 - `subtotal_minor_units`, `discount_minor_units`, `total_minor_units`
 - `amount_paid_minor_units`, `change_minor_units`
 - `status` (`COMPLETED`/`VOIDED`), `void_reason`, `voided_at`, `voided_by`, `voided_shift_id`
@@ -195,9 +197,13 @@ A pending request leaves the sale `COMPLETED` and does not touch revenue or the 
 - `id` TEXT PK, `sale_id` FK -> sales ON DELETE CASCADE
 - `product_id` TEXT (catalog ID, or `MANUAL` for free-form items)
 - `stock_store_id` TEXT nullable — original store selected for an inventory-linked line; null for manual and historical rows
+
+> **Write rule (POS checkout modernization):** `SqfliteSaleRepository.saveSale` now rejects *new* sale lines whose `product_id` is empty/`MANUAL`, whose `stock_store_id` is null, whose billing quantity is missing or non-positive, whose prices/discounts/totals are negative, or whose `line_total` does not equal `price × qty − discount` in integer minor units. Stock sufficiency is enforced separately by the conditional `store_inventory` UPDATE inside the same transaction (insufficient stock aborts the whole sale). Historical `MANUAL`/null-store rows are never re-validated on read, restore, or sync — they remain valid reporting data.
+
 - `product_name_snapshot`, `unit_price_snapshot_minor_units`
 - `quantity_text` TEXT NOT NULL — the operator's exact wording (e.g. `"2 boxes and 1 piece"), never parsed for billing
-- `billing_quantity_milliunits` INTEGER NULL — the numeric quantity actually charged (milliunits); `NULL` when the line is billed by a manual amount instead of a quantity
+- `billing_quantity_milliunits` INTEGER NULL — the numeric quantity actually charged, in milliunits of the *billed* unit (v37/v38: the biggest unit or a smaller pack unit); `NULL` when the line is billed by a manual amount instead of a quantity
+- `unit_factor_milliunits` INTEGER NULL (v37) — smallest-unit milliunits inside 1000 billed milliunits (a carton of 12 pieces billed as cartons = `12000`); `NULL`/`1000` means the line was billed in the smallest unit. Stock deduction multiplies billing qty × factor to get stock milliunits
 - `line_discount_minor_units`, `line_total_minor_units`
 - `notes` TEXT — free-text remark on the line
 
@@ -258,6 +264,35 @@ Finance entries are completely separate from sales: completing one never affects
 ### `direct_purchase_lines` (v33)
 
 - `id` TEXT PK, `purchase_id` FK -> direct_purchases ON DELETE CASCADE, `product_id` FK -> products, `product_name` TEXT NOT NULL, `unit` TEXT NOT NULL, `quantity_milliunits` INTEGER NOT NULL, `unit_cost_minor_units` INTEGER NOT NULL, `line_no` INTEGER NOT NULL, `created_at`, `updated_at`
+
+### `sale_payments` (v35)
+
+The tender split behind every sale. One row per payment method actually used; a legacy sale with no rows falls back to its header `payment_method` for reporting.
+
+- `id` TEXT PK, `sale_id` FK -> sales ON DELETE CASCADE
+- `method` TEXT (`CASH`/`BANK`/`LOAN`)
+- `amount_minor_units` INTEGER NOT NULL (> 0)
+- `created_at` TEXT NOT NULL
+
+Invariants enforced by `SqfliteSaleRepository._validatePayments`: amounts are positive, methods are distinct, the rows sum exactly to `sales.total_minor_units`, and the derived method (`deriveSalePaymentMethod`: none collected → `LOAN`, one tender → `CASH`/`BANK`, otherwise `MIXED`) matches the header. For `MIXED`, `amount_paid` must equal the cash+bank tenders with zero change; the single-tender methods keep the legacy flat-field rules.
+
+### `pos_customers` (v36)
+
+The till-side receivables directory — distinct from the tenant `customers` table and from `picklist_customers`.
+
+- `id` TEXT PK, `name` TEXT NOT NULL, `phone` TEXT, `notes` TEXT
+- `created_at`, `updated_at`, `deleted_at` (soft delete — history survives)
+
+### `credit_repayments` (v36)
+
+Append-only debt-collection ledger. A customer's balance is always derived: `SUM(LOAN sale_payments on COMPLETED sales) − SUM(cash+bank here)`; nothing stores a running total.
+
+- `id` TEXT PK, `customer_id` FK -> pos_customers
+- `cash_minor_units`, `bank_minor_units` INTEGER NOT NULL (sum > 0)
+- `note` TEXT, `shift_id` FK -> shifts (cash attribution), `created_by` FK -> users
+- `created_at` TEXT NOT NULL
+
+`SqfliteCreditRepository.recordRepayment` validates in one transaction: customer exists and is not deleted, split is positive, amount does not exceed the outstanding balance, shift exists. It writes the row plus an outbox entry and an audit row atomically.
 
 ### `product_categories` (v34)
 
@@ -331,7 +366,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `34`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `40`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -366,6 +401,13 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v32: procurement — `suppliers`, `purchase_orders`/`purchase_order_lines`, `purchase_receipts`/`purchase_receipt_lines`; `stock_operations.kind` gains `PURCHASE_RECEIPT` (header table rebuilt, rows preserved)
 - v33: direct purchases — `direct_purchases` + `direct_purchase_lines`, an immediate buy-and-stock transaction with no supplier and no purchase order; its stock effect rides a `PURCHASE_RECEIPT` stock operation written in the same transaction
 - v34: multi-image support — `product_images` rebuilt to composite PK `(product_id, image_id)` with legacy rows backfilled `image_id = 'primary'`, `sort_order = 0`; new `product_categories` table (id PK, name, archived, created_at, updated_at); `products.weight_text`, `description_text`, `code` (nullable-UNIQUE backfilled with row id), `image_id` (nullable); `stores.code` (nullable, backfilled with row id) plus partial unique index `stores_code_unique`
+- v35: mixed payments — `sale_payments` child table (id, sale_id, method, amount_minor_units, created_at) so one sale can split Cash/Bank/Loan; reporting and drawer math read tenders with a header fallback for pre-v35 rows
+- v36: customer credit — `sales.customer_id` (loan link), `pos_customers` receivables directory, `credit_repayments` append-only collection ledger with customer/shift/user foreign keys and indexes
+- v37: multi-unit selling — `products.pack_units_json` (extra sellable units with their base-unit factors) and `sale_items.unit_factor_milliunits` (per-line snapshot of how many base units one billed unit contains, so deduction stays correct if the product's packs change later)
+- v38: pack-unit semantics flip (pre-release correction) — `unit` becomes the biggest unit, `pack_units_json` entries become smaller sub-units chained downward (each factor = count per unit above ×1000), and all stored quantities are counted in the smallest unit; existing `pack_units_json` values are cleared because the v37 format is indistinguishable and never shipped
+- v39: direct-purchase lines may be billed in any configured unit — `direct_purchase_lines.unit_factor_milliunits` snapshots the billed-unit → smallest-unit conversion per line (NULL marks pre-multi-unit rows, always billed in the biggest unit)
+- v40: POS sale → warehouse picklist link — `stores.auto_picklist` (per-store opt-in: POS sales auto-generate a picklist) and `picklists.sale_id` (which sale an auto picklist fulfils; NULL for manual lists). Sale fulfilment is derived at read time from the completed picklist — no `sales` column needed, and the flag is consistent on every device because picklists sync
+- v41: convergence fix — databases that reached v40 before `picklists.sale_id` was added to the same step re-run both v40 column guards idempotently so the picklists column is guaranteed present. Fresh installs create the matching `picklists_sale_id` index so fresh and upgraded schemas carry the same index set
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -373,7 +415,7 @@ created the table) was repaired by gating each index on verified table
 existence inside `_createIndexesAndTriggers`; deferred indexes are created by
 the later step that creates their table, all inside the same atomic
 transaction. `frontend/test/core/database/historical_fixture_migration_test.dart`
-exercises every shipped schema version — v2 through v33 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
+exercises every shipped schema version — v2 through v35 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
 
 **Downgrade protection:** if the on-disk `user_version` is newer than this
 build's `schemaVersion`, the open is refused with

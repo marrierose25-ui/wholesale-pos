@@ -57,6 +57,22 @@ void main() {
       'created_at': stamp,
       'updated_at': stamp,
     });
+    await db.insert('stores', {
+      'id': 'store-1',
+      'name': 'Main Store',
+      'pos_direct_deduction': 1,
+      'created_at': stamp,
+      'updated_at': stamp,
+    });
+    await db.insert('store_inventory', {
+      'id': 'stock-1',
+      'store_id': 'store-1',
+      'product_id': 'prod-1',
+      'on_hand_milliunits': 100000,
+      'reorder_milliunits': 0,
+      'created_at': stamp,
+      'updated_at': stamp,
+    });
 
     // 8 Aug: one cash sale + one deposit + one withdrawal.
     await SqfliteSaleRepository(db).saveSale(
@@ -77,7 +93,8 @@ void main() {
           SaleItem(
             id: 'item-aug8',
             saleId: 'sale-aug8',
-            productId: 'MANUAL',
+            productId: 'prod-1',
+            stockStoreId: 'store-1',
             productNameSnapshot: 'Sugar 50kg',
             unitPriceSnapshotMinorUnits: 12000,
             quantityText: '1 bag',

@@ -6,6 +6,8 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
 
+import '../../helpers/sale_fixtures.dart';
+
 // The unified Sales History lists a loan sale (it is a recorded sale) but that
 // day's money figure counts only completed cash + bank, so the total ties to
 // the Dashboard revenue KPI. Drilling into the day reveals the loan row itself.
@@ -45,6 +47,7 @@ void main() {
       'status': 'OPEN',
       'opened_at': now,
     });
+    await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
   });
 
   tearDown(() async {
@@ -72,13 +75,11 @@ void main() {
         changeMinorUnits: 0,
         createdAt: DateTime.now(),
         items: [
-          SaleItem(
+          sellableSaleItem(
             id: 'item-$id',
             saleId: id,
-            productId: 'MANUAL',
-            productNameSnapshot: product,
-            unitPriceSnapshotMinorUnits: totalMinorUnits,
-            quantityText: '1',
+            productName: product,
+            unitPriceMinorUnits: totalMinorUnits,
             billingQuantityMilliunits: 1000,
             lineTotalMinorUnits: totalMinorUnits,
           ),
