@@ -222,7 +222,9 @@ class CloudSaleRepository implements SaleRepository {
       deviceId: (row['device_id'] as String?) ?? '',
       shiftId: (row['shift_id'] as String?) ?? '',
       customerName: row['customer_name'] as String?,
-      customerId: row['customer_id'] as String?,
+      // CR-02: `customer_id` on the server row is the TENANT id. The debtor of
+      // a loan sale is `credit_customer_id`.
+      customerId: row['credit_customer_id'] as String?,
       paymentMethod: row['payment_method'] as String? ?? 'CASH',
       subtotalMinorUnits: _asInt(row['subtotal_minor_units']),
       discountMinorUnits: _asInt(row['discount_minor_units']),
