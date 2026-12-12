@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 42;
+  static const int schemaVersion = 43;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -1081,9 +1081,7 @@ class LocalDatabase {
         "AND name = 'picklists'",
       );
       if (picklistTable.isNotEmpty) {
-        final picklistCols = await db.rawQuery(
-          'PRAGMA table_info(picklists)',
-        );
+        final picklistCols = await db.rawQuery('PRAGMA table_info(picklists)');
         if (!picklistCols.any((c) => c['name'] == 'sale_id')) {
           await db.execute('ALTER TABLE picklists ADD COLUMN sale_id TEXT');
           await db.execute(
@@ -1116,9 +1114,7 @@ class LocalDatabase {
         "AND name = 'picklists'",
       );
       if (picklistTable.isNotEmpty) {
-        final picklistCols = await db.rawQuery(
-          'PRAGMA table_info(picklists)',
-        );
+        final picklistCols = await db.rawQuery('PRAGMA table_info(picklists)');
         if (!picklistCols.any((c) => c['name'] == 'sale_id')) {
           await db.execute('ALTER TABLE picklists ADD COLUMN sale_id TEXT');
           await db.execute(
@@ -1137,7 +1133,36 @@ class LocalDatabase {
       await _rebuildStockAdjustmentsForeignKeyIfDangling(db);
       await _ensureStockMovementIndexesAndTriggers(db);
     }
+    if (oldVersion < 43) {
+      // Schema v43 (SYNC-06): per-entry backoff for the outbox. A deferred
+      // entry records how often it was deferred and when it may be offered
+      // again, so a pile of deferred rows no longer holds the front of the
+      // queue. Additive and guarded.
+      await _ensureOutboxBackoffColumns(db);
+    }
     if (pause != null) await pause('late');
+  }
+
+  /// v43 outbox backoff columns and their index (SYNC-06). Shared by the
+  /// upgrade step and fresh installs; every step is guarded.
+  static Future<void> _ensureOutboxBackoffColumns(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(sync_outbox)');
+    if (cols.isEmpty) return;
+    if (!cols.any((c) => c['name'] == 'next_attempt_at')) {
+      await db.execute(
+        'ALTER TABLE sync_outbox ADD COLUMN next_attempt_at TEXT',
+      );
+    }
+    if (!cols.any((c) => c['name'] == 'attempt_count')) {
+      await db.execute(
+        'ALTER TABLE sync_outbox ADD COLUMN attempt_count '
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS sync_outbox_next_attempt '
+      'ON sync_outbox(next_attempt_at, created_at)',
+    );
   }
 
   /// Product photos are BLOBs in their own table, mirroring
@@ -2221,11 +2246,14 @@ class LocalDatabase {
         synced_at TEXT,
         status TEXT NOT NULL DEFAULT 'pending',
         last_error TEXT,
-        quarantined_at TEXT
+        quarantined_at TEXT,
+        next_attempt_at TEXT,
+        attempt_count INTEGER NOT NULL DEFAULT 0
       )
     ''');
 
     await batch.commit(noResult: true);
+    await _ensureOutboxBackoffColumns(db);
     await _createIndexesAndTriggers(db);
     await _createInventoryIndexes(db);
     await _createPosInventoryGuards(db);

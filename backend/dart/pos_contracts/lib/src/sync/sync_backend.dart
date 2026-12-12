@@ -53,8 +53,9 @@ class SyncActorGrantSet {
 /// Looks up the grants for one outbox entry at push time. Returns null when
 /// no grant is available — the entry is still pushed and simply defers
 /// server-side until a grant can be attached.
-typedef SyncGrantProvider =
-    Future<SyncActorGrantSet?> Function(SyncOutboxEntry entry);
+typedef SyncGrantProvider = Future<SyncActorGrantSet?> Function(
+  SyncOutboxEntry entry,
+);
 
 /// One permanently refused outbox row, reported by a [SyncBackend] so the
 /// caller can quarantine it instead of silently dropping it. [entryId] is the
@@ -89,10 +90,15 @@ class SyncPushOutcome {
   /// grant). Informational; those rows stay queued like everything unacked.
   final int deferred;
 
+  /// Deferred outbox row ids with the server's reason. The caller backs these
+  /// rows off so they stop holding the front of the queue (SYNC-06).
+  final Map<String, String> deferredEntries;
+
   const SyncPushOutcome({
     this.acked = const {},
     this.rejected = const [],
     this.deferred = 0,
+    this.deferredEntries = const {},
   });
 
   static const SyncPushOutcome empty = SyncPushOutcome();
@@ -189,6 +195,20 @@ class SyncAuthException implements Exception {
   final String message;
 
   const SyncAuthException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// The cloud refused a push because the request body was too large (HTTP
+/// 413). Nothing in the batch was stored; the caller sends a smaller batch
+/// (SYNC-05).
+class SyncPayloadTooLargeException implements Exception {
+  final String message;
+
+  const SyncPayloadTooLargeException([
+    this.message = 'The upload was too large for the cloud.',
+  ]);
 
   @override
   String toString() => message;

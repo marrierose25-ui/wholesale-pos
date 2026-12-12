@@ -1212,4 +1212,68 @@ void main() {
       await db.close();
     });
   });
+
+  group('Schema v43 — outbox backoff columns (SYNC-06)', () {
+    test('a v42 outbox gains the columns and keeps its rows', () async {
+      var db = await LocalDatabase.openAt(dbPath);
+      // Rebuild sync_outbox exactly as v42 shipped it.
+      await db.execute('DROP TABLE sync_outbox');
+      await db.execute('''
+        CREATE TABLE sync_outbox (
+          id TEXT PRIMARY KEY,
+          entity_type TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          operation TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          synced_at TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          last_error TEXT,
+          quarantined_at TEXT
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX sync_outbox_pending ON sync_outbox(synced_at)',
+      );
+      await db.insert('sync_outbox', {
+        'id': 'ob-1',
+        'entity_type': 'sale',
+        'entity_id': 'sale-1',
+        'operation': 'upsert',
+        'payload': '{"sale":{"id":"sale-1"}}',
+        'created_at': '2026-01-01T09:00:00.000',
+      });
+      await db.execute('PRAGMA user_version = 42');
+      await db.close();
+
+      db = await LocalDatabase.openAt(dbPath);
+      final version = await db.rawQuery('PRAGMA user_version');
+      expect(version.first.values.first, LocalDatabase.schemaVersion);
+      final cols = (await db.rawQuery('PRAGMA table_info(sync_outbox)'))
+          .map((c) => c['name'])
+          .toSet();
+      expect(cols, containsAll(['next_attempt_at', 'attempt_count']));
+      final indexes = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='index' "
+        "AND tbl_name='sync_outbox'",
+      )).map((r) => r['name']).toSet();
+      expect(indexes, contains('sync_outbox_next_attempt'));
+      final row = (await db.query('sync_outbox')).single;
+      expect(row['id'], 'ob-1');
+      expect(row['attempt_count'], 0);
+      expect(row['next_attempt_at'], isNull);
+      expect(await SqfliteSyncOutboxRepository(db).pendingCount(), 1);
+      await db.close();
+    });
+
+    test('running v43 again changes nothing', () async {
+      var db = await LocalDatabase.openAt(dbPath);
+      await db.execute('PRAGMA user_version = 42');
+      await db.close();
+      db = await LocalDatabase.openAt(dbPath);
+      final cols = await db.rawQuery('PRAGMA table_info(sync_outbox)');
+      expect(cols.where((c) => c['name'] == 'attempt_count'), hasLength(1));
+      await db.close();
+    });
+  });
 }

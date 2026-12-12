@@ -31,6 +31,13 @@ class SyncStatus {
   /// their payloads until an operator retries or discards them.
   final int quarantined;
 
+  /// Queued rows the cloud deferred (waiting for a sign-in, a sale that has
+  /// not landed, an inventory review...). They retry on a backoff (SYNC-06).
+  final int deferredCount;
+
+  /// The reason most deferred rows share, as the server gave it.
+  final String? deferredReason;
+
   const SyncStatus({
     this.configured = false,
     this.lastSuccess,
@@ -39,7 +46,19 @@ class SyncStatus {
     this.applied = 0,
     this.queued = 0,
     this.quarantined = 0,
+    this.deferredCount = 0,
+    this.deferredReason,
   });
+
+  /// "N waiting: reason" for the settings tile, or null when nothing is
+  /// deferred.
+  String? get deferredLine {
+    if (deferredCount <= 0) return null;
+    final reason = (deferredReason ?? '').trim();
+    return reason.isEmpty
+        ? '$deferredCount waiting'
+        : '$deferredCount waiting: $reason';
+  }
 
   /// No remote target on this build; nothing is expected to happen.
   static const SyncStatus disabled = SyncStatus();

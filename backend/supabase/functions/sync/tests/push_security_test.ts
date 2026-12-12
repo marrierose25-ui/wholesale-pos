@@ -598,6 +598,11 @@ Deno.test("push: raw database errors are never returned to the device", async ()
   if (body.results?.[0]?.status !== "failed") {
     throw new Error(`expected a retryable failure: ${text}`);
   }
+  if (body.ok !== true || body.failed !== 1) {
+    throw new Error(
+      `a valid request answers ok:true with per-entry results: ${text}`,
+    );
+  }
   if (body.results?.[0]?.error !== "APPLY_FAILED") {
     throw new Error(`expected APPLY_FAILED: ${text}`);
   }

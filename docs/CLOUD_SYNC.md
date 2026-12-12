@@ -394,6 +394,19 @@ enforced in code and covered by a test.
   pretending the requeue did anything. Unchecked `*_unchecked` money RPCs
   are not executable by `service_role` — only the permission-checked
   wrappers are.
+* **Upload queue health** (SYNC-05/06/07). The till sends pending rows in
+  batches of at most 200 entries and 4 MB serialized, all in one cycle; an
+  HTTP 413 halves the batch and retries, and a single entry that still does
+  not fit (or is over 8 MB) is quarantined with reason "too large". The
+  gateway answers `ok: true` with per-entry results whenever the request was
+  valid (`ok: false` is kept for request-level errors), and the client always
+  honours per-entry results: applied rows are acked, rejected rows
+  quarantined, failed/stored/retryable rows stay queued. A deferred row is
+  backed off on the device (`sync_outbox.next_attempt_at`, schema v43:
+  min(2^attempts, 60) minutes) so deferred rows no longer hold the front of
+  the queue; the Settings sync tile shows "N waiting: reason". Gateway HTTP
+  calls time out (push and pull 60 s, recover 30 s) and a timeout is an
+  ordinary retryable failure.
 * **Per-actor finance attribution** (Request 3 acceptance).
   `sync_mirror.actor_grant_hashes` carries one grant digest per actor the
   payload names (`created_by`, `completed_by`, `deleted_by`), so a finance

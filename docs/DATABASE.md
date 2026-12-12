@@ -1,7 +1,7 @@
-# Database Schema (SQLite, schema version 42)
+# Database Schema (SQLite, schema version 43)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
-> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v42
+> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v43
 > includes the inventory foundation, fail-closed direct-POS store eligibility,
 > sale-line store snapshots, non-negative stock guards, the durable POS stock
 > movement ledger, the cloud-authoritative stock baseline with pending/applied/
@@ -338,6 +338,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - `id` TEXT PK, `entity_type` TEXT (`sale`, `shift`, `cash_movement`, `void_request`, `user`, `product`, `finance_category`, `finance_entry`, `picklist`, `picklist_item`, `store`, `store_inventory`, `product_image`, `stock_operation`, `supplier`, `purchase_order`, `purchase_receipt`, `product_category`), `entity_id` TEXT
 - `operation` TEXT (`UPSERT`/`DELETE`), `payload` TEXT (serialized aggregate: the row plus any children)
 - `created_at` TEXT, `synced_at` TEXT (null until acknowledged), `status` TEXT (`pending`/`quarantined`), `last_error` TEXT, `quarantined_at` TEXT
+- `next_attempt_at` TEXT (UTC, second precision; null = send now) and `attempt_count` INTEGER NOT NULL DEFAULT 0 (schema v43, SYNC-06): a row the server deferred is skipped until `next_attempt_at`, which moves out by min(2^attempt_count, 60) minutes per deferral. `last_error` then holds the deferral reason shown as "N waiting: reason" on the Settings sync tile. Pending rows are read oldest first with `id` as the tie-break.
 - Appended **inside the same transaction** as the corresponding business write. The configured cloud sync backend drains pending rows; a confirmed apply is acknowledged, retryable/deferred rows remain queued, and permanent refusals are retained in quarantine for operator recovery. SQLite remains the operational source of truth for native tills. See `docs/CLOUD_SYNC.md`. The outbox itself is intentionally not included in JSON backups; a restore clears the local queue and sync cursors so the restored till reconciles from the beginning.
 
 ## Indexes
@@ -351,6 +352,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - `void_requests_sale_id`, `void_requests_status`
 - `sync_outbox_pending` (on `sync_outbox.synced_at`)
 - `sync_outbox_quarantined` (partial index on `sync_outbox.status = 'quarantined'`, schema v24)
+- `sync_outbox_next_attempt` (on `sync_outbox(next_attempt_at, created_at)`, schema v43)
 - `picklist_items_picklist_id` (on `picklist_items.picklist_id`)
 - `stores_pos_direct_deduction` (partial, live eligible stores)
 - `sale_items_stock_store_id`
@@ -366,7 +368,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `40`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `43`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -412,6 +414,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
   - **The v31 step no longer causes the damage.** `PRAGMA legacy_alter_table` does **not** stop SQLite rewriting `REFERENCES` clauses on `ALTER TABLE ... RENAME` (verified on SQLite 3.53.1) and does not keep indexes/triggers alive across the drop, so the rebuild now (1) rebuilds `inventory_stock_adjustments` from the fresh-install DDL when its foreign key names `stock_movements_v28` — before the old table is dropped, otherwise the drop aborts on the dependent rows — and (2) recreates any missing movement index/trigger after the drop, because `_createStockMovementSchema`'s `CREATE INDEX IF NOT EXISTS` statements are skipped while the originals still hang off the renamed table.
   - **Already-damaged installs are repaired** by the `<42` step, which detects both conditions before acting (`sqlite_master` for the indexes/triggers, `sqlite_master.sql` of `inventory_stock_adjustments` for the foreign key) and does nothing on a healthy database. The step is idempotent.
   - Fixtures: `test/fixtures/database/v30/` (real v30 from `f74cd12`, one sale movement and one adjustment row) and `test/fixtures/database/v31_damaged/` (that file with the pre-fix v31 rebuild applied) are exercised by `stock_ledger_repair_fixture_test.dart`.
+- v43: outbox backoff (SYNC-06) — adds `sync_outbox.next_attempt_at` and `attempt_count` (guarded by `PRAGMA table_info`) and the `sync_outbox_next_attempt` index; fresh installs create them in `CREATE TABLE`. Existing rows keep `attempt_count = 0` and are sent as before.
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step

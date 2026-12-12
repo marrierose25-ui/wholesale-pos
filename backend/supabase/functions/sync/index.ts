@@ -46,9 +46,11 @@
 //
 // Actions (POST /functions/v1/sync):
 //   { action: 'push', license: '<licenseCode>', entries: [outbox entries] }
-//     -> { ok, stored: n, deferred: n,
+//     -> { ok: true, stored: n, deferred: n, failed: n,
 //          results: [{entryId, entityId, status, error?}] }
-//        status: applied | rejected | stored | deferred | failed
+//        status: applied | rejected | stored | deferred | retryable | failed
+//        ok:false only for request-level errors (bad body, auth, batch too
+//        large -> 413); a failed entry is reported per entry (SYNC-05).
 //   { action: 'pull', license: '<licenseCode>', since: '<iso>',
 //     tables: ['<one table>'], cursor?: {received_at, id}, limit?: n }
 //     -> { ok, changes: { <table>: [...] }, server_time, next_cursor,
@@ -758,13 +760,18 @@ async function push(
   // decided void request is staged as data only: pos_sync_apply inserts the
   // sale as COMPLETED and the request as PENDING, and the authoritative
   // transition must arrive through pos-api's JWT-authenticated actions.
-  const anyFailed = results.some((r) => r.status === "failed");
+  // SYNC-05: the request itself was valid, so the answer is ok:true and the
+  // per-entry verdicts decide what the till does. A failed entry stays queued
+  // on the device and is retried; ok:false is kept for request-level errors
+  // only, because the device discards every verdict on ok:false and would
+  // resend the whole batch forever.
+  const failed = results.filter((r) => r.status === "failed").length;
   return json({
-    ok: !anyFailed,
+    ok: true,
     stored,
     deferred,
+    failed,
     results,
-    error: anyFailed ? "Some entries failed to store." : undefined,
   });
 }
 

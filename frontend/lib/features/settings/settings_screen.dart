@@ -401,9 +401,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     final queued = status.queued;
     final quarantined = status.quarantined;
-    final subtitle = queued > 0
-        ? '${status.summary}\n$queued change${queued == 1 ? '' : 's'} waiting to upload.'
-        : status.summary;
+    final deferredLine = status.deferredLine;
+    final subtitle = [
+      status.summary,
+      if (queued > 0)
+        '$queued change${queued == 1 ? '' : 's'} waiting to upload.',
+      ?deferredLine,
+    ].join('\n');
 
     return GlassCard(
       padding: EdgeInsets.zero,
@@ -1032,9 +1036,8 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
     } else {
       message = 'The cloud refused it again — see the reason below.';
     }
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
     await _reload();
   }
 

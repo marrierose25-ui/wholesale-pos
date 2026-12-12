@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_contracts/pos_contracts.dart';
@@ -250,6 +252,7 @@ class SyncService {
     } finally {
       _inFlight = false;
       final message = failure == null ? null : _describe(failure);
+      final deferral = await _deferralSafely();
       _recordCadence(pushed: pushed, applied: applied, error: message);
       status.value = SyncStatus(
         configured: true,
@@ -259,6 +262,8 @@ class SyncService {
         applied: applied,
         queued: remaining,
         quarantined: await _quarantinedSafely(),
+        deferredCount: deferral.count,
+        deferredReason: deferral.topReason,
       );
     }
 
@@ -308,7 +313,26 @@ class SyncService {
     AppLogger.warn('Sync cycle failed: $error');
   }
 
+  /// Largest serialized batch sent in one request. The gateway refuses bodies
+  /// over 8 MB with 413; staying at half that leaves room for the envelope.
+  @visibleForTesting
+  static int maxBatchBytes = 4 * 1024 * 1024;
+
+  /// An entry larger than this can never be uploaded, so it is quarantined
+  /// with its payload intact instead of blocking the queue (SYNC-05).
+  @visibleForTesting
+  static int maxEntryBytes = 8 * 1024 * 1024;
+
+  static const String tooLargeReason =
+      'too large: this record is bigger than the cloud accepts (8 MB).';
+
   /// Returns `(pushed, stillQueued)`.
+  ///
+  /// SYNC-05: the pending rows go up in batches of at most [maxBatchBytes]
+  /// serialized, every batch in the same cycle. A 413 halves the batch and
+  /// retries; a single entry that still does not fit is quarantined. Each
+  /// batch's verdicts are written before the next batch is sent, so a later
+  /// failure never loses an earlier ack.
   Future<(int, int)> _push(int batchLimit) async {
     final pending = await _outbox.pending(limit: batchLimit);
     // Nothing to send is the normal steady state now: it must NOT end the
@@ -318,19 +342,72 @@ class SyncService {
       return (0, await _outbox.pendingCount());
     }
 
+    final queue = <SyncOutboxEntry>[];
+    final sizes = <String, int>{};
+    final oversized = <String, String>{};
+    for (final e in pending) {
+      final size = utf8.encode(jsonEncode(e.payload)).length;
+      if (size > maxEntryBytes) {
+        oversized[e.id] = tooLargeReason;
+      } else {
+        sizes[e.id] = size;
+        queue.add(e);
+      }
+    }
+    if (oversized.isNotEmpty) await _outbox.markQuarantined(oversized);
+
+    var acked = 0;
+    while (queue.isNotEmpty) {
+      var take = 0;
+      var bytes = 0;
+      while (take < queue.length) {
+        final next = sizes[queue[take].id]!;
+        if (take > 0 && bytes + next > maxBatchBytes) break;
+        bytes += next;
+        take++;
+      }
+      while (true) {
+        final batch = queue.sublist(0, take);
+        try {
+          acked += await _pushBatch(batch);
+          queue.removeRange(0, take);
+          break;
+        } on SyncPayloadTooLargeException {
+          if (take == 1) {
+            await _outbox.markQuarantined({batch.single.id: tooLargeReason});
+            queue.removeAt(0);
+            break;
+          }
+          take = take ~/ 2;
+        }
+      }
+    }
+    return (acked, await _outbox.pendingCount());
+  }
+
+  /// Sends one batch and records its verdicts. Returns the number acked.
+  Future<int> _pushBatch(List<SyncOutboxEntry> batch) async {
     // Mark synced only what the server confirmed APPLIED; deferred,
     // retryable and still-stored rows stay queued, and permanent refusals
     // move to durable quarantine with their payload and server reason —
     // a rejected financial record is never acked, never pruned, never lost
     // (Request 3 acceptance).
-    final outcome = await _backend.push(pending);
+    final outcome = await _backend.push(batch);
     await _outbox.markSynced(outcome.acked.toList());
+    // SYNC-06: back deferred rows off so they stop holding the front of the
+    // queue; they are offered again once their wait is over.
+    if (outcome.deferredEntries.isNotEmpty) {
+      await _outbox.markDeferred({
+        for (final e in outcome.deferredEntries.entries)
+          if (!outcome.acked.contains(e.key)) e.key: e.value,
+      });
+    }
     if (outcome.rejected.isNotEmpty) {
       await _outbox.markQuarantined({
         for (final r in outcome.rejected) r.entryId: r.error,
       });
     }
-    return (outcome.acked.length, await _outbox.pendingCount());
+    return outcome.acked.length;
   }
 
   /// Applies every cloud page this device has not seen yet. Returns the number
@@ -413,6 +490,14 @@ class SyncService {
 
   Future<int> discardQuarantined(List<String> ids) =>
       _outbox.discardQuarantined(ids);
+
+  Future<SyncDeferralSummary> _deferralSafely() async {
+    try {
+      return await _outbox.deferralSummary();
+    } catch (_) {
+      return SyncDeferralSummary.none;
+    }
+  }
 
   Future<int> _quarantinedSafely() async {
     try {
