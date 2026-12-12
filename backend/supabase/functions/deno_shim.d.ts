@@ -22,7 +22,10 @@ declare namespace Deno {
 }
 
 declare module "jsr:@std/assert@1" {
-  export const assert: (condition: unknown, message?: string) => asserts condition;
+  export const assert: (
+    condition: unknown,
+    message?: string,
+  ) => asserts condition;
   export const assertEquals: (actual: unknown, expected: unknown) => void;
   export const assertExists: (value: unknown) => void;
   export const assertStringIncludes: (actual: string, expected: string) => void;
@@ -33,7 +36,10 @@ declare module "jsr:@std/assert@1" {
 }
 
 declare module "https://deno.land/std@0.224.0/assert/mod.ts" {
-  export const assert: (condition: unknown, message?: string) => asserts condition;
+  export const assert: (
+    condition: unknown,
+    message?: string,
+  ) => asserts condition;
   export const assertEquals: (actual: unknown, expected: unknown) => void;
   export const assertExists: (value: unknown) => void;
   export const assertStringIncludes: (actual: string, expected: string) => void;

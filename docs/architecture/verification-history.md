@@ -1,5 +1,20 @@
 # Verification History — Wholesale POS
 
+## Local branch review — feature/pos-credit-multiunit — 2026-12-12
+
+**Base:** `074e04f` plus review fixes (deno fmt on `deno_shim.d.ts`; fresh-schema `picklists_sale_id` index; v25 upgrade step restored to its applied shape; snapshots regenerated). Run in a cloud container, **not** GitHub Actions.
+
+| Gate | Result |
+|---|---|
+| `flutter analyze --fatal-infos` (frontend, Flutter 3.50.3) | no issues |
+| `flutter test` (frontend) | **1009 passed, 2 skipped, 0 failed** |
+| `dart analyze --fatal-infos` pos_core / pos_contracts / pos_cloud_engine | no issues |
+| `dart analyze --fatal-infos` pos_local_engine | 3 `unnecessary_non_null_assertion` warnings (pre-existing on `main`; not a CI gate) |
+| `dart test` pos_core | 35 passed |
+| `deno fmt --check backend/supabase/functions` | clean after fix |
+| `deno check` / `deno test` | **not run** — esm.sh / deno.land blocked by the container network policy |
+| Supabase cold replay (`replay_migrations.sh`) | **not run** — needs PostgreSQL 17 (`MAINTAIN` privilege); only PG16 available |
+
 ## Current verified CI — 2026-11-27
 
 **Commit:** `81960c34d30f78733e1f3bfc9b0d834b19bf84ca` (`fix(request3): require amount equality in manual legacy-reversal link`).

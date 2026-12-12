@@ -3025,7 +3025,7 @@
       "unique_constraints": []
     },
     "stores": {
-      "sql": "CREATE TABLE stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, pos_direct_deduction INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1)), auto_picklist INTEGER NOT NULL DEFAULT 0 CHECK (auto_picklist IN (0, 1)), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, code TEXT)",
+      "sql": "CREATE TABLE stores (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, pos_direct_deduction INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1)), code TEXT, auto_picklist INTEGER NOT NULL DEFAULT 0 CHECK (auto_picklist IN (0, 1)))",
       "columns": [
         {
           "name": "id",
@@ -3039,20 +3039,6 @@
           "type": "TEXT",
           "not_null": 1,
           "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "pos_direct_deduction",
-          "type": "INTEGER",
-          "not_null": 1,
-          "default": "0",
-          "primary_key": 0
-        },
-        {
-          "name": "auto_picklist",
-          "type": "INTEGER",
-          "not_null": 1,
-          "default": "0",
           "primary_key": 0
         },
         {
@@ -3077,10 +3063,24 @@
           "primary_key": 0
         },
         {
+          "name": "pos_direct_deduction",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
+          "primary_key": 0
+        },
+        {
           "name": "code",
           "type": "TEXT",
           "not_null": 0,
           "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "auto_picklist",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
           "primary_key": 0
         }
       ],

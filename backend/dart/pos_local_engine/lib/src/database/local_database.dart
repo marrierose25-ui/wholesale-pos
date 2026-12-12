@@ -738,8 +738,6 @@ class LocalDatabase {
         CREATE TABLE IF NOT EXISTS stores (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
-          pos_direct_deduction INTEGER NOT NULL DEFAULT 0 CHECK (pos_direct_deduction IN (0, 1)),
-          auto_picklist INTEGER NOT NULL DEFAULT 0 CHECK (auto_picklist IN (0, 1)),
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
           deleted_at TEXT
@@ -1964,6 +1962,12 @@ class LocalDatabase {
         deleted_at TEXT
       )
     ''');
+
+    // Picklist -> sale link (schema 40): upgraded databases get this index
+    // from the v40/v41 steps; fresh installs must match them.
+    batch.execute(
+      'CREATE INDEX IF NOT EXISTS picklists_sale_id ON picklists(sale_id)',
+    );
 
     batch.execute('''
       CREATE TABLE picklist_items (

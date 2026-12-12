@@ -1,7 +1,7 @@
 # Database Schema (SQLite, schema version 41)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
-> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v38
+> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v41
 > includes the inventory foundation, fail-closed direct-POS store eligibility,
 > sale-line store snapshots, non-negative stock guards, the durable POS stock
 > movement ledger, the cloud-authoritative stock baseline with pending/applied/
@@ -407,7 +407,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v38: pack-unit semantics flip (pre-release correction) — `unit` becomes the biggest unit, `pack_units_json` entries become smaller sub-units chained downward (each factor = count per unit above ×1000), and all stored quantities are counted in the smallest unit; existing `pack_units_json` values are cleared because the v37 format is indistinguishable and never shipped
 - v39: direct-purchase lines may be billed in any configured unit — `direct_purchase_lines.unit_factor_milliunits` snapshots the billed-unit → smallest-unit conversion per line (NULL marks pre-multi-unit rows, always billed in the biggest unit)
 - v40: POS sale → warehouse picklist link — `stores.auto_picklist` (per-store opt-in: POS sales auto-generate a picklist) and `picklists.sale_id` (which sale an auto picklist fulfils; NULL for manual lists). Sale fulfilment is derived at read time from the completed picklist — no `sales` column needed, and the flag is consistent on every device because picklists sync
-- v41: convergence fix — databases that reached v40 before `picklists.sale_id` was added to the same step re-run both v40 column guards idempotently so the picklists column is guaranteed present
+- v41: convergence fix — databases that reached v40 before `picklists.sale_id` was added to the same step re-run both v40 column guards idempotently so the picklists column is guaranteed present. Fresh installs create the matching `picklists_sale_id` index so fresh and upgraded schemas carry the same index set
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step

@@ -1320,7 +1320,17 @@
         }
       ],
       "foreign_keys": [],
-      "indexes": [],
+      "indexes": [
+        {
+          "name": "picklists_sale_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "sale_id"
+          ],
+          "sql": "CREATE INDEX picklists_sale_id ON picklists(sale_id)"
+        }
+      ],
       "unique_constraints": []
     },
     "pos_customers": {
