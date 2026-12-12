@@ -9,9 +9,11 @@ import 'sync_outbox_entry.dart';
 class SyncPullResult {
   final Map<String, List<Map<String, dynamic>>> changes;
 
-  /// `{received_at, id}` of the last row in this page, or null when empty.
-  /// Passed back verbatim on the next call.
-  final Map<String, String>? nextCursor;
+  /// Opaque cursor of the last row in this page, or null when empty.
+  /// `{received_at, id}` for single-key tables, `{received_at, k: {...}}`
+  /// for multi-key tables, `{seq}` for the stock-movement feed. Passed back
+  /// verbatim on the next call — the client never interprets it.
+  final Map<String, dynamic>? nextCursor;
 
   /// True when the server held back rows, so the caller should page again.
   final bool hasMore;
@@ -170,7 +172,7 @@ abstract class SyncBackend {
   /// a mixed page would let a fast-moving table drag the cursor past rows a
   /// slower one has not delivered yet.
   Future<SyncPullResult> pull({
-    Map<String, String>? cursor,
+    Map<String, dynamic>? cursor,
     int limit = 1000,
     List<String>? tables,
   });
@@ -209,7 +211,7 @@ class NoopSyncBackend implements SyncBackend {
 
   @override
   Future<SyncPullResult> pull({
-    Map<String, String>? cursor,
+    Map<String, dynamic>? cursor,
     int limit = 1000,
     List<String>? tables,
   }) async => const SyncPullResult.empty();

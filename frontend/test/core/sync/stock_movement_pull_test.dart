@@ -98,7 +98,7 @@ SyncPullResult _page(Map<String, List<Map<String, Object?>>> changes) =>
 
 class _SequenceBackend implements SyncBackend {
   final List<Map<String, Object?>> movements;
-  Map<String, String>? seenCursor;
+  Map<String, dynamic>? seenCursor;
 
   _SequenceBackend(this.movements);
 
@@ -111,7 +111,7 @@ class _SequenceBackend implements SyncBackend {
 
   @override
   Future<SyncPullResult> pull({
-    Map<String, String>? cursor,
+    Map<String, dynamic>? cursor,
     int limit = 1000,
     List<String>? tables,
   }) async {

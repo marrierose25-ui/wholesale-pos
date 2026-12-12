@@ -98,7 +98,12 @@ const PUBLIC_KEY_HEX = requireEnv("SYNC_LICENSE_PUBLIC_KEY", 64);
 // released to a device holding a valid signed license for the same tenant —
 // the same trust boundary the till's own SQLite file already sits behind — and
 // `token_version` (nor any column added later) does not leak with it.
-const PULL_TABLES: Record<string, { from: string; select: string }> = {
+// Exported for the pull-cursor tests; the Edge Runtime loads this file as the
+// main module, so the export changes nothing in production.
+export const PULL_TABLES: Record<
+  string,
+  { from: string; select: string; keys?: string[] }
+> = {
   users: {
     from: "pos_users",
     select:
@@ -121,7 +126,12 @@ const PULL_TABLES: Record<string, { from: string; select: string }> = {
   // Product photos: one row per (customer, product), base64 JPEG in
   // image_data. Pulled like any other mutable master row so a photo taken on
   // one device reaches the rest of the shop's catalogue.
-  product_images: { from: "product_images", select: "*" },
+  product_images: {
+    from: "product_images",
+    select: "*",
+    // No `id` column: the row is keyed by (product_id, image_id).
+    keys: ["product_id", "image_id"],
+  },
   // Product categories: mutable master data the shop edits after creating
   // (rename/archive). Pulled like the other master rows so a category created
   // on one device reaches the rest of the shop's catalogue.
@@ -143,7 +153,12 @@ const PULL_TABLES: Record<string, { from: string; select: string }> = {
   // count lines a stocktake captured. Operation headers are mutable across
   // the DRAFT -> POSTED/CANCELLED lifecycle; lines and movements are ledger.
   stock_operations: { from: "stock_operations", select: "*" },
-  stocktake_lines: { from: "stocktake_lines", select: "*" },
+  stocktake_lines: {
+    from: "stocktake_lines",
+    select: "*",
+    // No `id` column: the row is keyed by (operation_id, product_id).
+    keys: ["operation_id", "product_id"],
+  },
   // Procurement: supplier directory, orders with their lines, and posted
   // receipts. Receipt lines ride the receipt aggregate on upload but are
   // also exposed so pull consumers see the same shape.
@@ -287,6 +302,11 @@ const MUTABLE_ENTITIES = new Set([
   // Category names and the archive flag are edited after creation, so a
   // later rename/archive must replace the earlier mirror copy, not freeze.
   "product_category",
+  // CR-03: a customer is renamed, re-phoned and soft-deleted after creation.
+  // Staging it as an immutable row made the second push look like a duplicate:
+  // the device was told APPLIED and dropped its outbox row while the cloud kept
+  // the older copy forever.
+  "pos_customer",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).
@@ -884,30 +904,43 @@ async function pull(
   );
   if (!limited.allowed) return tooManyRequests(limited.retryAfter);
 
-  // Cursor is either a keyset {received_at, id} (preferred, exact pagination)
-  // or a bare `since` ISO timestamp (legacy first page). received_at alone is
-  // ambiguous because a push stamps every row it applied with one timestamp, so
-  // the id tiebreaker makes the walk strictly ordered and gap-free.
+  // Cursor is either a movement sequence {seq} (stock_movements only), a
+  // keyset {received_at, id} or {received_at, k:{...}} (preferred, exact
+  // pagination), or a bare `since` ISO timestamp (legacy first page).
+  // received_at alone is ambiguous because a push stamps every row it
+  // applied with one timestamp, so the key tiebreaker makes the walk
+  // strictly ordered and gap-free.
   const cursor = body.cursor && typeof body.cursor === "object"
     ? body.cursor
     : null;
   // The cursor is interpolated into a PostgREST `.or(...)` expression, which
-  // parses commas, parentheses and dots. Validate BOTH halves against their
-  // real shapes before they touch the query string, so a crafted cursor cannot
-  // inject extra filter terms (or escape the tenant filter).
+  // parses commas, parentheses and dots — every value is quoted by
+  // pgrstQuote before it touches the query string, and BOTH halves are
+  // validated against their real shapes first, so a crafted cursor cannot
+  // inject extra filter terms (or escape the tenant filter). Ids are NOT
+  // restricted to the old [A-Za-z0-9_-] shape: the server itself mints ids
+  // like 'inventory-conflict:<movement>' and 'si-sync-<uuid>-<uuid>' (81
+  // chars), so the bound is length + no control characters instead.
   if (cursor) {
     const cSeq = String(cursor.seq ?? "");
     const cAt = String(cursor.received_at ?? "");
-    const cId = String(cursor.id ?? "");
-    const sequenceCursor = cSeq !== "" && cAt === "" && cId === "";
+    const sequenceCursor = cSeq !== "" && cAt === "" && cursor.id == null &&
+      cursor.k == null;
     if (sequenceCursor) {
       if (!/^[0-9]{1,18}$/.test(cSeq)) {
         return json({ ok: false, error: "Invalid cursor." }, 400);
       }
-    } else if (
-      !/^[0-9T:.+\-]{10,40}Z?$/.test(cAt) || !/^[A-Za-z0-9_\-]{1,60}$/.test(cId)
-    ) {
-      return json({ ok: false, error: "Invalid cursor." }, 400);
+    } else {
+      const kObj = cursor.k;
+      const kValid = kObj != null && typeof kObj === "object" &&
+        Object.values(kObj as Record<string, unknown>).every(isCursorValue);
+      if (
+        !/^[0-9T:.+\-]{10,40}Z?$/.test(cAt) ||
+        Number.isNaN(Date.parse(cAt)) ||
+        (!isCursorValue(cursor.id) && !kValid)
+      ) {
+        return json({ ok: false, error: "Invalid cursor." }, 400);
+      }
     }
   }
   // A first sync has no cursor yet. Start from the beginning of the tenant's
@@ -946,10 +979,11 @@ async function pull(
   const pageLimit = Math.min(Math.max(Number(body.limit) || 1000, 1), 1000);
 
   const changes: Record<string, unknown[]> = {};
-  let nextCursor: Record<string, string> | null = null;
+  let nextCursor: Record<string, unknown> | null = null;
   let hasMore = false;
   for (const t of wanted) {
     const spec = PULL_TABLES[t];
+    const keys = spec.keys ?? ["id"];
     let q = db.from(spec.from).select(spec.select).eq(
       "customer_id",
       auth.customerId,
@@ -959,15 +993,37 @@ async function pull(
       q = q.eq("status", "APPLIED").gt("cloud_seq", cSeq);
     } else if (cursor) {
       const cAt = String(cursor.received_at ?? "");
-      const cId = String(cursor.id ?? "");
-      q = q.or(`received_at.gt.${cAt},and(received_at.eq.${cAt},id.gt.${cId})`);
+      const kObj = cursor.k;
+      const kValues = kObj != null && typeof kObj === "object"
+        ? kObj as Record<string, unknown>
+        : null;
+      const hasKeyset = kValues != null &&
+        keys.every((key) => isCursorValue(kValues[key]));
+      if (hasKeyset) {
+        // {received_at, k:{<key>: value}} — the multi-key cursor this table
+        // itself emitted on its last page.
+        q = q.or(keysetFilter(cAt, keys, (key) => String(kValues![key])));
+      } else if (keys.length === 1 && isCursorValue(cursor[keys[0]])) {
+        // {received_at, id} — the shape single-key tables have always used.
+        q = q.or(
+          keysetFilter(cAt, keys, (key) => String(cursor[keys[0]])),
+        );
+      } else {
+        // Shape mismatch — e.g. an old {received_at,id} cursor handed to a
+        // multi-key table, or an id-less cursor. Restart at that
+        // received_at with >= semantics: pages may repeat rows, but every
+        // applier is an upsert, so duplicates converge and no row is lost.
+        q = q.gte("received_at", cAt);
+      }
     } else {
       q = q.gt("received_at", since);
     }
     const query = t === "stock_movements"
       ? q.order("cloud_seq", { ascending: true })
-      : q.order("received_at", { ascending: true })
-        .order("id", { ascending: true });
+      : ["received_at", ...keys].reduce(
+        (qq: any, col: string) => qq.order(col, { ascending: true }),
+        q,
+      );
     const { data, error } = await query.limit(pageLimit);
     if (error) throw new Error(`pull ${t}: ${error.message}`);
     const rows = data ?? [];
@@ -977,7 +1033,17 @@ async function pull(
     if (last) {
       nextCursor = t === "stock_movements"
         ? { seq: String(last.cloud_seq) }
-        : { received_at: String(last.received_at), id: String(last.id) };
+        : keys.length === 1
+          ? {
+            received_at: String(last.received_at),
+            [keys[0]]: String(last[keys[0]]),
+          }
+          : {
+            received_at: String(last.received_at),
+            k: Object.fromEntries(
+              keys.map((key) => [key, String(last[key])]),
+            ),
+          };
     }
   }
   return json({
@@ -1028,6 +1094,54 @@ function hexToBytes(hex: string): Uint8Array {
   }
   return out;
 }
+// ---------------------------------------------------------------------------
+// Pull cursor helpers
+// ---------------------------------------------------------------------------
+
+/// A cursor key value: any string the server itself can mint — ids like
+/// 'inventory-conflict:<movement_id>', 'reconcile:<id>' or the 81-char
+/// 'si-sync-<uuid>-<uuid>' — bounded by length and free of control
+/// characters, which is everything PostgREST quoting cannot express anyway.
+function isCursorValue(value: unknown): value is string {
+  if (typeof value !== "string" || value.length < 1 || value.length > 200) {
+    return false;
+  }
+  for (const ch of value) {
+    if (ch.charCodeAt(0) < 0x20) return false;
+  }
+  return true;
+}
+
+/// Quotes one value for interpolation into a PostgREST `.or(...)`/`.and(...)`
+/// filter expression: wrapped in double quotes, with backslash and
+/// double-quote backslash-escaped, so commas, parentheses, dots and quotes
+/// inside the value are data, never syntax.
+function pgrstQuote(value: string): string {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/// The lexicographic keyset filter for `received_at` plus [keys]:
+///   received_at > cAt
+///   OR (received_at = cAt AND k1 > v1)
+///   OR (received_at = cAt AND k1 = v1 AND k2 > v2) ...
+/// Every cursor value goes through [pgrstQuote]; the tenant filter stays a
+/// separate `.eq`, never inside this string.
+function keysetFilter(
+  cAt: string,
+  keys: string[],
+  value: (key: string) => string,
+): string {
+  const ors = keys.map((_, i) => {
+    const ands = [`received_at.eq.${pgrstQuote(cAt)}`];
+    for (let j = 0; j < i; j++) {
+      ands.push(`${keys[j]}.eq.${pgrstQuote(value(keys[j]))}`);
+    }
+    ands.push(`${keys[i]}.gt.${pgrstQuote(value(keys[i]))}`);
+    return `and(${ands.join(",")})`;
+  });
+  return [`received_at.gt.${pgrstQuote(cAt)}`, ...ors].join(",");
+}
+
 // ---------------------------------------------------------------------------
 // Abuse-control helpers
 // ---------------------------------------------------------------------------

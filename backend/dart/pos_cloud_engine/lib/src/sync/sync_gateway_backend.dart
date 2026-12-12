@@ -376,7 +376,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
   /// cursor is only ordered within a single table.
   @override
   Future<SyncPullResult> pull({
-    Map<String, String>? cursor,
+    Map<String, dynamic>? cursor,
     int limit = 1000,
     List<String>? tables,
   }) async {
@@ -431,13 +431,11 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
       });
     }
 
+    // The cursor is opaque: {seq}, {received_at, id} or {received_at, k:{…}}
+    // depending on the table. Hand it back untouched on the next page.
     final nc = decoded['next_cursor'];
-    Map<String, String>? nextCursor;
-    if (nc is Map && nc['seq'] != null) {
-      nextCursor = {'seq': '${nc['seq']}'};
-    } else if (nc is Map && nc['received_at'] != null && nc['id'] != null) {
-      nextCursor = {'received_at': '${nc['received_at']}', 'id': '${nc['id']}'};
-    }
+    final Map<String, dynamic>? nextCursor =
+        nc is Map ? Map<String, dynamic>.from(nc) : null;
 
     return SyncPullResult(
       changes: changes,

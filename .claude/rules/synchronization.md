@@ -33,5 +33,8 @@ Authoritative sources: `docs/CLOUD_SYNC.md`,
 
 Sync behavior is covered by `frontend/test/core/sync/` (real outbox + fakes)
 and `settings_sync_tile_test.dart`. `integration/sync_matrix_live_test.dart`
-requires `MATRIX_CODE`/`MATRIX_USER`/`MATRIX_PASS` and writes to a live tenant —
-never run it without a dedicated test environment.
+writes to a live tenant — never run it without a dedicated staging environment.
+It requires ALL SIX variables (`MATRIX_CODE`, `MATRIX_USER`, `MATRIX_PASS`,
+`MATRIX_LICENSE_URL`, `MATRIX_API_URL`, `MATRIX_SYNC_URL`); there is no default
+host, and any URL containing the production project ref is refused before any
+network call.

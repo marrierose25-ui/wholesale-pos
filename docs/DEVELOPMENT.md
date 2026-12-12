@@ -43,7 +43,7 @@ The project uses a 4-package architecture distributed under `backend/dart/`:
 
 - The historical pre-POS-inventory baseline was 689 passed, 1 skipped; current results must come from the latest run, not that baseline
 - Widget/layout tests pump real screens through both shells (native `main.dart`, web `app_shell.dart`)
-- `sync_matrix_live_test.dart` — integration test hitting live endpoints; **skipped by default** (requires `MATRIX_CODE`/`MATRIX_USER`/`MATRIX_PASS` Supabase credentials)
+- `sync_matrix_live_test.dart` — integration test hitting live endpoints; **skipped by default**. Requires ALL SIX variables: `MATRIX_CODE`, `MATRIX_USER`, `MATRIX_PASS`, `MATRIX_LICENSE_URL`, `MATRIX_API_URL`, `MATRIX_SYNC_URL` (there is no default host). Any URL containing the production project ref `trcthxyyuapwavzeisvm` is refused before any network call — point it at a staging project only
 - Repository tests exercise the **same** repository classes the app uses (not mock-based)
 - Test files mirror `frontend/lib/` structure: `frontend/test/` covers `core/...`, `features/...`
 

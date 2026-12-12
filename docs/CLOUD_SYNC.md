@@ -329,6 +329,21 @@ enforced in code and covered by a test.
   mirror table, so *no* writer can forget. Moving later in the ordering is also
   safe for the walk: the worst case is a second delivery, and re-applying a
   known row is a no-op.
+* **Pull paging keys per table.** Every pulled table pages by
+  `(received_at, <key columns>)`. `product_images` (PK
+  `customer_id, product_id, image_id`) and `stocktake_lines` (PK
+  `customer_id, operation_id, product_id`) have no `id` column, so they
+  order by their key columns and emit `next_cursor` as
+  `{received_at, k:{…}}`; every other table keeps `{received_at, id}` and
+  `stock_movements` keeps `{seq}`. Clients treat the cursor as an opaque
+  JSON object. A multi-key table sent an old-shape `{received_at, id}`
+  cursor restarts at that `received_at` with `>=` semantics — duplicates
+  are safe because appliers upsert. Cursor values are interpolated into
+  the PostgREST `or()` filter only through `pgrstQuote` (double-quote and
+  backslash escaping) after validation as strings of 1–200 chars with no
+  control characters, so server-minted ids like
+  `inventory-conflict:…`, `reconcile:…` and `si-sync-<uuid>-<uuid>` page
+  correctly without opening injection.
 * **Device ≠ user (Request 3 actor grants).** The signed license proves the
   DEVICE, never which person is at the till, so `pos_sync_apply` no longer
   trusts actor ids inside pushed payloads (`cashier_id`, `user_id`,
@@ -530,6 +545,21 @@ enforced in code and covered by a test.
   a time in dependency order and stops the run as soon as a table was not
   exhausted, instead of pulling `sale_items` while `sales` still has a backlog
   and refusing every orphan.
+* **The pull walk covers the credit tables.** `pos_customers` is pulled
+  immediately before `sales` (a pulled loan sale finds its customer),
+  `sale_payments` immediately after `sale_items`, and `credit_repayments`
+  immediately after `cash_movements`.
+* **A child row whose parent has not landed stops the page — it is never
+  skipped past the cursor.** When `sale_items`, `sale_payments`,
+  `credit_repayments`, `product_images`, `stocktake_lines`,
+  `picklist_items`, `direct_purchase_lines`, `void_requests` or a
+  `stock_movements` operation leg meets a missing parent, the applier
+  commits the rows before it and reports the stop index; the puller saves
+  the cursor of the LAST APPLIED row (never the page cursor) and retries
+  the table next cycle. If the same orphan blocks a table for 20
+  consecutive pulls it is skipped once — logged, with the counter kept in
+  `settings` under `sync_orphan_strikes.<table>` — so a genuinely broken
+  row cannot stall sync forever.
 
 ## 11. POS inventory stock integrity
 
@@ -848,9 +878,10 @@ counter with TTL). This is a real decision for scale, not a bug.
   `list_credit_repayments`, `record_credit_repayment`) are gated on the
   `pos` feature — the same tick as the loan sales that create the debt.
   `insert_sale` forwards `sale.customer_id` as `p_credit_customer_id`.
-* Pull order: `pos_customers` then `credit_repayments`; the applier skips
-  a repayment whose customer has not landed yet (a later page brings
-  both) and resolves `shift_id`/`created_by` through the same
+* Pull order: `pos_customers` before `sales`, `credit_repayments` after
+  `cash_movements`; the applier stops the page at a repayment whose
+  customer has not landed yet (retried next cycle, skipped only after 20
+  blocked pulls) and resolves `shift_id`/`created_by` through the same
   ensure-parent helpers sales use.
 * Local side: `SqfliteCreditRepository` derives balances with the same
   rule (sale_payments LOAN tender with header fallback for pre-v35 rows,

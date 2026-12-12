@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/sync/sync_service.dart';
 
 /// Derives a credential exactly the way `pos-api` does for a browser account:
@@ -50,7 +51,7 @@ class PagingBackend implements SyncBackend {
 
   @override
   Future<SyncPullResult> pull({
-    Map<String, String>? cursor,
+    Map<String, dynamic>? cursor,
     int limit = 1000,
     List<String>? tables,
   }) async {
@@ -67,6 +68,37 @@ class PagingBackend implements SyncBackend {
       nextCursor: {'received_at': 'stamp-$served', 'id': '$served'},
       hasMore: served < all.length,
     );
+  }
+}
+
+/// Backend double that answers one scripted page per call and records the
+/// cursor it was handed, so tests can prove the puller round-trips opaque
+/// cursor shapes (like `{received_at, k:{…}}`) without flattening them.
+class _KeysetCursorBackend implements SyncBackend {
+  final SyncPullResult Function(Map<String, dynamic>?, String table) onPull;
+  final Map<String, List<Map<String, dynamic>?>> _calls = {};
+
+  _KeysetCursorBackend({required this.onPull});
+
+  List<Map<String, dynamic>?> callsFor(String table) =>
+      _calls[table] ?? const [];
+
+  @override
+  bool get isConfigured => true;
+
+  @override
+  Future<SyncPushOutcome> push(List<SyncOutboxEntry> entries) async =>
+      SyncPushOutcome(acked: entries.map((e) => e.id).toSet());
+
+  @override
+  Future<SyncPullResult> pull({
+    Map<String, dynamic>? cursor,
+    int limit = 1000,
+    List<String>? tables,
+  }) async {
+    final table = tables!.single;
+    _calls.putIfAbsent(table, () => []).add(cursor);
+    return onPull(cursor, table);
   }
 }
 
@@ -919,6 +951,174 @@ void main() {
         expect(item['unit'], 'Karton');
         expect(item['unit_price_minor_units'], 4550);
         expect(item['line_total_minor_units'], 22750);
+      },
+    );
+
+    test(
+      'round-trips a multi-key {received_at, k} cursor unchanged',
+      () async {
+        // product_images / stocktake_lines page by (received_at, keys) and
+        // the server emits {received_at, k:{…}} — the puller must store and
+        // resend it opaquely, never flattening it to {received_at, id}.
+        // product_images orphan-stops without its product, so seed p-1.
+        final now = DateTime.now().toIso8601String();
+        await db.insert('products', {
+          'id': 'p-1',
+          'name': 'Sugar',
+          'code': 'SUGAR',
+          'category': null,
+          'unit': 'Kg',
+          'selling_price_minor_units': 5000,
+          'bought_price_minor_units': 3000,
+          'is_active': 1,
+          'created_at': now,
+          'updated_at': now,
+        });
+        final image = {
+          'product_id': 'p-1',
+          'image_id': 'img-1',
+          'sort_order': 0,
+          'image_data': base64Encode([1, 2, 3]),
+          'created_at': '2026-12-01T00:00:00+00:00',
+          'updated_at': '2026-12-01T00:00:00+00:00',
+          'deleted_at': null,
+        };
+        final backend = _KeysetCursorBackend(
+          onPull: (cursor, table) {
+            if (table != 'product_images') return SyncPullResult.empty();
+            if (cursor == null) {
+              return SyncPullResult(
+                changes: {table: [image]},
+                nextCursor: const {
+                  'received_at': '2026-12-01T00:00:01+00:00',
+                  'k': {'product_id': 'p-1', 'image_id': 'img-1'},
+                },
+                hasMore: true,
+              );
+            }
+            return const SyncPullResult.empty();
+          },
+        );
+        final puller = CloudSyncPuller(backend: backend, db: db);
+
+        await puller.pullNow();
+
+        final imageCalls = backend.callsFor('product_images');
+        expect(imageCalls, hasLength(2));
+        expect(
+          imageCalls[1],
+          {
+            'received_at': '2026-12-01T00:00:01+00:00',
+            'k': {'product_id': 'p-1', 'image_id': 'img-1'},
+          },
+          reason: 'the second page must resend the k cursor verbatim',
+        );
+
+        // The stored cursor survives a restart: the next run's first
+        // product_images call carries the same opaque object back.
+        await puller.pullNow();
+        expect(
+          backend.callsFor('product_images').last,
+          {
+            'received_at': '2026-12-01T00:00:01+00:00',
+            'k': {'product_id': 'p-1', 'image_id': 'img-1'},
+          },
+        );
+      },
+    );
+
+    test(
+      'pulls pos_customers, sale_payments and credit_repayments in order',
+      () async {
+        final backend = PagingBackend({
+          'users': [cloudUser(id: 'user-1')],
+          'shifts': [cloudShift(id: 'shift-1', status: 'OPEN')],
+          'pos_customers': [
+            {
+              'id': 'cp-1',
+              'name': 'Asha Trader',
+              'phone': '0700000009',
+              'notes': null,
+              'created_at': '2026-12-01T00:00:00+00:00',
+              'updated_at': '2026-12-01T00:00:00+00:00',
+              'deleted_at': null,
+            },
+          ],
+          'sales': [
+            {
+              ...cloudSale(id: 'sale-1', shiftId: 'shift-1'),
+              'payment_method': 'MIXED',
+              'total_minor_units': 1000,
+              'amount_paid_minor_units': 1000,
+            },
+          ],
+          'sale_payments': [
+            {
+              'id': 'sp-cash',
+              'sale_id': 'sale-1',
+              'method': 'CASH',
+              'amount_minor_units': 200,
+              'created_at': '2026-12-01T00:00:00+00:00',
+            },
+            {
+              'id': 'sp-bank',
+              'sale_id': 'sale-1',
+              'method': 'BANK',
+              'amount_minor_units': 300,
+              'created_at': '2026-12-01T00:00:00+00:00',
+            },
+            {
+              'id': 'sp-loan',
+              'sale_id': 'sale-1',
+              'method': 'LOAN',
+              'amount_minor_units': 500,
+              'created_at': '2026-12-01T00:00:00+00:00',
+            },
+          ],
+          'credit_repayments': [
+            {
+              'id': 'cr-1',
+              'customer_id': 'cp-1',
+              'cash_minor_units': 1000,
+              'bank_minor_units': 500,
+              'note': null,
+              'shift_id': 'shift-1',
+              'created_by': 'user-1',
+              'created_at': '2026-12-01T00:00:00+00:00',
+            },
+          ],
+        });
+        final puller = CloudSyncPuller(backend: backend, db: db);
+
+        await puller.pullNow();
+
+        // Dependency order: the customer directory before sales, the tender
+        // rows after the sale's lines, the repayment ledger after
+        // cash_movements.
+        final order = backend.requestedTables.map((t) => t!.single).toList();
+        int idx(String table) => order.indexOf(table);
+        expect(idx('pos_customers'), lessThan(idx('sales')));
+        expect(idx('sale_payments'), greaterThan(idx('sale_items')));
+        expect(idx('credit_repayments'), greaterThan(idx('cash_movements')));
+
+        // All three landed locally.
+        expect(await db.query('pos_customers'), hasLength(1));
+        expect(await db.query('sale_payments'), hasLength(3));
+        expect(await db.query('credit_repayments'), hasLength(1));
+
+        // The mixed sale's tenders and the repayment split correctly in the
+        // shift summary: cash 200+1000, bank 300+500, loan never collected.
+        final shiftRow = (await db.query(
+          'shifts',
+          where: 'id = ?',
+          whereArgs: ['shift-1'],
+        )).single;
+        final summary = await SqfliteShiftRepository(db).getShiftSummary(
+          Shift.fromMap(shiftRow),
+        );
+        expect(summary['cash_sales'], 1200);
+        expect(summary['bank_sales'], 800);
+        expect(summary['voids'], 0);
       },
     );
   });
