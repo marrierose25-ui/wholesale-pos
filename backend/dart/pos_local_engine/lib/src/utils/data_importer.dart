@@ -98,6 +98,19 @@ class DataImporter {
     if (backupVersion >= 29 && data['inventory_sync_conflicts'] is! List) {
       throw Exception('Backup is missing the inventory_sync_conflicts table.');
     }
+    // Procurement arrived in schema 32. An older backup predates suppliers and
+    // purchase history, so those tables restore empty; a backup that claims
+    // v32 or later must carry them, because silently dropping purchase history
+    // while restoring the receipt stock movements leaves the ledger
+    // unexplained. The rejection happens just before the replacement
+    // transaction so the pre-restore recovery snapshot is still written.
+    List<dynamic> purchasingRows(String key) =>
+        data[key] is List ? data[key] as List : const <dynamic>[];
+    final suppliers = purchasingRows('suppliers');
+    final purchaseOrders = purchasingRows('purchase_orders');
+    final purchaseOrderLines = purchasingRows('purchase_order_lines');
+    final purchaseReceipts = purchasingRows('purchase_receipts');
+    final purchaseReceiptLines = purchasingRows('purchase_receipt_lines');
     final inventoryStockAdjustments =
         data['inventory_stock_adjustments'] is List
         ? data['inventory_stock_adjustments'] as List
@@ -479,6 +492,26 @@ class DataImporter {
       requestingUserId: requestingUserId,
     );
 
+    // A backup that claims v32+ must carry the procurement tables. Checked
+    // after the recovery snapshot exists, so a rejected file still leaves the
+    // operator a way back.
+    if (backupVersion >= 32) {
+      for (final key in const [
+        'suppliers',
+        'purchase_orders',
+        'purchase_order_lines',
+        'purchase_receipts',
+        'purchase_receipt_lines',
+      ]) {
+        if (data[key] is! List) {
+          throw Exception(
+            'Backup claims schema version $backupVersion but is missing the '
+            '$key table.',
+          );
+        }
+      }
+    }
+
     await db.transaction((txn) async {
       // Clear existing data
       await txn.delete('audit_logs');
@@ -486,6 +519,14 @@ class DataImporter {
       await txn.delete('cash_movement_photos');
       await txn.delete('void_requests');
       await txn.delete('inventory_stock_adjustments');
+      // Procurement children before parents, and before the stores, products
+      // and users they reference — otherwise the replace fails on the
+      // supplier/order foreign keys and the whole restore rolls back.
+      await txn.delete('purchase_receipt_lines');
+      await txn.delete('purchase_receipts');
+      await txn.delete('purchase_order_lines');
+      await txn.delete('purchase_orders');
+      await txn.delete('suppliers');
       await txn.delete('stock_movements');
       await txn.delete('inventory_sync_conflicts');
       // Children before parents: stocktake/direct-purchase lines reference
@@ -571,6 +612,13 @@ class DataImporter {
         if (m['code'] == null || m['code'] == '') {
           m['code'] = m['id'];
         }
+        // Assumption A3: a pre-v38 backup carries the v37 pack-unit format,
+        // which is indistinguishable from the flipped v38 one. Clear it the
+        // same way the v38 migration step does, so the product falls back to
+        // its single unit instead of converting quantities wrongly.
+        if (backupVersion < 38) {
+          m['pack_units_json'] = null;
+        }
         await txn.insert('products', m);
       }
       // v34: category names are optional in older backups.
@@ -647,6 +695,36 @@ class DataImporter {
       for (var row in directPurchaseLines) {
         await txn.insert(
           'direct_purchase_lines',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      // Procurement parents before children (supplier -> order -> order line,
+      // then receipt -> receipt line). Pre-v32 backups carry no rows here and
+      // restore these tables empty.
+      for (var row in suppliers) {
+        await txn.insert('suppliers', Map<String, dynamic>.from(row as Map));
+      }
+      for (var row in purchaseOrders) {
+        await txn.insert(
+          'purchase_orders',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in purchaseOrderLines) {
+        await txn.insert(
+          'purchase_order_lines',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in purchaseReceipts) {
+        await txn.insert(
+          'purchase_receipts',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in purchaseReceiptLines) {
+        await txn.insert(
+          'purchase_receipt_lines',
           Map<String, dynamic>.from(row as Map),
         );
       }
