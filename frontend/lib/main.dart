@@ -1128,6 +1128,7 @@ class _MainLayoutState extends State<MainLayout> {
           CupertinoIcons.person_2,
           customers_screen.CustomersScreen(
             creditRepository: _creditRepository,
+            currentUser: user,
             onDataChanged: _wakeSync,
           ),
         ),

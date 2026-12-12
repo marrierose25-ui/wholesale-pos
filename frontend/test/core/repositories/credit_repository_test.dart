@@ -264,22 +264,12 @@ void main() {
     expect(await credit.customerOutstandingMinorUnits('c-1'), 0);
   });
 
-  test('deleteCustomer hides the record but keeps history', () async {
+  test('deleteCustomer hides a settled record but keeps history', () async {
     await addCustomer('c-1', 'Almaz');
-    await postSale(
-      id: 's-loan',
-      receipt: 'R7',
-      customerId: 'c-1',
-      method: 'LOAN',
-      amountPaid: 5000,
-      payments: [loan('s-loan', 5000)],
-    );
-    await credit.deleteCustomer('c-1');
+    await credit.deleteCustomer('c-1', actorUserId: 'user-1');
 
     expect(await credit.listCustomers(), isEmpty);
-    // Debt queries still resolve — history is preserved.
-    expect(await credit.customerDebtMinorUnits('c-1'), 5000);
-    // And a repayment against the deleted customer is refused.
+    // A repayment against the deleted customer is refused.
     await expectLater(
       credit.recordRepayment(
         id: 'rep-late',
@@ -291,6 +281,94 @@ void main() {
       ),
       throwsException,
     );
+  });
+
+  test('deleted customer debt history still resolves', () async {
+    await addCustomer('c-1', 'Almaz');
+    await postSale(
+      id: 's-loan',
+      receipt: 'R7',
+      customerId: 'c-1',
+      method: 'LOAN',
+      amountPaid: 5000,
+      payments: [loan('s-loan', 5000)],
+    );
+    // Settle it, then remove: the sale and repayment rows must survive.
+    await credit.recordRepayment(
+      id: 'rep-settle',
+      customerId: 'c-1',
+      cashMinorUnits: 5000,
+      bankMinorUnits: 0,
+      shiftId: 'shift-1',
+      createdBy: 'user-1',
+      createdAt: DateTime.now(),
+    );
+    await credit.deleteCustomer('c-1', actorUserId: 'user-1');
+
+    expect(await credit.customerDebtMinorUnits('c-1'), 5000);
+    expect(await credit.customerRepaidMinorUnits('c-1'), 5000);
+    expect(await credit.listRepayments(customerId: 'c-1'), hasLength(1));
+  });
+
+  test('deleting a customer follows owner-only and zero-balance rules',
+      () async {
+    // CR-04: a cashier cannot remove a customer at all; an owner cannot
+    // remove one who still owes money; an owner may remove a settled one.
+    await db.insert('users', {
+      'id': 'cashier-1',
+      'username': 'sara',
+      'password_hash': 'x',
+      'salt': 'x',
+      'role': 'CASHIER',
+      'is_active': 1,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    await addCustomer('c-settled', 'Settled');
+    await addCustomer('c-debtor', 'Debtor');
+    await postSale(
+      id: 's-debtor',
+      receipt: 'R9',
+      customerId: 'c-debtor',
+      method: 'LOAN',
+      amountPaid: 5000,
+      payments: [loan('s-debtor', 5000)],
+    );
+
+    await expectLater(
+      credit.deleteCustomer('c-settled', actorUserId: 'cashier-1'),
+      throwsA(
+        predicate((e) => '$e'.contains('Only an active owner')),
+      ),
+    );
+    await expectLater(
+      credit.deleteCustomer('c-debtor', actorUserId: 'user-1'),
+      throwsA(
+        predicate(
+          (e) => '$e'.contains('This customer still owes money.'),
+        ),
+      ),
+    );
+    expect(
+      await db.query(
+        'pos_customers',
+        where: 'deleted_at IS NOT NULL',
+      ),
+      isEmpty,
+    );
+
+    await credit.deleteCustomer('c-settled', actorUserId: 'user-1');
+    final deleted = await db.query(
+      'pos_customers',
+      where: 'id = ?',
+      whereArgs: ['c-settled'],
+    );
+    expect(deleted.single['deleted_at'], isNotNull);
+    final outbox = await db.query(
+      'sync_outbox',
+      where: 'entity_type = ? AND entity_id = ?',
+      whereArgs: ['pos_customer', 'c-settled'],
+    );
+    expect(outbox, isNotEmpty);
   });
 
   test('customer and repayment writes stage sync outbox entries',
@@ -309,6 +387,9 @@ void main() {
       customerId: 'c-1',
       cashMinorUnits: 1000,
       bankMinorUnits: 0,
+      // A cash collection needs an open register (CR-07); the suite seeds
+      // shift-1 as OPEN in setUp.
+      shiftId: 'shift-1',
       createdBy: 'user-1',
       createdAt: DateTime.now(),
     );

@@ -171,7 +171,10 @@ class FakeCreditRepository implements CreditRepository {
   }
 
   @override
-  Future<void> deleteCustomer(String customerId) async {
+  Future<void> deleteCustomer(
+    String customerId, {
+    required String actorUserId,
+  }) async {
     final index = customers.indexWhere((c) => c.id == customerId);
     if (index < 0) return;
     final c = customers[index];

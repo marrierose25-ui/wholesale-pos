@@ -293,20 +293,21 @@ class _CreditScreenState extends State<CreditScreen> {
         else
           for (final r in repayments) _repaymentTile(r),
         const SizedBox(height: 20),
-        Center(
-          child: TextButton.icon(
-            onPressed: () => _deleteCustomer(customer),
-            icon: Icon(
-              CupertinoIcons.trash,
-              size: 16,
-              color: AppDesign.danger,
-            ),
-            label: Text(
-              'Remove customer',
-              style: TextStyle(color: AppDesign.danger, fontSize: 13),
+        if (widget.currentUser.role == 'OWNER')
+          Center(
+            child: TextButton.icon(
+              onPressed: () => _deleteCustomer(customer),
+              icon: Icon(
+                CupertinoIcons.trash,
+                size: 16,
+                color: AppDesign.danger,
+              ),
+              label: Text(
+                'Remove customer',
+                style: TextStyle(color: AppDesign.danger, fontSize: 13),
+              ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -619,7 +620,10 @@ class _CreditScreenState extends State<CreditScreen> {
     );
     if (confirmed != true || !mounted) return;
     try {
-      await widget.creditRepository.deleteCustomer(customer.id);
+      await widget.creditRepository.deleteCustomer(
+        customer.id,
+        actorUserId: widget.currentUser.id,
+      );
       setState(() => _selected = null);
       await _load();
       widget.onDataChanged?.call();

@@ -545,6 +545,7 @@ class _MainScaffoldState extends State<MainScaffold>
           CupertinoIcons.person_2,
           customers_screen.CustomersScreen(
             creditRepository: credit,
+            currentUser: user,
             onDataChanged: _refreshDataScreens,
           ),
         ),

@@ -134,11 +134,19 @@ class _SaleDetailsDialogState extends State<_SaleDetailsDialog> {
                 _detailRow('Customer', sale.customerName!),
               _detailRow(
                 'Payment',
-                sale.paymentMethod == 'CASH'
-                    ? 'Cash'
-                    : sale.paymentMethod == 'LOAN'
-                    ? 'Loan'
-                    : 'Bank Transfer',
+                // CR-13: show the split a MIXED sale actually took, not just
+                // its header. Falls back to the header wording when the sale
+                // predates sale_payments.
+                SaleTender.describe(
+                  sale.paymentMethod,
+                  [
+                    for (final p in sale.payments)
+                      (
+                        method: p.method,
+                        amountMinorUnits: p.amountMinorUnits,
+                      ),
+                  ],
+                ),
               ),
               _detailRow('Status', isVoided ? 'Voided' : 'Completed'),
               const Divider(),

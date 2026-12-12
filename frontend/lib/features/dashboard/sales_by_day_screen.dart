@@ -602,11 +602,18 @@ class SaleLedgerRow extends StatelessWidget {
   const SaleLedgerRow({super.key, required this.sale, this.onTap});
 
   String get _time => formatAddisTime(sale.createdAt);
-  String get _methodLabel => switch (sale.paymentMethod) {
-    'LOAN' => 'Loan',
-    'BANK' => 'Bank',
-    _ => 'Cash',
-  };
+
+  /// CR-13: a MIXED sale is not "Cash" — it collects part of the bill in the
+  /// drawer, part into the bank, and leaves the rest on credit. Name each
+  /// tender with its amount so the row agrees with the drawer total.
+  String get _methodLabel => SaleTender.describe(
+    sale.paymentMethod,
+    [
+      for (final p in sale.payments)
+        (method: p.method, amountMinorUnits: p.amountMinorUnits),
+    ],
+    short: true,
+  );
 
   @override
   Widget build(BuildContext context) {

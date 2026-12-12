@@ -15,11 +15,13 @@ import '../purchasing/purchasing_common.dart';
 /// so the directory and the Credit desk can never disagree.
 class CustomersScreen extends StatefulWidget {
   final CreditRepository creditRepository;
+  final User currentUser;
   final VoidCallback? onDataChanged;
 
   const CustomersScreen({
     super.key,
     required this.creditRepository,
+    required this.currentUser,
     this.onDataChanged,
   });
 
@@ -246,7 +248,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
           ],
         ),
         actions: [
-          if (existing != null)
+          if (existing != null && widget.currentUser.role == 'OWNER')
             TextButton(
               onPressed: () {
                 Navigator.of(dialogContext).pop(false);
@@ -320,7 +322,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
     );
     if (confirmed != true || !mounted) return;
     try {
-      await widget.creditRepository.deleteCustomer(customer.id);
+      await widget.creditRepository.deleteCustomer(
+        customer.id,
+        actorUserId: widget.currentUser.id,
+      );
       await _load();
       widget.onDataChanged?.call();
     } catch (e) {
