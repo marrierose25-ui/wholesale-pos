@@ -442,3 +442,28 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: bash backend/supabase/tests/credit/concurrency.sh
+      # Phase 4: auto-picklist cancel on void, cashier auto-picklist sync,
+      # unit-factor lock with stock, product summary in smallest units.
+      - name: Picklist and multi-unit fixes SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/picklist_units/picklist_unit_fixes_test.sql
+      # SEC-02: anon/authenticated reach nothing in public, now or later.
+      - name: Default privileges SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/security/default_privileges_test.sql
+      # SEC-06: deactivating a cashier through sync ends their sessions.
+      - name: Security hygiene SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/security/security_hygiene_test.sql

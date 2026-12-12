@@ -394,6 +394,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         '${packs[packIndex].unit}';
   }
 
+  static const String _stockCheckFailedReason =
+      "Could not check stock; unit sizes can't be changed right now.";
+
   /// §7 guard: refuses a packaging-conversion change once the product has
   /// stock or movement history. Compares only the factor chain — relabeling
   /// a unit without changing how stock converts stays allowed.
@@ -418,7 +421,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         if (item.stocks.any((s) => s.onHandMilliunits != 0)) hasStock = true;
       }
     } catch (_) {
-      // Stock check is best-effort; the movement check below still guards.
+      // MU-02: fail CLOSED. If stock cannot be checked, a factor change could
+      // silently re-scale real stock, so it is refused until the check works.
+      return _stockCheckFailedReason;
     }
     var hasHistory = false;
     final ops = widget.stockOperationsRepository;
@@ -429,7 +434,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           limit: 1,
         )).isNotEmpty;
       } catch (_) {
-        // Same best-effort posture as the stock check.
+        return _stockCheckFailedReason;
       }
     }
     if (!hasStock && !hasHistory) return null;

@@ -17,7 +17,7 @@ import {
   type Row,
 } from "../../pos-api/tests/mock_db.ts";
 
-const { handleRequest } = await import("../index.ts");
+const { handleRequest, codeHashPrefix } = await import("../index.ts");
 
 const CODE = "MERCA-7Q2F-9K3X-4D8M-BN";
 const FP = "fp-device-1";
@@ -396,4 +396,13 @@ Deno.test("unknown action and non-POST are rejected", async () => {
     db,
   );
   assertEquals(res.status, 405);
+});
+
+// SEC-07: the audit-failure log line carries a short hash, never the code.
+Deno.test("codeHashPrefix never reveals the activation code", async () => {
+  const h = await codeHashPrefix(CODE);
+  assertEquals(h.length, 12);
+  assert(/^[0-9a-f]{12}$/.test(h));
+  assert(!h.includes(CODE) && !CODE.includes(h));
+  assertEquals(await codeHashPrefix(CODE), h);
 });

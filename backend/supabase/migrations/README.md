@@ -47,8 +47,9 @@ in `supabase_migrations.schema_migrations`.
 | `20270101000000_credit_pull_columns.sql` | Credit pull columns — `pos_customers.received_at` + touch trigger so the table can be pulled; `(customer_id, received_at, id)` pull indexes on `pos_customers`, `sale_payments`, `credit_repayments` |
 | `20270102000000_credit_sync_fixes.sql` | Credit sync fixes — `pos_sync_apply_inventory_base` branch work: `pos_customer` is mutable and applies newest-wins with a `pos` feature check; `credit_repayment` takes the resolved actor as `created_by` and re-homes the cash leg onto the server shift; `pos_record_credit_repayment` locks the customer row and refuses an overpayment; a void that would strand a repayment is refused |
 | `20270103000000_drawer_repayments.sql` | Drawer repayments — `pos_credit_customer_balances` excludes practice money from the derived balance; `pos_expected_cash`, `pos_shift_summary` and `pos_shift_counters` count collections as drawer money; `pos_close_shift_unchecked` includes them in the expected cash |
+| `20270104000000_picklist_unit_fixes.sql` | Picklists and multi-unit — void (direct and approved) tombstones the voided sale's open auto-picklist (completed lists kept, audited); a `pos`-only actor may sync the sale-linked PENDING auto-picklist; product sync refuses a unit-factor change once stock or movements exist; `pos_product_summary` sums in smallest units and returns `unit`. Helpers `pos_pack_factor_chain`, `pos_pack_smallest_unit`, `pos_cancel_sale_picklists` |
 
-The latest active migration is `20270103000000_drawer_repayments.sql`.
+The latest active migration is `20270104000000_picklist_unit_fixes.sql`.
 
 ## Deployment and ordering safeguards
 

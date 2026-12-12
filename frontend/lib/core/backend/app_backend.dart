@@ -49,6 +49,11 @@ abstract class AppBackend extends pos_contracts.AppBackend {
   @override
   bool get isProvisioned => true;
 
+  /// Ticks when the server reports that the signed-in session is no longer
+  /// valid (WEB-03). The shell listens and returns to the login screen. Null
+  /// for backends whose sessions are local (native tills).
+  Listenable? get sessionInvalidated => null;
+
   /// Shown by the shell when [isProvisioned] is false. Only the web backend
   /// reaches this; native inherits the (never-invoked) default.
   Widget buildActivationGate({required VoidCallback onReady}) =>

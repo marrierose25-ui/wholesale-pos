@@ -122,7 +122,33 @@ class _AuthGateState extends State<AuthGate> {
   @override
   void initState() {
     super.initState();
+    widget.backend.sessionInvalidated?.addListener(_onSessionInvalidated);
     _restoreSession();
+  }
+
+  @override
+  void didUpdateWidget(covariant AuthGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.backend != widget.backend) {
+      oldWidget.backend.sessionInvalidated?.removeListener(
+        _onSessionInvalidated,
+      );
+      widget.backend.sessionInvalidated?.addListener(_onSessionInvalidated);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.backend.sessionInvalidated?.removeListener(_onSessionInvalidated);
+    super.dispose();
+  }
+
+  /// The server refused the session (account disabled, deleted or revoked):
+  /// treat it as signed out so the user lands on the login screen instead of
+  /// a shell where every action fails (WEB-03).
+  void _onSessionInvalidated() {
+    if (_currentUser == null) return;
+    _onLogout();
   }
 
   /// On launch, resume the previous sign-in unless the user explicitly opted
@@ -320,9 +346,7 @@ class _MainScaffoldState extends State<MainScaffold>
         query: '',
         limit: 50,
       );
-      final sellable = matches
-          .where((m) => m.onHandMilliunits > 0)
-          .toList();
+      final sellable = matches.where((m) => m.onHandMilliunits > 0).toList();
       if (sellable.isEmpty) {
         AppLogger.warn('[dev-seed] skipped: no stocked products');
         return;
@@ -352,8 +376,7 @@ class _MainScaffoldState extends State<MainScaffold>
         // the biggest unit) is scaled down to match.
         final factor0 = product.unitFactorMilliunitsAt(0);
         final unitPrice =
-            (product.sellingPriceMinorUnits * 1000 + factor0 ~/ 2) ~/
-                factor0;
+            (product.sellingPriceMinorUnits * 1000 + factor0 ~/ 2) ~/ factor0;
         final lineTotal =
             MoneyUtils.tryLineTotalMinorUnits(unitPrice, qtyMilli) ?? 0;
         if (lineTotal <= 0) continue;

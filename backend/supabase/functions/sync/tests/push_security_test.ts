@@ -555,3 +555,50 @@ Deno.test("push: invalid license is rejected before any staging", async () => {
   if (res.status !== 401) throw new Error(`expected 401, got ${res.status}`);
   if (db.mirrorRows.length !== 0) throw new Error("rows staged without auth");
 });
+
+// SEC-07: a database failure during apply is logged server-side; the device
+// receives a generic code, never the raw Postgres text.
+Deno.test("push: raw database errors are never returned to the device", async () => {
+  const db = seededDb();
+  db.applyError =
+    'duplicate key value violates unique constraint "sales_pkey" DETAIL: Key (id)=(sale-9)';
+  const license = await makeLicense();
+  const originalError = console.error;
+  console.error = () => {};
+  let text: string;
+  try {
+    const res = await handleSyncRequest(
+      post({
+        action: "push",
+        license,
+        entries: [{
+          entryId: "e1",
+          entityType: "cash_movement",
+          entityId: "cm-1",
+          operation: "upsert",
+          payload: {
+            cash_movement: {
+              id: "cm-1",
+              type: "DEPOSIT",
+              amount_minor_units: 1,
+            },
+          },
+        }],
+      }),
+      db,
+    );
+    text = await res.text();
+  } finally {
+    console.error = originalError;
+  }
+  const body = JSON.parse(text);
+  if (text.includes("sales_pkey") || text.includes("duplicate key")) {
+    throw new Error(`raw database text leaked: ${text}`);
+  }
+  if (body.results?.[0]?.status !== "failed") {
+    throw new Error(`expected a retryable failure: ${text}`);
+  }
+  if (body.results?.[0]?.error !== "APPLY_FAILED") {
+    throw new Error(`expected APPLY_FAILED: ${text}`);
+  }
+});

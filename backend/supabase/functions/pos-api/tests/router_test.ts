@@ -12,7 +12,7 @@ import {
   resetMockRateLimits,
   type Row,
 } from "./mock_db.ts";
-import { signJwt } from "../shared/auth.ts";
+import { hashPassword, signJwt } from "../shared/auth.ts";
 import { ACTION_FEATURES, OWNER_ONLY } from "../shared/authorization.ts";
 
 const { handleRequest, ACTIONS } = await import("../index.ts");
@@ -407,6 +407,95 @@ Deno.test("save_product validates and rejects duplicate names", async () => {
   assert(typeof ok.json.id === "string");
 });
 
+// MU-01: an update that omits pack_units_json keeps the stored units; a
+// malformed value is refused; a valid array is stored canonically.
+Deno.test("update_product only touches pack units when sent", async () => {
+  const stored = JSON.stringify([{ unit: "Piece", factor_milliunits: 12000 }]);
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_products: [{
+      id: "p1",
+      customer_id: CID,
+      name: "Soap",
+      unit: "Carton",
+      is_active: 1,
+      selling_price_minor_units: 1000,
+      pack_units_json: stored,
+    }],
+  });
+  const keep = await ownerCall(db, "update_product", {
+    product: { id: "p1", name: "Soap", selling_price_minor_units: 1100 },
+  });
+  assertEquals(keep.status, 200);
+  assertEquals(db.table("pos_products")[0].pack_units_json, stored);
+
+  const bad = await ownerCall(db, "update_product", {
+    product: { id: "p1", name: "Soap", pack_units_json: "{not json" },
+  });
+  assertEquals(bad.status, 400);
+  const zero = await ownerCall(db, "update_product", {
+    product: {
+      id: "p1",
+      name: "Soap",
+      pack_units_json: [{ unit: "Piece", factor_milliunits: 0 }],
+    },
+  });
+  assertEquals(zero.status, 400);
+
+  const relabel = await ownerCall(db, "update_product", {
+    product: {
+      id: "p1",
+      name: "Soap",
+      pack_units_json: [{ unit: "Pcs", factor_milliunits: 12000 }],
+    },
+  });
+  assertEquals(relabel.status, 200);
+  assertEquals(
+    db.table("pos_products")[0].pack_units_json,
+    JSON.stringify([{ unit: "Pcs", factor_milliunits: 12000 }]),
+  );
+});
+
+// MU-02: a factor-chain change is refused once the product has stock.
+Deno.test("update_product refuses a unit-size change with stock", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_products: [{
+      id: "p1",
+      customer_id: CID,
+      name: "Soap",
+      unit: "Carton",
+      is_active: 1,
+      selling_price_minor_units: 1000,
+      pack_units_json: JSON.stringify([
+        { unit: "Piece", factor_milliunits: 12000 },
+      ]),
+    }],
+    store_inventory: [{
+      id: "si1",
+      customer_id: CID,
+      store_id: "s1",
+      product_id: "p1",
+      on_hand_milliunits: 24000,
+    }],
+  });
+  const r = await ownerCall(db, "update_product", {
+    product: {
+      id: "p1",
+      name: "Soap",
+      pack_units_json: JSON.stringify([
+        { unit: "Piece", factor_milliunits: 6000 },
+      ]),
+    },
+  });
+  assertEquals(r.status, 409);
+  assertEquals(
+    JSON.parse(String(db.table("pos_products")[0].pack_units_json))[0]
+      .factor_milliunits,
+    12000,
+  );
+});
+
 // ---------------------------------------------------------------------------
 // Sales
 // ---------------------------------------------------------------------------
@@ -685,4 +774,27 @@ Deno.test("every registered action is reachable (never 'Unknown action')", async
       (r.json.error as string).startsWith("Unknown action");
     assert(!isUnknown, `action ${action} fell through to Unknown action`);
   }
+});
+
+// SEC-04: guessing the current password in change_password is charged to the
+// same failure bucket as login, so it is throttled the same way.
+Deno.test("change_password wrong guesses share the login throttle", async () => {
+  resetMockRateLimits();
+  const { salt, hash } = await hashPassword("correct-horse-battery");
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_users: [userRow({ pw_salt: salt, pw_hash: hash })],
+  });
+  // Same arithmetic as login: the bucket admits a guess while its failure
+  // count is at most LOGIN_MAX_ATTEMPTS (10), so guess 12 is the first 429.
+  let last = 0;
+  for (let i = 0; i < 12; i++) {
+    const r = await ownerCall(db, "change_password", {
+      current_password: `wrong-${i}`,
+      new_password: "another-long-password",
+    });
+    last = r.status;
+    if (i < 11) assertEquals(r.status, 401);
+  }
+  assertEquals(last, 429);
 });

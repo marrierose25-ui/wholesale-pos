@@ -1,0 +1,350 @@
+-- Phase 4 (auto-picklists and multi-unit products), on the REAL replayed
+-- schema:
+--
+--   4.2  PK-02  pos_void_sale / pos_approve_void cancel (tombstone) the open
+--               picklist generated for the voided sale; a COMPLETED picklist
+--               and manual picklists are left alone.
+--   4.3  PK-03  a cashier with only "pos" may sync the picklist a sale made
+--               (sale-linked, PENDING, nothing taken) but not a manual
+--               picklist and not a completion.
+--   4.5  MU-02  a product sync that changes the unit-factor chain is refused
+--               once the product has stock or movements; relabelling is not.
+--   4.6  MU-03  pos_product_summary sums quantities in smallest-unit
+--               milliunits and names that unit.
+--
+-- Never run against production.
+-- psql -v ON_ERROR_STOP=1 -f picklist_unit_fixes_test.sql
+
+\set ON_ERROR_STOP on
+\pset footer off
+
+-- ------------------------------------------------------------- helpers --
+CREATE OR REPLACE FUNCTION pg_temp.expect_true(
+  p_label  text,
+  p_ok     boolean,
+  p_detail text DEFAULT ''
+) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF p_ok THEN
+    RAISE NOTICE 'PASS % %', p_label, p_detail;
+  ELSE
+    RAISE EXCEPTION 'FAIL %: %', p_label, p_detail;
+  END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION pg_temp.expect_error(
+  p_label   text,
+  p_sql     text,
+  p_pattern text
+) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  BEGIN
+    EXECUTE p_sql;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM LIKE '%' || p_pattern || '%' THEN
+      RAISE NOTICE 'PASS % (expected error: %)', p_label, SQLERRM;
+      RETURN;
+    END IF;
+    RAISE EXCEPTION 'FAIL %: expected error matching /%/ but got: %',
+      p_label, p_pattern, SQLERRM;
+  END;
+  RAISE EXCEPTION 'FAIL %: expected error matching /%/ but statement succeeded',
+    p_label, p_pattern;
+END $$;
+
+-- Stage one mirror row exactly the way the sync gateway does: device_id is
+-- the VERIFIED fingerprint and actor_grant_hash is the SHA-256 of the raw
+-- token (never the token itself).
+CREATE OR REPLACE FUNCTION pg_temp.stage(
+  p_customer uuid,
+  p_type     text,
+  p_id       text,
+  p_payload  jsonb,
+  p_grant    text DEFAULT NULL,
+  p_device   text DEFAULT 'fp-pu1',
+  p_op       text DEFAULT 'UPSERT'
+) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO public.sync_mirror
+    (customer_id, entity_type, entity_id, operation, device_id, payload,
+     actor_grant_hash, apply_status)
+  VALUES (
+    p_customer, p_type, p_id, upper(p_op), p_device, p_payload,
+    CASE WHEN p_grant IS NULL OR btrim(p_grant) = '' THEN NULL
+         ELSE public.pos_actor_grant_hash(p_grant) END,
+    'PENDING')
+  ON CONFLICT (customer_id, entity_type, entity_id) DO UPDATE SET
+    operation        = EXCLUDED.operation,
+    payload          = EXCLUDED.payload,
+    actor_grant_hash = EXCLUDED.actor_grant_hash,
+    device_id        = EXCLUDED.device_id,
+    apply_status     = 'PENDING',
+    apply_error      = NULL,
+    applied_at       = NULL,
+    received_at      = now();
+END $$;
+
+CREATE OR REPLACE FUNCTION pg_temp.apply(
+  p_customer uuid DEFAULT 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4',
+  p_device   text    DEFAULT 'fp-pu1'
+) RETURNS jsonb
+LANGUAGE sql AS $$
+  SELECT public.pos_sync_apply(p_customer, 500, p_device);
+$$;
+
+CREATE OR REPLACE FUNCTION pg_temp.verdict(
+  p_type text, p_id text,
+  p_customer uuid DEFAULT 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4'
+) RETURNS text
+LANGUAGE sql AS $$
+  SELECT apply_status || ':' || COALESCE(apply_error, '')
+  FROM public.sync_mirror
+  WHERE customer_id = p_customer
+    AND entity_type = p_type AND entity_id = p_id;
+$$;
+
+
+-- ---------------------------------------------------------------- seed --
+BEGIN;
+
+DELETE FROM actor_grants WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM sync_mirror WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM picklist_items WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM picklists WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM sale_payments WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM void_requests WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM stock_movements WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM sale_items WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM sales WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM shifts WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM store_inventory WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM pos_products WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM stores WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM pos_audit_logs WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM cash_movements WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM credit_repayments WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM pos_customers WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM pos_users WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM device_registrations WHERE activation_code = 'PU-CODE-AAAA-BBBB-CCCC-DDDD';
+DELETE FROM licenses WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+DELETE FROM customers WHERE id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4';
+
+INSERT INTO customers (id, name) VALUES ('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'Picklist Units Shop');
+INSERT INTO licenses (activation_code, customer_id, seat_limit)
+VALUES ('PU-CODE-AAAA-BBBB-CCCC-DDDD', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 2);
+INSERT INTO device_registrations
+  (activation_code, device_fingerprint, device_name)
+VALUES ('PU-CODE-AAAA-BBBB-CCCC-DDDD', 'fp-pu1', 'till 1');
+
+INSERT INTO pos_users
+  (id, customer_id, username, role, pw_salt, pw_hash, active, permissions)
+VALUES
+  ('pu-owner', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'puowner', 'OWNER', 's', 'h-pu-owner', true, '[]'::jsonb),
+  ('pu-cash', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pucash', 'CASHIER', 's', 'h-pu-cash', true,
+   '["pos"]'::jsonb),
+  ('pu-wh', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'puwh', 'CASHIER', 's', 'h-pu-wh', true,
+   '["warehouse"]'::jsonb);
+
+CREATE TEMP TABLE IF NOT EXISTS pu_grants (label text PRIMARY KEY, token text NOT NULL);
+TRUNCATE pu_grants;
+INSERT INTO pu_grants (label, token)
+SELECT 'owner', (public.pos_issue_actor_grant('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'fp-pu1', 3600)->>'grant');
+INSERT INTO pu_grants (label, token)
+SELECT 'cash', (public.pos_issue_actor_grant('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-cash', 'fp-pu1', 3600)->>'grant');
+INSERT INTO pu_grants (label, token)
+SELECT 'wh', (public.pos_issue_actor_grant('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-wh', 'fp-pu1', 3600)->>'grant');
+
+CREATE OR REPLACE FUNCTION pg_temp.grant(p_label text) RETURNS text
+LANGUAGE sql AS $$ SELECT token FROM pu_grants WHERE label = p_label $$;
+
+INSERT INTO shifts (id, customer_id, cashier_id, status, opening_cash_minor_units,
+                    device_id, opened_at)
+VALUES ('pu-shift', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'OPEN', 0, 'fp-pu1', now());
+
+-- Two manual-line sales the picklists can point at.
+DO $$
+DECLARE i int;
+BEGIN
+  FOR i IN 1..3 LOOP
+    PERFORM public.pos_create_sale(
+      'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'fp-pu1', 'pu-shift', 'PU-R-' || i,
+      jsonb_build_array(jsonb_build_object(
+        'id', 'pu-li-' || i, 'product_id', 'MANUAL',
+        'product_name_snapshot', 'Rice', 'quantity_text', '1',
+        'unit_price_snapshot_minor_units', 1000,
+        'line_total_minor_units', 1000)),
+      'CASH', 0, 1000, NULL, 'pu-sale-' || i, NULL, NULL);
+  END LOOP;
+END $$;
+
+CREATE OR REPLACE FUNCTION pg_temp.picklist(
+  p_id text, p_sale text, p_status text, p_at timestamptz
+) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('picklist', jsonb_build_object(
+    'id', p_id, 'customer_name', 'Walk-in customer', 'status', p_status,
+    'sale_id', p_sale, 'created_at', p_at::text, 'updated_at', p_at::text));
+$$;
+
+CREATE OR REPLACE FUNCTION pg_temp.picklist_item(
+  p_id text, p_list text, p_taken int, p_at timestamptz
+) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('picklist_item', jsonb_build_object(
+    'id', p_id, 'picklist_id', p_list, 'product_name', 'Rice',
+    'requested_qty', 2, 'taken_qty', p_taken, 'unit', 'Piece',
+    'updated_at', p_at::text));
+$$;
+
+-- ================================================================= 4.3 ====
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist', 'pu-pl-1',
+  pg_temp.picklist('pu-pl-1', 'pu-sale-1', 'PENDING', now()),
+  pg_temp.grant('cash'));
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist_item', 'pu-pi-1',
+  pg_temp.picklist_item('pu-pi-1', 'pu-pl-1', 0, now()),
+  pg_temp.grant('cash'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('4.3a pos-only actor syncs a sale-linked picklist',
+  pg_temp.verdict('picklist', 'pu-pl-1') = 'APPLIED:'
+  AND pg_temp.verdict('picklist_item', 'pu-pi-1') = 'APPLIED:',
+  pg_temp.verdict('picklist', 'pu-pl-1') || ' / '
+  || pg_temp.verdict('picklist_item', 'pu-pi-1'));
+
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist', 'pu-pl-manual',
+  pg_temp.picklist('pu-pl-manual', NULL, 'PENDING', now()),
+  pg_temp.grant('cash'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('4.3b pos-only actor cannot sync a manual picklist',
+  pg_temp.verdict('picklist', 'pu-pl-manual') LIKE 'REJECTED:%',
+  pg_temp.verdict('picklist', 'pu-pl-manual'));
+
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist', 'pu-pl-1',
+  pg_temp.picklist('pu-pl-1', 'pu-sale-1', 'COMPLETED', now() + interval '1 minute'),
+  pg_temp.grant('cash'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('4.3c pos-only actor cannot complete a picklist',
+  pg_temp.verdict('picklist', 'pu-pl-1') LIKE 'REJECTED:%'
+  AND (SELECT status FROM picklists WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-pl-1')
+      = 'PENDING',
+  pg_temp.verdict('picklist', 'pu-pl-1'));
+
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist_item', 'pu-pi-1',
+  pg_temp.picklist_item('pu-pi-1', 'pu-pl-1', 2, now() + interval '1 minute'),
+  pg_temp.grant('cash'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('4.3d pos-only actor cannot tick taken quantities',
+  pg_temp.verdict('picklist_item', 'pu-pi-1') LIKE 'REJECTED:%',
+  pg_temp.verdict('picklist_item', 'pu-pi-1'));
+
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist_item', 'pu-pi-1',
+  pg_temp.picklist_item('pu-pi-1', 'pu-pl-1', 1, now() + interval '2 minutes'),
+  pg_temp.grant('wh'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('4.3e warehouse actor still ticks quantities',
+  pg_temp.verdict('picklist_item', 'pu-pi-1') = 'APPLIED:',
+  pg_temp.verdict('picklist_item', 'pu-pi-1'));
+
+-- ================================================================= 4.2 ====
+SELECT public.pos_void_sale('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-sale-1', 'wrong goods');
+SELECT pg_temp.expect_true('4.2a void tombstones the open sale picklist',
+  (SELECT deleted_at FROM picklists WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-pl-1')
+    IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM picklist_items
+                  WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND picklist_id = 'pu-pl-1'
+                    AND deleted_at IS NULL));
+
+INSERT INTO picklists (id, customer_id, customer_name, status, created_by,
+                       sale_id, created_at, updated_at)
+VALUES ('pu-pl-done', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'Walk-in', 'COMPLETED', 'pu-owner', 'pu-sale-2',
+        now(), now()),
+       ('pu-pl-hand', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'Walk-in', 'PENDING', 'pu-owner', NULL,
+        now(), now());
+SELECT public.pos_void_sale('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-sale-2', 'wrong goods');
+SELECT pg_temp.expect_true('4.2b a completed picklist is left alone',
+  (SELECT deleted_at IS NULL AND status = 'COMPLETED' FROM picklists
+    WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-pl-done'));
+SELECT pg_temp.expect_true('4.2c manual picklists are never touched',
+  (SELECT deleted_at IS NULL FROM picklists
+    WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-pl-hand'));
+
+-- ================================================================= 4.5 ====
+INSERT INTO stores (id, customer_id, name, created_at, updated_at)
+VALUES ('pu-store', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'Main', now(), now());
+INSERT INTO pos_products (id, customer_id, name, code, unit,
+  selling_price_minor_units, bought_price_minor_units, is_active,
+  pack_units_json, created_at, updated_at)
+VALUES
+  ('pu-carton', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'Soap', 'S1', 'Carton', 12000, 0, 1,
+   '[{"unit":"Piece","factor_milliunits":12000}]',
+   now() - interval '1 day', now() - interval '1 day'),
+  ('pu-empty', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'Bare', 'B1', 'Carton', 12000, 0, 1,
+   '[{"unit":"Piece","factor_milliunits":12000}]',
+   now() - interval '1 day', now() - interval '1 day');
+INSERT INTO store_inventory (id, customer_id, store_id, product_id,
+  on_hand_milliunits, created_at, updated_at)
+VALUES ('pu-stock', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-store', 'pu-carton', 24000, now(), now());
+
+CREATE OR REPLACE FUNCTION pg_temp.product(
+  p_id text, p_name text, p_unit text, p_factor int, p_at timestamptz
+) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('product', jsonb_build_object(
+    'id', p_id, 'name', p_name, 'code', p_id, 'unit', 'Carton',
+    'selling_price_minor_units', 12000, 'is_active', 1,
+    'pack_units_json', jsonb_build_array(jsonb_build_object(
+      'unit', p_unit, 'factor_milliunits', p_factor))::text,
+    'updated_at', p_at::text));
+$$;
+
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'product', 'pu-carton',
+  pg_temp.product('pu-carton', 'Soap', 'Piece', 6000, now()),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('4.5a factor change on a stocked product is refused',
+  pg_temp.verdict('product', 'pu-carton') LIKE 'REJECTED:%unit sizes%'
+  AND (SELECT pack_units_json FROM pos_products
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-carton') LIKE '%12000%',
+  pg_temp.verdict('product', 'pu-carton'));
+
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'product', 'pu-carton',
+  pg_temp.product('pu-carton', 'Soap', 'Pcs', 12000, now() + interval '1 minute'),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('4.5b relabelling a stocked product is allowed',
+  pg_temp.verdict('product', 'pu-carton') = 'APPLIED:'
+  AND (SELECT pack_units_json FROM pos_products
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-carton') LIKE '%Pcs%',
+  pg_temp.verdict('product', 'pu-carton'));
+
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'product', 'pu-empty',
+  pg_temp.product('pu-empty', 'Bare', 'Piece', 6000, now()),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('4.5c factor change without stock is applied',
+  pg_temp.verdict('product', 'pu-empty') = 'APPLIED:'
+  AND (SELECT pack_units_json FROM pos_products
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-empty') LIKE '%6000%',
+  pg_temp.verdict('product', 'pu-empty'));
+
+-- ================================================================= 4.6 ====
+INSERT INTO sales (id, customer_id, receipt_number, cashier_id, device_id,
+  shift_id, payment_method, subtotal_minor_units, discount_minor_units,
+  total_minor_units, amount_paid_minor_units, change_minor_units, status,
+  created_at)
+VALUES ('pu-sale-mu', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'PU-MU-1', 'pu-owner', 'fp-pu1', 'pu-shift',
+        'CASH', 29000, 0, 29000, 29000, 0, 'COMPLETED', now());
+INSERT INTO sale_items (id, customer_id, sale_id, product_id,
+  product_name_snapshot, unit_price_snapshot_minor_units, quantity_text,
+  billing_quantity_milliunits, unit_factor_milliunits, line_total_minor_units)
+VALUES
+  ('pu-mu-1', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-sale-mu', 'pu-carton', 'Soap', 12000, '2', 2000,
+   12000, 24000),
+  ('pu-mu-2', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-sale-mu', 'pu-carton', 'Soap', 1000, '5', 5000,
+   1000, 5000);
+SELECT pg_temp.expect_true('4.6 2 Carton(12) + 5 Piece = 29 smallest units',
+  (SELECT (e->>'qty')::bigint = 29000 AND e->>'unit' = 'Pcs'
+     FROM jsonb_array_elements(public.pos_product_summary('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', NULL, NULL)) e
+    WHERE e->>'product_name_snapshot' = 'Soap'),
+  public.pos_product_summary('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', NULL, NULL)::text);
+
+ROLLBACK;

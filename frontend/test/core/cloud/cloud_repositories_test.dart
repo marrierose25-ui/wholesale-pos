@@ -40,6 +40,62 @@ Product _product({String id = 'p1', bool active = true}) => Product(
 
 void main() {
   group('CloudApiClient', () {
+    test(
+      'a revoked session drops the token and tells the shell (WEB-03)',
+      () async {
+        var notified = 0;
+        final api =
+            CloudApiClient(
+                url: 'https://example.invalid/pos-api',
+                client: MockClient(
+                  (req) async => http.Response(
+                    jsonEncode({
+                      'ok': false,
+                      'error': 'Session no longer valid.',
+                    }),
+                    403,
+                  ),
+                ),
+              )
+              ..token = 'tok'
+              ..onSessionInvalid = () => notified++;
+        await expectLater(
+          api.call('list_products'),
+          throwsA(
+            isA<CloudApiException>().having(
+              (e) => e.isSessionInvalid,
+              'isSessionInvalid',
+              true,
+            ),
+          ),
+        );
+        expect(notified, 1);
+        expect(api.token, isNull);
+      },
+    );
+
+    test('other refusals keep the session (WEB-03)', () async {
+      var notified = 0;
+      final api =
+          CloudApiClient(
+              url: 'https://example.invalid/pos-api',
+              client: MockClient(
+                (req) async => http.Response(
+                  jsonEncode({'ok': false, 'error': 'Owner access required.'}),
+                  403,
+                ),
+              ),
+            )
+            ..token = 'tok'
+            ..onSessionInvalid = () => notified++;
+      await expectLater(
+        api.call('void_sale'),
+        throwsA(isA<CloudApiException>()),
+      );
+      expect(notified, 0);
+      expect(api.token, 'tok');
+    });
+
     test('call returns the decoded body on ok:true', () async {
       final rec = _Recorder()
         ..reply = (_) => http.Response('{"ok":true,"value":"x"}', 200);

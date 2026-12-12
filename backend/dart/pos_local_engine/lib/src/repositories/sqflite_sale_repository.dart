@@ -6,6 +6,7 @@ import '../sync/sync_outbox.dart';
 import 'feature_gate.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/catalog.dart';
 import 'package:pos_core/sales.dart';
 import 'package:pos_core/warehouse.dart';
 
@@ -175,6 +176,20 @@ class SqfliteSaleRepository implements SaleRepository {
     if (autoRows.isEmpty) return;
     final autoStoreIds = autoRows.map((r) => r['id'] as String).toSet();
 
+    // PK-01: build every qualifying line first, in the unit the cashier sold
+    // (assumption A5), so a sale with nothing to pick writes no empty header.
+    final lines = <({SaleItem item, int qty, String? unit})>[];
+    for (final item in sale.items) {
+      final storeId = item.stockStoreId;
+      if (storeId == null || !autoStoreIds.contains(storeId)) continue;
+      final billed = item.billingQuantityMilliunits;
+      if (billed == null || billed <= 0) continue;
+      final pick = await _pickQuantityFor(txn, item, billed);
+      if (pick.qty <= 0) continue;
+      lines.add((item: item, qty: pick.qty, unit: pick.unit));
+    }
+    if (lines.isEmpty) return;
+
     final now = DateTime.now();
     final nowText = now.toIso8601String();
     final picklistId = const Uuid().v4();
@@ -203,24 +218,16 @@ class SqfliteSaleRepository implements SaleRepository {
       )).single,
     );
 
-    for (final item in sale.items) {
-      final storeId = item.stockStoreId;
-      if (storeId == null || !autoStoreIds.contains(storeId)) continue;
-      final billed = item.billingQuantityMilliunits;
-      if (billed == null || billed <= 0) continue;
-      // Whole billed units to pick — the same quantity the cashier sold,
-      // rounded half up like every other quantity conversion.
-      final requestedQty = (billed + 500) ~/ 1000;
-      if (requestedQty <= 0) continue;
-      final unit = await _productUnitLabel(txn, item.productId);
+    for (final line in lines) {
+      final item = line.item;
       final itemId = const Uuid().v4();
       await txn.insert('picklist_items', {
         'id': itemId,
         'picklist_id': picklistId,
         'product_name': item.productNameSnapshot,
-        'requested_qty': requestedQty,
+        'requested_qty': line.qty,
         'taken_qty': 0,
-        'unit': unit,
+        'unit': line.unit,
         'unit_price_minor_units': item.unitPriceSnapshotMinorUnits,
         'line_total_minor_units': item.lineTotalMinorUnits,
         'updated_at': nowText,
@@ -240,23 +247,131 @@ class SqfliteSaleRepository implements SaleRepository {
     }
   }
 
-  /// Best-effort unit label for an auto-picklist line: the product's selling
-  /// (biggest) unit. Pack-unit-billed lines keep the count the cashier sold;
-  /// the label is display-only on the picklist.
-  static Future<String?> _productUnitLabel(
+  /// PK-02: a voided sale must not still be picked and shipped. Every
+  /// open picklist generated for it (PENDING or PARTIAL) is cancelled the way
+  /// the warehouse cancels any list — header and lines tombstoned with
+  /// `deleted_at` and queued for sync — because picklists have no separate
+  /// cancelled status. A list the warehouse already COMPLETED is left as the
+  /// record of goods that left, and the owner gets an audit row instead.
+  /// Manual picklists (no sale_id) are never touched.
+  static Future<void> _cancelSaleLinkedPicklists(
     Transaction txn,
-    String productId,
+    String saleId,
+    String actorUserId,
+  ) async {
+    final lists = await txn.query(
+      'picklists',
+      columns: ['id', 'status'],
+      where: 'sale_id = ? AND deleted_at IS NULL',
+      whereArgs: [saleId],
+    );
+    if (lists.isEmpty) return;
+    final nowText = DateTime.now().toIso8601String();
+    for (final list in lists) {
+      final listId = list['id'] as String;
+      if (list['status'] == Picklist.statusCompleted) {
+        await txn.insert('audit_logs', {
+          'id': const Uuid().v4(),
+          'user_id': actorUserId,
+          'action': 'VOIDED_SALE_PICKLIST_COMPLETED',
+          'details':
+              'Voided sale $saleId had a completed picklist $listId: '
+              'the goods were already picked.',
+          'created_at': nowText,
+        });
+        continue;
+      }
+      final items = await txn.query(
+        'picklist_items',
+        columns: ['id'],
+        where: 'picklist_id = ? AND deleted_at IS NULL',
+        whereArgs: [listId],
+      );
+      for (final item in items) {
+        final itemId = item['id'] as String;
+        await txn.update(
+          'picklist_items',
+          {'deleted_at': nowText, 'updated_at': nowText},
+          where: 'id = ?',
+          whereArgs: [itemId],
+        );
+        await SyncOutbox.upsertRow(
+          txn,
+          entityType: SyncEntities.picklistItem,
+          entityId: itemId,
+          row: (await txn.query(
+            'picklist_items',
+            where: 'id = ?',
+            whereArgs: [itemId],
+            limit: 1,
+          )).single,
+        );
+      }
+      await txn.update(
+        'picklists',
+        {'deleted_at': nowText, 'updated_at': nowText},
+        where: 'id = ?',
+        whereArgs: [listId],
+      );
+      await SyncOutbox.upsertRow(
+        txn,
+        entityType: SyncEntities.picklist,
+        entityId: listId,
+        row: (await txn.query(
+          'picklists',
+          where: 'id = ?',
+          whereArgs: [listId],
+          limit: 1,
+        )).single,
+      );
+    }
+  }
+
+  /// PK-01 (assumption A5): what the warehouse picks for one sale line.
+  ///
+  /// The label is the unit the line was billed in — found by matching the
+  /// line's `unit_factor_milliunits` against the product's unit chain — so
+  /// selling 12 Piece of a carton product asks for "12 Piece", never
+  /// "12 Carton". A whole number of billed units is picked as is. A fraction
+  /// (1.5 Carton, 0.3 kg) is converted to the smallest unit with the same
+  /// half-up rounding as the stock deduction, then rounded UP to a whole
+  /// smallest unit so the picker never under-picks.
+  static Future<({int qty, String? unit})> _pickQuantityFor(
+    Transaction txn,
+    SaleItem item,
+    int billed,
   ) async {
     final rows = await txn.query(
       'products',
-      columns: ['unit'],
+      columns: ['unit', 'pack_units_json'],
       where: 'id = ?',
-      whereArgs: [productId],
+      whereArgs: [item.productId],
       limit: 1,
     );
-    if (rows.isEmpty) return null;
-    final unit = rows.single['unit'] as String?;
-    return (unit == null || unit.trim().isEmpty) ? null : unit;
+    String? labelOf(String? raw) =>
+        (raw == null || raw.trim().isEmpty) ? null : raw;
+    final factor = item.unitFactorMilliunits ?? 1000;
+    if (rows.isEmpty) {
+      return (qty: (billed + 999) ~/ 1000, unit: null);
+    }
+    final biggest = rows.single['unit'] as String?;
+    final packUnits = Product.packUnitsFromJson(rows.single['pack_units_json']);
+    final count = packUnits.length + 1;
+    String? labelAt(int i) =>
+        labelOf(i <= 0 ? biggest : packUnits[i - 1].unit);
+    final smallestLabel = labelAt(count - 1);
+    int? billedIndex;
+    for (var i = 0; i < count; i++) {
+      if (Product.unitFactorMilliunitsForChain(i, packUnits) == factor) {
+        billedIndex = i;
+        break;
+      }
+    }
+    if (billed % 1000 == 0 && billedIndex != null) {
+      return (qty: billed ~/ 1000, unit: labelAt(billedIndex));
+    }
+    final base = baseMilliunitsFor(billed, item.unitFactorMilliunits);
+    return (qty: (base + 999) ~/ 1000, unit: smallestLabel);
   }
 
   static void _validateLineItem(SaleItem item) {
@@ -709,6 +824,7 @@ class SqfliteSaleRepository implements SaleRepository {
       // The void is authoritative locally but the cloud must re-verify the
       // owner through pos-api (Stage 4.1): record the pending transition in
       // the same transaction so it survives restarts until authorized.
+      await _cancelSaleLinkedPicklists(txn, saleId, userId);
       await PendingOwnerActions.record(
         txn,
         kind: PendingOwnerActions.voidSale,
@@ -1038,6 +1154,7 @@ class SqfliteSaleRepository implements SaleRepository {
         'details': 'Void request $requestId approved for sale $saleId.',
         'created_at': now,
       });
+      await _cancelSaleLinkedPicklists(txn, saleId, ownerId);
       await _enqueueSale(txn, saleId);
       await _enqueueVoidRequest(txn, requestId);
       await PendingOwnerActions.record(

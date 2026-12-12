@@ -39,6 +39,13 @@ class CloudApiClient {
   /// never need it).
   String deviceId;
 
+  /// Called once per refused call when the server says this session is no
+  /// longer valid (the account was disabled or deleted, or its tokens were
+  /// revoked). The token is dropped first, so the shell only has to show the
+  /// login screen. Detection lives here, on the structured response, so no
+  /// caller string-matches error messages (WEB-03).
+  void Function()? onSessionInvalid;
+
   CloudApiClient({
     String? url,
     http.Client? client,
@@ -91,11 +98,16 @@ class CloudApiClient {
       throw CloudApiException('Unexpected response from server.');
     }
     if (decoded['ok'] == true) return decoded;
-    throw CloudApiException(
+    final error = CloudApiException(
       (decoded['error'] as String?) ?? 'Request failed.',
       statusCode: res.statusCode,
       response: decoded,
     );
+    if (error.isSessionInvalid && headers.containsKey('Authorization')) {
+      token = null;
+      onSessionInvalid?.call();
+    }
+    throw error;
   }
 }
 
@@ -107,6 +119,16 @@ class CloudApiException implements Exception {
   final Map<String, dynamic>? response;
 
   CloudApiException(this.message, {this.statusCode, this.response});
+
+  /// The server's refusal for a bearer token whose account is gone, disabled
+  /// or revoked (`pos-api` shared/authorization.ts), or for a missing session.
+  /// The signed-in user must sign in again; retrying cannot succeed.
+  bool get isSessionInvalid =>
+      (statusCode == 403 && message == sessionInvalidMessage) ||
+      (statusCode == 401 && message == notSignedInMessage);
+
+  static const String sessionInvalidMessage = 'Session no longer valid.';
+  static const String notSignedInMessage = 'Not signed in.';
   @override
   String toString() => message;
 }

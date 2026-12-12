@@ -143,8 +143,11 @@ class Product {
     // of it fit inside the unit above (factorMilliunits / 1000).
     var factor = 1000;
     for (var k = count - 1; k > clamped; k--) {
+      // MU-06: a tiny factor (0.0001) would round a level to 0 and make
+      // every bigger unit worth nothing; clamp each level to at least 1.
       factor =
           (factor * packUnits[k - 1].factorMilliunits + 500) ~/ 1000;
+      if (factor < 1) factor = 1;
     }
     return factor;
   }
@@ -163,6 +166,7 @@ class Product {
     if (configured != null) return configured;
     final perBilled = unitFactorMilliunitsAt(clamped);
     final perBiggest = unitFactorMilliunitsAt(0);
+    if (perBiggest == 0) return 0;
     return (sellingPriceMinorUnits * perBilled + perBiggest ~/ 2) ~/
         perBiggest;
   }

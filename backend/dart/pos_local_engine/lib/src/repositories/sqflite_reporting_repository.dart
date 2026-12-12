@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/catalog.dart';
 import 'package:pos_core/register.dart';
 import 'feature_gate.dart';
 import 'sqflite_shift_repository.dart';
@@ -174,11 +175,23 @@ class SqfliteReportingRepository implements ReportingRepository {
     final rangeClause = period == null
         ? ''
         : ' AND sales.created_at >= ? AND sales.created_at < ?';
-    return _db.rawQuery('''
+    // MU-03: lines billed in different units of one product (2 Carton +
+    // 5 Piece) are summed in smallest-unit milliunits, never as raw billed
+    // quantities, and the total is labelled with the smallest unit.
+    final rows = await _db.rawQuery('''
       SELECT si.product_name_snapshot,
-        COALESCE(SUM(si.billing_quantity_milliunits), 0) AS total_qty_milliunits,
+        COALESCE(SUM(
+          CASE
+            WHEN si.billing_quantity_milliunits IS NULL THEN 0
+            WHEN COALESCE(si.unit_factor_milliunits, 1000) IN (0, 1000)
+              THEN si.billing_quantity_milliunits
+            ELSE (si.billing_quantity_milliunits
+                  * si.unit_factor_milliunits + 500) / 1000
+          END
+        ), 0) AS total_qty_milliunits,
         COUNT(*) AS line_count,
-        SUM(si.line_total_minor_units) AS total_revenue
+        SUM(si.line_total_minor_units) AS total_revenue,
+        MAX(si.product_id) AS product_id
       FROM sale_items si
       JOIN sales ON si.sale_id = sales.id
       WHERE sales.status = 'COMPLETED'
@@ -187,6 +200,39 @@ class SqfliteReportingRepository implements ReportingRepository {
       GROUP BY si.product_name_snapshot
       ORDER BY total_revenue DESC
     ''', rangeArgs);
+    final productIds = {
+      for (final row in rows)
+        if (row['product_id'] != null) row['product_id'] as String,
+    };
+    final units = <String, String>{};
+    if (productIds.isNotEmpty) {
+      final placeholders = List.filled(productIds.length, '?').join(',');
+      final products = await _db.query(
+        'products',
+        columns: ['id', 'unit', 'pack_units_json'],
+        where: 'id IN ($placeholders)',
+        whereArgs: productIds.toList(),
+      );
+      for (final product in products) {
+        final packUnits = Product.packUnitsFromJson(product['pack_units_json']);
+        final smallest = packUnits.isEmpty
+            ? product['unit'] as String?
+            : packUnits.last.unit;
+        if (smallest != null && smallest.trim().isNotEmpty) {
+          units[product['id'] as String] = smallest;
+        }
+      }
+    }
+    return [
+      for (final row in rows)
+        {
+          'product_name_snapshot': row['product_name_snapshot'],
+          'total_qty_milliunits': row['total_qty_milliunits'],
+          'line_count': row['line_count'],
+          'total_revenue': row['total_revenue'],
+          'unit': units[row['product_id']],
+        },
+    ];
   }
 
   @override

@@ -31,6 +31,7 @@ class SqfliteProductRepository implements ProductRepository {
   Future<void> update(Product product) async {
     await _db.transaction((txn) async {
       await _ensureNameIsUnique(txn, product.name, excludeId: product.id);
+      await _refuseUnitChainChangeWithStock(txn, product);
       await txn.update(
         'products',
         product.toMap(),
@@ -39,6 +40,53 @@ class SqfliteProductRepository implements ProductRepository {
       );
       await _enqueue(txn, product.id);
     });
+  }
+
+  /// Message shown when a unit-size change is refused (MU-02).
+  static const String unitChainLockedMessage =
+      'This product already has stock or transaction history, so its unit '
+      'sizes cannot be changed.';
+
+  /// MU-02: a product's conversion chain (how many of each unit fit in the
+  /// one above) may not change once stock or movement history exists,
+  /// because every stored quantity is in smallest-unit milliunits and would
+  /// silently mean a different amount. Relabelling a unit without changing
+  /// a factor stays allowed, matching the product wizard's rule. Checked in
+  /// the same transaction as the write, so the UI check is not the only gate.
+  static Future<void> _refuseUnitChainChangeWithStock(
+    DatabaseExecutor txn,
+    Product product,
+  ) async {
+    final rows = await txn.query(
+      'products',
+      columns: ['pack_units_json'],
+      where: 'id = ?',
+      whereArgs: [product.id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final before = [
+      for (final unit in Product.packUnitsFromJson(rows.single['pack_units_json']))
+        unit.factorMilliunits,
+    ];
+    final after = [for (final unit in product.packUnits) unit.factorMilliunits];
+    final same = before.length == after.length &&
+        Iterable<int>.generate(before.length).every(
+          (i) => before[i] == after[i],
+        );
+    if (same) return;
+    final stock = await txn.rawQuery(
+      'SELECT 1 FROM store_inventory '
+      'WHERE product_id = ? AND on_hand_milliunits <> 0 LIMIT 1',
+      [product.id],
+    );
+    final moves = stock.isNotEmpty
+        ? stock
+        : await txn.rawQuery(
+            'SELECT 1 FROM stock_movements WHERE product_id = ? LIMIT 1',
+            [product.id],
+          );
+    if (moves.isNotEmpty) throw StateError(unitChainLockedMessage);
   }
 
   /// Queues the saved name for the cloud, inside the caller's transaction.

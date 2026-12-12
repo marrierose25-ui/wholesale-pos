@@ -646,11 +646,13 @@ async function push(
       ignoreDuplicates: !mutable,
     });
     if (ins.error) {
+      // SEC-07: raw Postgres text stays in the server log, keyed by entry.
+      console.error("sync push store failed:", entryId, ins.error.message);
       results.push({
         entryId,
         entityId,
         status: "failed",
-        error: ins.error.message,
+        error: "STORE_FAILED",
       });
       continue;
     }
@@ -670,11 +672,12 @@ async function push(
         .eq("entity_id", entityId)
         .eq("apply_status", "PENDING");
       if (up.error) {
+        console.error("sync push refresh failed:", entryId, up.error.message);
         results.push({
           entryId,
           entityId,
           status: "failed",
-          error: up.error.message,
+          error: "STORE_FAILED",
         });
         continue;
       }
@@ -696,13 +699,19 @@ async function push(
     });
     if (error) {
       // The entries are safely stored; report them retryable so the client
-      // keeps its outbox until the apply path works again.
+      // keeps its outbox until the apply path works again. SEC-07: the raw
+      // database error is logged, never returned.
+      console.error(
+        "sync push apply failed:",
+        staged.map((s) => s.entryId).join(","),
+        error.message,
+      );
       for (const s of staged) {
         results.push({
           entryId: s.entryId,
           entityId: s.entityId,
           status: "failed",
-          error: error.message,
+          error: "APPLY_FAILED",
         });
       }
     } else {

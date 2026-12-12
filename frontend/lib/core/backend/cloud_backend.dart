@@ -48,7 +48,13 @@ class CloudBackend extends AppBackend {
     // in CloudApiClient) so the server scopes the open drawer + receipt stream
     // per device under a shared, live-synced tenant (audit D1).
     _api.deviceId = _deviceId;
+    _api.onSessionInvalid = () => _sessionInvalidated.value++;
   }
+
+  final ValueNotifier<int> _sessionInvalidated = ValueNotifier<int>(0);
+
+  @override
+  Listenable get sessionInvalidated => _sessionInvalidated;
 
   String _resolveDeviceId() {
     final existing = webRead(_deviceKey);
