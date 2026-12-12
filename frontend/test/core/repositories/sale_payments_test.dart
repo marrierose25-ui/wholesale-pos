@@ -35,6 +35,12 @@ void main() {
       'opened_at': DateTime.now().toIso8601String(),
     });
     await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
+    // CR-06: a loan needs a live debtor, so the shared fixture carries one.
+    await db.insert('pos_customers', {
+      'id': 'cust-1',
+      'name': 'Abebe',
+      'created_at': DateTime.now().toIso8601String(),
+    });
   });
 
   tearDown(() async {
@@ -50,6 +56,7 @@ void main() {
     int change = 0,
     List<SalePayment> payments = const [],
     int totalMinorUnits = 5000,
+    String? customerId,
   }) {
     return Sale(
       id: id,
@@ -57,6 +64,7 @@ void main() {
       cashierId: 'user-1',
       deviceId: 'device-1',
       shiftId: 'shift-1',
+      customerId: customerId,
       paymentMethod: paymentMethod,
       subtotalMinorUnits: totalMinorUnits,
       discountMinorUnits: 0,
@@ -99,6 +107,7 @@ void main() {
       paymentMethod: 'MIXED',
       amountPaid: 3000,
       items: oneItem('sale-mixed'),
+      customerId: 'cust-1',
       payments: [
         pay('sale-mixed', 'CASH', 2000),
         pay('sale-mixed', 'BANK', 1000),
@@ -137,6 +146,7 @@ void main() {
       amountPaid: 5000,
       items: oneItem('sale-loan'),
       payments: [pay('sale-loan', 'LOAN', 5000)],
+      customerId: 'cust-1',
     );
     await repository.saveSale(sale);
 
@@ -152,6 +162,7 @@ void main() {
       paymentMethod: 'MIXED',
       amountPaid: 3000,
       items: oneItem('sale-bad-sum'),
+      customerId: 'cust-1',
       payments: [
         pay('sale-bad-sum', 'CASH', 2000),
         pay('sale-bad-sum', 'LOAN', 2000), // sums to 4000 != 5000
@@ -169,6 +180,7 @@ void main() {
       paymentMethod: 'MIXED',
       amountPaid: 6000,
       items: oneItem('sale-over'),
+      customerId: 'cust-1',
       payments: [
         pay('sale-over', 'CASH', 4000),
         pay('sale-over', 'BANK', 2000),
@@ -232,6 +244,7 @@ void main() {
       paymentMethod: 'MIXED',
       amountPaid: 2000,
       items: oneItem('sale-sync'),
+      customerId: 'cust-1',
       payments: [
         pay('sale-sync', 'CASH', 2000),
         pay('sale-sync', 'LOAN', 3000),
@@ -255,6 +268,7 @@ void main() {
         paymentMethod: 'MIXED',
         amountPaid: 2000,
         items: oneItem('sale-r1'),
+        customerId: 'cust-1',
         payments: [
           pay('sale-r1', 'CASH', 2000),
           pay('sale-r1', 'LOAN', 3000),
@@ -279,5 +293,71 @@ void main() {
     expect(stats['cash_revenue'], 7000);
     expect(stats['revenue'], 7000);
     expect(stats['sales_count'], 2);
+  });
+
+  // CR-06: a mixed sale must carry its split, and any loan needs a debtor.
+  test('rejects a MIXED sale with no payment rows', () async {
+    final sale = buildSale(
+      id: 'sale-mixed-empty',
+      receiptNumber: 'REC-MIX-EMPTY',
+      paymentMethod: 'MIXED',
+      amountPaid: 0,
+      items: oneItem('sale-mixed-empty'),
+    );
+    await expectLater(repository.saveSale(sale), throwsException);
+    expect(await db.query('sales'), isEmpty);
+    expect(await db.query('sale_payments'), isEmpty);
+    expect(await db.query('sync_outbox'), isEmpty);
+  });
+
+  test('rejects a LOAN sale with no customer', () async {
+    final sale = buildSale(
+      id: 'sale-loan-nocust',
+      receiptNumber: 'REC-LOAN-NOCUST',
+      paymentMethod: 'LOAN',
+      amountPaid: 5000,
+      items: oneItem('sale-loan-nocust'),
+      payments: [pay('sale-loan-nocust', 'LOAN', 5000)],
+    );
+    await expectLater(repository.saveSale(sale), throwsException);
+    expect(await db.query('sales'), isEmpty);
+    expect(await db.query('sale_payments'), isEmpty);
+    expect(await db.query('sync_outbox'), isEmpty);
+  });
+
+  test('rejects a LOAN sale naming a deleted customer', () async {
+    await db.update(
+      'pos_customers',
+      {'deleted_at': DateTime.now().toIso8601String()},
+      where: 'id = ?',
+      whereArgs: ['cust-1'],
+    );
+    final sale = buildSale(
+      id: 'sale-loan-deleted',
+      receiptNumber: 'REC-LOAN-DEL',
+      paymentMethod: 'LOAN',
+      amountPaid: 5000,
+      items: oneItem('sale-loan-deleted'),
+      payments: [pay('sale-loan-deleted', 'LOAN', 5000)],
+      customerId: 'cust-1',
+    );
+    await expectLater(repository.saveSale(sale), throwsException);
+    expect(await db.query('sales'), isEmpty);
+  });
+
+  test('rejects a MIXED sale whose loan part has no customer', () async {
+    final sale = buildSale(
+      id: 'sale-mixed-nocust',
+      receiptNumber: 'REC-MIX-NOCUST',
+      paymentMethod: 'MIXED',
+      amountPaid: 3000,
+      items: oneItem('sale-mixed-nocust'),
+      payments: [
+        pay('sale-mixed-nocust', 'CASH', 3000),
+        pay('sale-mixed-nocust', 'LOAN', 2000),
+      ],
+    );
+    await expectLater(repository.saveSale(sale), throwsException);
+    expect(await db.query('sales'), isEmpty);
   });
 }

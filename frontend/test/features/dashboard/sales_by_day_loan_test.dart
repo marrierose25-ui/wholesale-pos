@@ -48,6 +48,11 @@ void main() {
       'opened_at': now,
     });
     await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
+    await db.insert('pos_customers', {
+      'id': 'cust-1',
+      'name': 'Abebe',
+      'created_at': now,
+    });
   });
 
   tearDown(() async {
@@ -59,6 +64,7 @@ void main() {
     required int totalMinorUnits,
     required String paymentMethod,
     required String product,
+    String? customerId,
   }) async {
     await repo.saveSale(
       Sale(
@@ -67,6 +73,7 @@ void main() {
         cashierId: 'u-1',
         deviceId: 'device-1',
         shiftId: 'shift-1',
+        customerId: customerId,
         paymentMethod: paymentMethod,
         subtotalMinorUnits: totalMinorUnits,
         discountMinorUnits: 0,
@@ -114,6 +121,7 @@ void main() {
         totalMinorUnits: 5000,
         paymentMethod: 'LOAN',
         product: 'Flour',
+        customerId: 'cust-1',
       );
 
       // Both are recorded and retrievable as completed sales.

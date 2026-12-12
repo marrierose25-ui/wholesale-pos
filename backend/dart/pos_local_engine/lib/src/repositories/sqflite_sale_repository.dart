@@ -71,6 +71,10 @@ class SqfliteSaleRepository implements SaleRepository {
       }
       if (sale.payments.isNotEmpty) {
         _validatePayments(sale);
+      } else if (sale.paymentMethod == 'MIXED') {
+        // CR-06: a mixed sale is defined by its split. Without payment rows
+        // there is nothing allocating the total across cash/bank/loan.
+        throw Exception('A mixed sale needs at least one payment row.');
       } else if ((sale.paymentMethod == 'CASH' &&
               (sale.amountPaidMinorUnits < sale.totalMinorUnits ||
                   sale.changeMinorUnits !=
@@ -82,6 +86,30 @@ class SqfliteSaleRepository implements SaleRepository {
               (sale.amountPaidMinorUnits != sale.totalMinorUnits ||
                   sale.changeMinorUnits != 0))) {
         throw Exception('Sale totals do not match the line items or payment.');
+      }
+      // CR-06: any loan amount — a whole LOAN sale or the loan part of a MIXED
+      // one — is money owed by a named debtor, so it needs a live customer row
+      // in this same transaction.
+      final loanMinorUnits = sale.payments.isNotEmpty
+          ? sale.payments
+                .where((p) => p.method == 'LOAN')
+                .fold<int>(0, (sum, p) => sum + p.amountMinorUnits)
+          : (sale.paymentMethod == 'LOAN' ? sale.totalMinorUnits : 0);
+      if (loanMinorUnits > 0) {
+        final customerId = sale.customerId;
+        if (customerId == null || customerId.trim().isEmpty) {
+          throw Exception('A credit sale needs a customer.');
+        }
+        final customer = await txn.query(
+          'pos_customers',
+          columns: ['id'],
+          where: 'id = ? AND deleted_at IS NULL',
+          whereArgs: [customerId],
+          limit: 1,
+        );
+        if (customer.isEmpty) {
+          throw Exception('A credit sale needs an existing customer.');
+        }
       }
       await txn.insert('sales', sale.toMap());
 
@@ -275,6 +303,80 @@ class SqfliteSaleRepository implements SaleRepository {
   /// amount-paid/change fields keep their per-method contract: CASH records
   /// the tendered amount with change, MIXED records the collected cash+bank
   /// with no change, BANK/LOAN settle for the total as before.
+  /// CR-08: voiding a sale that already has repayments against it would leave
+  /// the customer with a negative balance while the collected money stays in
+  /// the drawer. Refuse it inside the same transaction as the void.
+  static Future<void> _refuseVoidThatLeavesNegativeBalance(
+    DatabaseExecutor txn,
+    Map<String, Object?> sale,
+  ) async {
+    final customerId = sale['customer_id'] as String?;
+    if (customerId == null || customerId.isEmpty) return;
+    final loan = await _saleLoanMinorUnits(txn, sale);
+    if (loan <= 0) return;
+    final outstanding = await _customerOutstandingMinorUnits(txn, customerId);
+    if (outstanding - loan < 0) {
+      throw Exception(
+        "This sale has repayments against it. Settle the customer's balance "
+        'before voiding.',
+      );
+    }
+  }
+
+  /// The loan part of one sale: its LOAN tender rows when the split is
+  /// recorded, otherwise the whole total for a legacy LOAN sale.
+  static Future<int> _saleLoanMinorUnits(
+    DatabaseExecutor txn,
+    Map<String, Object?> sale,
+  ) async {
+    final payments = await txn.query(
+      'sale_payments',
+      columns: ['amount_minor_units'],
+      where: "sale_id = ? AND method = 'LOAN'",
+      whereArgs: [sale['id']],
+    );
+    if (payments.isNotEmpty) {
+      return payments.fold<int>(
+        0,
+        (sum, row) => sum + (row['amount_minor_units'] as int),
+      );
+    }
+    return sale['payment_method'] == 'LOAN'
+        ? (sale['total_minor_units'] as int? ?? 0)
+        : 0;
+  }
+
+  /// What the customer still owes: the loan parts of their COMPLETED sales
+  /// minus every repayment collected.
+  static Future<int> _customerOutstandingMinorUnits(
+    DatabaseExecutor txn,
+    String customerId,
+  ) async {
+    final debtRows = await txn.rawQuery(
+      '''
+      SELECT COALESCE(SUM(
+        CASE
+          WHEN EXISTS (SELECT 1 FROM sale_payments p WHERE p.sale_id = s.id)
+            THEN COALESCE((SELECT SUM(p.amount_minor_units) FROM sale_payments p
+                           WHERE p.sale_id = s.id AND p.method = 'LOAN'), 0)
+          WHEN s.payment_method = 'LOAN' THEN s.total_minor_units
+          ELSE 0
+        END), 0) AS debt
+      FROM sales s
+      WHERE s.customer_id = ? AND s.status = 'COMPLETED'
+      ''',
+      [customerId],
+    );
+    final repaidRows = await txn.rawQuery(
+      'SELECT COALESCE(SUM(cash_minor_units + bank_minor_units), 0) AS repaid '
+      'FROM credit_repayments WHERE customer_id = ?',
+      [customerId],
+    );
+    final debt = (debtRows.first['debt'] as num).toInt();
+    final repaid = (repaidRows.first['repaid'] as num).toInt();
+    return debt - repaid;
+  }
+
   static void _validatePayments(Sale sale) {
     final seen = <String>{};
     var allocated = 0;
@@ -523,6 +625,7 @@ class SqfliteSaleRepository implements SaleRepository {
       if (saleMaps.first['status'] == 'VOIDED') {
         throw Exception('Sale is already voided');
       }
+      await _refuseVoidThatLeavesNegativeBalance(txn, saleMaps.first);
 
       final users = await txn.query(
         'users',
@@ -877,6 +980,7 @@ class SqfliteSaleRepository implements SaleRepository {
       if (saleMaps.first['status'] == 'VOIDED') {
         throw Exception('Sale is already voided');
       }
+      await _refuseVoidThatLeavesNegativeBalance(txn, saleMaps.first);
       final activeShifts = await txn.query(
         'shifts',
         columns: ['id'],

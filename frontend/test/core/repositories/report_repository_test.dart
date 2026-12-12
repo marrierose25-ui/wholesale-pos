@@ -35,6 +35,11 @@ void main() {
       'opened_at': DateTime.now().toIso8601String(),
     });
     await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
+    await db.insert('pos_customers', {
+      'id': 'cust-1',
+      'name': 'Abebe',
+      'created_at': DateTime.now().toIso8601String(),
+    });
   });
 
   tearDown(() async {
@@ -47,6 +52,7 @@ void main() {
     required DateTime createdAt,
     String product = 'Sugar',
     String paymentMethod = 'CASH',
+    String? customerId,
   }) async {
     await repository.saveSale(
       Sale(
@@ -55,6 +61,7 @@ void main() {
         cashierId: 'cashier-1',
         deviceId: 'device-1',
         shiftId: 'shift-1',
+        customerId: customerId,
         paymentMethod: paymentMethod,
         subtotalMinorUnits: totalMinorUnits,
         discountMinorUnits: 0,
@@ -111,6 +118,7 @@ void main() {
         createdAt: DateTime.now(),
         paymentMethod: 'LOAN',
         product: 'Flour',
+        customerId: 'cust-1',
       );
 
       // The loan is a real, retrievable sale.
