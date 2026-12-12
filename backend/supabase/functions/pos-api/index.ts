@@ -105,6 +105,7 @@ export const ACTIONS: Record<string, Handler> = {
   // Sales
   next_receipt_number: (db, ctx) => sales.nextReceiptNumber(db, ctx),
   insert_sale: sales.insertSale,
+  get_sale: sales.getSale,
   search_sales: sales.searchSales,
   void_sale: sales.voidSale,
   request_void: sales.requestVoid,

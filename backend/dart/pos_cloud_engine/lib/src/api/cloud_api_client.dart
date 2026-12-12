@@ -84,9 +84,10 @@ class CloudApiClient {
           .post(Uri.parse(url), headers: headers, body: jsonEncode(payload))
           .timeout(const Duration(seconds: 20));
     } catch (_) {
-      // A dropped connection looks identical to a server error to the caller;
-      // the message tells them to retry, which is the correct next step.
-      throw CloudApiException('Could not reach the server.');
+      // A timeout or a dropped connection: the server may or may not have
+      // acted on the request. Callers that write must check before retrying
+      // (WEB-01); everyone else can treat it as any other failure.
+      throw CloudApiTimeoutException();
     }
     final dynamic decoded;
     try {
@@ -131,6 +132,13 @@ class CloudApiException implements Exception {
   static const String notSignedInMessage = 'Not signed in.';
   @override
   String toString() => message;
+}
+
+/// The request timed out or the connection dropped, so the outcome is
+/// unknown: the server may have committed it. A subclass so every existing
+/// `on CloudApiException` still catches it (WEB-01).
+class CloudApiTimeoutException extends CloudApiException {
+  CloudApiTimeoutException() : super('Could not reach the server.');
 }
 
 /// Serializes an instant for a `timestamptz` parameter as UTC ISO-8601.

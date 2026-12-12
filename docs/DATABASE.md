@@ -175,7 +175,7 @@ A partial unique index (`one_open_shift`) plus insert/update triggers enforce at
 - `created_at` TEXT NOT NULL (local wall clock when recorded, converted to UTC for cloud sync)
 - `synced_at` TEXT (when the sale was last pulled from cloud)
 
-**Important Note**: Offline sales are recorded with the real transaction time from `DateTime.now()` in the native application layer. When these sales are synced to the cloud, timestamps are converted to UTC format using `timestampsToUtc()`. The sync gateway transports these timestamps unchanged — it does not modify business logic timestamps.
+**Important Note**: Offline sales are recorded with the real transaction time from `DateTime.now()` in the native application layer. Every outbox payload is converted to UTC on enqueue (`SyncOutbox.payloadTimestampsToUtc`, which applies `timestampsToUtc()` to each row; a bare calendar date is left as is). On the cloud, `pos_sync_apply` books the sale and then restamps it, its `sale_payments` rows, and synced cash movements with the till's `created_at`, clamped to [cloud time − 7 days, cloud time + 10 minutes] (`20270108000000_sync_business_time.sql`, BIZ-01). A sale made offline on day D therefore reports on day D everywhere. A replayed push keeps the first booking time; a missing or unreadable device time keeps the cloud time; browser (`pos-api`) sales are booked live with the cloud time. Stock movements and audit rows keep the time the cloud recorded them.
 
 Voids are soft deletes. `voided_shift_id` attributes the cash refund to the shift that was open when the void happened; refunds fall back to the original `shift_id` for legacy voids.
 

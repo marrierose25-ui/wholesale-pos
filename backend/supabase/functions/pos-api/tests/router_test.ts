@@ -664,6 +664,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "reactivate_product",
   "next_receipt_number",
   "insert_sale",
+  "get_sale",
   "list_credit_customers",
   "list_credit_customer_credits",
   "credit_customer_balance",
@@ -797,4 +798,38 @@ Deno.test("change_password wrong guesses share the login throttle", async () => 
     if (i < 11) assertEquals(r.status, 401);
   }
   assertEquals(last, 429);
+});
+
+Deno.test("get_sale answers whether a timed-out sale was recorded", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    sales: [{
+      id: "sale-web-1",
+      customer_id: CID,
+      receipt_number: "R-9",
+      status: "COMPLETED",
+      total_minor_units: 100,
+    }, {
+      id: "sale-other-tenant",
+      customer_id: "00000000-0000-0000-0000-00000000ffff",
+      receipt_number: "R-1",
+      status: "COMPLETED",
+    }],
+  });
+  const found = await ownerCall(db, "get_sale", { sale_id: "sale-web-1" });
+  assertEquals(found.status, 200);
+  assertEquals(found.json.found, true);
+  assertEquals(found.json.receipt_number, "R-9");
+  assertEquals(found.json.total_minor_units, undefined);
+
+  const missing = await ownerCall(db, "get_sale", { sale_id: "nope" });
+  assertEquals(missing.json.found, false);
+
+  const foreign = await ownerCall(db, "get_sale", {
+    sale_id: "sale-other-tenant",
+  });
+  assertEquals(foreign.json.found, false);
+
+  const noId = await ownerCall(db, "get_sale", {});
+  assertEquals(noId.status, 400);
 });

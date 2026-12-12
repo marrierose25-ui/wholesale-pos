@@ -147,6 +147,7 @@ name, identifier, balance, or other heuristic is treated as store type.
 | -------- | ----------- | ------------- |
 | `next_receipt_number` | `(db, ctx) → Response` | Get next receipt number from counter. Atomic increment via row-level lock. |
 | `insert_sale` | `(db, ctx, body) → Response` | Create sale with line items. Handles discount, tax, payment method splitting. Inventory lines atomically deduct their selected eligible store through `pos_create_sale` + `pos_apply_stock_movement`; manual lines do not touch stock. Audit: `SALE_INSERTED`. |
+| `get_sale` | `(db, ctx, body) → Response` | WEB-01: after a timed-out `insert_sale`, reports whether the sale id exists for this tenant. Returns only `found`, `id`, `receipt_number`, `status`. Read-only, no audit. |
 | `search_sales` | `(db, ctx, body) → Response` | Search sales by date range, receipt number, customer, payment method. Paginated. Excludes demo user sales when flag set. |
 | `voidSale` | `(db, ctx, body) → Response` | Void entire sale (owner-only). Restocks items. Audit: `SALE_VOIDED`. |
 | `requestVoid` | `(db, ctx, body) → Response` | Request void from cashier (non-owner). Creates void request record for owner approval. |
@@ -243,7 +244,7 @@ must not be presented as successfully synchronized.
 | Action(s) | Required Permission(s) |
 | ----------- | ---------------------- |
 | `dashboard_summary`, `revenue_trend` | `dashboard` |
-| `list_products`, `next_receipt_number`, `insert_sale`, `request_void`, `list_sellable_stores`, `search_pos_products` | `pos` |
+| `list_products`, `next_receipt_number`, `insert_sale`, `get_sale`, `request_void`, `list_sellable_stores`, `search_pos_products` | `pos` |
 | `save_product`, `update_product`, `deactivate_product`, `reactivate_product`, `set_store_pos_deduction`, and inventory management actions | `inventory` |
 | `get_shift`, `ensure_shift`, `register_snapshot`, `open_shift`, `close_shift`, `add_cash_movement`, `shift_summary` | `register` |
 | `finance_*` | `finance` |

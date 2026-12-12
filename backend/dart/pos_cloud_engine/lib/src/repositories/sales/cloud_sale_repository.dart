@@ -39,6 +39,12 @@ class CloudSaleRepository implements SaleRepository {
         'items': sale.items.map((item) => item.toMap()).toList(),
         'payments': sale.payments.map((p) => p.toMap()).toList(),
       });
+    } on CloudApiTimeoutException {
+      // The server may have booked the sale before the connection dropped.
+      // Ask once by the id we sent; if it is there, the sale is saved and a
+      // retry would only be answered as a duplicate anyway (WEB-01).
+      if (await _saleWasRecorded(sale.id)) return;
+      rethrow;
     } on CloudApiException catch (error) {
       final response = error.response;
       if (response != null && _isInventoryConflict(response)) {
@@ -65,6 +71,15 @@ class CloudSaleRepository implements SaleRepository {
         inventoryStatus: json['inventory_status'] as String? ?? 'CONFLICT',
         conflictIds: _conflictIds(json['conflict_ids']),
       );
+    }
+  }
+
+  Future<bool> _saleWasRecorded(String saleId) async {
+    try {
+      final json = await _api.call('get_sale', {'sale_id': saleId});
+      return json['found'] == true && json['id'] == saleId;
+    } on CloudApiException {
+      return false;
     }
   }
 

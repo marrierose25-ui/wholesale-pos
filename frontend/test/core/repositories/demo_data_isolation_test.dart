@@ -347,6 +347,34 @@ void main() {
       expect(ledger.single.userName, 'owner');
     });
 
+    test('a cash movement with no user still counts (BIZ-02)', () async {
+      // Older builds and pulled rows can carry a NULL user_id. With a demo
+      // account present, `NULL NOT IN (...)` used to drop the row, so the till
+      // expected less cash than the server did.
+      await db.insert('cash_movements', {
+        'id': 'cm-null-user',
+        'shift_id': 'shift-1',
+        'user_id': null,
+        'type': 'DEPOSIT',
+        'amount_minor_units': 700,
+        'reason': 'legacy deposit',
+        'created_at': now,
+      });
+
+      final open = (await shifts.getActiveShift())!;
+      final summary = await shifts.getShiftSummary(open);
+      expect(summary['deposits'], 700);
+      expect(summary['expected_cash'], 5700);
+
+      await shifts.closeShift(open, 5700, userId: 'owner-1');
+      final closed = await db.query(
+        'shifts',
+        where: 'id = ?',
+        whereArgs: ['shift-1'],
+      );
+      expect(closed.single['expected_cash_minor_units'], 5700);
+    });
+
     test('a demo void never reaches the owner approval queue', () async {
       await sales.requestVoid('demo-1', 'demo-1', 'pressed wrong key');
       await sales.requestVoid('real-1', 'cashier-1', 'wrong price');

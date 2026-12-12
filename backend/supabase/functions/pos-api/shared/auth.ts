@@ -65,6 +65,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   reactivate_product: ["pos"],
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
+  get_sale: ["pos"],
   get_shift: ["register"],
   ensure_shift: ["register"],
   register_snapshot: ["register"],

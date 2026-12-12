@@ -1295,11 +1295,11 @@ class SqfliteSaleRepository implements SaleRepository {
       limit: 1,
     );
     if (rows.isEmpty) return;
-    await SyncOutbox.upsert(
+    await SyncOutbox.upsertRow(
       txn,
       entityType: SyncEntities.voidRequest,
       entityId: requestId,
-      payload: {'void_request': rows.first},
+      row: rows.first,
     );
   }
 

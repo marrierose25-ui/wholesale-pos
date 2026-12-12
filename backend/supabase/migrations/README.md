@@ -49,7 +49,11 @@ in `supabase_migrations.schema_migrations`.
 | `20270103000000_drawer_repayments.sql` | Drawer repayments — `pos_credit_customer_balances` excludes practice money from the derived balance; `pos_expected_cash`, `pos_shift_summary` and `pos_shift_counters` count collections as drawer money; `pos_close_shift_unchecked` includes them in the expected cash |
 | `20270104000000_picklist_unit_fixes.sql` | Picklists and multi-unit — void (direct and approved) tombstones the voided sale's open auto-picklist (completed lists kept, audited); a `pos`-only actor may sync the sale-linked PENDING auto-picklist; product sync refuses a unit-factor change once stock or movements exist; `pos_product_summary` sums in smallest units and returns `unit`. Helpers `pos_pack_factor_chain`, `pos_pack_smallest_unit`, `pos_cancel_sale_picklists` |
 
-The latest active migration is `20270104000000_picklist_unit_fixes.sql`.
+| `20270106000000_revoke_default_privileges.sql` | Default privileges (SEC-02) — revokes every `anon`/`authenticated` grant on public tables, sequences and functions, and stops new public tables/sequences/functions from granting them anything. `service_role`/`postgres` untouched. (20270105 is reserved for sticky device revocation, pending the owner's decision.) |
+| `20270107000000_security_hygiene.sql` | Session hygiene (SEC-06) — trigger `pos_users_bump_token_on_disable` bumps `token_version` when a user is deactivated or deleted by any path, so their sessions end |
+| `20270108000000_sync_business_time.sql` | Business time (BIZ-01) — `pos_sync_apply_inventory_base` restamps a newly synced sale (and its tenders) or cash movement with the till's `created_at`, clamped to [now − 7 days, now + 10 minutes] by `pos_clamp_business_time`; replays and browser sales keep the booking time |
+
+The latest active migration is `20270108000000_sync_business_time.sql`.
 
 ## Deployment and ordering safeguards
 

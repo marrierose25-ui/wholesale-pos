@@ -68,6 +68,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   reactivate_product: ["inventory"],
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
+  get_sale: ["pos"],
   // Customer credit: the directory and the repayment ledger ride the same
   // till permission as the loan sales that create the debt.
   list_credit_customers: ["pos"],

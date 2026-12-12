@@ -197,10 +197,12 @@ path. Points an auditor should note:
   when a request looks like it originates from a browser. The backend therefore
   sends a server-style `User-Agent: WholesalePOS-Sync/1.0`. Verified live: a
   POST → read-back → DELETE round-trip succeeded against the real project.
-* **Known timezone caveat.** SQLite writes timestamps as local time without an
-  offset; the cloud `timestamptz` columns interpret them as UTC. This can skew
-  "today" boundaries by the local offset and should be revisited when the reporting
-  dashboard is built (send an explicit offset or convert to UTC at enqueue).
+* **Timezones (resolved).** SQLite writes timestamps as local time without an
+  offset. Every outbox payload is converted to UTC at enqueue
+  (`SyncOutbox.payloadTimestampsToUtc`, BIZ-05), and the pull converts back to
+  the device's wall clock. Synced sales and cash movements keep the till's
+  business time, clamped to [cloud time − 7 days, cloud time + 10 minutes]
+  (`20270108000000_sync_business_time.sql`, BIZ-01).
 
 ### 8a. Mobile sync — safe default and the private-use opt-in (SUPERSEDED by §8b)
 

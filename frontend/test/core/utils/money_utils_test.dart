@@ -99,4 +99,26 @@ void main() {
       );
     });
   });
+
+  group('comma rule (UI-01)', () {
+    test('a single comma with one or two digits is a decimal comma', () {
+      expect(MoneyUtils.stringToMinorUnits('12,50'), 1250);
+      expect(MoneyUtils.stringToMinorUnits('12,5'), 1250);
+      expect(MoneyUtils.stringToMilliunits('1,5'), 1500);
+    });
+
+    test('well-formed thousands groups still work', () {
+      expect(MoneyUtils.stringToMinorUnits('1,234.50'), 123450);
+      expect(MoneyUtils.stringToMinorUnits('1,234,567'), 123456700);
+      expect(MoneyUtils.stringToMilliunits('1,500'), 1500000);
+    });
+
+    test('any other comma is invalid', () {
+      expect(MoneyUtils.stringToMinorUnits('1,23,4'), isNull);
+      expect(MoneyUtils.stringToMinorUnits('12,50.5'), isNull);
+      expect(MoneyUtils.stringToMinorUnits(',50'), isNull);
+      expect(MoneyUtils.stringToMinorUnits('1234,567'), isNull);
+      expect(MoneyUtils.stringToMilliunits('1,2345'), isNull);
+    });
+  });
 }

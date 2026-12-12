@@ -455,6 +455,136 @@ void main() {
       );
     });
 
+    Sale webSale(String id) => Sale(
+      id: id,
+      receiptNumber: 'REC-20260101-0002',
+      cashierId: 'u1',
+      deviceId: 'dev-1',
+      shiftId: 'sh1',
+      subtotalMinorUnits: 1000,
+      discountMinorUnits: 0,
+      totalMinorUnits: 1000,
+      amountPaidMinorUnits: 1000,
+      changeMinorUnits: 0,
+      createdAt: DateTime.parse('2026-01-01T09:00:00.000'),
+      items: [
+        SaleItem(
+          id: 'i-$id',
+          saleId: id,
+          productId: 'p1',
+          productNameSnapshot: 'Rice',
+          unitPriceSnapshotMinorUnits: 1000,
+          quantityText: '1',
+          billingQuantityMilliunits: 1000,
+          lineTotalMinorUnits: 1000,
+        ),
+      ],
+    );
+
+    /// A server that books every new sale id once, then (optionally) drops
+    /// the connection before answering, and answers get_sale truthfully.
+    CloudSaleRepository serverThatDrops({
+      required Set<String> booked,
+      required List<String> actions,
+      bool dropAfterBooking = true,
+      bool refuse = false,
+    }) {
+      final mock = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final action = body['action'] as String;
+        actions.add(action);
+        if (action == 'insert_sale') {
+          if (refuse) {
+            return http.Response(
+              jsonEncode({'ok': false, 'error': 'Invalid payment method.'}),
+              400,
+            );
+          }
+          final id = (body['sale'] as Map<String, dynamic>)['id'] as String;
+          final duplicate = !booked.add(id);
+          if (dropAfterBooking && !duplicate) {
+            throw http.ClientException('connection reset');
+          }
+          return http.Response(
+            jsonEncode({'ok': true, 'id': id, 'duplicate': duplicate}),
+            200,
+          );
+        }
+        if (action == 'get_sale') {
+          final id = body['sale_id'] as String;
+          return http.Response(
+            jsonEncode(
+              booked.contains(id)
+                  ? {'ok': true, 'found': true, 'id': id}
+                  : {'ok': true, 'found': false},
+            ),
+            200,
+          );
+        }
+        return http.Response('{"ok":false,"error":"unexpected"}', 400);
+      });
+      return CloudSaleRepository(
+        CloudApiClient(url: 'https://example.invalid/pos-api', client: mock),
+      );
+    }
+
+    test(
+      'a sale booked before the connection dropped counts as saved (WEB-01)',
+      () async {
+        final booked = <String>{};
+        final actions = <String>[];
+        final repo = serverThatDrops(booked: booked, actions: actions);
+
+        await repo.saveSale(webSale('s-web'));
+        // A retry of the same draft is answered as a duplicate.
+        await repo.saveSale(webSale('s-web'));
+
+        expect(booked, {'s-web'});
+        expect(actions, ['insert_sale', 'get_sale', 'insert_sale']);
+      },
+    );
+
+    test('a lost sale still reports the connection failure (WEB-01)', () async {
+      final booked = <String>{};
+      final actions = <String>[];
+      final mock = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        actions.add(body['action'] as String);
+        if (body['action'] == 'insert_sale') {
+          throw http.ClientException('connection reset');
+        }
+        return http.Response(jsonEncode({'ok': true, 'found': false}), 200);
+      });
+      final repo = CloudSaleRepository(
+        CloudApiClient(url: 'https://example.invalid/pos-api', client: mock),
+      );
+
+      await expectLater(
+        repo.saveSale(webSale('s-lost')),
+        throwsA(isA<CloudApiTimeoutException>()),
+      );
+      expect(booked, isEmpty);
+      expect(actions, ['insert_sale', 'get_sale']);
+    });
+
+    test('a server refusal is shown, with no lookup (WEB-01)', () async {
+      final actions = <String>[];
+      final repo = serverThatDrops(
+        booked: <String>{},
+        actions: actions,
+        refuse: true,
+      );
+      await expectLater(
+        repo.saveSale(webSale('s-bad')),
+        throwsA(
+          isA<CloudApiException>()
+              .having((e) => e.message, 'message', 'Invalid payment method.')
+              .having((e) => e is CloudApiTimeoutException, 'timeout', false),
+        ),
+      );
+      expect(actions, ['insert_sale']);
+    });
+
     test(
       'saveSale surfaces a preserved inventory conflict from HTTP 409',
       () async {

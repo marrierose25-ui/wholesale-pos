@@ -95,6 +95,34 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
   });
 }
 
+/**
+ * WEB-01: after a timed-out insert_sale the till cannot tell whether the
+ * server committed. It asks once by the sale id it sent; the answer says only
+ * whether that sale exists (id, receipt, status), so a till with just the
+ * `pos` tick learns nothing beyond the sale it just tried to record.
+ */
+export async function getSale(db: any, ctx: Ctx, body: any) {
+  const saleId = str(body.sale_id);
+  if (!saleId) {
+    return json({ ok: false, error: "Sale id required." }, 400);
+  }
+  const { data, error } = await db.from("sales")
+    .select("id, receipt_number, status")
+    .eq("customer_id", ctx.customerId)
+    .eq("id", saleId)
+    .limit(1);
+  if (error) return rpcFailure(error.message);
+  const row = Array.isArray(data) ? data[0] : null;
+  if (!row) return json({ ok: true, found: false });
+  return json({
+    ok: true,
+    found: true,
+    id: row.id,
+    receipt_number: row.receipt_number,
+    status: row.status,
+  });
+}
+
 export async function searchSales(db: any, ctx: Ctx, body: any) {
   let q = db.from("sales").select("*")
     .eq("customer_id", ctx.customerId).order("created_at", {
