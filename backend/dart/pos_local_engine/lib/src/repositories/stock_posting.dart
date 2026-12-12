@@ -113,10 +113,12 @@ class StockPosting {
     DatabaseExecutor txn,
     String storeId,
   ) async {
+    // INV-02: a deleted (tombstoned) store is not live: stock must never be
+    // posted into a store the owner removed.
     final rows = await txn.query(
       'stores',
       columns: ['id'],
-      where: 'id = ?',
+      where: 'id = ? AND deleted_at IS NULL',
       whereArgs: [storeId],
       limit: 1,
     );

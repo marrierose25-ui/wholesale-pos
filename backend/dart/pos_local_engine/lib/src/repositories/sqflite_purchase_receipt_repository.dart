@@ -95,7 +95,11 @@ class SqflitePurchaseReceiptRepository implements PurchaseReceiptRepository {
 
       final now = DateTime.now();
       final nowIso = now.toIso8601String();
-      final receiptDbId = receiptId ?? _uuid.v4();
+      // INV-01: write the same id the replay check above looked up, so a
+      // double post without an explicit receiptId finds the first receipt
+      // instead of booking the stock twice. A caller recording a genuinely
+      // separate receipt with identical lines must pass its own receiptId.
+      final receiptDbId = existingId;
       final operationId = 'rcpt-$receiptDbId';
 
       await txn.insert('purchase_receipts', {

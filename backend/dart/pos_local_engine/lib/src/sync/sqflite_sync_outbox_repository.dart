@@ -2,6 +2,8 @@ import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 
+import 'stock_projection.dart';
+
 /// Local SQLite implementation of [SyncOutboxRepository].
 class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
   final Database _db;
@@ -113,6 +115,29 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
   @override
   Future<void> markSynced(List<String> ids) async {
     if (ids.isEmpty) return;
+    // A quarantined stock operation that an operator recovery got applied:
+    // its movements go back to PENDING so the cloud's sequenced copies
+    // arriving in the pull reconcile with them instead of conflicting.
+    final quarantined = await _db.query(
+      'sync_outbox',
+      columns: ['id'],
+      where:
+          "status = 'quarantined' AND entity_type = ? "
+          'AND id IN (${List.filled(ids.length, '?').join(',')})',
+      whereArgs: [SyncEntities.stockOperation, ...ids],
+    );
+    if (quarantined.isNotEmpty) {
+      await _db.transaction((txn) async {
+        for (final r in quarantined) {
+          await _setStockOperationStatus(
+            txn,
+            r['id'] as String,
+            from: 'REJECTED',
+            to: 'PENDING',
+          );
+        }
+      });
+    }
     final placeholders = List.filled(ids.length, '?').join(',');
     await _db.update(
       'sync_outbox',
@@ -133,7 +158,7 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
     final now = DateTime.now().toIso8601String();
     await _db.transaction((txn) async {
       for (final entry in rejections.entries) {
-        await txn.update(
+        final changed = await txn.update(
           'sync_outbox',
           {
             'status': 'quarantined',
@@ -143,6 +168,18 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
           where: "id = ? AND synced_at IS NULL",
           whereArgs: [entry.key],
         );
+        // INV-04: a stock operation the cloud refused (for example
+        // "Insufficient stock") must stop counting against this till's
+        // projection, or the till shows less stock than the cloud forever.
+        // The operation stays visible in quarantine for the operator.
+        if (changed > 0) {
+          await _setStockOperationStatus(
+            txn,
+            entry.key,
+            from: 'PENDING',
+            to: 'REJECTED',
+          );
+        }
       }
     });
   }
@@ -167,9 +204,55 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
     return rows.first['count'] as int;
   }
 
+  /// For a stock_operation outbox row, moves its local movements between
+  /// PENDING and REJECTED (INV-04).
+  Future<void> _setStockOperationStatus(
+    DatabaseExecutor txn,
+    String outboxId, {
+    required String from,
+    required String to,
+  }) async {
+    final rows = await txn.query(
+      'sync_outbox',
+      columns: ['entity_type', 'entity_id'],
+      where: 'id = ?',
+      whereArgs: [outboxId],
+      limit: 1,
+    );
+    if (rows.isEmpty ||
+        rows.first['entity_type'] != SyncEntities.stockOperation) {
+      return;
+    }
+    await setStockOperationMovementsStatus(
+      txn,
+      rows.first['entity_id'] as String,
+      from: from,
+      to: to,
+    );
+  }
+
   @override
   Future<void> retryQuarantined(List<String> ids) async {
     if (ids.isEmpty) return;
+    // A retried stock operation counts again until the cloud answers.
+    await _db.transaction((txn) async {
+      for (final id in ids) {
+        final rows = await txn.query(
+          'sync_outbox',
+          columns: ['id'],
+          where: "id = ? AND status = 'quarantined'",
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (rows.isEmpty) continue;
+        await _setStockOperationStatus(
+          txn,
+          id,
+          from: 'REJECTED',
+          to: 'PENDING',
+        );
+      }
+    });
     final placeholders = List.filled(ids.length, '?').join(',');
     await _db.update(
       'sync_outbox',

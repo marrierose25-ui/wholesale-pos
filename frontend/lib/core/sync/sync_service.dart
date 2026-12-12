@@ -211,6 +211,21 @@ class SyncService {
   /// already queued but not yet acked; both are prevented here.
   bool _inFlight = false;
 
+  /// Set by [halt]. A halted service never pushes or pulls again in this
+  /// process (UI-04: after a backup restore the database no longer matches
+  /// the cursors and session the running loop holds, so the app must be
+  /// reopened before anything syncs).
+  bool _halted = false;
+
+  /// Whether [halt] has been called.
+  bool get isHalted => _halted;
+
+  /// Stops all further sync cycles for the life of this process.
+  void halt() {
+    _halted = true;
+    _wake = null;
+  }
+
   SyncService(
     this._outbox,
     this._backend, {
@@ -228,7 +243,7 @@ class SyncService {
       status.value = SyncStatus.disabled;
       return SyncResult.noBackend();
     }
-    if (_inFlight) return SyncResult.idle();
+    if (_halted || _inFlight) return SyncResult.idle();
     _inFlight = true;
 
     var pushed = 0;

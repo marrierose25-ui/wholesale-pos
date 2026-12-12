@@ -236,6 +236,26 @@ InventoryItem _item(
 
 Widget _wrap(Widget child) => MaterialApp(home: child);
 
+/// UI-02: answers each load from a queue so a test decides which answer is
+/// slow. The first queued completer answers the first page request, etc.
+class _QueuedInventoryRepository extends FakeInventoryRepository {
+  final List<Completer<List<InventoryItem>>> answers = [];
+  int calls = 0;
+
+  @override
+  Future<(List<InventoryItem>, String?)> getInventoryPage({
+    String? storeId,
+    int limit = 20,
+    String? cursor,
+  }) async {
+    final index = calls++;
+    if (index < answers.length) {
+      return (await answers[index].future, null);
+    }
+    return (List.of(items), null);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -561,6 +581,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Product Name *'), findsOneWidget);
     });
+  });
+
+  testWidgets('a slow earlier load never overwrites a newer one (UI-02)', (
+    tester,
+  ) async {
+    final repo = _QueuedInventoryRepository()..stores.add(_store('s1', 'Main'));
+    final slow = Completer<List<InventoryItem>>();
+    final fast = Completer<List<InventoryItem>>();
+    final initial = Completer<List<InventoryItem>>()..complete([]);
+    repo.answers.addAll([initial, slow, fast]);
+    final key = GlobalKey<InventoryScreenState>();
+    await tester.pumpWidget(_wrap(InventoryScreen(key: key, repository: repo)));
+    await tester.pumpAndSettle();
+
+    final first = key.currentState!.refresh(silent: true);
+    final second = key.currentState!.refresh(silent: true);
+    fast.complete([_item('Newer', onHand: 1000, reorder: 0)]);
+    await tester.pump();
+    slow.complete([_item('Older', onHand: 1000, reorder: 0)]);
+    await first;
+    await second;
+    await tester.pumpAndSettle();
+
+    expect(find.text('Newer'), findsOneWidget);
+    expect(find.text('Older'), findsNothing);
   });
 }
 

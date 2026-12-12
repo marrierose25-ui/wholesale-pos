@@ -14,11 +14,19 @@ class LoginScreen extends StatefulWidget {
   final void Function(User user, String username, String password)?
   onGrantRequest;
 
+  /// WEB-02: asked before offering "create the first owner" on a device with
+  /// no accounts. It tries to download the shop's accounts and answers
+  /// whether that worked. A licensed till joining an existing shop must not
+  /// create a duplicate owner just because its first download failed, so a
+  /// false answer shows "connect to the internet" with Retry instead.
+  final Future<bool> Function()? confirmCloudChecked;
+
   const LoginScreen({
     super.key,
     required this.userRepository,
     required this.onLoginSuccess,
     this.onGrantRequest,
+    this.confirmCloudChecked,
   });
 
   @override
@@ -33,6 +41,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isLoading = false;
   bool _checkingFirstRun = true;
   bool _isFirstRun = false;
+  bool _needsConnection = false;
   bool _obscurePassword = true;
 
   @override
@@ -50,11 +59,22 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _checkFirstRun() async {
+    if (mounted && !_checkingFirstRun) {
+      setState(() => _checkingFirstRun = true);
+    }
     try {
-      final hasUsers = await widget.userRepository.hasUsers();
+      var hasUsers = await widget.userRepository.hasUsers();
+      var needsConnection = false;
+      final confirm = widget.confirmCloudChecked;
+      if (!hasUsers && confirm != null) {
+        final checked = await confirm();
+        hasUsers = await widget.userRepository.hasUsers();
+        needsConnection = !checked && !hasUsers;
+      }
       if (!mounted) return;
       setState(() {
         _isFirstRun = !hasUsers;
+        _needsConnection = needsConnection;
         _checkingFirstRun = false;
       });
     } catch (e) {
@@ -160,6 +180,34 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_checkingFirstRun) {
       return const Scaffold(
         body: AppBackground(child: Center(child: CircularProgressIndicator())),
+      );
+    }
+
+    if (_needsConnection) {
+      return Scaffold(
+        body: AppBackground(
+          child: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Connect to the internet to finish setting up this till.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: _checkFirstRun,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       );
     }
 

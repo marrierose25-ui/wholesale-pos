@@ -56,6 +56,18 @@ Future<void> main() async {
   if (sink != null) {
     await AppLogger.install(sink);
   }
+  // UI-03: errors outside a try/catch (a widget build, a stray future) used
+  // to vanish. Both are logged to the same file; Flutter's own reporting
+  // still runs for framework errors.
+  final previousOnError = FlutterError.onError;
+  FlutterError.onError = (details) {
+    AppLogger.failure(details.exception, details.stack);
+    previousOnError?.call(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    AppLogger.failure(error, stack);
+    return true;
+  };
   try {
     await _startup();
   } catch (error, stackTrace) {
@@ -325,6 +337,7 @@ class _LicenseWrapperState extends State<LicenseWrapper> {
 
   bool _isChecking = true;
   bool _isLicensed = false;
+  bool _licenseCheckFailed = false;
   String? _error;
   String? _fingerprint;
 
@@ -347,14 +360,26 @@ class _LicenseWrapperState extends State<LicenseWrapper> {
 
   Future<void> _checkLicense() async {
     if (mounted) setState(() => _isChecking = true);
-    final storedCode = await LocalDatabase.getSetting(
-      widget.db,
-      _licenseCodeKey,
-    );
-    final license = await LicenseValidator.validateLicense(
-      licenseText: storedCode,
-      deviceFingerprint: _fingerprint,
-    );
+    final String? storedCode;
+    final Map<String, dynamic>? license;
+    try {
+      storedCode = await LocalDatabase.getSetting(widget.db, _licenseCodeKey);
+      license = await LicenseValidator.validateLicense(
+        licenseText: storedCode,
+        deviceFingerprint: _fingerprint,
+      );
+    } catch (error, stack) {
+      // UI-03: a failed check used to leave a permanent spinner. Show the
+      // reason with a Retry instead.
+      AppLogger.failure(error, stack);
+      if (!mounted) return;
+      setState(() {
+        _licenseCheckFailed = true;
+        _isChecking = false;
+      });
+      return;
+    }
+    _licenseCheckFailed = false;
 
     // A device joining an existing shop has a valid license and an EMPTY
     // ledger. Pull the shop's accounts/history BEFORE the login gate decides
@@ -424,6 +449,29 @@ class _LicenseWrapperState extends State<LicenseWrapper> {
   Widget build(BuildContext context) {
     if (_isChecking) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (_licenseCheckFailed) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Could not check this device\'s licence.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _checkLicense,
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
     }
     if (!_isLicensed) {
       return ActivationScreen(
@@ -819,6 +867,24 @@ class _AuthWrapperState extends State<AuthWrapper> {
     setState(() => _currentUser = null);
   }
 
+  /// WEB-02: a till with sync configured must reach the cloud once before it
+  /// may offer first-owner setup, so a second till of an existing shop never
+  /// creates a duplicate owner while offline. Builds without sync (or with no
+  /// cloud target) set up locally as before.
+  Future<bool> _confirmCloudChecked() async {
+    final runtime = widget.syncRuntime;
+    if (runtime == null || !runtime.service.status.value.configured) {
+      return true;
+    }
+    try {
+      await runtime.puller.pullNow();
+      return true;
+    } catch (error) {
+      AppLogger.warn('First download before owner setup failed: $error');
+      return false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_restoring) {
@@ -829,6 +895,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
         userRepository: widget.userRepository,
         onLoginSuccess: _onLoginSuccess,
         onGrantRequest: _onGrantRequest,
+        confirmCloudChecked: _confirmCloudChecked,
       );
     }
 

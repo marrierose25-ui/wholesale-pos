@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -266,17 +268,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final localData = (widget.backend as LocalDataOpsProvider).localDataOps;
       await localData.restoreBackup(file.path, userId: widget.currentUser.id);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Data restored successfully. Restart the app to refresh all '
-              'screens.',
-            ),
-            duration: Duration(seconds: 5),
-          ),
-        );
-      }
+      // UI-04: the running sync loop and the signed-in session belong to the
+      // database that was just replaced. Stop syncing, forget the session and
+      // block the app until it is reopened, so nothing stale is written back.
+      if (!mounted) return;
+      await lockAppAfterRestore(
+        navigator: Navigator.of(context, rootNavigator: true),
+        session: widget.backend.session,
+        syncService: widget.syncRuntime?.service,
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1127,6 +1127,61 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
           child: const Text('Close'),
         ),
       ],
+    );
+  }
+}
+
+/// Runs after a successful backup restore (UI-04).
+///
+/// The running sync loop and the signed-in session belong to the database
+/// that was just replaced: sync stops for the life of the process, the saved
+/// session is cleared, and every route is replaced by [RestoreCompleteScreen]
+/// so nothing stale is written back before the app is reopened.
+Future<void> lockAppAfterRestore({
+  required NavigatorState navigator,
+  required SessionStore session,
+  SyncService? syncService,
+}) async {
+  syncService?.halt();
+  try {
+    await session.clear();
+  } catch (error, stackTrace) {
+    // The restore itself succeeded; reopening still requires a sign-in check.
+    AppLogger.failure(error, stackTrace);
+  }
+  // The blocker is never popped, so its future never completes.
+  unawaited(
+    navigator.pushAndRemoveUntil(
+      PageRouteBuilder<void>(
+        pageBuilder: (_, _, _) => const RestoreCompleteScreen(),
+      ),
+      (_) => false,
+    ),
+  );
+}
+
+/// Shown after a successful backup restore (UI-04). The app has no in-process
+/// restart path, so the operator must close and reopen it; this screen cannot
+/// be dismissed.
+class RestoreCompleteScreen extends StatelessWidget {
+  const RestoreCompleteScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const PopScope(
+      canPop: false,
+      child: Scaffold(
+        body: Center(
+          child: Padding(
+            padding: EdgeInsets.all(32),
+            child: Text(
+              'Restore complete. Close and reopen the app.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
