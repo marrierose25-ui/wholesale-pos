@@ -537,6 +537,26 @@ void main() {
       expect(rec.body!['search_query'], 'sugar');
     });
 
+    // CR-02 (web half): the server's `customer_id` is the TENANT; the debtor
+    // of a loan sale is `credit_customer_id`.
+    test('getSales maps the debtor from credit_customer_id', () async {
+      final row = saleRow()
+        ..['customer_id'] = '00000000-0000-0000-0000-00000000aaaa'
+        ..['credit_customer_id'] = 'c-1'
+        ..['payment_method'] = 'LOAN';
+      final rec = _Recorder()
+        ..reply = (_) => http.Response(
+          jsonEncode({
+            'ok': true,
+            'sales': [row],
+          }),
+          200,
+        );
+      final repo = CloudSaleRepository(_clientWith(rec));
+      final sales = await repo.getSales(status: 'ALL');
+      expect(sales.single.customerId, 'c-1');
+    });
+
     test('getDashboardStats casts server numbers to int', () async {
       final rec = _Recorder()
         ..reply = (_) => http.Response(

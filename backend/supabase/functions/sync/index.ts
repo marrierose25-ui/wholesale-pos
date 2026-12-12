@@ -1034,16 +1034,16 @@ async function pull(
       nextCursor = t === "stock_movements"
         ? { seq: String(last.cloud_seq) }
         : keys.length === 1
-          ? {
-            received_at: String(last.received_at),
-            [keys[0]]: String(last[keys[0]]),
-          }
-          : {
-            received_at: String(last.received_at),
-            k: Object.fromEntries(
-              keys.map((key) => [key, String(last[key])]),
-            ),
-          };
+        ? {
+          received_at: String(last.received_at),
+          [keys[0]]: String(last[keys[0]]),
+        }
+        : {
+          received_at: String(last.received_at),
+          k: Object.fromEntries(
+            keys.map((key) => [key, String(last[key])]),
+          ),
+        };
     }
   }
   return json({
