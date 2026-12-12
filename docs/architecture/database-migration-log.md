@@ -290,3 +290,54 @@ v5/v7/v11/v18 were never released as a `schemaVersion`; their migration
 steps are covered inside the neighbouring fixtures' upgrade chains.
 `downgrade_protection_test.dart` covers the newer-version refusal; goldens
 were regenerated for schema v23.
+
+---
+
+## Schema v42 — stock ledger damage repair (DB-01)
+
+**Problem.** The v31 step (`_createStockOperationsSchema`) rebuilt
+`stock_movements` by renaming it to `stock_movements_v28`, creating the
+generalized table, copying, and dropping the old one. Two side effects made
+that rebuild destructive on a database that already had stock adjustments:
+
+1. `ALTER TABLE ... RENAME` rewrote `inventory_stock_adjustments.movement_id`
+   onto `stock_movements_v28`. With adjustment rows present the `DROP` then
+   aborted on the foreign key and the whole upgrade transaction rolled back —
+   the app could not open. Without rows the drop succeeded and left a dangling
+   reference, so later reconciliation inserts failed with
+   `no such table: main.stock_movements_v28`.
+2. The movement indexes and triggers followed the renamed table and were
+   dropped with it. `_createStockMovementSchema`'s `CREATE INDEX IF NOT
+   EXISTS` statements had already run *before* the drop, so they were skipped
+   while the originals still existed and were then removed with the old table.
+
+**Why the obvious fix does not work.** `PRAGMA legacy_alter_table = ON` does
+not prevent either effect: with `foreign_keys = ON`, SQLite rewrites
+`REFERENCES` clauses regardless of that pragma, and indexes/triggers always
+travel with the renamed table. Verified directly on SQLite 3.53.1.
+
+**Fix.**
+
+- The v31 step now calls `_rebuildStockAdjustmentsForeignKeyIfDangling(db)`
+  after the copy and before the `DROP`, and
+  `_ensureStockMovementIndexesAndTriggers(db)` after it. Both helpers detect
+  before acting, so a healthy database is untouched.
+- The `<42` step runs the same two helpers, so an install that already went
+  through the buggy rebuild is repaired on the next open.
+
+**Fixtures and coverage.** `tool/database_fixtures/build_historical_fixtures.py`
+now builds v30 from `f74cd12` (the last schema whose `stock_movements` still
+has the v28 sale-only shape) carrying one sale movement and one
+`inventory_stock_adjustments` row, plus `v31_damaged/` — that file with the
+pre-fix v31 statements replayed from git history. `stock_ledger_repair_fixture_test.dart`
+asserts, for both files: all five indexes and both triggers present, the
+adjustment foreign key pointing at `stock_movements`, `PRAGMA foreign_key_check`
+empty, a new adjustment insert accepted, a duplicate sale-line movement
+rejected, and (for a healthy database) an unchanged `sqlite_master` when the
+step runs again. `v*_post.json` goldens were regenerated for v42; the only
+change in every one of them is `user_version`.
+
+Note: the pre-existing v42 group in `migration_test.dart` could never run — its
+damage setup inserted into a table whose foreign key referenced a missing
+table, and it reused a `UNIQUE` `conflict_id`. Both were corrected without
+changing a single assertion.

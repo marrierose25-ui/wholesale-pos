@@ -1,7 +1,7 @@
-# Database Schema (SQLite, schema version 41)
+# Database Schema (SQLite, schema version 42)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
-> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v41
+> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v42
 > includes the inventory foundation, fail-closed direct-POS store eligibility,
 > sale-line store snapshots, non-negative stock guards, the durable POS stock
 > movement ledger, the cloud-authoritative stock baseline with pending/applied/
@@ -408,6 +408,10 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v39: direct-purchase lines may be billed in any configured unit — `direct_purchase_lines.unit_factor_milliunits` snapshots the billed-unit → smallest-unit conversion per line (NULL marks pre-multi-unit rows, always billed in the biggest unit)
 - v40: POS sale → warehouse picklist link — `stores.auto_picklist` (per-store opt-in: POS sales auto-generate a picklist) and `picklists.sale_id` (which sale an auto picklist fulfils; NULL for manual lists). Sale fulfilment is derived at read time from the completed picklist — no `sales` column needed, and the flag is consistent on every device because picklists sync
 - v41: convergence fix — databases that reached v40 before `picklists.sale_id` was added to the same step re-run both v40 column guards idempotently so the picklists column is guaranteed present. Fresh installs create the matching `picklists_sale_id` index so fresh and upgraded schemas carry the same index set
+- v42: stock-ledger damage repair (DB-01) — the v31 `stock_movements` rebuild renamed the table and dropped it, which (a) rewrote `inventory_stock_adjustments.movement_id` onto the temporary `stock_movements_v28` name and (b) took the four movement indexes and both movement triggers with the dropped table. Two things changed:
+  - **The v31 step no longer causes the damage.** `PRAGMA legacy_alter_table` does **not** stop SQLite rewriting `REFERENCES` clauses on `ALTER TABLE ... RENAME` (verified on SQLite 3.53.1) and does not keep indexes/triggers alive across the drop, so the rebuild now (1) rebuilds `inventory_stock_adjustments` from the fresh-install DDL when its foreign key names `stock_movements_v28` — before the old table is dropped, otherwise the drop aborts on the dependent rows — and (2) recreates any missing movement index/trigger after the drop, because `_createStockMovementSchema`'s `CREATE INDEX IF NOT EXISTS` statements are skipped while the originals still hang off the renamed table.
+  - **Already-damaged installs are repaired** by the `<42` step, which detects both conditions before acting (`sqlite_master` for the indexes/triggers, `sqlite_master.sql` of `inventory_stock_adjustments` for the foreign key) and does nothing on a healthy database. The step is idempotent.
+  - Fixtures: `test/fixtures/database/v30/` (real v30 from `f74cd12`, one sale movement and one adjustment row) and `test/fixtures/database/v31_damaged/` (that file with the pre-fix v31 rebuild applied) are exercised by `stock_ledger_repair_fixture_test.dart`.
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -470,6 +474,20 @@ is rejected, while pre-v33 backups restore them empty. Schema v34 adds
 missing any of these keys is rejected, while pre-v34 backups restore them
 empty (the `product_images` rebuild is guarded — if the table was absent in
 the backup it is created empty on fresh installs).
+
+**Procurement (DB-02/DB-03, schema v32 tables):** the exporter now carries
+`suppliers`, `purchase_orders`, `purchase_order_lines`, `purchase_receipts`
+and `purchase_receipt_lines`, and `product_images.sort_order` when the column
+exists. The importer deletes them children-first (`purchase_receipt_lines`,
+`purchase_receipts`, `purchase_order_lines`, `purchase_orders`, `suppliers`)
+before the stores/products/users they reference, and inserts them
+parents-first. A v32-or-later backup missing any of the five keys is rejected;
+a pre-v32 backup restores them empty. Restoring onto a device that already has
+a supplier used to fail on the supplier foreign key (the replace deleted
+stores, products and users while purchase rows still referenced them) and roll
+the whole restore back; that ordering is what fixes it. A pre-v38 backup has
+its `pack_units_json` cleared on restore, mirroring the v38 migration step
+(assumption A3): the v37 format is indistinguishable from the flipped one.
 
 ## Restore limitation (by design)
 

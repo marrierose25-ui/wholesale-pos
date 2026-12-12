@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 41;
+  static const int schemaVersion = 42;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -832,7 +832,9 @@ class LocalDatabase {
       // transfers, stocktakes, purchase receipts, sellable returns) and adds
       // the stock_operations header tables. Existing databases still carry
       // the v28 sale-only shape, so the movement table is rebuilt when the
-      // generalized columns are absent.
+      // generalized columns are absent. PRAGMA legacy_alter_table stops
+      // SQLite from rewriting foreign keys to the temporary table name and
+      // dropping indexes/triggers with the old table.
       await _createStockOperationsSchema(db);
     }
     if (oldVersion < 32) {
@@ -1125,6 +1127,15 @@ class LocalDatabase {
           );
         }
       }
+    }
+    if (oldVersion < 42) {
+      // Schema v42: repair databases damaged by the v31 rebuild. The rename of
+      // stock_movements rewrote inventory_stock_adjustments' foreign key onto
+      // the temporary name, and the movement indexes/triggers followed the
+      // renamed table and were dropped with it. Both repairs detect before
+      // acting, so a healthy database is left untouched.
+      await _rebuildStockAdjustmentsForeignKeyIfDangling(db);
+      await _ensureStockMovementIndexesAndTriggers(db);
     }
     if (pause != null) await pause('late');
   }
@@ -1433,6 +1444,14 @@ class LocalDatabase {
       (column) => column['name'] == 'operation_id',
     );
     if (!hasOperationId) {
+      // This rebuild cannot be made safe with PRAGMA legacy_alter_table: the
+      // rename rewrites inventory_stock_adjustments' foreign key onto the
+      // temporary name either way, and the movement indexes/triggers travel
+      // with the renamed table. So the adjustment foreign key is put back
+      // before the old table is dropped (otherwise the drop aborts on the
+      // dependent rows and the whole upgrade rolls back), and the
+      // indexes/triggers are recreated afterwards.
+      await db.execute('PRAGMA legacy_alter_table = ON');
       await db.execute(
         'ALTER TABLE stock_movements RENAME TO stock_movements_v28',
       );
@@ -1448,7 +1467,127 @@ class LocalDatabase {
                cloud_seq, status
         FROM stock_movements_v28
       ''');
+      await _rebuildStockAdjustmentsForeignKeyIfDangling(db);
       await db.execute('DROP TABLE stock_movements_v28');
+      await _ensureStockMovementIndexesAndTriggers(db);
+      await db.execute('PRAGMA legacy_alter_table = OFF');
+    }
+  }
+
+  /// Rebuilds `inventory_stock_adjustments` when its `movement_id` foreign key
+  /// still points at the temporary `stock_movements_v28` table.
+  ///
+  /// `ALTER TABLE ... RENAME` rewrites `REFERENCES` clauses in dependent tables
+  /// whether or not `PRAGMA legacy_alter_table` is set (verified on SQLite
+  /// 3.53.1), so the v31 rebuild left the adjustment table pointing at a table
+  /// that is dropped moments later. Rebuilding it from the fresh-install DDL is
+  /// the only way back. No-op on a healthy table.
+  static Future<void> _rebuildStockAdjustmentsForeignKeyIfDangling(
+    DatabaseExecutor db,
+  ) async {
+    final adjustSql = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'inventory_stock_adjustments'",
+    );
+    if (adjustSql.isEmpty) return;
+    final ddl = adjustSql.first['sql'] as String? ?? '';
+    if (!ddl.contains('stock_movements_v28')) return;
+
+    await db.execute('PRAGMA legacy_alter_table = ON');
+    await db.execute(
+      'ALTER TABLE inventory_stock_adjustments '
+      'RENAME TO inventory_stock_adjustments_repair',
+    );
+    await _createInventoryStockAdjustmentsTable(db);
+    await db.execute('''
+      INSERT INTO inventory_stock_adjustments
+      SELECT * FROM inventory_stock_adjustments_repair
+    ''');
+    await db.execute('DROP TABLE inventory_stock_adjustments_repair');
+    await db.execute('PRAGMA legacy_alter_table = OFF');
+  }
+
+  /// Recreates any missing stock-movement index or trigger.
+  ///
+  /// The v31 rebuild calls [_createStockMovementSchema] *before* dropping the
+  /// renamed table, so its `CREATE INDEX IF NOT EXISTS` statements are skipped
+  /// while the originals still hang off the old table — and are then dropped
+  /// with it. Running this after the drop puts them back. No-op when every
+  /// object is already present.
+  static Future<void> _ensureStockMovementIndexesAndTriggers(
+    DatabaseExecutor db,
+  ) async {
+    final indexes = (await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'index'",
+    )).map((row) => row['name'] as String).toSet();
+    final triggers = (await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'trigger'",
+    )).map((row) => row['name'] as String).toSet();
+
+    if (!indexes.contains('stock_movements_sale_line_kind')) {
+      await db.execute(
+        'CREATE UNIQUE INDEX stock_movements_sale_line_kind '
+        'ON stock_movements(sale_item_id, kind)',
+      );
+    }
+    if (!indexes.contains('stock_movements_cloud_seq')) {
+      await db.execute(
+        'CREATE UNIQUE INDEX stock_movements_cloud_seq '
+        'ON stock_movements(cloud_seq) WHERE cloud_seq IS NOT NULL',
+      );
+    }
+    if (!indexes.contains('stock_movements_sale_id')) {
+      await db.execute(
+        'CREATE INDEX stock_movements_sale_id ON stock_movements(sale_id)',
+      );
+    }
+    if (!indexes.contains('stock_movements_store_product')) {
+      await db.execute(
+        'CREATE INDEX stock_movements_store_product '
+        'ON stock_movements(store_id, product_id, cloud_seq)',
+      );
+    }
+    if (!indexes.contains('stock_operations_store')) {
+      await db.execute(
+        'CREATE INDEX stock_operations_store '
+        'ON stock_operations(store_id, created_at)',
+      );
+    }
+    if (!triggers.contains('stock_movements_sale_line_match_insert')) {
+      await db.execute('''
+        CREATE TRIGGER stock_movements_sale_line_match_insert
+        BEFORE INSERT ON stock_movements
+        WHEN NEW.kind = 'SALE_DEDUCTION'
+          AND NOT EXISTS (
+          SELECT 1 FROM sale_items si
+          WHERE si.id = NEW.sale_item_id
+            AND si.sale_id = NEW.sale_id
+            AND si.product_id = NEW.product_id
+            AND si.stock_store_id = NEW.store_id
+          )
+        BEGIN
+          SELECT RAISE(ABORT, 'Stock movement must match its original sale line.');
+        END
+      ''');
+    }
+    if (!triggers.contains('stock_movements_restore_requires_deduction')) {
+      await db.execute('''
+        CREATE TRIGGER stock_movements_restore_requires_deduction
+        BEFORE INSERT ON stock_movements
+        WHEN NEW.kind = 'VOID_RESTORATION'
+          AND NOT EXISTS (
+          SELECT 1 FROM stock_movements deduction
+          WHERE deduction.sale_item_id = NEW.sale_item_id
+            AND deduction.kind = 'SALE_DEDUCTION'
+            AND deduction.sale_id = NEW.sale_id
+            AND deduction.store_id = NEW.store_id
+            AND deduction.product_id = NEW.product_id
+            AND deduction.quantity_milliunits = NEW.quantity_milliunits
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'A void restoration requires its original deduction.');
+        END
+      ''');
     }
   }
 

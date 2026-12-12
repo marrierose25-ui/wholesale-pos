@@ -166,3 +166,11 @@ If Stage 6 is approved and executed, these residual risks remain accepted:
 - `database-migration-plan.md` — sub-stages, file moves, shims, proofs, gates,
   rollback.
 - `migration-log.md` — Stage 5 audit entry and future Stage 6 entries.
+
+---
+
+## Closed after this register (Stage 6+)
+
+| ID | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| DB-01 | High | The v31 `stock_movements` rebuild renamed the table and dropped it, rewriting `inventory_stock_adjustments.movement_id` onto `stock_movements_v28` and taking the movement indexes/triggers with it. With adjustment rows the upgrade aborted (`FOREIGN KEY constraint failed` on the drop, transaction rolled back, app could not open); without them it left a dangling reference and later inserts failed with `no such table: main.stock_movements_v28`. | **Closed in schema v42.** The v31 step rebuilds the adjustment foreign key before the drop and recreates the indexes/triggers after it; the `<42` step repairs installs that already went through the buggy rebuild. `PRAGMA legacy_alter_table` was proven not to prevent either effect, so the earlier "wrap the rebuild in legacy_alter_table" approach was replaced. Evidence: `stock_ledger_repair_fixture_test.dart` over the real `v30` and `v31_damaged` fixtures, plus `docs/architecture/database-migration-log.md`. |

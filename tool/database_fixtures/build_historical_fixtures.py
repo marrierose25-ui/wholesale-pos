@@ -55,7 +55,13 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DB_RELATIVE_PATH = "app/lib/core/database/local_database.dart"
+# The database file moved out of the app shell when the engine was extracted
+# into `pos_local_engine`. Both locations are tried so one script can still
+# reach every historical commit.
+DB_RELATIVE_PATHS = (
+    "backend/dart/pos_local_engine/lib/src/database/local_database.dart",
+    "app/lib/core/database/local_database.dart",
+)
 OUTPUT_ROOT = REPO_ROOT / "frontend/test/fixtures/database"
 
 # version -> (commit, provenance note)
@@ -91,6 +97,14 @@ FIXTURE_SOURCES = {
     20: ("0444604", "Verbatim `_onCreate` of schema v20."),
     21: ("e82123a", "Verbatim `_onCreate` of schema v21."),
     22: ("a16d7dd", "Verbatim `_onCreate` of schema v22."),
+    30: (
+        "f74cd12",
+        "Verbatim `_onCreate` of schema v30 — the last version whose "
+        "`stock_movements` still has the v28 sale-only shape (no "
+        "`operation_id`), so it is the exact input the v31 rebuild is run on. "
+        "Carries one sale movement and one `inventory_stock_adjustments` row "
+        "so the v31 foreign-key rewrite has something to damage.",
+    ),
 }
 
 
@@ -248,20 +262,39 @@ def collect_function_sql(
     return statements
 
 
-def git_show(commit: str) -> str:
-    result = subprocess.run(
-        ["git", "show", f"{commit}:{DB_RELATIVE_PATH}"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    if result.returncode != 0:
-        raise SystemExit(
-            f"git show {commit}:{DB_RELATIVE_PATH} failed: {result.stderr}"
+def db_relative_path(commit: str) -> str:
+    """The path `local_database.dart` had at `commit`."""
+    for relative_path in DB_RELATIVE_PATHS:
+        result = subprocess.run(
+            ["git", "cat-file", "-e", f"{commit}:{relative_path}"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
         )
-    return result.stdout
+        if result.returncode == 0:
+            return relative_path
+    return DB_RELATIVE_PATHS[0]
+
+
+def git_show(commit: str) -> str:
+    last_error = ""
+    for relative_path in DB_RELATIVE_PATHS:
+        result = subprocess.run(
+            ["git", "show", f"{commit}:{relative_path}"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        if result.returncode == 0:
+            return result.stdout
+        last_error = result.stderr
+    raise SystemExit(
+        f"git show {commit}:<local_database.dart> failed at every known path: "
+        f"{last_error}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -409,6 +442,7 @@ SALE_ITEMS = [
         "id": "ITEM-1",
         "sale_id": "SALE-1",
         "product_id": "P-sugar",
+        "stock_store_id": "ST-main",
         "product_name_snapshot": "Sugar 1kg",
         "unit_price_snapshot_minor_units": 12000,
         "quantity": 2,
@@ -422,6 +456,7 @@ SALE_ITEMS = [
         "id": "ITEM-2",
         "sale_id": "SALE-2",
         "product_id": "P-soap",
+        "stock_store_id": "ST-main",
         "product_name_snapshot": "Soap Bar",
         "unit_price_snapshot_minor_units": 3500,
         "quantity": 1,
@@ -605,6 +640,82 @@ PICKLIST_CUSTOMERS = [
 
 COUNTERS = [{"name": "receipt_number", "value": 1002}]
 
+# --- Stock ledger rows (v30 and later only) -------------------------------
+# v30 is the last version with the v28 sale-only `stock_movements` shape, and
+# it already carries `inventory_stock_adjustments`. The v31 rebuild renames
+# `stock_movements` and drops it, which rewrites this adjustment row's foreign
+# key onto the temporary name — so the fixture has to carry one movement and
+# one adjustment for the damage to be reproducible at all.
+
+STORES = [
+    {
+        "id": "ST-main",
+        "name": "Main Store",
+        "created_at": "2024-01-01T08:00:00.000Z",
+        "updated_at": "2024-01-01T08:00:00.000Z",
+        "deleted_at": None,
+    }
+]
+
+STOCK_MOVEMENTS = [
+    {
+        "id": "SM-1",
+        "sale_id": "SALE-1",
+        "sale_item_id": "ITEM-1",
+        "kind": "SALE_DEDUCTION",
+        "store_id": "ST-main",
+        "product_id": "P-sugar",
+        "quantity_milliunits": 2000,
+        "occurred_at": "2024-02-01T09:05:00.000Z",
+        "created_at": "2024-02-01T09:05:00.000Z",
+        "created_by": "U-owner",
+        "cloud_seq": None,
+        "status": "APPLIED",
+    }
+]
+
+INVENTORY_SYNC_CONFLICTS = [
+    {
+        "id": "ISC-1",
+        "movement_id": "SM-1",
+        "sale_id": "SALE-1",
+        "sale_item_id": "ITEM-1",
+        "kind": "SALE_DEDUCTION",
+        "store_id": "ST-main",
+        "product_id": "P-sugar",
+        "requested_milliunits": 2000,
+        "available_milliunits": 1000,
+        "reason_code": "INSUFFICIENT_STOCK",
+        "details": "Requested 2kg, 1kg on hand.",
+        "status": "OPEN",
+        "resolution_note": None,
+        "resolved_by": None,
+        "resolved_at": None,
+        "created_at": "2024-02-01T09:05:00.000Z",
+        "received_at": "2024-02-01T09:05:00.000Z",
+    }
+]
+
+INVENTORY_STOCK_ADJUSTMENTS = [
+    {
+        "id": "ISA-1",
+        "conflict_id": "ISC-1",
+        "movement_id": "SM-1",
+        "sale_id": "SALE-1",
+        "sale_item_id": "ITEM-1",
+        "store_id": "ST-main",
+        "product_id": "P-sugar",
+        "previous_on_hand_milliunits": 1000,
+        "counted_on_hand_milliunits": 0,
+        "adjustment_seq": 1,
+        "resolution_note": "Counted the shelf: nothing left.",
+        "created_by": "U-owner",
+        "created_at": "2024-02-01T10:00:00.000Z",
+        "received_at": "2024-02-01T10:00:00.000Z",
+    }
+]
+
+
 SETTINGS = [
     {"key": "theme_mode", "value": "dark"},
     {"key": "remember_login", "value": "true"},
@@ -639,6 +750,13 @@ def rows_for(version: int) -> dict[str, list[dict]]:
         "picklist_items": PICKLIST_ITEMS,
         "picklist_customers": PICKLIST_CUSTOMERS,
     }
+    if version >= 30:
+        # Appended in dependency order: stores before movements, conflicts
+        # before the adjustments that reference them.
+        data["stores"] = STORES
+        data["stock_movements"] = STOCK_MOVEMENTS
+        data["inventory_sync_conflicts"] = INVENTORY_SYNC_CONFLICTS
+        data["inventory_stock_adjustments"] = INVENTORY_STOCK_ADJUSTMENTS
     return data
 
 
@@ -702,6 +820,22 @@ V5_POST_DDL = [
 ]
 
 
+def execute_guarded(conn: sqlite3.Connection, sql: str) -> None:
+    """Execute one extracted statement, tolerating the guards Dart applies.
+
+    Some helpers run `PRAGMA table_info` first and only `ALTER TABLE ... ADD
+    COLUMN` when the column is absent. Extraction cannot evaluate that check,
+    so a duplicate-column error means "the historical DDL already has it" and
+    is skipped — exactly what the guarded Dart path would have done.
+    """
+    try:
+        conn.execute(sql)
+    except sqlite3.OperationalError as error:
+        if "duplicate column name" in str(error).lower():
+            return
+        raise
+
+
 def build_fixture(version: int, commit: str) -> Path:
     source = git_show(commit)
     statements = collect_function_sql(source, "_onCreate")
@@ -717,7 +851,7 @@ def build_fixture(version: int, commit: str) -> Path:
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         for sql in statements:
-            conn.execute(sql)
+            execute_guarded(conn, sql)
         if version == 5:
             # Apply the v4 -> v5 upgrade DDL *before* seeding so the new
             # columns (sales.voided_*, cash_movements.user_id) receive the
@@ -749,8 +883,143 @@ def build_fixture(version: int, commit: str) -> Path:
     meta = {
         "schema_version": version,
         "source_commit": commit,
-        "source_path": DB_RELATIVE_PATH,
+        "source_path": db_relative_path(commit),
         "provenance": FIXTURE_SOURCES[version][1],
+        "tables": sorted(
+            row[0]
+            for row in sqlite3.connect(target_path).execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name NOT LIKE 'sqlite_%'"
+            )
+        ),
+    }
+    (target_dir / "fixture.json").write_text(
+        json.dumps(meta, indent=2) + "\n", encoding="utf-8"
+    )
+    return target_path
+
+
+def _v31_rebuild_sequence(source: str) -> list[str]:
+    """The v31 `_createStockOperationsSchema` statements in execution order.
+
+    `collect_function_sql` appends helper DDL after the caller's own
+    statements, which is fine for `_onCreate` but wrong here: the movement
+    table must be re-created *between* the rename and the copy. The rename is
+    therefore located explicitly and the helper spliced in behind it.
+    """
+    body = extract_function_body(source, "_createStockOperationsSchema")
+    parent = extract_execute_sql(body)
+    rename_at = next(
+        (
+            index
+            for index, sql in enumerate(parent)
+            if "RENAME TO stock_movements_v28" in sql
+        ),
+        None,
+    )
+    if rename_at is None:
+        raise SystemExit(
+            "the v31 rebuild does not rename stock_movements — the commit "
+            "given for the damaged fixture is not the pre-fix code"
+        )
+    helper = collect_function_sql(source, "_createStockMovementSchema")
+    return parent[: rename_at + 1] + helper + parent[rename_at + 1 :]
+
+
+def build_damaged_fixture() -> Path:
+    """A v31 install that already carries the damage the v42 step repairs.
+
+    Built by running the *pre-fix* v31 rebuild (the version in git history,
+    without `PRAGMA legacy_alter_table`) over the real v30 fixture. SQLite
+    rewrites `inventory_stock_adjustments.movement_id` to the temporary name
+    and the indexes/triggers follow the renamed table and are dropped with it.
+
+    The one deliberate deviation: foreign keys are switched off for the final
+    `DROP TABLE stock_movements_v28` only. With the adjustment row present
+    that statement aborts under enforcement, which is the other half of the
+    bug (the app then cannot open at all); forcing it through yields the
+    reachable state where the upgrade finished but left a dangling reference —
+    the state the repair has to handle.
+    """
+    source_v30 = OUTPUT_ROOT / "v30" / "wholesale_pos.db"
+    if not source_v30.exists():
+        source_v30 = build_fixture(30, FIXTURE_SOURCES[30][0])
+
+    statements = _v31_rebuild_sequence(git_show("HEAD"))
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="wholesale_pos_v31_damaged_"))
+    db_path = tmp_dir / "wholesale_pos.db"
+    shutil.copyfile(source_v30, db_path)
+    conn = sqlite3.connect(db_path, isolation_level=None)
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        for sql in statements:
+            if sql.strip().upper().startswith("DROP TABLE STOCK_MOVEMENTS_V28"):
+                # `PRAGMA foreign_keys` is a no-op inside a transaction, so the
+                # connection runs in autocommit mode and the toggle is real.
+                conn.execute("PRAGMA foreign_keys = OFF")
+                conn.execute(sql)
+                conn.execute("PRAGMA foreign_keys = ON")
+                continue
+            execute_guarded(conn, sql)
+        conn.execute("PRAGMA user_version = 31")
+        conn.commit()
+    finally:
+        conn.close()
+
+    target_dir = OUTPUT_ROOT / "v31_damaged"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_path = target_dir / "wholesale_pos.db"
+    shutil.copyfile(db_path, target_path)
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    conn = sqlite3.connect(target_path)
+    try:
+        damaged_fk = "stock_movements_v28" in (
+            conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' "
+                "AND name = 'inventory_stock_adjustments'"
+            ).fetchone()[0]
+        )
+        indexes = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            )
+        }
+        adjustments = conn.execute(
+            "SELECT COUNT(*) FROM inventory_stock_adjustments"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+
+    if not damaged_fk:
+        raise SystemExit(
+            "the damaged fixture is not damaged: the adjustment foreign key "
+            "was not rewritten onto stock_movements_v28"
+        )
+    if "stock_movements_sale_line_kind" in indexes:
+        raise SystemExit(
+            "the damaged fixture is not damaged: stock_movements_sale_line_kind "
+            "survived the rebuild"
+        )
+
+    meta = {
+        "schema_version": 31,
+        "source_commit": "HEAD",
+        "source_fixture": "v30/wholesale_pos.db",
+        "provenance": (
+            "Produced by applying the v31 `_createStockOperationsSchema` "
+            "statements extracted from HEAD (the pre-fix code, before "
+            "PRAGMA legacy_alter_table was added) to the genuine v30 fixture. "
+            "Represents an install that already upgraded through the buggy "
+            "v31 step: inventory_stock_adjustments.movement_id points at "
+            "stock_movements_v28, the five movement/operation indexes and the "
+            "two movement triggers are gone. Foreign keys were disabled for "
+            "the final DROP only, so the upgrade finished instead of aborting "
+            "— see build_damaged_fixture()."
+        ),
+        "adjustment_rows": adjustments,
         "tables": sorted(
             row[0]
             for row in sqlite3.connect(target_path).execute(
@@ -782,6 +1051,9 @@ def main() -> int:
         path = build_fixture(version, commit)
         size = path.stat().st_size
         print(f"built v{version:<2} from {commit} -> {path} ({size} bytes)")
+
+    damaged = build_damaged_fixture()
+    print(f"built damaged v31 -> {damaged} ({damaged.stat().st_size} bytes)")
     return 0
 
 

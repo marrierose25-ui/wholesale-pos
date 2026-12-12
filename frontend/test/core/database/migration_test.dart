@@ -873,4 +873,343 @@ void main() {
       await db.close();
     },
   );
+
+  group('Schema v42 — v31 stock ledger damage repair', () {
+    test(
+      'Repairs a database damaged by the v31 rebuild: missing indexes/triggers and FK pointing at stock_movements_v28',
+      () async {
+        var db = await LocalDatabase.openAt(dbPath);
+        final now = DateTime.now().toIso8601String();
+
+        // Seed minimal data for a sale movement and an inventory adjustment.
+        await db.insert('users', {
+          'id': 'user-1',
+          'username': 'owner',
+          'password_hash': 'x',
+          'salt': 'x',
+          'role': 'OWNER',
+          'created_at': now,
+        });
+        await db.insert('devices', {
+          'id': 'device-1',
+          'name': 'PC',
+          'platform': 'Windows',
+        });
+        await db.insert('shifts', {
+          'id': 'shift-1',
+          'cashier_id': 'user-1',
+          'opening_cash_minor_units': 0,
+          'status': 'OPEN',
+          'opened_at': now,
+        });
+        await db.insert('stores', {
+          'id': 'store-1',
+          'name': 'Main',
+          'pos_direct_deduction': 1,
+          'created_at': now,
+          'updated_at': now,
+        });
+        await db.insert('products', {
+          'id': 'product-1',
+          'name': 'Sugar',
+          'code': 'SUGAR',
+          'unit': 'Kg',
+          'selling_price_minor_units': 5000,
+          'bought_price_minor_units': 3000,
+          'is_active': 1,
+          'created_at': now,
+          'updated_at': now,
+        });
+        await db.insert('store_inventory', {
+          'id': 'stock-1',
+          'store_id': 'store-1',
+          'product_id': 'product-1',
+          'on_hand_milliunits': 5000,
+          'cloud_on_hand_milliunits': 5000,
+          'movement_sync_seq': 0,
+          'created_at': now,
+          'updated_at': now,
+        });
+        await db.insert('sales', {
+          'id': 'sale-1',
+          'receipt_number': 'REC-1',
+          'cashier_id': 'user-1',
+          'device_id': 'device-1',
+          'shift_id': 'shift-1',
+          'payment_method': 'CASH',
+          'subtotal_minor_units': 5000,
+          'discount_minor_units': 0,
+          'total_minor_units': 5000,
+          'amount_paid_minor_units': 5000,
+          'change_minor_units': 0,
+          'status': 'COMPLETED',
+          'created_at': now,
+        });
+        await db.insert('sale_items', {
+          'id': 'item-1',
+          'sale_id': 'sale-1',
+          'product_id': 'product-1',
+          'stock_store_id': 'store-1',
+          'product_name_snapshot': 'Sugar',
+          'unit_price_snapshot_minor_units': 5000,
+          'quantity_text': '1',
+          'billing_quantity_milliunits': 1000,
+          'line_discount_minor_units': 0,
+          'line_total_minor_units': 5000,
+        });
+        await db.insert('stock_movements', {
+          'id': 'movement-1',
+          'sale_id': 'sale-1',
+          'sale_item_id': 'item-1',
+          'operation_id': null,
+          'kind': 'SALE_DEDUCTION',
+          'store_id': 'store-1',
+          'product_id': 'product-1',
+          'quantity_milliunits': 1000,
+          'occurred_at': now,
+          'created_at': now,
+          'created_by': 'user-1',
+          'cloud_seq': null,
+          'status': 'APPLIED',
+        });
+        await db.insert('inventory_sync_conflicts', {
+          'id': 'conflict-1',
+          'movement_id': 'movement-1',
+          'sale_id': 'sale-1',
+          'sale_item_id': 'item-1',
+          'kind': 'SALE_DEDUCTION',
+          'store_id': 'store-1',
+          'product_id': 'product-1',
+          'requested_milliunits': 1000,
+          'available_milliunits': 5000,
+          'reason_code': 'ONLINE_SALE',
+          'details': 'Online sale exceeded the local count.',
+          'status': 'OPEN',
+          'created_at': now,
+          'received_at': now,
+        });
+        await db.insert('inventory_stock_adjustments', {
+          'id': 'adjust-1',
+          'conflict_id': 'conflict-1',
+          'movement_id': 'movement-1',
+          'sale_id': 'sale-1',
+          'sale_item_id': 'item-1',
+          'store_id': 'store-1',
+          'product_id': 'product-1',
+          'previous_on_hand_milliunits': 5000,
+          'counted_on_hand_milliunits': 4000,
+          'adjustment_seq': 1,
+          'resolution_note': 'Counted 4kg',
+          'created_by': 'user-1',
+          'created_at': now,
+          'received_at': now,
+        });
+
+        // Simulate the v31 damage: without a repair, the rename/drop
+        // causes the FK in inventory_stock_adjustments to point at the renamed
+        // table, and indexes/triggers to be lost. Enforcement is switched off
+        // for the reconstruction only: the damaged table references a table
+        // that does not exist yet, which is precisely the state being built.
+        await db.execute('PRAGMA foreign_keys = OFF');
+        await db.execute('DROP INDEX IF EXISTS stock_movements_sale_line_kind');
+        await db.execute('DROP INDEX IF EXISTS stock_movements_cloud_seq');
+        await db.execute('DROP INDEX IF EXISTS stock_movements_sale_id');
+        await db.execute('DROP INDEX IF EXISTS stock_movements_store_product');
+        await db.execute('DROP INDEX IF EXISTS stock_operations_store');
+        await db.execute('DROP TRIGGER IF EXISTS stock_movements_sale_line_match_insert');
+        await db.execute('DROP TRIGGER IF EXISTS stock_movements_restore_requires_deduction');
+
+        // Damage the FK by renaming stock_movements to stock_movements_v28
+        // and recreating inventory_stock_adjustments with the wrong FK.
+        await db.execute('ALTER TABLE inventory_stock_adjustments RENAME TO inventory_stock_adjustments_damaged');
+        await db.execute('''
+          CREATE TABLE inventory_stock_adjustments (
+            id TEXT PRIMARY KEY,
+            conflict_id TEXT NOT NULL UNIQUE,
+            movement_id TEXT NOT NULL,
+            sale_id TEXT NOT NULL,
+            sale_item_id TEXT NOT NULL,
+            store_id TEXT NOT NULL,
+            product_id TEXT NOT NULL,
+            previous_on_hand_milliunits INTEGER NOT NULL CHECK (previous_on_hand_milliunits >= 0),
+            counted_on_hand_milliunits INTEGER NOT NULL CHECK (counted_on_hand_milliunits >= 0),
+            adjustment_seq INTEGER NOT NULL UNIQUE CHECK (adjustment_seq > 0),
+            resolution_note TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            received_at TEXT NOT NULL,
+            FOREIGN KEY(conflict_id) REFERENCES inventory_sync_conflicts(id),
+            FOREIGN KEY(movement_id) REFERENCES stock_movements_v28(id),
+            FOREIGN KEY(sale_id) REFERENCES sales(id),
+            FOREIGN KEY(sale_item_id) REFERENCES sale_items(id),
+            FOREIGN KEY(store_id) REFERENCES stores(id),
+            FOREIGN KEY(product_id) REFERENCES products(id),
+            FOREIGN KEY(created_by) REFERENCES users(id)
+          )
+        ''');
+        await db.execute('''
+          INSERT INTO inventory_stock_adjustments
+          SELECT * FROM inventory_stock_adjustments_damaged
+        ''');
+        await db.execute('DROP TABLE inventory_stock_adjustments_damaged');
+        await db.execute('PRAGMA foreign_keys = ON');
+
+        // Set version to 41 (before v42 repair) and reopen.
+        await db.execute('PRAGMA user_version = 41');
+        await db.close();
+
+        db = await LocalDatabase.openAt(dbPath);
+        final version = await db.rawQuery('PRAGMA user_version');
+        expect(version.first.values.first, LocalDatabase.schemaVersion);
+
+        // Verify repair: all indexes and triggers are back.
+        final indexes = (await db.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='index'",
+        )).map((row) => row['name'] as String).toSet();
+        expect(
+          indexes,
+          containsAll([
+            'stock_movements_sale_line_kind',
+            'stock_movements_cloud_seq',
+            'stock_movements_sale_id',
+            'stock_movements_store_product',
+            'stock_operations_store',
+          ]),
+        );
+        final triggers = (await db.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='trigger'",
+        )).map((row) => row['name'] as String).toSet();
+        expect(
+          triggers,
+          containsAll([
+            'stock_movements_sale_line_match_insert',
+            'stock_movements_restore_requires_deduction',
+          ]),
+        );
+
+        // Verify the FK is repaired (points at stock_movements, not stock_movements_v28).
+        final adjustSql = await db.rawQuery(
+          "SELECT sql FROM sqlite_master WHERE type='table' AND name='inventory_stock_adjustments'",
+        );
+        final adjustTable = adjustSql.isEmpty ? '' : adjustSql.first['sql'] as String? ?? '';
+        expect(adjustTable.contains('stock_movements_v28'), isFalse);
+        expect(adjustTable.contains('stock_movements(id)'), isTrue);
+
+        // Verify data integrity: foreign_key_check passes.
+        final fkCheck = await db.rawQuery('PRAGMA foreign_key_check');
+        expect(fkCheck, isEmpty);
+
+        // Verify an adjustment insert still works. conflict_id is UNIQUE, so
+        // the new adjustment needs its own conflict row.
+        await db.insert('inventory_sync_conflicts', {
+          'id': 'conflict-2',
+          'movement_id': 'movement-1',
+          'sale_id': 'sale-1',
+          'sale_item_id': 'item-1',
+          'kind': 'SALE_DEDUCTION',
+          'store_id': 'store-1',
+          'product_id': 'product-1',
+          'requested_milliunits': 1000,
+          'available_milliunits': 4000,
+          'reason_code': 'ONLINE_SALE',
+          'details': 'Second conflict for the insert check.',
+          'status': 'OPEN',
+          'created_at': now,
+          'received_at': now,
+        });
+        await db.insert('inventory_stock_adjustments', {
+          'id': 'adjust-2',
+          'conflict_id': 'conflict-2',
+          'movement_id': 'movement-1',
+          'sale_id': 'sale-1',
+          'sale_item_id': 'item-1',
+          'store_id': 'store-1',
+          'product_id': 'product-1',
+          'previous_on_hand_milliunits': 4000,
+          'counted_on_hand_milliunits': 4000,
+          'adjustment_seq': 2,
+          'resolution_note': 'No change',
+          'created_by': 'user-1',
+          'created_at': now,
+          'received_at': now,
+        });
+
+        // Verify a duplicate sale-line movement is rejected by the trigger.
+        await expectLater(
+          db.insert('stock_movements', {
+            'id': 'movement-2',
+            'sale_id': 'sale-1',
+            'sale_item_id': 'item-1',
+            'operation_id': null,
+            'kind': 'SALE_DEDUCTION',
+            'store_id': 'store-1',
+            'product_id': 'product-1',
+            'quantity_milliunits': 500,
+            'occurred_at': now,
+            'created_at': now,
+            'created_by': 'user-1',
+            'cloud_seq': null,
+            'status': 'APPLIED',
+          }),
+          throwsA(isA<DatabaseException>()),
+        );
+
+        await db.close();
+      },
+    );
+
+    test('v42 is idempotent — running it twice changes nothing', () async {
+      var db = await LocalDatabase.openAt(dbPath);
+      await db.execute('PRAGMA user_version = 41');
+      await db.close();
+
+      db = await LocalDatabase.openAt(dbPath);
+      await db.close();
+
+      db = await LocalDatabase.openAt(dbPath);
+      final version = await db.rawQuery('PRAGMA user_version');
+      expect(version.first.values.first, LocalDatabase.schemaVersion);
+      await db.close();
+    });
+
+    test('Healthy v41 database stays healthy through v42', () async {
+      var db = await LocalDatabase.openAt(dbPath);
+      await db.execute('PRAGMA user_version = 41');
+      await db.close();
+
+      db = await LocalDatabase.openAt(dbPath);
+      final version = await db.rawQuery('PRAGMA user_version');
+      expect(version.first.values.first, LocalDatabase.schemaVersion);
+
+      // Verify all expected objects exist.
+      final indexes = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='index'",
+      )).map((row) => row['name'] as String).toSet();
+      expect(
+        indexes,
+        containsAll([
+          'stock_movements_sale_line_kind',
+          'stock_movements_cloud_seq',
+          'stock_movements_sale_id',
+          'stock_movements_store_product',
+          'stock_operations_store',
+        ]),
+      );
+      final triggers = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='trigger'",
+      )).map((row) => row['name'] as String).toSet();
+      expect(
+        triggers,
+        containsAll([
+          'stock_movements_sale_line_match_insert',
+          'stock_movements_restore_requires_deduction',
+        ]),
+      );
+
+      final fkCheck = await db.rawQuery('PRAGMA foreign_key_check');
+      expect(fkCheck, isEmpty);
+
+      await db.close();
+    });
+  });
 }
