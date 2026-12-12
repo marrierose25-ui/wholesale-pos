@@ -11,12 +11,23 @@
 --   * applies only when the incoming updated_at is strictly newer than the
 --     stored one, so a stale replay cannot undo a newer edit made elsewhere.
 --
+-- The same file carries the server halves of the rest of Phase 3:
+--
+--   * 3.3 (CR-04) — a pos_customer tombstone needs an owner actor and a
+--     zero derived balance, matching the pos-api action and the native
+--     repository.
+--   * 3.5 (CR-06) — pos_create_sale refuses a MIXED sale with no allocations
+--     and a LOAN part with no live credit customer.
+--   * 3.6 (CR-07) — the credit_repayment branch records the RESOLVED actor as
+--     created_by and re-homes the cash leg onto the server's open shift;
+--     pos_record_credit_repayment locks the customer row before reading the
+--     balance and requires an open shift for a cash collection.
+--   * 3.7 (CR-08) — pos_void_sale, pos_approve_void and the void_request
+--     branch refuse a void that would leave a credit customer in credit.
+--
 -- CREATE OR REPLACE from the latest definition in
 -- 20261231000000_store_auto_picklist.sql, changing only that branch. Grants are
 -- untouched (OR REPLACE keeps them).
---
--- Tasks 3.3, 3.5, 3.6 and 3.7 were also planned for this file; they are not
--- included yet. See docs/architecture/verification-history.md.
 
 CREATE OR REPLACE FUNCTION public.pos_sync_apply_inventory_base(
   p_customer            uuid,
@@ -231,6 +242,27 @@ BEGIN
         IF c IS NULL OR jsonb_typeof(c) <> 'object' THEN
           RAISE EXCEPTION 'Customer payload is missing.';
         END IF;
+        -- CR-04: removing a customer is an owner act, and never allowed while
+        -- the customer still owes money — otherwise the debtor vanishes from
+        -- the directory while their debt stays on the books. The tombstone is
+        -- judged against the same derived balance pos-api uses, read under a
+        -- lock so a concurrent repayment cannot slip between check and write.
+        IF NULLIF(c->>'deleted_at', '') IS NOT NULL THEN
+          IF v_actor_role IS DISTINCT FROM 'OWNER' THEN
+            RAISE EXCEPTION 'Only an owner can remove a customer.';
+          END IF;
+          PERFORM 1 FROM public.pos_customers pc
+          WHERE pc.customer_id = p_customer AND pc.id = rec.entity_id
+          FOR UPDATE;
+          IF EXISTS (
+            SELECT 1 FROM public.pos_credit_customer_balances(p_customer) b
+            WHERE b.pos_customer_id = rec.entity_id
+              AND b.outstanding_minor_units <> 0
+          ) THEN
+            RAISE EXCEPTION
+              'This customer still owes money. Settle the balance first.';
+          END IF;
+        END IF;
         INSERT INTO public.pos_customers
           (customer_id, id, name, phone, notes, created_at, updated_at, deleted_at)
         VALUES (
@@ -265,8 +297,20 @@ BEGIN
         ) THEN
           RAISE EXCEPTION 'Repayment names an unknown credit customer.';
         END IF;
+        -- CR-10: the cash leg of a collection lands in the drawer, so it must
+        -- belong to a shift that is open on the cloud. Re-home the row onto
+        -- the server's open shift the way sales and cash movements already
+        -- are: the device's shift id is only a hint and is often a shift the
+        -- cloud has since closed. A bank-only collection has no drawer leg
+        -- and needs no shift at all.
+        IF COALESCE((r->>'cash_minor_units')::bigint, 0) <> 0 THEN
+          shift_id := public.pos_ensure_shift(p_customer, v_actor_id, NULL);
+        ELSE
+          shift_id := NULL;
+        END IF;
         -- Append-only ledger: a replayed push is a no-op, never a second
-        -- collection.
+        -- collection. created_by is the RESOLVED actor, never a payload claim:
+        -- a device cannot attribute a collection to somebody else.
         INSERT INTO public.credit_repayments
           (customer_id, id, pos_customer_id, cash_minor_units,
            bank_minor_units, note, shift_id, created_by, created_at)
@@ -277,8 +321,8 @@ BEGIN
           COALESCE((r->>'cash_minor_units')::bigint, 0),
           COALESCE((r->>'bank_minor_units')::bigint, 0),
           NULLIF(r->>'note', ''),
-          NULLIF(r->>'shift_id', ''),
-          NULLIF(r->>'created_by', ''),
+          shift_id,
+          v_actor_id,
           COALESCE(NULLIF(r->>'created_at', '')::timestamptz, now()))
         ON CONFLICT (customer_id, id) DO NOTHING;
 
@@ -316,6 +360,39 @@ BEGIN
         END IF;
         IF sale_row.status <> 'COMPLETED' THEN
           RAISE EXCEPTION 'Sale % is not voidable.', sale_row.id;
+        END IF;
+        -- CR-08: a device cannot queue a void that would leave a credit
+        -- customer in credit. Same arithmetic as pos_void_sale, so the
+        -- rejection happens before the request ever becomes actionable.
+        IF EXISTS (
+          SELECT 1
+          FROM public.sales vs
+          WHERE vs.customer_id = p_customer
+            AND vs.id = sale_row.id
+            AND vs.credit_customer_id IS NOT NULL
+            AND (
+              SELECT COALESCE(SUM(r.cash_minor_units + r.bank_minor_units), 0)
+              FROM public.credit_repayments r
+              WHERE r.customer_id = p_customer
+                AND r.pos_customer_id = vs.credit_customer_id
+            ) > (
+              SELECT COALESCE(SUM(COALESCE(
+                       (SELECT SUM(sp.amount_minor_units)
+                        FROM public.sale_payments sp
+                        WHERE sp.customer_id = s2.customer_id
+                          AND sp.sale_id = s2.id
+                          AND sp.method = 'LOAN'),
+                       CASE WHEN s2.payment_method = 'LOAN'
+                            THEN s2.total_minor_units ELSE 0 END)), 0)
+              FROM public.sales s2
+              WHERE s2.customer_id = p_customer
+                AND s2.credit_customer_id = vs.credit_customer_id
+                AND s2.status = 'COMPLETED'
+                AND s2.id <> vs.id
+            )
+        ) THEN
+          RAISE EXCEPTION
+            'This void would leave the credit customer in credit. Reverse the repayment first.';
         END IF;
         INSERT INTO public.void_requests (id, customer_id, sale_id, requested_by,
           reason, status, created_at, received_at)
@@ -1430,6 +1507,639 @@ END;
 $function$;
 
 
--- pos_sync_apply: owner-gate + propagate stores.auto_picklist from
--- applied store payloads, mirroring the pos_direct_deduction path.
+-- ===========================================================================
+-- 3.5 (CR-06, server half): pos_create_sale refuses a MIXED sale that carries
+-- no allocations, and a LOAN part that names no live credit customer.
+-- ===========================================================================
+-- The header already rejects an out-of-range p_amount_paid for MIXED and the
+-- allocation loop already reconciles the tenders against the total — but only
+-- WHEN allocations arrive. A MIXED sale with p_payments NULL or [] slipped
+-- through and booked collected money with no breakdown, and a LOAN part could
+-- name a customer who does not exist (or was deleted), leaving debt that
+-- belongs to nobody. Both are now refused before the sale row is written.
+--
+-- Identical to the 20261228000000 definition except the two new checks and
+-- the credit-customer liveness check hoisted above the base write.
 
+CREATE OR REPLACE FUNCTION public.pos_create_sale(
+  p_customer      uuid,
+  p_cashier       text,
+  p_device        text,
+  p_shift_id      text,
+  p_receipt       text,
+  p_items         jsonb,
+  p_payment       text,
+  p_discount      bigint,
+  p_amount_paid   bigint,
+  p_customer_name text DEFAULT NULL::text,
+  p_sale_id       text DEFAULT NULL::text,
+  p_payments      jsonb DEFAULT NULL::jsonb,
+  p_credit_customer_id text DEFAULT NULL::text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  item jsonb;
+  base_result jsonb;
+  movement_result jsonb;
+  sale_record record;
+  store_record record;
+  product_record record;
+  inventory_record record;
+  v_item_id text;
+  v_product_id text;
+  v_store_id text;
+  v_quantity numeric;
+  v_price numeric;
+  v_seen text[] := '{}';
+  v_conflicts text[] := '{}';
+  v_inventory_status text;
+  v_has_inventory boolean := false;
+  v_sync boolean := COALESCE(current_setting('pos.inventory_sync', true), '') = 'on';
+  v_pay jsonb;
+  v_pay_id text;
+  v_pay_method text;
+  v_pay_amount bigint;
+  v_pay_seen text[] := '{}';
+  v_pay_total bigint := 0;
+  v_pay_collected bigint := 0;
+  v_has_loan boolean := false;
+  v_derived text;
+BEGIN
+  PERFORM public.pos_require_feature(p_customer, p_cashier, 'pos');
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963));
+
+  -- Replays answer from durable cloud state before validating the retried body.
+  -- This preserves old manual/historical sale compatibility and makes a lost
+  -- acknowledgement safe even if the client no longer has the original items.
+  IF p_sale_id IS NOT NULL AND btrim(p_sale_id) <> '' THEN
+    SELECT * INTO sale_record FROM public.sales
+    WHERE customer_id = p_customer AND id = p_sale_id
+    FOR UPDATE;
+    IF FOUND THEN
+      RETURN jsonb_build_object(
+        'id', sale_record.id,
+        'receipt_number', sale_record.receipt_number,
+        'subtotal_minor_units', sale_record.subtotal_minor_units,
+        'total_minor_units', sale_record.total_minor_units,
+        'amount_paid_minor_units', sale_record.amount_paid_minor_units,
+        'change_minor_units', sale_record.change_minor_units,
+        'duplicate', true,
+        'inventory_status', public.pos_inventory_status_for_sale(
+          p_customer, sale_record.id),
+        'conflict_ids', COALESCE((
+          SELECT jsonb_agg(m.id ORDER BY m.created_at, m.id)
+          FROM public.stock_movements m
+          WHERE m.customer_id = p_customer AND m.sale_id = sale_record.id
+            AND m.status = 'REJECTED'
+        ), '[]'::jsonb));
+    END IF;
+  END IF;
+
+  IF p_items IS NULL OR jsonb_typeof(p_items) <> 'array'
+     OR jsonb_array_length(p_items) = 0 THEN
+    RAISE EXCEPTION 'Sale items must be a non-empty JSON array.';
+  END IF;
+
+  -- Validate all inventory references before the base writes the sale. Missing
+  -- master data is deferred by sync; a warehouse/inactive association is a
+  -- permanent refusal. The movement helper rechecks under locks atomically.
+  FOR item IN SELECT * FROM jsonb_array_elements(p_items) LOOP
+    IF jsonb_typeof(item) <> 'object' THEN
+      RAISE EXCEPTION 'Every sale line must be an object.';
+    END IF;
+    v_item_id := NULLIF(btrim(item->>'id'), '');
+    v_product_id := NULLIF(btrim(item->>'product_id'), '');
+    v_store_id := NULLIF(btrim(item->>'stock_store_id'), '');
+    IF v_item_id IS NULL THEN
+      RAISE EXCEPTION 'Every sale line requires an id.';
+    END IF;
+    IF v_item_id = ANY(v_seen) THEN
+      RAISE EXCEPTION 'Duplicate sale line id: %.', v_item_id;
+    END IF;
+    v_seen := array_append(v_seen, v_item_id);
+    IF v_product_id IS NULL THEN
+      RAISE EXCEPTION 'Every sale line requires a product id.';
+    END IF;
+
+    IF v_product_id = 'MANUAL' THEN
+      IF v_store_id IS NOT NULL THEN
+        RAISE EXCEPTION 'Manual sale lines cannot select an inventory store.';
+      END IF;
+      CONTINUE;
+    END IF;
+
+    IF v_store_id IS NULL THEN
+      -- Old offline sale rows predate stock_store_id. Sync preserves those rows
+      -- as inventory-free history; a new direct inventory sale must select a
+      -- store explicitly. This is not inferred from product id or store name.
+      IF NOT v_sync THEN
+        RAISE EXCEPTION 'INVENTORY_STORE_REQUIRED: inventory-linked line % requires its original store.', v_item_id;
+      END IF;
+      CONTINUE;
+    END IF;
+    IF NULLIF(btrim(item->>'product_name_snapshot'), '') IS NULL
+       OR NULLIF(btrim(item->>'quantity_text'), '') IS NULL THEN
+      RAISE EXCEPTION 'Inventory-linked line % requires name and unit snapshots.', v_item_id;
+    END IF;
+    IF jsonb_typeof(item->'billing_quantity_milliunits') <> 'number' THEN
+      RAISE EXCEPTION 'INVALID_INVENTORY_QUANTITY: line % requires a numeric quantity.', v_item_id;
+    END IF;
+    v_quantity := (item->>'billing_quantity_milliunits')::numeric;
+    IF v_quantity <= 0 OR v_quantity <> trunc(v_quantity)
+       OR v_quantity > 9223372036854775807 THEN
+      RAISE EXCEPTION 'INVALID_INVENTORY_QUANTITY: line % requires a positive whole number.', v_item_id;
+    END IF;
+    v_price := COALESCE((item->>'unit_price_snapshot_minor_units')::numeric, -1);
+    IF v_price < 0 OR v_price <> trunc(v_price)
+       OR v_price > 9223372036854775807 THEN
+      RAISE EXCEPTION 'Invalid negotiated price snapshot on line %.', v_item_id;
+    END IF;
+
+    SELECT * INTO store_record FROM public.stores
+    WHERE customer_id = p_customer AND id = v_store_id
+    FOR SHARE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'INVENTORY_DEPENDENCY_MISSING: store has not landed yet.';
+    END IF;
+    IF store_record.deleted_at IS NOT NULL
+       OR NOT store_record.pos_direct_deduction THEN
+      RAISE EXCEPTION 'INVENTORY_STORE_NOT_DIRECT: store is not eligible for direct POS deduction.';
+    END IF;
+
+    SELECT * INTO product_record FROM public.pos_products
+    WHERE customer_id = p_customer AND id = v_product_id
+    FOR SHARE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'INVENTORY_DEPENDENCY_MISSING: product has not landed yet.';
+    END IF;
+    IF product_record.is_active IS DISTINCT FROM 1 THEN
+      RAISE EXCEPTION 'INVENTORY_PRODUCT_INACTIVE: product is not active.';
+    END IF;
+
+    -- This is an existence/dependency check only. The movement helper
+    -- acquires the shared stock-sequence lock and then locks/revalidates the
+    -- stock row before deduction. Taking FOR SHARE here would invert that lock
+    -- order against owner physical reconciliation and could deadlock.
+    SELECT * INTO inventory_record FROM public.store_inventory
+    WHERE customer_id = p_customer
+      AND store_id = v_store_id AND product_id = v_product_id
+      AND deleted_at IS NULL;
+    IF NOT FOUND AND NOT EXISTS (
+      SELECT 1 FROM public.store_inventory
+      WHERE customer_id = p_customer
+        AND store_id = v_store_id AND product_id = v_product_id
+    ) THEN
+      RAISE EXCEPTION 'INVENTORY_DEPENDENCY_MISSING: store/product stock has not landed yet.';
+    END IF;
+    v_has_inventory := true;
+  END LOOP;
+
+  -- CR-06: a MIXED sale is only meaningful as a set of tenders. Without
+  -- allocations the header's amount_paid is unaccounted cash and the drawer
+  -- cannot reconcile it, so refuse the sale rather than book a mystery split.
+  IF upper(COALESCE(p_payment, '')) = 'MIXED'
+     AND (p_payments IS NULL
+          OR jsonb_typeof(p_payments) <> 'array'
+          OR jsonb_array_length(p_payments) = 0) THEN
+    RAISE EXCEPTION 'Mixed sale requires payment allocations.';
+  END IF;
+
+  -- CR-06: a LOAN part is money owed by a person. Naming nobody (or somebody
+  -- who has been removed) would leave the debt attached to no account, so the
+  -- customer must exist and be live before anything is written. Locked so a
+  -- concurrent delete cannot win the race between this check and the insert.
+  IF p_credit_customer_id IS NOT NULL THEN
+    PERFORM 1 FROM public.pos_customers pc
+    WHERE pc.customer_id = p_customer
+      AND pc.id = p_credit_customer_id
+      AND pc.deleted_at IS NULL
+    FOR SHARE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Loan part requires a credit customer.';
+    END IF;
+  END IF;
+
+  base_result := public.pos_create_sale_authorized_base(
+    p_customer, p_cashier, p_device, p_shift_id, p_receipt, p_items,
+    p_payment, p_discount, p_amount_paid, p_customer_name, p_sale_id);
+
+  -- Credit link (customer_credit): the POS customer this sale's loan
+  -- portion is booked against. Idempotent — replays rewrite the same value.
+  IF p_credit_customer_id IS NOT NULL THEN
+    UPDATE public.sales
+    SET credit_customer_id = p_credit_customer_id
+    WHERE customer_id = p_customer AND id = base_result->>'id';
+  END IF;
+
+  IF COALESCE((base_result->>'duplicate')::boolean, false) THEN
+    base_result := base_result || jsonb_build_object(
+      'inventory_status', public.pos_inventory_status_for_sale(
+        p_customer, base_result->>'id'));
+    RETURN base_result;
+  END IF;
+
+  FOR item IN SELECT * FROM jsonb_array_elements(p_items) LOOP
+    v_product_id := NULLIF(btrim(item->>'product_id'), '');
+    v_store_id := NULLIF(btrim(item->>'stock_store_id'), '');
+    IF v_product_id = 'MANUAL' OR v_store_id IS NULL THEN
+      CONTINUE;
+    END IF;
+    v_item_id := item->>'id';
+    UPDATE public.sale_items
+    SET stock_store_id = v_store_id
+    WHERE customer_id = p_customer
+      AND sale_id = base_result->>'id' AND id = v_item_id
+      AND stock_store_id IS NULL;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Inventory sale line % was not persisted.', v_item_id;
+    END IF;
+
+    movement_result := public.pos_apply_stock_movement(
+      p_customer, base_result->>'id', v_item_id, 'SALE_DEDUCTION', p_cashier,
+      (SELECT created_at FROM public.sales
+       WHERE customer_id = p_customer AND id = base_result->>'id'));
+    IF movement_result->>'status' = 'CONFLICT' THEN
+      v_conflicts := array_append(v_conflicts, movement_result->>'conflict_id');
+    END IF;
+  END LOOP;
+
+  -- Mixed-payment allocation (sale_payments, schema v35). p_payments is a
+  -- JSON array of {id, method, amount_minor_units}; absent or empty keeps
+  -- the legacy single-method header behavior. When present, the tenders
+  -- must sum to the recomputed total, use each method at most once, and
+  -- derive the same payment_method header the caller claimed.
+  IF p_payments IS NOT NULL AND jsonb_typeof(p_payments) = 'array'
+     AND jsonb_array_length(p_payments) > 0 THEN
+    FOR v_pay IN SELECT * FROM jsonb_array_elements(p_payments) LOOP
+      IF jsonb_typeof(v_pay) <> 'object' THEN
+        RAISE EXCEPTION 'Every payment must be an object.';
+      END IF;
+      v_pay_id := NULLIF(btrim(v_pay->>'id'), '');
+      v_pay_method := upper(COALESCE(v_pay->>'method', ''));
+      IF jsonb_typeof(v_pay->'amount_minor_units') <> 'number' THEN
+        RAISE EXCEPTION 'Payment amount must be a number.';
+      END IF;
+      v_pay_amount := (v_pay->>'amount_minor_units')::bigint;
+      IF v_pay_id IS NULL
+         OR v_pay_method NOT IN ('CASH', 'BANK', 'LOAN')
+         OR v_pay_amount <= 0
+         OR v_pay_amount > 9007199254740991
+         OR v_pay_method = ANY(v_pay_seen) THEN
+        RAISE EXCEPTION 'Invalid payment allocation.';
+      END IF;
+      v_pay_seen := array_append(v_pay_seen, v_pay_method);
+      v_pay_total := v_pay_total + v_pay_amount;
+      IF v_pay_method IN ('CASH', 'BANK') THEN
+        v_pay_collected := v_pay_collected + v_pay_amount;
+      ELSE
+        v_has_loan := true;
+      END IF;
+    END LOOP;
+    IF v_pay_total <> (base_result->>'total_minor_units')::bigint THEN
+      RAISE EXCEPTION 'Payment allocations do not sum to the sale total.';
+    END IF;
+    v_derived := CASE
+      WHEN v_pay_collected = 0 THEN 'LOAN'
+      WHEN v_pay_seen = ARRAY['CASH']::text[] THEN 'CASH'
+      WHEN v_pay_seen = ARRAY['BANK']::text[] THEN 'BANK'
+      ELSE 'MIXED' END;
+    IF v_derived IS DISTINCT FROM upper(COALESCE(p_payment, '')) THEN
+      RAISE EXCEPTION 'Payment method % does not match its allocation.', p_payment;
+    END IF;
+    IF v_derived = 'MIXED'
+       AND p_amount_paid IS DISTINCT FROM v_pay_collected THEN
+      RAISE EXCEPTION 'Mixed sale amount paid must equal cash + bank collected.';
+    END IF;
+    -- CR-06: the allocation loop is the last word on whether debt exists. A
+    -- LOAN part must name a live customer even when the caller passed the id
+    -- on the header only after the base wrote the row; checking here too
+    -- covers a header that disagreed with its own tenders.
+    IF v_has_loan AND p_credit_customer_id IS NULL THEN
+      RAISE EXCEPTION 'Loan part requires a credit customer.';
+    END IF;
+    FOR v_pay IN SELECT * FROM jsonb_array_elements(p_payments) LOOP
+      INSERT INTO public.sale_payments
+        (id, customer_id, sale_id, method, amount_minor_units, created_at)
+      VALUES (
+        btrim(v_pay->>'id'), p_customer, base_result->>'id',
+        upper(v_pay->>'method'),
+        (v_pay->>'amount_minor_units')::bigint, now());
+    END LOOP;
+  END IF;
+
+  v_inventory_status := CASE
+    WHEN NOT v_has_inventory THEN 'MANUAL'
+    WHEN cardinality(v_conflicts) > 0 THEN 'CONFLICT'
+    ELSE 'APPLIED'
+  END;
+  RETURN base_result || jsonb_build_object(
+    'inventory_status', v_inventory_status,
+    'conflict_ids', to_jsonb(v_conflicts));
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.pos_create_sale(
+  uuid, text, text, text, text, jsonb, text, bigint, bigint, text, text, jsonb, text)
+  FROM PUBLIC, anon, authenticated, postgres;
+GRANT EXECUTE ON FUNCTION public.pos_create_sale(
+  uuid, text, text, text, text, jsonb, text, bigint, bigint, text, text, jsonb, text)
+  TO service_role, postgres;
+
+-- ===========================================================================
+-- 3.6 (CR-07, server half): pos_record_credit_repayment locks the customer
+-- row and requires an open shift for the cash leg.
+-- ===========================================================================
+-- Two collectors reading the same outstanding balance concurrently could each
+-- pass the "not above outstanding" check and together over-collect. The
+-- customer row is now locked FOR UPDATE before the balance is read, so the
+-- second collector waits and re-reads the post-collection balance.
+--
+-- The cash leg also lands in the drawer, so it needs a shift that is open on
+-- the cloud — the same rule pos_create_sale applies to a cash sale. A
+-- bank-only transfer has no drawer leg and needs none.
+--
+-- Identical to the 20261228000000 definition except those two additions and
+-- created_by being taken from the resolved actor argument rather than a
+-- free-text payload claim.
+
+CREATE OR REPLACE FUNCTION public.pos_record_credit_repayment(
+  p_customer uuid,
+  p_repayment jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_id text;
+  v_pos_customer text;
+  v_cash bigint;
+  v_bank bigint;
+  v_amount bigint;
+  v_outstanding bigint;
+  v_row record;
+  v_shift_id text;
+BEGIN
+  IF p_repayment IS NULL OR jsonb_typeof(p_repayment) <> 'object' THEN
+    RAISE EXCEPTION 'Repayment payload is missing.';
+  END IF;
+  PERFORM public.pos_require_feature(
+    p_customer, p_repayment->>'created_by', 'pos');
+  v_id := NULLIF(btrim(p_repayment->>'id'), '');
+  v_pos_customer := NULLIF(btrim(p_repayment->>'customer_id'), '');
+  IF v_id IS NULL OR v_pos_customer IS NULL THEN
+    RAISE EXCEPTION 'Repayment requires id and customer_id.';
+  END IF;
+  v_cash := COALESCE((p_repayment->>'cash_minor_units')::bigint, 0);
+  v_bank := COALESCE((p_repayment->>'bank_minor_units')::bigint, 0);
+  v_amount := v_cash + v_bank;
+  IF v_cash < 0 OR v_bank < 0 OR v_amount <= 0 THEN
+    RAISE EXCEPTION 'Enter a repayment amount greater than zero.';
+  END IF;
+
+  -- Replay: the id already exists -> return the stored row untouched.
+  SELECT * INTO v_row FROM public.credit_repayments r
+  WHERE r.customer_id = p_customer AND r.id = v_id;
+  IF FOUND THEN
+    RETURN jsonb_build_object('repayment', to_jsonb(v_row), 'duplicate', true);
+  END IF;
+
+  -- Lock the customer row FIRST: the balance below is derived from this
+  -- customer's sales and repayments, so serialising on the row keeps two
+  -- concurrent collectors from both passing the check.
+  PERFORM 1 FROM public.pos_customers pc
+  WHERE pc.customer_id = p_customer
+    AND pc.id = v_pos_customer
+    AND pc.deleted_at IS NULL
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Customer not found.';
+  END IF;
+
+  -- The cash leg belongs to a drawer, so it needs a shift open on the cloud.
+  IF v_cash <> 0 THEN
+    v_shift_id := public.pos_ensure_shift(
+      p_customer, NULLIF(p_repayment->>'created_by', ''), NULL);
+  ELSE
+    v_shift_id := NULLIF(p_repayment->>'shift_id', '');
+  END IF;
+
+  SELECT b.outstanding_minor_units INTO v_outstanding
+  FROM public.pos_credit_customer_balances(p_customer) b
+  WHERE b.pos_customer_id = v_pos_customer;
+  v_outstanding := COALESCE(v_outstanding, 0);
+  IF v_amount > v_outstanding THEN
+    RAISE EXCEPTION 'Repayment exceeds the outstanding balance.';
+  END IF;
+
+  INSERT INTO public.credit_repayments
+    (customer_id, id, pos_customer_id, cash_minor_units,
+     bank_minor_units, note, shift_id, created_by, created_at)
+  VALUES (
+    p_customer, v_id, v_pos_customer, v_cash, v_bank,
+    NULLIF(p_repayment->>'note', ''),
+    v_shift_id,
+    NULLIF(p_repayment->>'created_by', ''),
+    COALESCE(NULLIF(p_repayment->>'created_at', '')::timestamptz, now()));
+
+  RETURN jsonb_build_object('repayment', jsonb_build_object(
+    'id', v_id, 'customer_id', v_pos_customer,
+    'cash_minor_units', v_cash, 'bank_minor_units', v_bank,
+    'note', p_repayment->>'note', 'shift_id', v_shift_id,
+    'created_by', p_repayment->>'created_by',
+    'created_at', COALESCE(p_repayment->>'created_at', now()::text)),
+    'duplicate', false);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.pos_record_credit_repayment(uuid, jsonb)
+  FROM PUBLIC, anon, authenticated, postgres;
+GRANT EXECUTE ON FUNCTION public.pos_record_credit_repayment(uuid, jsonb)
+  TO service_role, postgres;
+
+-- ===========================================================================
+-- 3.7 (CR-08, server half): a void may never leave a credit customer in
+-- credit.
+-- ===========================================================================
+-- Voiding a loan sale removes the debt it created, but the repayments the
+-- customer already made against it stay on the books. If those repayments now
+-- exceed the remaining debt the balance goes negative — the shop appears to
+-- owe the customer money — and the derived balance stops meaning anything.
+-- Both void paths (direct and approved request) refuse that transition.
+
+ALTER FUNCTION public.pos_void_sale(uuid, text, text, text)
+  RENAME TO pos_void_sale_credit_base;
+
+CREATE OR REPLACE FUNCTION public.pos_void_sale(
+  p_customer uuid,
+  p_user     text,
+  p_sale_id  text,
+  p_reason   text
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  line record;
+  v_credit_customer text;
+  v_repaid bigint;
+  v_remaining bigint;
+BEGIN
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963));
+
+  -- Read the credit link BEFORE the void flips the sale, so the check can be
+  -- made against the balance that will exist afterwards.
+  SELECT s.credit_customer_id INTO v_credit_customer
+  FROM public.sales s
+  WHERE s.customer_id = p_customer AND s.id = p_sale_id
+    AND s.status = 'COMPLETED';
+  IF v_credit_customer IS NOT NULL THEN
+    PERFORM 1 FROM public.pos_customers pc
+    WHERE pc.customer_id = p_customer AND pc.id = v_credit_customer
+    FOR UPDATE;
+    -- Debt that survives the void, i.e. everything except this sale's loan.
+    SELECT COALESCE(SUM(COALESCE(
+             (SELECT SUM(sp.amount_minor_units)
+              FROM public.sale_payments sp
+              WHERE sp.customer_id = s.customer_id
+                AND sp.sale_id = s.id
+                AND sp.method = 'LOAN'),
+             CASE WHEN s.payment_method = 'LOAN'
+                  THEN s.total_minor_units ELSE 0 END)), 0)
+      INTO v_remaining
+    FROM public.sales s
+    WHERE s.customer_id = p_customer
+      AND s.credit_customer_id = v_credit_customer
+      AND s.status = 'COMPLETED'
+      AND s.id <> p_sale_id;
+    SELECT COALESCE(SUM(r.cash_minor_units + r.bank_minor_units), 0)
+      INTO v_repaid
+    FROM public.credit_repayments r
+    WHERE r.customer_id = p_customer
+      AND r.pos_customer_id = v_credit_customer;
+    IF v_repaid > v_remaining THEN
+      RAISE EXCEPTION
+        'This void would leave the credit customer in credit. Reverse the repayment first.';
+    END IF;
+  END IF;
+
+  PERFORM public.pos_void_sale_credit_base(
+    p_customer, p_user, p_sale_id, p_reason);
+
+  FOR line IN
+    SELECT id FROM public.sale_items
+    WHERE customer_id = p_customer AND sale_id = p_sale_id
+    ORDER BY id
+  LOOP
+    PERFORM public.pos_apply_stock_movement(
+      p_customer, p_sale_id, line.id, 'VOID_RESTORATION', p_user, now());
+  END LOOP;
+END;
+$$;
+
+ALTER FUNCTION public.pos_approve_void(uuid, text, text)
+  RENAME TO pos_approve_void_credit_base;
+
+CREATE OR REPLACE FUNCTION public.pos_approve_void(
+  p_customer   uuid,
+  p_user       text,
+  p_request_id text
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_sale_id text;
+  line record;
+  v_credit_customer text;
+  v_repaid bigint;
+  v_remaining bigint;
+BEGIN
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963));
+
+  SELECT r.sale_id INTO v_sale_id
+  FROM public.void_requests r
+  WHERE r.customer_id = p_customer AND r.id = p_request_id;
+
+  SELECT s.credit_customer_id INTO v_credit_customer
+  FROM public.sales s
+  WHERE s.customer_id = p_customer AND s.id = v_sale_id
+    AND s.status = 'COMPLETED';
+  IF v_credit_customer IS NOT NULL THEN
+    PERFORM 1 FROM public.pos_customers pc
+    WHERE pc.customer_id = p_customer AND pc.id = v_credit_customer
+    FOR UPDATE;
+    SELECT COALESCE(SUM(COALESCE(
+             (SELECT SUM(sp.amount_minor_units)
+              FROM public.sale_payments sp
+              WHERE sp.customer_id = s.customer_id
+                AND sp.sale_id = s.id
+                AND sp.method = 'LOAN'),
+             CASE WHEN s.payment_method = 'LOAN'
+                  THEN s.total_minor_units ELSE 0 END)), 0)
+      INTO v_remaining
+    FROM public.sales s
+    WHERE s.customer_id = p_customer
+      AND s.credit_customer_id = v_credit_customer
+      AND s.status = 'COMPLETED'
+      AND s.id <> v_sale_id;
+    SELECT COALESCE(SUM(r.cash_minor_units + r.bank_minor_units), 0)
+      INTO v_repaid
+    FROM public.credit_repayments r
+    WHERE r.customer_id = p_customer
+      AND r.pos_customer_id = v_credit_customer;
+    IF v_repaid > v_remaining THEN
+      RAISE EXCEPTION
+        'This void would leave the credit customer in credit. Reverse the repayment first.';
+    END IF;
+  END IF;
+
+  PERFORM public.pos_approve_void_credit_base(
+    p_customer, p_user, p_request_id);
+
+  FOR line IN
+    SELECT id FROM public.sale_items
+    WHERE customer_id = p_customer AND sale_id = v_sale_id
+    ORDER BY id
+  LOOP
+    PERFORM public.pos_apply_stock_movement(
+      p_customer, v_sale_id, line.id, 'VOID_RESTORATION', p_user, now());
+  END LOOP;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.pos_void_sale_credit_base(uuid, text, text, text)
+  FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.pos_approve_void_credit_base(uuid, text, text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_void_sale_credit_base(uuid, text, text, text)
+  TO service_role, postgres;
+GRANT EXECUTE ON FUNCTION public.pos_approve_void_credit_base(uuid, text, text)
+  TO service_role, postgres;
+
+REVOKE ALL ON FUNCTION public.pos_void_sale(uuid, text, text, text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_void_sale(uuid, text, text, text)
+  TO service_role, postgres;
+REVOKE ALL ON FUNCTION public.pos_approve_void(uuid, text, text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_approve_void(uuid, text, text)
+  TO service_role, postgres;
+
+-- ===========================================================================
+-- 3.7: the void_request sync branch refuses the same transition, so a device
+-- that queued the request offline learns about it as a rejection instead of
+-- the void silently landing through the wrapper.
+-- ===========================================================================
