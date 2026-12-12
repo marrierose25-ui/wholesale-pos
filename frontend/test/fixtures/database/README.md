@@ -3,8 +3,9 @@
 Genuine historical SQLite files for exercising the real
 `LocalDatabase._onUpgrade` chain. See
 `docs/architecture/database-migration-log.md` for the fixture provenance and
-current upgrade behavior. The current database schema is **v24**; v22 is the
-latest historical fixture and is migrated to v24 by the current test suite.
+current upgrade behavior. The current database schema is **v34** (`LocalDatabase.schemaVersion`); v24 is
+the latest historical fixture and is migrated to v34 by the current test suite.
+v25–v34 have fresh-schema snapshots only (`snapshots/fresh_v*.json`).
 
 ## Contents
 
@@ -27,7 +28,8 @@ latest historical fixture and is migrated to v24 by the current test suite.
 | `v19/` | `wholesale_pos.db` | Verbatim v19. |
 | `v20/` | `wholesale_pos.db` | Verbatim v20. |
 | `v21/` | `wholesale_pos.db` | Verbatim v21. |
-| `v22/` | `wholesale_pos.db` | Verbatim v22 (latest historical fixture; current schema v24 is reached by upgrading this fixture). |
+| `v22/` | `wholesale_pos.db` | Verbatim v22. |
+| `v24/` | `wholesale_pos.db` | Verbatim v24 (latest historical fixture). |
 | `snapshots/` | `*.json` | Golden schema captures and frozen fresh-vs-upgraded diffs. |
 
 Each `v<version>/fixture.json` records the source commit and the DDL provenance.

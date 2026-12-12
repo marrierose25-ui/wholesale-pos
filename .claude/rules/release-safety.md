@@ -31,4 +31,6 @@ explicitly asked, in logical units.
 
 - Live sync/licensing E2E (`sync_matrix_live_test`) requires dedicated
   `MATRIX_*` credentials — unverified against a live tenant.
-- Pre-v6 SQLite databases cannot upgrade to v22 (documented limitation).
+- No at-rest SQLite encryption and plaintext JSON backups; production Supabase
+  migration state unverified (see
+  `docs/architecture/commercial-readiness-report.md`).

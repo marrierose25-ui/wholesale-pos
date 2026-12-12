@@ -3,7 +3,7 @@
 **Purpose:** Map every feature to its owning module/repository, showing database table ownership, feature-gate vs owner-only action mapping, layering violations, and duplicated shell/navigation implementations.
 
 **Date:** 2026-11-28
-**Status:** Updated for the POS inventory backend, SQLite v28, and the current cloud authorization surface; historical violations documented separately.
+**Status:** Updated for the POS inventory backend, SQLite v34 (inventory, procurement, direct purchases), and the current cloud authorization surface; historical violations documented separately.
 
 ---
 

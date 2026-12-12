@@ -76,9 +76,8 @@ Sales search supports pagination (default page size 50). Use the date-range filt
 
 | Symptom | Why | Impact |
 | --------- | ----- | -------- |
-| Fresh install lacks `picklist_items_picklist_id` index | Index created only during v20 upgrade path | Lookup slightly slower on brand-new installs; negligible in practice |
 | `picklist_customers` doesn't sync to cloud | Intentional design decision | Local-only directory; safe to ignore |
-| Pre-v6 databases cannot auto-upgrade past v5 | Migration blocked at schema version gap | Requires manual intervention; see Stage 6 documentation |
+| App refuses to open the database after installing an older build | The file was written by a newer build (higher schema version) | Nothing is changed; install the newer build again, or restore the safety copy shown on the recovery screen |
 | Export omits `pw_hash` and `salt` columns | Credential protection by design | Exports are safe to share; authentication data never leaves the device |
 
 For support beyond this document, contact the vendor with your device fingerprint and a screenshot of the Settings → About screen.
