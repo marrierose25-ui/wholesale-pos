@@ -1073,13 +1073,21 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                 children: [
                   _buildStatusBadge(purchase.status),
                   const SizedBox(width: 12),
-                  Text(
-                    _formatBirr(purchase.totalMinorUnits),
-                    style: TextStyle(
-                      color: AppDesign.primary,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: AppDesign.fontBody,
+                  // A large total shrinks to fit a phone card instead of
+                  // running past its edge.
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        _formatBirr(purchase.totalMinorUnits),
+                        style: TextStyle(
+                          color: AppDesign.primary,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          fontFamily: AppDesign.fontBody,
+                        ),
+                      ),
                     ),
                   ),
                 ],

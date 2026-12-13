@@ -1075,14 +1075,22 @@ class InventoryScreenState extends State<InventoryScreen> {
                 ],
               ),
             ),
-            // Selling price, green semibold (spec: right-aligned)
-            Text(
-              _formatListPrice(product.sellingPriceMinorUnits),
-              style: TextStyle(
-                color: AppDesign.price,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                fontFamily: AppDesign.fontBody,
+            // Selling price, green semibold (spec: right-aligned). A long
+            // price shrinks to fit a phone row instead of pushing past it.
+            const SizedBox(width: 8),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  _formatListPrice(product.sellingPriceMinorUnits),
+                  style: TextStyle(
+                    color: AppDesign.price,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: AppDesign.fontBody,
+                  ),
+                ),
               ),
             ),
             // Store count badge (multi-store capability, kept subtle)

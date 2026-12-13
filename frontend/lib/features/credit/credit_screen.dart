@@ -174,17 +174,13 @@ class _CreditScreenState extends State<CreditScreen> {
             borderRadius: BorderRadius.circular(AppDesign.radiusCard),
             border: Border.all(color: AppDesign.stroke),
           ),
-          child: Row(
-            children: [
-              Text(
-                '${owing.length} customer${owing.length == 1 ? '' : 's'} owe '
-                '${MoneyUtils.formatBr(owing.fold<int>(
-                  0,
-                  (sum, c) => sum + c.outstandingMinorUnits,
-                ))}.',
-                style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-              ),
-            ],
+          child: Text(
+            '${owing.length} customer${owing.length == 1 ? '' : 's'} owe '
+            '${MoneyUtils.formatBr(owing.fold<int>(
+              0,
+              (sum, c) => sum + c.outstandingMinorUnits,
+            ))}.',
+            style: TextStyle(color: AppDesign.textLo, fontSize: 12),
           ),
         ),
         Expanded(

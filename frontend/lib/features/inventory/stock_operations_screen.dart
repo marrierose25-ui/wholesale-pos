@@ -155,7 +155,10 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
                 ],
               ),
             ),
-            Padding(
+            // Scrolls sideways on a narrow phone instead of running past
+            // the screen edge.
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Row(
                 children: [

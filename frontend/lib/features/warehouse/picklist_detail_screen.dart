@@ -371,13 +371,19 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const Spacer(),
-                Text(
-                  MoneyUtils.formatBr(_requestedTotal),
-                  style: TextStyle(
-                    color: AppDesign.textHi,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      MoneyUtils.formatBr(_requestedTotal),
+                      style: TextStyle(
+                        color: AppDesign.textHi,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                 ),
               ],
