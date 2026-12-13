@@ -10,6 +10,7 @@ import 'package:pos_core/inventory.dart';
 
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_screen_new.dart';
+import 'package:wholesale_pos_app/features/inventory/product_wizard_v2.dart';
 import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
 
 /// In-memory [InventoryRepository] for widget tests: same contract the
@@ -559,6 +560,84 @@ void main() {
       expect(packs.single.factorMilliunits, 1000000);
     });
 
+    testWidgets(
+      'editing pieces-per-carton on a stocked product asks, then saves',
+      (tester) async {
+        final now = DateTime(2026, 1, 1);
+        final product = Product(
+          id: 'p-soap',
+          name: 'Soap',
+          code: 'SOAP',
+          unit: 'Carton',
+          packUnits: const [
+            ProductPackUnit(unit: 'Piece', factorMilliunits: 12000),
+          ],
+          sellingPriceMinorUnits: 12000,
+          boughtPriceMinorUnits: 8000,
+          isActive: true,
+          createdAt: now,
+          updatedAt: now,
+        );
+        final repo = FakeInventoryRepository()
+          ..stores.add(_store('s1', 'Main'))
+          ..items.add(
+            InventoryItem(
+              product: product,
+              stocks: const [
+                StoreStock(
+                  storeId: 's1',
+                  storeName: 'Main',
+                  onHandMilliunits: 24000,
+                  reorderMilliunits: 0,
+                ),
+              ],
+            ),
+          );
+        final products = _RecordingProductRepository();
+        await tester.pumpWidget(
+          _wrap(
+            ProductWizardV2(
+              repository: repo,
+              stores: repo.stores,
+              existingProduct: product,
+              productRepository: products,
+              actorUserId: 'owner-1',
+              onFinished: (_) {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // Step 1: change 12 Piece per Carton to 24.
+        final factorField = find.byWidgetPredicate(
+          (w) => w is TextField && w.controller?.text == '12',
+        );
+        expect(factorField, findsOneWidget);
+        await tester.enterText(factorField, '24');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Finish'));
+        await _settleBriefly(tester);
+
+        expect(find.text('Change unit sizes?'), findsOneWidget);
+        expect(find.textContaining('Main: 2 Carton'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await _settleBriefly(tester);
+        expect(products.updates, isEmpty);
+
+        await tester.tap(find.text('Finish'));
+        await _settleBriefly(tester);
+        await tester.tap(find.text('Change unit sizes'));
+        await _settleBriefly(tester);
+        expect(products.updates, hasLength(1));
+        expect(
+          products.updates.single.product.packUnits.single.factorMilliunits,
+          24000,
+        );
+        expect(products.updates.single.actor, 'owner-1');
+      },
+    );
+
     testWidgets('image picker cancellation keeps image optional', (
       tester,
     ) async {
@@ -645,4 +724,25 @@ Future<void> _fillWizard(
   fields = find.byType(TextField);
   await tester.enterText(fields.last, '10');
   await tester.pumpAndSettle();
+}
+
+/// Records product updates from the wizard's edit path.
+class _RecordingProductRepository implements ProductRepository {
+  final List<({Product product, String? actor})> updates = [];
+
+  @override
+  Future<void> update(Product product, {String? actorUserId}) async {
+    updates.add((product: product, actor: actorUserId));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Pumps a few frames without waiting for every animation to stop: the
+/// wizard shows a progress spinner while it saves.
+Future<void> _settleBriefly(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }

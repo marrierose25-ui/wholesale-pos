@@ -59,7 +59,8 @@ class CloudProductRepository implements ProductRepository {
   }
 
   @override
-  Future<void> update(Product product) async {
+  Future<void> update(Product product, {String? actorUserId}) async {
+    // The server rescales stock itself for the signed-in user.
     await _api.call('update_product', {'product': product.toMap()});
   }
 

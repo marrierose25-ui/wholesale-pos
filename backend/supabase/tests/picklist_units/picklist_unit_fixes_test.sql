@@ -7,8 +7,13 @@
 --   4.3  PK-03  a cashier with only "pos" may sync the picklist a sale made
 --               (sale-linked, PENDING, nothing taken) but not a manual
 --               picklist and not a completion.
---   4.5  MU-02  a product sync that changes the unit-factor chain is refused
---               once the product has stock or movements; relabelling is not.
+--   4.5  Unit sizes (owner decision 2026-12-13, 20270110, replaces MU-02):
+--               a product sync that changes the factor chain of a stocked
+--               product is applied (the device pushes its own rescale
+--               adjustments); pos_update_product_unit_chain keeps the
+--               biggest-unit count by posting ADJUSTMENT movements, rescales
+--               reorder thresholds, moves nothing on a relabel, and waits for
+--               an open stocktake.
 --   4.6  MU-03  pos_product_summary sums quantities in smallest-unit
 --               milliunits and names that unit.
 --
@@ -316,10 +321,12 @@ SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'product', 'pu-cart
   pg_temp.product('pu-carton', 'Soap', 'Piece', 6000, now()),
   pg_temp.grant('owner'));
 SELECT pg_temp.apply();
-SELECT pg_temp.expect_true('4.5a factor change on a stocked product is refused',
-  pg_temp.verdict('product', 'pu-carton') LIKE 'REJECTED:%unit sizes%'
+SELECT pg_temp.expect_true('4.5a factor change on a stocked product syncs, stock untouched',
+  pg_temp.verdict('product', 'pu-carton') = 'APPLIED:'
   AND (SELECT pack_units_json FROM pos_products
-        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-carton') LIKE '%12000%',
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-carton') LIKE '%6000%'
+  AND (SELECT on_hand_milliunits FROM store_inventory
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-stock') = 24000,
   pg_temp.verdict('product', 'pu-carton'));
 
 SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'product', 'pu-carton',
@@ -362,5 +369,61 @@ SELECT pg_temp.expect_true('4.6 2 Carton(12) + 5 Piece = 29 smallest units',
      FROM jsonb_array_elements(public.pos_product_summary('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', NULL, NULL)) e
     WHERE e->>'product_name_snapshot' = 'Soap'),
   public.pos_product_summary('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', NULL, NULL)::text);
+
+-- ============================================================ 4.5d-g ====
+-- Web path: pu-carton is Carton of 12 Pcs (4.5b) with 24 Pcs = 2 Carton.
+UPDATE store_inventory SET reorder_milliunits = 12000
+WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-stock';
+SELECT pg_temp.expect_true('4.5d total factor math',
+  public.pos_pack_total_factor('[{"unit":"Pcs","factor_milliunits":12000}]') = 12000
+  AND public.pos_pack_total_factor(NULL) = 1000
+  AND public.pos_pack_total_factor(
+    '[{"unit":"Pack","factor_milliunits":12000},{"unit":"Pcs","factor_milliunits":10000}]') = 120000
+  AND public.pos_rescale_milliunits(61000, 12000, 6000) = 30500,
+  '');
+
+SELECT public.pos_update_product_unit_chain(
+  'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-carton',
+  '[{"unit":"Pcs","factor_milliunits":24000}]');
+SELECT pg_temp.expect_true('4.5e 12 -> 24 Pcs per Carton keeps 2 Carton',
+  (SELECT on_hand_milliunits = 48000 AND reorder_milliunits = 24000
+     FROM store_inventory
+    WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-stock')
+  AND (SELECT pack_units_json FROM pos_products
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-carton') LIKE '%24000%'
+  AND (SELECT count(*) = 1 AND bool_and(m.kind = 'ADJUSTMENT_IN'
+                                        AND m.quantity_milliunits = 24000
+                                        AND m.created_by = 'pu-owner')
+         FROM stock_movements m
+        WHERE m.customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND m.product_id = 'pu-carton')
+  AND EXISTS (SELECT 1 FROM stock_operations o
+               WHERE o.customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4'
+                 AND o.kind = 'ADJUSTMENT' AND o.status = 'POSTED'
+                 AND o.notes LIKE '%count kept%'),
+  (SELECT row_to_json(si)::text FROM store_inventory si
+    WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-stock'));
+
+SELECT public.pos_update_product_unit_chain(
+  'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-carton',
+  '[{"unit":"Piece","factor_milliunits":24000}]');
+SELECT pg_temp.expect_true('4.5f relabel moves no stock',
+  (SELECT on_hand_milliunits FROM store_inventory
+    WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-stock') = 48000
+  AND (SELECT count(*) FROM stock_movements
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND product_id = 'pu-carton') = 1,
+  '');
+
+INSERT INTO stock_operations (customer_id, id, kind, status, store_id,
+  created_by, created_at)
+VALUES ('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-st-draft', 'STOCKTAKE', 'DRAFT', 'pu-store',
+        'pu-owner', now());
+INSERT INTO stocktake_lines (customer_id, operation_id, product_id,
+  counted_milliunits, system_milliunits)
+VALUES ('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-st-draft', 'pu-carton', 48000, 48000);
+SELECT pg_temp.expect_error('4.5g an open stocktake blocks a unit size change',
+  $q$SELECT public.pos_update_product_unit_chain(
+    'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-carton',
+    '[{"unit":"Piece","factor_milliunits":6000}]')$q$,
+  'open stocktake');
 
 ROLLBACK;

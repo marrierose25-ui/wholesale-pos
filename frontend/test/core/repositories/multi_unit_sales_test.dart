@@ -327,7 +327,7 @@ void main() {
     expect(rows.single['unit'], 'Piece');
   });
 
-  group('MU-02 unit sizes are locked once stock exists', () {
+  group('Unit sizes change with stock, carton count kept (2026-12-13)', () {
     Future<Product> load(String id) async => Product.fromMap(
       (await db.query('products', where: 'id = ?', whereArgs: [id])).single,
     );
@@ -347,23 +347,113 @@ void main() {
       return Product.fromMap(row);
     }
 
-    test('changing a factor of a stocked product is refused', () async {
-      final changed = await withPack('Piece', 6000);
-      await expectLater(
-        SqfliteProductRepository(db).update(changed),
-        throwsA(isA<StateError>()),
+    Future<int> onHand() async => (await db.query(
+      'store_inventory',
+      columns: ['on_hand_milliunits'],
+      where: 'product_id = ?',
+      whereArgs: ['carton-prod'],
+    )).single['on_hand_milliunits'] as int;
+
+    test('12 to 24 Piece per Carton keeps 100 Carton and doubles pieces',
+        () async {
+      await db.update(
+        'store_inventory',
+        {'reorder_milliunits': 24000},
+        where: 'product_id = ?',
+        whereArgs: ['carton-prod'],
+      );
+      await SqfliteProductRepository(db).update(
+        await withPack('Piece', 24000),
+        actorUserId: 'user-1',
       );
       expect((await load('carton-prod')).packUnits.single.factorMilliunits,
-          12000);
+          24000);
+      // 1,200 Piece (100 Carton of 12) -> 2,400 Piece (100 Carton of 24).
+      expect(await onHand(), 2400000);
+      final reorder = (await db.query(
+        'store_inventory',
+        columns: ['reorder_milliunits'],
+        where: 'product_id = ?',
+        whereArgs: ['carton-prod'],
+      )).single['reorder_milliunits'];
+      expect(reorder, 48000, reason: '2 Carton threshold stays 2 Carton');
+
+      // The change is one posted adjustment on the ledger, queued for sync.
+      final moves = await db.query(
+        'stock_movements',
+        where: 'product_id = ?',
+        whereArgs: ['carton-prod'],
+      );
+      expect(moves, hasLength(1));
+      expect(moves.single['kind'], 'ADJUSTMENT_IN');
+      expect(moves.single['quantity_milliunits'], 1200000);
+      expect(moves.single['created_by'], 'user-1');
+      final op = (await db.query(
+        'stock_operations',
+        where: 'id = ?',
+        whereArgs: [moves.single['operation_id']],
+      )).single;
+      expect(op['kind'], 'ADJUSTMENT');
+      expect(op['status'], 'POSTED');
+      expect(op['notes'], contains('Carton count kept'));
+      final outbox = await db.query(
+        'sync_outbox',
+        where: 'entity_type = ? AND entity_id = ?',
+        whereArgs: [SyncEntities.stockOperation, op['id']],
+      );
+      expect(outbox, hasLength(1));
+      final payload = jsonDecode(outbox.single['payload'] as String) as Map;
+      expect((payload['stock_movements'] as List).single['kind'],
+          'ADJUSTMENT_IN');
+      final inventoryQueued = await db.query(
+        'sync_outbox',
+        where: 'entity_type = ?',
+        whereArgs: [SyncEntities.storeInventory],
+      );
+      expect(inventoryQueued, isNotEmpty);
     });
 
-    test('relabelling a unit without changing its factor is allowed',
+    test('a smaller carton scales pieces down, rounding half up', () async {
+      await db.update(
+        'store_inventory',
+        {'on_hand_milliunits': 61000},
+        where: 'product_id = ?',
+        whereArgs: ['carton-prod'],
+      );
+      // 61 Piece at 12/Carton = 5.0833 Carton -> at 6/Carton 30.5 Piece.
+      await SqfliteProductRepository(db).update(
+        await withPack('Piece', 6000),
+        actorUserId: 'user-1',
+      );
+      expect(await onHand(), 30500);
+      final move = (await db.query(
+        'stock_movements',
+        where: 'product_id = ?',
+        whereArgs: ['carton-prod'],
+      )).single;
+      expect(move['kind'], 'ADJUSTMENT_OUT');
+      expect(move['quantity_milliunits'], 30500);
+    });
+
+    test('without an actor the shop owner is recorded', () async {
+      await SqfliteProductRepository(db).update(await withPack('Piece', 6000));
+      final move = (await db.query(
+        'stock_movements',
+        where: 'product_id = ?',
+        whereArgs: ['carton-prod'],
+      )).single;
+      expect(move['created_by'], 'user-1');
+    });
+
+    test('relabelling a unit without changing its factor moves no stock',
         () async {
       await SqfliteProductRepository(db).update(await withPack('Pcs', 12000));
       expect((await load('carton-prod')).packUnits.single.unit, 'Pcs');
+      expect(await onHand(), 1200000);
+      expect(await db.query('stock_movements'), isEmpty);
     });
 
-    test('a product with no stock and no movements may change factors',
+    test('a product with no stock changes factors without a movement',
         () async {
       await db.update(
         'store_inventory',
@@ -374,6 +464,45 @@ void main() {
       await SqfliteProductRepository(db).update(await withPack('Piece', 6000));
       expect((await load('carton-prod')).packUnits.single.factorMilliunits,
           6000);
+      expect(await db.query('stock_movements'), isEmpty);
+    });
+
+    test('an open stocktake for the product blocks the change', () async {
+      final now = DateTime.now().toIso8601String();
+      await db.insert('stock_operations', {
+        'id': 'st-1',
+        'kind': 'STOCKTAKE',
+        'status': 'DRAFT',
+        'store_id': 'store-1',
+        'created_by': 'user-1',
+        'created_at': now,
+      });
+      await db.insert('stocktake_lines', {
+        'operation_id': 'st-1',
+        'product_id': 'carton-prod',
+        'system_milliunits': 1200000,
+        'counted_milliunits': 1200000,
+      });
+      await expectLater(
+        SqfliteProductRepository(db).update(
+          await withPack('Piece', 24000),
+          actorUserId: 'user-1',
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect((await load('carton-prod')).packUnits.single.factorMilliunits,
+          12000);
+      expect(await onHand(), 1200000);
+    });
+
+    test('rescale math keeps the biggest-unit count', () {
+      expect(SqfliteProductRepository.rescaleMilliunits(60000, 12000, 24000),
+          120000);
+      expect(SqfliteProductRepository.rescaleMilliunits(5000, 1000, 12000),
+          60000);
+      expect(SqfliteProductRepository.rescaleMilliunits(60000, 12000, 1000),
+          5000);
+      expect(SqfliteProductRepository.rescaleMilliunits(0, 12000, 24000), 0);
     });
   });
 }

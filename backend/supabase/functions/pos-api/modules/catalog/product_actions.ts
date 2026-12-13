@@ -38,14 +38,6 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
   if (pack.error) return json({ ok: false, error: pack.error }, 400);
   // MU-01: only touch pack units when the caller sent the key. An older
   // cached web bundle (or any caller) that omits it must not wipe them.
-  // MU-02: once the product has stock or movement history the factor chain
-  // is locked, because stored quantities are smallest-unit milliunits.
-  if (pack.present) {
-    const locked = await unitChainLocked(db, ctx, String(p.id), pack.value);
-    if (locked) {
-      return json({ ok: false, error: UNIT_CHAIN_LOCKED }, 409);
-    }
-  }
   const patch: Record<string, unknown> = {
     name: p.name,
     code: p.code ?? null,
@@ -55,7 +47,6 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
     is_active: p.is_active ?? 1,
     updated_at: new Date().toISOString(),
   };
-  if (pack.present) patch.pack_units_json = pack.value;
   const up = await db.from("pos_products").update(patch)
     .eq("customer_id", ctx.customerId).eq("id", p.id);
   if (up.error) {
@@ -63,6 +54,27 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
       return json({ ok: false, error: "A saved name already exists." }, 409);
     }
     throw new Error(up.error.message);
+  }
+  if (pack.present) {
+    // Owner decision 2026-12-13 (replaces the MU-02 lock): unit sizes may
+    // change on a stocked product. The RPC stores the new units and, when
+    // the biggest unit's size changed, keeps the biggest-unit count by
+    // posting ledger adjustments, in one transaction.
+    const { data, error } = await db.rpc("pos_update_product_unit_chain", {
+      p_customer: ctx.customerId,
+      p_actor: ctx.userId,
+      p_product_id: String(p.id),
+      p_pack_units_json: pack.value,
+    });
+    if (error) {
+      const msg = String(error.message ?? "");
+      if (/open stocktake|not found/i.test(msg)) {
+        return json({ ok: false, error: msg }, 409);
+      }
+      throw new Error(msg || "Could not change unit sizes.");
+    }
+    const res = typeof data === "string" ? JSON.parse(data) : (data ?? {});
+    return json({ ok: true, adjusted_stores: Number(res.adjusted_stores ?? 0) });
   }
   return json({ ok: true });
 }
@@ -113,9 +125,6 @@ async function duplicateName(
   if (error) throw new Error(`duplicate name check: ${error.message}`);
   return !!data;
 }
-
-export const UNIT_CHAIN_LOCKED =
-  "This product already has stock or transaction history, so its unit sizes cannot be changed.";
 
 /// Validates `pack_units_json` when the key is present. Accepts null, a JSON
 /// array, or a JSON string of an array (what the Dart client sends), of
@@ -172,41 +181,4 @@ export function parsePackUnits(
 const INVALID_PACK =
   "Pack units must be a list of {unit, factor_milliunits >= 1, optional price_minor_units >= 0}.";
 
-function factorChain(raw: unknown): string {
-  if (raw == null || raw === "") return "";
-  try {
-    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
-    if (!Array.isArray(parsed)) return "";
-    return parsed.map((e) => String(e?.factor_milliunits ?? "")).join(",");
-  } catch {
-    return "";
-  }
-}
 
-/// True when [next] changes the product's factor chain AND the product has
-/// stock on hand or any stock movement in this tenant. Relabelling a unit
-/// without changing a factor stays allowed (same rule as the native wizard
-/// and repository).
-async function unitChainLocked(
-  db: any,
-  ctx: Ctx,
-  productId: string,
-  next: string | null,
-): Promise<boolean> {
-  const cur = await db.from("pos_products").select("pack_units_json")
-    .eq("customer_id", ctx.customerId).eq("id", productId).maybeSingle();
-  if (cur.error) throw new Error(`unit chain check: ${cur.error.message}`);
-  if (!cur.data) return false;
-  if (factorChain(cur.data.pack_units_json) === factorChain(next)) {
-    return false;
-  }
-  const stock = await db.from("store_inventory").select("id")
-    .eq("customer_id", ctx.customerId).eq("product_id", productId)
-    .neq("on_hand_milliunits", 0).limit(1);
-  if (stock.error) throw new Error(`unit chain check: ${stock.error.message}`);
-  if ((stock.data ?? []).length > 0) return true;
-  const moves = await db.from("stock_movements").select("id")
-    .eq("customer_id", ctx.customerId).eq("product_id", productId).limit(1);
-  if (moves.error) throw new Error(`unit chain check: ${moves.error.message}`);
-  return (moves.data ?? []).length > 0;
-}

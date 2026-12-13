@@ -452,6 +452,14 @@ const DEFAULT_RPC: Record<string, RpcHandler> = {
     shift.status = "CLOSED";
     return 0;
   },
+  pos_update_product_unit_chain: (p, db) => {
+    const product = db.table("pos_products").find((r) =>
+      r.customer_id === p.p_customer && r.id === p.p_product_id
+    );
+    if (!product) return { __error: "Product not found." };
+    product.pack_units_json = p.p_pack_units_json ?? null;
+    return { adjusted_stores: 0 };
+  },
   pos_create_sale: (p, db) => {
     if (p.p_sale_id && db.table("sales").some((r) => r.id === p.p_sale_id)) {
       return {

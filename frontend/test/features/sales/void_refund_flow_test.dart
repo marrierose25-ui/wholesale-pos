@@ -21,8 +21,9 @@ void main() {
                   confirmed,
                 ) async {
                   calls.add(confirmed);
-                  if (!confirmed)
+                  if (!confirmed) {
                     throw const VoidRefundRequiredException(250000);
+                  }
                 });
               },
               child: const Text('Void'),

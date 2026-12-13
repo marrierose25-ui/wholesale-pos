@@ -5,7 +5,11 @@
 // against the in-memory MockDb (no network, no production credentials).
 
 import "./test_env.ts";
-import { assert, assertEquals } from "jsr:@std/assert@1";
+import {
+  assert,
+  assertEquals,
+  assertStringIncludes,
+} from "jsr:@std/assert@1";
 import {
   createMockDb,
   type MockDb,
@@ -456,8 +460,9 @@ Deno.test("update_product only touches pack units when sent", async () => {
   );
 });
 
-// MU-02: a factor-chain change is refused once the product has stock.
-Deno.test("update_product refuses a unit-size change with stock", async () => {
+// Owner decision 2026-12-13: a unit-size change on a stocked product goes
+// through the rescaling RPC with the signed-in actor (not refused).
+Deno.test("update_product sends unit-size changes to the rescale RPC", async () => {
   const db = createMockDb({
     ...baseSeed(),
     pos_products: [{
@@ -484,16 +489,52 @@ Deno.test("update_product refuses a unit-size change with stock", async () => {
       id: "p1",
       name: "Soap",
       pack_units_json: JSON.stringify([
-        { unit: "Piece", factor_milliunits: 6000 },
+        { unit: "Piece", factor_milliunits: 24000 },
       ]),
     },
   });
-  assertEquals(r.status, 409);
+  assertEquals(r.status, 200);
+  const call = db.rpcCalls.find((c) =>
+    c.name === "pos_update_product_unit_chain"
+  );
+  assert(call);
+  assertEquals(call.params.p_customer, CID);
+  assertEquals(call.params.p_product_id, "p1");
+  assertEquals(typeof call.params.p_actor, "string");
   assertEquals(
     JSON.parse(String(db.table("pos_products")[0].pack_units_json))[0]
       .factor_milliunits,
-    12000,
+    24000,
   );
+});
+
+Deno.test("update_product maps an open stocktake to 409", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_products: [{
+      id: "p1",
+      customer_id: CID,
+      name: "Soap",
+      unit: "Carton",
+      is_active: 1,
+      selling_price_minor_units: 1000,
+      pack_units_json: null,
+    }],
+  }, {
+    pos_update_product_unit_chain: () => ({
+      __error:
+        "Finish or cancel the open stocktake for this product before changing its unit sizes.",
+    }),
+  });
+  const r = await ownerCall(db, "update_product", {
+    product: {
+      id: "p1",
+      name: "Soap",
+      pack_units_json: [{ unit: "Piece", factor_milliunits: 6000 }],
+    },
+  });
+  assertEquals(r.status, 409);
+  assertStringIncludes(String(r.json.error), "open stocktake");
 });
 
 // ---------------------------------------------------------------------------

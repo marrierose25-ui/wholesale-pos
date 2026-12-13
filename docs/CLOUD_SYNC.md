@@ -621,6 +621,22 @@ optional `price_minor_units` sell price for that unit); the sync product
 upsert only overwrites it when the payload contains the key, so an older
 client's edit cannot wipe packs.
 
+**Changing unit sizes on a stocked product (owner decision 2026-12-13,
+20270110, replaces the MU-02 lock).** The count in the BIGGEST unit is kept:
+when the biggest unit's total size changes (12 → 24 Piece per Carton), every
+store balance and reorder threshold is rescaled by new/old, half up (60 Piece
+= 5 Carton becomes 120 Piece = 5 Carton). The rescale is a posted
+`ADJUSTMENT` stock operation per store, so the ledger adds up. Native tills
+post it locally in the product-update transaction
+(`SqfliteProductRepository.update`) and push it with the product; the
+server's sync product branch no longer refuses the chain change. The web
+path (`update_product`) calls `pos_update_product_unit_chain`, which does the
+same in one server transaction. A relabel, or a reshuffle that keeps the
+biggest unit's total, moves nothing. An open (DRAFT) stocktake listing the
+product must be finished or cancelled first. Limit: adjustments are deltas
+computed from the changing device's balance, so a sale another till has not
+synced yet is rescaled at the old size when it lands.
+
 Each inventory line has stable movement ids:
 
 ```text

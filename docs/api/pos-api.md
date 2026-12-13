@@ -18,7 +18,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | -------- | -------- | -------------- | --------- |
 | `list_products` | POST | POS | Paginated catalogue; POS-only rows omit purchase price |
 | `save_product` | POST | INVENTORY | Upsert product |
-| `update_product` | POST | INVENTORY | Partial update |
+| `update_product` | POST | INVENTORY | Partial update; sent `pack_units_json` goes through `pos_update_product_unit_chain`, which keeps the biggest-unit count of stocked products via ledger adjustments (409 while an open stocktake lists the product) |
 | `deactivate_product` | POST | INVENTORY | Deactivate product |
 | `reactivate_product` | POST | INVENTORY | Reactivate product |
 

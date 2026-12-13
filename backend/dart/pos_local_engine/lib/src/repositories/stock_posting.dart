@@ -1,6 +1,10 @@
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:pos_contracts/pos_contracts.dart';
+
+import '../sync/sync_outbox.dart';
+
 /// Shared stock-posting primitive: the ONLY way local code may change
 /// `store_inventory` balances and write `stock_movements` rows.
 ///
@@ -182,6 +186,42 @@ class StockPosting {
         'STOCKTAKE_IN' => 'STOCKTAKE_OUT',
         _ => kind,
       };
+
+  /// Queues a stock operation with its stocktake lines and movements for
+  /// sync, in the shape SqfliteStockOperationsRepository uses.
+  Future<void> enqueueOperation(
+    DatabaseExecutor txn,
+    String operationId,
+  ) async {
+    final opRows = await txn.query(
+      'stock_operations',
+      where: 'id = ?',
+      whereArgs: [operationId],
+      limit: 1,
+    );
+    if (opRows.isEmpty) return;
+    final lines = await txn.query(
+      'stocktake_lines',
+      where: 'operation_id = ?',
+      whereArgs: [operationId],
+    );
+    final movements = await txn.query(
+      'stock_movements',
+      where: 'operation_id = ?',
+      whereArgs: [operationId],
+      orderBy: 'rowid ASC',
+    );
+    await SyncOutbox.upsert(
+      txn,
+      entityType: SyncEntities.stockOperation,
+      entityId: operationId,
+      payload: {
+        'stock_operation': opRows.first,
+        'stocktake_lines': lines,
+        'stock_movements': movements,
+      },
+    );
+  }
 
   Future<void> audit(
     DatabaseExecutor txn,
