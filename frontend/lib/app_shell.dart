@@ -583,10 +583,8 @@ class _MainScaffoldState extends State<MainScaffold>
 
     // Purchase history is a separate destination, gated by the existing
     // Purchased permission and by a backend with a persisted purchase source.
-    final purchaseOrders = backend.purchaseOrders;
     final directPurchases = backend.directPurchases;
-    if (user.can('purchased') &&
-        (purchaseOrders != null || directPurchases != null)) {
+    if (user.can('purchased') && directPurchases != null) {
       entries.add(
         _ShellDestination(
           'purchased',
@@ -594,10 +592,7 @@ class _MainScaffoldState extends State<MainScaffold>
           CupertinoIcons.bag,
           purchased_ui.PurchasedScreen(
             key: _purchasedKey,
-            purchaseOrderRepository: purchaseOrders,
-            purchaseReceiptRepository: backend.purchaseReceipts,
             directPurchaseRepository: directPurchases,
-            supplierRepository: backend.suppliers,
             productRepository: backend.products,
             inventoryRepository: backend.inventory,
             onDataChanged: _refreshDataScreens,

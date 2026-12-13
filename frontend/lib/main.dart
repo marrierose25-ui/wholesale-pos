@@ -1205,10 +1205,7 @@ class _MainLayoutState extends State<MainLayout> {
       'purchased',
       PurchasedScreen(
         key: _purchasedKey,
-        purchaseOrderRepository: nativeBackend.purchaseOrders,
-        purchaseReceiptRepository: nativeBackend.purchaseReceipts,
         directPurchaseRepository: nativeBackend.directPurchases,
-        supplierRepository: nativeBackend.suppliers,
         productRepository: nativeBackend.products,
         inventoryRepository: _inventoryRepository,
         onDataChanged: _onPurchasedDataChanged,

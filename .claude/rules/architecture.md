@@ -34,7 +34,5 @@ summary — the document wins on conflict.
 
 ## Known accepted debt (do not "fix" silently)
 
-- Dead file: `frontend/lib/core/sync/sync_gateway_backend.dart` (production
-  uses the `pos_cloud_engine` version).
 - Pre-v6 upgrade gap is fixed: every database from v2 upward upgrades to the
   current schema (see `docs/DATABASE.md`).

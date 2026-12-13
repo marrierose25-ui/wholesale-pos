@@ -283,7 +283,7 @@ client (no keys)                    sync Edge Function (service role)
   PK became `(customer_id, id)` (local uuids are namespaced per shop), and
   read indexes lead with `customer_id`. One Supabase project now hosts many
   shops without cross-reads possible at any layer below the function.
-* **Client** (`lib/core/sync/sync_gateway_backend.dart`): implements the same
+* **Client** (`pos_cloud_engine/lib/src/sync/sync_gateway_backend.dart`): implements the same
   `SyncBackend` seam. Reads the license lazily per drain from the
   `license_code` setting — activate mid-session and the next 30-second tick
   starts flowing, no restart. Un-activated devices throw before any HTTP call,

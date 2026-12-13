@@ -4,7 +4,6 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
-import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../../core/theme/app_design.dart';
@@ -15,14 +14,14 @@ import '../purchasing/new_purchase_screen.dart';
 ///
 /// - Date filter chip row (Today / This Week / This Month / Custom) with chip highlight
 /// - Search bar with clear (✕) and inline results
-/// - Purchase cards with source/date/status, item preview and recorded totals
+/// - Purchase cards with date/status, item preview and recorded totals
 /// - Infinite scroll (20/page) + pull-to-refresh
-/// - Preview separates item lines, payment metadata and actual stock receipts
+/// - Preview shows the item lines and the payment method
+///
+/// Owner decision 2026-12-13: the shop buys through direct purchases only,
+/// so this screen lists direct purchases (no supplier orders or receipts).
 class PurchasedScreen extends StatefulWidget {
-  final PurchaseOrderRepository? purchaseOrderRepository;
-  final PurchaseReceiptRepository? purchaseReceiptRepository;
   final DirectPurchaseRepository? directPurchaseRepository;
-  final SupplierRepository? supplierRepository;
   final ProductRepository? productRepository;
   final InventoryRepository? inventoryRepository;
   final VoidCallback? onDataChanged;
@@ -31,10 +30,7 @@ class PurchasedScreen extends StatefulWidget {
 
   const PurchasedScreen({
     super.key,
-    this.purchaseOrderRepository,
-    this.purchaseReceiptRepository,
     this.directPurchaseRepository,
-    this.supplierRepository,
     this.productRepository,
     this.inventoryRepository,
     this.onDataChanged,
@@ -56,27 +52,19 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
-  // The purchase stream is merged from two independently paged sources.
-  // At most one page per source is retained, avoiding an unbounded history
-  // scan and keeping the displayed page bounded.
+  // Direct purchases are paged from the repository; at most one source page
+  // is retained, keeping the displayed page bounded.
   final List<PurchaseRecord> _purchases = [];
   bool _isLoading = false;
   bool _hasMore = true;
   static const _pageSize = 20;
   final ScrollController _scrollController = ScrollController();
 
-  List<PurchaseOrder> _orderPage = const [];
-  int _orderPageIndex = 0;
-  int _orderOffset = 0;
-  bool _ordersHaveMore = true;
-
   List<DirectPurchase> _directPage = const [];
   int _directPageIndex = 0;
   int _directOffset = 0;
   bool _directPurchasesHaveMore = true;
 
-  Map<String, Supplier> _suppliers = {};
-  Map<String, Product> _products = {};
   final Set<String> _expandedPurchases = {};
   int _refreshSequence = 0;
   Timer? _searchDebounce;
@@ -97,39 +85,15 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   }
 
   /// Shell refresh hook. Refreshes the visible purchase page and resets
-  /// source offsets after a purchase or receipt is recorded.
+  /// source offsets after a purchase is recorded.
   Future<void> refresh({bool silent = false}) =>
       _refreshPurchases(silent: silent);
 
   void _resetSourcePagination() {
-    _orderPage = const [];
-    _orderPageIndex = 0;
-    _orderOffset = 0;
-    _ordersHaveMore = widget.purchaseOrderRepository != null;
-
     _directPage = const [];
     _directPageIndex = 0;
     _directOffset = 0;
     _directPurchasesHaveMore = widget.directPurchaseRepository != null;
-  }
-
-  Future<void> _fetchNextOrderPage(int sequence) async {
-    final repository = widget.purchaseOrderRepository;
-    if (repository == null) {
-      _ordersHaveMore = false;
-      _orderPage = const [];
-      _orderPageIndex = 0;
-      return;
-    }
-    final rows = await repository.getOrders(
-      limit: _pageSize,
-      offset: _orderOffset,
-    );
-    if (!mounted || sequence != _refreshSequence) return;
-    _orderOffset += rows.length;
-    _orderPage = rows;
-    _orderPageIndex = 0;
-    _ordersHaveMore = rows.length == _pageSize;
   }
 
   Future<void> _fetchNextDirectPurchasePage(int sequence) async {
@@ -153,50 +117,17 @@ class PurchasedScreenState extends State<PurchasedScreen> {
 
   Future<void> _ensureNextSourcePages(int sequence) async {
     if (!mounted || sequence != _refreshSequence) return;
-    final pending = <Future<void>>[];
-    if (_orderPageIndex >= _orderPage.length && _ordersHaveMore) {
-      pending.add(_fetchNextOrderPage(sequence));
-    }
     if (_directPageIndex >= _directPage.length && _directPurchasesHaveMore) {
-      pending.add(_fetchNextDirectPurchasePage(sequence));
+      await _fetchNextDirectPurchasePage(sequence);
     }
-    if (pending.isNotEmpty) await Future.wait(pending);
   }
 
-  /// Merge the independently date-ordered purchase streams without fetching
-  /// every row first. Repository ordering is aligned with these display dates.
+  /// Next direct purchase in repository (newest first) order.
   Future<PurchaseRecord?> _takeNextRecord(int sequence) async {
     await _ensureNextSourcePages(sequence);
     if (!mounted || sequence != _refreshSequence) return null;
-
-    final order = _orderPageIndex < _orderPage.length
-        ? _orderPage[_orderPageIndex]
-        : null;
-    final direct = _directPageIndex < _directPage.length
-        ? _directPage[_directPageIndex]
-        : null;
-
-    if (order == null && direct == null) return null;
-    if (order == null) {
-      _directPageIndex++;
-      return _directToRecord(direct!);
-    }
-    if (direct == null) {
-      _orderPageIndex++;
-      return _orderToRecord(order);
-    }
-
-    final orderDate = order.submittedAt ?? order.createdAt;
-    final directDate = direct.purchasedAt;
-    final byDate = orderDate.compareTo(directDate);
-    final takeOrder =
-        byDate > 0 || (byDate == 0 && order.id.compareTo(direct.id) <= 0);
-    if (takeOrder) {
-      _orderPageIndex++;
-      return _orderToRecord(order);
-    }
-    _directPageIndex++;
-    return _directToRecord(direct);
+    if (_directPageIndex >= _directPage.length) return null;
+    return _directToRecord(_directPage[_directPageIndex++]);
   }
 
   Future<void> _loadPurchases({int? sequence, bool silent = false}) async {
@@ -206,8 +137,8 @@ class PurchasedScreenState extends State<PurchasedScreen> {
 
     final added = <PurchaseRecord>[];
     try {
-      // Keep scanning source pages until the display page is full or both
-      // sources are exhausted. Date/search filters are applied before display.
+      // Keep scanning source pages until the display page is full or the
+      // source is exhausted. Date/search filters are applied before display.
       while (added.length < _pageSize) {
         final next = await _takeNextRecord(activeSequence);
         if (!mounted || activeSequence != _refreshSequence) return;
@@ -218,10 +149,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       }
 
       final moreAvailable =
-          _orderPageIndex < _orderPage.length ||
-          _directPageIndex < _directPage.length ||
-          _ordersHaveMore ||
-          _directPurchasesHaveMore;
+          _directPageIndex < _directPage.length || _directPurchasesHaveMore;
       if (!mounted || activeSequence != _refreshSequence) return;
       setState(() {
         _purchases.addAll(added);
@@ -250,16 +178,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       });
     }
     try {
-      final results = await Future.wait([
-        _loadSuppliers(),
-        _loadProductNames(),
-      ]);
-      if (!mounted || sequence != _refreshSequence) return;
-
-      _suppliers = results[0] as Map<String, Supplier>;
-      _products = results[1] as Map<String, Product>;
-
-      // Fetch only the first page from each available source on open/refresh.
+      // Fetch only the first page on open/refresh.
       await _ensureNextSourcePages(sequence);
       if (!mounted || sequence != _refreshSequence) return;
       setState(() => _isLoading = false);
@@ -278,37 +197,6 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     }
   }
 
-  Future<Map<String, Supplier>> _loadSuppliers() async {
-    final repo = widget.supplierRepository;
-    if (repo == null) return {};
-    try {
-      final suppliers = await repo.getSuppliers();
-      return {for (final s in suppliers) s.id: s};
-    } catch (_) {
-      return {};
-    }
-  }
-
-  Future<Map<String, Product>> _loadProductNames() async {
-    final repo = widget.productRepository;
-    if (repo == null) return {};
-    try {
-      final all = await Future.wait([
-        repo.getAllActive(),
-        repo.getAllInactive(),
-      ]);
-      final map = <String, Product>{};
-      for (final list in all) {
-        for (final p in list) {
-          map[p.id] = p;
-        }
-      }
-      return map;
-    } catch (_) {
-      return {};
-    }
-  }
-
   PurchaseRecord _directToRecord(DirectPurchase purchase) {
     final items = [
       for (final line in purchase.lines)
@@ -317,7 +205,6 @@ class PurchasedScreenState extends State<PurchasedScreen> {
           productName: line.productName,
           qty: MoneyUtils.milliunitsToString(line.quantityMilliunits),
           unit: line.unit,
-          receivedQty: MoneyUtils.milliunitsToString(line.quantityMilliunits),
           unitPriceMinorUnits: line.unitCostMinorUnits,
           lineTotalMinorUnits: line.lineTotalMinorUnits,
         ),
@@ -327,60 +214,12 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       id: purchase.id,
       reference:
           'DP-${purchase.id.substring(0, purchase.id.length < 8 ? purchase.id.length : 8).toUpperCase()}',
-      supplierName: 'Direct purchase',
-      supplierPhone: null,
+      title: 'Direct purchase',
       storeId: purchase.storeId,
       date: date,
-      startDate: date,
-      endDate: date,
       status: PurchaseStatus.completed,
-      isDirectPurchase: true,
       paymentMethod: purchase.paymentMethod.toUpperCase(),
       totalMinorUnits: purchase.totalMinorUnits,
-      receivedMinorUnits: purchase.totalMinorUnits,
-      receipts: const [],
-      items: items,
-    );
-  }
-
-  PurchaseRecord _orderToRecord(PurchaseOrder order) {
-    final items = [
-      for (final line in order.lines)
-        PurchaseItem(
-          productId: line.productId,
-          productName: _products[line.productId]?.name ?? line.productId,
-          qty: MoneyUtils.milliunitsToString(line.orderedMilliunits),
-          unit: _products[line.productId]?.unit ?? '',
-          receivedQty: MoneyUtils.milliunitsToString(line.receivedMilliunits),
-          unitPriceMinorUnits: line.unitCostMinorUnits,
-          lineTotalMinorUnits: line.lineTotalMinorUnits,
-        ),
-    ];
-    final supplier = _suppliers[order.supplierId];
-    final orderDate = order.submittedAt ?? order.createdAt;
-    final endDate = order.completedAt ?? orderDate;
-    return PurchaseRecord(
-      id: order.id,
-      reference:
-          'PO-${order.id.substring(0, order.id.length < 8 ? order.id.length : 8).toUpperCase()}',
-      supplierName: supplier?.name ?? order.supplierId,
-      supplierPhone: supplier?.phone,
-      storeId: order.storeId,
-      date: orderDate,
-      startDate: orderDate,
-      endDate: endDate,
-      status: switch (order.status) {
-        PurchaseOrderStatus.fullyReceived => PurchaseStatus.completed,
-        PurchaseOrderStatus.partiallyReceived => PurchaseStatus.partial,
-        PurchaseOrderStatus.cancelled => PurchaseStatus.cancelled,
-        PurchaseOrderStatus.draft ||
-        PurchaseOrderStatus.ordered => PurchaseStatus.pending,
-      },
-      isDirectPurchase: false,
-      paymentMethod: null,
-      totalMinorUnits: order.totalMinorUnits,
-      receivedMinorUnits: order.receivedMinorUnits,
-      receipts: const [], // Fetched lazily only when the order preview opens.
       items: items,
     );
   }
@@ -412,7 +251,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   bool _matchesSearch(PurchaseRecord record) {
     if (_searchQuery.isEmpty) return true;
     final q = _searchQuery.toLowerCase();
-    if (record.supplierName.toLowerCase().contains(q)) return true;
+    if (record.title.toLowerCase().contains(q)) return true;
     return record.items.any((i) => i.productName.toLowerCase().contains(q));
   }
 
@@ -778,8 +617,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   }
 
   /// Purchase card per the reference spec: blue-grey card with a deeper
-  /// header band (supplier + phone, reference on the right), a dotted date
-  /// range row, a compact item summary with a `more`/`less` expander, and a
+  /// header band (title, reference on the right), the purchase date, a compact item summary with a `more`/`less` expander, and a
   /// big green total footer.
   Widget _buildPurchaseCard(PurchaseRecord purchase) {
     final expanded = _expandedPurchases.contains(purchase.id);
@@ -809,7 +647,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          purchase.supplierName,
+                          purchase.title,
                           style: TextStyle(
                             color: AppDesign.textHi,
                             fontSize: 14,
@@ -819,17 +657,6 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        if ((purchase.supplierPhone ?? '').isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            purchase.supplierPhone!,
-                            style: TextStyle(
-                              color: AppDesign.textOnPale,
-                              fontSize: 11,
-                              fontFamily: AppDesign.fontBody,
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -845,36 +672,17 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                 ],
               ),
             ),
-            // Date range row
+            // Purchase date
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-              child: Row(
-                children: [
-                  Text(
-                    _formatCardDate(purchase.startDate),
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: AppDesign.fontBody,
-                    ),
-                  ),
-                  Expanded(
-                    child: CustomPaint(
-                      size: const Size(double.infinity, 10),
-                      painter: _DottedArrowPainter(),
-                    ),
-                  ),
-                  Text(
-                    _formatCardDate(purchase.endDate),
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: AppDesign.fontBody,
-                    ),
-                  ),
-                ],
+              child: Text(
+                _formatCardDate(purchase.date),
+                style: TextStyle(
+                  color: AppDesign.textHi,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: AppDesign.fontBody,
+                ),
               ),
             ),
             // Item summary: names left, quantities middle, prices right
@@ -1158,27 +966,15 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     );
   }
 
+  /// Opens the details as a full page with a Material scaffold, so text and
+  /// the items table render crisply (no blurred popup barrier, no missing
+  /// Material ancestor).
   Future<void> _showPurchasePreview(PurchaseRecord purchase) async {
-    var preview = purchase;
-    final receiptRepository = widget.purchaseReceiptRepository;
-    if (!purchase.isDirectPurchase && receiptRepository != null) {
-      try {
-        final receipts = await receiptRepository.getReceiptsForOrder(
-          purchase.id,
-        );
-        preview = purchase.withReceipts(receipts);
-      } catch (error) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not load purchase receipts: $error')),
-        );
-        return;
-      }
-    }
-    if (!mounted) return;
-    showCupertinoModalPopup(
-      context: context,
-      builder: (_) => _PurchasePreviewModal(purchase: preview),
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => _PurchasePreviewModal(purchase: purchase),
+      ),
     );
   }
 }
@@ -1212,40 +1008,6 @@ String _birrAmount(
   return '${isNegative ? '-' : ''}$prefix$amount';
 }
 
-/// Dotted line with a blue dot at the start and an arrowhead at the end —
-/// the date-range connector on purchase cards.
-class _DottedArrowPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = AppDesign.paleLine
-      ..strokeWidth = 1.4
-      ..style = PaintingStyle.stroke;
-    final y = size.height / 2;
-    const dotRadius = 3.0;
-    canvas.drawCircle(
-      Offset(0, y),
-      dotRadius,
-      Paint()..color = AppDesign.accent,
-    );
-    var x = dotRadius + 4;
-    final end = size.width - 8;
-    while (x < end) {
-      canvas.drawLine(Offset(x, y), Offset(x + 3, y), paint);
-      x += 6;
-    }
-    final path = Path()
-      ..moveTo(end, y)
-      ..lineTo(end - 6, y - 4)
-      ..lineTo(end - 6, y + 4)
-      ..close();
-    canvas.drawPath(path, Paint()..color = AppDesign.accent);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
 /// Purchase status
 enum PurchaseStatus { completed, pending, partial, cancelled }
 
@@ -1260,68 +1022,37 @@ enum DateFilter {
   final String label;
 }
 
-/// Purchase record combining PO, receipt, and direct purchase data
+/// One direct purchase as the Purchased screen shows it.
 class PurchaseRecord {
   final String id;
   final String reference;
-  final String supplierName;
-  final String? supplierPhone;
+  final String title;
   final String storeId;
   final DateTime date;
-  final DateTime startDate;
-  final DateTime endDate;
   final PurchaseStatus status;
-  final bool isDirectPurchase;
   final String? paymentMethod;
   final int totalMinorUnits;
-  final int receivedMinorUnits;
-  final List<PurchaseReceipt> receipts;
   final List<PurchaseItem> items;
 
   const PurchaseRecord({
     required this.id,
     required this.reference,
-    required this.supplierName,
-    required this.supplierPhone,
+    required this.title,
     required this.storeId,
     required this.date,
-    required this.startDate,
-    required this.endDate,
     required this.status,
-    required this.isDirectPurchase,
     required this.paymentMethod,
     required this.totalMinorUnits,
-    required this.receivedMinorUnits,
-    required this.receipts,
     required this.items,
   });
-
-  PurchaseRecord withReceipts(List<PurchaseReceipt> value) => PurchaseRecord(
-    id: id,
-    reference: reference,
-    supplierName: supplierName,
-    supplierPhone: supplierPhone,
-    storeId: storeId,
-    date: date,
-    startDate: startDate,
-    endDate: endDate,
-    status: status,
-    isDirectPurchase: isDirectPurchase,
-    paymentMethod: paymentMethod,
-    totalMinorUnits: totalMinorUnits,
-    receivedMinorUnits: receivedMinorUnits,
-    receipts: value,
-    items: items,
-  );
 }
 
-/// One purchase line; received quantity is a recorded posting, not an estimate.
+/// One purchase line.
 class PurchaseItem {
   final String productId;
   final String productName;
   final String qty;
   final String unit;
-  final String receivedQty;
   final int unitPriceMinorUnits;
   final int lineTotalMinorUnits;
 
@@ -1330,7 +1061,6 @@ class PurchaseItem {
     required this.productName,
     required this.qty,
     required this.unit,
-    required this.receivedQty,
     required this.unitPriceMinorUnits,
     required this.lineTotalMinorUnits,
   });
@@ -1408,43 +1138,43 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
 
   @override
   Widget build(BuildContext context) {
-    final purchase = widget.purchase;
-    return CupertinoPageScaffold(
-      navigationBar: CupertinoNavigationBar(
+    // A Material Scaffold (same app bar as the Purchased screen): it gives
+    // the text and the items table their Material ancestor and an opaque,
+    // unblurred background.
+    return Scaffold(
+      backgroundColor: AppDesign.bg,
+      appBar: AppBar(
         backgroundColor: AppDesign.appBar,
-        middle: Text(
-          purchase.isDirectPurchase
-              ? 'Direct Purchase Details'
-              : 'Purchase Order Details',
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Text(
+          'Purchase Details',
           style: TextStyle(
             color: AppDesign.textHi,
-            fontSize: 16,
+            fontSize: 16.5,
             fontWeight: FontWeight.w600,
             fontFamily: AppDesign.fontBody,
           ),
         ),
-        leading: CupertinoNavigationBarBackButton(
-          color: AppDesign.textHi,
-          onPressed: () => Navigator.pop(context),
-        ),
+        centerTitle: true,
       ),
-      child: SafeArea(
+      body: SafeArea(
         child: Column(
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
               child: _SegmentedTabs(
-                tabs: const ['List Item', 'Payments', 'Received'],
+                tabs: const ['List Item', 'Payments'],
                 selectedIndex: _selectedTab,
                 onChanged: (index) => setState(() => _selectedTab = index),
               ),
             ),
             Expanded(
-              child: _selectedTab == 0
-                  ? _buildItemsTab()
-                  : _selectedTab == 1
-                  ? _buildPaymentsTab()
-                  : _buildReceivedTab(),
+              child: _selectedTab == 0 ? _buildItemsTab() : _buildPaymentsTab(),
             ),
           ],
         ),
@@ -1454,65 +1184,34 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
 
   Widget _buildItemsTab() {
     final purchase = widget.purchase;
-    final lastReceiptDate = purchase.receipts.isEmpty
-        ? null
-        : purchase.receipts
-              .map((r) => r.receivedAt)
-              .reduce((a, b) => a.isAfter(b) ? a : b);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
       children: [
-        _buildDetailCard(
-          purchase.isDirectPurchase
-              ? 'Purchase Details'
-              : 'Purchase Order Details',
-          [
-            _GridRow(
-              leftLabel: 'Order',
-              leftValue: purchase.reference,
-              rightLabel: 'Supplier',
-              rightValue: purchase.isDirectPurchase
-                  ? 'Not applicable'
-                  : purchase.supplierName,
-            ),
-            _GridRow(
-              leftLabel: 'Order Date',
-              leftValue: formatAddisDate(purchase.date),
-              rightLabel: 'Shipment Date',
-              rightValue: lastReceiptDate != null
-                  ? formatAddisDate(lastReceiptDate)
-                  : '—',
-            ),
-            _GridRow(
-              leftLabel: 'Purchase Total',
-              leftValue: _birrAmount(purchase.totalMinorUnits, period: false),
-              rightLabel: 'Received Value',
-              rightValue: _birrAmount(
-                purchase.receivedMinorUnits,
-                period: false,
+        _buildDetailCard('Purchase Details', [
+          _GridRow(
+            leftLabel: 'Reference',
+            leftValue: purchase.reference,
+            rightLabel: 'Date',
+            rightValue: formatAddisDate(purchase.date),
+          ),
+          _GridRow(
+            leftLabel: 'Purchase Total',
+            leftValue: _birrAmount(purchase.totalMinorUnits, period: false),
+            rightLabel: 'Payment Method',
+            rightValue: purchase.paymentMethod ?? 'Not recorded',
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            child: Text(
+              'Store: ${purchase.storeId}',
+              style: TextStyle(
+                color: AppDesign.textFaint,
+                fontSize: 11,
+                fontFamily: AppDesign.fontBody,
               ),
             ),
-            _GridRow(
-              leftLabel: 'Status',
-              leftValue: purchase.status.name.toUpperCase(),
-              rightLabel: 'Payment Method',
-              rightValue: purchase.paymentMethod ?? 'Not recorded',
-            ),
-            if ((purchase.paymentMethod ?? '').isNotEmpty ||
-                purchase.isDirectPurchase)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                child: Text(
-                  'Store: ${purchase.storeId}',
-                  style: TextStyle(
-                    color: AppDesign.textFaint,
-                    fontSize: 11,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-              ),
-          ],
-        ),
+          ),
+        ]),
         const SizedBox(height: 16),
         // Items table — horizontally scrollable per the reference.
         Container(
@@ -1668,19 +1367,14 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
       children: [
         _buildDetailCard('Payment Information', [
-          if (purchase.isDirectPurchase)
-            _DetailRow(
-              'Recorded method',
-              purchase.paymentMethod ?? 'Not recorded',
-            )
-          else
-            const _DetailRow('Recorded method', 'Not recorded'),
+          _DetailRow(
+            'Recorded method',
+            purchase.paymentMethod ?? 'Not recorded',
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             child: Text(
-              purchase.isDirectPurchase
-                  ? 'The payment method is recorded on this direct purchase. A paid amount and remaining balance are not separately stored.'
-                  : 'This purchase order has no payment-allocation records. Paid amounts and outstanding balances are therefore not displayed.',
+              'The payment method is recorded on this direct purchase. A paid amount and remaining balance are not separately stored.',
               style: TextStyle(
                 color: AppDesign.textLo,
                 fontSize: 12,
@@ -1696,94 +1390,6 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
         ]),
       ],
     );
-  }
-
-  Widget _buildReceivedTab() {
-    final purchase = widget.purchase;
-    if (purchase.isDirectPurchase) {
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
-        children: [
-          _buildDetailCard('Stock Posting', [
-            const _DetailRow(
-              'Receipt status',
-              'Posted with the direct purchase',
-            ),
-            _DetailRow('Receiving store', purchase.storeId),
-            for (final item in purchase.items)
-              _DetailRow(item.productName, item.receivedQty),
-          ]),
-        ],
-      );
-    }
-    if (purchase.receipts.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                CupertinoIcons.cube_box,
-                color: AppDesign.textFaint,
-                size: 48,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'No goods receipts posted',
-                style: TextStyle(
-                  color: AppDesign.textHi,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: AppDesign.fontBody,
-                ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                'Received quantities will appear here after a receipt is posted.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
-      children: [
-        for (final receipt in purchase.receipts) ...[
-          _buildDetailCard(
-            'Receipt · ${formatAddisDateTime(receipt.receivedAt)}',
-            [
-              _DetailRow('Receipt ID', receipt.id),
-              _DetailRow('Receiving store', receipt.storeId),
-              _DetailRow('Received by', receipt.receivedBy),
-              if ((receipt.destinationOverrideReason ?? '').isNotEmpty)
-                _DetailRow(
-                  'Store override',
-                  receipt.destinationOverrideReason!,
-                ),
-              if ((receipt.notes ?? '').isNotEmpty)
-                _DetailRow('Notes', receipt.notes!),
-              for (final line in receipt.lines)
-                _DetailRow(
-                  _productName(line.productId),
-                  MoneyUtils.milliunitsToString(line.quantityMilliunits),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-        ],
-      ],
-    );
-  }
-
-  String _productName(String productId) {
-    for (final item in widget.purchase.items) {
-      if (item.productId == productId) return item.productName;
-    }
-    return productId;
   }
 
   Widget _buildDetailCard(String title, List<Widget> children) {

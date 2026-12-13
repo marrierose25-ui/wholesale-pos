@@ -264,10 +264,7 @@ void main() {
       onFinished: (_) {},
     ),
     'Purchased': () => PurchasedScreen(
-      purchaseOrderRepository: SqflitePurchaseOrderRepository(db),
-      purchaseReceiptRepository: SqflitePurchaseReceiptRepository(db),
       directPurchaseRepository: SqfliteDirectPurchaseRepository(db),
-      supplierRepository: SqfliteSupplierRepository(db),
       productRepository: SqfliteProductRepository(db),
       inventoryRepository: SqfliteInventoryRepository(db),
       currentUser: owner,

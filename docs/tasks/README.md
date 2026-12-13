@@ -28,5 +28,6 @@ Tracked in `docs/PROGRESS.md` (phase level) and
 `docs/architecture/verification-history.md` (evidence per change). A task is not
 done until its evidence line is in `verification-history.md`.
 
-The credit/multi-unit remediation (Phases 0–3) is complete. Its per-phase
-reports are in `PHASE-REPORT.md`; the handover state is in `RESUME.md`.
+The credit/multi-unit remediation (Phases 0–9) is complete; its finished task
+specs and phase reports were removed on 2026-12-13 (git history keeps them).
+The evidence stays in `verification-history.md`.
