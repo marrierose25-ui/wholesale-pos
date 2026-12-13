@@ -16,7 +16,7 @@ production entry point; see "Production request path" below.
 | Auth (unauthenticated) | 4 | shared/auth |
 | Auth (authenticated) | 1 | modules/auth |
 | Products / Catalog | 12 | modules/catalog |
-| Inventory / POS lookup / conflicts / images / categories | 17 | modules/inventory |
+| Inventory / POS lookup / conflicts / images / categories / stock operations | 25 | modules/inventory |
 | Sales | 8 | modules/sales |
 | Register / Shifts | 9 | modules/register |
 | Finance | 14 | modules/finance |
@@ -24,7 +24,7 @@ production entry point; see "Production request path" below.
 | Reporting | 4 | modules/reporting |
 | Users | 7 | modules/users |
 | Devices / Licensing | 2 | modules/licensing |
-| **Total** | **88** | |
+| **Total** | **96** | |
 
 ## Production request path (Stage 2)
 
@@ -129,6 +129,9 @@ All authenticated actions require a valid JWT in `Authorization: Bearer <token>`
 
 | `list_inventory_conflicts` | `(db, ctx, body) → Response` | Owner-only list of persisted stock conflicts and their durable movement ids. |
 | `resolve_inventory_conflict` | `(db, ctx, body) → Response` | Owner-only audited reconciliation decision. Records the decision without fabricating stock or converting a rejected movement to applied. |
+| `stock_adjust`, `stock_transfer`, `stocktake_start`, `stocktake_cancel` | `(db, ctx, body) → Response` | Web stock operations (2026-12-13): build the native aggregate and post it via `pos_apply_stock_operation`. Requires `inventory`. Audit: `STOCK_ADJUSTMENT` / `STOCK_TRANSFER` / `STOCKTAKE_CANCELLED`. |
+| `stocktake_confirm` | `(db, ctx, body) → Response` | `pos_confirm_stocktake` (20270111): stale-count guard under row locks, then STOCKTAKE movements. Requires `inventory`. Audit: `STOCKTAKE_CONFIRMED`. |
+| `list_stock_movements`, `list_stock_operations`, `list_low_stock` | `(db, ctx, body) → Response` | Tenant-scoped ledger reads matching the native repository. Requires `inventory`. |
 
 | `save_product_image` | `(db, ctx, body) → Response` | Save/replace a product image (v34: composite PK customer_id,product_id,image_id; up to 5 images; hero mirrors image_id onto products.image_id). Requires `inventory`. Audit: `PRODUCT_IMAGE_SAVED`. |
 | `delete_product_image` | `(db, ctx, body) → Response` | Delete a product image by image_id. Requires `inventory`. Audit: `PRODUCT_IMAGE_DELETED`. |

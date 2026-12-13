@@ -154,6 +154,14 @@ const ACTION_FEATURES: Record<string, string[]> = {
   apply_stock_through_ledger: ["inventory"],
   reorder_inventory_stock: ["inventory"],
   save_product_image: ["inventory"],
+  stock_adjust: ["inventory"],
+  stock_transfer: ["inventory"],
+  stocktake_start: ["inventory"],
+  stocktake_confirm: ["inventory"],
+  stocktake_cancel: ["inventory"],
+  list_stock_movements: ["inventory"],
+  list_stock_operations: ["inventory"],
+  list_low_stock: ["inventory"],
 };
 
 async function checkAuthorization(

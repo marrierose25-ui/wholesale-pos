@@ -39,6 +39,8 @@ class CloudBackend extends AppBackend {
   late final CloudInventoryRepository _inventory = CloudInventoryRepository(
     _api,
   );
+  late final CloudStockOperationsRepository _stockOperations =
+      CloudStockOperationsRepository(_api);
   late final WebSessionStore _session = WebSessionStore(_api);
   late final String _deviceId = _resolveDeviceId();
 
@@ -86,6 +88,10 @@ class CloudBackend extends AppBackend {
   InventoryConflictRepository? get inventoryConflicts => _inventory;
   @override
   PosInventoryRepository? get posInventory => _inventory;
+  /// Adjustments, transfers and stocktakes through pos-api (web/app parity,
+  /// owner decision 2026-12-13).
+  @override
+  StockOperationsRepository? get stockOperations => _stockOperations;
   @override
   CreditRepository get credit => _credit;
   @override

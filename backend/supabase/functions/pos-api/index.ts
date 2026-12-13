@@ -188,6 +188,16 @@ export const ACTIONS: Record<string, Handler> = {
   list_inventory_conflicts: inventory.listInventoryConflicts,
   resolve_inventory_conflict: inventory.resolveInventoryConflict,
   save_product_image: inventory.saveProductImage,
+  // Web stock operations (2026-12-13 parity): same aggregate as a native
+  // till, posted through pos_apply_stock_operation.
+  stock_adjust: inventory.postStockAdjustment,
+  stock_transfer: inventory.postStockTransfer,
+  stocktake_start: inventory.startStocktake,
+  stocktake_confirm: inventory.confirmStocktake,
+  stocktake_cancel: inventory.cancelStocktake,
+  list_stock_movements: inventory.listStockMovements,
+  list_stock_operations: inventory.listStockOperations,
+  list_low_stock: inventory.listLowStock,
 
   // Device management (owner-only; see OWNER_ONLY in authorization.ts)
   list_devices: licensing.listDevices,

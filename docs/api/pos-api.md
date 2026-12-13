@@ -37,6 +37,20 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | `save_product_image` | POST | INVENTORY | Save a product image (v34: composite PK customer_id,product_id,image_id; up to 5 images; hero mirrors image_id onto products.image_id) |
 | `list_inventory_conflicts` | POST | OWNER_ONLY | List persisted inventory conflicts |
 | `resolve_inventory_conflict` | POST | OWNER_ONLY | Record an audited reconciliation decision |
+| `stock_adjust` | POST | INVENTORY | Post a signed adjustment (`ADJUSTMENT_IN/OUT`) for one store and product; returns the operation aggregate |
+| `stock_transfer` | POST | INVENTORY | Move stock between two live stores (`TRANSFER_OUT` + `TRANSFER_IN`, destination row created when needed) |
+| `stocktake_start` | POST | INVENTORY | Open a DRAFT stocktake; each line snapshots the live on-hand |
+| `stocktake_confirm` | POST | INVENTORY | Post a DRAFT stocktake through `pos_confirm_stocktake` (refused with 409 when stock moved after the count; a retry of a posted one is a no-op) |
+| `stocktake_cancel` | POST | INVENTORY | Cancel a DRAFT stocktake |
+| `list_stock_movements` | POST | INVENTORY | Movement ledger, newest first, with sale context; filters store/product/kind/from/to, `offset` + `limit` (max 500) |
+| `list_stock_operations` | POST | INVENTORY | Stock operations with their lines and movements (max 200) |
+| `list_low_stock` | POST | INVENTORY | Products at or below their reorder threshold, per live store |
+
+Web stock operations (web/app parity, 2026-12-13): the write actions build
+the same `{stock_operation, stocktake_lines, stock_movements}` aggregate a
+native till pushes and post it through `pos_apply_stock_operation` in one
+statement, so the browser and the app share one ledger writer and the same
+rules and messages as `SqfliteStockOperationsRepository`.
 
 Store eligibility is fail-closed: `stores.pos_direct_deduction` defaults to false,
 and store names, IDs, and balances are never used to infer warehouse behavior.

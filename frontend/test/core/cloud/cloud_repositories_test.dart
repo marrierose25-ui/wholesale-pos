@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart';
 
@@ -961,5 +962,162 @@ void main() {
         expect(sent['bought_price_minor_units'], 30000);
       },
     );
+  });
+
+  group('CloudStockOperationsRepository (web parity 2026-12-13)', () {
+    Map<String, dynamic> aggregate(String status) => {
+      'stock_operation': {
+        'id': 'op-1',
+        'kind': 'STOCKTAKE',
+        'status': status,
+        'store_id': 's1',
+        'to_store_id': null,
+        'notes': 'count',
+        'created_by': 'u1',
+        'created_at': '2026-12-13T05:00:00.000+00:00',
+        'posted_at': status == 'POSTED'
+            ? '2026-12-13T05:01:00.000+00:00'
+            : null,
+      },
+      'stocktake_lines': [
+        {
+          'product_id': 'p1',
+          'counted_milliunits': 12500,
+          'system_milliunits': 10000,
+        },
+      ],
+      'stock_movements': [
+        if (status == 'POSTED')
+          {
+            'id': 'op-1:mv:0',
+            'operation_id': 'op-1',
+            'kind': 'STOCKTAKE_IN',
+            'store_id': 's1',
+            'product_id': 'p1',
+            'quantity_milliunits': 2500,
+            'occurred_at': '2026-12-13T05:01:00.000+00:00',
+            'created_at': '2026-12-13T05:01:00.000+00:00',
+            'status': 'APPLIED',
+          },
+      ],
+    };
+
+    test('adjust and transfer send the ledger actions', () async {
+      final rec = _Recorder()
+        ..reply = (_) => http.Response(
+          jsonEncode({'ok': true, 'operation': aggregate('POSTED')}),
+          200,
+        );
+      final repo = CloudStockOperationsRepository(_clientWith(rec));
+      await repo.postAdjustment(
+        storeId: 's1',
+        productId: 'p1',
+        deltaMilliunits: -3000,
+        reason: 'Damaged',
+        userId: 'ignored',
+      );
+      expect(rec.body!['action'], 'stock_adjust');
+      expect(rec.body!['delta_milliunits'], -3000);
+      expect(rec.body!['reason'], 'Damaged');
+      expect(rec.body!.containsKey('user_id'), isFalse);
+
+      await repo.transfer(
+        fromStoreId: 's1',
+        toStoreId: 's2',
+        productId: 'p1',
+        quantityMilliunits: 4000,
+        userId: 'ignored',
+      );
+      expect(rec.body!['action'], 'stock_transfer');
+      expect(rec.body!['to_store_id'], 's2');
+      expect(rec.body!.containsKey('reason'), isFalse);
+      await expectLater(
+        repo.transfer(
+          fromStoreId: 's1',
+          toStoreId: 's1',
+          productId: 'p1',
+          quantityMilliunits: 1,
+          userId: 'u',
+        ),
+        throwsException,
+      );
+    });
+
+    test('stocktake start and confirm parse the aggregate', () async {
+      final rec = _Recorder();
+      final repo = CloudStockOperationsRepository(_clientWith(rec));
+      rec.reply = (_) => http.Response(
+        jsonEncode({'ok': true, 'operation': aggregate('DRAFT')}),
+        200,
+      );
+      final draft = await repo.startStocktake(
+        storeId: 's1',
+        countedMilliunits: {'p1': 12500},
+        userId: 'u1',
+      );
+      expect(rec.body!['action'], 'stocktake_start');
+      expect(rec.body!['counted_milliunits'], {'p1': 12500});
+      expect(draft.status, StockOperationStatus.draft);
+      expect(draft.lines.single.deltaMilliunits, 2500);
+
+      rec.reply = (_) => http.Response(
+        jsonEncode({'ok': true, 'operation': aggregate('POSTED')}),
+        200,
+      );
+      final posted = await repo.confirmStocktake(
+        operationId: 'op-1',
+        userId: 'u1',
+      );
+      expect(rec.body!['action'], 'stocktake_confirm');
+      expect(posted.status, StockOperationStatus.posted);
+      expect(posted.movements.single.signedDeltaMilliunits, 2500);
+    });
+
+    test('movements send an inclusive day range', () async {
+      final rec = _Recorder()
+        ..reply = (_) => http.Response(
+          jsonEncode({'ok': true, 'movements': []}),
+          200,
+        );
+      final repo = CloudStockOperationsRepository(_clientWith(rec));
+      await repo.getMovements(
+        productId: 'p1',
+        to: DateTime(2026, 12, 13, 9),
+      );
+      expect(rec.body!['action'], 'list_stock_movements');
+      expect(
+        DateTime.parse(rec.body!['to'] as String).toLocal(),
+        DateTime(2026, 12, 14),
+      );
+      expect(rec.body!.containsKey('store_id'), isFalse);
+    });
+
+    test('low stock maps products and store rows', () async {
+      final rec = _Recorder()
+        ..reply = (_) => http.Response(
+          jsonEncode({
+            'ok': true,
+            'items': [
+              {
+                'product': _product().toMap(),
+                'stocks': [
+                  {
+                    'store_id': 's1',
+                    'store_name': 'Main',
+                    'on_hand_milliunits': 1000,
+                    'reorder_milliunits': 5000,
+                  },
+                ],
+              },
+            ],
+          }),
+          200,
+        );
+      final items = await CloudStockOperationsRepository(
+        _clientWith(rec),
+      ).getLowStock();
+      expect(items.single.product.id, 'p1');
+      expect(items.single.stocks.single.storeName, 'Main');
+    });
   });
 }

@@ -55,8 +55,9 @@ in `supabase_migrations.schema_migrations`.
 | `20270108000000_sync_business_time.sql` | Business time (BIZ-01) — `pos_sync_apply_inventory_base` restamps a newly synced sale (and its tenders) or cash movement with the till's `created_at`, clamped to [now − 7 days, now + 10 minutes] by `pos_clamp_business_time`; replays and browser sales keep the booking time |
 | `20270109000000_void_refunds_returns.sql` | Void refunds and return lists (owner decisions 2026-12-13) — `credit_repayments_amount_check` allows a negative row only for a `refund:` id; `pos_void_refund_amount` quotes a void's refund; `pos_refund_for_void` writes it on the actor's open shift inside `pos_void_sale` / `pos_approve_void` (replacing the CR-08 refusal); `pos_cancel_sale_picklists` adds a PENDING `return:` list for a completed sale picklist; the sync base stops refusing part-repaid void requests and refuses device-pushed refunds |
 | `20270110000000_unit_chain_rescale.sql` | Unit sizes may change on a stocked product (owner decision 2026-12-13, replaces MU-02) — `pos_pack_total_factor`, `pos_rescale_milliunits`, `pos_update_product_unit_chain` (web: new pack units plus per-store `ADJUSTMENT` operations and reorder rescale keeping the biggest-unit count, refused while a DRAFT stocktake lists the product); the sync base stops refusing a device's chain change |
+| `20270111000000_web_stock_operations.sql` | Web stock operations (web/app parity, 2026-12-13) — `pos_confirm_stocktake` posts a DRAFT stocktake for pos-api with the native stale-count guard under row locks; idempotent on a posted stocktake |
 
-The latest active migration is `20270110000000_unit_chain_rescale.sql`.
+The latest active migration is `20270111000000_web_stock_operations.sql`.
 
 ## Deployment and ordering safeguards
 

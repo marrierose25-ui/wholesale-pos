@@ -107,6 +107,7 @@ class MockQuery implements PromiseLike<QueryResult> {
   private orderCol: string | null = null;
   private orderAsc = true;
   private limitN: number | null = null;
+  private offsetN = 0;
   private wantRows = false;
   private headCount = false;
 
@@ -145,6 +146,12 @@ class MockQuery implements PromiseLike<QueryResult> {
     this.mode = "upsert";
     this.payload = row;
     this.upsertOpts = opts ?? null;
+    return this;
+  }
+
+  range(from: number, to: number): this {
+    this.offsetN = from;
+    this.limitN = to - from + 1;
     return this;
   }
 
@@ -221,6 +228,7 @@ class MockQuery implements PromiseLike<QueryResult> {
         return av < bv ? -dir : av > bv ? dir : 0;
       });
     }
+    if (this.offsetN > 0) rows = rows.slice(this.offsetN);
     if (this.limitN != null) rows = rows.slice(0, this.limitN);
     return rows;
   }

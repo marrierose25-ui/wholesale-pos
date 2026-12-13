@@ -14,6 +14,9 @@
 --               biggest-unit count by posting ADJUSTMENT movements, rescales
 --               reorder thresholds, moves nothing on a relabel, and waits for
 --               an open stocktake.
+--   4.7  Web stocktake confirm (20270111): pos_confirm_stocktake posts the
+--               counted difference, is idempotent, refuses a stale count and
+--               a cancelled stocktake.
 --   4.6  MU-03  pos_product_summary sums quantities in smallest-unit
 --               milliunits and names that unit.
 --
@@ -425,5 +428,43 @@ SELECT pg_temp.expect_error('4.5g an open stocktake blocks a unit size change',
     'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-carton',
     '[{"unit":"Piece","factor_milliunits":6000}]')$q$,
   'open stocktake');
+
+-- ================================================================= 4.7 ====
+-- pu-st-draft (from 4.5g) counted 48000 vs system 48000; recount to 50000.
+UPDATE stocktake_lines SET counted_milliunits = 50000
+WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND operation_id = 'pu-st-draft';
+SELECT public.pos_confirm_stocktake('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-st-draft');
+SELECT public.pos_confirm_stocktake('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-st-draft');
+SELECT pg_temp.expect_true('4.7a confirm posts the difference once',
+  (SELECT on_hand_milliunits FROM store_inventory
+    WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-stock') = 50000
+  AND (SELECT status FROM stock_operations
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-st-draft') = 'POSTED'
+  AND (SELECT count(*) = 1 AND bool_and(kind = 'STOCKTAKE_IN' AND quantity_milliunits = 2000)
+         FROM stock_movements
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND operation_id = 'pu-st-draft'),
+  '');
+
+INSERT INTO stock_operations (customer_id, id, kind, status, store_id,
+  created_by, created_at)
+VALUES ('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-st-stale', 'STOCKTAKE', 'DRAFT', 'pu-store',
+        'pu-owner', now()),
+       ('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-st-gone', 'STOCKTAKE', 'CANCELLED', 'pu-store',
+        'pu-owner', now());
+INSERT INTO stocktake_lines (customer_id, operation_id, product_id,
+  counted_milliunits, system_milliunits)
+VALUES ('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-st-stale', 'pu-carton', 1000, 49000);
+SELECT pg_temp.expect_error('4.7b a stale count is refused',
+  $q$SELECT public.pos_confirm_stocktake(
+    'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-st-stale')$q$,
+  'Recount before confirming');
+SELECT pg_temp.expect_error('4.7c a cancelled stocktake cannot be confirmed',
+  $q$SELECT public.pos_confirm_stocktake(
+    'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-st-gone')$q$,
+  'cannot be confirmed');
+SELECT pg_temp.expect_true('4.7d refusals moved no stock',
+  (SELECT on_hand_milliunits FROM store_inventory
+    WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-stock') = 50000,
+  '');
 
 ROLLBACK;
