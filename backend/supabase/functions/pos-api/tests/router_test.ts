@@ -531,6 +531,57 @@ Deno.test("update_product maps an open stocktake to 409", async () => {
   });
   assertEquals(r.status, 409);
   assertStringIncludes(String(r.json.error), "open stocktake");
+  // All-or-nothing: the refused edit must not have saved the other fields.
+  assertEquals(db.table("pos_products")[0].name, "Soap");
+  assertEquals(db.table("pos_products")[0].selling_price_minor_units, 1000);
+});
+
+Deno.test("update_product leaves other fields untouched when the unit change is refused", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_products: [{
+      id: "p1",
+      customer_id: CID,
+      name: "Soap",
+      unit: "Carton",
+      is_active: 1,
+      selling_price_minor_units: 1000,
+      pack_units_json: null,
+    }],
+  }, {
+    pos_update_product_unit_chain: () => ({
+      __error: "Finish or cancel the open stocktake for this product.",
+    }),
+  });
+  const r = await ownerCall(db, "update_product", {
+    product: {
+      id: "p1",
+      name: "Soap Deluxe",
+      selling_price_minor_units: 2500,
+      pack_units_json: [{ unit: "Piece", factor_milliunits: 6000 }],
+    },
+  });
+  assertEquals(r.status, 409);
+  assertEquals(db.table("pos_products")[0].name, "Soap");
+  assertEquals(db.table("pos_products")[0].selling_price_minor_units, 1000);
+});
+
+Deno.test("save_credit_customer ignores a client-sent deleted_at", async () => {
+  const db = creditDb(5000);
+  const r = await cashierCall(db, "save_credit_customer", {
+    customer: {
+      id: "c1",
+      name: "Kebede",
+      deleted_at: "2026-02-01T00:00:00Z",
+    },
+  });
+  assertEquals(r.status, 200);
+  const live = db.table("pos_customers").filter((c) => c.deleted_at === null);
+  assertEquals(
+    live.length,
+    1,
+    "a debtor must not be hidden by the save action",
+  );
 });
 
 // ---------------------------------------------------------------------------
