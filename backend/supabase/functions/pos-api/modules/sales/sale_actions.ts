@@ -14,6 +14,8 @@ import {
   usernamesById,
 } from "../../shared/helpers.ts";
 
+import { createAutoPicklistForSale } from "./auto_picklist.ts";
+
 export { shopDay } from "../../shared/helpers.ts";
 
 export async function insertSale(db: any, ctx: Ctx, body: any) {
@@ -67,6 +69,9 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
   });
   if (error) return rpcFailure(error.message);
   const res = typeof data === "string" ? JSON.parse(data) : (data ?? {});
+  // The sale is committed (even a preserved CONFLICT one), so the warehouse
+  // gets its pick list the same way a native till makes one.
+  await createAutoPicklistForSale(db, ctx, str(res.id));
   const inventoryStatus = String(res.inventory_status ?? "MANUAL");
   if (
     inventoryStatus === "CONFLICT" || inventoryStatus === "UNRECONCILED"

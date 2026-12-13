@@ -60,6 +60,15 @@ or `UNRECONCILED`. If the sale was preserved but its stock deduction was rejecte
 or remains incomplete, the response is HTTP 409 with the sale `id` and durable
 `conflict_ids`; callers must not report inventory synchronization as successful.
 
+Web/app parity (2026-12-13): after the sale commits, `insert_sale` writes the
+same automatic warehouse picklist a native till makes when a line deducts from
+a store with `auto_picklist` on (`modules/sales/auto_picklist.ts`). The list id
+is `auto:<sale id>` and each line `auto:<sale item id>`, so a retried call adds
+nothing; quantities and unit labels follow the native rule (a whole number of
+billed units keeps the billed unit, a fraction becomes the smallest unit
+rounded up). A failure to write the list is logged and never undoes the sale.
+Native sales arrive through `sync` with the list the till already made.
+
 ## Credit Module
 
 | Action | Method | Requires Auth | Summary |

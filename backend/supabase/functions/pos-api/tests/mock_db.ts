@@ -474,6 +474,16 @@ const DEFAULT_RPC: Record<string, RpcHandler> = {
       created_at: new Date().toISOString(),
     });
     const items = Array.isArray(p.p_items) ? p.p_items : [];
+    // Like the real RPC, the lines are stored with the sale.
+    for (const item of items) {
+      if (!item || typeof item !== "object") continue;
+      db.table("sale_items").push({
+        ...(item as Row),
+        id: (item as Row).id ?? crypto.randomUUID(),
+        customer_id: p.p_customer,
+        sale_id: id,
+      });
+    }
     return {
       id,
       receipt_number: p.p_receipt,
