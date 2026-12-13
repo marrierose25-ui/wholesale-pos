@@ -1120,4 +1120,220 @@ void main() {
       expect(items.single.stocks.single.storeName, 'Main');
     });
   });
+  group('Cloud procurement repositories (web parity 2026-12-13)', () {
+    final orderJson = {
+      'id': 'po-1',
+      'supplier_id': 'sup-1',
+      'store_id': 's1',
+      'status': 'PARTIALLY_RECEIVED',
+      'notes': null,
+      'created_by': 'u1',
+      'created_at': '2026-12-13T05:00:00+00:00',
+      'updated_at': '2026-12-13T05:00:00+00:00',
+      'submitted_at': '2026-12-13T05:01:00+00:00',
+      'cancelled_at': null,
+      'completed_at': null,
+      'lines': [
+        {
+          'id': 'l2',
+          'order_id': 'po-1',
+          'product_id': 'p2',
+          'line_no': 2,
+          'description': null,
+          'ordered_milliunits': 1000,
+          'received_milliunits': 0,
+          'unit_cost_minor_units': 300,
+        },
+        {
+          'id': 'l1',
+          'order_id': 'po-1',
+          'product_id': 'p1',
+          'line_no': 1,
+          'description': null,
+          'ordered_milliunits': 2000,
+          'received_milliunits': 1000,
+          'unit_cost_minor_units': 500,
+        },
+      ],
+    };
+
+    test('suppliers: create, restating update, archive', () async {
+      final rec = _Recorder()
+        ..reply = (_) => http.Response(
+          jsonEncode({
+            'ok': true,
+            'supplier': {
+              'id': 'sup-1',
+              'name': 'Acme',
+              'phone': '0911',
+              'archived_at': null,
+              'created_by': 'u1',
+              'created_at': '2026-12-13T05:00:00+00:00',
+              'updated_at': '2026-12-13T05:00:00+00:00',
+            },
+          }),
+          200,
+        );
+      final repo = CloudSupplierRepository(_clientWith(rec));
+      final created = await repo.createSupplier(
+        name: '  Acme ',
+        phone: '0911',
+        userId: 'ignored',
+      );
+      expect(rec.body!['action'], 'save_supplier');
+      expect(rec.body!.containsKey('id'), isFalse);
+      expect((rec.body!['supplier'] as Map)['name'], 'Acme');
+      expect(created.name, 'Acme');
+      expect(created.createdAt.isUtc, isFalse);
+
+      await repo.updateSupplier(id: 'sup-1', phone: '1', userId: 'u');
+      final sent = rec.body!['supplier'] as Map;
+      expect(rec.body!['id'], 'sup-1');
+      expect(sent.containsKey('name'), isFalse);
+      expect(sent.containsKey('email'), isTrue);
+
+      await repo.archiveSupplier(id: 'sup-1', userId: 'u');
+      expect(rec.body!['action'], 'set_supplier_archived');
+      expect(rec.body!['archived'], isTrue);
+      await expectLater(
+        repo.createSupplier(name: ' ', userId: 'u'),
+        throwsA(isA<Exception>()),
+      );
+    });
+
+    test('purchase orders: hydrate lines in order, send line inputs',
+        () async {
+      final rec = _Recorder()
+        ..reply = (_) =>
+            http.Response(jsonEncode({'ok': true, 'order': orderJson}), 200);
+      final repo = CloudPurchaseOrderRepository(_clientWith(rec));
+      final order = await repo.createOrder(
+        supplierId: 'sup-1',
+        storeId: 's1',
+        lines: const [
+          PurchaseOrderLineInput(
+            productId: 'p1',
+            orderedMilliunits: 2000,
+            unitCostMinorUnits: 500,
+          ),
+        ],
+        userId: 'u',
+      );
+      expect(rec.body!['action'], 'save_purchase_order');
+      expect((rec.body!['lines'] as List).single, {
+        'product_id': 'p1',
+        'ordered_milliunits': 2000,
+        'unit_cost_minor_units': 500,
+      });
+      expect(order.status, PurchaseOrderStatus.partiallyReceived);
+      expect(order.lines.map((l) => l.id), ['l1', 'l2']);
+      expect(order.totalMinorUnits, 1300);
+
+      await repo.updateDraftOrder(id: 'po-1', notes: 'x', userId: 'u');
+      expect(rec.body!['id'], 'po-1');
+      expect(rec.body!.containsKey('lines'), isFalse);
+
+      await repo.cancelOrder(id: 'po-1', reason: 'late', userId: 'u');
+      expect(rec.body!['action'], 'cancel_purchase_order');
+      expect(rec.body!['reason'], 'late');
+
+      rec.reply = (_) => http.Response(
+        jsonEncode({
+          'ok': true,
+          'orders': [orderJson],
+        }),
+        200,
+      );
+      await repo.getOrders(status: PurchaseOrderStatus.partiallyReceived);
+      expect(rec.body!['status'], 'PARTIALLY_RECEIVED');
+    });
+
+    test('receipts and direct purchases post with idempotency keys',
+        () async {
+      final rec = _Recorder()
+        ..reply = (body) => http.Response(
+          jsonEncode(
+            body['action'] == 'post_purchase_receipt'
+                ? {
+                    'ok': true,
+                    'receipt': {
+                      'id': 'rcpt-1',
+                      'order_id': 'po-1',
+                      'store_id': 's1',
+                      'received_by': 'u1',
+                      'received_at': '2026-12-13T05:02:00+00:00',
+                      'lines': [
+                        {
+                          'id': 'rl1',
+                          'receipt_id': 'rcpt-1',
+                          'order_line_id': 'l1',
+                          'product_id': 'p1',
+                          'quantity_milliunits': 1000,
+                          'unit_cost_minor_units': 500,
+                        },
+                      ],
+                    },
+                  }
+                : {
+                    'ok': true,
+                    'purchase': {
+                      'id': body['purchase_id'],
+                      'store_id': 's1',
+                      'payment_method': 'CASH',
+                      'status': 'POSTED',
+                      'purchased_by': 'u1',
+                      'purchased_at': '2026-12-13T05:03:00+00:00',
+                      'created_at': '2026-12-13T05:03:00+00:00',
+                      'lines': [
+                        {
+                          'id': 'dl1',
+                          'purchase_id': body['purchase_id'],
+                          'line_no': 1,
+                          'product_id': 'p1',
+                          'product_name': 'Sugar',
+                          'unit': 'bag',
+                          'quantity_milliunits': 2000,
+                          'unit_cost_minor_units': 1000,
+                          'unit_factor_milliunits': 1000,
+                        },
+                      ],
+                    },
+                  },
+          ),
+          200,
+        );
+      final client = _clientWith(rec);
+      final receipt = await CloudPurchaseReceiptRepository(client).postReceipt(
+        orderId: 'po-1',
+        storeId: 's1',
+        lines: const [
+          ReceiptLineInput(orderLineId: 'l1', quantityMilliunits: 1000),
+        ],
+        userId: 'u',
+      );
+      expect(rec.body!['action'], 'post_purchase_receipt');
+      expect(rec.body!.containsKey('receipt_id'), isFalse);
+      expect(receipt.lines.single.orderLineId, 'l1');
+
+      final purchases = CloudDirectPurchaseRepository(client);
+      final purchase = await purchases.createPurchase(
+        storeId: 's1',
+        paymentMethod: 'CASH',
+        lines: const [
+          DirectPurchaseLineInput(
+            productId: 'p1',
+            quantityMilliunits: 2000,
+            unitCostMinorUnits: 1000,
+          ),
+        ],
+        userId: 'u',
+      );
+      expect(rec.body!['action'], 'create_direct_purchase');
+      expect(rec.body!['purchase_id'], isA<String>());
+      expect(purchase.id, rec.body!['purchase_id']);
+      expect(purchase.totalMinorUnits, 2000);
+      final recovery = await purchases.recoverPendingPurchases();
+      expect(recovery.pending, isEmpty);
+    });
+  });
 }

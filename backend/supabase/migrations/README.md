@@ -56,8 +56,9 @@ in `supabase_migrations.schema_migrations`.
 | `20270109000000_void_refunds_returns.sql` | Void refunds and return lists (owner decisions 2026-12-13) — `credit_repayments_amount_check` allows a negative row only for a `refund:` id; `pos_void_refund_amount` quotes a void's refund; `pos_refund_for_void` writes it on the actor's open shift inside `pos_void_sale` / `pos_approve_void` (replacing the CR-08 refusal); `pos_cancel_sale_picklists` adds a PENDING `return:` list for a completed sale picklist; the sync base stops refusing part-repaid void requests and refuses device-pushed refunds |
 | `20270110000000_unit_chain_rescale.sql` | Unit sizes may change on a stocked product (owner decision 2026-12-13, replaces MU-02) — `pos_pack_total_factor`, `pos_rescale_milliunits`, `pos_update_product_unit_chain` (web: new pack units plus per-store `ADJUSTMENT` operations and reorder rescale keeping the biggest-unit count, refused while a DRAFT stocktake lists the product); the sync base stops refusing a device's chain change |
 | `20270111000000_web_stock_operations.sql` | Web stock operations (web/app parity, 2026-12-13) — `pos_confirm_stocktake` posts a DRAFT stocktake for pos-api with the native stale-count guard under row locks; idempotent on a posted stocktake |
+| `20270112000000_web_procurement.sql` | Web procurement (web/app parity, 2026-12-13) — `pos_web_save_supplier`, `pos_web_set_supplier_archived`, `pos_web_save_purchase_order`, `pos_web_transition_purchase_order` hold the native supplier/PO rules for pos-api; `pos_sync_apply_inventory_base` now drops a draft's lines that a native push no longer carries before upserting, so re-editing a synced draft no longer fails on the one-line-per-product key |
 
-The latest active migration is `20270111000000_web_stock_operations.sql`.
+The latest active migration is `20270112000000_web_procurement.sql`.
 
 ## Deployment and ordering safeguards
 

@@ -56,6 +56,31 @@ Store eligibility is fail-closed: `stores.pos_direct_deduction` defaults to fals
 and store names, IDs, and balances are never used to infer warehouse behavior.
 The two lookup actions grant no catalogue, stock, or store-management capability.
 
+## Procurement Module
+
+| Action | Method | Auth | Description |
+| -------- | -------- | ------ | ------------- |
+| `list_suppliers` | POST | INVENTORY or PURCHASED | Suppliers by name; `query` matches name/phone/contact, `include_archived` |
+| `get_supplier` | POST | INVENTORY or PURCHASED | One supplier (404 when missing) |
+| `save_supplier` | POST | INVENTORY | Create (no `id`) or edit a supplier through `pos_web_save_supplier`: unique name, no edits while archived |
+| `set_supplier_archived` | POST | INVENTORY | Archive or unarchive a supplier |
+| `list_purchase_orders` | POST | INVENTORY or PURCHASED | Orders with lines, newest submitted/created first; filters `supplier_id`, `status`, `offset` + `limit` (max 500) |
+| `get_purchase_order` | POST | INVENTORY or PURCHASED | One order with its lines |
+| `save_purchase_order` | POST | INVENTORY | Create a DRAFT (no `id`) or restate a DRAFT's header and lines through `pos_web_save_purchase_order`; a product that stays keeps its line id |
+| `submit_purchase_order` | POST | INVENTORY | DRAFT to ORDERED (needs at least one line) |
+| `cancel_purchase_order` | POST | INVENTORY | Cancel any order that is not cancelled or fully received; optional `reason` is audited |
+| `post_purchase_receipt` | POST | INVENTORY | Receive order lines into a store through `pos_apply_purchase_receipt`; quantities convert through the product's unit chain; without `receipt_id` the native idempotency key is derived, so a retry returns the first receipt |
+| `list_purchase_receipts` | POST | INVENTORY or PURCHASED | Receipts with lines; filters `id`, `order_id`, `store_id` |
+| `create_direct_purchase` | POST | INVENTORY | Buy-and-stock with no supplier or order through `pos_apply_direct_purchase`; a retry with the same `purchase_id` returns the stored purchase |
+| `list_direct_purchases` | POST | INVENTORY or PURCHASED | Direct purchases with lines, newest first |
+| `get_direct_purchase` | POST | INVENTORY or PURCHASED | One direct purchase (`purchase: null` when missing) |
+
+Web procurement (web/app parity, 2026-12-13): suppliers and purchase orders
+are written by the `pos_web_*` functions (migration 20270112), which hold the
+rules and messages of the native repositories in one transaction. Receipts and
+direct purchases build the aggregate a native till pushes and call the same
+apply functions as sync, so stock moves through the one ledger writer.
+
 ## Sales Module
 
 | Action | Method | Requires Auth | Summary |
@@ -188,7 +213,8 @@ the drawer leg on.
 | -------- | ------ | -------------------- | ------------ | ----- |
 | auth | 4 | 1 | 0 | 5 |
 | catalog | 0 | 5 | 0 | 5 |
-| inventory | 0 | 9 | 2 | 11 |
+| inventory | 0 | 23 | 2 | 25 |
+| procurement | 0 | 14 | 0 | 14 |
 | sales | 0 | 4 | 4 | 8 |
 | register | 0 | 9 | 0 | 9 |
 | finance | 0 | 14 | 0 | 14 |
@@ -197,7 +223,7 @@ the drawer leg on.
 | reporting | 0 | 4 | 0 | 4 |
 | users | 0 | 1 | 6 | 7 |
 | licensing | 0 | 0 | 2 | 2 |
-| **Total** | **4** | **63** | **15** | **82** |
+| **Total** | **4** | **91** | **15** | **110** |
 
 OWNER_ONLY actions reject non-owner roles with HTTP 403 `"Owner access required."`.
 POS, INVENTORY, and the other uppercase labels denote feature gates rather than

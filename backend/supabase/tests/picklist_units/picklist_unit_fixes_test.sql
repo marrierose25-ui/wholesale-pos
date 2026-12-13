@@ -467,4 +467,94 @@ SELECT pg_temp.expect_true('4.7d refusals moved no stock',
     WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-stock') = 50000,
   '');
 
+-- ================================================================= 4.8 ====
+-- Web procurement (20270112): same rules as the native repositories.
+SELECT public.pos_web_save_supplier('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-sup',
+  '{"name":"  Acme Wholesale ","phone":"0911"}'::jsonb, true);
+SELECT pg_temp.expect_error('4.8a duplicate supplier name is refused',
+  $q$SELECT public.pos_web_save_supplier('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-sup2',
+    '{"name":"acme wholesale"}'::jsonb, true)$q$,
+  'already exists');
+SELECT pg_temp.expect_true('4.8b supplier saved trimmed, audited',
+  (SELECT name FROM suppliers WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-sup') = 'Acme Wholesale'
+  AND (SELECT count(*) FROM pos_audit_logs
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND action = 'SUPPLIER_CREATED') = 1,
+  '');
+
+SELECT public.pos_web_save_purchase_order('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-po',
+  '{"supplier_id":"pu-sup","store_id":"pu-store","notes":"first"}'::jsonb,
+  '[{"product_id":"pu-carton","ordered_milliunits":24000,"unit_cost_minor_units":500},
+    {"product_id":"pu-empty","ordered_milliunits":6000,"unit_cost_minor_units":100}]'::jsonb,
+  true);
+CREATE TEMP TABLE pu_po_line_ids AS
+  SELECT product_id, id FROM purchase_order_lines
+  WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND order_id = 'pu-po';
+SELECT pg_temp.expect_error('4.8c duplicate product on an order is refused',
+  $q$SELECT public.pos_web_save_purchase_order('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-po', '{}'::jsonb,
+    '[{"product_id":"pu-carton","ordered_milliunits":1000,"unit_cost_minor_units":1},
+      {"product_id":"pu-carton","ordered_milliunits":1000,"unit_cost_minor_units":1}]'::jsonb,
+    false)$q$,
+  'Duplicate product');
+SELECT public.pos_web_save_purchase_order('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-po', '{}'::jsonb,
+  '[{"product_id":"pu-carton","ordered_milliunits":48000,"unit_cost_minor_units":450}]'::jsonb,
+  false);
+SELECT pg_temp.expect_true('4.8d restating a draft keeps the kept product''s line id',
+  (SELECT count(*) FROM purchase_order_lines WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND order_id = 'pu-po') = 1
+  AND (SELECT id FROM purchase_order_lines WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND order_id = 'pu-po')
+      = (SELECT id FROM pu_po_line_ids WHERE product_id = 'pu-carton')
+  AND (SELECT ordered_milliunits FROM purchase_order_lines
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND order_id = 'pu-po') = 48000
+  AND (SELECT notes FROM purchase_orders WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-po') = 'first',
+  '');
+
+-- A native till restates the same draft with a NEW line id for the kept
+-- product (older app) and adds pu-empty back.
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'purchase_order', 'pu-po',
+  jsonb_build_object(
+    'purchase_order', jsonb_build_object('id', 'pu-po', 'supplier_id', 'pu-sup',
+      'store_id', 'pu-store', 'status', 'DRAFT', 'created_by', 'pu-owner',
+      'created_at', now()::text, 'updated_at', now()::text),
+    'purchase_order_lines', jsonb_build_array(
+      jsonb_build_object('id', 'pu-po-l-new1', 'product_id', 'pu-carton', 'line_no', 0,
+        'ordered_milliunits', 12000, 'unit_cost_minor_units', 400),
+      jsonb_build_object('id', 'pu-po-l-new2', 'product_id', 'pu-empty', 'line_no', 1,
+        'ordered_milliunits', 3000, 'unit_cost_minor_units', 90))),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('4.8e a synced draft edit replaces the line set',
+  pg_temp.verdict('purchase_order', 'pu-po') = 'APPLIED:'
+  AND (SELECT string_agg(id || '=' || ordered_milliunits, ',' ORDER BY line_no)
+         FROM purchase_order_lines WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND order_id = 'pu-po')
+      = 'pu-po-l-new1=12000,pu-po-l-new2=3000',
+  pg_temp.verdict('purchase_order', 'pu-po'));
+
+SELECT public.pos_web_transition_purchase_order('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-po', 'SUBMIT');
+SELECT pg_temp.expect_error('4.8f a submitted order cannot be edited',
+  $q$SELECT public.pos_web_save_purchase_order('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-po',
+    '{"notes":"x"}'::jsonb, NULL, false)$q$,
+  'Only draft orders');
+SELECT pg_temp.expect_error('4.8g a submitted order cannot be submitted again',
+  $q$SELECT public.pos_web_transition_purchase_order('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-po', 'SUBMIT')$q$,
+  'Only draft orders can be submitted');
+SELECT public.pos_web_set_supplier_archived('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-sup', true);
+SELECT pg_temp.expect_error('4.8h an archived supplier cannot be edited',
+  $q$SELECT public.pos_web_save_supplier('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-sup',
+    '{"phone":"1"}'::jsonb, false)$q$,
+  'Archived suppliers cannot be edited');
+SELECT pg_temp.expect_error('4.8i an archived supplier takes no new order',
+  $q$SELECT public.pos_web_save_purchase_order('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-po2',
+    '{"supplier_id":"pu-sup","store_id":"pu-store"}'::jsonb,
+    '[{"product_id":"pu-carton","ordered_milliunits":1000,"unit_cost_minor_units":1}]'::jsonb,
+    true)$q$,
+  'Archived suppliers cannot take new orders');
+SELECT public.pos_web_transition_purchase_order('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-po', 'CANCEL', 'wrong supplier');
+SELECT pg_temp.expect_true('4.8j cancel is recorded with its reason',
+  (SELECT status FROM purchase_orders WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-po') = 'CANCELLED'
+  AND EXISTS (SELECT 1 FROM pos_audit_logs WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4'
+                AND action = 'PO_CANCELLED' AND details LIKE '%wrong supplier%'),
+  '');
+SELECT pg_temp.expect_error('4.8k a cancelled order cannot be cancelled again',
+  $q$SELECT public.pos_web_transition_purchase_order('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-po', 'CANCEL')$q$,
+  'cannot be cancelled');
+
 ROLLBACK;

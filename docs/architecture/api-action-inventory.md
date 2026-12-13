@@ -24,7 +24,8 @@ production entry point; see "Production request path" below.
 | Reporting | 4 | modules/reporting |
 | Users | 7 | modules/users |
 | Devices / Licensing | 2 | modules/licensing |
-| **Total** | **96** | |
+| Procurement (suppliers, purchase orders, receipts, direct purchases) | 14 | modules/procurement |
+| **Total** | **110** | |
 
 ## Production request path (Stage 2)
 
@@ -144,6 +145,15 @@ Historical and newly created stores default to ineligible. This explicit boolean
 is the classification boundary for the future warehouse-connected store; no
 name, identifier, balance, or other heuristic is treated as store type.
 
+### procurement — Suppliers, purchase orders, receipts, direct purchases
+
+| Action | Signature | Description |
+| -------- | ----------- | ------------- |
+| `list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase` | `(db, ctx, body) → Response` | Tenant-scoped reads matching the native repositories. Requires `inventory` or `purchased`. |
+| `save_supplier`, `set_supplier_archived` | `(db, ctx, body) → Response` | `pos_web_save_supplier` / `pos_web_set_supplier_archived` (20270112). Requires `inventory`. Audit: `SUPPLIER_CREATED` / `SUPPLIER_UPDATED` / `SUPPLIER_ARCHIVED` / `SUPPLIER_UNARCHIVED`. |
+| `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order` | `(db, ctx, body) → Response` | `pos_web_save_purchase_order` / `pos_web_transition_purchase_order` (20270112). Requires `inventory`. Audit: `PO_CREATED` / `PO_UPDATED` / `PO_SUBMITTED` / `PO_CANCELLED`. |
+| `post_purchase_receipt`, `create_direct_purchase` | `(db, ctx, body) → Response` | Build the native aggregate and post it via `pos_apply_purchase_receipt` / `pos_apply_direct_purchase` (the sync apply functions). Requires `inventory`. |
+
 ### sales — Point of Sale
 
 | Action | Signature | Description |
@@ -257,6 +267,8 @@ must not be presented as successfully synchronized.
 | `search_sales` | `history`, `register_history` |
 | `request_void` | `pos`, `history`, `register_history` |
 | `report_summary` | `reports` |
+| Procurement reads (`list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase`) | `inventory`, `purchased` |
+| Procurement writes (`save_supplier`, `set_supplier_archived`, `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order`, `post_purchase_receipt`, `create_direct_purchase`) | `inventory` |
 | `list_users` | `users` |
 | `list_audit` | `audit` |
 | `shift_history`, `list_cash_movements` | `register_history` |

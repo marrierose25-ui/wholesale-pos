@@ -2126,6 +2126,15 @@ class SyncPullApplier {
           cost < 0) {
         throw StateError('Cloud returned an invalid purchase order line.');
       }
+      // A draft restated on another device (or by an older app) can give
+      // a product a new line id. Drop the superseded, unreceived local line
+      // for that product so the one-line-per-product key holds.
+      await txn.delete(
+        'purchase_order_lines',
+        where: 'order_id = ? AND product_id = ? AND id <> ? '
+            'AND received_milliunits = 0',
+        whereArgs: [orderId, productId, id],
+      );
       await txn.rawInsert(
         '''
         INSERT INTO purchase_order_lines (

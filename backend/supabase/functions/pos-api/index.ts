@@ -61,6 +61,7 @@ import * as credit from "./modules/credit/index.ts";
 import * as finance from "./modules/finance/index.ts";
 import * as inventory from "./modules/inventory/index.ts";
 import * as licensing from "./modules/licensing/index.ts";
+import * as procurement from "./modules/procurement/index.ts";
 import * as register from "./modules/register/index.ts";
 import * as reporting from "./modules/reporting/index.ts";
 import * as sales from "./modules/sales/index.ts";
@@ -198,6 +199,22 @@ export const ACTIONS: Record<string, Handler> = {
   list_stock_movements: inventory.listStockMovements,
   list_stock_operations: inventory.listStockOperations,
   list_low_stock: inventory.listLowStock,
+  // Web procurement (2026-12-13 parity): suppliers, purchase orders,
+  // receipts and direct purchases through the sync apply functions.
+  list_suppliers: procurement.listSuppliers,
+  get_supplier: procurement.getSupplier,
+  save_supplier: procurement.saveSupplier,
+  set_supplier_archived: procurement.setSupplierArchived,
+  list_purchase_orders: procurement.listPurchaseOrders,
+  get_purchase_order: procurement.getPurchaseOrder,
+  save_purchase_order: procurement.savePurchaseOrder,
+  submit_purchase_order: procurement.submitPurchaseOrder,
+  cancel_purchase_order: procurement.cancelPurchaseOrder,
+  post_purchase_receipt: procurement.postPurchaseReceipt,
+  list_purchase_receipts: procurement.listPurchaseReceipts,
+  create_direct_purchase: procurement.createDirectPurchase,
+  list_direct_purchases: procurement.listDirectPurchases,
+  get_direct_purchase: procurement.getDirectPurchase,
 
   // Device management (owner-only; see OWNER_ONLY in authorization.ts)
   list_devices: licensing.listDevices,

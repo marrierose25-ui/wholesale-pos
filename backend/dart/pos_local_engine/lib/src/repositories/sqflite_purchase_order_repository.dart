@@ -128,12 +128,24 @@ class SqflitePurchaseOrderRepository implements PurchaseOrderRepository {
         whereArgs: [id],
       );
       if (lines != null) {
+        // A product that stays keeps its line id, so other devices and the
+        // cloud update that line instead of meeting a second line for the
+        // same product (one line per product on both sides).
+        final kept = <String, String>{
+          for (final row in await txn.query(
+            'purchase_order_lines',
+            columns: const ['id', 'product_id'],
+            where: 'order_id = ?',
+            whereArgs: [id],
+          ))
+            row['product_id']! as String: row['id']! as String,
+        };
         await txn.delete(
           'purchase_order_lines',
           where: 'order_id = ?',
           whereArgs: [id],
         );
-        await _insertLines(txn, id, lines);
+        await _insertLines(txn, id, lines, keepIds: kept);
       }
       await _posting.audit(txn, userId, 'PO_UPDATED', 'order $id');
       await _enqueue(txn, id);
@@ -250,12 +262,13 @@ class SqflitePurchaseOrderRepository implements PurchaseOrderRepository {
   Future<void> _insertLines(
     DatabaseExecutor txn,
     String orderId,
-    List<PurchaseOrderLineInput> lines,
-  ) async {
+    List<PurchaseOrderLineInput> lines, {
+    Map<String, String> keepIds = const {},
+  }) async {
     var lineNo = 0;
     for (final line in lines) {
       await txn.insert('purchase_order_lines', {
-        'id': _uuid.v4(),
+        'id': keepIds[line.productId] ?? _uuid.v4(),
         'order_id': orderId,
         'product_id': line.productId,
         'line_no': ++lineNo,

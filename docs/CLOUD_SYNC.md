@@ -789,6 +789,20 @@ counter with TTL). This is a real decision for scale, not a bug.
   regresses below local progress except to CANCELLED; received quantities
   take MAX(local, cloud) so own pending receipts are not regressed — the
   stock effect itself arrives once via the cloud_seq movement watermark.
+* Draft line restatement (migration 20270112): a draft push carries the
+  order's whole line set, and the apply drops the server's draft lines the
+  push no longer lists before upserting, so a re-edited synced draft no
+  longer fails on the one-line-per-product key. Devices keep a product's
+  line id when a draft is restated, and the pull applier replaces an
+  unreceived local line that a pulled line for the same product supersedes.
+  Known limit: pull carries no deletes, so a line removed from a draft on
+  one device can stay on another device that already pulled the draft (and
+  come back if that device pushes the draft). Edit a draft order on one
+  device at a time.
+* Web (pos-api, 2026-12-13): suppliers and purchase orders are written by
+  the `pos_web_*` functions, receipts and direct purchases by the same apply
+  functions sync uses, so the browser and the app share the rules and the
+  ledger writer.
 
 ## Direct purchases (schema v33 / migration 20261222000000)
 

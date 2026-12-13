@@ -41,6 +41,15 @@ class CloudBackend extends AppBackend {
   );
   late final CloudStockOperationsRepository _stockOperations =
       CloudStockOperationsRepository(_api);
+  late final CloudSupplierRepository _suppliers = CloudSupplierRepository(
+    _api,
+  );
+  late final CloudPurchaseOrderRepository _purchaseOrders =
+      CloudPurchaseOrderRepository(_api);
+  late final CloudPurchaseReceiptRepository _purchaseReceipts =
+      CloudPurchaseReceiptRepository(_api);
+  late final CloudDirectPurchaseRepository _directPurchases =
+      CloudDirectPurchaseRepository(_api);
   late final WebSessionStore _session = WebSessionStore(_api);
   late final String _deviceId = _resolveDeviceId();
 
@@ -92,6 +101,16 @@ class CloudBackend extends AppBackend {
   /// owner decision 2026-12-13).
   @override
   StockOperationsRepository? get stockOperations => _stockOperations;
+  /// Suppliers, purchase orders, receipts and direct purchases through
+  /// pos-api (web/app parity, owner decision 2026-12-13).
+  @override
+  SupplierRepository? get suppliers => _suppliers;
+  @override
+  PurchaseOrderRepository? get purchaseOrders => _purchaseOrders;
+  @override
+  PurchaseReceiptRepository? get purchaseReceipts => _purchaseReceipts;
+  @override
+  DirectPurchaseRepository? get directPurchases => _directPurchases;
   @override
   CreditRepository get credit => _credit;
   @override

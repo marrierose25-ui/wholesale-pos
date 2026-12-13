@@ -162,6 +162,20 @@ const ACTION_FEATURES: Record<string, string[]> = {
   list_stock_movements: ["inventory"],
   list_stock_operations: ["inventory"],
   list_low_stock: ["inventory"],
+  list_suppliers: ["inventory", "purchased"],
+  get_supplier: ["inventory", "purchased"],
+  save_supplier: ["inventory"],
+  set_supplier_archived: ["inventory"],
+  list_purchase_orders: ["inventory", "purchased"],
+  get_purchase_order: ["inventory", "purchased"],
+  save_purchase_order: ["inventory"],
+  submit_purchase_order: ["inventory"],
+  cancel_purchase_order: ["inventory"],
+  post_purchase_receipt: ["inventory"],
+  list_purchase_receipts: ["inventory", "purchased"],
+  create_direct_purchase: ["inventory"],
+  list_direct_purchases: ["inventory", "purchased"],
+  get_direct_purchase: ["inventory", "purchased"],
 };
 
 async function checkAuthorization(
