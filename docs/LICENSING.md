@@ -121,6 +121,16 @@ The buyer does this themselves in **Settings → My devices** — the OWNER sign
 
 If the buyer lost their ONLY device and cannot reach Settings, use the Supabase dashboard (Table Editor → `device_registrations` filtered by `activation_code`), delete the stale row, then tell them to re-activate. This is the only support case that needs you.
 
+### Web / PWA: the shop code in the browser
+
+The browser build asks for the shop's activation code once and remembers it in
+`localStorage` (`pos.activation_code`) so staff only type their phone number
+and password afterwards. This is a deliberate convenience choice (owner
+decision, 2026-12-13). On a shared computer, the login screen's **Forget this
+shop** button (with a confirmation) erases the code and any saved session;
+the next visitor starts at the shop-code screen. The code alone cannot sign
+anyone in: a user's phone number and password are still required.
+
 ### What protects you against a buyer sharing the code
 
 A stolen code, without a matching device fingerprint, can only register devices onto the ORIGINAL buyer's account — it cannot create a fresh workspace for the thief, because every sync table is (or will be) partitioned by `customer_id` from the signed license. Unlimited devices mean the thief could activate many devices, but they would all see the buyer's data (which the buyer will notice fast, and can stop from Settings → My devices by deactivating them as owner). Revoking the license blocks future activation and sync per the enforcement model; already-issued offline signed licenses still run until their own expiry.

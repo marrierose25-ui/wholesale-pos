@@ -21,12 +21,17 @@ class LoginScreen extends StatefulWidget {
   /// false answer shows "connect to the internet" with Retry instead.
   final Future<bool> Function()? confirmCloudChecked;
 
+  /// Web only: removes the remembered shop code from this browser (for a
+  /// shared computer). Null hides the "Forget this shop" button.
+  final Future<void> Function()? onForgetShop;
+
   const LoginScreen({
     super.key,
     required this.userRepository,
     required this.onLoginSuccess,
     this.onGrantRequest,
     this.confirmCloudChecked,
+    this.onForgetShop,
   });
 
   @override
@@ -173,6 +178,34 @@ class _LoginScreenState extends State<LoginScreen> {
         setState(() => _isLoading = false);
       }
     }
+  }
+
+  Future<void> _confirmForgetShop() async {
+    final forget = widget.onForgetShop;
+    if (forget == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Forget this shop?'),
+        content: const Text(
+          'This browser will stop remembering the shop code. Anyone who '
+          'signs in here next will need to enter the shop code again. Use '
+          'this on a shared computer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Forget'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await forget();
   }
 
   @override
@@ -349,6 +382,15 @@ class _LoginScreenState extends State<LoginScreen> {
                           icon: CupertinoIcons.square_arrow_right,
                           onPressed: _submit,
                         ),
+                      if (widget.onForgetShop != null) ...[
+                        const SizedBox(height: 12),
+                        Center(
+                          child: TextButton(
+                            onPressed: _isLoading ? null : _confirmForgetShop,
+                            child: const Text('Forget this shop'),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

@@ -108,6 +108,24 @@ class CloudBackend extends AppBackend {
   bool get isProvisioned => _api.activationCode.isNotEmpty;
 
   @override
+  bool get canForgetShop => true;
+
+  /// Removes the shop code from this browser (owner decision 2026-12-13:
+  /// the code is remembered for convenience, with this button for shared
+  /// computers). The saved session goes too, so the next visitor starts at
+  /// the shop-code gate.
+  @override
+  Future<void> forgetShop() async {
+    try {
+      await _session.clear();
+    } catch (_) {
+      // Nothing saved; forgetting the code is what matters.
+    }
+    _api.activationCode = '';
+    webErase(_activationKey);
+  }
+
+  @override
   Widget settingsScreen({
     required User currentUser,
     required VoidCallback onLogout,

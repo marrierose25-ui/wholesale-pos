@@ -228,6 +228,12 @@ class _AuthGateState extends State<AuthGate> {
       return LoginScreen(
         userRepository: widget.backend.users,
         onLoginSuccess: _onLoginSuccess,
+        onForgetShop: widget.backend.canForgetShop
+            ? () async {
+                await widget.backend.forgetShop();
+                if (mounted) setState(() {});
+              }
+            : null,
       );
     }
 
