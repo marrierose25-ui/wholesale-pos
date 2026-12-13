@@ -5,11 +5,7 @@
 // against the in-memory MockDb (no network, no production credentials).
 
 import "./test_env.ts";
-import {
-  assert,
-  assertEquals,
-  assertStringIncludes,
-} from "jsr:@std/assert@1";
+import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import {
   createMockDb,
   type MockDb,

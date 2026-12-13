@@ -74,7 +74,10 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
       throw new Error(msg || "Could not change unit sizes.");
     }
     const res = typeof data === "string" ? JSON.parse(data) : (data ?? {});
-    return json({ ok: true, adjusted_stores: Number(res.adjusted_stores ?? 0) });
+    return json({
+      ok: true,
+      adjusted_stores: Number(res.adjusted_stores ?? 0),
+    });
   }
   return json({ ok: true });
 }
@@ -180,5 +183,3 @@ export function parsePackUnits(
 
 const INVALID_PACK =
   "Pack units must be a list of {unit, factor_milliunits >= 1, optional price_minor_units >= 0}.";
-
-
