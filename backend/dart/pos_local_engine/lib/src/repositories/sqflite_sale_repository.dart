@@ -254,6 +254,99 @@ class SqfliteSaleRepository implements SaleRepository {
   /// cancelled status. A list the warehouse already COMPLETED is left as the
   /// record of goods that left, and the owner gets an audit row instead.
   /// Manual picklists (no sale_id) are never touched.
+  /// Owner decision 2026-12-13: goods already picked for a voided sale go
+  /// back automatically. The completed list stays as history; a PENDING
+  /// "Return: ..." list asks the warehouse to put back what was taken. Its
+  /// ids ('return:<id>') match what the cloud writes when it applies the same
+  /// void (migration 20270109), so the two converge instead of duplicating.
+  /// No sale link, so the sale's fulfilment is not affected.
+  static Future<void> _createReturnPicklist(
+    Transaction txn,
+    String listId,
+    String saleId,
+    String actorUserId,
+    String nowText,
+  ) async {
+    final returnId = 'return:$listId';
+    final existing = await txn.query(
+      'picklists',
+      columns: ['id'],
+      where: 'id = ?',
+      whereArgs: [returnId],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) return;
+    final header = (await txn.query(
+      'picklists',
+      columns: ['customer_name'],
+      where: 'id = ?',
+      whereArgs: [listId],
+      limit: 1,
+    )).single;
+    await txn.insert('picklists', {
+      'id': returnId,
+      'customer_name': 'Return: ${header['customer_name']}',
+      'status': Picklist.statusPending,
+      'created_by': actorUserId,
+      'sale_id': null,
+      'created_at': nowText,
+      'updated_at': nowText,
+      'deleted_at': null,
+    });
+    await SyncOutbox.upsertRow(
+      txn,
+      entityType: SyncEntities.picklist,
+      entityId: returnId,
+      row: (await txn.query(
+        'picklists',
+        where: 'id = ?',
+        whereArgs: [returnId],
+        limit: 1,
+      )).single,
+    );
+    final items = await txn.query(
+      'picklist_items',
+      where: 'picklist_id = ? AND deleted_at IS NULL',
+      whereArgs: [listId],
+    );
+    for (final item in items) {
+      final taken = item['taken_qty'] as int? ?? 0;
+      final itemId = 'return:${item['id']}';
+      await txn.insert('picklist_items', {
+        'id': itemId,
+        'picklist_id': returnId,
+        'product_name': item['product_name'],
+        'requested_qty': taken > 0 ? taken : item['requested_qty'],
+        'taken_qty': 0,
+        'unit': item['unit'],
+        'unit_price_minor_units': item['unit_price_minor_units'],
+        'line_total_minor_units': item['line_total_minor_units'],
+        'updated_at': nowText,
+        'deleted_at': null,
+      });
+      await SyncOutbox.upsertRow(
+        txn,
+        entityType: SyncEntities.picklistItem,
+        entityId: itemId,
+        row: (await txn.query(
+          'picklist_items',
+          where: 'id = ?',
+          whereArgs: [itemId],
+          limit: 1,
+        )).single,
+      );
+    }
+    await txn.insert('audit_logs', {
+      'id': const Uuid().v4(),
+      'user_id': actorUserId,
+      'action': 'VOIDED_SALE_PICKLIST_RETURN',
+      'details':
+          'Voided sale $saleId had a completed picklist $listId: return '
+          'list $returnId created.',
+      'created_at': nowText,
+    });
+  }
+
   static Future<void> _cancelSaleLinkedPicklists(
     Transaction txn,
     String saleId,
@@ -270,15 +363,7 @@ class SqfliteSaleRepository implements SaleRepository {
     for (final list in lists) {
       final listId = list['id'] as String;
       if (list['status'] == Picklist.statusCompleted) {
-        await txn.insert('audit_logs', {
-          'id': const Uuid().v4(),
-          'user_id': actorUserId,
-          'action': 'VOIDED_SALE_PICKLIST_COMPLETED',
-          'details':
-              'Voided sale $saleId had a completed picklist $listId: '
-              'the goods were already picked.',
-          'created_at': nowText,
-        });
+        await _createReturnPicklist(txn, listId, saleId, actorUserId, nowText);
         continue;
       }
       final items = await txn.query(
@@ -418,24 +503,79 @@ class SqfliteSaleRepository implements SaleRepository {
   /// amount-paid/change fields keep their per-method contract: CASH records
   /// the tendered amount with change, MIXED records the collected cash+bank
   /// with no change, BANK/LOAN settle for the total as before.
-  /// CR-08: voiding a sale that already has repayments against it would leave
-  /// the customer with a negative balance while the collected money stays in
-  /// the drawer. Refuse it inside the same transaction as the void.
-  static Future<void> _refuseVoidThatLeavesNegativeBalance(
+  /// What voiding [sale] would refund (owner decision 2026-12-13, replacing
+  /// the CR-08 refusal): the money the customer already repaid beyond the
+  /// debt that survives the void. 0 when there is nothing to refund.
+  static Future<int> _voidRefundMinorUnits(
     DatabaseExecutor txn,
     Map<String, Object?> sale,
   ) async {
     final customerId = sale['customer_id'] as String?;
-    if (customerId == null || customerId.isEmpty) return;
+    if (customerId == null || customerId.isEmpty) return 0;
     final loan = await _saleLoanMinorUnits(txn, sale);
-    if (loan <= 0) return;
+    if (loan <= 0) return 0;
     final outstanding = await _customerOutstandingMinorUnits(txn, customerId);
-    if (outstanding - loan < 0) {
+    final after = outstanding - loan;
+    return after < 0 ? -after : 0;
+  }
+
+  /// Checks the refund BEFORE anything changes: an unconfirmed refund throws
+  /// [VoidRefundRequiredException]; a confirmed one needs an open shift to
+  /// pay it from. Returns the refund and that shift.
+  static Future<({int amount, String? shiftId})> _checkVoidRefund(
+    DatabaseExecutor txn,
+    Map<String, Object?> sale, {
+    required bool refundConfirmed,
+  }) async {
+    final amount = await _voidRefundMinorUnits(txn, sale);
+    if (amount <= 0) return (amount: 0, shiftId: null);
+    if (!refundConfirmed) throw VoidRefundRequiredException(amount);
+    final shifts = await txn.query(
+      'shifts',
+      columns: ['id'],
+      where: "status = 'OPEN'",
+      limit: 1,
+    );
+    if (shifts.isEmpty) {
       throw Exception(
-        "This sale has repayments against it. Settle the customer's balance "
-        'before voiding.',
+        'Open a shift first: the refund is paid out of the cash drawer.',
       );
     }
+    return (amount: amount, shiftId: shifts.first['id'] as String);
+  }
+
+  /// Writes the refund as a negative collection ('refund:<sale id>') on the
+  /// open shift, so the derived balance returns to zero and the drawer's
+  /// expected cash drops by what was paid out. Not queued for sync: the
+  /// cloud writes the same row (same id) when it applies the void, and the
+  /// pull reconciles the amount.
+  static Future<void> _recordVoidRefund(
+    Transaction txn, {
+    required Map<String, Object?> sale,
+    required int amount,
+    required String shiftId,
+    required String actorId,
+    required String now,
+  }) async {
+    final saleId = sale['id'] as String;
+    await txn.insert('credit_repayments', {
+      'id': 'refund:$saleId',
+      'customer_id': sale['customer_id'],
+      'cash_minor_units': -amount,
+      'bank_minor_units': 0,
+      'note': 'Refund for voided sale',
+      'shift_id': shiftId,
+      'created_by': actorId,
+      'created_at': now,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    await txn.insert('audit_logs', {
+      'id': const Uuid().v4(),
+      'user_id': actorId,
+      'action': 'CREDIT_REFUND',
+      'details':
+          'Refunded ${MoneyUtils.formatBr(amount)} for voided sale $saleId.',
+      'created_at': now,
+    });
   }
 
   /// The loan part of one sale: its LOAN tender rows when the split is
@@ -724,7 +864,12 @@ class SqfliteSaleRepository implements SaleRepository {
   }
 
   @override
-  Future<void> voidSale(String saleId, String userId, String reason) async {
+  Future<void> voidSale(
+    String saleId,
+    String userId,
+    String reason, {
+    bool refundConfirmed = false,
+  }) async {
     if (reason.trim().isEmpty || reason.trim().length > 240) {
       throw Exception('A void reason of 1 to 240 characters is required.');
     }
@@ -740,8 +885,6 @@ class SqfliteSaleRepository implements SaleRepository {
       if (saleMaps.first['status'] == 'VOIDED') {
         throw Exception('Sale is already voided');
       }
-      await _refuseVoidThatLeavesNegativeBalance(txn, saleMaps.first);
-
       final users = await txn.query(
         'users',
         columns: ['role', 'is_active'],
@@ -754,6 +897,11 @@ class SqfliteSaleRepository implements SaleRepository {
           users.first['is_active'] != 1) {
         throw Exception('Only an active owner can void a sale.');
       }
+      final refund = await _checkVoidRefund(
+        txn,
+        saleMaps.first,
+        refundConfirmed: refundConfirmed,
+      );
       final activeShifts = await txn.query(
         'shifts',
         columns: ['id'],
@@ -785,6 +933,16 @@ class SqfliteSaleRepository implements SaleRepository {
         actorId: userId,
         now: now,
       );
+      if (refund.amount > 0) {
+        await _recordVoidRefund(
+          txn,
+          sale: saleMaps.first,
+          amount: refund.amount,
+          shiftId: refund.shiftId!,
+          actorId: userId,
+          now: now,
+        );
+      }
 
       // A direct owner void also settles any pending cashier request for the
       // same sale so it stops showing up in the approval queue. The rows are
@@ -1060,7 +1218,11 @@ class SqfliteSaleRepository implements SaleRepository {
   /// Owner approves a pending request: the sale is voided exactly as a direct
   /// owner void would be, then the request is closed out.
   @override
-  Future<void> approveVoidRequest(String requestId, String ownerId) async {
+  Future<void> approveVoidRequest(
+    String requestId,
+    String ownerId, {
+    bool refundConfirmed = false,
+  }) async {
     await _db.transaction((txn) async {
       final owner = await txn.query(
         'users',
@@ -1096,7 +1258,11 @@ class SqfliteSaleRepository implements SaleRepository {
       if (saleMaps.first['status'] == 'VOIDED') {
         throw Exception('Sale is already voided');
       }
-      await _refuseVoidThatLeavesNegativeBalance(txn, saleMaps.first);
+      final refund = await _checkVoidRefund(
+        txn,
+        saleMaps.first,
+        refundConfirmed: refundConfirmed,
+      );
       final activeShifts = await txn.query(
         'shifts',
         columns: ['id'],
@@ -1125,6 +1291,16 @@ class SqfliteSaleRepository implements SaleRepository {
         actorId: ownerId,
         now: now,
       );
+      if (refund.amount > 0) {
+        await _recordVoidRefund(
+          txn,
+          sale: saleMaps.first,
+          amount: refund.amount,
+          shiftId: refund.shiftId!,
+          actorId: ownerId,
+          now: now,
+        );
+      }
 
       await txn.update(
         'void_requests',

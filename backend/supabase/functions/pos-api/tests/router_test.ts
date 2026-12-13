@@ -834,3 +834,78 @@ Deno.test("get_sale answers whether a timed-out sale was recorded", async () => 
   const noId = await ownerCall(db, "get_sale", {});
   assertEquals(noId.status, 400);
 });
+
+// ---------------------------------------------------------------------------
+// Voids of part-repaid credit sales (owner decision 2026-12-13, 20270109)
+// ---------------------------------------------------------------------------
+
+function refundDb(refund: number) {
+  const calls: string[] = [];
+  const db = createMockDb(
+    {
+      ...baseSeed(),
+      void_requests: [{
+        id: "vr-1",
+        customer_id: CID,
+        sale_id: "s-1",
+        status: "PENDING",
+      }],
+    },
+    {
+      pos_void_refund_amount: () => refund,
+      pos_void_sale: () => {
+        calls.push("void");
+        return null;
+      },
+      pos_approve_void: () => {
+        calls.push("approve");
+        return null;
+      },
+    },
+  );
+  return { db, calls };
+}
+
+Deno.test("void_sale asks for refund confirmation before voiding", async () => {
+  const { db, calls } = refundDb(2500);
+  const first = await ownerCall(db, "void_sale", {
+    sale_id: "s-1",
+    reason: "wrong goods",
+  });
+  assertEquals(first.status, 409);
+  assertEquals(first.json.code, "REFUND_REQUIRED");
+  assertEquals(first.json.refund_minor_units, 2500);
+  assertEquals(calls, []);
+
+  const confirmed = await ownerCall(db, "void_sale", {
+    sale_id: "s-1",
+    reason: "wrong goods",
+    refund_confirmed: true,
+  });
+  assertEquals(confirmed.status, 200);
+  assertEquals(calls, ["void"]);
+});
+
+Deno.test("approve_void asks for refund confirmation too", async () => {
+  const { db, calls } = refundDb(900);
+  const first = await ownerCall(db, "approve_void", { request_id: "vr-1" });
+  assertEquals(first.status, 409);
+  assertEquals(first.json.code, "REFUND_REQUIRED");
+  assertEquals(calls, []);
+  const ok = await ownerCall(db, "approve_void", {
+    request_id: "vr-1",
+    refund_confirmed: true,
+  });
+  assertEquals(ok.status, 200);
+  assertEquals(calls, ["approve"]);
+});
+
+Deno.test("void_sale with nothing to refund needs no confirmation", async () => {
+  const { db, calls } = refundDb(0);
+  const r = await ownerCall(db, "void_sale", {
+    sale_id: "s-1",
+    reason: "till error",
+  });
+  assertEquals(r.status, 200);
+  assertEquals(calls, ["void"]);
+});

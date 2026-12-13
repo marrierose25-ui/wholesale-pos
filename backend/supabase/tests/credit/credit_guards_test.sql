@@ -10,8 +10,9 @@
 --   3.6  pos_record_credit_repayment locks the customer row before reading
 --        the balance, and the credit_repayment sync branch records the
 --        RESOLVED actor as created_by rather than a payload claim.
---   3.7  a void that would drive a credit customer's balance negative is
---        refused by pos_void_sale and by the void_request sync branch.
+--   3.7  (20270109) a void that would drive a credit customer's balance negative
+--        refunds the excess instead of being refused (it used to be refused
+--        by pos_void_sale and by the void_request sync branch).
 --   3.4  debt collected at the till lands in the drawer: pos_expected_cash,
 --        pos_shift_summary, pos_shift_counters and pos_close_shift_unchecked
 --        all count the collection legs, matching the native engine.
@@ -448,20 +449,18 @@ SELECT pg_temp.expect_true('3.7 setup: debtor outstanding is 4700',
     WHERE pos_customer_id = 'cg-debtor') = 4700,
   'derived balance');
 
--- 3.7a: voiding the loan sale would leave the repayments unmatched.
-SELECT pg_temp.expect_error('3.7a void refused when repayments exceed debt',
-  $q$SELECT public.pos_void_sale(
-       '66666666-6666-6666-6666-666666666666', 'cg-owner', 'cg-sale-1',
-       'wrong entry')$q$,
-  'would leave the credit customer in credit');
+-- 3.7a (owner decision 2026-12-13, migration 20270109): voiding the loan
+-- sale is no longer refused; it would refund what was repaid beyond the
+-- surviving debt. Surviving debt = 1000 (sale 6), repaid = 1300 -> 300.
+SELECT pg_temp.expect_true('3.7a refund amount is quoted before the void',
+  public.pos_void_refund_amount(
+    '66666666-6666-6666-6666-666666666666', 'cg-sale-1') = 300
+  AND public.pos_void_refund_amount(
+    '66666666-6666-6666-6666-666666666666', 'no-such-sale') = 0,
+  'refund quote');
 
-SELECT pg_temp.expect_true('3.7a the sale survives the refusal',
-  (SELECT status FROM public.sales
-    WHERE customer_id = '66666666-6666-6666-6666-666666666666'
-      AND id = 'cg-sale-1') = 'COMPLETED',
-  'sale still COMPLETED');
-
--- 3.7b: a staged void_request for the same sale is rejected by sync.
+-- 3.7b: a staged void_request for the same sale is accepted; the refund is
+-- settled when the owner approves it.
 SELECT pg_temp.stage(
   '66666666-6666-6666-6666-666666666666', 'void_request', 'cg-vr-1',
   jsonb_build_object('void_request', jsonb_build_object(
@@ -469,12 +468,28 @@ SELECT pg_temp.stage(
     'created_at', now()::text)),
   pg_temp.grant('owner'));
 SELECT pg_temp.apply();
-SELECT pg_temp.expect_true('3.7b sync refuses the same void',
-  pg_temp.verdict('void_request', 'cg-vr-1') LIKE 'REJECTED:%'
-  AND NOT EXISTS (SELECT 1 FROM public.void_requests
+SELECT pg_temp.expect_true('3.7b sync accepts the void request',
+  pg_temp.verdict('void_request', 'cg-vr-1') LIKE 'APPLIED%'
+  AND EXISTS (SELECT 1 FROM public.void_requests
     WHERE customer_id = '66666666-6666-6666-6666-666666666666'
-      AND id = 'cg-vr-1'),
+      AND id = 'cg-vr-1' AND status = 'PENDING'),
   pg_temp.verdict('void_request', 'cg-vr-1'));
+
+-- 3.7b2: a device can never push a refund (negative) repayment itself.
+SELECT pg_temp.stage(
+  '66666666-6666-6666-6666-666666666666', 'credit_repayment', 'refund:forged',
+  jsonb_build_object('repayment', jsonb_build_object(
+    'id', 'refund:forged', 'customer_id', 'cg-debtor',
+    'cash_minor_units', -500, 'bank_minor_units', 0,
+    'created_at', now()::text)),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('3.7b2 sync refuses a pushed refund',
+  pg_temp.verdict('credit_repayment', 'refund:forged') LIKE 'REJECTED:%'
+  AND NOT EXISTS (SELECT 1 FROM public.credit_repayments
+    WHERE customer_id = '66666666-6666-6666-6666-666666666666'
+      AND id = 'refund:forged'),
+  pg_temp.verdict('credit_repayment', 'refund:forged'));
 
 -- 3.7c: a sale with no loan part is unaffected. cg-sale-6 is MIXED with a
 -- 1000 loan part, so it is itself protected; book a pure cash sale and void it.
@@ -530,11 +545,37 @@ SELECT pg_temp.expect_true('3.7e setup: debtor is settled',
     WHERE pos_customer_id = 'cg-debtor') = 0,
   'zero outstanding');
 
-SELECT pg_temp.expect_error('3.7e void refused once the customer is settled',
+-- 3.7e: voiding the settled sale refunds everything the customer paid
+-- (5000: surviving debt is 0), on the owner's open shift, and the balance
+-- returns to zero instead of going negative.
+SELECT public.pos_void_sale(
+  '66666666-6666-6666-6666-666666666666', 'cg-owner', 'cg-sale-1',
+  'wrong entry');
+SELECT pg_temp.expect_true('3.7e void refunds what was repaid',
+  (SELECT status FROM public.sales
+    WHERE customer_id = '66666666-6666-6666-6666-666666666666'
+      AND id = 'cg-sale-1') = 'VOIDED'
+  AND (SELECT cash_minor_units FROM public.credit_repayments
+        WHERE customer_id = '66666666-6666-6666-6666-666666666666'
+          AND id = 'refund:cg-sale-1') = -5000
+  AND (SELECT shift_id FROM public.credit_repayments
+        WHERE customer_id = '66666666-6666-6666-6666-666666666666'
+          AND id = 'refund:cg-sale-1') = 'cg-shift-2'
+  AND (SELECT outstanding_minor_units FROM public.pos_credit_customer_balances(
+        '66666666-6666-6666-6666-666666666666')
+        WHERE pos_customer_id = 'cg-debtor') = 0,
+  'refund row -5000 on the open shift, balance back to 0');
+
+SELECT pg_temp.expect_error('3.7e a second void cannot refund twice',
   $q$SELECT public.pos_void_sale(
        '66666666-6666-6666-6666-666666666666', 'cg-owner', 'cg-sale-1',
-       'wrong entry')$q$,
-  'would leave the credit customer in credit');
+       'again')$q$,
+  '');
+SELECT pg_temp.expect_true('3.7e still exactly one refund',
+  (SELECT count(*) FROM public.credit_repayments
+    WHERE customer_id = '66666666-6666-6666-6666-666666666666'
+      AND id LIKE 'refund:%') = 1,
+  'one refund row');
 
 -- ================================================================= 3.4 ====
 -- Debt collected at the till is money in the drawer. A shift that took a

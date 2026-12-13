@@ -340,6 +340,8 @@ export function resetMockRateLimits() {
 }
 
 const DEFAULT_RPC: Record<string, RpcHandler> = {
+  // 20270109: no refund unless a test seeds one.
+  pos_void_refund_amount: () => 0,
   rate_limit_hit: (p) => {
     const now = Date.now();
     const key = String(p.p_key ?? "");

@@ -260,10 +260,26 @@ VALUES ('pu-pl-done', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'Walk-in', 'COMPLE
         now(), now()),
        ('pu-pl-hand', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'Walk-in', 'PENDING', 'pu-owner', NULL,
         now(), now());
+INSERT INTO picklist_items (id, customer_id, picklist_id, product_name,
+                            requested_qty, taken_qty, unit, updated_at)
+VALUES ('pu-pi-done', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-pl-done', 'Soap',
+        12, 10, 'Piece', now());
 SELECT public.pos_void_sale('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-sale-2', 'wrong goods');
 SELECT pg_temp.expect_true('4.2b a completed picklist is left alone',
   (SELECT deleted_at IS NULL AND status = 'COMPLETED' FROM picklists
     WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-pl-done'));
+-- 4.2d (owner decision 2026-12-13, 20270109): the picked goods come back
+-- through an automatic PENDING return list for what was actually taken.
+SELECT pg_temp.expect_true('4.2d a completed picklist gets a return list',
+  (SELECT status = 'PENDING' AND sale_id IS NULL
+          AND customer_name = 'Return: Walk-in'
+     FROM picklists
+    WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4'
+      AND id = 'return:pu-pl-done')
+  AND (SELECT requested_qty = 10 AND taken_qty = 0 AND unit = 'Piece'
+         FROM picklist_items
+        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4'
+          AND id = 'return:pu-pi-done'));
 SELECT pg_temp.expect_true('4.2c manual picklists are never touched',
   (SELECT deleted_at IS NULL FROM picklists
     WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-pl-hand'));

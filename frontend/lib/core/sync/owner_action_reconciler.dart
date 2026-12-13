@@ -221,12 +221,19 @@ class OwnerActionReconciler {
   Future<void> _callAction(PendingOwnerAction action) {
     switch (action.kind) {
       case PendingOwnerActions.voidSale:
+        // The owner already confirmed any refund on the till before the
+        // void was recorded (SqfliteSaleRepository.voidSale refuses
+        // otherwise), so the server may settle it (migration 20270109).
         return api.call('void_sale', {
           'sale_id': action.targetId,
           'reason': action.reason ?? '',
+          'refund_confirmed': true,
         });
       case PendingOwnerActions.approveVoid:
-        return api.call('approve_void', {'request_id': action.targetId});
+        return api.call('approve_void', {
+          'request_id': action.targetId,
+          'refund_confirmed': true,
+        });
       case PendingOwnerActions.rejectVoid:
         return api.call('reject_void', {'request_id': action.targetId});
       default:

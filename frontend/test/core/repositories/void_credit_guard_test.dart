@@ -6,10 +6,12 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
-/// CR-08 (assumption A2): a void that would leave the customer with a negative
-/// balance is refused, because the money collected against that sale is already
-/// in the drawer. The same sale voids normally when nothing was repaid, and
-/// when another live loan keeps the balance non-negative.
+/// Owner decision 2026-12-13 (replaces CR-08 / assumption A2): a void that
+/// would leave the customer with a negative balance needs the owner to
+/// confirm a refund. Unconfirmed, nothing changes; confirmed, the excess is
+/// paid out of the open shift as a negative collection and the balance returns
+/// to zero. The same sale voids normally when nothing was repaid, and when
+/// another live loan keeps the balance non-negative.
 void main() {
   late Database db;
   late SaleRepository repository;
@@ -98,18 +100,79 @@ void main() {
     });
   }
 
-  test('a partly repaid credit sale cannot be voided', () async {
+  Future<int> outstanding() async {
+    final debt = await db.rawQuery(
+      "SELECT COALESCE(SUM(p.amount_minor_units), 0) AS v FROM sale_payments p "
+      "JOIN sales s ON s.id = p.sale_id WHERE s.customer_id = 'cust-1' "
+      "AND s.status = 'COMPLETED' AND p.method = 'LOAN'",
+    );
+    final repaid = await db.rawQuery(
+      'SELECT COALESCE(SUM(cash_minor_units + bank_minor_units), 0) AS v '
+      "FROM credit_repayments WHERE customer_id = 'cust-1'",
+    );
+    return (debt.single['v'] as int) - (repaid.single['v'] as int);
+  }
+
+  test('a partly repaid credit sale asks for a refund before voiding', () async {
     await repository.saveSale(loanSale(id: 'sale-1', amount: 5000));
     await repay(3000);
 
     await expectLater(
       repository.voidSale('sale-1', 'user-1', 'Mistake'),
       throwsA(
-        predicate(
-          (error) => error.toString().contains('repayments against it'),
-          'names the repayment block',
+        isA<VoidRefundRequiredException>().having(
+          (e) => e.refundMinorUnits,
+          'refund',
+          3000,
         ),
       ),
+    );
+    final sale = (await db.query('sales', where: "id = 'sale-1'")).single;
+    expect(sale['status'], 'COMPLETED');
+    expect(
+      await db.query('credit_repayments', where: "id LIKE 'refund:%'"),
+      isEmpty,
+    );
+  });
+
+  test('a confirmed refund voids the sale and pays the excess back', () async {
+    await repository.saveSale(loanSale(id: 'sale-1', amount: 5000));
+    await repay(3000);
+
+    await repository.voidSale(
+      'sale-1',
+      'user-1',
+      'Mistake',
+      refundConfirmed: true,
+    );
+
+    final sale = (await db.query('sales', where: "id = 'sale-1'")).single;
+    expect(sale['status'], 'VOIDED');
+    final refund = (await db.query(
+      'credit_repayments',
+      where: "id = 'refund:sale-1'",
+    )).single;
+    expect(refund['cash_minor_units'], -3000);
+    expect(refund['shift_id'], 'shift-1');
+    expect(await outstanding(), 0);
+    // The refund is the cloud's to write when it applies the void.
+    expect(
+      await db.query(
+        'sync_outbox',
+        where: "entity_id = 'refund:sale-1'",
+      ),
+      isEmpty,
+    );
+  });
+
+  test('a confirmed refund needs an open shift to pay from', () async {
+    await repository.saveSale(loanSale(id: 'sale-1', amount: 5000));
+    await repay(3000);
+    await db.update('shifts', {'status': 'CLOSED'});
+
+    await expectLater(
+      repository.voidSale('sale-1', 'user-1', 'Mistake', refundConfirmed: true),
+      throwsA(predicate((e) => e.toString().contains('Open a shift'))),
     );
     final sale = (await db.query('sales', where: "id = 'sale-1'")).single;
     expect(sale['status'], 'COMPLETED');
@@ -135,7 +198,7 @@ void main() {
     expect(sale['status'], 'VOIDED');
   });
 
-  test('approving a void request for a repaid credit sale is refused',
+  test('approving a void request for a repaid credit sale asks, then refunds',
       () async {
     await repository.saveSale(loanSale(id: 'sale-5', amount: 5000));
     await repay(3000);
@@ -151,11 +214,20 @@ void main() {
 
     await expectLater(
       repository.approveVoidRequest('req-1', 'user-1'),
-      throwsA(predicate((error) => error.toString().contains('repayments'))),
+      throwsA(isA<VoidRefundRequiredException>()),
     );
-    final sale = (await db.query('sales', where: "id = 'sale-5'")).single;
+    var sale = (await db.query('sales', where: "id = 'sale-5'")).single;
     expect(sale['status'], 'COMPLETED');
-    final request = (await db.query('void_requests')).single;
-    expect(request['status'], 'PENDING');
+    expect((await db.query('void_requests')).single['status'], 'PENDING');
+
+    await repository.approveVoidRequest(
+      'req-1',
+      'user-1',
+      refundConfirmed: true,
+    );
+    sale = (await db.query('sales', where: "id = 'sale-5'")).single;
+    expect(sale['status'], 'VOIDED');
+    expect((await db.query('void_requests')).single['status'], 'APPROVED');
+    expect(await outstanding(), 0);
   });
 }

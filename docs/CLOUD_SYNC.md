@@ -933,9 +933,25 @@ counter with TTL). This is a real decision for scale, not a bug.
   writes `created_by` from the verified actor, never from the payload claim.
   A cash leg is re-homed onto the server's open shift (`pos_ensure_shift`);
   a bank-only collection needs no shift.
-* **A void may not leave a customer in credit.** `pos_void_sale`,
-  `pos_approve_void` and the `void_request` branch refuse a void whose
-  surviving debt would be smaller than what has already been collected.
+* **A void refunds what a customer over-paid (migration 20270109, owner
+  decision 2026-12-13; replaces the earlier refusal).** When the debt that
+  survives a void is smaller than what was already collected,
+  `pos_void_sale` / `pos_approve_void` write a refund: a `credit_repayments`
+  row `refund:<sale id>` with a negative cash amount on the actor's open
+  shift, so the balance returns to zero and expected cash drops by what was
+  paid out. pos-api answers `409 REFUND_REQUIRED` (with
+  `refund_minor_units`) until the caller sends `refund_confirmed: true`; the
+  till asks the owner twice before recording the void and its
+  owner-action replay sends the confirmation. The till writes the same
+  `refund:` row locally (not queued) and the pull overwrites its amount
+  with the cloud's. The `credit_repayment` branch refuses any negative or
+  `refund:` row pushed by a device, and the `void_request` branch no longer
+  refuses requests on part-repaid sales.
+* **A voided sale's picked goods come back (20270109).** Open sale picklists
+  are still tombstoned (PK-02). A COMPLETED one stays as history and gets a
+  PENDING `Return: <customer>` list (`return:<picklist id>`, items
+  `return:<item id>` asking for the quantity taken, no `sale_id`). The till
+  creates and queues the same ids, so the two converge.
 * **Collections are drawer money.** `pos_expected_cash`,
   `pos_shift_summary`, `pos_shift_counters` and `pos_close_shift_unchecked`
   add the cash leg to expected cash and report `credit_cash` / `credit_bank`

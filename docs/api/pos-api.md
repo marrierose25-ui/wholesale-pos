@@ -49,10 +49,10 @@ The two lookup actions grant no catalogue, stock, or store-management capability
 | `insert_sale` | POST | POS | Record a sale; inventory lines deduct atomically |
 | `search_sales` | POST | HISTORY / REGISTER_HISTORY | Filtered history query |
 | `next_receipt_number` | POST | POS | Atomic counter increment |
-| `void_sale` | POST | OWNER_ONLY | Finalize void and restore original-store stock once |
+| `void_sale` | POST | OWNER_ONLY | Finalize void and restore original-store stock once. If the customer already repaid part of a credit sale, answers 409 `REFUND_REQUIRED` with `refund_minor_units` until `refund_confirmed: true` is sent; then the excess is refunded (20270109) |
 | `request_void` | POST | POS / HISTORY / REGISTER_HISTORY | Cashier submits void request |
 | `list_void_requests` | POST | OWNER_ONLY | Hydrated pending requests for owner |
-| `approve_void` | POST | OWNER_ONLY | Approve request and restore stock |
+| `approve_void` | POST | OWNER_ONLY | Approve request and restore stock; same `refund_confirmed` rule as `void_sale` |
 | `reject_void` | POST | OWNER_ONLY | Reject request without stock changes |
 
 `insert_sale` reports `inventory_status` as `MANUAL`, `APPLIED`, `CONFLICT`,

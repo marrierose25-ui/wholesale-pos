@@ -1146,7 +1146,7 @@ coupling, not a regression).
 ## Phases 4–9 — final verification before any staging run (2026-12-12)
 
 Branch `claude/project-thread-vt7utz` (draft PR #6, base
-`feature/pos-credit-multiunit`). Local SQLite `schemaVersion = 43`. Run in a
+`feature/pos-credit-multiunit`). Local SQLite `schemaVersion = 44`. Run in a
 cloud container; no Supabase project was linked, pushed to or deployed.
 
 | Check | Command | Result |

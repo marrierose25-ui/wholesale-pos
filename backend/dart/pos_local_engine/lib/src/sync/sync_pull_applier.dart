@@ -1256,7 +1256,24 @@ class SyncPullApplier {
       final row = rows[i];
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
-      if (await _exists(txn, 'credit_repayments', id)) continue;
+      if (await _exists(txn, 'credit_repayments', id)) {
+        // A void refund ('refund:<sale id>', migration 20270109) is written
+        // by the till AND by the cloud when it applies the void; the cloud's
+        // amount is authoritative (it sees every device's collections).
+        if (id.startsWith('refund:')) {
+          final cash = _int(row['cash_minor_units']);
+          final bank = _int(row['bank_minor_units']);
+          if (cash + bank < 0) {
+            await txn.update(
+              'credit_repayments',
+              {'cash_minor_units': cash, 'bank_minor_units': bank},
+              where: 'id = ?',
+              whereArgs: [id],
+            );
+          }
+        }
+        continue;
+      }
       final customerId = _str(row['customer_id']);
       final createdBy = _str(row['created_by']);
       if (customerId == null || createdBy == null) {

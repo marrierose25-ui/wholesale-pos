@@ -210,28 +210,62 @@ void main() {
       expect(outbox, isNotEmpty);
     });
 
-    test('a completed picklist is left alone and the owner is told', () async {
-      final listId = await sellAuto();
-      await db.update(
-        'picklists',
-        {'status': 'COMPLETED'},
-        where: 'id = ?',
-        whereArgs: [listId],
-      );
-      await repository.voidSale('sale-1', 'user-1', 'wrong goods');
-      final list = (await db.query(
-        'picklists',
-        where: 'id = ?',
-        whereArgs: [listId],
-      )).single;
-      expect(list['deleted_at'], isNull);
-      expect(list['status'], 'COMPLETED');
-      final audit = await db.query(
-        'audit_logs',
-        where: "action = 'VOIDED_SALE_PICKLIST_COMPLETED'",
-      );
-      expect(audit, hasLength(1));
-    });
+    test(
+      'a completed picklist stays and a return list is queued for the '
+      'picked goods',
+      () async {
+        final listId = await sellAuto();
+        await db.update(
+          'picklists',
+          {'status': 'COMPLETED'},
+          where: 'id = ?',
+          whereArgs: [listId],
+        );
+        await db.update(
+          'picklist_items',
+          {'taken_qty': 1},
+          where: 'picklist_id = ?',
+          whereArgs: [listId],
+        );
+        await db.delete('sync_outbox');
+        await repository.voidSale('sale-1', 'user-1', 'wrong goods');
+        final list = (await db.query(
+          'picklists',
+          where: 'id = ?',
+          whereArgs: [listId],
+        )).single;
+        expect(list['deleted_at'], isNull);
+        expect(list['status'], 'COMPLETED');
+
+        final returned = (await db.query(
+          'picklists',
+          where: 'id = ?',
+          whereArgs: ['return:$listId'],
+        )).single;
+        expect(returned['status'], 'PENDING');
+        expect(returned['sale_id'], isNull);
+        expect(returned['customer_name'], startsWith('Return: '));
+        final returnLines = await db.query(
+          'picklist_items',
+          where: 'picklist_id = ?',
+          whereArgs: ['return:$listId'],
+        );
+        expect(returnLines, hasLength(1));
+        expect(returnLines.single['requested_qty'], 1);
+        expect(returnLines.single['taken_qty'], 0);
+        final queued = await db.query(
+          'sync_outbox',
+          where: "entity_type = 'picklist' AND entity_id = ?",
+          whereArgs: ['return:$listId'],
+        );
+        expect(queued, isNotEmpty);
+        final audit = await db.query(
+          'audit_logs',
+          where: "action = 'VOIDED_SALE_PICKLIST_RETURN'",
+        );
+        expect(audit, hasLength(1));
+      },
+    );
 
     test('manual picklists are never touched by a void', () async {
       await sellAuto();

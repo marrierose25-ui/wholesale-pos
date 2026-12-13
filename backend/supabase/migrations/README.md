@@ -53,8 +53,9 @@ in `supabase_migrations.schema_migrations`.
 | `20270106000000_revoke_default_privileges.sql` | Default privileges (SEC-02) — revokes every `anon`/`authenticated` grant on public tables, sequences and functions, and stops new public tables/sequences/functions from granting them anything. `service_role`/`postgres` untouched. |
 | `20270107000000_security_hygiene.sql` | Session hygiene (SEC-06) — trigger `pos_users_bump_token_on_disable` bumps `token_version` when a user is deactivated or deleted by any path, so their sessions end |
 | `20270108000000_sync_business_time.sql` | Business time (BIZ-01) — `pos_sync_apply_inventory_base` restamps a newly synced sale (and its tenders) or cash movement with the till's `created_at`, clamped to [now − 7 days, now + 10 minutes] by `pos_clamp_business_time`; replays and browser sales keep the booking time |
+| `20270109000000_void_refunds_returns.sql` | Void refunds and return lists (owner decisions 2026-12-13) — `credit_repayments_amount_check` allows a negative row only for a `refund:` id; `pos_void_refund_amount` quotes a void's refund; `pos_refund_for_void` writes it on the actor's open shift inside `pos_void_sale` / `pos_approve_void` (replacing the CR-08 refusal); `pos_cancel_sale_picklists` adds a PENDING `return:` list for a completed sale picklist; the sync base stops refusing part-repaid void requests and refuses device-pushed refunds |
 
-The latest active migration is `20270108000000_sync_business_time.sql`.
+The latest active migration is `20270109000000_void_refunds_returns.sql`.
 
 ## Deployment and ordering safeguards
 

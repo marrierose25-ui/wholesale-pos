@@ -1,6 +1,6 @@
 # Current-State Architecture Audit
 
-> **Superseded (2026-12-12):** historical snapshot. Schema and version facts here are out of date; the current SQLite schema is `LocalDatabase.schemaVersion = 43` (see `docs/DATABASE.md`).
+> **Superseded (2026-12-12):** historical snapshot. Schema and version facts here are out of date; the current SQLite schema is `LocalDatabase.schemaVersion = 44` (see `docs/DATABASE.md`).
 
 > **POS inventory snapshot — 2026-11-28:** `feature/pos-inventory-core` is based on
 > `c0a9fa8b4f2467f07f6a7ca43111561fb4e70de9` and uses SQLite schema v28 plus 21

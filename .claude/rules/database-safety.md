@@ -7,7 +7,7 @@ Authoritative source: `docs/DATABASE.md`,
 
 ## Rules
 
-- `LocalDatabase.schemaVersion = 43` is the ONLY schema version definition.
+- `LocalDatabase.schemaVersion = 44` is the ONLY schema version definition.
 - Schema changes happen exclusively through `_onUpgrade` migrations in
   `local_database.dart` — additive, guarded (`PRAGMA table_info` checks), and
   atomic (the whole upgrade runs in one transaction and rolls back cleanly).

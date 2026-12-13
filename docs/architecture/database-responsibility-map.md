@@ -1,6 +1,6 @@
 # Database Responsibility Map — Stage 5 Audit (updated Stage 6.0)
 
-> **Superseded (2026-12-12):** historical snapshot. Schema and version facts here are out of date; the current SQLite schema is `LocalDatabase.schemaVersion = 43` (see `docs/DATABASE.md`).
+> **Superseded (2026-12-12):** historical snapshot. Schema and version facts here are out of date; the current SQLite schema is `LocalDatabase.schemaVersion = 44` (see `docs/DATABASE.md`).
 
 **Status:** audit only. No production code, SQL, schema, repository, startup,
 sync, or deployment file was modified to produce this document or its
