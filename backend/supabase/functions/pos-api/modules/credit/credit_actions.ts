@@ -130,7 +130,9 @@ export async function saveCreditCustomer(
     phone: str(c.phone) || null,
     notes: str(c.notes) || null,
     updated_at: now,
-    deleted_at: c.deleted_at == null ? null : str(c.deleted_at),
+    // Deleting goes through delete_credit_customer (owner-only, refuses a
+    // balance). A client-sent deleted_at is ignored here, and omitting the
+    // column keeps an existing row's value on upsert.
   };
   const { error } = await db.from("pos_customers").upsert(values, {
     onConflict: "customer_id,id",

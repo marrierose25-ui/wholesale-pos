@@ -47,14 +47,9 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
     is_active: p.is_active ?? 1,
     updated_at: new Date().toISOString(),
   };
-  const up = await db.from("pos_products").update(patch)
-    .eq("customer_id", ctx.customerId).eq("id", p.id);
-  if (up.error) {
-    if (/duplicate key|unique/i.test(up.error.message)) {
-      return json({ ok: false, error: "A saved name already exists." }, 409);
-    }
-    throw new Error(up.error.message);
-  }
+  // The unit-size RPC runs FIRST: when it refuses (open stocktake, unknown
+  // product) nothing else was saved, so the edit is all-or-nothing.
+  let adjustedStores: number | null = null;
   if (pack.present) {
     // Owner decision 2026-12-13 (replaces the MU-02 lock): unit sizes may
     // change on a stocked product. The RPC stores the new units and, when
@@ -74,10 +69,18 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
       throw new Error(msg || "Could not change unit sizes.");
     }
     const res = typeof data === "string" ? JSON.parse(data) : (data ?? {});
-    return json({
-      ok: true,
-      adjusted_stores: Number(res.adjusted_stores ?? 0),
-    });
+    adjustedStores = Number(res.adjusted_stores ?? 0);
+  }
+  const up = await db.from("pos_products").update(patch)
+    .eq("customer_id", ctx.customerId).eq("id", p.id);
+  if (up.error) {
+    if (/duplicate key|unique/i.test(up.error.message)) {
+      return json({ ok: false, error: "A saved name already exists." }, 409);
+    }
+    throw new Error(up.error.message);
+  }
+  if (adjustedStores !== null) {
+    return json({ ok: true, adjusted_stores: adjustedStores });
   }
   return json({ ok: true });
 }
