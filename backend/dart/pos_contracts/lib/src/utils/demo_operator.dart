@@ -12,8 +12,11 @@ library;
 /// Predicate that hides rows whose operator is the demo account.
 ///
 /// [column] is the qualified column naming the cashier or owner —
-/// `sales.cashier_id`, `cm.user_id`, `vr.requested_by`. `users.id` is the
-/// primary key and never null, so a plain `NOT IN` subquery is safe here: an
-/// empty demo set (the common case on a fresh till) excludes nothing.
+/// `sales.cashier_id`, `cm.user_id`, `vr.requested_by`. A `NOT EXISTS` keeps
+/// rows whose operator is NULL (older cash movements carry no user): `NULL NOT
+/// IN (...)` is never true, so those rows used to vanish from expected cash
+/// while the server still counted them (BIZ-02). Pass a qualified column, or
+/// one that the `users` table does not also have, so it binds to the outer row.
 String notDemoOperator(String column) =>
-    '$column NOT IN (SELECT id FROM users WHERE is_demo = 1)';
+    'NOT EXISTS (SELECT 1 FROM users demo_u '
+    'WHERE demo_u.id = $column AND demo_u.is_demo = 1)';

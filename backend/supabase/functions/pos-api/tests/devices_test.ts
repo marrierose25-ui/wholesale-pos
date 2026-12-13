@@ -26,7 +26,7 @@ const CODE = "MERCA-7Q2F-9K3X-4D8M-BN";
 const FP_SELF = "fp-self-64chars-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FP_OTHER = "fp-other-64chars-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-function seedDb() {
+function seedDb(rpc?: Record<string, any>) {
   return createMockDb({
     pos_users: [
       {
@@ -107,7 +107,7 @@ function seedDb() {
     ] as unknown as Row[],
     license_audit: [] as unknown as Row[],
     pos_audit_logs: [] as unknown as Row[],
-  });
+  }, rpc);
 }
 
 // --- Signed device-license proofs -----------------------------------------
@@ -446,4 +446,113 @@ Deno.test("durable rate limit: login failures throttle across instances", async 
     db2,
   );
   assertEquals(res2.status, 429);
+});
+
+// --- SEC-01 (A): sticky revocation, owner reactivation ---------------------
+
+/// In-memory pos_reactivate_device mirroring migration 20270105.
+function reactivateRpc() {
+  return {
+    pos_reactivate_device: (p: any, d: any) => {
+      const reg = d.table("device_registrations").find((r: any) =>
+        r.id === p.p_registration_id
+      );
+      if (!reg) return { status: "not_found" };
+      const lic = d.table("licenses").find((l: any) =>
+        l.activation_code === reg.activation_code
+      );
+      if (!lic || lic.customer_id !== p.p_customer_id) {
+        return { status: "not_found" };
+      }
+      const same = d.table("device_registrations").filter((r: any) =>
+        r.activation_code === reg.activation_code &&
+        r.device_fingerprint === reg.device_fingerprint
+      );
+      if (same.some((r: any) => r.revoked_at == null)) {
+        return { status: "already_active" };
+      }
+      const target =
+        same.sort((a: any, b: any) =>
+          String(b.revoked_at).localeCompare(String(a.revoked_at))
+        )[0];
+      target.revoked_at = null;
+      return { status: "reactivated", registration_id: target.id };
+    },
+  };
+}
+
+Deno.test("list_devices: deactivated tills are listed once each for the owner", async () => {
+  resetMockRateLimits();
+  const db = seedDb();
+  db.table("device_registrations").find((r: any) => r.id === "reg-other")!
+    .revoked_at = "2026-02-01T00:00:00Z";
+  db.table("device_registrations").push(
+    {
+      id: "reg-other-old",
+      activation_code: CODE,
+      device_fingerprint: FP_OTHER,
+      device_name: "Lost phone (old)",
+      first_seen: "2025-01-01T00:00:00Z",
+      last_heartbeat: null,
+      revoked_at: "2025-06-01T00:00:00Z",
+    } as unknown as Row,
+    {
+      id: "reg-foreign-old",
+      activation_code: "OTHER-CODE-XXXX-XXXX-XXXX-XXXX",
+      device_fingerprint: "fp-foreign-old",
+      device_name: "Foreign old",
+      first_seen: "2025-01-01T00:00:00Z",
+      last_heartbeat: null,
+      revoked_at: "2025-06-01T00:00:00Z",
+    } as unknown as Row,
+  );
+  const res = await authed(db, "list_devices", {});
+  const body = await res.json();
+  assertEquals(body.active_devices, 1);
+  assertEquals(body.deactivated_devices.length, 1);
+  assertEquals(body.deactivated_devices[0].id, "reg-other");
+  assert(!JSON.stringify(body).includes(FP_OTHER), "full fingerprint leaked");
+});
+
+Deno.test("reactivate_device: owner brings a deactivated till back", async () => {
+  resetMockRateLimits();
+  const db = seedDb(reactivateRpc());
+  const reg = db.table("device_registrations").find((r: any) =>
+    r.id === "reg-other"
+  )!;
+  reg.revoked_at = "2026-02-01T00:00:00Z";
+  const res = await authed(db, "reactivate_device", {
+    registration_id: "reg-other",
+  });
+  assertEquals(res.status, 200);
+  assertEquals((await res.json()).ok, true);
+  assertEquals(reg.revoked_at, null);
+  assert(
+    db.table("pos_audit_logs").some((a: any) =>
+      a.action === "DEVICE_REACTIVATED"
+    ),
+  );
+  const again = await authed(db, "reactivate_device", {
+    registration_id: "reg-other",
+  });
+  assertEquals(again.status, 409);
+});
+
+Deno.test("reactivate_device: cashier refused, foreign device not found", async () => {
+  resetMockRateLimits();
+  const db = seedDb(reactivateRpc());
+  db.table("device_registrations").find((r: any) => r.id === "reg-foreign")!
+    .revoked_at = "2026-02-01T00:00:00Z";
+  const cashier = await authed(db, "reactivate_device", {
+    registration_id: "reg-other",
+  }, { userId: CASHIER_ID, role: "CASHIER" });
+  assertEquals(cashier.status, 403);
+  const foreign = await authed(db, "reactivate_device", {
+    registration_id: "reg-foreign",
+  });
+  assertEquals(foreign.status, 404);
+  assert(
+    db.table("device_registrations").find((r: any) => r.id === "reg-foreign")!
+      .revoked_at != null,
+  );
 });

@@ -68,6 +68,15 @@ class StockMovementEntry {
   final int? cloudSeq;
   final String status;
 
+  /// Display context hydrated at read time (never persisted on the movement
+  /// row itself): who the counterparty was and what the linked sale line
+  /// billed. Null for movements without a sale link or when the source row
+  /// has been purged.
+  final String? partnerName;
+  final String? quantityText;
+  final int? unitPriceMinorUnits;
+  final int? lineTotalMinorUnits;
+
   const StockMovementEntry({
     required this.id,
     required this.kind,
@@ -82,6 +91,10 @@ class StockMovementEntry {
     this.createdBy,
     this.cloudSeq,
     this.status = 'PENDING',
+    this.partnerName,
+    this.quantityText,
+    this.unitPriceMinorUnits,
+    this.lineTotalMinorUnits,
   });
 
   /// Signed effect on the store's on-hand balance.
@@ -109,6 +122,41 @@ class StockMovementEntry {
       createdBy: map['created_by'] as String?,
       cloudSeq: (map['cloud_seq'] as num?)?.toInt(),
       status: (map['status'] as String?) ?? 'PENDING',
+      partnerName: map['partner_name'] as String?,
+      quantityText: map['quantity_text'] as String?,
+      unitPriceMinorUnits:
+          (map['unit_price_minor_units'] as num?)?.toInt(),
+      lineTotalMinorUnits:
+          (map['line_total_minor_units'] as num?)?.toInt(),
+    );
+  }
+
+  StockMovementEntry copyWith({
+    String? partnerName,
+    String? quantityText,
+    int? unitPriceMinorUnits,
+    int? lineTotalMinorUnits,
+  }) {
+    return StockMovementEntry(
+      id: id,
+      kind: kind,
+      saleId: saleId,
+      saleItemId: saleItemId,
+      operationId: operationId,
+      storeId: storeId,
+      productId: productId,
+      quantityMilliunits: quantityMilliunits,
+      occurredAt: occurredAt,
+      createdAt: createdAt,
+      createdBy: createdBy,
+      cloudSeq: cloudSeq,
+      status: status,
+      partnerName: partnerName ?? this.partnerName,
+      quantityText: quantityText ?? this.quantityText,
+      unitPriceMinorUnits:
+          unitPriceMinorUnits ?? this.unitPriceMinorUnits,
+      lineTotalMinorUnits:
+          lineTotalMinorUnits ?? this.lineTotalMinorUnits,
     );
   }
 }

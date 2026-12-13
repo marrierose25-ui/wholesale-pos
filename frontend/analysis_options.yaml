@@ -14,7 +14,6 @@ analyzer:
     - build/**
     - windows/**
     - android/**
-    - ios/**
     - web/**
 
 linter:

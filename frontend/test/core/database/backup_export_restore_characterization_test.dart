@@ -87,6 +87,13 @@ void main() {
       'stocktake_lines': <dynamic>[],
       'direct_purchases': <dynamic>[],
       'direct_purchase_lines': <dynamic>[],
+      // v32 procurement keys: a backup stamped at the current version must
+      // carry them, or the importer rejects it as malformed.
+      'suppliers': <dynamic>[],
+      'purchase_orders': <dynamic>[],
+      'purchase_order_lines': <dynamic>[],
+      'purchase_receipts': <dynamic>[],
+      'purchase_receipt_lines': <dynamic>[],
       'shifts': <dynamic>[],
       'cash_movements': <dynamic>[],
       'audit_logs': <dynamic>[],

@@ -83,6 +83,22 @@ void main() {
       'created_at': now,
       'updated_at': now,
     });
+    await db.insert('stores', {
+      'id': 'store-1',
+      'name': 'Main Store',
+      'pos_direct_deduction': 1,
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('store_inventory', {
+      'id': 'stock-1',
+      'store_id': 'store-1',
+      'product_id': 'prod-1',
+      'on_hand_milliunits': 100000,
+      'reorder_milliunits': 0,
+      'created_at': now,
+      'updated_at': now,
+    });
     await SqfliteSaleRepository(db).saveSale(
       Sale(
         id: 'sale-1',
@@ -101,7 +117,8 @@ void main() {
           SaleItem(
             id: 'item-1',
             saleId: 'sale-1',
-            productId: 'MANUAL',
+            productId: 'prod-1',
+            stockStoreId: 'store-1',
             productNameSnapshot: 'Super Sugar 1kg (bulk carton pack)',
             unitPriceSnapshotMinorUnits: 5000,
             quantityText: '1',

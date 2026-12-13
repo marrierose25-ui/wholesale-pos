@@ -1,5 +1,9 @@
 # Historical SQL classification
 
+> **Note (2026-12-13):** the files listed here (`docs/*.sql` and
+> `backend/supabase/migrations_archive/`) were deleted from the tree. This
+> report is kept as history; the files remain readable at commit `e96873c`.
+
 `docs/*.sql` are NOT migrations. They are the pre-migration-history scripts
 that built the production schema by hand (SQL Editor / psql). Classification
 as of the Request-2 baseline:

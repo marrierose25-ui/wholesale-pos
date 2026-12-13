@@ -49,6 +49,20 @@ abstract class AppBackend extends pos_contracts.AppBackend {
   @override
   bool get isProvisioned => true;
 
+  /// Ticks when the server reports that the signed-in session is no longer
+  /// valid (WEB-03). The shell listens and returns to the login screen. Null
+  /// for backends whose sessions are local (native tills).
+  Listenable? get sessionInvalidated => null;
+
+  /// Whether this backend remembers a shop code that the operator can ask it
+  /// to forget (web on a shared computer). Native tills are licensed devices
+  /// and return false.
+  bool get canForgetShop => false;
+
+  /// Forgets the remembered shop code and any saved session, so the shell
+  /// shows the shop-code gate again. No-op where [canForgetShop] is false.
+  Future<void> forgetShop() async {}
+
   /// Shown by the shell when [isProvisioned] is false. Only the web backend
   /// reaches this; native inherits the (never-invoked) default.
   Widget buildActivationGate({required VoidCallback onReady}) =>

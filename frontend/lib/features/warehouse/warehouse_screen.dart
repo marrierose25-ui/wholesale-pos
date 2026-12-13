@@ -10,21 +10,18 @@ import '../../core/auth/features.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import '../../core/theme/app_design.dart';
-import 'create_picklist_screen.dart';
 import 'picklist_detail_screen.dart';
 import 'warehouse_alerts.dart';
 import 'warehouse_history_screen.dart';
 import 'warehouse_shared.dart';
 
-/// The Warehouse tab. Two separate jobs live behind this one tab, and an
-/// account only ever sees the one it was ticked for:
+/// The Warehouse tab. Picklists are created automatically when a sale posts
+/// against a store flagged for it, so this screen has exactly one job: the
+/// picker's queue of lists still to be pulled, plus History.
 ///
-///  * **Warehouse** (`warehouse`) — the shop worker's New List form.
-///  * **Warehouse Filling** (`warehouse_fill`) — the picker's queue of lists
-///    still to be pulled, plus History.
-///
-/// The owner holds every tick, so it gets a small switch between the two.
-/// A staff account never sees the other job's UI at all.
+/// An account sees the queue when it holds either warehouse tick — the old
+/// "New List" creation job is gone, so `warehouse` and `warehouse_fill` now
+/// open the same surface. The owner gets no mode switch.
 class WarehouseScreen extends StatefulWidget {
   final PicklistRepository repository;
   final User currentUser;
@@ -49,9 +46,6 @@ class WarehouseScreenState extends State<WarehouseScreen> {
   /// pulled without opening each list first.
   late Future<List<_FillList>> _future;
 
-  /// The owner holds both ticks; this picks which job is on screen.
-  bool _showFill = true;
-
   /// Polls the cloud for lists the shop sends while the picker is on this tab,
   /// so a new order is noticed without a manual pull-to-refresh.
   Timer? _pollTimer;
@@ -68,7 +62,6 @@ class WarehouseScreenState extends State<WarehouseScreen> {
 
   bool get _canCreate => widget.currentUser.can(FeatureDef.warehouse);
   bool get _canFill => widget.currentUser.can(FeatureDef.warehouseFill);
-  bool get _dual => _canCreate && _canFill;
 
   /// Both warehouse jobs see money now: the shop side always did, and the
   /// owner asked for the fill workers to see it too. Guarded by the two ticks
@@ -163,7 +156,6 @@ class WarehouseScreenState extends State<WarehouseScreen> {
             textColor: AppDesign.onBlue,
             onPressed: () {
               if (!mounted) return;
-              setState(() => _showFill = true);
               refresh();
             },
           ),
@@ -184,21 +176,6 @@ class WarehouseScreenState extends State<WarehouseScreen> {
     return [
       for (var i = 0; i < open.length; i++) _FillList(open[i], itemSets[i]),
     ];
-  }
-
-  Future<void> _createPicklist() async {
-    final created = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
-        builder: (context) => CreatePicklistScreen(
-          repository: widget.repository,
-          currentUser: widget.currentUser,
-        ),
-      ),
-    );
-    if (created == true) {
-      widget.onDataChanged?.call();
-      refresh();
-    }
   }
 
   Future<void> _openPicklist(Picklist picklist) async {
@@ -277,71 +254,34 @@ class WarehouseScreenState extends State<WarehouseScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final showFill = _canFill && (!_canCreate || _showFill);
     return Scaffold(
       backgroundColor: AppDesign.bg,
       appBar: AppBar(
-        title: Text(
-          _dual
-              ? 'Warehouse'
-              : showFill
-              ? 'Lists to Fill'
-              : 'New List',
-        ),
+        title: const Text('Warehouse'),
         actions: [
-          TextButton.icon(
-            onPressed: _openHistory,
-            icon: const Icon(CupertinoIcons.time, size: 18),
-            label: const Text('History'),
-            style: TextButton.styleFrom(
-              foregroundColor: AppDesign.textHi,
-              textStyle: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+          PopupMenuButton<String>(
+            tooltip: 'Warehouse options',
+            icon: const Icon(CupertinoIcons.ellipsis),
+            onSelected: (value) {
+              if (value == 'history') _openHistory();
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem<String>(
+                value: 'history',
+                child: Row(
+                  children: [
+                    Icon(CupertinoIcons.time, size: 18),
+                    SizedBox(width: 8),
+                    Text('History'),
+                  ],
+                ),
               ),
-            ),
+            ],
           ),
           const SizedBox(width: 6),
         ],
       ),
-      body: AppBackground(
-        child: Column(
-          children: [
-            if (_dual)
-              _ModeSwitch(
-                showFill: _showFill,
-                onChanged: (value) => setState(() => _showFill = value),
-              ),
-            Expanded(child: showFill ? _buildFillBody() : _buildShopBody()),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Shop worker's only job: start a new list. One large + button, like POS.
-  Widget _buildShopBody() {
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            GlassCard(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 32,
-                  vertical: 40,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [_NewListButton(onTap: _createPicklist)],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+      body: AppBackground(child: _buildFillBody()),
     );
   }
 
@@ -434,7 +374,7 @@ class WarehouseScreenState extends State<WarehouseScreen> {
           ),
           const SizedBox(height: 3),
           Text(
-            'Finished lists move to History.',
+            'Lists appear here automatically when a sale is made.',
             style: TextStyle(color: AppDesign.textLo, fontSize: 12),
           ),
         ],
@@ -513,6 +453,19 @@ class WarehouseScreenState extends State<WarehouseScreen> {
                   if (_newIds.contains(picklist.id)) ...[
                     const _NewBadge(),
                     const SizedBox(width: 6),
+                  ],
+                  if (picklist.saleId != null) ...[
+                    Tooltip(
+                      message: 'Auto-created from a POS sale',
+                      child: Icon(
+                        CupertinoIcons.bag,
+                        size: 13,
+                        color: AppDesign.isDark
+                            ? AppDesign.accent
+                            : AppDesign.blue,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
                   ],
                   Text(
                     'WL-$shortId',
@@ -686,106 +639,6 @@ class _NewBadge extends StatelessWidget {
           fontSize: 9.5,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.5,
-        ),
-      ),
-    );
-  }
-}
-
-/// Owner-only switch between the two warehouse jobs.
-class _ModeSwitch extends StatelessWidget {
-  final bool showFill;
-  final ValueChanged<bool> onChanged;
-
-  const _ModeSwitch({required this.showFill, required this.onChanged});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: AppDesign.cardSoft,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppDesign.stroke),
-      ),
-      child: Row(
-        children: [
-          _segment('To Fill', CupertinoIcons.checkmark_rectangle, showFill, () => onChanged(true)),
-          _segment('New List', CupertinoIcons.plus, !showFill, () => onChanged(false)),
-        ],
-      ),
-    );
-  }
-
-  Widget _segment(
-    String label,
-    IconData icon,
-    bool selected,
-    VoidCallback onTap,
-  ) {
-    return Expanded(
-      child: Material(
-        color: selected ? AppDesign.card : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 7),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  size: 15,
-                  color: selected ? AppDesign.textHi : AppDesign.textLo,
-                ),
-                const SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: selected ? AppDesign.textHi : AppDesign.textLo,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The shop worker's one action: a large + circle that opens the New List
-/// window, mirroring the POS home button so the two surfaces feel the same.
-class _NewListButton extends StatelessWidget {
-  final VoidCallback onTap;
-
-  const _NewListButton({required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      customBorder: const CircleBorder(),
-      child: Ink(
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: AppDesign.buttonGradient,
-          boxShadow: [AppDesign.blueGlow(alpha: 0.4)],
-        ),
-        child: Container(
-          width: 88,
-          height: 88,
-          alignment: Alignment.center,
-          child: const Icon(CupertinoIcons.plus, size: 48, color: AppDesign.onBlue),
         ),
       ),
     );

@@ -2,11 +2,15 @@ import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 
+import 'stock_projection.dart';
+
 /// Local SQLite implementation of [SyncOutboxRepository].
 class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
   final Database _db;
+  final DateTime Function() _now;
 
-  SqfliteSyncOutboxRepository(this._db);
+  SqfliteSyncOutboxRepository(this._db, {DateTime Function()? now})
+    : _now = now ?? DateTime.now;
 
   /// Oldest unsynced entries first, so the cloud sees events in order.
   /// Quarantined rows are excluded: they already got their verdict and only an
@@ -15,11 +19,86 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
   Future<List<SyncOutboxEntry>> pending({int limit = 200}) async {
     final rows = await _db.query(
       'sync_outbox',
-      where: "synced_at IS NULL AND COALESCE(status, 'pending') = 'pending'",
-      orderBy: 'created_at ASC',
+      where:
+          "synced_at IS NULL AND COALESCE(status, 'pending') = 'pending' "
+          'AND (next_attempt_at IS NULL OR next_attempt_at <= ?)',
+      whereArgs: [outboxInstant(_now())],
+      // id breaks ties so two rows written in the same instant keep a stable
+      // order (SYNC-08).
+      orderBy: 'created_at ASC, id ASC',
       limit: limit,
     );
     return rows.map(SyncOutboxEntry.fromMap).toList();
+  }
+
+  /// The longest a deferred entry waits before it is offered again.
+  static const Duration maxBackoff = Duration(minutes: 60);
+
+  /// Delay after the [attempts]-th deferral: 2^attempts minutes, capped.
+  static Duration backoffFor(int attempts) {
+    if (attempts >= 6) return maxBackoff;
+    final minutes = 1 << attempts;
+    return minutes >= maxBackoff.inMinutes
+        ? maxBackoff
+        : Duration(minutes: minutes);
+  }
+
+  /// UTC to the second, so string comparison in SQL orders instants.
+  static String outboxInstant(DateTime t) {
+    final u = t.toUtc();
+    return DateTime.utc(
+      u.year,
+      u.month,
+      u.day,
+      u.hour,
+      u.minute,
+      u.second,
+    ).toIso8601String();
+  }
+
+  @override
+  Future<void> markDeferred(Map<String, String> reasons) async {
+    if (reasons.isEmpty) return;
+    final now = _now();
+    await _db.transaction((txn) async {
+      for (final entry in reasons.entries) {
+        final rows = await txn.query(
+          'sync_outbox',
+          columns: ['attempt_count'],
+          where: "id = ? AND synced_at IS NULL AND COALESCE(status, 'pending') = 'pending'",
+          whereArgs: [entry.key],
+          limit: 1,
+        );
+        if (rows.isEmpty) continue;
+        final attempts = ((rows.first['attempt_count'] as int?) ?? 0) + 1;
+        await txn.update(
+          'sync_outbox',
+          {
+            'attempt_count': attempts,
+            'next_attempt_at': outboxInstant(now.add(backoffFor(attempts))),
+            'last_error': entry.value,
+          },
+          where: 'id = ?',
+          whereArgs: [entry.key],
+        );
+      }
+    });
+  }
+
+  @override
+  Future<SyncDeferralSummary> deferralSummary() async {
+    final rows = await _db.rawQuery(
+      'SELECT last_error AS reason, COUNT(*) AS n FROM sync_outbox '
+      "WHERE synced_at IS NULL AND COALESCE(status, 'pending') = 'pending' "
+      'AND attempt_count > 0 '
+      'GROUP BY last_error ORDER BY n DESC, last_error ASC',
+    );
+    if (rows.isEmpty) return SyncDeferralSummary.none;
+    final total = rows.fold<int>(0, (sum, r) => sum + (r['n'] as int));
+    return SyncDeferralSummary(
+      count: total,
+      topReason: rows.first['reason'] as String?,
+    );
   }
 
   @override
@@ -36,6 +115,29 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
   @override
   Future<void> markSynced(List<String> ids) async {
     if (ids.isEmpty) return;
+    // A quarantined stock operation that an operator recovery got applied:
+    // its movements go back to PENDING so the cloud's sequenced copies
+    // arriving in the pull reconcile with them instead of conflicting.
+    final quarantined = await _db.query(
+      'sync_outbox',
+      columns: ['id'],
+      where:
+          "status = 'quarantined' AND entity_type = ? "
+          'AND id IN (${List.filled(ids.length, '?').join(',')})',
+      whereArgs: [SyncEntities.stockOperation, ...ids],
+    );
+    if (quarantined.isNotEmpty) {
+      await _db.transaction((txn) async {
+        for (final r in quarantined) {
+          await _setStockOperationStatus(
+            txn,
+            r['id'] as String,
+            from: 'REJECTED',
+            to: 'PENDING',
+          );
+        }
+      });
+    }
     final placeholders = List.filled(ids.length, '?').join(',');
     await _db.update(
       'sync_outbox',
@@ -56,7 +158,7 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
     final now = DateTime.now().toIso8601String();
     await _db.transaction((txn) async {
       for (final entry in rejections.entries) {
-        await txn.update(
+        final changed = await txn.update(
           'sync_outbox',
           {
             'status': 'quarantined',
@@ -66,6 +168,18 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
           where: "id = ? AND synced_at IS NULL",
           whereArgs: [entry.key],
         );
+        // INV-04: a stock operation the cloud refused (for example
+        // "Insufficient stock") must stop counting against this till's
+        // projection, or the till shows less stock than the cloud forever.
+        // The operation stays visible in quarantine for the operator.
+        if (changed > 0) {
+          await _setStockOperationStatus(
+            txn,
+            entry.key,
+            from: 'PENDING',
+            to: 'REJECTED',
+          );
+        }
       }
     });
   }
@@ -90,13 +204,65 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
     return rows.first['count'] as int;
   }
 
+  /// For a stock_operation outbox row, moves its local movements between
+  /// PENDING and REJECTED (INV-04).
+  Future<void> _setStockOperationStatus(
+    DatabaseExecutor txn,
+    String outboxId, {
+    required String from,
+    required String to,
+  }) async {
+    final rows = await txn.query(
+      'sync_outbox',
+      columns: ['entity_type', 'entity_id'],
+      where: 'id = ?',
+      whereArgs: [outboxId],
+      limit: 1,
+    );
+    if (rows.isEmpty ||
+        rows.first['entity_type'] != SyncEntities.stockOperation) {
+      return;
+    }
+    await setStockOperationMovementsStatus(
+      txn,
+      rows.first['entity_id'] as String,
+      from: from,
+      to: to,
+    );
+  }
+
   @override
   Future<void> retryQuarantined(List<String> ids) async {
     if (ids.isEmpty) return;
+    // A retried stock operation counts again until the cloud answers.
+    await _db.transaction((txn) async {
+      for (final id in ids) {
+        final rows = await txn.query(
+          'sync_outbox',
+          columns: ['id'],
+          where: "id = ? AND status = 'quarantined'",
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (rows.isEmpty) continue;
+        await _setStockOperationStatus(
+          txn,
+          id,
+          from: 'REJECTED',
+          to: 'PENDING',
+        );
+      }
+    });
     final placeholders = List.filled(ids.length, '?').join(',');
     await _db.update(
       'sync_outbox',
-      {'status': 'pending', 'last_error': null, 'quarantined_at': null},
+      {
+        'status': 'pending',
+        'last_error': null,
+        'quarantined_at': null,
+        'attempt_count': 0,
+        'next_attempt_at': null,
+      },
       where: "id IN ($placeholders) AND status = 'quarantined'",
       whereArgs: ids,
     );

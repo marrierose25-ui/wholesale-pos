@@ -10,6 +10,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
+import '../../helpers/sale_fixtures.dart';
+
 /// Stage 6.0 characterisation of the write transactions in the repository
 /// layer.
 ///
@@ -119,7 +121,8 @@ void main() {
     return SaleItem(
       id: id,
       saleId: saleId,
-      productId: 'MANUAL',
+      productId: 'prod-1',
+      stockStoreId: 'store-1',
       productNameSnapshot: 'Sugar',
       unitPriceSnapshotMinorUnits: unitPrice,
       quantityText: '1',
@@ -129,6 +132,12 @@ void main() {
   }
 
   group('sales', () {
+    setUp(() async {
+      // New sales are inventory-only: every line needs a stocked product in a
+      // POS-enabled store.
+      await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
+    });
+
     test('saveSale rolls back the sale, lines, audit and outbox', () async {
       // The second line reuses the first line's primary key, so SQLite raises
       // UNIQUE after the sale row, the first line, and the first line's index

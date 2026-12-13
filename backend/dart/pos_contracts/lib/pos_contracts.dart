@@ -21,6 +21,7 @@ export 'src/repositories/supplier_repository.dart';
 export 'src/repositories/purchase_order_repository.dart';
 export 'src/repositories/purchase_receipt_repository.dart';
 export 'src/repositories/direct_purchase_repository.dart';
+export 'src/repositories/credit_repository.dart';
 
 export 'src/auth/session_store.dart';
 
@@ -34,6 +35,7 @@ export 'src/sync/sync_backend.dart';
 export 'src/licensing/device_activation.dart';
 
 export 'src/utils/money_utils.dart';
+export 'src/utils/sale_tender.dart';
 export 'src/utils/demo_operator.dart';
 export 'src/utils/date_range.dart';
 export 'src/utils/phone_number.dart';

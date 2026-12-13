@@ -12,9 +12,8 @@
 //   supabase functions deploy pos-api --no-verify-jwt
 //   supabase secrets set POS_API_JWT_SECRET=<long-random-hex>
 //   (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are provided automatically.)
-//   The authoritative schema is backend/supabase/migrations/ (21 timestamped files).
+//   The authoritative schema is backend/supabase/migrations/.
 //   Existing customer projects must compare remote migration history before deployment.
-//   Do not apply historical docs/*.sql helpers as production migrations.
 //
 // Transport (POST /functions/v1/pos-api):
 //   * Unauthenticated: { action: 'login' | 'setup_owner' | 'has_users' | 'issue_actor_grant', ... }
@@ -57,9 +56,11 @@ import {
 import { publicSourceAllowed } from "./shared/auth.ts";
 import type { Ctx } from "./shared/types.ts";
 import * as catalog from "./modules/catalog/index.ts";
+import * as credit from "./modules/credit/index.ts";
 import * as finance from "./modules/finance/index.ts";
 import * as inventory from "./modules/inventory/index.ts";
 import * as licensing from "./modules/licensing/index.ts";
+import * as procurement from "./modules/procurement/index.ts";
 import * as register from "./modules/register/index.ts";
 import * as reporting from "./modules/reporting/index.ts";
 import * as sales from "./modules/sales/index.ts";
@@ -104,12 +105,22 @@ export const ACTIONS: Record<string, Handler> = {
   // Sales
   next_receipt_number: (db, ctx) => sales.nextReceiptNumber(db, ctx),
   insert_sale: sales.insertSale,
+  get_sale: sales.getSale,
   search_sales: sales.searchSales,
   void_sale: sales.voidSale,
   request_void: sales.requestVoid,
   list_void_requests: sales.listVoidRequests,
   approve_void: (db, ctx, body) => sales.decideVoid(db, ctx, body, "APPROVED"),
   reject_void: (db, ctx, body) => sales.decideVoid(db, ctx, body, "REJECTED"),
+
+  // Customer credit / receivables
+  list_credit_customers: credit.listCreditCustomers,
+  list_credit_customer_credits: credit.listCreditCustomerCredits,
+  credit_customer_balance: credit.creditCustomerBalance,
+  save_credit_customer: credit.saveCreditCustomer,
+  delete_credit_customer: credit.deleteCreditCustomer,
+  list_credit_repayments: credit.listCreditRepayments,
+  record_credit_repayment: credit.recordCreditRepayment,
 
   // Shifts + cash
   get_shift: register.getActiveShift,
@@ -165,6 +176,7 @@ export const ACTIONS: Record<string, Handler> = {
   search_pos_products: inventory.searchPosProducts,
   create_store: inventory.createStore,
   set_store_pos_deduction: inventory.setStorePosDeduction,
+  set_store_auto_picklist: inventory.setStoreAutoPicklist,
   delete_store: inventory.deleteStore,
   list_inventory: inventory.listInventory,
   list_product_images: inventory.listProductImages,
@@ -176,10 +188,37 @@ export const ACTIONS: Record<string, Handler> = {
   list_inventory_conflicts: inventory.listInventoryConflicts,
   resolve_inventory_conflict: inventory.resolveInventoryConflict,
   save_product_image: inventory.saveProductImage,
+  // Web stock operations (2026-12-13 parity): same aggregate as a native
+  // till, posted through pos_apply_stock_operation.
+  stock_adjust: inventory.postStockAdjustment,
+  stock_transfer: inventory.postStockTransfer,
+  stocktake_start: inventory.startStocktake,
+  stocktake_confirm: inventory.confirmStocktake,
+  stocktake_cancel: inventory.cancelStocktake,
+  list_stock_movements: inventory.listStockMovements,
+  list_stock_operations: inventory.listStockOperations,
+  list_low_stock: inventory.listLowStock,
+  // Web procurement (2026-12-13 parity): suppliers, purchase orders,
+  // receipts and direct purchases through the sync apply functions.
+  list_suppliers: procurement.listSuppliers,
+  get_supplier: procurement.getSupplier,
+  save_supplier: procurement.saveSupplier,
+  set_supplier_archived: procurement.setSupplierArchived,
+  list_purchase_orders: procurement.listPurchaseOrders,
+  get_purchase_order: procurement.getPurchaseOrder,
+  save_purchase_order: procurement.savePurchaseOrder,
+  submit_purchase_order: procurement.submitPurchaseOrder,
+  cancel_purchase_order: procurement.cancelPurchaseOrder,
+  post_purchase_receipt: procurement.postPurchaseReceipt,
+  list_purchase_receipts: procurement.listPurchaseReceipts,
+  create_direct_purchase: procurement.createDirectPurchase,
+  list_direct_purchases: procurement.listDirectPurchases,
+  get_direct_purchase: procurement.getDirectPurchase,
 
   // Device management (owner-only; see OWNER_ONLY in authorization.ts)
   list_devices: licensing.listDevices,
   deactivate_device: licensing.deactivateDevice,
+  reactivate_device: licensing.reactivateDevice,
 
   // Counters, reporting, audit
   dashboard_summary: reporting.dashboardSummary,

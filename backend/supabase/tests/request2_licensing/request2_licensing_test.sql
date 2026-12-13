@@ -6,10 +6,10 @@
 -- Covered here (single-session semantics):
 --   R2-1  unlimited activation despite legacy seat_limit = 1
 --   R2-2  active fingerprint idempotency (no duplicate rows)
---   R2-3  revoked fingerprint reactivation
+--   R2-3  revoked fingerprint stays revoked; owner reactivation (20270105)
 --   R2-4  mixed active+revoked historical duplicates: active wins, no
 --         unique-index failure (the register_device regression)
---   R2-5  deterministic reactivation choice among multiple revoked rows
+--   R2-5  deterministic owner reactivation among multiple revoked rows
 --   R2-6  rate_limit_hit counting, reset, and fixed-window expiry
 --   R2-7  service-role-only EXECUTE grants + RLS on rate_limit_buckets
 --
@@ -80,18 +80,40 @@ BEGIN
 END $$;
 
 -- ================================================================ R2-3 =====
+-- SEC-01 (A), migration 20270105: a revoked fingerprint is NOT reactivated by
+-- presenting the activation code again; only the owner (pos_reactivate_device)
+-- brings it back.
 DO $$
-DECLARE r jsonb;
+DECLARE r jsonb; v_reg uuid; v_cust uuid;
 BEGIN
   UPDATE device_registrations SET revoked_at = now()
-    WHERE activation_code='R2-CODE-AAAA-BBBB-CCCC-DDDD' AND device_fingerprint='fp-u-2';
+    WHERE activation_code='R2-CODE-AAAA-BBBB-CCCC-DDDD' AND device_fingerprint='fp-u-2'
+    RETURNING id INTO v_reg;
   r := register_device('R2-CODE-AAAA-BBBB-CCCC-DDDD', 'fp-u-2', 'dev 2 back');
-  PERFORM pg_temp.expect_true('R2-3 revoked reactivation',
+  PERFORM pg_temp.expect_true('R2-3 revoked stays revoked',
+    (r->>'status') = 'device_revoked'
+    AND (SELECT revoked_at IS NOT NULL FROM device_registrations WHERE id = v_reg),
+    'activation code alone must not undo the owner''s deactivation');
+
+  SELECT customer_id INTO v_cust FROM licenses
+    WHERE activation_code='R2-CODE-AAAA-BBBB-CCCC-DDDD';
+  r := pos_reactivate_device(v_reg, gen_random_uuid());
+  PERFORM pg_temp.expect_true('R2-3 foreign tenant cannot reactivate',
+    (r->>'status') = 'not_found'
+    AND (SELECT revoked_at IS NOT NULL FROM device_registrations WHERE id = v_reg),
+    'another shop''s owner gets not_found');
+
+  r := pos_reactivate_device(v_reg, v_cust);
+  PERFORM pg_temp.expect_true('R2-3 owner reactivation',
     (r->>'status') = 'reactivated'
-    AND (SELECT revoked_at IS NULL FROM device_registrations
-      WHERE activation_code='R2-CODE-AAAA-BBBB-CCCC-DDDD'
-        AND device_fingerprint='fp-u-2'),
-    'revoked row reactivated, still exactly one row for the fingerprint');
+    AND (SELECT revoked_at IS NULL FROM device_registrations WHERE id = v_reg),
+    'owner reactivation clears revoked_at');
+  r := register_device('R2-CODE-AAAA-BBBB-CCCC-DDDD', 'fp-u-2', 'dev 2 back');
+  PERFORM pg_temp.expect_true('R2-3 reactivated device refreshes',
+    (r->>'status') = 'refreshed', 'after owner reactivation the till activates');
+  r := pos_reactivate_device(v_reg, v_cust);
+  PERFORM pg_temp.expect_true('R2-3 already active',
+    (r->>'status') = 'already_active', 'reactivating an active device is a no-op');
 END $$;
 
 -- ================================================================ R2-4 =====
@@ -125,11 +147,14 @@ BEGIN
 END $$;
 
 -- ================================================================ R2-5 =====
--- Multiple revoked rows, NO active row: reactivation must pick ONE row
--- deterministically (latest revoked_at) every time.
+-- Multiple revoked rows, NO active row: register_device refuses, and owner
+-- reactivation picks ONE row deterministically (latest revoked_at) every time,
+-- whichever historical row id the owner's list showed.
 DO $$
-DECLARE r jsonb; v_id uuid; v_id2 uuid; v_new uuid; v_old uuid;
+DECLARE r jsonb; v_id uuid; v_id2 uuid; v_new uuid; v_old uuid; v_cust uuid;
 BEGIN
+  SELECT customer_id INTO v_cust FROM licenses
+    WHERE activation_code='R2-CODE-AAAA-BBBB-CCCC-DDDD';
   INSERT INTO device_registrations
     (activation_code, device_fingerprint, device_name, revoked_at)
   VALUES
@@ -141,6 +166,13 @@ BEGIN
     ('R2-CODE-AAAA-BBBB-CCCC-DDDD', 'fp-multi', 'rev-new', now() - interval '1 day')
     RETURNING id INTO v_new;
   r := register_device('R2-CODE-AAAA-BBBB-CCCC-DDDD', 'fp-multi', 'back');
+  PERFORM pg_temp.expect_true('R2-5 multi-revoked refused',
+    (r->>'status') = 'device_revoked'
+    AND NOT EXISTS (SELECT 1 FROM device_registrations
+      WHERE activation_code='R2-CODE-AAAA-BBBB-CCCC-DDDD'
+        AND device_fingerprint='fp-multi' AND revoked_at IS NULL),
+    'no historical row is revived by the activation code');
+  r := pos_reactivate_device(v_old, v_cust);
   SELECT id INTO v_id FROM device_registrations
     WHERE activation_code='R2-CODE-AAAA-BBBB-CCCC-DDDD'
       AND device_fingerprint='fp-multi' AND revoked_at IS NULL;
@@ -149,12 +181,12 @@ BEGIN
     'latest-revoked row reactivated; older history stays revoked');
   -- Re-revoke and reactivate again: same row must be chosen again.
   UPDATE device_registrations SET revoked_at = now() WHERE id = v_id;
-  r := register_device('R2-CODE-AAAA-BBBB-CCCC-DDDD', 'fp-multi', 'back2');
+  r := pos_reactivate_device(v_old, v_cust);
   SELECT id INTO v_id2 FROM device_registrations
     WHERE activation_code='R2-CODE-AAAA-BBBB-CCCC-DDDD'
       AND device_fingerprint='fp-multi' AND revoked_at IS NULL;
   PERFORM pg_temp.expect_true('R2-5 stable choice', v_id = v_id2,
-    'repeat activation converges on the same row');
+    'repeat reactivation converges on the same row');
 END $$;
 
 -- ================================================================ R2-6 =====

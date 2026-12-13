@@ -5,6 +5,7 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_formatter.dart';
+import 'void_refund_flow.dart';
 
 /// Opens the rich "Sale Details" popup for [sale] in a dialog — the single
 /// source of truth for inspecting a sale, shared by Sales History's day
@@ -59,11 +60,19 @@ class _SaleDetailsDialogState extends State<_SaleDetailsDialog> {
     if (reason == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      await widget.repository.voidSale(
-        widget.sale.id,
-        widget.currentUser.id,
-        reason,
+      final done = await runVoidWithRefundConfirmation(
+        context,
+        (refundConfirmed) => widget.repository.voidSale(
+          widget.sale.id,
+          widget.currentUser.id,
+          reason,
+          refundConfirmed: refundConfirmed,
+        ),
       );
+      if (!done) {
+        if (mounted) setState(() => _busy = false);
+        return;
+      }
       widget.onChanged?.call();
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
@@ -134,11 +143,19 @@ class _SaleDetailsDialogState extends State<_SaleDetailsDialog> {
                 _detailRow('Customer', sale.customerName!),
               _detailRow(
                 'Payment',
-                sale.paymentMethod == 'CASH'
-                    ? 'Cash'
-                    : sale.paymentMethod == 'LOAN'
-                    ? 'Loan'
-                    : 'Bank Transfer',
+                // CR-13: show the split a MIXED sale actually took, not just
+                // its header. Falls back to the header wording when the sale
+                // predates sale_payments.
+                SaleTender.describe(
+                  sale.paymentMethod,
+                  [
+                    for (final p in sale.payments)
+                      (
+                        method: p.method,
+                        amountMinorUnits: p.amountMinorUnits,
+                      ),
+                  ],
+                ),
               ),
               _detailRow('Status', isVoided ? 'Voided' : 'Completed'),
               const Divider(),

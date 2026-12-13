@@ -7,13 +7,13 @@ Authoritative source: `docs/DATABASE.md`,
 
 ## Rules
 
-- `LocalDatabase.schemaVersion = 23` is the ONLY schema version definition.
+- `LocalDatabase.schemaVersion = 44` is the ONLY schema version definition.
 - Schema changes happen exclusively through `_onUpgrade` migrations in
   `local_database.dart` — additive, guarded (`PRAGMA table_info` checks), and
   atomic (the whole upgrade runs in one transaction and rolls back cleanly).
 - Never edit an applied migration; add a new versioned step.
 - Server schema changes go only in `backend/supabase/migrations/` — never in
-  `docs/*.sql` or ad-hoc queries.
+  ad-hoc SQL files or ad-hoc queries.
 - Backup/export (`DataExporter`/`DataImporter` in `pos_local_engine`) must keep
   working across versions; restore writes a recovery snapshot first and runs
   `PRAGMA foreign_key_check` before commit.

@@ -30,16 +30,27 @@ class StoresScreen extends StatefulWidget {
 }
 
 class StoresScreenState extends State<StoresScreen> {
-  late Future<List<Store>> _future;
+  late Future<_StoresData> _future;
 
   @override
   void initState() {
     super.initState();
-    _future = widget.repository.getStores();
+    _future = _load();
+  }
+
+  Future<_StoresData> _load() async {
+    final results = await Future.wait([
+      widget.repository.getStores(),
+      widget.repository.getInventory(),
+    ]);
+    return _StoresData(
+      stores: results[0] as List<Store>,
+      items: results[1] as List<InventoryItem>,
+    );
   }
 
   void refresh() {
-    final future = widget.repository.getStores();
+    final future = _load();
     setState(() {
       _future = future;
     });
@@ -60,7 +71,9 @@ class StoresScreenState extends State<StoresScreen> {
   Future<void> _createStore() async {
     final name = await showDialog<String>(
       context: context,
-      builder: (_) => const _NewStoreDialog(),
+      builder: (dialogContext) => _NewStoreDialog(
+        existingNames: _lastStores.map((s) => s.name).toList(),
+      ),
     );
     if (name == null || !mounted) return;
     try {
@@ -70,6 +83,35 @@ class StoresScreenState extends State<StoresScreen> {
       _snack('Store created.');
     } catch (e) {
       _snack('$e', isError: true);
+    }
+  }
+
+  /// Last loaded store list — lets the create dialog reject duplicates and
+  /// casing collisions before they reach the repository.
+  List<Store> _lastStores = const [];
+
+  Future<void> _setAutoPicklist(Store store, bool enabled) async {
+    final repository = widget.repository;
+    if (repository is! StorePosConfigurationRepository) {
+      _snack('Store POS configuration is unavailable.', isError: true);
+      return;
+    }
+    try {
+      final configuration = repository as StorePosConfigurationRepository;
+      await configuration.setStoreAutoPicklistAsOwner(
+        store.id,
+        enabled,
+        userId: widget.currentUserId,
+      );
+      widget.onDataChanged?.call();
+      refresh();
+      _snack(
+        enabled
+            ? 'Auto picklist enabled for ${store.name}.'
+            : 'Auto picklist disabled for ${store.name}.',
+      );
+    } catch (error) {
+      _snack('$error', isError: true);
     }
   }
 
@@ -96,6 +138,45 @@ class StoresScreenState extends State<StoresScreen> {
     } catch (error) {
       _snack('$error', isError: true);
     }
+  }
+
+  Widget _storeToggles(Store store) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'POS deduct',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 11),
+            ),
+            Switch(
+              value: store.posDirectDeduction,
+              onChanged: (value) => _setPosDeduction(store, value),
+              activeThumbColor: AppDesign.accent,
+            ),
+          ],
+        ),
+        if (store.posDirectDeduction) ...[
+          const SizedBox(height: 4),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Auto picklist',
+                style: TextStyle(color: AppDesign.textLo, fontSize: 11),
+              ),
+              Switch(
+                value: store.autoPicklist,
+                onChanged: (value) => _setAutoPicklist(store, value),
+                activeThumbColor: AppDesign.accent,
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
   }
 
   Future<void> _deleteStore(Store store) async {
@@ -132,6 +213,29 @@ class StoresScreenState extends State<StoresScreen> {
     } catch (e) {
       _snack('$e', isError: true);
     }
+  }
+
+  /// Products with a stock row at [storeId] — drives the per-store stats
+  /// line and the delete guard (deletion allowed only when every on-hand is 0).
+  int _stockedProductCount(_StoresData data, String storeId) {
+    var count = 0;
+    for (final item in data.items) {
+      if (item.stocks.any((s) => s.storeId == storeId)) count++;
+    }
+    return count;
+  }
+
+  /// True when every product's on-hand at [storeId] is zero — the
+  /// deletion rule matches the repository's check.
+  bool _hasNonZeroStock(_StoresData data, String storeId) {
+    for (final item in data.items) {
+      final stock = item.stocks.firstWhere(
+        (s) => s.storeId == storeId,
+        orElse: () => item.stocks.first,
+      );
+      if (stock.onHandMilliunits != 0) return true;
+    }
+    return false;
   }
 
   @override
@@ -196,7 +300,7 @@ class StoresScreenState extends State<StoresScreen> {
               ),
             ),
             Expanded(
-              child: FutureBuilder<List<Store>>(
+              child: FutureBuilder<_StoresData>(
                 future: _future,
                 builder: (context, snapshot) {
                   if (snapshot.connectionState != ConnectionState.done) {
@@ -214,7 +318,9 @@ class StoresScreenState extends State<StoresScreen> {
                       ),
                     );
                   }
-                  final stores = snapshot.data ?? const <Store>[];
+                  final data = snapshot.data!;
+                  _lastStores = data.stores;
+                  final stores = data.stores;
                   if (stores.isEmpty) {
                     return Center(
                       child: Padding(
@@ -252,6 +358,9 @@ class StoresScreenState extends State<StoresScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (context, i) {
                       final store = stores[i];
+                      final stocked = _stockedProductCount(data, store.id);
+                      final hasNonZero = _hasNonZeroStock(data, store.id);
+                      final deletable = !hasNonZero;
                       return Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 16,
@@ -265,54 +374,82 @@ class StoresScreenState extends State<StoresScreen> {
                           border: Border.all(color: AppDesign.stroke),
                           boxShadow: AppDesign.cardShadow(),
                         ),
-                        child: Row(
-                          children: [
-                            IconChip(icon: CupertinoIcons.bag, size: 40),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    store.name,
-                                    style: TextStyle(
-                                      color: AppDesign.textHi,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                        // On a narrow phone the switches move under the store
+                        // name instead of squeezing it off the card.
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final narrow =
+                                constraints.maxWidth <
+                                MediaQuery.textScalerOf(context).scale(300);
+                            final row = Row(
+                              children: [
+                                IconChip(icon: CupertinoIcons.bag, size: 40),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        store.name,
+                                        style: TextStyle(
+                                          color: AppDesign.textHi,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        [
+                                          stocked == 0
+                                              ? 'Empty'
+                                              : '$stocked '
+                                                    'product${stocked == 1 ? '' : 's'} stocked',
+                                          store.posDirectDeduction
+                                              ? 'POS deducts stock'
+                                              : 'No automatic POS deduction',
+                                          store.autoPicklist
+                                              ? 'Auto picklist'
+                                              : '',
+                                        ].where((s) => s.isNotEmpty).join(' · '),
+                                        style: TextStyle(
+                                          color: AppDesign.textLo,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    store.posDirectDeduction
-                                        ? 'Direct POS deduction'
-                                        : 'No automatic POS deduction',
-                                    style: TextStyle(
-                                      color: AppDesign.textLo,
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (widget.canManagePosDeduction)
-                              Switch(
-                                value: store.posDirectDeduction,
-                                onChanged: (value) =>
-                                    _setPosDeduction(store, value),
-                                activeThumbColor: AppDesign.accent,
-                              ),
-                            Pressable(
-                              onTap: () => _deleteStore(store),
-                              child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Icon(
-                                  CupertinoIcons.trash,
-                                  size: 18,
-                                  color: AppDesign.danger,
                                 ),
-                              ),
-                            ),
-                          ],
+                                if (widget.canManagePosDeduction && !narrow)
+                                  _storeToggles(store),
+                                Tooltip(
+                                  message: deletable ? 'Delete store' : 'Remove all stock before deleting (zero is okay)',
+                                  child: Pressable(
+                                    onTap: deletable
+                                        ? () => _deleteStore(store)
+                                        : null,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: Icon(
+                                        CupertinoIcons.trash,
+                                        size: 18,
+                                        color: deletable
+                                            ? AppDesign.danger
+                                            : AppDesign.textFaint,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                            if (!narrow || !widget.canManagePosDeduction) {
+                              return row;
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [row, _storeToggles(store)],
+                            );
+                          },
                         ),
                       );
                     },
@@ -327,10 +464,18 @@ class StoresScreenState extends State<StoresScreen> {
   }
 }
 
+class _StoresData {
+  final List<Store> stores;
+  final List<InventoryItem> items;
+  const _StoresData({required this.stores, required this.items});
+}
+
 /// Owns the store-name controller so it is disposed with the dialog route,
 /// not while the field is still tearing down after `showDialog` returns.
+/// Validates a non-empty, non-duplicate name before it can be submitted.
 class _NewStoreDialog extends StatefulWidget {
-  const _NewStoreDialog();
+  final List<String> existingNames;
+  const _NewStoreDialog({required this.existingNames});
 
   @override
   State<_NewStoreDialog> createState() => _NewStoreDialogState();
@@ -338,6 +483,7 @@ class _NewStoreDialog extends StatefulWidget {
 
 class _NewStoreDialogState extends State<_NewStoreDialog> {
   final TextEditingController _controller = TextEditingController();
+  String? _error;
 
   @override
   void dispose() {
@@ -345,21 +491,49 @@ class _NewStoreDialogState extends State<_NewStoreDialog> {
     super.dispose();
   }
 
+  String? _validate(String raw) {
+    final name = raw.trim();
+    if (name.isEmpty) return 'Enter a store name.';
+    final lowered = name.toLowerCase();
+    if (widget.existingNames.any((n) => n.trim().toLowerCase() == lowered)) {
+      return 'A store with that name already exists.';
+    }
+    return null;
+  }
+
+  void _submit() {
+    final error = _validate(_controller.text);
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+    Navigator.pop(context, _controller.text.trim());
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       backgroundColor: AppDesign.card,
       title: Text('New store', style: TextStyle(color: AppDesign.textHi)),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        textCapitalization: TextCapitalization.words,
-        style: TextStyle(color: AppDesign.textHi),
-        decoration: InputDecoration(
-          hintText: 'Store name',
-          hintStyle: TextStyle(color: AppDesign.textFaint),
-        ),
-        onSubmitted: (v) => Navigator.pop(context, v),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            style: TextStyle(color: AppDesign.textHi),
+            decoration: InputDecoration(
+              hintText: 'Store name',
+              hintStyle: TextStyle(color: AppDesign.textFaint),
+              errorText: _error,
+            ),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
       ),
       actions: [
         TextButton(
@@ -367,7 +541,7 @@ class _NewStoreDialogState extends State<_NewStoreDialog> {
           child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
         ),
         TextButton(
-          onPressed: () => Navigator.pop(context, _controller.text),
+          onPressed: _submit,
           child: Text('Save', style: TextStyle(color: AppDesign.accent)),
         ),
       ],

@@ -1,7 +1,7 @@
-# Database Schema (SQLite, schema version 34)
+# Database Schema (SQLite, schema version 43)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
-> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v34
+> timestamped migrations under `backend/supabase/migrations/`. SQLite schema v43
 > includes the inventory foundation, fail-closed direct-POS store eligibility,
 > sale-line store snapshots, non-negative stock guards, the durable POS stock
 > movement ledger, the cloud-authoritative stock baseline with pending/applied/
@@ -54,6 +54,7 @@ Deleting an account is a two-step, owner-only action. An account that never reco
 - `weight_text` TEXT (nullable) — free-form weight specification (e.g., "500g", "1kg")
 - `description_text` TEXT (nullable) — free-form product description
 - `image_id` TEXT (nullable) — stable image identity for the composite PK; nullable — products without a photo carry no image row
+- `pack_units_json` TEXT (nullable, v37; semantics v38) — JSON array of smaller sub-units ordered biggest → smallest (`{unit, factor_milliunits, price_minor_units?}`), where each factor is how many of that unit fit inside the unit directly above (×1000) and the optional price is the sell price per that unit (absent = proportional share of the biggest-unit price). `unit` is the biggest unit and prices are quoted per it; every stored quantity is counted in the smallest unit (the last pack entry, or `unit` when no packs exist). Changing the sizes on a stocked product keeps the biggest-unit count: balances and reorder thresholds are rescaled through posted `ADJUSTMENT` stock operations (owner decision 2026-12-13; see `docs/CLOUD_SYNC.md`)
 - `is_active` INTEGER, `created_at`, `updated_at`
 
 Fresh installs carry `code` as NOT NULL (every create path sets it); the nullability difference on upgraded databases is invisible to the app because every pre-v34 row is backfilled with its `id` at migration time.
@@ -166,14 +167,15 @@ A partial unique index (`one_open_shift`) plus insert/update triggers enforce at
 
 - `id` TEXT PK, `receipt_number` TEXT UNIQUE (`REC-YYYYMMDD-NNNN`, sequential per day)
 - `cashier_id` FK -> users, `device_id` FK -> devices, `shift_id` FK -> shifts
-- `customer_name`, `payment_method` (`CASH`/`BANK`/`LOAN`). `LOAN` is recorded in history but collects no money, so it is excluded from the dashboard revenue, the reports aggregates and the register drawer math (only `CASH` feeds the drawer; `BANK`/`LOAN` never do).
+- `customer_name` TEXT free text, `customer_id` TEXT (v36) — links the sale's loan portion to a `pos_customers` receivables record; null for walk-in sales
+- `payment_method` (`CASH`/`BANK`/`LOAN`/`MIXED`). The header names the shape of the sale; the actual tenders live in `sale_payments` (v35). `LOAN`/`MIXED` leave money outstanding as customer credit and are excluded from the dashboard revenue, the reports aggregates and the register drawer math; only `CASH`/`BANK` tenders feed those figures.
 - `subtotal_minor_units`, `discount_minor_units`, `total_minor_units`
 - `amount_paid_minor_units`, `change_minor_units`
 - `status` (`COMPLETED`/`VOIDED`), `void_reason`, `voided_at`, `voided_by`, `voided_shift_id`
 - `created_at` TEXT NOT NULL (local wall clock when recorded, converted to UTC for cloud sync)
 - `synced_at` TEXT (when the sale was last pulled from cloud)
 
-**Important Note**: Offline sales are recorded with the real transaction time from `DateTime.now()` in the native application layer. When these sales are synced to the cloud, timestamps are converted to UTC format using `timestampsToUtc()`. The sync gateway transports these timestamps unchanged — it does not modify business logic timestamps.
+**Important Note**: Offline sales are recorded with the real transaction time from `DateTime.now()` in the native application layer. Every outbox payload is converted to UTC on enqueue (`SyncOutbox.payloadTimestampsToUtc`, which applies `timestampsToUtc()` to each row; a bare calendar date is left as is). On the cloud, `pos_sync_apply` books the sale and then restamps it, its `sale_payments` rows, and synced cash movements with the till's `created_at`, clamped to [cloud time − 7 days, cloud time + 10 minutes] (`20270108000000_sync_business_time.sql`, BIZ-01). A sale made offline on day D therefore reports on day D everywhere. A replayed push keeps the first booking time; a missing or unreadable device time keeps the cloud time; browser (`pos-api`) sales are booked live with the cloud time. Stock movements and audit rows keep the time the cloud recorded them.
 
 Voids are soft deletes. `voided_shift_id` attributes the cash refund to the shift that was open when the void happened; refunds fall back to the original `shift_id` for legacy voids.
 
@@ -195,9 +197,13 @@ A pending request leaves the sale `COMPLETED` and does not touch revenue or the 
 - `id` TEXT PK, `sale_id` FK -> sales ON DELETE CASCADE
 - `product_id` TEXT (catalog ID, or `MANUAL` for free-form items)
 - `stock_store_id` TEXT nullable — original store selected for an inventory-linked line; null for manual and historical rows
+
+> **Write rule (POS checkout modernization):** `SqfliteSaleRepository.saveSale` now rejects *new* sale lines whose `product_id` is empty/`MANUAL`, whose `stock_store_id` is null, whose billing quantity is missing or non-positive, whose prices/discounts/totals are negative, or whose `line_total` does not equal `price × qty − discount` in integer minor units. Stock sufficiency is enforced separately by the conditional `store_inventory` UPDATE inside the same transaction (insufficient stock aborts the whole sale). Historical `MANUAL`/null-store rows are never re-validated on read, restore, or sync — they remain valid reporting data.
+
 - `product_name_snapshot`, `unit_price_snapshot_minor_units`
 - `quantity_text` TEXT NOT NULL — the operator's exact wording (e.g. `"2 boxes and 1 piece"), never parsed for billing
-- `billing_quantity_milliunits` INTEGER NULL — the numeric quantity actually charged (milliunits); `NULL` when the line is billed by a manual amount instead of a quantity
+- `billing_quantity_milliunits` INTEGER NULL — the numeric quantity actually charged, in milliunits of the *billed* unit (v37/v38: the biggest unit or a smaller pack unit); `NULL` when the line is billed by a manual amount instead of a quantity
+- `unit_factor_milliunits` INTEGER NULL (v37) — smallest-unit milliunits inside 1000 billed milliunits (a carton of 12 pieces billed as cartons = `12000`); `NULL`/`1000` means the line was billed in the smallest unit. Stock deduction multiplies billing qty × factor to get stock milliunits
 - `line_discount_minor_units`, `line_total_minor_units`
 - `notes` TEXT — free-text remark on the line
 
@@ -259,6 +265,35 @@ Finance entries are completely separate from sales: completing one never affects
 
 - `id` TEXT PK, `purchase_id` FK -> direct_purchases ON DELETE CASCADE, `product_id` FK -> products, `product_name` TEXT NOT NULL, `unit` TEXT NOT NULL, `quantity_milliunits` INTEGER NOT NULL, `unit_cost_minor_units` INTEGER NOT NULL, `line_no` INTEGER NOT NULL, `created_at`, `updated_at`
 
+### `sale_payments` (v35)
+
+The tender split behind every sale. One row per payment method actually used; a legacy sale with no rows falls back to its header `payment_method` for reporting.
+
+- `id` TEXT PK, `sale_id` FK -> sales ON DELETE CASCADE
+- `method` TEXT (`CASH`/`BANK`/`LOAN`)
+- `amount_minor_units` INTEGER NOT NULL (> 0)
+- `created_at` TEXT NOT NULL
+
+Invariants enforced by `SqfliteSaleRepository._validatePayments`: amounts are positive, methods are distinct, the rows sum exactly to `sales.total_minor_units`, and the derived method (`deriveSalePaymentMethod`: none collected → `LOAN`, one tender → `CASH`/`BANK`, otherwise `MIXED`) matches the header. For `MIXED`, `amount_paid` must equal the cash+bank tenders with zero change; the single-tender methods keep the legacy flat-field rules.
+
+### `pos_customers` (v36)
+
+The till-side receivables directory — distinct from the tenant `customers` table and from `picklist_customers`.
+
+- `id` TEXT PK, `name` TEXT NOT NULL, `phone` TEXT, `notes` TEXT
+- `created_at`, `updated_at`, `deleted_at` (soft delete — history survives)
+
+### `credit_repayments` (v36)
+
+Append-only debt-collection ledger. A customer's balance is always derived: `SUM(LOAN sale_payments on COMPLETED sales) − SUM(cash+bank here)`; nothing stores a running total. A row with id `refund:<sale id>` (schema v44) is a refund paid out when a part-repaid credit sale was voided: its amounts are negative, and it is written by the void itself, never queued for sync.
+
+- `id` TEXT PK, `customer_id` FK -> pos_customers
+- `cash_minor_units`, `bank_minor_units` INTEGER NOT NULL (both ≥ 0 with a positive sum; both ≤ 0 with a negative sum only for a `refund:` id)
+- `note` TEXT, `shift_id` FK -> shifts (cash attribution), `created_by` FK -> users
+- `created_at` TEXT NOT NULL
+
+`SqfliteCreditRepository.recordRepayment` validates in one transaction: customer exists and is not deleted, split is positive, amount does not exceed the outstanding balance, shift exists. It writes the row plus an outbox entry and an audit row atomically.
+
 ### `product_categories` (v34)
 
 - `id` TEXT PK
@@ -303,6 +338,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - `id` TEXT PK, `entity_type` TEXT (`sale`, `shift`, `cash_movement`, `void_request`, `user`, `product`, `finance_category`, `finance_entry`, `picklist`, `picklist_item`, `store`, `store_inventory`, `product_image`, `stock_operation`, `supplier`, `purchase_order`, `purchase_receipt`, `product_category`), `entity_id` TEXT
 - `operation` TEXT (`UPSERT`/`DELETE`), `payload` TEXT (serialized aggregate: the row plus any children)
 - `created_at` TEXT, `synced_at` TEXT (null until acknowledged), `status` TEXT (`pending`/`quarantined`), `last_error` TEXT, `quarantined_at` TEXT
+- `next_attempt_at` TEXT (UTC, second precision; null = send now) and `attempt_count` INTEGER NOT NULL DEFAULT 0 (schema v43, SYNC-06): a row the server deferred is skipped until `next_attempt_at`, which moves out by min(2^attempt_count, 60) minutes per deferral. `last_error` then holds the deferral reason shown as "N waiting: reason" on the Settings sync tile. Pending rows are read oldest first with `id` as the tie-break.
 - Appended **inside the same transaction** as the corresponding business write. The configured cloud sync backend drains pending rows; a confirmed apply is acknowledged, retryable/deferred rows remain queued, and permanent refusals are retained in quarantine for operator recovery. SQLite remains the operational source of truth for native tills. See `docs/CLOUD_SYNC.md`. The outbox itself is intentionally not included in JSON backups; a restore clears the local queue and sync cursors so the restored till reconciles from the beginning.
 
 ## Indexes
@@ -316,6 +352,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - `void_requests_sale_id`, `void_requests_status`
 - `sync_outbox_pending` (on `sync_outbox.synced_at`)
 - `sync_outbox_quarantined` (partial index on `sync_outbox.status = 'quarantined'`, schema v24)
+- `sync_outbox_next_attempt` (on `sync_outbox(next_attempt_at, created_at)`, schema v43)
 - `picklist_items_picklist_id` (on `picklist_items.picklist_id`)
 - `stores_pos_direct_deduction` (partial, live eligible stores)
 - `sale_items_stock_store_id`
@@ -331,7 +368,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `34`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `43`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -366,6 +403,19 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v32: procurement — `suppliers`, `purchase_orders`/`purchase_order_lines`, `purchase_receipts`/`purchase_receipt_lines`; `stock_operations.kind` gains `PURCHASE_RECEIPT` (header table rebuilt, rows preserved)
 - v33: direct purchases — `direct_purchases` + `direct_purchase_lines`, an immediate buy-and-stock transaction with no supplier and no purchase order; its stock effect rides a `PURCHASE_RECEIPT` stock operation written in the same transaction
 - v34: multi-image support — `product_images` rebuilt to composite PK `(product_id, image_id)` with legacy rows backfilled `image_id = 'primary'`, `sort_order = 0`; new `product_categories` table (id PK, name, archived, created_at, updated_at); `products.weight_text`, `description_text`, `code` (nullable-UNIQUE backfilled with row id), `image_id` (nullable); `stores.code` (nullable, backfilled with row id) plus partial unique index `stores_code_unique`
+- v35: mixed payments — `sale_payments` child table (id, sale_id, method, amount_minor_units, created_at) so one sale can split Cash/Bank/Loan; reporting and drawer math read tenders with a header fallback for pre-v35 rows
+- v36: customer credit — `sales.customer_id` (loan link), `pos_customers` receivables directory, `credit_repayments` append-only collection ledger with customer/shift/user foreign keys and indexes
+- v37: multi-unit selling — `products.pack_units_json` (extra sellable units with their base-unit factors) and `sale_items.unit_factor_milliunits` (per-line snapshot of how many base units one billed unit contains, so deduction stays correct if the product's packs change later)
+- v38: pack-unit semantics flip (pre-release correction) — `unit` becomes the biggest unit, `pack_units_json` entries become smaller sub-units chained downward (each factor = count per unit above ×1000), and all stored quantities are counted in the smallest unit; existing `pack_units_json` values are cleared because the v37 format is indistinguishable and never shipped
+- v39: direct-purchase lines may be billed in any configured unit — `direct_purchase_lines.unit_factor_milliunits` snapshots the billed-unit → smallest-unit conversion per line (NULL marks pre-multi-unit rows, always billed in the biggest unit)
+- v40: POS sale → warehouse picklist link — `stores.auto_picklist` (per-store opt-in: POS sales auto-generate a picklist) and `picklists.sale_id` (which sale an auto picklist fulfils; NULL for manual lists). Sale fulfilment is derived at read time from the completed picklist — no `sales` column needed, and the flag is consistent on every device because picklists sync. Web sales get the same list from `pos-api` (`auto:<sale id>`, added 2026-12-13).
+- v41: convergence fix — databases that reached v40 before `picklists.sale_id` was added to the same step re-run both v40 column guards idempotently so the picklists column is guaranteed present. Fresh installs create the matching `picklists_sale_id` index so fresh and upgraded schemas carry the same index set
+- v42: stock-ledger damage repair (DB-01) — the v31 `stock_movements` rebuild renamed the table and dropped it, which (a) rewrote `inventory_stock_adjustments.movement_id` onto the temporary `stock_movements_v28` name and (b) took the four movement indexes and both movement triggers with the dropped table. Two things changed:
+  - **The v31 step no longer causes the damage.** `PRAGMA legacy_alter_table` does **not** stop SQLite rewriting `REFERENCES` clauses on `ALTER TABLE ... RENAME` (verified on SQLite 3.53.1) and does not keep indexes/triggers alive across the drop, so the rebuild now (1) rebuilds `inventory_stock_adjustments` from the fresh-install DDL when its foreign key names `stock_movements_v28` — before the old table is dropped, otherwise the drop aborts on the dependent rows — and (2) recreates any missing movement index/trigger after the drop, because `_createStockMovementSchema`'s `CREATE INDEX IF NOT EXISTS` statements are skipped while the originals still hang off the renamed table.
+  - **Already-damaged installs are repaired** by the `<42` step, which detects both conditions before acting (`sqlite_master` for the indexes/triggers, `sqlite_master.sql` of `inventory_stock_adjustments` for the foreign key) and does nothing on a healthy database. The step is idempotent.
+  - Fixtures: `test/fixtures/database/v30/` (real v30 from `f74cd12`, one sale movement and one adjustment row) and `test/fixtures/database/v31_damaged/` (that file with the pre-fix v31 rebuild applied) are exercised by `stock_ledger_repair_fixture_test.dart`.
+- v44: void refunds — `credit_repayments` is rebuilt (old table renamed away, fresh DDL created, rows copied, index recreated; skipped when already rebuilt) so its CHECK allows a negative row only when the id is `refund:<sale id>`. A void of a credit sale the customer already partly repaid refunds the excess this way after the owner confirms twice (owner decision 2026-12-13); ordinary collections must still be positive.
+- v43: outbox backoff (SYNC-06) — adds `sync_outbox.next_attempt_at` and `attempt_count` (guarded by `PRAGMA table_info`) and the `sync_outbox_next_attempt` index; fresh installs create them in `CREATE TABLE`. Existing rows keep `attempt_count = 0` and are sent as before.
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -373,7 +423,7 @@ created the table) was repaired by gating each index on verified table
 existence inside `_createIndexesAndTriggers`; deferred indexes are created by
 the later step that creates their table, all inside the same atomic
 transaction. `frontend/test/core/database/historical_fixture_migration_test.dart`
-exercises every shipped schema version — v2 through v33 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
+exercises every shipped schema version — v2 through v35 plus the reconstructed v5 (v1 predates the first commit; v7, v11, v18, v23 were never released as a schemaVersion) (v1 predates the first commit; v5 is a documented reconstruction) — via genuine and reconstructed fixture files.
 
 **Downgrade protection:** if the on-disk `user_version` is newer than this
 build's `schemaVersion`, the open is refused with
@@ -399,13 +449,14 @@ the worker can run under the plain Dart VM.
 
 **Native platforms:** `frontend/integration_test/database_migration_test.dart`
 runs the same upgrade/downgrade checks through the real sqflite plugin.
-CI jobs `android-database` (emulator) and `ios-database` (macOS simulator)
-were added to `.github/workflows/ci.yml`; their first execution results are
-recorded in `docs/architecture/verification-history.md`.
+The CI job `android-database` (emulator) runs it on every push; results are
+recorded in `docs/architecture/verification-history.md`. The app ships on
+Windows, Android and the web only; the iOS project and its `ios-database` job
+were removed on 2026-12-13.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through 34 are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (44) are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
 Schema v25 added the inventory foundation; v26 added photo update timestamps;
@@ -429,9 +480,29 @@ missing any of these keys is rejected, while pre-v34 backups restore them
 empty (the `product_images` rebuild is guarded — if the table was absent in
 the backup it is created empty on fresh installs).
 
+**Procurement (DB-02/DB-03, schema v32 tables):** the exporter now carries
+`suppliers`, `purchase_orders`, `purchase_order_lines`, `purchase_receipts`
+and `purchase_receipt_lines`, and `product_images.sort_order` when the column
+exists. The importer deletes them children-first (`purchase_receipt_lines`,
+`purchase_receipts`, `purchase_order_lines`, `purchase_orders`, `suppliers`)
+before the stores/products/users they reference, and inserts them
+parents-first. A v32-or-later backup missing any of the five keys is rejected;
+a pre-v32 backup restores them empty. Restoring onto a device that already has
+a supplier used to fail on the supplier foreign key (the replace deleted
+stores, products and users while purchase rows still referenced them) and roll
+the whole restore back; that ordering is what fixes it. A pre-v38 backup has
+its `pack_units_json` cleared on restore, mirroring the v38 migration step
+(assumption A3): the v37 format is indistinguishable from the flipped one.
+
 ## Restore limitation (by design)
 
 The exporter strips licensing and device-identity secrets — `license_code`, `activation_code`, install/hardware UUIDs, and session material are never written to the backup. A restored installation must re-activate the device and users must log in again; this is intentional (Rule S3 in `docs/architecture/architecture-rules.md`) so a backup file cannot be used to clone a license onto another machine.
+
+After a successful restore (UI-04) the app stops its sync loop for the rest of
+the process, clears the saved sign-in session and replaces every screen with
+"Restore complete. Close and reopen the app." The running app holds caches,
+cursors and a session for the database that was just replaced, so it must be
+reopened before anything else is recorded or synced.
 
 ## Register cash math
 

@@ -63,6 +63,7 @@ flutter build web --release -t lib/main_web.dart
 ```
 
 Expected:
+
 - Analyze exits with code 0 and no errors.
 - Flutter tests finish with no failures.
 - The web release build completes successfully.
@@ -109,6 +110,7 @@ For each case, record **PASS**, **FAIL**, or **BLOCKED** and the observed result
 4. Close the application normally and reopen it.
 
 Expected:
+
 - No crash, blank screen, stuck loading indicator, or database error.
 - The owner can navigate to permitted screens.
 - The account and locally saved test data remain after a normal restart.
@@ -117,28 +119,32 @@ Expected:
 
 1. Save a product named `Test Flour 50kg`.
 2. Try to create another product named `test flour 50KG`.
-3. Try again with leading/trailing spaces: `  Test Flour 50kg  `.
+3. Try again with leading/trailing spaces: "  Test Flour 50kg  ".
 4. Edit the original product without changing its name.
 5. Rename it to a genuinely new name.
 
 Expected:
+
 - The case-insensitive duplicate and whitespace duplicate are rejected with a clear message.
 - Saving the original product with its own name still works.
 - A genuinely new name can be saved.
 - No duplicate appears after navigating away and returning.
 
-### QA-03 — Manual negotiated-price sale
+### QA-03 — Negotiated-price sale
 
-Manual line entry is intentional for wholesale transactions where the price is negotiated at the counter.
+> **Updated for the inventory-only checkout:** new sales can no longer contain free-typed manual lines — every line must be a product stocked in the selected store. Run this case with catalogue products and negotiated unit prices instead of manual items. Manual-item sales still exist as *historical* records: verify those still display correctly in Sales History and reports, but do not attempt to create a new one.
+
+Wholesale transactions still negotiate price at the counter; the unit price field on each line remains editable.
 
 1. Open a shift.
-2. Create a sale with a manual item, a descriptive name, a quantity and a negotiated unit price.
+2. Create a sale with a stocked product, a negotiated unit price and a quantity.
 3. Check the line total and sale total before payment.
 4. Complete one cash sale and one bank/transfer sale using test data.
 5. Open Sales History and view each receipt.
 
 Expected:
-- The manual description, quantity, negotiated price and calculated total are preserved.
+
+- The product description, quantity, negotiated price and calculated total are preserved.
 - Cash and bank/transfer payment methods are recorded correctly.
 - Receipt number, date, line details, totals and payment method match the completed sale.
 - No item or payment is duplicated after returning to the POS screen.
@@ -154,6 +160,7 @@ Expected:
 7. Repeat on a new disposable shift with a deliberate small discrepancy.
 
 Expected:
+
 - Only cash transactions affect expected drawer cash.
 - Bank/transfer sales do not increase drawer cash.
 - Deposits increase cash; withdrawals/expenses decrease cash.
@@ -174,6 +181,7 @@ Run this only with an owner account, a disposable database, and an open shift.
 6. Reopen the cash movement history and shift summary.
 
 Expected:
+
 - Completing the cash collection creates one linked DEPOSIT of ETB 100.
 - Deleting the completed entry creates one linked WITHDRAWAL of ETB 100.
 - The finance entry is marked deleted only after the reversal is written.
@@ -190,6 +198,7 @@ If deletion is blocked because the linked deposit is missing, ambiguous, duplica
 3. Inspect the finance history and cash movement history.
 
 Expected:
+
 - The finance entry shows the selected payment method and completed status.
 - A non-cash collection does not create a cash drawer deposit.
 - Totals in the finance screen and register remain consistent.
@@ -206,6 +215,7 @@ If the UI does not offer a non-cash collection method, mark this case BLOCKED ra
 6. Reopen the warehouse list.
 
 Expected:
+
 - Customer, picklist, requested quantity, taken quantity and item details persist.
 - Partially fulfilled items remain distinguishable from untouched items.
 - Deleted/soft-deleted records behave consistently with the UI's deletion model.
@@ -222,6 +232,7 @@ Use a disposable test profile and confirm you know where its backup file is save
 5. Reopen the warehouse and finance screens.
 
 Expected:
+
 - The restored backup's picklists, picklist items, customer directory and soft-delete state are preserved.
 - The sentinel picklist created after the backup is removed by the restore.
 - Sales, finance and register business records represented in the backup remain present.
@@ -243,6 +254,7 @@ Older v20–v24 backup files from before the picklist-export fix may not contain
 6. Revoke the feature and repeat.
 
 Expected:
+
 - Restricted features/actions are denied, not merely hidden from navigation.
 - A granted feature becomes usable.
 - Revoking a feature removes access after the account receives the updated permissions.
@@ -256,6 +268,7 @@ Expected:
 4. Inspect the same records.
 
 Expected:
+
 - Completed records remain present and are not duplicated.
 - The shift state is coherent.
 - No database corruption, migration loop or unexplained sign-out occurs.
@@ -273,6 +286,7 @@ This requires a dedicated staging tenant and a second separately registered test
 7. Wait for the sync status to recover, then check device B and the cloud-backed views.
 
 Expected:
+
 - Offline transactions remain visible locally and are not lost.
 - Failed/deferred sync records remain queued rather than being falsely marked synced.
 - Reconnection drains the queue without duplicate sales or cash movements.
@@ -292,6 +306,7 @@ This is an advanced test. Do not use the only copy of any shop database.
 5. Close and reopen the app; inspect the same records again.
 
 Expected:
+
 - Upgrade completes once without a crash or repeated migration.
 - Records and foreign-key relationships remain intact.
 - A pre-migration backup is created where the environment permits it.
@@ -307,6 +322,7 @@ Run with the actual target shop hardware, but with test data.
 4. Test the cash drawer only if the intended printer/drawer setup is connected and configured.
 
 Expected:
+
 - Receipt details match the sale exactly.
 - Printer output is readable and not clipped.
 - Scanner input is entered once, in the intended field.
@@ -316,19 +332,53 @@ Mark unavailable hardware cases BLOCKED; do not infer success.
 
 ### QA-14 — Short stability/soak test
 
-1. On the disposable test setup, perform a sequence of at least 20 mixed cash/bank/manual-item sales.
+1. On the disposable test setup, perform a sequence of at least 20 mixed cash/bank sales across multiple stocked products and stores.
 2. Between sales, navigate between POS, Register, History, Finance and Warehouse.
 3. Close/reopen once during the session.
 4. Compare sale count, receipt sequence, cash expected and item totals at the end.
 
 Expected:
+
 - No crash, frozen screen, duplicate receipt, lost sale or unexplained total drift.
 - All completed records remain visible.
 - Any sync failure is visible and the unsynced rows remain queued.
 
+### QA-15 — Mixed payments and customer credit
+
+1. Record a sale where Cash received + Bank transfer is less than the total; confirm the remainder shows as **Loan** and posting requires picking or creating a **credit customer**.
+2. Open the **Credit** tab: the customer appears with the loan amount as outstanding.
+3. Record a repayment split across Cash and Bank; confirm the outstanding balance drops by the collected amount and the repayment appears in the customer's history.
+4. Try a repayment larger than the outstanding balance — it must be refused.
+5. Check the Register drawer: only the cash portions of sales and repayments count; bank and loan never do.
+6. Check Reports/Dashboard: revenue counts only collected tenders (cash + bank), not the loan portion.
+
+Expected:
+
+- A sale can be paid by any Cash/Bank/Loan combination in one transaction.
+- Customer balances always equal loan tenders on completed sales minus repayments; voided sales drop out automatically.
+- Repayments are append-only — there is no edit or delete.
+- The Credit tab lists only customers with an outstanding balance — a fully repaid customer disappears from the list but their repayment history is preserved.
+
+### QA-16 — Multi-unit selling
+
+1. In Inventory, create a product whose main unit is the biggest (e.g. `Carton`) and add smaller units under **Smaller Units** — e.g. `Pack` = `12` per Carton, then `Piece` = `10` per Pack. Give `Piece` its own price (e.g. `2`) and leave `Pack` blank to test auto-pricing. Finish and reopen the product to confirm the chain and prices persisted. Enter opening stock in Cartons and confirm it lands as the equivalent piece count.
+2. On the POS, pick that product in a store that has stock. Confirm a **Unit** column appears on the line listing Carton / Pack / Piece biggest → smallest with each unit's price; switch it to `Piece` and confirm the price field shows the configured piece price, then switch to `Pack` and confirm it shows the proportional price.
+3. Sell 1 Carton at the auto-filled price; confirm stock drops by the full carton (12 packs = 120 pieces) and the Inventory screen shows the remaining stock as a biggest→smallest breakdown (e.g. `1 Carton + 30 Piece` for 150 pieces).
+4. Sell a mixed quantity in a smaller unit on a second line of the same product; confirm stock drops by the converted amount and the two lines' stock checks add up correctly.
+5. Check sale history: the carton line reads e.g. `1 Carton` while the piece line reads in pieces.
+6. Void the carton sale and confirm stock is restored by exactly what was deducted.
+7. Edit the product and change the unit chain; confirm previously completed sales still show their original unit and quantity in history.
+
+Expected:
+
+- The main unit is the biggest; each smaller-unit row records how many fit inside the unit above it. Products without smaller units show a plain (non-tappable) unit label.
+- Stock is always stored and deducted in the smallest unit regardless of the unit sold; totals and movement history render as a `1 Carton + 3 Piece`-style breakdown.
+- A quantity above stock in *any* unit combination on the same product blocks posting.
+
 ## 6. Tests already covered by automated CI
 
 The latest verified PR workflow passed:
+
 - Flutter analysis and **778 Flutter tests** (1 live sync-matrix test was skipped).
 - **82 Deno tests**.
 - Android database integration tests.
@@ -363,6 +413,7 @@ Do not send credentials, activation codes, license files, signing keys, or backu
 ## 8. Release decision
 
 Passing these manual cases is evidence for the tested environment only. A production rollout still requires:
+
 - A staging multi-device sync pass.
 - A verified production Supabase migration-history check and reviewed deployment.
 - A tested backup/restore procedure on a representative copy.

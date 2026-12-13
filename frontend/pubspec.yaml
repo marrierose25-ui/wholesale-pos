@@ -11,9 +11,6 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # build by specifying --build-name and --build-number, respectively.
 # In Android, build-name is used as versionName while build-number used as versionCode.
 # Read more about Android versioning at https://developer.android.com/studio/publish/versioning
-# In iOS, build-name is used as CFBundleShortVersionString while build-number is used as CFBundleVersion.
-# Read more about iOS versioning at
-# https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
 version: 1.0.0+3
@@ -70,7 +67,7 @@ dependencies:
   # so the licensing device fingerprint stays stable across an app uninstall.
   device_info_plus: ^13.3.0
   # Camera/gallery capture for the register's optional debit proof photos.
-  # Active on Android/iOS only; desktop and web pick files via file_selector.
+  # Active on Android only; desktop and web pick files via file_selector.
   image_picker: ^1.1.2
   # Pure-Dart image decode/resize/JPEG-encode. The web/PWA proof picker uses it
   # to compress a picked photo to a ledger-sized base64 JPEG (dart:ui has no
@@ -135,7 +132,7 @@ flutter:
   # https://flutter.dev/to/asset-from-package
 
   # Custom fonts. Declared as TTF because that is the format the Flutter
-  # engine loads on Android, Windows and iOS; woff2 only decodes on web, which
+  # engine loads on Android and Windows; woff2 only decodes on web, which
   # is why the same bundle would silently fall back to the platform default on
   # the till. The `assets/fonts/` directory must not be listed under `assets:`
   # as well, or every face is bundled twice.

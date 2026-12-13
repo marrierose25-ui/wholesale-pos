@@ -4,6 +4,8 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
+import '../../helpers/sale_fixtures.dart';
+
 void main() {
   late Database db;
   late SaleRepository repository;
@@ -64,6 +66,7 @@ void main() {
       'status': 'OPEN',
       'opened_at': DateTime.now().toIso8601String(),
     });
+    await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
     for (final (id, receipt) in [
       ('sale-remote-1', '${prefix}0001'),
       // The pull tags a receipt that clashed on the way in; the digits still
@@ -105,13 +108,11 @@ void main() {
         changeMinorUnits: 0,
         createdAt: DateTime.now(),
         items: [
-          SaleItem(
+          sellableSaleItem(
             id: 'item-1',
             saleId: 'sale-local-1',
-            productId: 'MANUAL',
-            productNameSnapshot: 'Sugar',
-            unitPriceSnapshotMinorUnits: 5000,
-            quantityText: '1',
+            productName: 'Sugar',
+            unitPriceMinorUnits: 5000,
             billingQuantityMilliunits: 1000,
             lineTotalMinorUnits: 5000,
           ),

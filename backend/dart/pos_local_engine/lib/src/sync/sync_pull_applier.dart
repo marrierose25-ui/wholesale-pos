@@ -5,6 +5,27 @@ import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 
+import 'stock_projection.dart';
+
+/// Where a page stopped because a child row's parent has not landed yet.
+///
+/// [table] is the cloud table being pulled, [index] the position of the
+/// first row that could not be applied, and [rowId] the orphan's id for
+/// strike logging. The rows before [index] are committed; the puller saves
+/// the cursor of the last applied row — never the page cursor — so the
+/// orphan is retried instead of skipped past.
+class SyncOrphanStop {
+  final String table;
+  final int index;
+  final String? rowId;
+
+  const SyncOrphanStop({
+    required this.table,
+    required this.index,
+    this.rowId,
+  });
+}
+
 /// What one page of cloud changes actually did to the local database.
 ///
 /// `skipped` counts rows the local schema refused — a receipt number this
@@ -14,6 +35,10 @@ import 'package:pos_contracts/pos_contracts.dart';
 class SyncApplyReport {
   final int sales;
   final int saleItems;
+
+  /// Payment allocation rows (`sale_payments`) pulled for mixed-payment
+  /// sales. Counted with the sale children, not the ledger headers.
+  final int salePayments;
   final int shifts;
   final int cashMovements;
   final int voidRequests;
@@ -67,11 +92,21 @@ class SyncApplyReport {
   /// Product categories applied from the cloud. Mutable master data — a
   /// rename or archive rides the upsert channel like products and stores.
   final int productCategories;
+
+  /// Customer credit applied from the cloud: the receivables directory
+  /// (mutable) and the append-only repayment ledger.
+  final int posCustomers;
+  final int creditRepayments;
   final int skipped;
+
+  /// Set when a child row's parent has not landed: the page committed only
+  /// the rows before it. Null when every row was handled.
+  final SyncOrphanStop? orphanStop;
 
   const SyncApplyReport({
     this.sales = 0,
     this.saleItems = 0,
+    this.salePayments = 0,
     this.shifts = 0,
     this.cashMovements = 0,
     this.voidRequests = 0,
@@ -95,7 +130,10 @@ class SyncApplyReport {
     this.inventoryStockAdjustments = 0,
     this.productImages = 0,
     this.productCategories = 0,
+    this.posCustomers = 0,
+    this.creditRepayments = 0,
     this.skipped = 0,
+    this.orphanStop,
   });
 
   static const SyncApplyReport empty = SyncApplyReport();
@@ -103,6 +141,7 @@ class SyncApplyReport {
   int get inserted =>
       sales +
       saleItems +
+      salePayments +
       shifts +
       cashMovements +
       voidRequests +
@@ -125,11 +164,14 @@ class SyncApplyReport {
       inventoryConflicts +
       inventoryStockAdjustments +
       productImages +
-      productCategories;
+      productCategories +
+      posCustomers +
+      creditRepayments;
 
   SyncApplyReport operator +(SyncApplyReport other) => SyncApplyReport(
     sales: sales + other.sales,
     saleItems: saleItems + other.saleItems,
+    salePayments: salePayments + other.salePayments,
     shifts: shifts + other.shifts,
     cashMovements: cashMovements + other.cashMovements,
     voidRequests: voidRequests + other.voidRequests,
@@ -154,6 +196,8 @@ class SyncApplyReport {
         inventoryStockAdjustments + other.inventoryStockAdjustments,
     productImages: productImages + other.productImages,
     productCategories: productCategories + other.productCategories,
+    posCustomers: posCustomers + other.posCustomers,
+    creditRepayments: creditRepayments + other.creditRepayments,
     skipped: skipped + other.skipped,
   );
 
@@ -195,7 +239,12 @@ class SyncApplyReport {
 class SyncPullApplier {
   final Database db;
 
-  const SyncPullApplier(this.db);
+  /// First missing-parent stop of the current [apply] call. Child appliers
+  /// set it through [_noteOrphan]; only the earliest table's stop is
+  /// reported, which is the one a single-table pull page can contain.
+  SyncOrphanStop? _orphanStop;
+
+  SyncPullApplier(this.db);
 
   /// Marker written into `users.password_hash` when the credential lives in the
   /// cloud pair instead. It is not a valid PBKDF2 string, so it can never match
@@ -214,9 +263,45 @@ class SyncPullApplier {
   static const String unknownShiftId = 'cloud-unknown-shift';
   static const String unknownDeviceId = 'cloud-unknown-device';
 
+  /// Records the first row whose parent has not landed and stops that
+  /// table's loop. The page still commits every row applied before it; the
+  /// puller then saves the cursor of the last applied row instead of the
+  /// page cursor, so this row is retried — never skipped past.
+  void _noteOrphan(String table, int index, Map<String, dynamic> row) {
+    _orphanStop ??= SyncOrphanStop(
+      table: table,
+      index: index,
+      rowId: _orphanRowLabel(row),
+    );
+  }
+
+  /// Identity of an orphan row for strike counting and logging. Single-key
+  /// tables use `id`; the multi-key tables (product_images, stocktake_lines)
+  /// have none, so their key columns stand in.
+  static String? _orphanRowLabel(Map<String, dynamic> row) {
+    final id = _str(row['id']);
+    if (id != null && id.isNotEmpty) return id;
+    final parts = <String>[
+      for (final key in const [
+        'product_id',
+        'image_id',
+        'operation_id',
+        'sale_id',
+        'picklist_id',
+        'purchase_id',
+        'store_id',
+        'cloud_seq',
+      ])
+        if (row[key] != null) '$key=${row[key]}',
+    ];
+    return parts.isEmpty ? null : parts.join(',');
+  }
+
   Future<SyncApplyReport> apply(SyncPullResult page) async {
+    _orphanStop = null;
     var sales = 0,
         saleItems = 0,
+        salePayments = 0,
         shifts = 0,
         cash = 0,
         voids = 0,
@@ -240,6 +325,8 @@ class SyncPullApplier {
         inventoryStockAdjustments = 0,
         productImages = 0,
         productCategories = 0,
+        posCustomers = 0,
+        creditRepayments = 0,
         skipped = 0;
 
     await db.transaction((txn) async {
@@ -258,12 +345,14 @@ class SyncPullApplier {
       storeInventory = await _applyStoreInventory(
         txn,
         page.changes['store_inventory'] ?? const [],
+        'store_inventory',
       );
       // Product photos land right after products: product_images foreign-keys
       // to products(id), and image bytes never ride the product row itself.
       productImages = await _applyProductImages(
         txn,
         page.changes['product_images'] ?? const [],
+        'product_images',
       );
       // Categories land after products: a pulled product may already name a
       // category row this device has not seen yet, and the local FK-free
@@ -277,6 +366,19 @@ class SyncPullApplier {
         txn,
         page.changes['finance_categories'] ?? const [],
       );
+      // Credit directory lands before the repayment ledger that points at
+      // it, and before sales so a pulled loan sale's customer_id resolves.
+      posCustomers = await _applyPosCustomers(
+        txn,
+        page.changes['pos_customers'] ?? const [],
+      );
+      final repays = await _applyCreditRepayments(
+        txn,
+        page.changes['credit_repayments'] ?? const [],
+        'credit_repayments',
+      );
+      creditRepayments = repays.$1;
+      skipped += repays.$2;
       // Warehouse Picklists land here: independent of the ledger, but the
       // header must exist before its items point at it (the local FK on
       // `picklist_items.picklist_id` rejects an orphan).
@@ -287,6 +389,7 @@ class SyncPullApplier {
       picklistItems = await _applyPicklistItems(
         txn,
         page.changes['picklist_items'] ?? const [],
+        'picklist_items',
       );
       devices = await _ensureDevices(txn, page.changes);
       shifts = await _applyShifts(txn, page.changes['shifts'] ?? const []);
@@ -296,9 +399,19 @@ class SyncPullApplier {
       final lines = await _applySaleItems(
         txn,
         page.changes['sale_items'] ?? const [],
+        'sale_items',
       );
       saleItems = lines.$1;
       skipped += lines.$2;
+      // Payment allocations land with the other sale children: the parent
+      // sale must already be local or the row has nothing to attach to.
+      final tenders = await _applySalePayments(
+        txn,
+        page.changes['sale_payments'] ?? const [],
+        'sale_payments',
+      );
+      salePayments = tenders.$1;
+      skipped += tenders.$2;
       // Stock operations land before their movements: a movement's
       // operation_id foreign-keys stock_operations, and a POSTED echo is
       // what tells this device its own queued op reached the cloud.
@@ -309,6 +422,7 @@ class SyncPullApplier {
       stocktakeLines = await _applyStocktakeLines(
         txn,
         page.changes['stocktake_lines'] ?? const [],
+        'stocktake_lines',
       );
       // Procurement parents before children: suppliers before orders,
       // orders before lines, receipts before receipt lines. All land before
@@ -345,10 +459,12 @@ class SyncPullApplier {
       inventoryConflicts = await _applyInventoryConflicts(
         txn,
         page.changes['inventory_sync_conflicts'] ?? const [],
+        'inventory_sync_conflicts',
       );
       inventoryStockAdjustments = await _applyInventoryStockAdjustments(
         txn,
         page.changes['inventory_stock_adjustments'] ?? const [],
+        'inventory_stock_adjustments',
       );
       cash = await _applyCashMovements(
         txn,
@@ -357,10 +473,12 @@ class SyncPullApplier {
       voids = await _applyVoidRequests(
         txn,
         page.changes['void_requests'] ?? const [],
+        'void_requests',
       );
       entries = await _applyFinanceEntries(
         txn,
         page.changes['finance_entries'] ?? const [],
+        'finance_entries',
       );
     });
 
@@ -370,6 +488,7 @@ class SyncPullApplier {
     return SyncApplyReport(
       sales: sales,
       saleItems: saleItems,
+      salePayments: salePayments,
       shifts: shifts,
       cashMovements: cash,
       voidRequests: voids,
@@ -392,8 +511,11 @@ class SyncPullApplier {
       inventoryConflicts: inventoryConflicts,
       inventoryStockAdjustments: inventoryStockAdjustments,
       productImages: productImages,
+      posCustomers: posCustomers,
+      creditRepayments: creditRepayments,
       productCategories: productCategories,
       skipped: skipped,
+      orphanStop: _orphanStop,
     );
   }
 
@@ -905,6 +1027,10 @@ class SyncPullApplier {
         'device_id': deviceId,
         'shift_id': shiftId,
         'customer_name': _str(row['customer_name']),
+        // CR-02: the server's `sales.customer_id` is the TENANT id; the debtor
+        // is `credit_customer_id`. Copying customer_id here named the shop as
+        // the debtor of every pulled loan sale.
+        'customer_id': _str(row['credit_customer_id']),
         'payment_method': _str(row['payment_method']) ?? 'CASH',
         'subtotal_minor_units': _int(row['subtotal_minor_units']),
         'discount_minor_units': _int(row['discount_minor_units']),
@@ -961,25 +1087,29 @@ class SyncPullApplier {
     });
   }
 
-  /// Returns `(inserted, skipped)`. A line whose sale is not here yet is
-  /// counted, not guessed at: inserting it against a missing parent would be
-  /// refused, and inventing a sale would invent money.
+  /// Returns `(inserted, skipped)`. A line whose sale is not here yet stops
+  /// the page at that row — the puller saves the cursor of the last applied
+  /// row, so the line is retried once its sale lands instead of being lost.
   Future<(int, int)> _applySaleItems(
     Transaction txn,
     List<Map<String, dynamic>> rows,
+    String table,
   ) async {
     var created = 0;
     var skipped = 0;
-    for (final row in rows) {
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
       if (await _exists(txn, 'sale_items', id)) continue;
       final saleId = _str(row['sale_id']);
-      if (saleId == null || !await _exists(txn, 'sales', saleId)) {
-        // The parent has not landed (a backlogged `sales` walk, or a sale the
-        // cloud rejected). Nothing to attach to.
+      if (saleId == null) {
         skipped++;
         continue;
+      }
+      if (!await _exists(txn, 'sales', saleId)) {
+        _noteOrphan(table, i, row);
+        break;
       }
       created += await _insert(txn, 'sale_items', {
         'id': id,
@@ -994,9 +1124,182 @@ class SyncPullApplier {
         'billing_quantity_milliunits': _nullableInt(
           row['billing_quantity_milliunits'],
         ),
+        'unit_factor_milliunits': _nullableInt(row['unit_factor_milliunits']),
         'line_discount_minor_units': _int(row['line_discount_minor_units']),
         'line_total_minor_units': _int(row['line_total_minor_units']),
         'notes': _str(row['notes']),
+      });
+    }
+    return (created, skipped);
+  }
+
+  /// Payment allocation rows for mixed-payment sales. Same contract as
+  /// [_applySaleItems]: additive only, skipped (never guessed) when the
+  /// parent sale has not landed on this device yet. `sale_payments` exists
+  /// from schema v35; a database that has not reached it simply records
+  /// nothing rather than failing the whole page.
+  Future<(int, int)> _applySalePayments(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+    String table,
+  ) async {
+    if (rows.isEmpty) return (0, 0);
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'sale_payments'",
+    );
+    if (tables.isEmpty) return (0, rows.length);
+    var created = 0;
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      if (await _exists(txn, 'sale_payments', id)) continue;
+      final saleId = _str(row['sale_id']);
+      if (saleId == null) {
+        skipped++;
+        continue;
+      }
+      if (!await _exists(txn, 'sales', saleId)) {
+        _noteOrphan(table, i, row);
+        break;
+      }
+      created += await _insert(txn, 'sale_payments', {
+        'id': id,
+        'sale_id': saleId,
+        'method': (_str(row['method']) ?? 'CASH').toUpperCase(),
+        'amount_minor_units': _int(row['amount_minor_units']),
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+      });
+    }
+    return (created, skipped);
+  }
+
+  /// Credit customers are mutable master data: a rename or a soft-delete
+  /// rides the upsert channel newest-wins, gated by [_outdated] like the
+  /// finance categories. `pos_customers` exists from schema v36; an older
+  /// database records nothing rather than failing the page.
+  Future<int> _applyPosCustomers(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return 0;
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'pos_customers'",
+    );
+    if (tables.isEmpty) return 0;
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final name = _str(row['name']);
+      if (id == null || id.isEmpty || name == null || name.isEmpty) {
+        continue;
+      }
+      final values = <String, Object?>{
+        'id': id,
+        'name': name,
+        'phone': _str(row['phone']),
+        'notes': _str(row['notes']),
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
+        'deleted_at': _localIso(row['deleted_at']),
+      };
+      if (!await _exists(txn, 'pos_customers', id)) {
+        count += await _insert(txn, 'pos_customers', values);
+        continue;
+      }
+      if (await _hasPending(txn, 'pos_customer', id)) continue;
+      final local = await txn.query(
+        'pos_customers',
+        columns: const ['updated_at'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (local.isEmpty ||
+          !_outdated(local.first['updated_at'], values['updated_at'])) {
+        continue;
+      }
+      await _safely(txn, () async {
+        await txn.update(
+          'pos_customers',
+          values,
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
+      count++;
+    }
+    return count;
+  }
+
+  /// Repayments are append-only ledger rows: additive like
+  /// [_applySalePayments], skipped when the customer has not landed on this
+  /// device yet (a later page brings both). `credit_repayments` exists from
+  /// schema v36.
+  Future<(int, int)> _applyCreditRepayments(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+    String table,
+  ) async {
+    if (rows.isEmpty) return (0, 0);
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'credit_repayments'",
+    );
+    if (tables.isEmpty) return (0, rows.length);
+    var created = 0;
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      if (await _exists(txn, 'credit_repayments', id)) {
+        // A void refund ('refund:<sale id>', migration 20270109) is written
+        // by the till AND by the cloud when it applies the void; the cloud's
+        // amount is authoritative (it sees every device's collections).
+        if (id.startsWith('refund:')) {
+          final cash = _int(row['cash_minor_units']);
+          final bank = _int(row['bank_minor_units']);
+          if (cash + bank < 0) {
+            await txn.update(
+              'credit_repayments',
+              {'cash_minor_units': cash, 'bank_minor_units': bank},
+              where: 'id = ?',
+              whereArgs: [id],
+            );
+          }
+        }
+        continue;
+      }
+      final customerId = _str(row['customer_id']);
+      final createdBy = _str(row['created_by']);
+      if (customerId == null || createdBy == null) {
+        skipped++;
+        continue;
+      }
+      if (!await _exists(txn, 'pos_customers', customerId)) {
+        _noteOrphan(table, i, row);
+        break;
+      }
+      // The cashier and shift are NOT NULL foreign keys; resolve them like
+      // a sale's parents so an unknown one becomes the placeholder row
+      // instead of a silently dropped repayment.
+      final shiftId = row['shift_id'] == null
+          ? null
+          : await _ensureShift(txn, row['shift_id']);
+      await _ensureUser(txn, createdBy);
+      created += await _insert(txn, 'credit_repayments', {
+        'id': id,
+        'customer_id': customerId,
+        'cash_minor_units': _int(row['cash_minor_units']),
+        'bank_minor_units': _int(row['bank_minor_units']),
+        'note': _str(row['note']),
+        'shift_id': shiftId,
+        'created_by': createdBy,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
       });
     }
     return (created, skipped);
@@ -1065,9 +1368,11 @@ class SyncPullApplier {
   Future<int> _applyVoidRequests(
     Transaction txn,
     List<Map<String, dynamic>> rows,
+    String table,
   ) async {
     var created = 0;
-    for (final row in rows) {
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
       if (await _exists(txn, 'void_requests', id)) {
@@ -1075,7 +1380,11 @@ class SyncPullApplier {
         continue;
       }
       final saleId = _str(row['sale_id']);
-      if (saleId == null || !await _exists(txn, 'sales', saleId)) continue;
+      if (saleId == null) continue;
+      if (!await _exists(txn, 'sales', saleId)) {
+        _noteOrphan(table, i, row);
+        break;
+      }
       final requestedBy = await _ensureUser(txn, row['requested_by']);
       final decidedBy = _str(row['decided_by']);
       if (decidedBy != null) await _ensureUser(txn, decidedBy);
@@ -1166,6 +1475,7 @@ class SyncPullApplier {
         'weight_text': _str(row['weight_text']),
         'description_text': _str(row['description_text']),
         'image_id': _str(row['image_id']),
+        'pack_units_json': _str(row['pack_units_json']),
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
       };
@@ -1296,21 +1606,21 @@ class SyncPullApplier {
   Future<int> _applyFinanceEntries(
     Transaction txn,
     List<Map<String, dynamic>> rows,
+    String table,
   ) async {
     var count = 0;
-    for (final row in rows) {
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
       // The person is a NOT NULL foreign key. `finance_categories` is walked
-      // before this table and the puller stops a run at the first table that
-      // did not finish, so a parent is never left behind — if one still is, the
-      // entry is skipped rather than inventing a phantom person in the owner's
-      // money list. It arrives on a later tick, once the person has.
+      // before this table; a parent that has not landed stops the page here
+      // so the entry is retried, never skipped past the cursor.
       final categoryId = _str(row['category_id']);
-      if (categoryId == null ||
-          categoryId.isEmpty ||
-          !await _exists(txn, 'finance_categories', categoryId)) {
-        continue;
+      if (categoryId == null || categoryId.isEmpty) continue;
+      if (!await _exists(txn, 'finance_categories', categoryId)) {
+        _noteOrphan(table, i, row);
+        break;
       }
       final createdBy = await _ensureUser(txn, row['created_by']);
       final completedBy = _str(row['completed_by']);
@@ -1381,6 +1691,7 @@ class SyncPullApplier {
         'customer_name': customerName,
         'status': _str(row['status']) ?? 'PENDING',
         'created_by': _str(row['created_by']) ?? '',
+        'sale_id': _str(row['sale_id']),
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
         // Soft-delete tombstone: a list removed on any device leaves this row
@@ -1415,22 +1726,23 @@ class SyncPullApplier {
   Future<int> _applyPicklistItems(
     Transaction txn,
     List<Map<String, dynamic>> rows,
+    String table,
   ) async {
     var count = 0;
-    for (final row in rows) {
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
       final productName = _str(row['product_name']);
       if (productName == null || productName.isEmpty) continue;
       // `picklist_id` is a NOT NULL foreign key. [CloudSyncPuller.tableOrder]
-      // walks `picklists` before this table, so a parent the cloud published
-      // has already landed; one that has not is skipped, not invented, and
-      // arrives on a later tick once the header does.
+      // walks `picklists` before this table; a header that has not landed
+      // stops the page here so the line is retried, never skipped past.
       final picklistId = _str(row['picklist_id']);
-      if (picklistId == null ||
-          picklistId.isEmpty ||
-          !await _exists(txn, 'picklists', picklistId)) {
-        continue;
+      if (picklistId == null || picklistId.isEmpty) continue;
+      if (!await _exists(txn, 'picklists', picklistId)) {
+        _noteOrphan(table, i, row);
+        break;
       }
       final values = <String, Object?>{
         'id': id,
@@ -1501,6 +1813,7 @@ class SyncPullApplier {
         'deleted_at': _localIso(row['deleted_at']),
         // Missing classification on an older cloud row fails closed.
         'pos_direct_deduction': _int(row['pos_direct_deduction']),
+        'auto_picklist': _int(row['auto_picklist']),
       };
 
       if (!await _exists(txn, 'stores', id)) {
@@ -1530,23 +1843,28 @@ class SyncPullApplier {
   Future<int> _applyStoreInventory(
     Transaction txn,
     List<Map<String, dynamic>> rows,
+    String table,
   ) async {
     var count = 0;
-    for (final row in rows) {
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
       // Both parents are foreign keys. `stores` is walked before this table
-      // and `products` before that, so a parent that has landed is here; one
-      // that has not is skipped, not invented — it arrives on a later tick.
+      // and `products` before that; a parent that has not landed stops the
+      // page here so the stock row is retried, never skipped past.
       final storeId = _str(row['store_id']);
       final productId = _str(row['product_id']);
       if (storeId == null ||
           storeId.isEmpty ||
           productId == null ||
-          productId.isEmpty ||
-          !await _exists(txn, 'stores', storeId) ||
-          !await _exists(txn, 'products', productId)) {
+          productId.isEmpty) {
         continue;
+      }
+      if (!await _exists(txn, 'stores', storeId) ||
+          !await _exists(txn, 'products', productId)) {
+        _noteOrphan(table, i, row);
+        break;
       }
       final incomingSeq = _int(row['movement_sync_seq']);
       if (incomingSeq < 0) {
@@ -1808,6 +2126,15 @@ class SyncPullApplier {
           cost < 0) {
         throw StateError('Cloud returned an invalid purchase order line.');
       }
+      // A draft restated on another device (or by an older app) can give
+      // a product a new line id. Drop the superseded, unreceived local line
+      // for that product so the one-line-per-product key holds.
+      await txn.delete(
+        'purchase_order_lines',
+        where: 'order_id = ? AND product_id = ? AND id <> ? '
+            'AND received_milliunits = 0',
+        whereArgs: [orderId, productId, id],
+      );
       await txn.rawInsert(
         '''
         INSERT INTO purchase_order_lines (
@@ -1958,7 +2285,8 @@ class SyncPullApplier {
       );
       count++;
     }
-    for (final row in lines) {
+    for (var i = 0; i < lines.length; i++) {
+      final row = lines[i];
       final id = _str(row['id']);
       final purchaseId = _str(row['purchase_id']);
       final productId = _str(row['product_id']);
@@ -1966,6 +2294,7 @@ class SyncPullApplier {
       final unit = _str(row['unit']);
       final qty = _nullableInt(row['quantity_milliunits']);
       final cost = _nullableInt(row['unit_cost_minor_units']);
+      final unitFactor = _nullableInt(row['unit_factor_milliunits']);
       final lineNo = _nullableInt(row['line_no']);
       if (id == null ||
           purchaseId == null ||
@@ -1980,14 +2309,31 @@ class SyncPullApplier {
           lineNo <= 0) {
         throw StateError('Cloud returned an invalid purchase line.');
       }
+      // The line foreign-keys its purchase header; `direct_purchases` is
+      // walked before this table. A header that has not landed stops the
+      // page here so the line is retried, never ignored past the cursor.
+      if (!await _exists(txn, 'direct_purchases', purchaseId)) {
+        _noteOrphan('direct_purchase_lines', i, row);
+        break;
+      }
       await txn.rawInsert(
         '''
         INSERT OR IGNORE INTO direct_purchase_lines (
           id, purchase_id, line_no, product_id, product_name, unit,
-          quantity_milliunits, unit_cost_minor_units
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          quantity_milliunits, unit_cost_minor_units, unit_factor_milliunits
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ''',
-        [id, purchaseId, lineNo, productId, productName, unit, qty, cost],
+        [
+          id,
+          purchaseId,
+          lineNo,
+          productId,
+          productName,
+          unit,
+          qty,
+          cost,
+          unitFactor,
+        ],
       );
       count++;
     }
@@ -2059,9 +2405,11 @@ class SyncPullApplier {
   Future<int> _applyStocktakeLines(
     Transaction txn,
     List<Map<String, dynamic>> rows,
+    String table,
   ) async {
     var count = 0;
-    for (final row in rows) {
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
       final operationId = _str(row['operation_id']);
       final productId = _str(row['product_id']);
       final counted = _nullableInt(row['counted_milliunits']);
@@ -2073,6 +2421,13 @@ class SyncPullApplier {
           system == null ||
           system < 0) {
         throw StateError('Cloud returned an invalid stocktake line.');
+      }
+      // The count line foreign-keys its stocktake header; `stock_operations`
+      // is walked before this table. A header that has not landed stops the
+      // page here so the line is retried, never silently ignored past it.
+      if (!await _exists(txn, 'stock_operations', operationId)) {
+        _noteOrphan(table, i, row);
+        break;
       }
       await txn.rawInsert(
         '''
@@ -2092,9 +2447,12 @@ class SyncPullApplier {
   /// advances `cloud_on_hand_milliunits` exactly once per sequence, and a
   /// matching local PENDING row (this device's own queued write) is
   /// reconciled to APPLIED instead of duplicated.
-  Future<int> _applyOperationMovement(
+  /// Returns null when the movement's parent has not landed: the caller
+  /// stops the page at that row so the feed is retried, never skipped past.
+  Future<int?> _applyOperationMovement(
     Transaction txn,
     Map<String, dynamic> row,
+    int rowIndex,
   ) async {
     final id = _str(row['id']);
     final operationId = _str(row['operation_id']);
@@ -2133,7 +2491,8 @@ class SyncPullApplier {
       limit: 1,
     );
     if (ops.isEmpty) {
-      throw StateError('Stock operation movement $id has no local operation.');
+      _noteOrphan('stock_movements', rowIndex, row);
+      return null;
     }
     var stockRows = await txn.query(
       'store_inventory',
@@ -2187,7 +2546,8 @@ class SyncPullApplier {
       );
     }
     if (stockRows.isEmpty) {
-      throw StateError('Stock movement $id is missing its live stock row.');
+      _noteOrphan('stock_movements', rowIndex, row);
+      return null;
     }
     final stockId = stockRows.single['id'] as String;
     final watermark = _int(stockRows.single['movement_sync_seq']);
@@ -2268,9 +2628,12 @@ class SyncPullApplier {
     List<Map<String, dynamic>> rows,
   ) async {
     var count = 0;
-    for (final row in rows) {
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
       if (_str(row['operation_id']) != null) {
-        count += await _applyOperationMovement(txn, row);
+        final applied = await _applyOperationMovement(txn, row, i);
+        if (applied == null) break;
+        count += applied;
         continue;
       }
       final id = _str(row['id']);
@@ -2308,8 +2671,13 @@ class SyncPullApplier {
         whereArgs: [saleItemId],
         limit: 1,
       );
-      if (lines.isEmpty ||
-          lines.single['sale_id'] != saleId ||
+      if (lines.isEmpty) {
+        // The sale line has not landed yet — stop the feed here so this
+        // movement is retried once `sale_items` catches up.
+        _noteOrphan('stock_movements', i, row);
+        break;
+      }
+      if (lines.single['sale_id'] != saleId ||
           lines.single['product_id'] != productId ||
           (kind == 'SALE_DEDUCTION' &&
               lines.single['stock_store_id'] != storeId)) {
@@ -2323,7 +2691,8 @@ class SyncPullApplier {
         limit: 1,
       );
       if (stock.isEmpty) {
-        throw StateError('Stock movement $id is missing its live stock row.');
+        _noteOrphan('stock_movements', i, row);
+        break;
       }
       final stockId = stock.single['id'] as String;
       final watermark = _int(stock.single['movement_sync_seq']);
@@ -2412,70 +2781,25 @@ class SyncPullApplier {
 
   /// Visible stock = cloud-authoritative baseline + unacknowledged local
   /// movements + open rejected-sale reservations. Remote movements never
-  /// subtract directly from an already-projected local balance.
+  /// subtract directly from an already-projected local balance. Shared with
+  /// the outbox, which re-projects when the cloud refuses a stock operation.
   Future<void> _recomputeProjectedStock(
     Transaction txn,
     String storeId,
     String productId,
-  ) async {
-    final stock = await txn.query(
-      'store_inventory',
-      columns: const ['id', 'cloud_on_hand_milliunits'],
-      where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
-      whereArgs: [storeId, productId],
-      limit: 1,
-    );
-    if (stock.isEmpty) {
-      throw StateError('Cannot project stock for a missing stock association.');
-    }
-    final pending = await txn.rawQuery(
-      '''
-      SELECT COALESCE(SUM(
-        CASE WHEN kind IN (
-          'SALE_DEDUCTION', 'ADJUSTMENT_OUT', 'TRANSFER_OUT', 'STOCKTAKE_OUT')
-          THEN -quantity_milliunits ELSE quantity_milliunits END
-      ), 0) AS delta
-      FROM stock_movements
-      WHERE store_id = ? AND product_id = ?
-        AND status = 'PENDING' AND cloud_seq IS NULL
-      ''',
-      [storeId, productId],
-    );
-    final conflicts = await txn.rawQuery(
-      '''
-      SELECT COALESCE(SUM(
-        CASE WHEN kind = 'SALE_DEDUCTION'
-          THEN -requested_milliunits ELSE 0 END
-      ), 0) AS delta
-      FROM inventory_sync_conflicts
-      WHERE store_id = ? AND product_id = ? AND status = 'OPEN'
-      ''',
-      [storeId, productId],
-    );
-    final projected =
-        _int(stock.single['cloud_on_hand_milliunits']) +
-        _int(pending.single['delta']) +
-        _int(conflicts.single['delta']);
-    await txn.update(
-      'store_inventory',
-      {
-        'on_hand_milliunits': projected < 0 ? 0 : projected,
-        'updated_at': _nowIso(),
-      },
-      where: 'id = ?',
-      whereArgs: [stock.single['id']],
-    );
-  }
+  ) => recomputeProjectedStock(txn, storeId, productId);
 
   /// Conflict feed follows sale lines and movements. Rejected movements
   /// remain rejected; OPEN/RESOLVED controls only the local reservation.
   Future<int> _applyInventoryConflicts(
     Transaction txn,
     List<Map<String, dynamic>> rows,
+    String table,
   ) async {
     var count = 0;
     final touched = <String>{};
-    for (final row in rows) {
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
       final id = _str(row['id']);
       final movementId = _str(row['movement_id']);
       final saleId = _str(row['sale_id']);
@@ -2504,8 +2828,11 @@ class SyncPullApplier {
         whereArgs: [saleItemId],
         limit: 1,
       );
-      if (line.isEmpty ||
-          line.single['sale_id'] != saleId ||
+      if (line.isEmpty) {
+        _noteOrphan(table, i, row);
+        break;
+      }
+      if (line.single['sale_id'] != saleId ||
           line.single['product_id'] != productId ||
           (kind == 'SALE_DEDUCTION' &&
               line.single['stock_store_id'] != storeId)) {
@@ -2521,7 +2848,8 @@ class SyncPullApplier {
         limit: 1,
       );
       if (stock.isEmpty) {
-        throw StateError('Inventory conflict $id is missing its stock row.');
+        _noteOrphan(table, i, row);
+        break;
       }
       final conflictValues = <String, Object?>{
         'id': id,
@@ -2657,10 +2985,12 @@ class SyncPullApplier {
   Future<int> _applyInventoryStockAdjustments(
     Transaction txn,
     List<Map<String, dynamic>> rows,
+    String table,
   ) async {
     var count = 0;
     final touched = <String>{};
-    for (final row in rows) {
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
       final id = _str(row['id']);
       final conflictId = _str(row['conflict_id']);
       final movementId = _str(row['movement_id']);
@@ -2710,8 +3040,11 @@ class SyncPullApplier {
         whereArgs: [conflictId],
         limit: 1,
       );
-      if (conflict.isEmpty ||
-          conflict.single['movement_id'] != movementId ||
+      if (conflict.isEmpty) {
+        _noteOrphan(table, i, row);
+        break;
+      }
+      if (conflict.single['movement_id'] != movementId ||
           conflict.single['sale_id'] != saleId ||
           conflict.single['sale_item_id'] != saleItemId ||
           conflict.single['store_id'] != storeId ||
@@ -2731,8 +3064,11 @@ class SyncPullApplier {
         whereArgs: [saleItemId],
         limit: 1,
       );
-      if (line.isEmpty ||
-          line.single['sale_id'] != saleId ||
+      if (line.isEmpty) {
+        _noteOrphan(table, i, row);
+        break;
+      }
+      if (line.single['sale_id'] != saleId ||
           line.single['product_id'] != productId) {
         throw StateError('Stock adjustment $id does not match its sale line.');
       }
@@ -2745,7 +3081,8 @@ class SyncPullApplier {
         limit: 1,
       );
       if (stock.isEmpty) {
-        throw StateError('Stock adjustment $id is missing its live stock row.');
+        _noteOrphan(table, i, row);
+        break;
       }
 
       final existing = await txn.query(
@@ -2831,14 +3168,20 @@ class SyncPullApplier {
   Future<int> _applyProductImages(
     Transaction txn,
     List<Map<String, dynamic>> rows,
+    String table,
   ) async {
     var count = 0;
-    for (final row in rows) {
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
       final productId = _str(row['product_id']);
       if (productId == null || productId.isEmpty) continue;
       // The photo is meaningless without its product; products are walked
-      // before this table, so a missing parent means it has not landed yet.
-      if (!await _exists(txn, 'products', productId)) continue;
+      // before this table. A product that has not landed stops the page at
+      // this row so the image is retried, never skipped past the cursor.
+      if (!await _exists(txn, 'products', productId)) {
+        _noteOrphan(table, i, row);
+        break;
+      }
       // v34 composite PK: the image identity comes from the payload when
       // present; legacy one-image-per-product rows (and the server's 'primary'
       // backfill) fall back to 'primary', the same constant the migration and
@@ -3104,8 +3447,14 @@ class CloudSyncPuller {
     'picklists',
     'picklist_items',
     'shifts',
+    // The receivables directory lands before sales: a pulled loan sale's
+    // credit_customer_id must resolve to a local pos_customers row.
+    'pos_customers',
     'sales',
     'sale_items',
+    // Payment allocations are sale children: the parent sale must exist
+    // before a tender row has anything to attach to.
+    'sale_payments',
     // Posted procurement documents land before stock_movements so their
     // PURCHASE_RECEIPT movements always find operation headers and stock.
     'direct_purchases',
@@ -3114,6 +3463,9 @@ class CloudSyncPuller {
     'inventory_sync_conflicts',
     'inventory_stock_adjustments',
     'cash_movements',
+    // The append-only repayment ledger lands after cash_movements; its
+    // pos_customer_id parent arrived before sales.
+    'credit_repayments',
     'void_requests',
     'finance_categories',
     'finance_entries',
@@ -3162,7 +3514,9 @@ class CloudSyncPuller {
   }
 
   /// Returns `(applied, exhaustedTheTable)`. `false` means the table still had
-  /// pages left when the per-run ceiling was reached.
+  /// pages left when the per-run ceiling was reached — or that it stopped at
+  /// an orphan row, which the walk treats as done for this cycle so later
+  /// tables still pull; the orphan is retried on the next run.
   Future<(SyncApplyReport, bool)> _pullTable(String table, int pageSize) async {
     final applier = SyncPullApplier(db);
     var cursor = await _readCursor(table);
@@ -3175,17 +3529,150 @@ class CloudSyncPuller {
         tables: [table],
       );
       if (!result.isEmpty) {
-        applied = applied + await applier.apply(result);
+        final report = await applier.apply(result);
+        applied = applied + report;
+        final stop = report.orphanStop;
+        if (stop != null) {
+          return (applied, await _holdAtOrphan(table, result, stop));
+        }
       }
 
       final next = result.nextCursor;
       // Without a new cursor the loop would re-read the same page forever.
-      if (next == null) return (applied, true);
+      if (next == null) {
+        await _clearOrphanStrikes(table);
+        return (applied, true);
+      }
       cursor = next;
       await _writeCursor(table, next);
-      if (!result.hasMore) return (applied, true);
+      if (!result.hasMore) {
+        await _clearOrphanStrikes(table);
+        return (applied, true);
+      }
     }
+    await _clearOrphanStrikes(table);
     return (applied, false);
+  }
+
+  /// Handles a page that stopped at a missing-parent row.
+  ///
+  /// The cursor moves only to the LAST APPLIED row — never the page cursor —
+  /// so the orphan is the first thing the next pull sees again. If the same
+  /// orphan blocks the table for [orphanStrikeLimit] consecutive pulls it is
+  /// genuinely unlandable (its parent was rejected or never published): the
+  /// cursor advances past it once, logged, so one bad row cannot stall the
+  /// shop's sync forever. Returns whether the walk may move on.
+  Future<bool> _holdAtOrphan(
+    String table,
+    SyncPullResult result,
+    SyncOrphanStop stop,
+  ) async {
+    final rows = result.changes[table] ?? const <Map<String, dynamic>>[];
+    final orphanRow = stop.index < rows.length ? rows[stop.index] : null;
+    final strikes = await _bumpOrphanStrike(table, stop.rowId);
+    if (strikes >= orphanStrikeLimit) {
+      // Skip the blocker: its own cursor becomes the resume point, so the
+      // next pull starts strictly after it and the rest of the page is
+      // re-read and applied then.
+      final skipCursor = orphanRow == null
+          ? null
+          : _cursorForRow(table, orphanRow);
+      if (skipCursor != null) await _writeCursor(table, skipCursor);
+      await _clearOrphanStrikes(table);
+      // ignore: avoid_print -- pos_local_engine has no logger; this is the
+      // only signal an operator gets that a cloud row was refused forever.
+      print(
+        'sync: skipping $table row ${stop.rowId ?? '?'} '
+        'after $orphanStrikeLimit blocked pulls',
+      );
+      return true;
+    }
+    // Save the cursor of the last applied row. Index 0 means nothing on the
+    // page was applicable — keep the stored cursor so the whole page retries.
+    if (stop.index > 0) {
+      final lastCursor = _cursorForRow(table, rows[stop.index - 1]);
+      if (lastCursor != null) await _writeCursor(table, lastCursor);
+    }
+    return true;
+  }
+
+  /// Consecutive pulls one orphan may block its table before it is skipped.
+  static const int orphanStrikeLimit = 20;
+
+  /// Settings-key prefix for per-table orphan strike counters.
+  static const String orphanStrikesKeyPrefix = 'sync_orphan_strikes.';
+
+  /// Cloud tables whose pull cursor is not `{received_at, id}`: the two
+  /// multi-key tables mirror the server's PULL_TABLES `keys`, and
+  /// stock_movements keeps its `{seq}` cloud_seq cursor.
+  static Map<String, dynamic>? _cursorForRow(
+    String table,
+    Map<String, dynamic> row,
+  ) {
+    if (table == 'stock_movements') {
+      final seq = row['cloud_seq'];
+      return seq == null ? null : {'seq': '$seq'};
+    }
+    final receivedAt = row['received_at'];
+    if (receivedAt == null) return null;
+    const multiKey = {
+      'product_images': ['product_id', 'image_id'],
+      'stocktake_lines': ['operation_id', 'product_id'],
+    };
+    final keys = multiKey[table] ?? const ['id'];
+    if (keys.length == 1) {
+      final id = row[keys[0]];
+      return id == null
+          ? null
+          : {'received_at': '$receivedAt', 'id': '$id'};
+    }
+    final k = <String, dynamic>{};
+    for (final key in keys) {
+      final value = row[key];
+      if (value == null) return null;
+      k[key] = '$value';
+    }
+    return {'received_at': '$receivedAt', 'k': k};
+  }
+
+  /// Reads `sync_orphan_strikes.<table>` as `{"n": count, "id": rowId}`.
+  /// A different blocking row restarts the count — only the SAME orphan
+  /// reaching the limit is skipped.
+  Future<int> _bumpOrphanStrike(String table, String? rowId) async {
+    var count = 0;
+    final rows = await db.query(
+      'settings',
+      columns: const ['value'],
+      where: 'key = ?',
+      whereArgs: ['${orphanStrikesKeyPrefix}$table'],
+      limit: 1,
+    );
+    if (rows.isNotEmpty) {
+      try {
+        final decoded = jsonDecode('${rows.first['value']}');
+        if (decoded is Map &&
+            decoded['id'] == rowId &&
+            decoded['n'] is num) {
+          count = (decoded['n'] as num).toInt();
+        }
+      } on FormatException {
+        // A corrupt counter restarts at one — safe either way.
+      }
+    }
+    count++;
+    await db.insert('settings', {
+      'key': '${orphanStrikesKeyPrefix}$table',
+      'value': jsonEncode({'n': count, 'id': rowId}),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    return count;
+  }
+
+  Future<void> _clearOrphanStrikes(String table) async {
+    await db.delete(
+      'settings',
+      where: 'key = ?',
+      whereArgs: ['${orphanStrikesKeyPrefix}$table'],
+    );
   }
 
   /// Older builds pulled `picklist_items` without copying the schema-21 price
@@ -3214,7 +3701,7 @@ class CloudSyncPuller {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  Future<Map<String, String>?> _readCursor(String table) async {
+  Future<Map<String, dynamic>?> _readCursor(String table) async {
     final rows = await db.query(
       'settings',
       columns: const ['value'],
@@ -3227,16 +3714,12 @@ class CloudSyncPuller {
     if (raw is! String || raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is Map && decoded['seq'] != null) {
-        return {'seq': '${decoded['seq']}'};
-      }
+      // The cursor is opaque — {seq}, {received_at, id} or
+      // {received_at, k:{…}} — so accept any map carrying one of the two
+      // families the server emits and hand it back untouched.
       if (decoded is Map &&
-          decoded['received_at'] != null &&
-          decoded['id'] != null) {
-        return {
-          'received_at': '${decoded['received_at']}',
-          'id': '${decoded['id']}',
-        };
+          (decoded['seq'] != null || decoded['received_at'] != null)) {
+        return Map<String, dynamic>.from(decoded);
       }
     } on FormatException {
       // A corrupt cursor costs one full re-read; it can never lose data,
@@ -3245,7 +3728,10 @@ class CloudSyncPuller {
     return null;
   }
 
-  Future<void> _writeCursor(String table, Map<String, String> cursor) async {
+  Future<void> _writeCursor(
+    String table,
+    Map<String, dynamic> cursor,
+  ) async {
     await db.insert('settings', {
       'key': cursorKeyFor(table),
       'value': jsonEncode(cursor),

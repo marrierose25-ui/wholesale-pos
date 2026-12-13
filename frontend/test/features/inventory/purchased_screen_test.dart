@@ -9,386 +9,13 @@ import 'package:uuid/uuid.dart';
 import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
 
 // ---------------------------------------------------------------------------
-// Fakes (subset of purchasing_ui_test.dart, extended with getPurchases/getOrders)
+// Fakes (subset of purchasing_ui_test.dart, extended with getPurchases)
 // ---------------------------------------------------------------------------
-
-class FakeSuppliers implements SupplierRepository {
-  final List<Supplier> items = [];
-  int creates = 0;
-  int updates = 0;
-  int archives = 0;
-  int unarchives = 0;
-  bool failNext = false;
-  String? lastCreatedName;
-
-  void _maybeFail() {
-    if (failNext) {
-      failNext = false;
-      throw Exception('repository failure');
-    }
-  }
-
-  @override
-  Future<List<Supplier>> getSuppliers({
-    String? query,
-    bool includeArchived = true,
-  }) async {
-    var rows = List<Supplier>.of(items);
-    if (!includeArchived) rows = rows.where((s) => !s.isArchived).toList();
-    if (query != null && query.isNotEmpty) {
-      final q = query.toLowerCase();
-      rows = rows.where((s) => s.name.toLowerCase().contains(q)).toList();
-    }
-    return rows;
-  }
-
-  @override
-  Future<Supplier> getSupplier(String id) async =>
-      items.firstWhere((s) => s.id == id);
-
-  @override
-  Future<Supplier> createSupplier({
-    required String name,
-    String? contactPerson,
-    String? phone,
-    String? email,
-    String? address,
-    String? notes,
-    required String userId,
-  }) async {
-    _maybeFail();
-    creates++;
-    lastCreatedName = name;
-    final now = DateTime(2026, 1, 1);
-    final s = Supplier(
-      id: 'sup-new',
-      name: name.trim(),
-      contactPerson: contactPerson,
-      phone: phone,
-      email: email,
-      address: address,
-      notes: notes,
-      createdBy: userId,
-      createdAt: now,
-      updatedAt: now,
-    );
-    items.add(s);
-    return s;
-  }
-
-  @override
-  Future<Supplier> updateSupplier({
-    required String id,
-    String? name,
-    String? contactPerson,
-    String? phone,
-    String? email,
-    String? address,
-    String? notes,
-    required String userId,
-  }) async {
-    _maybeFail();
-    updates++;
-    final i = items.indexWhere((s) => s.id == id);
-    final old = items[i];
-    final s = Supplier(
-      id: id,
-      name: name?.trim().isNotEmpty == true ? name!.trim() : old.name,
-      contactPerson: contactPerson,
-      phone: phone,
-      email: email,
-      address: address,
-      notes: notes,
-      archivedAt: old.archivedAt,
-      createdBy: old.createdBy,
-      createdAt: old.createdAt,
-      updatedAt: DateTime(2026, 1, 2),
-    );
-    items[i] = s;
-    return s;
-  }
-
-  @override
-  Future<void> archiveSupplier({
-    required String id,
-    required String userId,
-  }) async {
-    _maybeFail();
-    archives++;
-    final i = items.indexWhere((s) => s.id == id);
-    final old = items[i];
-    items[i] = Supplier(
-      id: old.id,
-      name: old.name,
-      contactPerson: old.contactPerson,
-      phone: old.phone,
-      email: old.email,
-      address: old.address,
-      notes: old.notes,
-      archivedAt: DateTime(2026, 1, 3),
-      createdBy: old.createdBy,
-      createdAt: old.createdAt,
-      updatedAt: DateTime(2026, 1, 3),
-    );
-  }
-
-  @override
-  Future<void> unarchiveSupplier({
-    required String id,
-    required String userId,
-  }) async {
-    unarchives++;
-  }
-}
-
-class FakeOrders implements PurchaseOrderRepository {
-  final List<PurchaseOrder> items = [];
-  final List<int> requestedOffsets = [];
-  int creates = 0;
-  int updates = 0;
-  int submits = 0;
-  int cancels = 0;
-  String? lastCancelReason;
-  List<PurchaseOrderLineInput>? lastCreateLines;
-  List<PurchaseOrderLineInput>? lastUpdateLines;
-  bool failNext = false;
-
-  void _maybeFail() {
-    if (failNext) {
-      failNext = false;
-      throw Exception('repository failure');
-    }
-  }
-
-  PurchaseOrder _replace(PurchaseOrder o, {PurchaseOrderStatus? status}) {
-    final updated = PurchaseOrder(
-      id: o.id,
-      supplierId: o.supplierId,
-      storeId: o.storeId,
-      status: status ?? o.status,
-      notes: o.notes,
-      createdBy: o.createdBy,
-      createdAt: o.createdAt,
-      updatedAt: DateTime(2026, 1, 4),
-      submittedAt: status == PurchaseOrderStatus.ordered
-          ? DateTime(2026, 1, 4)
-          : o.submittedAt,
-      cancelledAt: status == PurchaseOrderStatus.cancelled
-          ? DateTime(2026, 1, 4)
-          : o.cancelledAt,
-      completedAt: o.completedAt,
-      lines: o.lines,
-    );
-    items[items.indexWhere((x) => x.id == o.id)] = updated;
-    return updated;
-  }
-
-  @override
-  Future<List<PurchaseOrder>> getOrders({
-    String? supplierId,
-    PurchaseOrderStatus? status,
-    int limit = 200,
-    int offset = 0,
-  }) async {
-    requestedOffsets.add(offset);
-    var rows = List<PurchaseOrder>.of(items);
-    if (supplierId != null) {
-      rows = rows.where((o) => o.supplierId == supplierId).toList();
-    }
-    if (status != null) rows = rows.where((o) => o.status == status).toList();
-    return rows.skip(offset).take(limit).toList();
-  }
-
-  @override
-  Future<PurchaseOrder> getOrder(String id) async =>
-      items.firstWhere((o) => o.id == id);
-
-  @override
-  Future<PurchaseOrder> createOrder({
-    required String supplierId,
-    required String storeId,
-    required List<PurchaseOrderLineInput> lines,
-    String? notes,
-    required String userId,
-  }) async {
-    _maybeFail();
-    creates++;
-    lastCreateLines = lines;
-    final now = DateTime(2026, 1, 1);
-    final order = PurchaseOrder(
-      id: 'po-new',
-      supplierId: supplierId,
-      storeId: storeId,
-      status: PurchaseOrderStatus.draft,
-      notes: notes,
-      createdBy: userId,
-      createdAt: now,
-      updatedAt: now,
-      lines: [
-        for (var i = 0; i < lines.length; i++)
-          PurchaseOrderLine(
-            id: 'pl-new-$i',
-            orderId: 'po-new',
-            productId: lines[i].productId,
-            lineNo: i + 1,
-            description: lines[i].description,
-            orderedMilliunits: lines[i].orderedMilliunits,
-            receivedMilliunits: 0,
-            unitCostMinorUnits: lines[i].unitCostMinorUnits,
-          ),
-      ],
-    );
-    items.add(order);
-    return order;
-  }
-
-  @override
-  Future<PurchaseOrder> updateDraftOrder({
-    required String id,
-    String? supplierId,
-    String? storeId,
-    List<PurchaseOrderLineInput>? lines,
-    String? notes,
-    required String userId,
-  }) async {
-    _maybeFail();
-    updates++;
-    lastUpdateLines = lines;
-    final old = items.firstWhere((o) => o.id == id);
-    final order = PurchaseOrder(
-      id: old.id,
-      supplierId: supplierId ?? old.supplierId,
-      storeId: storeId ?? old.storeId,
-      status: old.status,
-      notes: notes ?? old.notes,
-      createdBy: old.createdBy,
-      createdAt: old.createdAt,
-      updatedAt: DateTime(2026, 1, 5),
-      submittedAt: old.submittedAt,
-      cancelledAt: old.cancelledAt,
-      completedAt: old.completedAt,
-      lines: lines == null
-          ? old.lines
-          : [
-              for (var i = 0; i < lines.length; i++)
-                PurchaseOrderLine(
-                  id: 'pl-upd-$i',
-                  orderId: id,
-                  productId: lines[i].productId,
-                  lineNo: i + 1,
-                  description: lines[i].description,
-                  orderedMilliunits: lines[i].orderedMilliunits,
-                  receivedMilliunits: 0,
-                  unitCostMinorUnits: lines[i].unitCostMinorUnits,
-                ),
-            ],
-    );
-    items[items.indexWhere((o) => o.id == id)] = order;
-    return order;
-  }
-
-  @override
-  Future<PurchaseOrder> submitOrder({
-    required String id,
-    required String userId,
-  }) async {
-    _maybeFail();
-    submits++;
-    return _replace(
-      items.firstWhere((o) => o.id == id),
-      status: PurchaseOrderStatus.ordered,
-    );
-  }
-
-  @override
-  Future<PurchaseOrder> cancelOrder({
-    required String id,
-    String? reason,
-    required String userId,
-  }) async {
-    _maybeFail();
-    cancels++;
-    lastCancelReason = reason;
-    return _replace(
-      items.firstWhere((o) => o.id == id),
-      status: PurchaseOrderStatus.cancelled,
-    );
-  }
-}
-
-class FakeReceipts implements PurchaseReceiptRepository {
-  final List<PurchaseReceipt> items = [];
-  int posts = 0;
-  String? lastOrderId;
-  String? lastStoreId;
-  List<ReceiptLineInput>? lastLines;
-  String? lastOverrideReason;
-  String? lastReceiptId;
-  bool failNext = false;
-  Future<void>? postGate;
-
-  void _maybeFail() {
-    if (failNext) {
-      failNext = false;
-      throw Exception('repository failure');
-    }
-  }
-
-  @override
-  Future<PurchaseReceipt> postReceipt({
-    required String orderId,
-    required String storeId,
-    required List<ReceiptLineInput> lines,
-    String? destinationOverrideReason,
-    String? notes,
-    String? receiptId,
-    required String userId,
-  }) async {
-    if (postGate != null) await postGate;
-    _maybeFail();
-    posts++;
-    lastOrderId = orderId;
-    lastStoreId = storeId;
-    lastLines = lines;
-    lastOverrideReason = destinationOverrideReason;
-    lastReceiptId = receiptId;
-    final receipt = PurchaseReceipt(
-      id: receiptId ?? 'rcpt-new',
-      orderId: orderId,
-      storeId: storeId,
-      destinationOverrideReason: destinationOverrideReason,
-      notes: notes,
-      receivedBy: userId,
-      receivedAt: DateTime(2026, 1, 6),
-      lines: const [],
-    );
-    items.add(receipt);
-    return receipt;
-  }
-
-  @override
-  Future<List<PurchaseReceipt>> getReceiptsForOrder(String orderId) async =>
-      items.where((r) => r.orderId == orderId).toList();
-
-  @override
-  Future<List<PurchaseReceipt>> getReceipts({
-    String? storeId,
-    int limit = 200,
-    int offset = 0,
-  }) async => items
-      .where((r) => storeId == null || r.storeId == storeId)
-      .skip(offset)
-      .take(limit)
-      .toList();
-
-  @override
-  Future<List<PurchaseReceiptLine>> getReceiptLines(String receiptId) async =>
-      const [];
-}
 
 class FakeDirectPurchases implements DirectPurchaseRepository {
   int creates = 0;
   final List<DirectPurchase> items = [];
+  final List<int> requestedOffsets = [];
 
   @override
   Future<DirectPurchase> createPurchase({
@@ -438,11 +65,14 @@ class FakeDirectPurchases implements DirectPurchaseRepository {
     String? storeId,
     int limit = 200,
     int offset = 0,
-  }) async => items
-      .where((p) => storeId == null || p.storeId == storeId)
-      .skip(offset)
-      .take(limit)
-      .toList();
+  }) async {
+    requestedOffsets.add(offset);
+    return items
+        .where((p) => storeId == null || p.storeId == storeId)
+        .skip(offset)
+        .take(limit)
+        .toList();
+  }
 
   @override
   Future<DirectPurchase?> getPurchase(String id) async =>
@@ -476,7 +106,7 @@ class FakeProducts implements ProductRepository {
   @override
   Future<void> save(Product product) async {}
   @override
-  Future<void> update(Product product) async {}
+  Future<void> update(Product product, {String? actorUserId}) async {}
   @override
   Future<void> deactivate(String id) async {}
   @override
@@ -545,21 +175,9 @@ final _testYesterday = _testToday.subtract(const Duration(days: 1));
 final _testLastWeek = _testToday.subtract(const Duration(days: 5));
 // A date within "This Month" (Nov 1–Dec 31 for Dec 6) but outside "This Week"
 // (7 days back = Nov 29). 10 days ago = Nov 26 fits both.
-final _testOlder = _testToday.subtract(const Duration(days: 10));
-
-Supplier _supplier(String id, String name, {bool archived = false}) => Supplier(
-  id: id,
-  name: name,
-  contactPerson: 'Abebe',
-  phone: '0911',
-  email: null,
-  address: null,
-  notes: null,
-  archivedAt: archived ? DateTime(2026, 1, 2) : null,
-  createdBy: 'u1',
-  createdAt: _testNow,
-  updatedAt: _testNow,
-);
+// Middle of the previous calendar month: always outside "This Month" and
+// older than 7 days, regardless of which day of the month the suite runs.
+final _testOlder = DateTime(_testNow.year, _testNow.month - 1, 15);
 
 Product _product(String id, String name, {bool isActive = true}) => Product(
   id: id,
@@ -573,45 +191,11 @@ Product _product(String id, String name, {bool isActive = true}) => Product(
   updatedAt: _testNow,
 );
 
-PurchaseOrderLine _poLine({
-  required String id,
-  required String orderId,
-  required String productId,
-  int ordered = 10000,
-  int received = 0,
-  int cost = 500,
-}) => PurchaseOrderLine(
-  id: id,
-  orderId: orderId,
-  productId: productId,
-  lineNo: 1,
-  orderedMilliunits: ordered,
-  receivedMilliunits: received,
-  unitCostMinorUnits: cost,
-);
-
-PurchaseOrder _order({
-  String id = 'o1',
-  String supplierId = 'sup1',
-  String storeId = 's1',
-  PurchaseOrderStatus status = PurchaseOrderStatus.ordered,
-  List<PurchaseOrderLine>? lines,
-  DateTime? createdAt,
-}) => PurchaseOrder(
-  id: id,
-  supplierId: supplierId,
-  storeId: storeId,
-  status: status,
-  createdBy: 'u1',
-  createdAt: createdAt ?? _testNow,
-  updatedAt: _testNow,
-  lines: lines ?? [_poLine(id: 'l1', orderId: id, productId: 'p1')],
-);
-
 DirectPurchase _directPurchase({
   String id = 'dp1',
   DateTime? purchasedAt,
   List<DirectPurchaseLine>? lines,
+  String productName = 'Flour',
 }) => DirectPurchase(
   id: id,
   storeId: 's1',
@@ -628,7 +212,7 @@ DirectPurchase _directPurchase({
           purchaseId: id,
           lineNo: 1,
           productId: 'p1',
-          productName: 'Flour',
+          productName: productName,
           unit: 'Pc',
           quantityMilliunits: 2000,
           unitCostMinorUnits: 5000,
@@ -645,18 +229,11 @@ User _user() => User(
 );
 
 class _Harness {
-  final suppliers = FakeSuppliers();
-  final orders = FakeOrders();
-  final receipts = FakeReceipts();
   final directPurchases = FakeDirectPurchases();
   final products = FakeProducts([
     _product('p1', 'Flour'),
     _product('p2', 'Sugar'),
   ]);
-
-  _Harness() {
-    suppliers.items.addAll([_supplier('sup1', 'Acme Supplies')]);
-  }
 
   Widget wrap() => CupertinoApp(
     theme: const CupertinoThemeData(brightness: Brightness.light),
@@ -666,10 +243,7 @@ class _Harness {
       DefaultCupertinoLocalizations.delegate,
     ],
     home: PurchasedScreen(
-      purchaseOrderRepository: orders,
-      purchaseReceiptRepository: receipts,
       directPurchaseRepository: directPurchases,
-      supplierRepository: suppliers,
       productRepository: products,
       currentUser: _user(),
     ),
@@ -748,66 +322,19 @@ void main() {
     },
   );
 
-  testWidgets('purchase order appears with supplier name and correct status', (
-    tester,
-  ) async {
+  testWidgets('search filters purchases by product name', (tester) async {
     bigScreen(tester);
     final h = _Harness()
-      ..orders.items.add(
-        _order(
-          id: 'o1',
-          status: PurchaseOrderStatus.fullyReceived,
-          createdAt: _testToday,
-          lines: [_poLine(id: 'l1', orderId: 'o1', productId: 'p1')],
+      ..directPurchases.items.addAll([
+        _directPurchase(id: 'dp1', purchasedAt: _testToday),
+        _directPurchase(
+          id: 'dp2',
+          purchasedAt: _testYesterday,
+          productName: 'Sugar',
         ),
-      );
-    await pump(tester, h);
-
-    expect(find.text('Acme Supplies'), findsOneWidget);
-    expect(find.text('Completed'), findsOneWidget);
-    // 10000 * 500 / 1000 = 5000 minor units = Birr 50.00
-    expect(find.text('Birr 50.00'), findsWidgets);
-  });
-
-  testWidgets('search filters by supplier name', (tester) async {
-    bigScreen(tester);
-    final h = _Harness()
-      ..suppliers.items.add(_supplier('sup2', 'Beta Foods'))
-      ..orders.items.addAll([
-        _order(id: 'o1', supplierId: 'sup1', createdAt: _testToday),
-        _order(id: 'o2', supplierId: 'sup2', createdAt: _testYesterday),
       ]);
     await pump(tester, h);
 
-    expect(find.text('Acme Supplies'), findsOneWidget);
-    expect(find.text('Beta Foods'), findsOneWidget);
-
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Search purchases...'),
-      'beta',
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Acme Supplies'), findsNothing);
-    expect(find.text('Beta Foods'), findsOneWidget);
-  });
-
-  testWidgets('search filters by product name in items', (tester) async {
-    bigScreen(tester);
-    final h = _Harness()
-      ..orders.items.add(
-        _order(
-          id: 'o1',
-          createdAt: _testToday,
-          lines: [
-            _poLine(id: 'l1', orderId: 'o1', productId: 'p1'),
-            _poLine(id: 'l2', orderId: 'o1', productId: 'p2'),
-          ],
-        ),
-      );
-    await pump(tester, h);
-
-    // Product names are shown in the expanded items area of the card
     expect(find.text('Flour'), findsOneWidget);
     expect(find.text('Sugar'), findsOneWidget);
 
@@ -817,47 +344,44 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // The search filters at the purchase record level (supplier name or any item name)
-    // Since both items are in the SAME purchase order, filtering by "sugar" will still show the order
-    expect(find.text('Flour'), findsOneWidget);
+    expect(find.text('Flour'), findsNothing);
     expect(find.text('Sugar'), findsOneWidget);
   });
 
   testWidgets('date filter today shows only today purchases', (tester) async {
     bigScreen(tester);
     final h = _Harness()
-      ..orders.items.addAll([
-        _order(id: 'o1', createdAt: _testToday),
-        _order(id: 'o2', createdAt: _testYesterday),
+      ..directPurchases.items.addAll([
+        _directPurchase(id: 'dp1', purchasedAt: _testNow),
+        _directPurchase(id: 'dp2', purchasedAt: _testYesterday),
       ]);
     await pump(tester, h);
 
-    expect(find.text('Acme Supplies'), findsNWidgets(2));
+    final yesterdayInMonth = _testYesterday.month == _testNow.month;
+    expect(
+      find.text('Direct purchase'),
+      findsNWidgets(yesterdayInMonth ? 2 : 1),
+    );
 
     await pickDateFilter(tester, 'Today');
 
-    // Only today's purchase should show
-    expect(find.text('Acme Supplies'), findsOneWidget);
+    expect(find.text('Direct purchase'), findsOneWidget);
   });
 
   testWidgets('date filter this week shows last 7 days', (tester) async {
     bigScreen(tester);
     final h = _Harness()
-      ..orders.items.addAll([
-        _order(id: 'o1', createdAt: _testToday),
-        _order(id: 'o2', createdAt: _testLastWeek),
-        _order(id: 'o3', createdAt: _testOlder),
+      ..directPurchases.items.addAll([
+        _directPurchase(id: 'dp1', purchasedAt: _testNow),
+        _directPurchase(id: 'dp2', purchasedAt: _testLastWeek),
+        _directPurchase(id: 'dp3', purchasedAt: _testOlder),
       ]);
     await pump(tester, h);
 
-    // Default filter is This Month; the 10-day-old fixture is in the
-    // preceding calendar month and is therefore excluded.
-    expect(find.text('Acme Supplies'), findsNWidgets(2));
-
     await pickDateFilter(tester, 'This Week');
 
-    // This week includes today and last week (within 7 days), but not older
-    expect(find.text('Acme Supplies'), findsNWidgets(2));
+    // This week includes today and 5 days ago, but not last month.
+    expect(find.text('Direct purchase'), findsNWidgets(2));
   });
 
   testWidgets('purchase card shows expanded items and summary footer', (
@@ -945,13 +469,17 @@ void main() {
   testWidgets('pull-to-refresh triggers _refreshPurchases', (tester) async {
     bigScreen(tester);
     final h = _Harness()
-      ..orders.items.add(_order(id: 'o1', createdAt: _testToday));
+      ..directPurchases.items.add(
+        _directPurchase(id: 'dp1', purchasedAt: _testNow),
+      );
     await pump(tester, h);
 
-    expect(find.text('Acme Supplies'), findsOneWidget);
+    expect(find.text('Direct purchase'), findsOneWidget);
 
-    // Add a new order, then pull to refresh
-    h.orders.items.add(_order(id: 'o2', createdAt: _testToday));
+    // Add a new purchase, then pull to refresh
+    h.directPurchases.items.add(
+      _directPurchase(id: 'dp2', purchasedAt: _testNow),
+    );
 
     // RefreshIndicator wraps the main ListView — target the child list
     final listFinder = find
@@ -970,8 +498,8 @@ void main() {
     await refresh.onRefresh();
     await tester.pumpAndSettle();
 
-    // Refresh should show the new order
-    expect(find.text('Acme Supplies'), findsNWidgets(2));
+    // Refresh should show the new purchase
+    expect(find.text('Direct purchase'), findsNWidgets(2));
   });
 
   testWidgets('tap card opens Purchase Preview modal', (tester) async {
@@ -991,17 +519,26 @@ void main() {
     await tester.tap(cardFinder);
     await tester.pumpAndSettle();
 
-    // Preview modal should show
-    expect(find.text('Direct Purchase Details'), findsOneWidget);
+    // Details open as a full Material page: app bar title + details card,
+    // two tabs (no receipts tab), and no blurred popup barrier.
+    expect(find.text('Purchase Details'), findsNWidgets(2));
     expect(find.text('List Item'), findsOneWidget);
     expect(find.text('Payments'), findsOneWidget);
-    expect(find.text('Received'), findsOneWidget);
+    expect(find.text('Received'), findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(
+      find.ancestor(
+        of: find.text('Purchase Total'),
+        matching: find.byType(Material),
+      ),
+      findsWidgets,
+    );
 
     // Close preview
-    await tester.tap(find.byIcon(CupertinoIcons.back));
+    await tester.tap(find.byIcon(CupertinoIcons.back).last);
     await tester.pumpAndSettle();
 
-    expect(find.text('Direct Purchase Details'), findsNothing);
+    expect(find.text('Purchase Details'), findsNothing);
   });
 
   testWidgets('preview Details tab shows purchase info and financials', (
@@ -1036,9 +573,9 @@ void main() {
     await tester.tap(cardFinder);
     await tester.pumpAndSettle();
 
-    expect(find.text('Order'), findsOneWidget);
+    expect(find.text('Reference'), findsOneWidget);
     expect(find.text('DP-DP1'), findsWidgets);
-    expect(find.text('Not applicable'), findsOneWidget);
+    expect(find.text('Supplier'), findsNothing);
     expect(find.text('Purchase Total'), findsOneWidget);
     expect(find.text('Birr 100.00'), findsWidgets);
     expect(find.text('Paid'), findsNothing);
@@ -1099,113 +636,55 @@ void main() {
     expect(find.text('Birr. 40'), findsWidgets);
   });
 
-  testWidgets('direct purchase payment preview shows method without invented amounts', (tester) async {
-    bigScreen(tester);
-    final h = _Harness()
-      ..directPurchases.items.add(
-        _directPurchase(id: 'dp-pay', purchasedAt: _testToday),
+  testWidgets(
+    'direct purchase payment preview shows method without invented amounts',
+    (tester) async {
+      bigScreen(tester);
+      final h = _Harness()
+        ..directPurchases.items.add(
+          _directPurchase(id: 'dp-pay', purchasedAt: _testToday),
+        );
+      await pump(tester, h);
+
+      final card = find.ancestor(
+        of: find.text('Direct purchase').first,
+        matching: find.byType(GestureDetector),
       );
-    await pump(tester, h);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Payments'));
+      await tester.pumpAndSettle();
 
-    final card = find.ancestor(
-      of: find.text('Direct purchase').first,
-      matching: find.byType(GestureDetector),
-    );
-    await tester.tap(card);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Payments'));
-    await tester.pumpAndSettle();
+      expect(find.text('CASH'), findsWidgets);
+      expect(find.textContaining('not separately stored'), findsOneWidget);
+      expect(find.text('Paid'), findsNothing);
+      expect(find.text('Balance'), findsNothing);
+    },
+  );
 
-    expect(find.text('CASH'), findsWidgets);
-    expect(find.textContaining('not separately stored'), findsOneWidget);
-    expect(find.text('Paid'), findsNothing);
-    expect(find.text('Balance'), findsNothing);
-  });
-
-  testWidgets('purchase order received tab shows actual posted receipt lines', (tester) async {
+  testWidgets('purchase history fetches later pages only when needed', (
+    tester,
+  ) async {
     bigScreen(tester);
     final h = _Harness()
-      ..orders.items.add(
-        _order(
-          id: 'o-received',
-          status: PurchaseOrderStatus.partiallyReceived,
-          createdAt: _testToday,
-          lines: [
-            _poLine(
-              id: 'line-received',
-              orderId: 'o-received',
-              productId: 'p1',
-              ordered: 10000,
-              received: 4000,
-            ),
-          ],
-        ),
-      )
-      ..receipts.items.add(
-        PurchaseReceipt(
-          id: 'rcpt-001',
-          orderId: 'o-received',
-          storeId: 's1',
-          receivedBy: 'u1',
-          receivedAt: _testToday,
-          notes: 'First delivery',
-          lines: [
-            const PurchaseReceiptLine(
-              id: 'rcpt-line-001',
-              receiptId: 'rcpt-001',
-              orderLineId: 'line-received',
-              productId: 'p1',
-              quantityMilliunits: 4000,
-              unitCostMinorUnits: 500,
-            ),
-          ],
-        ),
-      );
-    await pump(tester, h);
-
-    await tester.tap(find.text('Acme Supplies'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Received').last);
-    await tester.pumpAndSettle();
-
-    expect(find.text('rcpt-001'), findsOneWidget);
-    expect(find.text('First delivery'), findsOneWidget);
-    // The collapsed card behind the preview and receipt details both show it.
-    expect(find.text('Flour'), findsNWidgets(2));
-    expect(find.text('4'), findsOneWidget);
-  });
-
-  testWidgets('purchase history fetches later pages only when needed', (tester) async {
-    bigScreen(tester);
-    final h = _Harness()
-      ..orders.items.addAll(
+      ..directPurchases.items.addAll(
         List.generate(
           201,
-          (index) => _order(
-            id: 'order-$index',
-            createdAt: _testToday,
-            lines: [
-              _poLine(
-                id: 'line-$index',
-                orderId: 'order-$index',
-                productId: 'p1',
-              ),
-            ],
-          ),
+          (index) => _directPurchase(id: 'dp-$index', purchasedAt: _testNow),
         ),
       );
     await pump(tester, h);
 
-    expect(h.orders.requestedOffsets, [0]);
-    expect(find.text('Acme Supplies'), findsWidgets);
+    expect(h.directPurchases.requestedOffsets, [0]);
+    expect(find.text('Direct purchase'), findsWidgets);
 
     await tester.drag(find.byType(ListView).first, const Offset(0, -5000));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
     await tester.pump();
 
-    expect(h.orders.requestedOffsets, contains(20));
-    expect(h.orders.requestedOffsets, isNot(contains(200)));
+    expect(h.directPurchases.requestedOffsets, contains(20));
+    expect(h.directPurchases.requestedOffsets, isNot(contains(200)));
   });
 
   testWidgets('empty state supports pull-to-refresh', (tester) async {
@@ -1213,16 +692,13 @@ void main() {
     final h = _Harness();
     await pump(tester, h);
 
-    expect(h.orders.requestedOffsets, [0]);
-    await tester.drag(
-      find.byType(ListView).first,
-      const Offset(0, 360),
-    );
+    expect(h.directPurchases.requestedOffsets, [0]);
+    await tester.drag(find.byType(ListView).first, const Offset(0, 360));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     await tester.pumpAndSettle();
 
-    expect(h.orders.requestedOffsets, [0, 0]);
+    expect(h.directPurchases.requestedOffsets, [0, 0]);
     expect(find.text('No purchases yet'), findsOneWidget);
   });
 
@@ -1252,13 +728,11 @@ void main() {
     // _testNow (not midnight): the filters compare with isAfter(dayStart),
     // so a purchase exactly at midnight would be excluded
     final h = _Harness()
-      ..orders.items.addAll([
-        _order(id: 'o1', createdAt: _testNow),
-        _order(id: 'o2', createdAt: _testYesterday),
+      ..directPurchases.items.addAll([
+        _directPurchase(id: 'dp1', purchasedAt: _testNow),
+        _directPurchase(id: 'dp2', purchasedAt: _testYesterday),
       ]);
     await pump(tester, h);
-
-    expect(find.text('Acme Supplies'), findsNWidgets(2));
 
     // Open the date chip sheet and choose Custom.
     await tester.tap(find.text('This Month').first);
@@ -1275,7 +749,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Only today's purchase should show
-    expect(find.text('Acme Supplies'), findsOneWidget);
+    expect(find.text('Direct purchase'), findsOneWidget);
   });
 
   testWidgets('date filter chip label follows the selected range', (
@@ -1283,7 +757,9 @@ void main() {
   ) async {
     bigScreen(tester);
     final h = _Harness()
-      ..orders.items.add(_order(id: 'o1', createdAt: _testToday));
+      ..directPurchases.items.add(
+        _directPurchase(id: 'dp1', purchasedAt: _testNow),
+      );
     await pump(tester, h);
 
     // This Month is the default chip label.
@@ -1299,24 +775,26 @@ void main() {
   testWidgets('search clear button works', (tester) async {
     bigScreen(tester);
     final h = _Harness()
-      ..orders.items.addAll([
-        _order(id: 'o1', createdAt: _testToday),
-        _order(id: 'o2', createdAt: _testYesterday),
+      ..directPurchases.items.addAll([
+        _directPurchase(id: 'dp1', purchasedAt: _testNow),
+        _directPurchase(id: 'dp2', purchasedAt: _testNow, productName: 'Sugar'),
       ]);
     await pump(tester, h);
 
     await tester.enterText(
       find.widgetWithText(TextField, 'Search purchases...'),
-      'acme',
+      'sugar',
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Acme Supplies'), findsNWidgets(2));
+    expect(find.text('Direct purchase'), findsOneWidget);
 
     await tester.tap(find.byIcon(CupertinoIcons.clear_circled_solid));
+    // Let the 250 ms search debounce fire and the list reload.
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
 
-    expect(find.text('Acme Supplies'), findsNWidgets(2));
+    expect(find.text('Direct purchase'), findsNWidgets(2));
   });
 
   testWidgets('infinite scroll loads next page', (tester) async {

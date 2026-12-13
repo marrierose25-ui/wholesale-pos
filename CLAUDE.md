@@ -21,11 +21,20 @@ Do not rely on memory or this file alone. Read the relevant document first:
 | SQLite schema, migrations, backup/restore | `docs/DATABASE.md` |
 | Cloud sync protocol and guarantees | `docs/CLOUD_SYNC.md` |
 | Licensing model | `docs/LICENSING.md` |
-| Server schema authority | `backend/supabase/migrations/` (never `docs/*.sql`) |
+| Server schema authority | `backend/supabase/migrations/` (the only server schema source) |
 | Past verification evidence | `docs/architecture/verification-history.md` |
 
 Focused rule files live in `.claude/rules/` — they summarize and point back to
 these documents; the documents win on any conflict.
+
+## Implementing a task spec
+
+Task specs are one file each in `docs/tasks/TASK-XX-slug.md` (template and loop
+in `docs/tasks/README.md`). When told to implement a task, follow
+`.workbuddy-ai/skills/implementation-agent/SKILL.md`: production Supabase is off
+limits, the red test comes before the fix, the diff stays minimal, no git
+operations, verification is local-only, and the report uses its fixed format.
+If a spec is ambiguous, stop and ask the architect — do not choose.
 
 ## Non-negotiables (summary — details in the docs above)
 
@@ -36,7 +45,7 @@ these documents; the documents win on any conflict.
   shared packages, never let the web graph reach `sqflite`/`dart:io`.
 - **Contract-first:** depend on `pos_contracts` interfaces; construct concrete
   implementations (`Sqflite*Repository`, cloud repos) only at composition roots.
-- **Database safety:** `schemaVersion = 22` has exactly one definition; schema
+- **Database safety:** `schemaVersion = 44` has exactly one definition; schema
   changes go through `_onUpgrade` migrations only; migrations must be atomic and
   preserve data; never edit applied SQL migrations.
 - **Offline-first:** every business write works without connectivity via the

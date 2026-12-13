@@ -804,4 +804,49 @@ void main() {
       expect(await purchases.getPurchases(), hasLength(3));
     });
   });
+
+  test('pack-unit products post stock in smallest units', () async {
+    // prod-3: 1 Bag = 25 Kg (smallest unit). Buying 2 Bags must land
+    // 50 Kg = 50000 smallest-unit milliunits, while the purchase line
+    // keeps the biggest-unit quantity and per-unit cost.
+    final now = DateTime.now().toIso8601String();
+    await db.insert('products', {
+      'id': 'prod-3', 'name': 'Rice', 'code': 'R-1', 'category': null,
+      'unit': 'Bag',
+      'pack_units_json':
+          '[{"unit":"Kg","factor_milliunits":25000}]',
+      'selling_price_minor_units': 100, 'bought_price_minor_units': 60,
+      'is_active': 1, 'created_at': now, 'updated_at': now,
+    });
+    await db.insert('store_inventory', {
+      'id': 'si-3', 'store_id': 'store-a', 'product_id': 'prod-3',
+      'on_hand_milliunits': 0, 'cloud_on_hand_milliunits': 0,
+      'reorder_milliunits': 0, 'movement_sync_seq': 0,
+      'created_at': now, 'updated_at': now, 'deleted_at': null,
+    });
+
+    await purchases.createPurchase(
+      storeId: 'store-a',
+      paymentMethod: 'CASH',
+      lines: const [
+        DirectPurchaseLineInput(
+          productId: 'prod-3',
+          quantityMilliunits: 2000, // 2 Bags
+          unitCostMinorUnits: 5000, // per Bag
+        ),
+      ],
+      purchaseId: 'dp-bags',
+      userId: ownerId,
+    );
+
+    expect(await onHand('store-a', 'prod-3'), 50000);
+    final lines = await db.query(
+      'direct_purchase_lines',
+      where: 'purchase_id = ?',
+      whereArgs: ['dp-bags'],
+    );
+    expect(lines.single['quantity_milliunits'], 2000);
+    expect(lines.single['unit'], 'Bag');
+    expect(lines.single['unit_cost_minor_units'], 5000);
+  });
 }

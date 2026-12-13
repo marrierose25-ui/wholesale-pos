@@ -277,6 +277,7 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
         onPressed: () => _showAddEntryDialog(),
         icon: const Icon(CupertinoIcons.plus),
         label: const Text('Add Entry'),
+        shape: const StadiumBorder(),
       ),
     );
   }

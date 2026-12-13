@@ -74,12 +74,26 @@ class CloudInventoryRepository
   }
 
   @override
+  Future<void> setStoreAutoPicklist(String id, bool enabled) async {
+    await _api.call('set_store_auto_picklist', {'id': id, 'enabled': enabled});
+  }
+
+  @override
   Future<void> setStorePosDirectDeductionAsOwner(
     String id,
     bool enabled, {
     required String userId,
   }) async {
     await setStorePosDirectDeduction(id, enabled);
+  }
+
+  @override
+  Future<void> setStoreAutoPicklistAsOwner(
+    String id,
+    bool enabled, {
+    required String userId,
+  }) async {
+    await setStoreAutoPicklist(id, enabled);
   }
 
   @override

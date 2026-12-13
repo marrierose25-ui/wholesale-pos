@@ -8,6 +8,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import 'sqflite_inventory_repository.dart';
+import 'stock_posting.dart';
 
 class SqfliteProductRepository implements ProductRepository {
   final Database _db;
@@ -28,9 +29,10 @@ class SqfliteProductRepository implements ProductRepository {
   /// Updates name, default price and active flag. Used by the Saved Names
   /// screen for rename, price edits and deactivate/reactivate.
   @override
-  Future<void> update(Product product) async {
+  Future<void> update(Product product, {String? actorUserId}) async {
     await _db.transaction((txn) async {
       await _ensureNameIsUnique(txn, product.name, excludeId: product.id);
+      await _rescaleStockForUnitChainChange(txn, product, actorUserId);
       await txn.update(
         'products',
         product.toMap(),
@@ -39,6 +41,157 @@ class SqfliteProductRepository implements ProductRepository {
       );
       await _enqueue(txn, product.id);
     });
+  }
+
+  /// Message shown when a unit-size change waits on an open stocktake.
+  static const String unitChangeDuringStocktakeMessage =
+      'Finish or cancel the open stocktake for this product before changing '
+      'its unit sizes.';
+
+  /// Owner decision 2026-12-13 (replaces the MU-02 lock): the unit sizes of
+  /// a stocked product may change, and the count in the BIGGEST unit stays
+  /// the same. Stock is stored in smallest-unit milliunits, so when the
+  /// biggest unit's total factor changes (12 to 24 Piece per Carton) every
+  /// store's balance is rescaled by new/old with half-up rounding: 60 Piece
+  /// (5 Carton) becomes 120 Piece (still 5 Carton). Each change is a posted
+  /// ADJUSTMENT through the stock ledger, queued for sync with the product,
+  /// so the movement history adds up and other devices converge. Reorder
+  /// thresholds are rescaled the same way. A relabel, or a reshuffle that
+  /// keeps the total (2x6 to 3x4), moves nothing. An open (DRAFT) stocktake
+  /// counted in the old units must be finished or cancelled first.
+  static Future<void> _rescaleStockForUnitChainChange(
+    DatabaseExecutor txn,
+    Product product,
+    String? actorUserId,
+  ) async {
+    final rows = await txn.query(
+      'products',
+      columns: ['pack_units_json'],
+      where: 'id = ?',
+      whereArgs: [product.id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final oldTotal = Product.unitFactorMilliunitsForChain(
+      0,
+      Product.packUnitsFromJson(rows.single['pack_units_json']),
+    );
+    final newTotal = Product.unitFactorMilliunitsForChain(0, product.packUnits);
+    if (oldTotal == newTotal || oldTotal <= 0 || newTotal <= 0) return;
+
+    final draft = await txn.rawQuery(
+      'SELECT 1 FROM stocktake_lines l '
+      'JOIN stock_operations o ON o.id = l.operation_id '
+      "WHERE l.product_id = ? AND o.status = 'DRAFT' LIMIT 1",
+      [product.id],
+    );
+    if (draft.isNotEmpty) throw StateError(unitChangeDuringStocktakeMessage);
+
+    final stocks = await txn.query(
+      'store_inventory',
+      where: 'product_id = ? AND deleted_at IS NULL',
+      whereArgs: [product.id],
+      orderBy: 'store_id ASC',
+    );
+    if (stocks.isEmpty) return;
+    int rescale(int v) => rescaleMilliunits(v, oldTotal, newTotal);
+
+    String? actor;
+    Future<String> actorId() async {
+      if (actor != null) return actor!;
+      if (actorUserId != null && actorUserId.isNotEmpty) {
+        return actor = actorUserId;
+      }
+      final owners = await txn.query(
+        'users',
+        columns: ['id'],
+        where: "role = 'OWNER' AND deleted_at IS NULL",
+        orderBy: 'created_at ASC',
+        limit: 1,
+      );
+      if (owners.isEmpty) {
+        throw StateError('Sign in again before changing unit sizes.');
+      }
+      return actor = owners.single['id'] as String;
+    }
+
+    final posting = StockPosting(_uuid);
+    final now = DateTime.now();
+    final nowText = now.toIso8601String();
+    String units(int m) =>
+        m % 1000 == 0 ? '${m ~/ 1000}' : (m / 1000).toString();
+    final note = 'Unit size change: ${units(oldTotal)} to ${units(newTotal)} '
+        'smallest units per ${product.unit}; ${product.unit} count kept.';
+    for (final stock in stocks) {
+      final onHand = (stock['on_hand_milliunits'] as num).toInt();
+      final reorder = (stock['reorder_milliunits'] as num?)?.toInt() ?? 0;
+      final delta = rescale(onHand) - onHand;
+      if (delta != 0) {
+        final userId = await actorId();
+        final opId = _uuid.v4();
+        await txn.insert('stock_operations', {
+          'id': opId,
+          'kind': 'ADJUSTMENT',
+          'status': 'POSTED',
+          'store_id': stock['store_id'],
+          'to_store_id': null,
+          'notes': note,
+          'created_by': userId,
+          'created_at': nowText,
+          'posted_at': nowText,
+        });
+        await posting.applyBalanceDelta(
+          txn,
+          stock: stock,
+          deltaMilliunits: delta,
+          kind: delta > 0 ? 'ADJUSTMENT_IN' : 'ADJUSTMENT_OUT',
+          quantityMilliunits: delta.abs(),
+          operationId: opId,
+          seq: 0,
+          userId: userId,
+          occurredAt: now,
+        );
+        await posting.audit(
+          txn,
+          userId,
+          'STOCK_UNIT_RESCALE',
+          '${product.id} @ ${stock['store_id']} delta=$delta',
+        );
+        await posting.enqueueOperation(txn, opId);
+      }
+      final newReorder = rescale(reorder);
+      if (newReorder != reorder) {
+        await txn.update(
+          'store_inventory',
+          {'reorder_milliunits': newReorder, 'updated_at': nowText},
+          where: 'id = ?',
+          whereArgs: [stock['id']],
+        );
+        final row = Map<String, Object?>.from((await txn.query(
+          'store_inventory',
+          where: 'id = ?',
+          whereArgs: [stock['id']],
+          limit: 1,
+        )).single)
+          ..remove('cloud_on_hand_milliunits');
+        await SyncOutbox.upsertRow(
+          txn,
+          entityType: SyncEntities.storeInventory,
+          entityId: stock['id'] as String,
+          row: row,
+        );
+      }
+    }
+  }
+
+  /// Rescales a smallest-unit quantity when the biggest unit's total factor
+  /// moves from [oldTotal] to [newTotal], keeping the biggest-unit count
+  /// (half-up, the same rounding as every other unit conversion).
+  static int rescaleMilliunits(int value, int oldTotal, int newTotal) {
+    if (value == 0 || oldTotal == newTotal) return value;
+    final negative = value < 0;
+    final scaled = (value.abs() * newTotal * 2 + oldTotal) ~/ (oldTotal * 2);
+    return negative ? -scaled : scaled;
   }
 
   /// Queues the saved name for the cloud, inside the caller's transaction.

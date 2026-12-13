@@ -169,16 +169,16 @@ The native puller requests tables in this order:
 6. `store_inventory`
 7. `picklists`
 8. `picklist_items`
-8. `shifts`
-9. `sales`
-10. `sale_items`
-11. `stock_movements`
-12. `cash_movements`
-13. `void_requests`
-14. `finance_categories`
-15. `finance_entries`
-16. `direct_purchases`
-17. `direct_purchase_lines`
+9. `shifts`
+10. `sales`
+11. `sale_items`
+12. `stock_movements`
+13. `cash_movements`
+14. `void_requests`
+15. `finance_categories`
+16. `finance_entries`
+17. `direct_purchases`
+18. `direct_purchase_lines`
 
 ### Stock movement feed
 

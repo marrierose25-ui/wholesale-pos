@@ -37,7 +37,14 @@ class CloudSaleRepository implements SaleRepository {
       json = await _api.call('insert_sale', {
         'sale': sale.toMap(),
         'items': sale.items.map((item) => item.toMap()).toList(),
+        'payments': sale.payments.map((p) => p.toMap()).toList(),
       });
+    } on CloudApiTimeoutException {
+      // The server may have booked the sale before the connection dropped.
+      // Ask once by the id we sent; if it is there, the sale is saved and a
+      // retry would only be answered as a duplicate anyway (WEB-01).
+      if (await _saleWasRecorded(sale.id)) return;
+      rethrow;
     } on CloudApiException catch (error) {
       final response = error.response;
       if (response != null && _isInventoryConflict(response)) {
@@ -67,6 +74,15 @@ class CloudSaleRepository implements SaleRepository {
     }
   }
 
+  Future<bool> _saleWasRecorded(String saleId) async {
+    try {
+      final json = await _api.call('get_sale', {'sale_id': saleId});
+      return json['found'] == true && json['id'] == saleId;
+    } on CloudApiException {
+      return false;
+    }
+  }
+
   static bool _isInventoryConflict(Map<String, dynamic> json) =>
       json['inventory_status'] == 'CONFLICT' ||
       json['inventory_status'] == 'UNRECONCILED';
@@ -81,8 +97,35 @@ class CloudSaleRepository implements SaleRepository {
   }
 
   @override
-  Future<void> voidSale(String saleId, String userId, String reason) async {
-    await _api.call('void_sale', {'sale_id': saleId, 'reason': reason});
+  Future<void> voidSale(
+    String saleId,
+    String userId,
+    String reason, {
+    bool refundConfirmed = false,
+  }) async {
+    await _refundAware(
+      () => _api.call('void_sale', {
+        'sale_id': saleId,
+        'reason': reason,
+        if (refundConfirmed) 'refund_confirmed': true,
+      }),
+    );
+  }
+
+  /// Maps pos-api's 409 REFUND_REQUIRED (migration 20270109) onto the
+  /// contract's [VoidRefundRequiredException] so the UI asks the owner the
+  /// same way on the web as on a till.
+  static Future<void> _refundAware(Future<Object?> Function() send) async {
+    try {
+      await send();
+    } on CloudApiException catch (e) {
+      final body = e.response;
+      if (body != null && body['code'] == 'REFUND_REQUIRED') {
+        final amount = (body['refund_minor_units'] as num?)?.toInt() ?? 0;
+        if (amount > 0) throw VoidRefundRequiredException(amount);
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -161,8 +204,17 @@ class CloudSaleRepository implements SaleRepository {
   }
 
   @override
-  Future<void> approveVoidRequest(String requestId, String ownerId) async {
-    await _api.call('approve_void', {'request_id': requestId});
+  Future<void> approveVoidRequest(
+    String requestId,
+    String ownerId, {
+    bool refundConfirmed = false,
+  }) async {
+    await _refundAware(
+      () => _api.call('approve_void', {
+        'request_id': requestId,
+        if (refundConfirmed) 'refund_confirmed': true,
+      }),
+    );
   }
 
   @override
@@ -221,6 +273,9 @@ class CloudSaleRepository implements SaleRepository {
       deviceId: (row['device_id'] as String?) ?? '',
       shiftId: (row['shift_id'] as String?) ?? '',
       customerName: row['customer_name'] as String?,
+      // CR-02: `customer_id` on the server row is the TENANT id. The debtor of
+      // a loan sale is `credit_customer_id`.
+      customerId: row['credit_customer_id'] as String?,
       paymentMethod: row['payment_method'] as String? ?? 'CASH',
       subtotalMinorUnits: _asInt(row['subtotal_minor_units']),
       discountMinorUnits: _asInt(row['discount_minor_units']),
@@ -246,7 +301,28 @@ class CloudSaleRepository implements SaleRepository {
                 .map(SaleItem.fromMap)
                 .toList()
           : const [],
+      payments: _paymentsFromRow(row['payments']),
     );
+  }
+
+  /// The server hydrates `payments` alongside `items` for mixed-payment
+  /// sales; older sales carry none and read through the header fields.
+  static List<SalePayment> _paymentsFromRow(Object? value) {
+    if (value is! List) return const [];
+    return value
+        .whereType<Map<String, dynamic>>()
+        .map(
+          (row) => SalePayment(
+            id: row['id'] as String,
+            saleId: row['sale_id'] as String? ?? '',
+            method: row['method'] as String? ?? 'CASH',
+            amountMinorUnits: _asInt(row['amount_minor_units']),
+            createdAt: row['created_at'] == null
+                ? DateTime.fromMillisecondsSinceEpoch(0)
+                : DateTime.parse(row['created_at'] as String),
+          ),
+        )
+        .toList();
   }
 
   static int _asInt(Object? value) => (value as num?)?.toInt() ?? 0;

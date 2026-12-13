@@ -71,6 +71,12 @@ class DirectPurchaseLine {
   final int quantityMilliunits;
   final int unitCostMinorUnits;
 
+  /// Smallest-unit milliunits per 1000 billed-unit milliunits, snapshotted
+  /// at post time (same semantics as `sale_items.unit_factor_milliunits`).
+  /// Null on rows written before multi-unit purchasing existed — those were
+  /// always billed in the product's biggest unit.
+  final int? unitFactorMilliunits;
+
   const DirectPurchaseLine({
     required this.id,
     required this.purchaseId,
@@ -80,6 +86,7 @@ class DirectPurchaseLine {
     required this.unit,
     required this.quantityMilliunits,
     required this.unitCostMinorUnits,
+    this.unitFactorMilliunits,
   });
 
   /// Line total in minor units: milliunits x minor-units-per-unit / 1000,
@@ -99,6 +106,8 @@ class DirectPurchaseLine {
         unit: map['unit'] as String,
         quantityMilliunits: (map['quantity_milliunits'] as num).toInt(),
         unitCostMinorUnits: (map['unit_cost_minor_units'] as num).toInt(),
+        unitFactorMilliunits: (map['unit_factor_milliunits'] as num?)
+            ?.toInt(),
       );
 }
 
@@ -110,32 +119,44 @@ class DirectPurchaseLineInput {
   final int quantityMilliunits;
   final int unitCostMinorUnits;
 
+  /// Optional billed-unit selector: smallest-unit milliunits per 1000
+  /// billed-unit milliunits, matching one of the product's configured unit
+  /// chain factors. Null bills in the product's biggest unit — the
+  /// historical default.
+  final int? unitFactorMilliunits;
+
   const DirectPurchaseLineInput({
     required this.productId,
     required this.quantityMilliunits,
     required this.unitCostMinorUnits,
+    this.unitFactorMilliunits,
   });
 
   Map<String, dynamic> toJson() => {
         'product_id': productId,
         'quantity_milliunits': quantityMilliunits,
         'unit_cost_minor_units': unitCostMinorUnits,
+        if (unitFactorMilliunits != null)
+          'unit_factor_milliunits': unitFactorMilliunits,
       };
 
   static DirectPurchaseLineInput? fromJson(Map<String, dynamic> json) {
     final productId = json['product_id'];
     final qty = json['quantity_milliunits'];
     final cost = json['unit_cost_minor_units'];
+    final factor = json['unit_factor_milliunits'];
     if (productId is! String ||
         productId.isEmpty ||
         qty is! int ||
-        cost is! int) {
+        cost is! int ||
+        (factor != null && factor is! int)) {
       return null;
     }
     return DirectPurchaseLineInput(
       productId: productId,
       quantityMilliunits: qty,
       unitCostMinorUnits: cost,
+      unitFactorMilliunits: factor as int?,
     );
   }
 }

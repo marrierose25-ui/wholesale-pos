@@ -43,6 +43,11 @@ class SyncOutbox {
       'created_by',
       'completed_by',
     ]),
+    // A debt collection is money like any other: a training account's
+    // repayments stay on its own till.
+    SyncEntities.creditRepayment: _LedgerOwner('credit_repayments', [
+      'created_by',
+    ]),
   };
 
   /// True when this row was written by an account flagged `is_demo`.
@@ -134,10 +139,33 @@ class SyncOutbox {
       if (!column.endsWith('_at') && !column.endsWith('_date')) {
         return MapEntry(column, value);
       }
+      // A bare calendar date has no time of day to shift.
+      if (!value.contains('T') && !value.contains(' ')) {
+        return MapEntry(column, value);
+      }
       final parsed = DateTime.tryParse(value);
       if (parsed == null || parsed.isUtc) return MapEntry(column, value);
       return MapEntry(column, parsed.toUtc().toIso8601String());
     });
+  }
+
+  /// Applies [timestampsToUtc] to every row inside an outbox payload: a row
+  /// map directly under a key, or each row map in a list (sale items,
+  /// payments, stock movements). Every entity therefore reaches the cloud with
+  /// real instants, whichever enqueue helper built it (BIZ-05).
+  static Map<String, Object?> payloadTimestampsToUtc(
+    Map<String, Object?> payload,
+  ) {
+    Object? convert(Object? value) {
+      if (value is Map<String, Object?>) return timestampsToUtc(value);
+      if (value is Map) {
+        return timestampsToUtc(value.cast<String, Object?>());
+      }
+      if (value is List) return value.map(convert).toList();
+      return value;
+    }
+
+    return payload.map((key, value) => MapEntry(key, convert(value)));
   }
 
   static Future<void> upsert(
@@ -154,7 +182,7 @@ class SyncOutbox {
       'entity_type': entityType,
       'entity_id': entityId,
       'operation': SyncOperations.upsert,
-      'payload': jsonEncode(payload),
+      'payload': jsonEncode(payloadTimestampsToUtc(payload)),
       'created_at': DateTime.now().toIso8601String(),
       'synced_at': null,
     });

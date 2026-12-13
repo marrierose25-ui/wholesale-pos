@@ -24,7 +24,7 @@ class _RefusedBackend implements SyncBackend {
 
   @override
   Future<SyncPullResult> pull({
-    Map<String, String>? cursor,
+    Map<String, dynamic>? cursor,
     int limit = 1000,
     List<String>? tables,
   }) async =>
@@ -40,7 +40,7 @@ class _HealthyBackend implements SyncBackend {
 
   @override
   Future<SyncPullResult> pull({
-    Map<String, String>? cursor,
+    Map<String, dynamic>? cursor,
     int limit = 1000,
     List<String>? tables,
   }) async => const SyncPullResult.empty();

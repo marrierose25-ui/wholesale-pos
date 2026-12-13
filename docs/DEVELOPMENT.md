@@ -43,7 +43,7 @@ The project uses a 4-package architecture distributed under `backend/dart/`:
 
 - The historical pre-POS-inventory baseline was 689 passed, 1 skipped; current results must come from the latest run, not that baseline
 - Widget/layout tests pump real screens through both shells (native `main.dart`, web `app_shell.dart`)
-- `sync_matrix_live_test.dart` — integration test hitting live endpoints; **skipped by default** (requires `MATRIX_CODE`/`MATRIX_USER`/`MATRIX_PASS` Supabase credentials)
+- `sync_matrix_live_test.dart` — integration test hitting live endpoints; **skipped by default**. Requires ALL SIX variables: `MATRIX_CODE`, `MATRIX_USER`, `MATRIX_PASS`, `MATRIX_LICENSE_URL`, `MATRIX_API_URL`, `MATRIX_SYNC_URL` (there is no default host). Any URL containing the production project ref `trcthxyyuapwavzeisvm` is refused before any network call — point it at a staging project only
 - Repository tests exercise the **same** repository classes the app uses (not mock-based)
 - Test files mirror `frontend/lib/` structure: `frontend/test/` covers `core/...`, `features/...`
 
@@ -99,7 +99,8 @@ The architecture migration into `frontend/` + `backend/dart/` packages is comple
 - `deno check` for `pos-api`, `sync`, and `licensing`
 - All licensing, pos-api, and sync Deno tests
 - PostgreSQL cold migration replay, POS inventory integrity, and two-session concurrency
-- Android/iOS database integration jobs in CI
+- Android database integration job in CI (no iOS app is planned; the iOS job
+  was removed 2026-12-13)
 
 Do not substitute SonarQube for any of these gates.
 
@@ -136,6 +137,11 @@ deno test --allow-env --allow-read backend/supabase/functions/licensing/tests/
 deno test --allow-env --allow-read backend/supabase/functions/pos-api/tests/
 deno test --allow-env --allow-read backend/supabase/functions/sync/tests/
 
+The Edge Functions are Deno code; the IDE's TypeScript server does not
+understand `jsr:`/`https://` imports or the `Deno` global. The editor-only
+`backend/supabase/functions/tsconfig.json` + `deno_shim.d.ts` silence those
+false positives — they change nothing at deploy time (Deno ignores them).
+
 # 9. PostgreSQL cold replay + POS inventory SQL gates (scratch database only)
 bash backend/supabase/scripts/replay_migrations.sh
 psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/pos_inventory_integrity_test.sql
@@ -169,7 +175,7 @@ graphify . --no-viz
 - **No new shims after 6.7** (M-24 gate from risk register)
 - **Web graph must be free of sqflite/dart:io/path_provider/LocalDatabase** (F-1 gate)
 - **Single source of truth for server schema:** `backend/supabase/migrations/` (21 forward-only timestamped files)
-- **One `schemaVersion = 28` definition only** — in `backend/dart/pos_local_engine/lib/src/database/local_database.dart`
+- **One `schemaVersion = 44` definition only** — in `backend/dart/pos_local_engine/lib/src/database/local_database.dart`
 - **No core → features model imports** (layering violation gate)
 - **Transaction inventory must remain 38** (M-07 gate)
 - **pos_cloud_engine has no Flutter/sqflite/io imports** — verified by architecture test
@@ -193,7 +199,7 @@ graphify . --no-viz
 | Web build fails | Verify `lib/main_web.dart` entry point; check for `dart:io`/`sqflite` in web graph |
 | Windows build fails | Ensure build tools; check `tools/build_release.ps1` output |
 | Edge function TS errors | Run `deno check` on each entry point under `backend/supabase/functions/` |
-| Schema version confusion | Actual: `LocalDatabase.schemaVersion = 28` in `backend/dart/pos_local_engine`; docs updated to match |
+| Schema version confusion | Actual: `LocalDatabase.schemaVersion = 44` in `backend/dart/pos_local_engine`; docs updated to match |
 
 ---
 

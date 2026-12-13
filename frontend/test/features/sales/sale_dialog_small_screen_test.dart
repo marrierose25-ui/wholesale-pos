@@ -4,14 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
-import 'package:pos_contracts/pos_contracts.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 
-// Small-phone guard for both steps of the New Sale window in light and dark
-// mode: on a 320x568 device with the soft keyboard open, every field and the
-// primary action must stay above the keyboard, and no RenderFlex may overflow.
+import '../../helpers/sale_fixtures.dart';
+
+// Small-phone guard for the single-screen New Sale checkout in light and
+// dark mode: on a 320x568 device with the soft keyboard open, the post bar
+// must stay above the keyboard and no RenderFlex may overflow.
 void main() {
   late Database db;
 
@@ -31,6 +32,15 @@ void main() {
       'name': 'Till',
       'platform': 'Windows',
     });
+    await seedSellableStock(
+      db,
+      storeId: 'store-1',
+      productId: 'prod-1',
+      storeName: 'Main Store',
+      productName: 'Super Sugar 1kg Bulk Carton',
+      unit: 'kg',
+      sellingPriceMinorUnits: 455000,
+    );
   });
 
   tearDown(() async {
@@ -46,6 +56,26 @@ void main() {
     role: 'OWNER',
   );
 
+  final inventory = FakePosInventoryRepository()
+    ..stores = [PosSellableStore(id: 'store-1', name: 'Main Store')]
+    ..results['store-1'] = [
+      PosInventoryProductMatch(
+        product: Product(
+          id: 'prod-1',
+          name: 'Super Sugar 1kg Bulk Carton',
+          code: '',
+          unit: 'kg',
+          sellingPriceMinorUnits: 455000,
+          boughtPriceMinorUnits: 0,
+          createdAt: DateTime(2026),
+          updatedAt: DateTime(2026),
+        ),
+        storeId: 'store-1',
+        storeName: 'Main Store',
+        onHandMilliunits: 1000000,
+      ),
+    ];
+
   Future<void> pumpFrames(WidgetTester tester, [int n = 10]) async {
     for (var i = 0; i < n; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 40));
@@ -56,7 +86,7 @@ void main() {
   for (final brightness in [Brightness.light, Brightness.dark]) {
     final mode = brightness == Brightness.dark ? 'dark' : 'light';
 
-    testWidgets('New Sale steps fit a 320px phone with keyboard ($mode)', (
+    testWidgets('New Sale checkout fits a 320px phone with keyboard ($mode)', (
       tester,
     ) async {
       const height = 568.0;
@@ -79,6 +109,8 @@ void main() {
               body: SalesScreen(
                 saleRepository: SqfliteSaleRepository(db),
                 shiftRepository: SqfliteShiftRepository(db),
+                inventoryRepository: inventory,
+                creditRepository: SqfliteCreditRepository(db),
                 deviceId: 'test-device',
                 currentUser: owner,
                 onSaleCompleted: () {},
@@ -89,55 +121,57 @@ void main() {
         await pumpFrames(tester);
 
         await tester.tap(find.byIcon(CupertinoIcons.plus));
-        await pumpFrames(tester);
+        await pumpFrames(tester, 8);
+
+        // Store + product + quantity so the form is fully populated.
+        await tester.tap(find.byIcon(CupertinoIcons.house).first);
+        await pumpFrames(tester, 10);
+        await tester.tap(find.text('Main Store').last);
+        await pumpFrames(tester, 5);
+        await tester.ensureVisible(find.text('Select Item').first);
+        await pumpFrames(tester, 3);
+        await tester.tap(find.text('Select Item').first);
+        await pumpFrames(tester, 10);
+        await tester.tap(find.text('Super Sugar 1kg Bulk Carton').last);
+        await pumpFrames(tester, 3);
         await tester.enterText(
-          find.widgetWithText(TextField, 'Name'),
-          'Super Sugar 1kg Bulk Carton',
-        );
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Quantity'),
+          find.widgetWithText(TextField, '0.0').first,
           '500',
-        );
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Price (Br)'),
-          '4550',
         );
         await tester.pump();
 
-        for (final label in ['Name', 'Quantity', 'Price (Br)']) {
-          final rect = tester.getRect(find.widgetWithText(TextField, label));
-          expect(
-            rect.bottom,
-            lessThanOrEqualTo(keyboardTop),
-            reason: '$label is behind the keyboard ($mode)',
-          );
-        }
+        // Step 1 -> step 2: payment and reason live on the second screen.
+        await tester.tap(find.text('Next'));
+        await pumpFrames(tester, 5);
+
+        // The pinned post bar must clear the keyboard.
         expect(
-          tester.getRect(find.text('Next')).bottom,
+          tester.getRect(find.text('Complete Sale')).bottom,
           lessThanOrEqualTo(keyboardTop),
-          reason: 'Next is behind the keyboard ($mode)',
+          reason: 'Complete Sale is behind the keyboard ($mode)',
         );
 
-        // Step 2: Loan needs the reason field, the tallest payment window.
-        await tester.tap(find.text('Next'));
-        await pumpFrames(tester);
-        await tester.ensureVisible(find.text('Loan'));
-        await pumpFrames(tester, 2);
-        await tester.tap(find.text('Loan'));
-        await pumpFrames(tester);
+        // Scroll to the reason field — the tallest input — and type into it.
         await tester.ensureVisible(
-          find.widgetWithText(TextField, 'Reason / Reference'),
+          find.widgetWithText(TextField, 'Why is this sale being recorded?'),
         );
-        await pumpFrames(tester, 2);
+        await pumpFrames(tester, 3);
         await tester.enterText(
-          find.widgetWithText(TextField, 'Reason / Reference'),
+          find.widgetWithText(TextField, 'Why is this sale being recorded?'),
           'Monthly customer account',
         );
         await tester.pump();
         expect(
-          tester.getRect(find.text('Complete')).bottom,
+          tester
+              .getRect(
+                find.widgetWithText(
+                  TextField,
+                  'Why is this sale being recorded?',
+                ),
+              )
+              .bottom,
           lessThanOrEqualTo(keyboardTop),
-          reason: 'Complete is behind the keyboard ($mode)',
+          reason: 'reason field is behind the keyboard ($mode)',
         );
       });
 

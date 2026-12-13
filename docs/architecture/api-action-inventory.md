@@ -16,7 +16,7 @@ production entry point; see "Production request path" below.
 | Auth (unauthenticated) | 4 | shared/auth |
 | Auth (authenticated) | 1 | modules/auth |
 | Products / Catalog | 12 | modules/catalog |
-| Inventory / POS lookup / conflicts / images / categories | 17 | modules/inventory |
+| Inventory / POS lookup / conflicts / images / categories / stock operations | 25 | modules/inventory |
 | Sales | 8 | modules/sales |
 | Register / Shifts | 9 | modules/register |
 | Finance | 14 | modules/finance |
@@ -24,7 +24,8 @@ production entry point; see "Production request path" below.
 | Reporting | 4 | modules/reporting |
 | Users | 7 | modules/users |
 | Devices / Licensing | 2 | modules/licensing |
-| **Total** | **88** | |
+| Procurement (suppliers, purchase orders, receipts, direct purchases) | 14 | modules/procurement |
+| **Total** | **110** | |
 
 ## Production request path (Stage 2)
 
@@ -129,6 +130,9 @@ All authenticated actions require a valid JWT in `Authorization: Bearer <token>`
 
 | `list_inventory_conflicts` | `(db, ctx, body) → Response` | Owner-only list of persisted stock conflicts and their durable movement ids. |
 | `resolve_inventory_conflict` | `(db, ctx, body) → Response` | Owner-only audited reconciliation decision. Records the decision without fabricating stock or converting a rejected movement to applied. |
+| `stock_adjust`, `stock_transfer`, `stocktake_start`, `stocktake_cancel` | `(db, ctx, body) → Response` | Web stock operations (2026-12-13): build the native aggregate and post it via `pos_apply_stock_operation`. Requires `inventory`. Audit: `STOCK_ADJUSTMENT` / `STOCK_TRANSFER` / `STOCKTAKE_CANCELLED`. |
+| `stocktake_confirm` | `(db, ctx, body) → Response` | `pos_confirm_stocktake` (20270111): stale-count guard under row locks, then STOCKTAKE movements. Requires `inventory`. Audit: `STOCKTAKE_CONFIRMED`. |
+| `list_stock_movements`, `list_stock_operations`, `list_low_stock` | `(db, ctx, body) → Response` | Tenant-scoped ledger reads matching the native repository. Requires `inventory`. |
 
 | `save_product_image` | `(db, ctx, body) → Response` | Save/replace a product image (v34: composite PK customer_id,product_id,image_id; up to 5 images; hero mirrors image_id onto products.image_id). Requires `inventory`. Audit: `PRODUCT_IMAGE_SAVED`. |
 | `delete_product_image` | `(db, ctx, body) → Response` | Delete a product image by image_id. Requires `inventory`. Audit: `PRODUCT_IMAGE_DELETED`. |
@@ -141,12 +145,22 @@ Historical and newly created stores default to ineligible. This explicit boolean
 is the classification boundary for the future warehouse-connected store; no
 name, identifier, balance, or other heuristic is treated as store type.
 
+### procurement — Suppliers, purchase orders, receipts, direct purchases
+
+| Action | Signature | Description |
+| -------- | ----------- | ------------- |
+| `list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase` | `(db, ctx, body) → Response` | Tenant-scoped reads matching the native repositories. Requires `inventory` or `purchased`. |
+| `save_supplier`, `set_supplier_archived` | `(db, ctx, body) → Response` | `pos_web_save_supplier` / `pos_web_set_supplier_archived` (20270112). Requires `inventory`. Audit: `SUPPLIER_CREATED` / `SUPPLIER_UPDATED` / `SUPPLIER_ARCHIVED` / `SUPPLIER_UNARCHIVED`. |
+| `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order` | `(db, ctx, body) → Response` | `pos_web_save_purchase_order` / `pos_web_transition_purchase_order` (20270112). Requires `inventory`. Audit: `PO_CREATED` / `PO_UPDATED` / `PO_SUBMITTED` / `PO_CANCELLED`. |
+| `post_purchase_receipt`, `create_direct_purchase` | `(db, ctx, body) → Response` | Build the native aggregate and post it via `pos_apply_purchase_receipt` / `pos_apply_direct_purchase` (the sync apply functions). Requires `inventory`. |
+
 ### sales — Point of Sale
 
 | Action | Signature | Description |
 | -------- | ----------- | ------------- |
 | `next_receipt_number` | `(db, ctx) → Response` | Get next receipt number from counter. Atomic increment via row-level lock. |
 | `insert_sale` | `(db, ctx, body) → Response` | Create sale with line items. Handles discount, tax, payment method splitting. Inventory lines atomically deduct their selected eligible store through `pos_create_sale` + `pos_apply_stock_movement`; manual lines do not touch stock. Audit: `SALE_INSERTED`. |
+| `get_sale` | `(db, ctx, body) → Response` | WEB-01: after a timed-out `insert_sale`, reports whether the sale id exists for this tenant. Returns only `found`, `id`, `receipt_number`, `status`. Read-only, no audit. |
 | `search_sales` | `(db, ctx, body) → Response` | Search sales by date range, receipt number, customer, payment method. Paginated. Excludes demo user sales when flag set. |
 | `voidSale` | `(db, ctx, body) → Response` | Void entire sale (owner-only). Restocks items. Audit: `SALE_VOIDED`. |
 | `requestVoid` | `(db, ctx, body) → Response` | Request void from cashier (non-owner). Creates void request record for owner approval. |
@@ -233,6 +247,7 @@ must not be presented as successfully synchronized.
 | -------- | ----------- | ------------- |
 | `list_devices` | `(db, ctx, body) → Response` | List tenant device seats and license status. |
 | `deactivate_device` | `(db, ctx, body) → Response` | Revoke a device seat. Requires an owner session. |
+| `reactivate_device` | `(db, ctx, body) → Response` | Reactivate a deactivated device via `pos_reactivate_device`. Owner session. |
 
 ---
 
@@ -243,7 +258,7 @@ must not be presented as successfully synchronized.
 | Action(s) | Required Permission(s) |
 | ----------- | ---------------------- |
 | `dashboard_summary`, `revenue_trend` | `dashboard` |
-| `list_products`, `next_receipt_number`, `insert_sale`, `request_void`, `list_sellable_stores`, `search_pos_products` | `pos` |
+| `list_products`, `next_receipt_number`, `insert_sale`, `get_sale`, `request_void`, `list_sellable_stores`, `search_pos_products` | `pos` |
 | `save_product`, `update_product`, `deactivate_product`, `reactivate_product`, `set_store_pos_deduction`, and inventory management actions | `inventory` |
 | `get_shift`, `ensure_shift`, `register_snapshot`, `open_shift`, `close_shift`, `add_cash_movement`, `shift_summary` | `register` |
 | `finance_*` | `finance` |
@@ -252,6 +267,8 @@ must not be presented as successfully synchronized.
 | `search_sales` | `history`, `register_history` |
 | `request_void` | `pos`, `history`, `register_history` |
 | `report_summary` | `reports` |
+| Procurement reads (`list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase`) | `inventory`, `purchased` |
+| Procurement writes (`save_supplier`, `set_supplier_archived`, `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order`, `post_purchase_receipt`, `create_direct_purchase`) | `inventory` |
 | `list_users` | `users` |
 | `list_audit` | `audit` |
 | `shift_history`, `list_cash_movements` | `register_history` |
@@ -263,7 +280,7 @@ These 14 actions reject any non-owner role with HTTP 403 regardless of feature p
 - `void_sale`, `approve_void`, `reject_void`, `list_void_requests`
 - `list_inventory_conflicts`, `resolve_inventory_conflict`
 - `reset_password`, `set_user_active`, `create_user`, `set_user_permissions`, `set_user_phone`, `delete_user`
-- `list_devices`, `deactivate_device`
+- `list_devices`, `deactivate_device`, `reactivate_device`
 
 ---
 

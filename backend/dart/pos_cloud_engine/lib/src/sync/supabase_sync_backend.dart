@@ -214,7 +214,7 @@ class SupabaseSyncBackend implements SyncBackend {
   /// exactly as before.
   @override
   Future<SyncPullResult> pull({
-    Map<String, String>? cursor,
+    Map<String, dynamic>? cursor,
     int limit = 1000,
     List<String>? tables,
   }) async => const SyncPullResult.empty();

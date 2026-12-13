@@ -10,11 +10,38 @@
 
 ## Processing a Sale
 
+Checkout runs in two steps — **Next** moves from the sale details to payment.
+
+### Step 1 — Sale details
+
 1. Tap the **+** button on the **Point of Sale** tab.
-2. To sell a stocked catalogue item, first pick the store under **Sell from store** — nothing is chosen for you. Then type the product name and tap a suggestion; the name and unit lock to the catalogue item, its price is prefilled (you can still negotiate it), and its stock is shown. Picking no suggestion keeps the line **manual**: name, unit, quantity, and price are all typed freely and no stock is deducted.
-3. Enter the quantity and price. The line total updates live.
-4. Tap **Next**, choose the payment method (**Cash**, **Bank**, or **Loan** — Loan records the sale on credit), enter a reason/reference, and tap **Complete**.
-5. A confirmation shows the receipt number; the Register tab updates with the drawer movement.
+2. Pick the **Selling Store** first — every sale deducts stock from that store only, and nothing can be sold until a store is chosen.
+3. Tap **Select Item** on a line, search or browse that store's stocked products, and tap one to add it. The catalogue price is prefilled (you can still negotiate it) and the store's available stock is shown. Add more lines with **Add Item**.
+4. Enter the quantity and price on each line. The line total and grand total update live; a quantity above the store's stock blocks posting.
+   - **Selling by unit:** if a product has smaller units (e.g. Carton → Pack → Piece), the **Unit** column on the line lets you sell in any of them, biggest first. Each unit can have its own price set in the product wizard; units without one charge a proportional share of the biggest-unit price. The picker shows the price per unit, and the price field re-derives for the unit you pick (a hand-typed price is kept). The stock check follows the chosen unit — selling 1 Carton deducts all the pieces inside it. The sale history keeps the unit you sold in ("2 Carton"), while stock is always counted in the smallest unit and shown as a breakdown ("1 Carton + 3 Piece").
+5. Pick a **Customer** — every sale is booked against the customer directory (maintained on the **Customers** tab). **Walk-in Customer** is preselected for anonymous sales; choose a named customer or create a new one on the spot.
+6. Tap **Next**.
+
+### Step 2 — Payment
+
+1. Fill in what was actually tendered: **Cash received** and **Bank transfer**. Whatever is left of the total is recorded automatically as **Loan** (customer credit) on the selected customer.
+2. Enter a reason/reference and tap **Complete Sale**. A confirmation shows the receipt number; the Register tab updates with the drawer movement. The back button returns to step 1 without losing the cart.
+
+> **Note:** New sales can only contain products stocked in Inventory — free-typed manual lines are no longer accepted. Older manual sales remain visible in History and reports.
+
+## Managing Customers
+
+1. Open the **Customers** tab (visible to anyone with POS access).
+2. The list shows every directory customer with any outstanding balance; tap one to edit name, phone and notes, or remove them. The **Customer** button adds a new entry.
+3. This is the same directory the sale checkout picks from — fill customers in once here instead of re-typing them at the till. **Walk-in Customer** is the built-in default for sales with no named buyer.
+
+## Collecting Credit / Loan Repayments
+
+1. Open the **Credit** tab (visible to anyone with POS access).
+2. Each customer with an outstanding balance shows their amount owed — the loan portion of their completed sales minus what they have already repaid. Customers who have paid everything off drop off the list automatically; their repayment records are kept, not deleted.
+3. Tap a customer to see their balance and repayment history.
+4. Enter the **Cash** and/or **Bank** amount collected, add an optional note, and tap **Collect**. Cash repayments land in the open shift's drawer; the balance updates immediately.
+5. Customers are added and removed on the **Customers** tab, not here. If a sale is voided or a credit is refunded, the balance disappears on its own — nothing to clean up manually.
 
 ## Voiding a Sale
 

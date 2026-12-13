@@ -6,6 +6,8 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
 
+import '../../helpers/sale_fixtures.dart';
+
 // The unified Sales History groups every sale by calendar day (newest first);
 // tapping a day reveals that day's sales. The default "All" tab includes
 // voided sales, but a day's money figure counts only completed cash + bank, so
@@ -47,6 +49,7 @@ void main() {
       'opened_at': now,
     });
     repo = SqfliteSaleRepository(db);
+    await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
   });
 
   tearDown(() async {
@@ -67,13 +70,11 @@ void main() {
       changeMinorUnits: 0,
       createdAt: at,
       items: [
-        SaleItem(
+        sellableSaleItem(
           id: 'item-$id',
           saleId: id,
-          productId: 'MANUAL',
-          productNameSnapshot: 'Sugar-$id',
-          unitPriceSnapshotMinorUnits: 5000,
-          quantityText: '1',
+          productName: 'Sugar-$id',
+          unitPriceMinorUnits: 5000,
           billingQuantityMilliunits: 1000,
           lineTotalMinorUnits: 5000,
         ),

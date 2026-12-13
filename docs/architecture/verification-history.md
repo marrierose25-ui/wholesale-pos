@@ -1,5 +1,22 @@
 # Verification History — Wholesale POS
 
+## Local branch review — feature/pos-credit-multiunit — 2026-12-12
+
+**Base:** `074e04f` plus review fixes (deno fmt on `deno_shim.d.ts`; fresh-schema `picklists_sale_id` index; v25 upgrade step restored to its applied shape; snapshots regenerated). Run in a cloud container, **not** GitHub Actions.
+
+| Gate | Result |
+|---|---|
+| `flutter analyze --fatal-infos` (frontend, Flutter 3.50.3) | no issues |
+| `flutter test` (frontend) | **1009 passed, 2 skipped, 0 failed** |
+| `dart analyze --fatal-infos` pos_core / pos_contracts / pos_cloud_engine | no issues |
+| `dart analyze --fatal-infos` pos_local_engine | 3 `unnecessary_non_null_assertion` warnings (pre-existing on `main`; not a CI gate) |
+| `dart test` pos_core | 35 passed |
+| `deno fmt --check backend/supabase/functions` | clean after fix |
+| `deno check` / `deno test` | **not run** — esm.sh / deno.land blocked by the container network policy |
+| Supabase cold replay (`replay_migrations.sh`) + every CI SQL test | 36 migrations applied; all suites pass (H1, Request 2/3, financial integrity, inventory, POS inventory, multi-unit factors). Run on **PostgreSQL 16** against a throwaway copy with the PG17-only `MAINTAIN` grant stripped; CI's PG17 run is authoritative |
+
+Replay fixes on PR #5: `20261231000000_store_auto_picklist.sql` called `jsonb_typeof(... ->> 'auto_picklist')` (text) inside `pos_sync_apply`, failing every sync apply; three new migrations re-granted `service_role` EXECUTE on `pos_create_sale_unchecked` / `pos_close_shift_unchecked`, reopening the Request 3 boundary (caught by acceptance check B1). Both corrected in the unmerged migration files.
+
 ## Current verified CI — 2026-11-27
 
 **Commit:** `81960c34d30f78733e1f3bfc9b0d834b19bf84ca` (`fix(request3): require amount equality in manual legacy-reversal link`).
@@ -26,7 +43,6 @@ The source fixes are being reviewed on [PR #1](https://github.com/marrierose25-u
 Therefore the PR's final verification is **pending**, not passed. Earlier workflow runs on intermediate PR commits were cancelled or superseded; they are not treated as final-head evidence. This section must be updated from the final head's completed run before merging.
 
 ---
-
 
 **Date:** 2026-11-21
 **Version:** Stage 10 completion
@@ -649,8 +665,8 @@ Corrections in this commit:
   `trustedSourceAddress` renamed to `bestEffortSourceAddress` in
   `pos-api/shared/helpers.ts` and the self-contained `licensing` copy;
   comments in `licensing/index.ts`, `pos-api/shared/auth.ts`, and
-  `pos-api/index.ts` state the guarantee is carried by the durable global
-  + per-code buckets. New tests pin parsing behaviour separately from the
+  `pos-api/index.ts` state the guarantee is carried by the durable
+  global + per-code buckets. New tests pin parsing behaviour separately from the
   trust assumption: rotating the rightmost entry mints fresh buckets
   (served, not throttled) while a missing header shares the bounded
   "unknown" bucket — on both `licensing` and `pos-api` public actions.
@@ -903,3 +919,306 @@ All 7 failures individually verified green after fixes. Full suite re-run: **985
 | `docs/api/synchronization-api.md` | Dependency pull order with `product_categories` (pos 2), `direct_purchases`/`direct_purchase_lines` (pos 16–17) |
 | `docs/architecture/feature-ownership.md` | Table ownership map v34, business tables, feature cross-reference |
 | `docs/architecture/api-action-inventory.md` | Catalog 5→12, Inventory 11→17, total 75→88 actions |
+
+---
+
+## Baseline before fix round (2026-12-12)
+
+Branch `feature/pos-credit-multiunit` at `5d15666` (fast-forwarded from `074e04f` to include PR 5 review fixes `6bbc5c1` + `5d15666`; `LocalDatabase.schemaVersion = 41`). All commands run locally on Windows; PostgreSQL 17.12 via Docker (`postgres:17`, scratch container `pg17-baseline` on port 55433, `psql` shimmed through `docker exec` — same pattern as `pg17-replay`). Read-only baseline: nothing was fixed.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Flutter pub get | `flutter pub get` (cwd `frontend`) | exit 0 — dependencies resolved |
+| Flutter analyze | `flutter analyze --fatal-infos` (cwd `frontend`) | **exit 0 — no issues** (98.6s) |
+| Flutter test | `flutter test` (cwd `frontend`) | **1010 passed, 1 skipped, 0 failed** (~10.7 min) |
+| pos_core analyze | `dart analyze` (cwd `backend/dart/pos_core`) | **clean — no issues** |
+| pos_core test | `dart test` (cwd `backend/dart/pos_core`) | **35 passed, 0 failed** |
+| pos_contracts analyze | `dart analyze` (cwd `backend/dart/pos_contracts`) | **clean — no issues** |
+| pos_contracts test | `dart test` (cwd `backend/dart/pos_contracts`) | **no test directory — nothing to run** |
+| pos_local_engine analyze | `dart analyze` (cwd `backend/dart/pos_local_engine`) | **3 warnings, exit 2** — `unnecessary_non_null_assertion` ×3 at `lib/src/repositories/sqflite_inventory_repository.dart:428` (pre-existing, recorded not fixed) |
+| pos_local_engine test | `dart test` (cwd `backend/dart/pos_local_engine`) | **no test directory — nothing to run** |
+| pos_cloud_engine analyze | `dart analyze` (cwd `backend/dart/pos_cloud_engine`) | **clean — no issues** |
+| pos_cloud_engine test | `dart test` (cwd `backend/dart/pos_cloud_engine`) | **no tests found** |
+| Deno format | `deno fmt --check backend/supabase/functions` | **exit 1 — 2 files differ by line endings**: `pos-api/modules/credit/index.ts`, `pos-api/modules/credit/credit_actions.ts` (pre-existing on Windows checkout, recorded not fixed) |
+| Deno check | `deno check` on `licensing/index.ts`, `pos-api/index.ts`, `sync/index.ts` | **exit 0 — all 3 entry points pass** |
+| Deno tests | `deno test --allow-env --allow-read` on `licensing/tests/`, `pos-api/tests/`, `sync/tests/` | **103 passed, 0 failed** (29s) |
+| PG cold replay | `bash backend/supabase/scripts/replay_migrations.sh` on empty postgres:17 | **exit 0 — 36 migrations applied**, all object/grant/RLS assertions pass |
+| H1 void invariants | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/h1_void_invariants/h1_void_invariants_test.sql` | **exit 0 — ALL PASSED** |
+| H1 void concurrency | `bash backend/supabase/tests/h1_void_invariants/concurrency.sh` | **exit 0 — ALL PASSED** |
+| Request 2 licensing invariants | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/request2_licensing/request2_licensing_test.sql` | **exit 0 — ALL REQUEST-2 LICENSE/RATE-LIMIT CHECKS PASSED** |
+| Request 2 licensing concurrency | `bash backend/supabase/tests/request2_licensing/concurrency.sh` | **exit 0 — ALL PASSED** |
+| Request 3 actor-authorization | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/request3_actor_authorization/request3_actor_authorization_test.sql` | **exit 0 — PASSED** |
+| Request 3 acceptance | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/request3_acceptance/request3_acceptance_test.sql` | **exit 0 — ALL REQUEST-3 ACCEPTANCE CHECKS PASSED** |
+| Request 3 bootstrap concurrency | `bash backend/supabase/tests/request3_acceptance/concurrency.sh` | **exit 0 — ALL PASSED** |
+| Request 3 financial integrity | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/request3_financial_integrity/request3_financial_integrity_test.sql` | **exit 0 — ALL PASSED** |
+| Request 3 cash-movement concurrency | `bash backend/supabase/tests/request3_financial_integrity/concurrency.sh` | **exit 0 — ALL PASSED** |
+| Inventory foundation | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/inventory_foundation/inventory_foundation_test.sql` | **exit 0 — ALL PASSED** |
+| Inventory integrity | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/inventory_foundation/inventory_integrity_test.sql` | **exit 0 — ALL PASSED** |
+| Inventory store-delete concurrency | `bash backend/supabase/tests/inventory_foundation/concurrency.sh` | **exit 0 — ALL PASSED** |
+| POS inventory integrity | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/pos_inventory_integrity_test.sql` | **exit 0 — ALL PASSED** |
+| POS inventory concurrency | `bash backend/supabase/tests/pos_inventory/concurrency.sh` | **exit 0 — ALL PASSED** |
+| Stock operations apply | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/stock_operations_apply_test.sql` | **exit 0 — ALL ASSERTIONS PASSED** |
+| Stock operations e2e | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/stock_operations_e2e_test.sql` | **exit 0 — ALL ASSERTIONS PASSED** |
+| Procurement e2e | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/procurement_e2e_test.sql` | **exit 0 — ALL ASSERTIONS PASSED** |
+| Direct purchase e2e | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/direct_purchase_e2e_test.sql` | **exit 0 — ALL ASSERTIONS PASSED** |
+| Multi-unit factors | `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/multi_unit_factors_test.sql` | **exit 0 — ALL PASSED** |
+
+**Pre-existing issues recorded, not fixed:** (1) `dart analyze` in `pos_local_engine` exits 2 on three `unnecessary_non_null_assertion` warnings at `sqflite_inventory_repository.dart:428`; (2) `deno fmt --check` fails on line-ending differences in the two `pos-api/modules/credit/` files (Windows checkout artifact); (3) `pos_contracts`, `pos_local_engine`, `pos_cloud_engine` have no `test/` directories. An earlier parallel run of the SQL gates against a shared scratch DB produced FK-violation noise; the table above is from a clean replay run strictly sequentially in CI order — all 19 gates pass.
+
+---
+
+## Phase 1 — sync fix round (2026-12-12)
+
+Branch `feature/pos-credit-multiunit` after Tasks 1.1–1.5 (pull cursor paging, credit pull columns, client pull order, orphan-child handling). All checks run locally; PostgreSQL via Docker `postgres:17` scratch container `pg17-w` on port 55436 with the locally installed `psql` 18 client (protocol-compatible).
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Flutter analyze | `flutter analyze --fatal-infos` (cwd `frontend`) | **exit 0 — no issues** (258.8s) |
+| Flutter test | `flutter test` (cwd `frontend`) | **1018 passed, 1 skipped, 0 failed** (~10 min; baseline 1010 + 8 new: multi-key cursor round-trip, credit-table pull order/shift summary, 2 orphan tests, +3 others added earlier in phase) |
+| pos_contracts analyze | `dart analyze` | **clean — no issues** |
+| pos_contracts test | `dart test` | **no test directory** |
+| pos_local_engine analyze | `dart analyze` | **3 warnings, exit 2** — same pre-existing `unnecessary_non_null_assertion` ×3 at `sqflite_inventory_repository.dart:428` as baseline |
+| pos_local_engine test | `dart test` | **no test directory** |
+| pos_cloud_engine analyze | `dart analyze` | **clean — no issues** |
+| pos_cloud_engine test | `dart test` | **no tests found** |
+| Deno check | `deno check` on `pos-api/index.ts`, `sync/index.ts`, `licensing/index.ts` | **exit 0 — all 3 pass** |
+| Deno sync tests | `deno test --allow-env --allow-read backend/supabase/functions/sync/tests/` | **19 passed, 0 failed** (12 new `pull_cursor_test.ts` + 7 `push_security_test.ts`) |
+| PG cold replay | `bash backend/supabase/scripts/replay_migrations.sh` on empty postgres:17 | **exit 0 — 37 migrations applied** (incl. new `20270101000000_credit_pull_columns.sql`), all assertions pass |
+| SQL gates (CI order) | all 20 psql/bash files CI runs, sequentially | **20 passed, 0 failed** — incl. new `tests/credit/credit_pull_test.sql` |
+
+**New tests added this phase:** `backend/supabase/functions/sync/tests/pull_cursor_test.ts` (12 tests: schema-column assertion for every PULL_TABLES entry, keyset filter strings for `product_images`/`stocktake_lines`, old/new cursor shapes, server-minted id acceptance, injection quoting, length/control-char rejection); `backend/supabase/tests/credit/credit_pull_test.sql`; `frontend/test/core/sync/sync_orphan_pull_test.dart` (2 tests: child-before-parent retry, 20-strike skip); plus the multi-key cursor round-trip and the `pos_customers`/`sale_payments`/`credit_repayments` order+shift-summary tests inside `sync_pull_test.dart`.
+
+**Note:** an earlier out-of-order run of the SQL gates (all `.sql` files before all `concurrency.sh`) produced two failures caused by fixture-state ordering, not schema — re-run strictly in CI order on a fresh replay passes 20/20.
+
+**Pre-existing issues unchanged:** the 3 `pos_local_engine` analyze warnings and the `deno fmt` line-ending diffs recorded in the baseline entry.
+
+**Not verified here (needs staging):** end-to-end pull against a real Supabase project — the sync edge function changes are covered by Deno unit tests with a recording mock; a live staging run remains for the owner (Task 0.4 staging setup pending).
+
+---
+
+## Phase 2 (partial) — Task 2.1, 2.2 and Phase 3 native guards (2026-12-12)
+
+Branch `feature/pos-credit-multiunit`. Local-only verification; no Supabase
+command was run and production was never contacted.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Flutter analyze | `flutter analyze --fatal-infos` (cwd `frontend`) | **exit 0 — no issues** (35.8s) |
+| Flutter test | `flutter test` (cwd `frontend`) | **1052 passed, 1 skipped, 0 failed** (6m27s; baseline 1018 + 34 new) |
+| pos_local_engine analyze | `dart analyze` | **3 warnings, exit 2** — the same pre-existing `unnecessary_non_null_assertion` ×3 at `sqflite_inventory_repository.dart:428` |
+| pos_cloud_engine analyze | `dart analyze` | **clean — no issues** |
+| Deno check | not run | no Deno file was touched |
+| SQL replay / psql gates | **not run** | Docker Desktop returns HTTP 500, so no local PostgreSQL 17 was available; no server migration was written |
+| graphify | `graphify update .` | 6895 nodes, 9981 edges, 321 communities |
+
+**Task 2.1 (DB-01).** The v42 step already existed; this pass fixed the v31
+branch it depends on, added the real fixtures, and regenerated the goldens.
+`stock_ledger_repair_fixture_test.dart` covers the genuine `v30` and
+`v31_damaged` fixtures (17 assertions) and `migration_test.dart`'s v42 group
+now actually runs (14 passed in that file). `v*_post.json` goldens were
+regenerated: the only change in each of the 19 files is `user_version`.
+
+**Task 2.2 (DB-02/DB-03).** `backup_purchasing_test.dart` (5 tests): round trip,
+restore onto a device that already has a supplier, pre-v32 backup, current
+backup missing keys rejected, pre-v38 `pack_units_json` cleared.
+
+**Task 3.1 (CR-02).** `credit_customer_pull_test.dart` (1 test): a pulled sale
+with `customer_id=<tenant>` and `credit_customer_id='c-1'` lands as `c-1`.
+
+**Task 3.5 (CR-06), native half only.** `sale_payments_test.dart` grew to 12
+tests (MIXED without payment rows, LOAN without a customer, LOAN with a deleted
+customer, MIXED whose loan part has no customer). The server half
+(`pos_create_sale_unchecked`) was not written — no local PostgreSQL.
+
+**Task 3.7 (CR-08), native half only.** `void_credit_guard_test.dart` (4 tests):
+partly repaid loan cannot be voided, unrepaid loan voids, a second live loan
+keeps the balance non-negative, and approving a void request for a repaid loan
+is refused. The server half was not written — no local PostgreSQL.
+
+**Not done:** Tasks 3.2, 3.3, 3.4, 3.6 and 3.8, plus the server halves of 3.5
+and 3.7. All of them need either `20270102000000_credit_sync_fixes.sql` /
+`20270103000000_drawer_repayments.sql` verified by replay + psql gates, or a
+contract change across every `CreditRepository` implementation. With Docker
+down there is no way to verify a migration locally, so writing one would have
+produced unverified SQL against the sync-apply path.
+
+**Protocol deviation, recorded honestly:** red-first was captured for 2.1 only.
+For 2.2, 3.1, 3.5 and 3.7 the fix and its test were written in the same pass,
+so no failing run was recorded first. The tests do fail if the guards are
+removed, but that was not demonstrated before the fix.
+
+### Task 3.2 (CR-03) — added after Docker came back (2026-12-12)
+
+Docker Desktop still returns HTTP 500 on both named pipes, so the SQL gates ran
+on a **throwaway local PostgreSQL 18.6 cluster** (`initdb` + `postgres -p 55437`
+under `%TEMP%\pg_replay_42`) instead of the `postgres:17` container the CI
+recipe uses. The chain is protocol-compatible; this is a substitution, not the
+recorded CI path.
+
+The `psql` on `PATH` (`C:/Users/www/bin/psql`) is a shim that forwards into the
+`pg17-replay` container, so the replay must run with the real client first on
+`PATH`:
+
+```bash
+export PATH="/c/Program Files/PostgreSQL/18/bin:$PATH"
+PGHOST=127.0.0.1 PGPORT=55437 PGUSER=postgres PGPASSWORD=postgres \
+  bash backend/supabase/scripts/replay_migrations.sh
+```
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Cold replay | `replay_migrations.sh` on the scratch cluster | **exit 0 — 38 migrations applied**, all assertions pass |
+| Deno check | `deno check backend/supabase/functions/sync/index.ts` | **clean** |
+| Deno sync tests | `deno test --allow-env --allow-read backend/supabase/functions/sync/tests/` | **19 passed, 0 failed** |
+
+**What changed.** `pos_customer` joined `MUTABLE_ENTITIES` in the sync function,
+and `20270102000000_credit_sync_fixes.sql` CREATE OR REPLACEs
+`pos_sync_apply_inventory_base` (the branch lives there, not in the 3-arg
+wrapper) with the customer branch requiring the actor's `pos` feature and
+applying only when `EXCLUDED.updated_at > stored.updated_at`.
+
+**Not verified:** no psql test was written for the branch, so "older updated_at
+ignored / newer applied / actor without pos rejected" is proven only by the
+migration compiling and the chain replaying — not by an assertion.
+
+---
+
+## Phase 3 — credit guards, drawer repayments and mixed-tender reporting (2026-12-12)
+
+Branch `feature/pos-credit-multiunit`. Tasks 3.3, 3.4, 3.5-server, 3.6,
+3.7-server, 3.8 and the 3.2 psql test. Local-only verification; no Supabase
+command was run and production was never contacted.
+
+The SQL gates ran against the **throwaway local PostgreSQL 18.6 cluster**
+(`%TEMP%\pg_replay_42`, port 55437) because Docker Desktop returns HTTP 500
+on both named pipes — the same substitution recorded for Task 3.2. The chain
+is protocol-compatible with the `postgres:17` container the CI recipe names;
+the CI container itself was never exercised.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Flutter analyze | `flutter analyze --fatal-infos` (cwd `frontend`) | **exit 0 — no issues** (63.8s) |
+| Flutter test | `flutter test` (cwd `frontend`) | **1068 passed, 1 skipped, 0 failed** (8m50s) |
+| pos_core analyze | `dart analyze` | **clean — no issues** |
+| pos_contracts analyze | `dart analyze` | **clean — no issues** |
+| pos_local_engine analyze | `dart analyze` | **3 warnings, exit 2** — the same pre-existing `unnecessary_non_null_assertion` ×3 at `sqflite_inventory_repository.dart:428` (file untouched by this phase) |
+| pos_cloud_engine analyze | `dart analyze` | **clean — no issues** |
+| Deno check | `deno check` on `pos-api/index.ts`, `sync/index.ts`, `licensing/index.ts` | **exit 0 — all 3 pass** |
+| Deno tests | `deno test --allow-env --allow-read` over `licensing/tests/`, `pos-api/tests/`, `sync/tests/` | **118 passed, 0 failed** (pos-api 83, sync 19, licensing 16) |
+| PG cold replay | `replay_migrations.sh` on the scratch cluster | **exit 0 — 39 migrations applied** |
+| SQL gates (CI order) | all 22 psql/bash gates, sequentially, on a fresh replay | **22 passed, 0 failed** |
+| SQL assertions | 15 psql suites | **322 PASS, 0 FAIL** |
+| Credit guards | `psql -f backend/supabase/tests/credit/credit_guards_test.sql` | **38 PASS, 0 FAIL** (3.2a–d, 3.3a–c, 3.4a–f, 3.5a–e, 3.6/3.6b–d, 3.7a–e) |
+| Credit concurrency | `bash backend/supabase/tests/credit/concurrency.sh` | **ALL PASSED** (overpayment race + two-device apply) |
+| graphify | `graphify update .` | 7372 nodes, 10609 edges, 365 communities |
+
+**New tests this phase:** `backend/supabase/tests/credit/credit_guards_test.sql`
+(38 assertions), `backend/supabase/tests/credit/concurrency.sh`,
+`frontend/test/core/repositories/credit_repayment_shift_test.dart` (7),
+`frontend/test/features/sales/mixed_tender_label_test.dart` (7), and the
+CR-04 group in `backend/supabase/functions/pos-api/tests/router_test.ts`. The
+two SQL suites are now wired into `.github/workflows/ci.yml` as gates.
+
+**Red-first, captured before each fix this phase:** `FAIL 3.4a expected cash
+includes the collection: got 2500, want 2900`; 3.6 native 5 of 7 failing
+(drawer 3000 want 1000, balance 3000 want 5000); `FAIL 3.4f settles no real
+debt`.
+
+**What changed.** `20270102000000_credit_sync_fixes.sql` refuses a customer
+delete from a non-owner and refuses one while the derived balance is
+non-zero; the `credit_repayment` sync branch takes the resolved actor as
+`created_by` and re-homes the cash leg onto the server shift;
+`pos_record_credit_repayment` locks the customer row and refuses an
+overpayment. `20270103000000_drawer_repayments.sql` replaces
+`pos_credit_customer_balances`, `pos_shift_summary`, `pos_expected_cash`,
+`pos_shift_counters` and `pos_close_shift_unchecked` — collections are drawer
+money in all five, and practice money settles nothing. Natively, a cash
+repayment needs an OPEN shift and demo collections leave the real balance
+alone; `SaleTender.describe` gives both report surfaces one formatter.
+
+**Not verified:** production and staging, by design. The `pos_cloud_engine`
+half of the 3.3 delete contract has no test — that package has no test
+directory. `request3_acceptance` passes on a fresh replay but not in a
+repeated sweep: it does a global `DELETE FROM sale_items` that earlier
+inventory suites leave referenced by `stock_movements` (pre-existing ordering
+coupling, not a regression).
+
+## Phases 4–9 — final verification before any staging run (2026-12-12)
+
+Branch `claude/project-thread-vt7utz` (draft PR #6, base
+`feature/pos-credit-multiunit`). Local SQLite `schemaVersion = 43`. Run in a
+cloud container; no Supabase project was linked, pushed to or deployed.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter analyze --fatal-infos` | No issues found |
+| Full Flutter suite (includes fresh-install vs upgrade schema snapshots for every fixture, v2–v43) | `cd frontend && flutter test` | 1120 passed, 2 skipped, 0 failed |
+| Edge Function type check | `deno check` on `pos-api/index.ts`, `sync/index.ts`, `licensing/index.ts` | exit 0 on all three |
+| Edge Function format | `deno fmt --check backend/supabase/functions` | 52 files, clean |
+| Edge Function tests | `deno test --allow-all` in `backend/supabase/functions` | 124 passed, 0 failed |
+| Cold migration replay + every CI SQL gate | empty PostgreSQL 17, `replay_migrations.sh`, then each SQL test wired into `.github/workflows/ci.yml` (including `business_time_test.sql`) | 26 of 26 PASS |
+
+**Phase commits:** Phase 4+5 `cf024f5`, Phase 6 `2248741`, Phase 7
+`b70ff4e`, Phase 8 `12f1ba2`, Phase 9 (this docs pass). Red-first: each
+fix's new test was run and seen failing before the fix (or failing to
+compile where the fix adds the API under test, e.g. UI-04's
+`lockAppAfterRestore`).
+
+**Not verified (cannot be from here):** production and staging Supabase (by
+design, untouched); the live multi-device sync matrix
+(`sync_matrix_live_test`, needs a staging project); real receipt printers,
+barcode scanners and cash drawers; Windows/Android release builds on real
+hardware. `pos_cloud_engine` still has no test directory of its own.
+
+**To deploy to a STAGING project for the live matrix (nothing deployed):**
+
+- Server migrations, in order, after the ones already on the base branch:
+  `20270101000000_credit_pull_columns.sql`,
+  `20270102000000_credit_sync_fixes.sql`,
+  `20270103000000_drawer_repayments.sql`,
+  `20270104000000_picklist_unit_fixes.sql`,
+  `20270106000000_revoke_default_privileges.sql`,
+  `20270107000000_security_hygiene.sql`,
+  `20270108000000_sync_business_time.sql` (20270105 is reserved and unused).
+  Staging must first be brought to the base branch's chain through
+  `20261231000000_store_auto_picklist.sql`.
+- Edge Functions: `pos-api`, `sync`, `licensing` (all three changed).
+
+## Owner decisions round — web/app parity, unit sizes, voids, visual pass (2026-12-13)
+
+Branch `claude/project-thread-vt7utz` (draft PR #6). Local SQLite
+`schemaVersion = 44`. Cloud container; no Supabase project was linked,
+pushed to or deployed.
+
+Owner answers implemented: sticky device revocation with an owner
+Reactivate button (`c477dac`); web remembers the shop code with "Forget this
+shop" (`9921160`); voiding a part-paid credit sale asks twice and refunds,
+and a void returns completed picklists' stock (`240acf6`, migration
+20270109, schema v44); unit sizes can change on a stocked product with the
+count in the biggest unit kept, on the app and the web (`56861cb`, migration
+20270110); web parity for automatic picklists (`78191e6`), stock
+adjustments/transfers/stocktakes (`6b0e29d`, migration 20270111) and
+suppliers/purchase orders/receipts/direct purchases (`d083ec4`, migration
+20270112, which also fixes re-editing a synced draft order); phone-width
+overflow fixes found by the new `screen_matrix_extra_test.dart` (`8fef160`).
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter analyze --fatal-infos` | No issues found |
+| Full Flutter suite | `cd frontend && flutter test` | 1279 passed, 2 skipped, 0 failed |
+| Screen size matrix (15 screens × 320x568, 390x844, 768x1024, 1280x800, light + dark, plus 390x844 at 1.3× text) | `flutter test test/features/screen_matrix_extra_test.dart` | 135 passed (9 overflows found and fixed first) |
+| Edge Function type check | `deno check` on `pos-api/index.ts`, `sync/index.ts`, `licensing/index.ts` | exit 0 on all three |
+| Edge Function format | `deno fmt --check backend/supabase/functions` | 58 files, clean |
+| Edge Function tests | `deno test --allow-all` in `backend/supabase/functions` | 146 passed, 0 failed |
+| Cold migration replay + every CI SQL gate | empty PostgreSQL 17, `replay_migrations.sh` (48 migrations), then each SQL test in `.github/workflows/ci.yml` | 26 of 26 PASS |
+
+**Not verified (cannot be from here):** production and staging Supabase (by
+design, untouched); the live multi-device sync matrix; the web build in a
+real browser against a deployed pos-api; real printers, scanners and cash
+drawers; release builds on real hardware.
+
+**Staging deploy list (supersedes the list above; nothing deployed):**
+server migrations `20270101000000` through `20270112000000` in order (all
+twelve are used, including `20270105000000_device_revocation_sticky.sql`),
+after the base branch's chain through `20261231000000_store_auto_picklist.sql`;
+Edge Functions `pos-api`, `sync`, `licensing`.

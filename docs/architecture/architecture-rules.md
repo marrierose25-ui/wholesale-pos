@@ -35,15 +35,15 @@
 
 | Detail | Enforcement |
 | --- | --- |
-| **`backend/supabase/migrations/` is the single authoritative source for the live Supabase schema** | 21 forward-only timestamped migrations; newest POS inventory migration: `20261215000000_pos_inventory_sync_void.sql` |
-| **`docs/postgres_schema.sql` and `docs/*.sql` are historical reference only** | Not deployed; never rewrite migration history to hide a schema change |
+| **`backend/supabase/migrations/` is the single authoritative source for the live Supabase schema** | Forward-only timestamped migrations (see its README for the full list) |
+| **The old `docs/*.sql` scripts were removed (2026-12-13)** | Server schema exists only as migrations; never rewrite migration history to hide a schema change |
 | **Documentation must reference `backend/supabase/migrations/` as authoritative** | Cold replay and SQL integrity/concurrency gates run against the replayed schema |
 
-### Rule L4: One `schemaVersion = 28` definition only
+### Rule L4: One `schemaVersion = 44` definition only
 
 | Detail | Enforcement |
 | --- | --- |
-| **The single source of truth for SQLite schema version is `backend/dart/pos_local_engine/lib/src/database/local_database.dart`** | `LocalDatabase.schemaVersion = 28` (defined once in `pos_local_engine`) |
+| **The single source of truth for SQLite schema version is `backend/dart/pos_local_engine/lib/src/database/local_database.dart`** | `LocalDatabase.schemaVersion = 44` (defined once in `pos_local_engine`) |
 | **No other file should define or override `schemaVersion`** | Documentation and schema snapshots must align with v28 |
 | **Migrations are forward-only and atomic** | Preserve manual/historical sales, inventory, backups, and movement identities |
 
@@ -218,7 +218,7 @@ Per STRICT SOURCE PROTECTION, the following must remain unchanged:
 | **API contracts** | pos-api action signatures | No breaking rename or reinterpretation; additive conflict/lookup fields are allowed |
 | **Sync implementation** | sync backends, pull applier | Changes must preserve outbox, idempotency, cursor, and no-data-loss guarantees |
 | **Licensing implementation** | Ed25519 license validator, device activation | Out of scope unless separately authorized |
-| **Agent 1 UI files** | `frontend/lib/features/sales/sales_screen.dart` and POS screen widget tests | Owned by the independent cashier-interface agent; backend work must not modify them |
+| **Agent 1 UI files** | `frontend/lib/features/sales/sales_screen.dart`, `frontend/lib/features/sales/new_sale_screen.dart` and POS screen widget tests | Owned by the independent cashier-interface agent; backend work must not modify them. **Exception (Phase 28):** the project owner explicitly directed the inventory-only checkout redesign, which rebuilt this flow; further backend changes must still not modify these UI files without owner direction |
 | **Secrets** | Any actual secrets/credentials | Never document actual secrets |
 | **Shell implementations** | `main.dart`, `app_shell.dart` | Duplicated navigation preserved as-is; convergence deferred |
 | **Layering violations** | 5 files where core → features imports | Pre-existing findings; preserved as-is per Stage 9 constraints |
@@ -265,7 +265,7 @@ Before any code change or stage progression, verify:
 - [ ] All licensing, pos-api, and sync Deno tests pass
 - [ ] PostgreSQL cold replay, POS inventory integrity, and two-session concurrency pass
 - [ ] Web graph has zero sqflite/dart:io/path_provider/LocalDatabase imports from `main_web.dart` entry point
-- [ ] `schemaVersion = 28` is the only definition in the codebase
+- [ ] `schemaVersion = 44` is the only definition in the codebase
 - [ ] `backend/supabase/migrations/` is the authoritative source for server schema references
 - [ ] Transaction inventory count = 38 (verified against risk register)
 - [ ] No new shims added since Stage 6.7

@@ -4,8 +4,24 @@
 import 'package:pos_core/sales.dart';
 import 'package:pos_contracts/src/utils/date_range.dart';
 
-abstract class SaleRepository {
+/// Thrown by [SaleRepository.voidSale] and
+/// [SaleRepository.approveVoidRequest] when the void would refund money the
+/// customer already repaid on a credit sale and the caller has not confirmed
+/// the refund yet (owner decision 2026-12-13). Ask the owner, then call again
+/// with `refundConfirmed: true`.
+class VoidRefundRequiredException implements Exception {
+  /// What would be refunded, in minor units (always > 0).
+  final int refundMinorUnits;
 
+  const VoidRefundRequiredException(this.refundMinorUnits);
+
+  @override
+  String toString() =>
+      'The customer already repaid part of this sale. Confirm the refund to '
+      'void it.';
+}
+
+abstract class SaleRepository {
   /// Escapes LIKE wildcards so user search text matches literally.
   static String escapeLike(String value) {
     return value
@@ -23,7 +39,16 @@ abstract class SaleRepository {
 
   Future<String> nextReceiptNumber({String? userId});
 
-  Future<void> voidSale(String saleId, String userId, String reason);
+  /// Voids a sale. When the customer already repaid more than the debt that
+  /// survives the void, the excess is refunded from the open shift — but only
+  /// with [refundConfirmed]; otherwise [VoidRefundRequiredException] is
+  /// thrown and nothing changes.
+  Future<void> voidSale(
+    String saleId,
+    String userId,
+    String reason, {
+    bool refundConfirmed = false,
+  });
 
   Future<List<Sale>> getSales({
     String? userId,
@@ -41,7 +66,12 @@ abstract class SaleRepository {
 
   Future<List<VoidRequest>> getPendingVoidRequests({String? userId});
 
-  Future<void> approveVoidRequest(String requestId, String ownerId);
+  /// Approves a cashier's void request; refunds work as in [voidSale].
+  Future<void> approveVoidRequest(
+    String requestId,
+    String ownerId, {
+    bool refundConfirmed = false,
+  });
 
   Future<void> rejectVoidRequest(String requestId, String ownerId);
 

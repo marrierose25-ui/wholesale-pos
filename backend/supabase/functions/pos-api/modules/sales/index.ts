@@ -1,6 +1,7 @@
 export { nextReceiptNumber } from "./next_receipt.ts";
 export {
   decideVoid,
+  getSale,
   insertSale,
   listVoidRequests,
   requestVoid,

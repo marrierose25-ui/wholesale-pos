@@ -26,7 +26,7 @@ class _RecoveryBackend implements SyncBackend, SyncRecoveryBackend {
 
   @override
   Future<SyncPullResult> pull({
-    Map<String, String>? cursor,
+    Map<String, dynamic>? cursor,
     int limit = 1000,
     List<String>? tables,
   }) async => const SyncPullResult.empty();
@@ -42,7 +42,7 @@ class _PlainBackend implements SyncBackend {
 
   @override
   Future<SyncPullResult> pull({
-    Map<String, String>? cursor,
+    Map<String, dynamic>? cursor,
     int limit = 1000,
     List<String>? tables,
   }) async => const SyncPullResult.empty();

@@ -193,4 +193,65 @@ void main() {
     await pump(tester, api: CloudApiClient(url: ''));
     expect(find.textContaining('Cloud API is not configured'), findsOneWidget);
   });
+
+  testWidgets(
+    'a deactivated device is listed and the owner can reactivate it',
+    (WidgetTester tester) async {
+      Map<String, dynamic>? captured;
+      var reactivated = false;
+      final api = CloudApiClient(
+        url: apiUrl,
+        client: MockClient((req) async {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          switch (body['action']) {
+            case 'login':
+              return http.Response(
+                jsonEncode({'ok': true, 'token': 'test-jwt'}),
+                200,
+              );
+            case 'list_devices':
+              final devices = sampleDevices().take(1).toList();
+              return http.Response(
+                jsonEncode({
+                  'ok': true,
+                  'active_devices': 1,
+                  'devices': devices,
+                  'deactivated_devices': reactivated
+                      ? []
+                      : [
+                          {
+                            'id': 'reg-lost',
+                            'device_name': 'Stolen till',
+                            'fingerprint_masked': 'cccc...cccc',
+                            'revoked_at': '2026-12-01T10:00:00Z',
+                          },
+                        ],
+                }),
+                200,
+              );
+            case 'reactivate_device':
+              captured = body;
+              reactivated = true;
+              return http.Response(jsonEncode({'ok': true}), 200);
+          }
+          return http.Response(jsonEncode({'ok': false}), 400);
+        }),
+      );
+      await pump(tester, api: api);
+      await signIn(tester);
+
+      expect(find.text('Deactivated devices (1)'), findsOneWidget);
+      expect(find.text('Stolen till'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Reactivate'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reactivate device?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Reactivate'));
+      await tester.pumpAndSettle();
+
+      expect(captured?['registration_id'], 'reg-lost');
+      expect(find.text('Device reactivated.'), findsOneWidget);
+      expect(find.text('Stolen till'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

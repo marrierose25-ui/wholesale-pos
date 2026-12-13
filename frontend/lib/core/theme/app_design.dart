@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -194,11 +195,8 @@ class AppDesign {
   );
 
   /// Header subtitle under [typePageTitle]: 13, secondary colour.
-  static TextStyle get typePageSubtitle => TextStyle(
-    color: textLo,
-    fontSize: 13,
-    fontFamily: fontBody,
-  );
+  static TextStyle get typePageSubtitle =>
+      TextStyle(color: textLo, fontSize: 13, fontFamily: fontBody);
 
   /// Pushed child-screen app bar title: 16.5/w600, centred.
   static TextStyle get typeBarTitle => TextStyle(
@@ -257,18 +255,12 @@ class AppDesign {
   );
 
   /// Table body cell: 11 regular.
-  static TextStyle get typeTableCell => TextStyle(
-    color: textHi,
-    fontSize: 11,
-    fontFamily: fontBody,
-  );
+  static TextStyle get typeTableCell =>
+      TextStyle(color: textHi, fontSize: 11, fontFamily: fontBody);
 
   /// Small caption/label: 11, secondary colour.
-  static TextStyle get typeCaption => TextStyle(
-    color: textLo,
-    fontSize: 11,
-    fontFamily: fontBody,
-  );
+  static TextStyle get typeCaption =>
+      TextStyle(color: textLo, fontSize: 11, fontFamily: fontBody);
 
   /// Form field label: 12/w600, secondary colour.
   static TextStyle get typeFieldLabel => TextStyle(
@@ -872,17 +864,31 @@ class PeriodDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PopupMenuButton<ReportPeriod>(
-      initialValue: value,
-      tooltip: 'Period',
-      color: AppDesign.card,
-      onSelected: (period) async {
-        if (period != ReportPeriod.custom) {
-          onChanged(period, null);
+    return Pressable(
+      onTap: () async {
+        final picked = await showAnchoredPanel<ReportPeriod>(
+          context: context,
+          panelBuilder: (panelContext, close) =>
+              AnchoredOptionsPanel<ReportPeriod>(
+                options: [
+                  for (final p in ReportPeriod.values)
+                    AnchoredOption(
+                      value: p,
+                      title: p.label,
+                      selected: p == value,
+                    ),
+                ],
+                close: close,
+              ),
+        );
+        if (picked == null) return;
+        if (picked != ReportPeriod.custom) {
+          onChanged(picked, null);
           return;
         }
+        if (!context.mounted) return;
         final now = DateTime.now();
-        final picked = await showDateRangePicker(
+        final range = await showDateRangePicker(
           context: context,
           firstDate: DateTime(2020),
           lastDate: DateTime(now.year + 1, 12, 31),
@@ -897,12 +903,8 @@ class PeriodDropdown extends StatelessWidget {
                 end: DateTime(now.year, now.month, now.day),
               ),
         );
-        if (picked != null) onChanged(ReportPeriod.custom, picked);
+        if (range != null) onChanged(ReportPeriod.custom, range);
       },
-      itemBuilder: (context) => [
-        for (final p in ReportPeriod.values)
-          PopupMenuItem<ReportPeriod>(value: p, child: Text(p.label)),
-      ],
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
@@ -1189,4 +1191,477 @@ class _IosLargeTitleDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(_IosLargeTitleDelegate oldDelegate) => true;
+}
+
+// ---------------------------------------------------------------------------
+// Anchored dropdown panels
+// ---------------------------------------------------------------------------
+
+/// Shows [panelBuilder] in an overlay anchored to the render box of
+/// [context] — the compact dropdown used for store/product/unit pickers.
+///
+/// The panel opens below the anchor, flips above when there is more room
+/// above, is capped at [maxHeight], matches the anchor width unless [width]
+/// overrides it, and dismisses on an outside tap. [panelBuilder] receives a
+/// `close` callback that completes the returned future with the picked
+/// value (or null on dismiss).
+Future<T?> showAnchoredPanel<T>({
+  required BuildContext context,
+  required Widget Function(BuildContext context, void Function(T? value) close)
+  panelBuilder,
+  double? width,
+  double maxHeight = 340,
+}) {
+  final anchorBox = context.findRenderObject();
+  if (anchorBox is! RenderBox || !anchorBox.hasSize) {
+    return Future<T?>.value();
+  }
+  final overlay = Overlay.of(context);
+  final overlayBox = overlay.context.findRenderObject();
+  if (overlayBox is! RenderBox) return Future<T?>.value();
+
+  final anchorTopLeft = anchorBox.localToGlobal(
+    Offset.zero,
+    ancestor: overlayBox,
+  );
+  final anchorSize = anchorBox.size;
+  final screen = MediaQuery.of(context).size;
+  const gap = 4.0;
+  const edge = 8.0;
+
+  // Panels stay compact: capped at ~380px even when the anchor field spans
+  // the full width, floored at 200px so option rows keep a usable tap
+  // target on narrow pill triggers.
+  final maxPanelWidth = screen.width - edge * 2;
+  final widthCap = maxPanelWidth < 380 ? maxPanelWidth : 380.0;
+  final minPanelWidth = widthCap < 200 ? widthCap : 200.0;
+  final panelWidth = (width ?? anchorSize.width)
+      .clamp(minPanelWidth, widthCap)
+      .toDouble();
+  final left = anchorTopLeft.dx
+      .clamp(edge, screen.width - panelWidth - edge)
+      .toDouble();
+  final spaceBelow =
+      screen.height - anchorTopLeft.dy - anchorSize.height - gap - edge;
+  final spaceAbove = anchorTopLeft.dy - gap - edge;
+  final openAbove = spaceBelow < 140 && spaceAbove > spaceBelow;
+  final availHeight = (openAbove ? spaceAbove : spaceBelow)
+      .clamp(80.0, maxHeight)
+      .toDouble();
+
+  final completer = Completer<T?>();
+  late final OverlayEntry entry;
+  var removed = false;
+  void close(T? value) {
+    if (!completer.isCompleted) completer.complete(value);
+    if (!removed) {
+      removed = true;
+      entry.remove();
+    }
+  }
+
+  entry = OverlayEntry(
+    builder: (overlayContext) => Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => close(null),
+          ),
+        ),
+        Positioned(
+          left: left,
+          top: openAbove ? null : anchorTopLeft.dy + anchorSize.height + gap,
+          bottom: openAbove ? screen.height - anchorTopLeft.dy + gap : null,
+          width: panelWidth,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Container(
+              constraints: BoxConstraints(maxHeight: availHeight),
+              decoration: BoxDecoration(
+                color: AppDesign.card,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppDesign.stroke),
+                boxShadow: AppDesign.cardShadow(),
+              ),
+              child: panelBuilder(overlayContext, close),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+  overlay.insert(entry);
+  return completer.future;
+}
+
+/// One selectable row inside an [AnchoredOptionsPanel].
+class AnchoredOption<T> {
+  const AnchoredOption({
+    required this.value,
+    required this.title,
+    this.subtitle,
+    this.selected = false,
+    this.leading,
+    this.color,
+  });
+
+  final T value;
+  final String title;
+  final String? subtitle;
+  final bool selected;
+
+  /// Optional widget rendered before the title (e.g. a status icon).
+  final Widget? leading;
+
+  /// Optional title color override (defaults to [AppDesign.textHi]).
+  final Color? color;
+}
+
+/// Compact option list for [showAnchoredPanel]: tight rows, optional
+/// subtitle, accent check on the selected entry. With [searchable] a filter
+/// field pins to the top and narrows the list by title/subtitle — use it for
+/// long catalog pickers.
+class AnchoredOptionsPanel<T> extends StatefulWidget {
+  const AnchoredOptionsPanel({
+    super.key,
+    required this.options,
+    required this.close,
+    this.searchable = false,
+    this.searchHint = 'Search…',
+  });
+
+  final List<AnchoredOption<T>> options;
+  final void Function(T? value) close;
+  final bool searchable;
+  final String searchHint;
+
+  @override
+  State<AnchoredOptionsPanel<T>> createState() =>
+      _AnchoredOptionsPanelState<T>();
+}
+
+class _AnchoredOptionsPanelState<T> extends State<AnchoredOptionsPanel<T>> {
+  final TextEditingController _query = TextEditingController();
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  List<AnchoredOption<T>> get _visible {
+    final q = _query.text.trim().toLowerCase();
+    if (q.isEmpty) return widget.options;
+    return [
+      for (final o in widget.options)
+        if (o.title.toLowerCase().contains(q) ||
+            (o.subtitle?.toLowerCase().contains(q) ?? false))
+          o,
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final options = _visible;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.searchable)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+            child: TextField(
+              controller: _query,
+              autofocus: true,
+              onChanged: (_) => setState(() {}),
+              style: TextStyle(color: AppDesign.textHi, fontSize: 13),
+              decoration: InputDecoration(
+                hintText: widget.searchHint,
+                hintStyle: TextStyle(
+                  color: AppDesign.textLo.withValues(alpha: 0.55),
+                  fontSize: 13,
+                ),
+                isDense: true,
+                filled: true,
+                fillColor: AppDesign.cardSoft,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                prefixIcon: Icon(
+                  CupertinoIcons.search,
+                  size: 15,
+                  color: AppDesign.textLo,
+                ),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: 30,
+                  minHeight: 30,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: AppDesign.stroke),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: AppDesign.stroke),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: AppDesign.accent),
+                ),
+              ),
+            ),
+          ),
+        Flexible(
+          child: options.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    'No matches',
+                    style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  shrinkWrap: true,
+                  itemCount: options.length,
+                  itemBuilder: (context, i) {
+                    final option = options[i];
+                    return InkWell(
+                      onTap: () => widget.close(option.value),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  if (option.leading != null) ...[
+                                    option.leading!,
+                                    const SizedBox(width: 8),
+                                  ],
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          option.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color:
+                                                option.color ?? AppDesign.textHi,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        if (option.subtitle != null)
+                                          Text(
+                                            option.subtitle!,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: AppDesign.textLo,
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (option.selected)
+                              Icon(
+                                CupertinoIcons.checkmark,
+                                size: 15,
+                                color: AppDesign.accent,
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Internal wrapper so a null option [value] is distinguishable from a
+/// dismissed panel inside [AppDropdownField].
+class _AnchoredChoice<T> {
+  const _AnchoredChoice(this.option);
+  final AnchoredOption<T> option;
+}
+
+/// Compact anchored dropdown — a drop-in replacement for
+/// [DropdownButtonFormField] that opens the shared [showAnchoredPanel]
+/// option list instead of the Material dropdown menu.
+///
+/// [value] is fully controlled (like [DropdownButtonFormField]'s
+/// `initialValue` + parent state) and [onChanged] fires after the field
+/// records the pick, so `setState` in the parent refreshes dependents.
+/// [validator]/[onSaved]/[autovalidateMode] behave exactly like a
+/// [FormField]. The [options] `selected` flags are ignored — the
+/// checkmark is derived from the current value. Tapping the field opens a
+/// compact panel anchored to it; tapping outside dismisses without
+/// changing the value.
+class AppDropdownField<T> extends StatelessWidget {
+  const AppDropdownField({
+    super.key,
+    required this.value,
+    required this.options,
+    this.onChanged,
+    this.hint,
+    this.prefixIcon,
+    this.enabled = true,
+    this.dense = false,
+    this.validator,
+    this.onSaved,
+    this.autovalidateMode,
+    this.searchable = false,
+    this.searchHint,
+  });
+
+  /// Currently selected option value (null = nothing selected).
+  final T? value;
+
+  /// Selectable entries, in display order.
+  final List<AnchoredOption<T>> options;
+
+  /// Called with the picked value after the field updates.
+  final ValueChanged<T?>? onChanged;
+
+  /// Placeholder shown while no option is selected.
+  final String? hint;
+
+  /// Optional leading icon inside the field face.
+  final IconData? prefixIcon;
+
+  /// When false the field ignores taps (mirrors `onChanged: null`).
+  final bool enabled;
+
+  /// Tighter padding/font for inline filter rows.
+  final bool dense;
+
+  final FormFieldValidator<T>? validator;
+  final FormFieldSetter<T>? onSaved;
+  final AutovalidateMode? autovalidateMode;
+
+  /// When true the option panel shows a filter field — use for long lists.
+  final bool searchable;
+  final String? searchHint;
+
+  @override
+  Widget build(BuildContext context) {
+    // The inner FormField is keyed by [value] so an external value change
+    // (e.g. a product switch resetting the unit) re-seeds the field state,
+    // while picks flow back through [onChanged] and re-key identically.
+    return FormField<T>(
+      key: ValueKey(value),
+      initialValue: value,
+      validator: validator,
+      onSaved: onSaved,
+      autovalidateMode: autovalidateMode,
+      builder: (state) {
+        AnchoredOption<T>? selected;
+        for (final option in options) {
+          if (option.value == state.value) {
+            selected = option;
+            break;
+          }
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Pressable(
+              onTap: enabled
+                  ? () async {
+                      await showAnchoredPanel<_AnchoredChoice<T>>(
+                        context: state.context,
+                        panelBuilder: (panelContext, close) =>
+                            AnchoredOptionsPanel<_AnchoredChoice<T>>(
+                              searchable: searchable,
+                              searchHint: searchHint ?? 'Search…',
+                              options: [
+                                for (final option in options)
+                                  AnchoredOption<_AnchoredChoice<T>>(
+                                    value: _AnchoredChoice(option),
+                                    title: option.title,
+                                    subtitle: option.subtitle,
+                                    leading: option.leading,
+                                    color: option.color,
+                                    selected: option.value == state.value,
+                                  ),
+                              ],
+                              close: (choice) {
+                                if (choice != null) {
+                                  state.didChange(choice.option.value);
+                                  onChanged?.call(choice.option.value);
+                                }
+                                close(choice);
+                              },
+                            ),
+                      );
+                    }
+                  : null,
+              child: Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: dense ? 7 : 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AppDesign.cardSoft,
+                  borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+                  border: Border.all(color: AppDesign.stroke),
+                ),
+                child: Row(
+                  children: [
+                    if (prefixIcon != null) ...[
+                      Icon(prefixIcon, size: 18, color: AppDesign.textLo),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: Text(
+                        selected?.title ?? hint ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: selected != null
+                              ? AppDesign.textHi
+                              : AppDesign.textLo.withValues(alpha: 0.55),
+                          fontSize: dense ? 12.5 : 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      CupertinoIcons.chevron_down,
+                      size: 14,
+                      color: AppDesign.textLo,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (state.hasError)
+              Padding(
+                padding: const EdgeInsets.only(top: 4, left: 4),
+                child: Text(
+                  state.errorText!,
+                  style: TextStyle(color: AppDesign.danger, fontSize: 11),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
 }

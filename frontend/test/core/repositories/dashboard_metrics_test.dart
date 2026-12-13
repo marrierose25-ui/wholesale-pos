@@ -4,6 +4,8 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../../helpers/sale_fixtures.dart';
+
 void main() {
   late Database db;
   late SaleRepository repository;
@@ -42,6 +44,7 @@ void main() {
       'status': 'OPEN',
       'opened_at': now,
     });
+    await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
   });
 
   tearDown(() async {
@@ -70,13 +73,11 @@ void main() {
         status: status,
         createdAt: createdAt,
         items: [
-          SaleItem(
+          sellableSaleItem(
             id: 'item-$id',
             saleId: id,
-            productId: 'MANUAL',
-            productNameSnapshot: 'Sugar',
-            unitPriceSnapshotMinorUnits: total,
-            quantityText: '1',
+            productName: 'Sugar',
+            unitPriceMinorUnits: total,
             billingQuantityMilliunits: 1000,
             lineTotalMinorUnits: total,
           ),

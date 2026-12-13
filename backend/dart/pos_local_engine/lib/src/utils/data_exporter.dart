@@ -53,6 +53,15 @@ class DataExporter {
     final products = await db.query('products');
     final sales = await db.query('sales');
     final saleItems = await db.query('sale_items');
+    // v35 mixed-payment allocations. Optional in backups taken before the
+    // table existed; guarded so an older on-disk schema still exports.
+    final salePaymentsTable = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'sale_payments'",
+    );
+    final salePayments = salePaymentsTable.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : await db.query('sale_payments');
     final voidRequests = await db.query('void_requests');
     final shifts = await db.query('shifts');
     final cashMovements = await db.query('cash_movements');
@@ -129,6 +138,9 @@ class DataExporter {
         {
           'product_id': row['product_id'],
           'image_id': row['image_id'],
+          // v34 added sort_order; a pre-v34 on-disk schema has no column, so
+          // the key is only carried when the column exists.
+          if (row.containsKey('sort_order')) 'sort_order': row['sort_order'],
           'jpeg_bytes': base64Encode(row['jpeg_bytes'] as List<int>),
           'created_at': row['created_at'],
           'updated_at': row['updated_at'],
@@ -136,6 +148,54 @@ class DataExporter {
     ];
     // v34: category names are business data too.
     final productCategories = await db.query('product_categories');
+    // v36 customer credit: the receivables directory and repayment ledger.
+    // Optional like sale_payments — a pre-v36 backup carries neither.
+    final creditTables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('pos_customers', 'credit_repayments')",
+    );
+    final creditTableNames = creditTables
+        .map((r) => r['name'] as String)
+        .toSet();
+    final posCustomers = creditTableNames.contains('pos_customers')
+        ? await db.query('pos_customers')
+        : const <Map<String, dynamic>>[];
+    final creditRepayments = creditTableNames.contains('credit_repayments')
+        ? await db.query('credit_repayments')
+        : const <Map<String, dynamic>>[];
+
+    // v32 procurement: suppliers, orders, order lines, receipts and receipt
+    // lines. Optional like the credit tables — a pre-v32 backup carries none —
+    // but without them a restore on a device that has a supplier fails on the
+    // supplier foreign key, and purchase history is silently dropped while the
+    // receipt stock movements are restored.
+    final purchasingTables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('suppliers', 'purchase_orders', 'purchase_order_lines', "
+      "'purchase_receipts', 'purchase_receipt_lines')",
+    );
+    final purchasingTableNames = purchasingTables
+        .map((r) => r['name'] as String)
+        .toSet();
+    final suppliers = purchasingTableNames.contains('suppliers')
+        ? await db.query('suppliers')
+        : const <Map<String, dynamic>>[];
+    final purchaseOrders = purchasingTableNames.contains('purchase_orders')
+        ? await db.query('purchase_orders')
+        : const <Map<String, dynamic>>[];
+    final purchaseOrderLines = purchasingTableNames.contains(
+      'purchase_order_lines',
+    )
+        ? await db.query('purchase_order_lines')
+        : const <Map<String, dynamic>>[];
+    final purchaseReceipts = purchasingTableNames.contains('purchase_receipts')
+        ? await db.query('purchase_receipts')
+        : const <Map<String, dynamic>>[];
+    final purchaseReceiptLines = purchasingTableNames.contains(
+      'purchase_receipt_lines',
+    )
+        ? await db.query('purchase_receipt_lines')
+        : const <Map<String, dynamic>>[];
 
     final exportData = {
       'exported_at': DateTime.now().toIso8601String(),
@@ -144,6 +204,7 @@ class DataExporter {
       'products': products,
       'sales': sales,
       'sale_items': saleItems,
+      'sale_payments': salePayments,
       'void_requests': voidRequests,
       'shifts': shifts,
       'cash_movements': cashMovementsWithPhotos,
@@ -167,6 +228,13 @@ class DataExporter {
       'direct_purchase_lines': directPurchaseLines,
       'product_images': productImages,
       'product_categories': productCategories,
+      'pos_customers': posCustomers,
+      'credit_repayments': creditRepayments,
+      'suppliers': suppliers,
+      'purchase_orders': purchaseOrders,
+      'purchase_order_lines': purchaseOrderLines,
+      'purchase_receipts': purchaseReceipts,
+      'purchase_receipt_lines': purchaseReceiptLines,
     };
 
     final jsonString = const JsonEncoder.withIndent('  ').convert(exportData);

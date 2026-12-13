@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 34;
+  static const int schemaVersion = 44;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -56,7 +56,7 @@ class LocalDatabase {
   /// [openAt]/[openInMemory] and by the Flutter-side `openApplicationDatabase`.
   static void configureFactoryForPlatform() {
     // On desktop (and in `flutter test`, which runs on the host VM) use the
-    // pure-Dart FFI engine. On Android/iOS the native sqflite plugin is already
+    // pure-Dart FFI engine. On Android the native sqflite plugin is already
     // the default factory, so nothing is overridden there.
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       ffi.sqfliteFfiInit();
@@ -832,7 +832,9 @@ class LocalDatabase {
       // transfers, stocktakes, purchase receipts, sellable returns) and adds
       // the stock_operations header tables. Existing databases still carry
       // the v28 sale-only shape, so the movement table is rebuilt when the
-      // generalized columns are absent.
+      // generalized columns are absent. PRAGMA legacy_alter_table stops
+      // SQLite from rewriting foreign keys to the temporary table name and
+      // dropping indexes/triggers with the old table.
       await _createStockOperationsSchema(db);
     }
     if (oldVersion < 32) {
@@ -939,7 +941,305 @@ class LocalDatabase {
         );
       }
     }
+    if (oldVersion < 35) {
+      // Schema v35: mixed payments. `sale_payments` records how a sale's
+      // total was actually tendered — CASH collected at the till, BANK
+      // transferred, and LOAN left outstanding as customer credit. Rows sum
+      // to `sales.total_minor_units`; `sales.payment_method` stays a derived
+      // header ('CASH'/'BANK'/'LOAN'/'MIXED'). Sales written before this
+      // table have no rows and are read through the header fields.
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS sale_payments (
+          id TEXT PRIMARY KEY,
+          sale_id TEXT NOT NULL,
+          method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK', 'LOAN')),
+          amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0),
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS sale_payments_sale_id '
+        'ON sale_payments(sale_id)',
+      );
+    }
+    if (oldVersion < 36) {
+      // Schema v36: customer credit. `pos_customers` is the receivables
+      // directory; `credit_repayments` is the append-only collection
+      // ledger; `sales.customer_id` links a sale's loan portion to the
+      // customer who owes it (null for legacy loans, which still carry the
+      // free-text customer_name).
+      final saleCols = await db.rawQuery('PRAGMA table_info(sales)');
+      if (!saleCols.any((c) => c['name'] == 'customer_id')) {
+        await db.execute('ALTER TABLE sales ADD COLUMN customer_id TEXT');
+      }
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS pos_customers (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          phone TEXT,
+          notes TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT,
+          deleted_at TEXT
+        )
+      ''');
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS credit_repayments (
+          id TEXT PRIMARY KEY,
+          customer_id TEXT NOT NULL,
+          cash_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_units >= 0),
+          bank_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (bank_minor_units >= 0),
+          note TEXT,
+          shift_id TEXT,
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(customer_id) REFERENCES pos_customers(id),
+          FOREIGN KEY(shift_id) REFERENCES shifts(id),
+          FOREIGN KEY(created_by) REFERENCES users(id),
+          CHECK (cash_minor_units + bank_minor_units > 0)
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS credit_repayments_customer_id '
+        'ON credit_repayments(customer_id)',
+      );
+    }
+    if (oldVersion < 37) {
+      // Schema v37: sellable pack units. `products.pack_units_json` holds a
+      // JSON array of {unit, factor_milliunits} — extra units a product can
+      // be billed in (e.g. carton = 12 pieces). Stock always stays in the
+      // base `unit`; `sale_items.unit_factor_milliunits` snapshots the
+      // billed-unit -> base-unit conversion per line so deduction,
+      // restoration, sync and cloud apply all move the same base quantity.
+      final productCols = await db.rawQuery('PRAGMA table_info(products)');
+      if (!productCols.any((c) => c['name'] == 'pack_units_json')) {
+        await db.execute(
+          'ALTER TABLE products ADD COLUMN pack_units_json TEXT',
+        );
+      }
+      final itemCols = await db.rawQuery('PRAGMA table_info(sale_items)');
+      if (!itemCols.any((c) => c['name'] == 'unit_factor_milliunits')) {
+        await db.execute(
+          'ALTER TABLE sale_items ADD COLUMN unit_factor_milliunits INTEGER',
+        );
+      }
+    }
+    if (oldVersion < 38) {
+      // Schema v38: pack-unit semantics flipped before release. v37 stored
+      // bigger pack units whose factor counted base units per pack; v38
+      // stores smaller sub-units whose factor counts how many fit inside
+      // the unit above, with `products.unit` now the biggest unit. The two
+      // formats are indistinguishable in the JSON blob, and the feature
+      // never shipped, so existing entries are cleared rather than
+      // misinterpreted. Stock quantities are unaffected — they were and
+      // remain smallest-unit milliunits.
+      await db.execute('UPDATE products SET pack_units_json = NULL');
+    }
+    if (oldVersion < 39) {
+      // Schema v39: direct-purchase lines may now be billed in any
+      // configured unit, not only the product's biggest unit.
+      // `unit_factor_milliunits` snapshots the billed-unit -> smallest-unit
+      // conversion per line (same semantics as
+      // `sale_items.unit_factor_milliunits`); NULL marks rows written
+      // before multi-unit purchasing, which were always billed in the
+      // biggest unit.
+      final lineCols = await db.rawQuery(
+        'PRAGMA table_info(direct_purchase_lines)',
+      );
+      if (!lineCols.any((c) => c['name'] == 'unit_factor_milliunits')) {
+        await db.execute(
+          'ALTER TABLE direct_purchase_lines '
+          'ADD COLUMN unit_factor_milliunits INTEGER',
+        );
+      }
+    }
+    if (oldVersion < 40) {
+      // Schema v40: POS sale → warehouse picklist link. `stores.auto_picklist`
+      // opts a POS-deduction store into generating a picklist per sale, and
+      // `picklists.sale_id` records which sale an auto picklist fulfils (NULL
+      // for manual lists). Sale fulfilment is derived at read time from the
+      // completed picklist, so no sales column is needed. Additive only.
+      final storeTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'stores'",
+      );
+      if (storeTable.isNotEmpty) {
+        final storeCols = await db.rawQuery('PRAGMA table_info(stores)');
+        if (!storeCols.any((c) => c['name'] == 'auto_picklist')) {
+          await db.execute(
+            'ALTER TABLE stores ADD COLUMN auto_picklist '
+            'INTEGER NOT NULL DEFAULT 0 CHECK (auto_picklist IN (0, 1))',
+          );
+        }
+      }
+      // Minimal test fixtures may predate the picklists table entirely;
+      // PRAGMA table_info returns [] for a missing table, so guard on
+      // existence before altering.
+      final picklistTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'picklists'",
+      );
+      if (picklistTable.isNotEmpty) {
+        final picklistCols = await db.rawQuery('PRAGMA table_info(picklists)');
+        if (!picklistCols.any((c) => c['name'] == 'sale_id')) {
+          await db.execute('ALTER TABLE picklists ADD COLUMN sale_id TEXT');
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS picklists_sale_id '
+            'ON picklists(sale_id)',
+          );
+        }
+      }
+    }
+    if (oldVersion < 41) {
+      // Schema v41: convergence fix. Early v40 builds added
+      // `stores.auto_picklist` before `picklists.sale_id` existed in the same
+      // step, so databases already at v40 never received the picklists column.
+      // Re-run both guards idempotently; fresh v40+ installs no-op here.
+      final storeTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'stores'",
+      );
+      if (storeTable.isNotEmpty) {
+        final storeCols = await db.rawQuery('PRAGMA table_info(stores)');
+        if (!storeCols.any((c) => c['name'] == 'auto_picklist')) {
+          await db.execute(
+            'ALTER TABLE stores ADD COLUMN auto_picklist '
+            'INTEGER NOT NULL DEFAULT 0 CHECK (auto_picklist IN (0, 1))',
+          );
+        }
+      }
+      final picklistTable = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name = 'picklists'",
+      );
+      if (picklistTable.isNotEmpty) {
+        final picklistCols = await db.rawQuery('PRAGMA table_info(picklists)');
+        if (!picklistCols.any((c) => c['name'] == 'sale_id')) {
+          await db.execute('ALTER TABLE picklists ADD COLUMN sale_id TEXT');
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS picklists_sale_id '
+            'ON picklists(sale_id)',
+          );
+        }
+      }
+    }
+    if (oldVersion < 42) {
+      // Schema v42: repair databases damaged by the v31 rebuild. The rename of
+      // stock_movements rewrote inventory_stock_adjustments' foreign key onto
+      // the temporary name, and the movement indexes/triggers followed the
+      // renamed table and were dropped with it. Both repairs detect before
+      // acting, so a healthy database is left untouched.
+      await _rebuildStockAdjustmentsForeignKeyIfDangling(db);
+      await _ensureStockMovementIndexesAndTriggers(db);
+    }
+    if (oldVersion < 43) {
+      // Schema v43 (SYNC-06): per-entry backoff for the outbox. A deferred
+      // entry records how often it was deferred and when it may be offered
+      // again, so a pile of deferred rows no longer holds the front of the
+      // queue. Additive and guarded.
+      await _ensureOutboxBackoffColumns(db);
+    }
+    if (oldVersion < 44) {
+      // Schema v44 (owner decision 2026-12-13): voiding a credit sale the
+      // customer already partly repaid refunds the excess as a NEGATIVE
+      // credit_repayments row with id 'refund:<sale id>'. The v36 table
+      // forbade negatives in CHECK constraints, which SQLite cannot alter,
+      // so the table is rebuilt with the fresh-install DDL.
+      await _rebuildCreditRepaymentsForRefunds(db);
+    }
     if (pause != null) await pause('late');
+  }
+
+  /// The v44 `credit_repayments` DDL, shared by fresh installs and the v44
+  /// rebuild so both produce the same `sqlite_master` text. A normal
+  /// collection is positive; only a void refund ('refund:<sale id>') may be
+  /// negative.
+  static const String creditRepaymentsDdl = '''
+      CREATE TABLE credit_repayments (
+        id TEXT PRIMARY KEY,
+        customer_id TEXT NOT NULL,
+        cash_minor_units INTEGER NOT NULL DEFAULT 0,
+        bank_minor_units INTEGER NOT NULL DEFAULT 0,
+        note TEXT,
+        shift_id TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(customer_id) REFERENCES pos_customers(id),
+        FOREIGN KEY(shift_id) REFERENCES shifts(id),
+        FOREIGN KEY(created_by) REFERENCES users(id),
+        CHECK (
+          (cash_minor_units >= 0 AND bank_minor_units >= 0
+            AND cash_minor_units + bank_minor_units > 0)
+          OR (id LIKE 'refund:%' AND cash_minor_units <= 0
+            AND bank_minor_units <= 0
+            AND cash_minor_units + bank_minor_units < 0)
+        )
+      )
+    ''';
+
+  /// v44: rebuilds `credit_repayments` with [creditRepaymentsDdl] when it
+  /// still carries the v36 constraints. The OLD table is renamed away (not
+  /// the new one renamed in), so the new table's stored SQL is byte-for-byte
+  /// the fresh-install text; nothing references `credit_repayments`, so the
+  /// rename rewrites no other table. Idempotent: a rebuilt table is left as
+  /// is.
+  static Future<void> _rebuildCreditRepaymentsForRefunds(
+    DatabaseExecutor db,
+  ) async {
+    final rows = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'credit_repayments'",
+    );
+    if (rows.isEmpty) return;
+    final sql = (rows.single['sql'] as String?) ?? '';
+    if (sql.contains("'refund:%'")) return;
+    await db.execute('DROP TABLE IF EXISTS credit_repayments_v43');
+    await db.execute(
+      'ALTER TABLE credit_repayments RENAME TO credit_repayments_v43',
+    );
+    await db.execute(creditRepaymentsDdl);
+    // Copy only when there is something to copy: with foreign keys on,
+    // SQLite resolves the parent tables even for an empty INSERT ... SELECT,
+    // and a partial (test or damaged) schema may lack one of them.
+    final countRows = await db.rawQuery(
+      'SELECT COUNT(*) AS n FROM credit_repayments_v43',
+    );
+    if (((countRows.first['n'] as int?) ?? 0) > 0) {
+      await db.execute(
+        'INSERT INTO credit_repayments (id, customer_id, cash_minor_units, '
+        'bank_minor_units, note, shift_id, created_by, created_at) '
+        'SELECT id, customer_id, cash_minor_units, bank_minor_units, note, '
+        'shift_id, created_by, created_at FROM credit_repayments_v43',
+      );
+    }
+    await db.execute('DROP TABLE credit_repayments_v43');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS credit_repayments_customer_id '
+      'ON credit_repayments(customer_id)',
+    );
+  }
+
+  /// v43 outbox backoff columns and their index (SYNC-06). Shared by the
+  /// upgrade step and fresh installs; every step is guarded.
+  static Future<void> _ensureOutboxBackoffColumns(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(sync_outbox)');
+    if (cols.isEmpty) return;
+    if (!cols.any((c) => c['name'] == 'next_attempt_at')) {
+      await db.execute(
+        'ALTER TABLE sync_outbox ADD COLUMN next_attempt_at TEXT',
+      );
+    }
+    if (!cols.any((c) => c['name'] == 'attempt_count')) {
+      await db.execute(
+        'ALTER TABLE sync_outbox ADD COLUMN attempt_count '
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS sync_outbox_next_attempt '
+      'ON sync_outbox(next_attempt_at, created_at)',
+    );
   }
 
   /// Product photos are BLOBs in their own table, mirroring
@@ -1246,6 +1546,14 @@ class LocalDatabase {
       (column) => column['name'] == 'operation_id',
     );
     if (!hasOperationId) {
+      // This rebuild cannot be made safe with PRAGMA legacy_alter_table: the
+      // rename rewrites inventory_stock_adjustments' foreign key onto the
+      // temporary name either way, and the movement indexes/triggers travel
+      // with the renamed table. So the adjustment foreign key is put back
+      // before the old table is dropped (otherwise the drop aborts on the
+      // dependent rows and the whole upgrade rolls back), and the
+      // indexes/triggers are recreated afterwards.
+      await db.execute('PRAGMA legacy_alter_table = ON');
       await db.execute(
         'ALTER TABLE stock_movements RENAME TO stock_movements_v28',
       );
@@ -1261,7 +1569,127 @@ class LocalDatabase {
                cloud_seq, status
         FROM stock_movements_v28
       ''');
+      await _rebuildStockAdjustmentsForeignKeyIfDangling(db);
       await db.execute('DROP TABLE stock_movements_v28');
+      await _ensureStockMovementIndexesAndTriggers(db);
+      await db.execute('PRAGMA legacy_alter_table = OFF');
+    }
+  }
+
+  /// Rebuilds `inventory_stock_adjustments` when its `movement_id` foreign key
+  /// still points at the temporary `stock_movements_v28` table.
+  ///
+  /// `ALTER TABLE ... RENAME` rewrites `REFERENCES` clauses in dependent tables
+  /// whether or not `PRAGMA legacy_alter_table` is set (verified on SQLite
+  /// 3.53.1), so the v31 rebuild left the adjustment table pointing at a table
+  /// that is dropped moments later. Rebuilding it from the fresh-install DDL is
+  /// the only way back. No-op on a healthy table.
+  static Future<void> _rebuildStockAdjustmentsForeignKeyIfDangling(
+    DatabaseExecutor db,
+  ) async {
+    final adjustSql = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'inventory_stock_adjustments'",
+    );
+    if (adjustSql.isEmpty) return;
+    final ddl = adjustSql.first['sql'] as String? ?? '';
+    if (!ddl.contains('stock_movements_v28')) return;
+
+    await db.execute('PRAGMA legacy_alter_table = ON');
+    await db.execute(
+      'ALTER TABLE inventory_stock_adjustments '
+      'RENAME TO inventory_stock_adjustments_repair',
+    );
+    await _createInventoryStockAdjustmentsTable(db);
+    await db.execute('''
+      INSERT INTO inventory_stock_adjustments
+      SELECT * FROM inventory_stock_adjustments_repair
+    ''');
+    await db.execute('DROP TABLE inventory_stock_adjustments_repair');
+    await db.execute('PRAGMA legacy_alter_table = OFF');
+  }
+
+  /// Recreates any missing stock-movement index or trigger.
+  ///
+  /// The v31 rebuild calls [_createStockMovementSchema] *before* dropping the
+  /// renamed table, so its `CREATE INDEX IF NOT EXISTS` statements are skipped
+  /// while the originals still hang off the old table — and are then dropped
+  /// with it. Running this after the drop puts them back. No-op when every
+  /// object is already present.
+  static Future<void> _ensureStockMovementIndexesAndTriggers(
+    DatabaseExecutor db,
+  ) async {
+    final indexes = (await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'index'",
+    )).map((row) => row['name'] as String).toSet();
+    final triggers = (await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'trigger'",
+    )).map((row) => row['name'] as String).toSet();
+
+    if (!indexes.contains('stock_movements_sale_line_kind')) {
+      await db.execute(
+        'CREATE UNIQUE INDEX stock_movements_sale_line_kind '
+        'ON stock_movements(sale_item_id, kind)',
+      );
+    }
+    if (!indexes.contains('stock_movements_cloud_seq')) {
+      await db.execute(
+        'CREATE UNIQUE INDEX stock_movements_cloud_seq '
+        'ON stock_movements(cloud_seq) WHERE cloud_seq IS NOT NULL',
+      );
+    }
+    if (!indexes.contains('stock_movements_sale_id')) {
+      await db.execute(
+        'CREATE INDEX stock_movements_sale_id ON stock_movements(sale_id)',
+      );
+    }
+    if (!indexes.contains('stock_movements_store_product')) {
+      await db.execute(
+        'CREATE INDEX stock_movements_store_product '
+        'ON stock_movements(store_id, product_id, cloud_seq)',
+      );
+    }
+    if (!indexes.contains('stock_operations_store')) {
+      await db.execute(
+        'CREATE INDEX stock_operations_store '
+        'ON stock_operations(store_id, created_at)',
+      );
+    }
+    if (!triggers.contains('stock_movements_sale_line_match_insert')) {
+      await db.execute('''
+        CREATE TRIGGER stock_movements_sale_line_match_insert
+        BEFORE INSERT ON stock_movements
+        WHEN NEW.kind = 'SALE_DEDUCTION'
+          AND NOT EXISTS (
+          SELECT 1 FROM sale_items si
+          WHERE si.id = NEW.sale_item_id
+            AND si.sale_id = NEW.sale_id
+            AND si.product_id = NEW.product_id
+            AND si.stock_store_id = NEW.store_id
+          )
+        BEGIN
+          SELECT RAISE(ABORT, 'Stock movement must match its original sale line.');
+        END
+      ''');
+    }
+    if (!triggers.contains('stock_movements_restore_requires_deduction')) {
+      await db.execute('''
+        CREATE TRIGGER stock_movements_restore_requires_deduction
+        BEFORE INSERT ON stock_movements
+        WHEN NEW.kind = 'VOID_RESTORATION'
+          AND NOT EXISTS (
+          SELECT 1 FROM stock_movements deduction
+          WHERE deduction.sale_item_id = NEW.sale_item_id
+            AND deduction.kind = 'SALE_DEDUCTION'
+            AND deduction.sale_id = NEW.sale_id
+            AND deduction.store_id = NEW.store_id
+            AND deduction.product_id = NEW.product_id
+            AND deduction.quantity_milliunits = NEW.quantity_milliunits
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'A void restoration requires its original deduction.');
+        END
+      ''');
     }
   }
 
@@ -1436,6 +1864,11 @@ class LocalDatabase {
       'CREATE INDEX IF NOT EXISTS sale_items_sale_id ON sale_items(sale_id)',
     );
     await indexOn(
+      'sale_payments',
+      'CREATE INDEX IF NOT EXISTS sale_payments_sale_id '
+          'ON sale_payments(sale_id)',
+    );
+    await indexOn(
       'audit_logs',
       'CREATE INDEX IF NOT EXISTS audit_logs_created_at '
           'ON audit_logs(created_at)',
@@ -1561,6 +1994,7 @@ class LocalDatabase {
         weight_text TEXT,
         description_text TEXT,
         image_id TEXT,
+        pack_units_json TEXT,
         is_active INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -1623,6 +2057,7 @@ class LocalDatabase {
         device_id TEXT NOT NULL,
         shift_id TEXT NOT NULL,
         customer_name TEXT,
+        customer_id TEXT,
         payment_method TEXT NOT NULL DEFAULT 'CASH',
         subtotal_minor_units INTEGER NOT NULL,
         discount_minor_units INTEGER NOT NULL,
@@ -1652,12 +2087,45 @@ class LocalDatabase {
         unit_price_snapshot_minor_units INTEGER NOT NULL,
         quantity_text TEXT NOT NULL,
         billing_quantity_milliunits INTEGER,
+        unit_factor_milliunits INTEGER,
         line_discount_minor_units INTEGER NOT NULL DEFAULT 0,
         line_total_minor_units INTEGER NOT NULL,
         notes TEXT,
         FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE
       )
     ''');
+
+    // Mixed payments (schema 35): the tender allocation behind each sale.
+    batch.execute('''
+      CREATE TABLE sale_payments (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL,
+        method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK', 'LOAN')),
+        amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE
+      )
+    ''');
+
+    // Customer credit (schema 36): the receivables directory and the
+    // append-only repayment ledger.
+    batch.execute('''
+      CREATE TABLE pos_customers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        phone TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT,
+        deleted_at TEXT
+      )
+    ''');
+
+    batch.execute(creditRepaymentsDdl);
+    batch.execute(
+      'CREATE INDEX IF NOT EXISTS credit_repayments_customer_id '
+      'ON credit_repayments(customer_id)',
+    );
 
     batch.execute('''
       CREATE TABLE finance_categories (
@@ -1714,11 +2182,18 @@ class LocalDatabase {
         customer_name TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'PENDING',
         created_by TEXT NOT NULL,
+        sale_id TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         deleted_at TEXT
       )
     ''');
+
+    // Picklist -> sale link (schema 40): upgraded databases get this index
+    // from the v40/v41 steps; fresh installs must match them.
+    batch.execute(
+      'CREATE INDEX IF NOT EXISTS picklists_sale_id ON picklists(sale_id)',
+    );
 
     batch.execute('''
       CREATE TABLE picklist_items (
@@ -1760,6 +2235,8 @@ class LocalDatabase {
         code TEXT UNIQUE,
         pos_direct_deduction INTEGER NOT NULL DEFAULT 0
           CHECK (pos_direct_deduction IN (0, 1)),
+        auto_picklist INTEGER NOT NULL DEFAULT 0
+          CHECK (auto_picklist IN (0, 1)),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         deleted_at TEXT
@@ -1831,11 +2308,14 @@ class LocalDatabase {
         synced_at TEXT,
         status TEXT NOT NULL DEFAULT 'pending',
         last_error TEXT,
-        quarantined_at TEXT
+        quarantined_at TEXT,
+        next_attempt_at TEXT,
+        attempt_count INTEGER NOT NULL DEFAULT 0
       )
     ''');
 
     await batch.commit(noResult: true);
+    await _ensureOutboxBackoffColumns(db);
     await _createIndexesAndTriggers(db);
     await _createInventoryIndexes(db);
     await _createPosInventoryGuards(db);
@@ -2053,6 +2533,7 @@ class LocalDatabase {
           CHECK (quantity_milliunits > 0),
         unit_cost_minor_units INTEGER NOT NULL
           CHECK (unit_cost_minor_units >= 0),
+        unit_factor_milliunits INTEGER,
         FOREIGN KEY(purchase_id) REFERENCES direct_purchases(id),
         FOREIGN KEY(product_id) REFERENCES products(id)
       )

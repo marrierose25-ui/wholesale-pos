@@ -258,6 +258,7 @@ class FinanceOverviewScreenState extends State<FinanceOverviewScreen> {
         onPressed: _showAddPersonDialog,
         icon: const Icon(CupertinoIcons.person_badge_plus),
         label: const Text('Add Person'),
+        shape: const StadiumBorder(),
       ),
     );
   }

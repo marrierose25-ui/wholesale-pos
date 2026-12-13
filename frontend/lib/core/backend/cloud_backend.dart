@@ -35,9 +35,21 @@ class CloudBackend extends AppBackend {
   late final CloudShiftRepository _shifts = CloudShiftRepository(_api);
   late final CloudFinanceRepository _finance = CloudFinanceRepository(_api);
   late final CloudPicklistRepository _picklists = CloudPicklistRepository(_api);
+  late final CloudCreditRepository _credit = CloudCreditRepository(_api);
   late final CloudInventoryRepository _inventory = CloudInventoryRepository(
     _api,
   );
+  late final CloudStockOperationsRepository _stockOperations =
+      CloudStockOperationsRepository(_api);
+  late final CloudSupplierRepository _suppliers = CloudSupplierRepository(
+    _api,
+  );
+  late final CloudPurchaseOrderRepository _purchaseOrders =
+      CloudPurchaseOrderRepository(_api);
+  late final CloudPurchaseReceiptRepository _purchaseReceipts =
+      CloudPurchaseReceiptRepository(_api);
+  late final CloudDirectPurchaseRepository _directPurchases =
+      CloudDirectPurchaseRepository(_api);
   late final WebSessionStore _session = WebSessionStore(_api);
   late final String _deviceId = _resolveDeviceId();
 
@@ -47,7 +59,13 @@ class CloudBackend extends AppBackend {
     // in CloudApiClient) so the server scopes the open drawer + receipt stream
     // per device under a shared, live-synced tenant (audit D1).
     _api.deviceId = _deviceId;
+    _api.onSessionInvalid = () => _sessionInvalidated.value++;
   }
+
+  final ValueNotifier<int> _sessionInvalidated = ValueNotifier<int>(0);
+
+  @override
+  Listenable get sessionInvalidated => _sessionInvalidated;
 
   String _resolveDeviceId() {
     final existing = webRead(_deviceKey);
@@ -79,6 +97,22 @@ class CloudBackend extends AppBackend {
   InventoryConflictRepository? get inventoryConflicts => _inventory;
   @override
   PosInventoryRepository? get posInventory => _inventory;
+  /// Adjustments, transfers and stocktakes through pos-api (web/app parity,
+  /// owner decision 2026-12-13).
+  @override
+  StockOperationsRepository? get stockOperations => _stockOperations;
+  /// Suppliers, purchase orders, receipts and direct purchases through
+  /// pos-api (web/app parity, owner decision 2026-12-13).
+  @override
+  SupplierRepository? get suppliers => _suppliers;
+  @override
+  PurchaseOrderRepository? get purchaseOrders => _purchaseOrders;
+  @override
+  PurchaseReceiptRepository? get purchaseReceipts => _purchaseReceipts;
+  @override
+  DirectPurchaseRepository? get directPurchases => _directPurchases;
+  @override
+  CreditRepository get credit => _credit;
   @override
   SessionStore get session => _session;
   @override
@@ -97,6 +131,24 @@ class CloudBackend extends AppBackend {
 
   @override
   bool get isProvisioned => _api.activationCode.isNotEmpty;
+
+  @override
+  bool get canForgetShop => true;
+
+  /// Removes the shop code from this browser (owner decision 2026-12-13:
+  /// the code is remembered for convenience, with this button for shared
+  /// computers). The saved session goes too, so the next visitor starts at
+  /// the shop-code gate.
+  @override
+  Future<void> forgetShop() async {
+    try {
+      await _session.clear();
+    } catch (_) {
+      // Nothing saved; forgetting the code is what matters.
+    }
+    _api.activationCode = '';
+    webErase(_activationKey);
+  }
 
   @override
   Widget settingsScreen({

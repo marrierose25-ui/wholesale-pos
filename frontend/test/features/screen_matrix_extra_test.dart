@@ -1,0 +1,380 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/inventory.dart';
+import 'package:pos_core/pos_core.dart';
+import 'package:pos_local_engine/pos_local_engine.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:wholesale_pos_app/core/backend/native_backend.dart';
+import 'package:wholesale_pos_app/core/theme/app_design.dart';
+import 'package:wholesale_pos_app/core/theme/app_theme.dart';
+import 'package:wholesale_pos_app/features/credit/credit_screen.dart';
+import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
+import 'package:wholesale_pos_app/features/finance/finance_recycle_bin_screen.dart';
+import 'package:wholesale_pos_app/features/inventory/inventory_conflicts_screen.dart';
+import 'package:wholesale_pos_app/features/inventory/inventory_screen_new.dart';
+import 'package:wholesale_pos_app/features/inventory/item_detail_screen.dart';
+import 'package:wholesale_pos_app/features/inventory/product_wizard_v2.dart';
+import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
+import 'package:wholesale_pos_app/features/inventory/stock_operations_screen.dart';
+import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
+import 'package:wholesale_pos_app/features/purchasing/new_purchase_screen.dart';
+import 'package:wholesale_pos_app/features/register/register_history_screen.dart';
+import 'package:wholesale_pos_app/features/sales/new_sale_screen.dart';
+import 'package:wholesale_pos_app/features/warehouse/picklist_detail_screen.dart';
+
+// Companion to theme_device_matrix_test.dart: the screens that matrix does
+// not reach (inventory, purchasing, credit, customers, stock operations,
+// stores, register history, the product wizard, picklist detail) at
+// small-phone, phone, tablet and desktop sizes, light and dark. Rows carry
+// long names, multi-unit products and credit balances, because overflows
+// hide in populated rows. Any RenderFlex overflow or other framework
+// exception fails the case.
+const List<Size> _sizes = [
+  Size(320, 568),
+  Size(390, 844),
+  Size(768, 1024),
+  Size(1280, 800),
+];
+
+const _longName = 'Super Sugar 1kg (bulk carton pack, imported, premium)';
+
+void main() {
+  late Database db;
+  late User owner;
+  late Product product;
+  late Picklist picklist;
+  late List<Store> stores;
+
+  setUp(() async {
+    db = await LocalDatabase.openInMemory();
+    final now = DateTime.now().toIso8601String();
+    await db.insert('users', {
+      'id': 'u-owner',
+      'username': 'owner-with-a-rather-long-username',
+      'password_hash': 'x',
+      'salt': 'y',
+      'role': 'OWNER',
+      'created_at': now,
+    });
+    await db.insert('devices', {
+      'id': 'test-device',
+      'name': 'Front Counter Till',
+      'platform': 'Windows',
+    });
+    await db.insert('shifts', {
+      'id': 'shift-1',
+      'cashier_id': 'u-owner',
+      'opening_cash_minor_units': 5000,
+      'status': 'OPEN',
+      'opened_at': now,
+    });
+    await db.insert('products', {
+      'id': 'prod-1',
+      'name': _longName,
+      'code': 'SUGAR-1KG-BULK-CARTON-XYZ',
+      'category': 'Groceries and household staples',
+      'unit': 'Carton',
+      'pack_units_json':
+          '[{"unit":"Packet","factor_milliunits":12000},'
+          '{"unit":"Piece","factor_milliunits":10000}]',
+      'selling_price_minor_units': 123456789,
+      'bought_price_minor_units': 98765432,
+      'created_at': now,
+      'updated_at': now,
+    });
+    for (final s in [
+      ('store-1', 'Main Store on Churchill Avenue'),
+      ('store-2', 'Merkato Branch Warehouse Number Two'),
+    ]) {
+      await db.insert('stores', {
+        'id': s.$1,
+        'name': s.$2,
+        'pos_direct_deduction': 1,
+        'created_at': now,
+        'updated_at': now,
+      });
+    }
+    await db.insert('store_inventory', {
+      'id': 'stock-1',
+      'store_id': 'store-1',
+      'product_id': 'prod-1',
+      'on_hand_milliunits': 1234567000,
+      'reorder_milliunits': 2000000,
+      'created_at': now,
+      'updated_at': now,
+    });
+
+    owner = User(
+      id: 'u-owner',
+      username: 'owner-with-a-rather-long-username',
+      passwordHash: 'x',
+      salt: 'y',
+      role: 'OWNER',
+    );
+
+    final credit = SqfliteCreditRepository(db);
+    await credit.saveCustomer(
+      PosCustomer(
+        id: 'cust-1',
+        name: 'Abebe Kebede Wholesale Merchant and Sons PLC',
+        phone: '+251 911 111 111',
+        createdAt: DateTime.now(),
+      ),
+    );
+    await SqfliteSaleRepository(db).saveSale(
+      Sale(
+        id: 'sale-1',
+        receiptNumber: 'REC-000000001',
+        cashierId: 'u-owner',
+        deviceId: 'test-device',
+        shiftId: 'shift-1',
+        customerName: 'Abebe Kebede Wholesale Merchant and Sons PLC',
+        customerId: 'cust-1',
+        paymentMethod: 'LOAN',
+        subtotalMinorUnits: 123456789,
+        discountMinorUnits: 0,
+        totalMinorUnits: 123456789,
+        amountPaidMinorUnits: 123456789,
+        changeMinorUnits: 0,
+        createdAt: DateTime.now(),
+        items: [
+          SaleItem(
+            id: 'item-1',
+            saleId: 'sale-1',
+            productId: 'prod-1',
+            stockStoreId: 'store-1',
+            productNameSnapshot: _longName,
+            unitPriceSnapshotMinorUnits: 123456789,
+            quantityText: '1',
+            billingQuantityMilliunits: 1000,
+            lineTotalMinorUnits: 123456789,
+          ),
+        ],
+      ),
+    );
+
+    final suppliers = SqfliteSupplierRepository(db);
+    final supplier = await suppliers.createSupplier(
+      name: 'Ethiopian Sugar Corporation Import and Distribution',
+      phone: '+251 911 222 333',
+      userId: 'u-owner',
+    );
+    final orders = SqflitePurchaseOrderRepository(db);
+    final order = await orders.createOrder(
+      supplierId: supplier.id,
+      storeId: 'store-1',
+      lines: const [
+        PurchaseOrderLineInput(
+          productId: 'prod-1',
+          orderedMilliunits: 9999000,
+          unitCostMinorUnits: 98765432,
+        ),
+      ],
+      userId: 'u-owner',
+    );
+    await orders.submitOrder(id: order.id, userId: 'u-owner');
+    await SqfliteDirectPurchaseRepository(db).createPurchase(
+      storeId: 'store-2',
+      paymentMethod: 'BANK',
+      notes: 'Paid by transfer to the supplier account at the main branch',
+      lines: const [
+        DirectPurchaseLineInput(
+          productId: 'prod-1',
+          quantityMilliunits: 5000,
+          unitCostMinorUnits: 98765432,
+        ),
+      ],
+      userId: 'u-owner',
+    );
+    await SqfliteStockOperationsRepository(db).postAdjustment(
+      storeId: 'store-1',
+      productId: 'prod-1',
+      deltaMilliunits: -3000,
+      reason: 'Damaged in transit, water leak in the delivery truck',
+      userId: 'u-owner',
+    );
+
+    await db.insert('picklists', {
+      'id': 'pl-1',
+      'customer_name': 'Abebe Kebede Wholesale Merchant and Sons PLC',
+      'status': 'PENDING',
+      'created_by': 'u-owner',
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('picklist_items', {
+      'id': 'pli-1',
+      'picklist_id': 'pl-1',
+      'product_name': _longName,
+      'requested_qty': 500,
+      'taken_qty': 120,
+      'unit': 'Carton',
+      'unit_price_minor_units': 123456789,
+      'line_total_minor_units': 61728394500,
+      'updated_at': now,
+    });
+
+    product = (await SqfliteProductRepository(db).getById('prod-1'))!;
+    stores = await SqfliteInventoryRepository(db).getStores();
+    picklist = Picklist.fromMap(
+      (await db.query(
+        'picklists',
+        where: 'id = ?',
+        whereArgs: ['pl-1'],
+      )).single,
+    );
+  });
+
+  tearDown(() async {
+    AppDesign.setMode(Brightness.dark);
+    await db.close();
+  });
+
+  final screens = <String, Widget Function()>{
+    'Inventory': () => InventoryScreen(
+      repository: SqfliteInventoryRepository(db),
+      currentUser: owner,
+      stockOperationsRepository: SqfliteStockOperationsRepository(db),
+      productRepository: SqfliteProductRepository(db),
+      purchaseOrderRepository: SqflitePurchaseOrderRepository(db),
+      purchaseReceiptRepository: SqflitePurchaseReceiptRepository(db),
+      directPurchaseRepository: SqfliteDirectPurchaseRepository(db),
+    ),
+    'Item detail': () => ItemDetailScreen(
+      product: product,
+      repository: SqfliteInventoryRepository(db),
+      stockOperationsRepository: SqfliteStockOperationsRepository(db),
+      productRepository: SqfliteProductRepository(db),
+      purchaseOrderRepository: SqflitePurchaseOrderRepository(db),
+      purchaseReceiptRepository: SqflitePurchaseReceiptRepository(db),
+      directPurchaseRepository: SqfliteDirectPurchaseRepository(db),
+      currentUser: owner,
+    ),
+    'Product wizard (edit)': () => ProductWizardV2(
+      repository: SqfliteInventoryRepository(db),
+      stores: stores,
+      onFinished: (_) {},
+      existingProduct: product,
+      productRepository: SqfliteProductRepository(db),
+    ),
+    'Product wizard (new)': () => ProductWizardV2(
+      repository: SqfliteInventoryRepository(db),
+      stores: stores,
+      onFinished: (_) {},
+    ),
+    'Purchased': () => PurchasedScreen(
+      directPurchaseRepository: SqfliteDirectPurchaseRepository(db),
+      productRepository: SqfliteProductRepository(db),
+      inventoryRepository: SqfliteInventoryRepository(db),
+      currentUser: owner,
+    ),
+    'New purchase': () => NewPurchaseScreen(
+      productRepository: SqfliteProductRepository(db),
+      inventoryRepository: SqfliteInventoryRepository(db),
+      repository: SqfliteDirectPurchaseRepository(db),
+      userId: 'u-owner',
+    ),
+    'Stock operations': () => StockOperationsScreen(
+      repository: SqfliteStockOperationsRepository(db),
+      inventoryRepository: SqfliteInventoryRepository(db),
+      currentUser: owner,
+    ),
+    'Stores': () => StoresScreen(
+      repository: SqfliteInventoryRepository(db),
+      canManagePosDeduction: true,
+      currentUserId: 'u-owner',
+    ),
+    'Inventory conflicts': () => InventoryConflictsScreen(
+      repository: NativeBackend(
+        db: db,
+        deviceId: 'test-device',
+        users: SqfliteUserRepository(db),
+      ).inventoryConflicts!,
+      currentUser: owner,
+    ),
+    'Credit': () => CreditScreen(
+      creditRepository: SqfliteCreditRepository(db),
+      shiftRepository: SqfliteShiftRepository(db),
+      currentUser: owner,
+    ),
+    'Customers': () => CustomersScreen(
+      creditRepository: SqfliteCreditRepository(db),
+      currentUser: owner,
+    ),
+    'New sale': () => NewSaleScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      shiftRepository: SqfliteShiftRepository(db),
+      inventoryRepository: SqfliteInventoryRepository(db),
+      creditRepository: SqfliteCreditRepository(db),
+      deviceId: 'test-device',
+      currentUser: owner,
+    ),
+    'Register history': () => RegisterHistoryScreen(
+      shiftRepository: SqfliteShiftRepository(db),
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+    ),
+    'Finance recycle bin': () => FinanceRecycleBinScreen(
+      financeRepository: SqfliteFinanceRepository(db),
+      currentUser: owner,
+    ),
+    'Picklist detail': () => PicklistDetailScreen(
+      repository: SqflitePicklistRepository(db),
+      picklist: picklist,
+      showMoney: true,
+    ),
+  };
+
+  final cases = <(Brightness, Size, double)>[
+    for (final brightness in [Brightness.light, Brightness.dark])
+      for (final size in _sizes) (brightness, size, 1.0),
+    // Larger system text on a mainstream phone.
+    (Brightness.light, const Size(390, 844), 1.3),
+  ];
+  for (final (brightness, size, textScale) in cases) {
+    final mode = brightness == Brightness.dark ? 'dark' : 'light';
+    {
+      final label =
+          '${size.width.toInt()}x${size.height.toInt()}'
+          '${textScale == 1.0 ? '' : ' text x$textScale'}';
+      group('$mode $label', () {
+        for (final entry in screens.entries) {
+          testWidgets(entry.key, (tester) async {
+            tester.view.physicalSize = size;
+            tester.view.devicePixelRatio = 1.0;
+            addTearDown(tester.view.reset);
+            AppDesign.setMode(brightness);
+            await tester.runAsync(() async {
+              await tester.pumpWidget(
+                MaterialApp(
+                  theme: brightness == Brightness.dark
+                      ? AppTheme.dark()
+                      : AppTheme.light(),
+                  builder: textScale == 1.0
+                      ? null
+                      : (context, child) => MediaQuery(
+                          data: MediaQuery.of(
+                            context,
+                          ).copyWith(textScaler: TextScaler.linear(textScale)),
+                          child: child!,
+                        ),
+                  home: entry.value(),
+                ),
+              );
+              for (var i = 0; i < 6; i++) {
+                await Future<void>.delayed(const Duration(milliseconds: 40));
+                await tester.pump(const Duration(milliseconds: 40));
+              }
+            });
+            expect(
+              tester.takeException(),
+              isNull,
+              reason: '${entry.key} overflowed or threw at $label ($mode)',
+            );
+          });
+        }
+      });
+    }
+  }
+}

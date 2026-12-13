@@ -12,16 +12,19 @@
 //   * "Web"      = HTTP calls to `pos-api` with a PWA session token
 //
 // It is opt-in because it needs live credentials and it WRITES to the tenant:
-// set the MATRIX_* environment variables and it runs; without them every test
-// here is skipped, so `flutter test` stays offline-safe and CI stays green.
+// set ALL SIX MATRIX_* environment variables and it runs; without them every
+// test here is skipped, so `flutter test` stays offline-safe and CI stays
+// green. There is no default host — the URLs must be supplied explicitly, and
+// any URL containing the production project ref is refused before the first
+// network call.
 //
-//   $env:MATRIX_CODE   = '<activation code>'
-//   $env:MATRIX_USER   = '<owner phone>'
-//   $env:MATRIX_PASS   = '<owner password>'
+//   $env:MATRIX_CODE          = '<activation code>'
+//   $env:MATRIX_USER          = '<owner phone>'
+//   $env:MATRIX_PASS          = '<owner password>'
+//   $env:MATRIX_LICENSE_URL   = '<staging>/functions/v1/licensing'
+//   $env:MATRIX_API_URL       = '<staging>/functions/v1/pos-api'
+//   $env:MATRIX_SYNC_URL      = '<staging>/functions/v1/sync'
 //   flutter test test/integration/sync_matrix_live_test.dart
-//
-// Optional overrides (the shipped URLs are the default):
-//   MATRIX_LICENSE_URL / MATRIX_API_URL / MATRIX_SYNC_URL
 // ignore_for_file: avoid_print
 
 import 'dart:async';
@@ -38,7 +41,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart';
 import 'package:wholesale_pos_app/core/sync/sync_service.dart';
 
-const _host = 'https://trcthxyyuapwavzeisvm.supabase.co/functions/v1';
+import 'sync_matrix_config.dart';
 
 /// 100.00 Br, in the minor units every money column in this app uses.
 const _br100 = 10000;
@@ -47,47 +50,6 @@ const _br100 = 10000;
 /// password check), not by the code under test, so the default 30 s is far too
 /// short to mean anything.
 const _hopTimeout = Timeout(Duration(minutes: 8));
-
-class _Config {
-  const _Config({
-    required this.licensingUrl,
-    required this.apiUrl,
-    required this.syncUrl,
-    required this.code,
-    required this.user,
-    required this.password,
-  });
-
-  final String licensingUrl;
-  final String apiUrl;
-  final String syncUrl;
-  final String code;
-  final String user;
-  final String password;
-
-  /// Null when the credentials are absent — the whole group then skips, so a
-  /// live run can never be mistaken for a passing offline suite.
-  static _Config? fromEnvironment() {
-    final env = Platform.environment;
-    String read(String key, String fallback) {
-      final value = (env[key] ?? '').trim();
-      return value.isEmpty ? fallback : value;
-    }
-
-    final code = read('MATRIX_CODE', '');
-    final user = read('MATRIX_USER', '');
-    final password = read('MATRIX_PASS', '');
-    if (code.isEmpty || user.isEmpty || password.isEmpty) return null;
-    return _Config(
-      licensingUrl: read('MATRIX_LICENSE_URL', '$_host/licensing'),
-      apiUrl: read('MATRIX_API_URL', '$_host/pos-api'),
-      syncUrl: read('MATRIX_SYNC_URL', '$_host/sync'),
-      code: code,
-      user: user,
-      password: password,
-    );
-  }
-}
 
 /// One Edge Function endpoint. [_post] fails the test on any `ok:false`, so a
 /// refusal is reported with the server's own words instead of a bare assert.
@@ -202,12 +164,23 @@ class _Till {
 }
 
 void main() {
-  final live = _Config.fromEnvironment();
+  final SyncMatrixConfig? live;
+  try {
+    live = SyncMatrixConfig.fromEnvironment();
+  } on StateError catch (e) {
+    // A production URL is a hard refusal, reported as a real test failure —
+    // and it happens here, before any endpoint, database or network exists.
+    test(
+      'live sync matrix refuses the production project',
+      () => fail(e.message),
+    );
+    return;
+  }
   if (live == null) {
     // Keep the file honest about what it did NOT verify: an offline run skips,
     // it never reports a pass.
     test(
-      'live sync matrix needs MATRIX_CODE / MATRIX_USER / MATRIX_PASS',
+      'live sync matrix needs all six MATRIX_* variables',
       () {},
       skip: 'no live credentials supplied',
     );

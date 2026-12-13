@@ -307,10 +307,19 @@ async function activateDevice(
       return json({ ok: false, error: "Invalid activation code." }, 404);
     case "revoked":
       return json({ ok: false, error: "License revoked." }, 403);
+    case "device_revoked":
+      // SEC-01 (A): the owner deactivated this till. The activation code
+      // alone never brings it back; the owner reactivates it in Devices.
+      return json({
+        ok: false,
+        error:
+          "This device was deactivated by the shop owner. Ask the owner to reactivate it in Settings > Devices.",
+        code: "DEVICE_REVOKED",
+      }, 403);
     case "expired":
       return json({ ok: false, error: "License expired." }, 403);
   }
-  // activated | reactivated | refreshed -> mint a signed license for this device.
+  // activated | refreshed (| legacy reactivated) -> mint a signed license for this device.
   if (r.status === "activated" || r.status === "reactivated") {
     await writeAudit(db, code, fingerprint, "activate", {
       device_name: deviceName,
@@ -402,9 +411,11 @@ async function writeAudit(
     detail,
   });
   if (error) {
+    // SEC-07: never write the activation code to logs; a short SHA-256
+    // prefix is enough for an operator to correlate with license_audit.
     console.error("license_audit insert failed:", error.message, {
       event,
-      code,
+      code_hash: await codeHashPrefix(code),
     });
     // Do not throw — a buyer whose activation succeeded must receive their
     // license even if the audit row failed to insert. The failure is logged
@@ -459,4 +470,15 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+/// First 12 hex chars of SHA-256(code): correlates log lines without
+/// revealing the activation code itself.
+export async function codeHashPrefix(code: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(code),
+  );
+  return Array.from(new Uint8Array(digest).slice(0, 6))
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
 }

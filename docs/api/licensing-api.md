@@ -9,7 +9,7 @@ devices.** There are no seats and no seat vouchers.
 | Surface | Auth | Actions |
 | --- | --- | --- |
 | `licensing` Edge Function | activation code + device fingerprint (enrollment credential — NOT owner identity) | `activate_device` only |
-| `pos-api` Edge Function | verified OWNER JWT (token-version checked) | `list_devices`, `deactivate_device` |
+| `pos-api` Edge Function | verified OWNER JWT (token-version checked) | `list_devices`, `deactivate_device`, `reactivate_device` |
 
 The licensing function's `list_devices`, `deactivate_device`, and
 `redeem_voucher` actions are **deprecated and return HTTP 410**. Device
@@ -43,12 +43,20 @@ year.
 
 - `list_devices` → `{ ok, devices: [{id, device_name, fingerprint_masked,
   activation_code_masked, first_seen, last_heartbeat, is_self}],
-  active_devices }`. Full fingerprints are never returned; deactivation is
-  keyed by the registration `id`.
+  active_devices, deactivated_devices: [{id, device_name, fingerprint_masked,
+  revoked_at}] }`. Full fingerprints are never returned; deactivation is
+  keyed by the registration `id`. `deactivated_devices` has one entry per
+  revoked fingerprint that has no active registration.
 - `deactivate_device` → `{ registration_id, device_fingerprint? }`. The
   server refuses self-deactivation (409) and returns 404 for ids outside
   the caller's tenant. Every deactivation is written to `license_audit`
   and `pos_audit_logs`.
+- `reactivate_device` → `{ registration_id }`. The only way a deactivated
+  device gets back in (migration 20270105): 404 for unknown or foreign ids,
+  409 if the device is already active, 403 if the shop licence itself is
+  revoked. Audited as `reactivate` / `DEVICE_REACTIVATED`.
+- `activate_device` on a deactivated fingerprint → 403
+  `{ ok: false, code: "DEVICE_REVOKED" }`.
 
 ## Rate limiting
 

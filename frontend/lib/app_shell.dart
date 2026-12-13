@@ -15,6 +15,8 @@ import 'features/finance/finance_overview_screen.dart';
 import 'features/inventory/inventory_screen_new.dart' as inventory_ui;
 import 'features/inventory/purchased_screen.dart' as purchased_ui;
 import 'features/auth/login_screen.dart';
+import 'features/credit/credit_screen.dart' as credit_screen;
+import 'features/customers/customers_screen.dart' as customers_screen;
 import 'features/register/register_screen.dart';
 import 'features/reports/reports_screen.dart';
 import 'features/sales/sales_screen.dart';
@@ -39,18 +41,6 @@ import 'features/warehouse/warehouse_screen.dart';
 /// eyeballed with real rows. Default 0 => completely inert in normal builds.
 const int _devSeedSales = int.fromEnvironment('SEED_SALES', defaultValue: 0);
 bool _devSeedStarted = false;
-
-const List<({String name, String unit, int unitPriceMinor})> _devSeedProducts =
-    [
-      (name: 'Teff (Berbere) 1kg', unit: 'kg', unitPriceMinor: 12000),
-      (name: 'Wheat Flour Bag 25kg', unit: 'bag', unitPriceMinor: 550000),
-      (name: 'Cooking Oil 5L', unit: 'bottle', unitPriceMinor: 980000),
-      (name: 'Sugar 1kg', unit: 'kg', unitPriceMinor: 11000),
-      (name: 'Rice 5kg', unit: 'pack', unitPriceMinor: 1450000),
-      (name: 'Salt 1kg', unit: 'kg', unitPriceMinor: 4500),
-      (name: 'Pasta 500g', unit: 'pack', unitPriceMinor: 78000),
-      (name: 'Tomato Paste Tin', unit: 'tin', unitPriceMinor: 65000),
-    ];
 
 class PosRoot extends StatefulWidget {
   final AppBackend backend;
@@ -132,7 +122,33 @@ class _AuthGateState extends State<AuthGate> {
   @override
   void initState() {
     super.initState();
+    widget.backend.sessionInvalidated?.addListener(_onSessionInvalidated);
     _restoreSession();
+  }
+
+  @override
+  void didUpdateWidget(covariant AuthGate oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.backend != widget.backend) {
+      oldWidget.backend.sessionInvalidated?.removeListener(
+        _onSessionInvalidated,
+      );
+      widget.backend.sessionInvalidated?.addListener(_onSessionInvalidated);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.backend.sessionInvalidated?.removeListener(_onSessionInvalidated);
+    super.dispose();
+  }
+
+  /// The server refused the session (account disabled, deleted or revoked):
+  /// treat it as signed out so the user lands on the login screen instead of
+  /// a shell where every action fails (WEB-03).
+  void _onSessionInvalidated() {
+    if (_currentUser == null) return;
+    _onLogout();
   }
 
   /// On launch, resume the previous sign-in unless the user explicitly opted
@@ -212,6 +228,12 @@ class _AuthGateState extends State<AuthGate> {
       return LoginScreen(
         userRepository: widget.backend.users,
         onLoginSuccess: _onLoginSuccess,
+        onForgetShop: widget.backend.canForgetShop
+            ? () async {
+                await widget.backend.forgetShop();
+                if (mounted) setState(() {});
+              }
+            : null,
       );
     }
 
@@ -307,20 +329,63 @@ class _MainScaffoldState extends State<MainScaffold>
   }
 
   /// Creates [count] one-item sales via the backend's normal save path so the
-  /// redesigned screens can be tested with real data. Best-effort: any failure
-  /// (offline, unauthenticated) is logged and swallowed, never crash the shell.
+  /// redesigned screens can be tested with real data. Sales must come from
+  /// inventory now, so the seed sells real stocked products from the first
+  /// POS-enabled store. Best-effort: any failure (offline, unauthenticated,
+  /// no sellable stock) is logged and swallowed, never crash the shell.
   Future<void> _runDevSeed(int count) async {
     const uid = Uuid();
     try {
+      final posInventory = widget.backend.posInventory;
+      if (posInventory == null) {
+        AppLogger.warn('[dev-seed] skipped: no POS inventory repository');
+        return;
+      }
+      final stores = await posInventory.getSellableStores();
+      if (stores.isEmpty) {
+        AppLogger.warn('[dev-seed] skipped: no POS-enabled store');
+        return;
+      }
+      final store = stores.first;
+      final matches = await posInventory.searchProducts(
+        storeId: store.id,
+        query: '',
+        limit: 50,
+      );
+      final sellable = matches.where((m) => m.onHandMilliunits > 0).toList();
+      if (sellable.isEmpty) {
+        AppLogger.warn('[dev-seed] skipped: no stocked products');
+        return;
+      }
       final shift = await widget.backend.shifts.ensureActiveShift(
         widget.currentUser.id,
         userId: widget.currentUser.id,
       );
       var done = 0;
+      // Remaining stock per product across the seed run — matches are a
+      // snapshot, so each posted sale decrements the local tally to keep
+      // later lines inside what the store actually holds.
+      final remaining = {
+        for (final m in sellable) m.product.id: m.onHandMilliunits,
+      };
       for (var i = 0; i < count; i++) {
-        final p = _devSeedProducts[i % _devSeedProducts.length];
-        final qtyMilli = (1 + (i % 4)) * 1000; // 1..4 whole units
-        final lineTotal = (p.unitPriceMinor * qtyMilli / 1000).round();
+        final match = sellable[i % sellable.length];
+        final product = match.product;
+        // Never seed more than the store holds: cap each line at the
+        // remaining on-hand so the conditional deduction cannot fail.
+        final available = remaining[product.id] ?? 0;
+        if (available < 1000) continue;
+        final qtyMilli = ((1 + (i % 4)) * 1000).clamp(1000, available);
+        remaining[product.id] = available - qtyMilli;
+        // Demo lines bill in the smallest stock unit: the quantity stays
+        // 1:1 with stored milliunits and the catalogue price (quoted per
+        // the biggest unit) is scaled down to match.
+        final factor0 = product.unitFactorMilliunitsAt(0);
+        final unitPrice =
+            (product.sellingPriceMinorUnits * 1000 + factor0 ~/ 2) ~/ factor0;
+        final lineTotal =
+            MoneyUtils.tryLineTotalMinorUnits(unitPrice, qtyMilli) ?? 0;
+        if (lineTotal <= 0) continue;
         final saleId = uid.v4();
         final receipt = await widget.backend.sales.nextReceiptNumber(
           userId: widget.currentUser.id,
@@ -328,10 +393,12 @@ class _MainScaffoldState extends State<MainScaffold>
         final item = SaleItem(
           id: uid.v4(),
           saleId: saleId,
-          productId: 'dev-seed',
-          productNameSnapshot: p.name,
-          unitPriceSnapshotMinorUnits: p.unitPriceMinor,
-          quantityText: '${qtyMilli ~/ 1000} ${p.unit}',
+          productId: product.id,
+          stockStoreId: store.id,
+          productNameSnapshot: product.name,
+          unitPriceSnapshotMinorUnits: unitPrice,
+          quantityText:
+              '${MoneyUtils.milliunitsToString(qtyMilli)} ${product.stockUnit}',
           billingQuantityMilliunits: qtyMilli,
           lineDiscountMinorUnits: 0,
           lineTotalMinorUnits: lineTotal,
@@ -442,6 +509,7 @@ class _MainScaffoldState extends State<MainScaffold>
       saleRepository: backend.sales,
       shiftRepository: backend.shifts,
       inventoryRepository: backend.posInventory,
+      creditRepository: backend.credit,
       deviceId: backend.deviceId,
       currentUser: user,
       onSaleCompleted: onSaleCompleted,
@@ -480,12 +548,43 @@ class _MainScaffoldState extends State<MainScaffold>
     );
     add('pos', salesScreen);
 
+    // Credit / receivables rides the same till permission as the loan sales
+    // that create the debt (pos-api gates the credit actions on 'pos' too).
+    final credit = backend.credit;
+    if (credit != null && user.can('pos')) {
+      entries.add(
+        _ShellDestination(
+          'credit',
+          'Credit',
+          CupertinoIcons.money_dollar_circle,
+          credit_screen.CreditScreen(
+            creditRepository: credit,
+            shiftRepository: backend.shifts,
+            currentUser: user,
+            onDataChanged: _refreshDataScreens,
+          ),
+        ),
+      );
+      // The customer directory feeds the checkout picker and the Credit
+      // desk — same till permission, same repository.
+      entries.add(
+        _ShellDestination(
+          'customers',
+          'Customers',
+          CupertinoIcons.person_2,
+          customers_screen.CustomersScreen(
+            creditRepository: credit,
+            currentUser: user,
+            onDataChanged: _refreshDataScreens,
+          ),
+        ),
+      );
+    }
+
     // Purchase history is a separate destination, gated by the existing
     // Purchased permission and by a backend with a persisted purchase source.
-    final purchaseOrders = backend.purchaseOrders;
     final directPurchases = backend.directPurchases;
-    if (user.can('purchased') &&
-        (purchaseOrders != null || directPurchases != null)) {
+    if (user.can('purchased') && directPurchases != null) {
       entries.add(
         _ShellDestination(
           'purchased',
@@ -493,10 +592,7 @@ class _MainScaffoldState extends State<MainScaffold>
           CupertinoIcons.bag,
           purchased_ui.PurchasedScreen(
             key: _purchasedKey,
-            purchaseOrderRepository: purchaseOrders,
-            purchaseReceiptRepository: backend.purchaseReceipts,
             directPurchaseRepository: directPurchases,
-            supplierRepository: backend.suppliers,
             productRepository: backend.products,
             inventoryRepository: backend.inventory,
             onDataChanged: _refreshDataScreens,
@@ -518,8 +614,7 @@ class _MainScaffoldState extends State<MainScaffold>
     );
     // Warehouse Picklists. Only rendered when the backend seam exposes a
     // repository. The tab is shown when the account holds either warehouse
-    // tick (create or fill); the screen itself renders only the job that
-    // account is allowed to do.
+    // tick; picklists arrive automatically from POS sales.
     final picklists = backend.picklists;
     if (picklists != null &&
         (user.can(FeatureDef.warehouse) ||
@@ -608,23 +703,19 @@ class _MainScaffoldState extends State<MainScaffold>
       builder: (context, constraints) {
         final isCompact = constraints.maxWidth < 600;
         if (isCompact) {
-          final title = allNavItems
-              .firstWhere(
-                (i) => i.index == _selectedIndex,
-                orElse: () =>
-                    _NavItem(settingsIndex, CupertinoIcons.gear, 'Settings'),
-              )
-              .label;
           return Scaffold(
             key: _scaffoldKey,
             backgroundColor: AppDesign.bg,
             extendBody: false,
+            // Slim menu strip only — every tab screen draws its own titled
+            // header, so a second title here read as a duplicate header.
             appBar: AppBar(
+              toolbarHeight: 44,
+              backgroundColor: AppDesign.bg,
               leading: IconButton(
                 icon: const Icon(CupertinoIcons.line_horizontal_3),
                 onPressed: () => _scaffoldKey.currentState?.openDrawer(),
               ),
-              title: Text(title),
             ),
             drawer: _buildDrawer(context, drawerItems),
             body: _backGuard(_tabSwitcher(screens)),

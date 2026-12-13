@@ -50,9 +50,8 @@ stable, isolated build for client evaluation — not a production release.
 - **13 products** across categories (Staples / Household / Personal Care /
   Dairy / Snacks) with cost/sell prices, descriptions, one inactive item, and
   stock in both stores.
-- **3 suppliers** and purchase history in every state: a partially received
-  PO, a fully received PO (2 posted receipts), an ordered PO awaiting
-  delivery, and a draft PO.
+- **3 suppliers** and seeded purchase orders in several states (kept in the
+  data for sync coverage; the Purchased screen does not show them).
 - **2 direct purchases** (the New Purchase flow) — one CASH, one BANK —
   visible in Purchased history and feeding buying-price averages.
 - **Stock operations** — 2 posted transfers to Branch Store, 1 posted
@@ -98,8 +97,9 @@ stable, isolated build for client evaluation — not a production release.
   development.
 - Supplier payments, purchase returns, customer credit: not implemented.
 - Purchase-order / supplier / receipt **management** screens were removed in
-  the Inventory redesign — seeded POs remain visible as history in Purchased,
-  but new purchasing happens through **New Purchase** (direct purchases).
+  the Inventory redesign, and since 2026-12-13 the Purchased screen lists
+  direct purchases only (owner decision); purchasing happens through **New
+  Purchase**.
 - No barcode scanning, no cloud sync, no multi-device.
 - BANK/LOAN sales and finance entries are records only — the app does not
   move bank money.

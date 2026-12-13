@@ -334,6 +334,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         onPressed: _showAddUserDialog,
         icon: const Icon(CupertinoIcons.person_badge_plus),
         label: const Text('Add User'),
+        shape: const StadiumBorder(),
       ),
     );
   }

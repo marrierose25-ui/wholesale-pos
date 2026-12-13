@@ -16,7 +16,19 @@ class SaleItem {
   /// The numeric quantity used for billing, in milliunits (1500 = 1.5).
   /// Null when the cashier entered the line amount manually because the
   /// quantity could not be interpreted as a number.
+  ///
+  /// The milliunit is counted in the unit the price is quoted per — the
+  /// product's biggest [Product.unit] or one of its smaller pack units.
+  /// Stock always moves in the smallest unit, so [unitFactorMilliunits]
+  /// carries the conversion.
   final int? billingQuantityMilliunits;
+
+  /// Smallest-unit milliunits contained in 1000 billed milliunits (a
+  /// carton of 12 pieces billed as cartons = 12000). Null means the line
+  /// was billed in the product's smallest unit (factor 1000). Stock
+  /// deduction and restoration multiply [billingQuantityMilliunits] by
+  /// this factor to get stock milliunits.
+  final int? unitFactorMilliunits;
 
   final int lineDiscountMinorUnits;
   final int lineTotalMinorUnits;
@@ -31,12 +43,24 @@ class SaleItem {
     required this.unitPriceSnapshotMinorUnits,
     required this.quantityText,
     this.billingQuantityMilliunits,
+    this.unitFactorMilliunits,
     this.lineDiscountMinorUnits = 0,
     required this.lineTotalMinorUnits,
     this.notes,
   });
 
   bool get hasManualLineTotal => billingQuantityMilliunits == null;
+
+  /// The quantity this line removes from stock, in base-unit milliunits.
+  /// Null when the line has no numeric billing quantity (manual total).
+  /// Rounds half up, matching every deduction path.
+  int? get stockQuantityMilliunits {
+    final billed = billingQuantityMilliunits;
+    if (billed == null) return null;
+    final factor = unitFactorMilliunits ?? 1000;
+    if (factor <= 0 || factor == 1000) return billed;
+    return (billed * factor + 500) ~/ 1000;
+  }
 
   Map<String, dynamic> toMap() {
     return {
@@ -48,6 +72,7 @@ class SaleItem {
       'unit_price_snapshot_minor_units': unitPriceSnapshotMinorUnits,
       'quantity_text': quantityText,
       'billing_quantity_milliunits': billingQuantityMilliunits,
+      'unit_factor_milliunits': unitFactorMilliunits,
       'line_discount_minor_units': lineDiscountMinorUnits,
       'line_total_minor_units': lineTotalMinorUnits,
       'notes': notes,
@@ -70,6 +95,7 @@ class SaleItem {
       quantityText: map['quantity_text'] as String,
       billingQuantityMilliunits: (map['billing_quantity_milliunits'] as num?)
           ?.toInt(),
+      unitFactorMilliunits: (map['unit_factor_milliunits'] as num?)?.toInt(),
       lineDiscountMinorUnits:
           (map['line_discount_minor_units'] as num?)?.toInt() ?? 0,
       lineTotalMinorUnits:

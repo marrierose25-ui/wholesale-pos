@@ -10,6 +10,7 @@ import 'package:pos_core/inventory.dart';
 
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_screen_new.dart';
+import 'package:wholesale_pos_app/features/inventory/product_wizard_v2.dart';
 import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
 
 /// In-memory [InventoryRepository] for widget tests: same contract the
@@ -20,6 +21,7 @@ class FakeInventoryRepository implements InventoryRepository {
   int createCalls = 0;
   bool failCreate = false;
   Future<void>? createGate;
+  Product? lastCreatedProduct;
 
   @override
   Future<List<Store>> getStores() async => List.of(stores);
@@ -46,6 +48,23 @@ class FakeInventoryRepository implements InventoryRepository {
       id: store.id,
       name: store.name,
       posDirectDeduction: enabled,
+      autoPicklist: store.autoPicklist,
+      deletedAt: store.deletedAt,
+      createdAt: store.createdAt,
+      updatedAt: DateTime.now(),
+    );
+  }
+
+  @override
+  Future<void> setStoreAutoPicklist(String id, bool enabled) async {
+    final index = stores.indexWhere((store) => store.id == id);
+    if (index < 0) throw Exception('Store not found.');
+    final store = stores[index];
+    stores[index] = Store(
+      id: store.id,
+      name: store.name,
+      posDirectDeduction: store.posDirectDeduction,
+      autoPicklist: enabled,
       deletedAt: store.deletedAt,
       createdAt: store.createdAt,
       updatedAt: DateTime.now(),
@@ -80,6 +99,7 @@ class FakeInventoryRepository implements InventoryRepository {
     required int reorderMilliunits,
   }) async {
     createCalls++;
+    lastCreatedProduct = product;
     if (createGate != null) await createGate;
     if (failCreate) throw Exception('duplicate product name');
     final now = DateTime.now();
@@ -217,6 +237,26 @@ InventoryItem _item(
 
 Widget _wrap(Widget child) => MaterialApp(home: child);
 
+/// UI-02: answers each load from a queue so a test decides which answer is
+/// slow. The first queued completer answers the first page request, etc.
+class _QueuedInventoryRepository extends FakeInventoryRepository {
+  final List<Completer<List<InventoryItem>>> answers = [];
+  int calls = 0;
+
+  @override
+  Future<(List<InventoryItem>, String?)> getInventoryPage({
+    String? storeId,
+    int limit = 20,
+    String? cursor,
+  }) async {
+    final index = calls++;
+    if (index < answers.length) {
+      return (await answers[index].future, null);
+    }
+    return (List.of(items), null);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -266,20 +306,25 @@ void main() {
       expect(colors, contains(AppDesign.danger));
     });
 
-    testWidgets('store filter chips narrow the list', (tester) async {
+    testWidgets('store selector narrows the list', (tester) async {
       final repo = FakeInventoryRepository()
         ..stores.addAll([_store('s1', 'Main'), _store('s2', 'Branch')])
         ..items.add(_item('Berbere', onHand: 8000, reorder: 2000));
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
+      // The compact selector shows the current scope; stores live in its
+      // anchored panel.
       expect(find.text('All stores'), findsOneWidget);
-      expect(find.text('Main'), findsWidgets);
+      await tester.tap(find.byType(AppDropdownField<String?>));
+      await tester.pumpAndSettle();
+      expect(find.text('Main'), findsOneWidget);
       expect(find.text('Branch'), findsOneWidget);
-      await tester.tap(find.text('Branch'));
+      await tester.tap(find.text('Branch').last);
       await tester.pumpAndSettle();
       // Filtered view still renders the shared item (fake returns it for
       // any store filter that has stock).
       expect(find.text('Berbere'), findsOneWidget);
+      expect(find.text('Branch'), findsWidgets);
     });
 
     testWidgets('tapping a product card opens the item detail screen', (
@@ -313,12 +358,14 @@ void main() {
       expect(find.text('Categories'), findsWidgets);
     });
 
-    testWidgets('store management button opens StoresScreen', (tester) async {
+    testWidgets('overflow menu opens StoresScreen', (tester) async {
       final repo = FakeInventoryRepository()
         ..stores.add(_store('s1', 'Main'));
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Stores'));
+      await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Manage stores'));
       await tester.pumpAndSettle();
       expect(find.text('Stores'), findsWidgets);
     });
@@ -475,6 +522,122 @@ void main() {
       expect(find.text('Berbere'), findsOneWidget);
     });
 
+    testWidgets('pack units entered on step 1 reach the created product', (
+      tester,
+    ) async {
+      final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
+      await openWizard(tester, repo);
+      await _fillStep1(tester);
+      // Add one smaller-unit row: 1 Kilograms = 1000 Grams.
+      await tester.tap(find.text('Add smaller unit'));
+      await tester.pumpAndSettle();
+      var fields = find.byType(TextField);
+      await tester.enterText(fields.at(4), 'Grams');
+      await tester.enterText(fields.at(5), '1000');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      // Step 2: reorder quantity + warehouse on-hand, then Finish.
+      fields = find.byType(TextField);
+      await tester.enterText(fields.at(1), '2');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add Quantity of Warehouse'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Select Warehouse'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Main').last);
+      await tester.pumpAndSettle();
+      fields = find.byType(TextField);
+      await tester.enterText(fields.last, '10');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finish'));
+      await tester.pumpAndSettle();
+
+      expect(repo.createCalls, 1);
+      final packs = repo.lastCreatedProduct!.packUnits;
+      expect(packs, hasLength(1));
+      expect(packs.single.unit, 'Grams');
+      expect(packs.single.factorMilliunits, 1000000);
+    });
+
+    testWidgets(
+      'editing pieces-per-carton on a stocked product asks, then saves',
+      (tester) async {
+        final now = DateTime(2026, 1, 1);
+        final product = Product(
+          id: 'p-soap',
+          name: 'Soap',
+          code: 'SOAP',
+          unit: 'Carton',
+          packUnits: const [
+            ProductPackUnit(unit: 'Piece', factorMilliunits: 12000),
+          ],
+          sellingPriceMinorUnits: 12000,
+          boughtPriceMinorUnits: 8000,
+          isActive: true,
+          createdAt: now,
+          updatedAt: now,
+        );
+        final repo = FakeInventoryRepository()
+          ..stores.add(_store('s1', 'Main'))
+          ..items.add(
+            InventoryItem(
+              product: product,
+              stocks: const [
+                StoreStock(
+                  storeId: 's1',
+                  storeName: 'Main',
+                  onHandMilliunits: 24000,
+                  reorderMilliunits: 0,
+                ),
+              ],
+            ),
+          );
+        final products = _RecordingProductRepository();
+        await tester.pumpWidget(
+          _wrap(
+            ProductWizardV2(
+              repository: repo,
+              stores: repo.stores,
+              existingProduct: product,
+              productRepository: products,
+              actorUserId: 'owner-1',
+              onFinished: (_) {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // Step 1: change 12 Piece per Carton to 24.
+        final factorField = find.byWidgetPredicate(
+          (w) => w is TextField && w.controller?.text == '12',
+        );
+        expect(factorField, findsOneWidget);
+        await tester.enterText(factorField, '24');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Finish'));
+        await _settleBriefly(tester);
+
+        expect(find.text('Change unit sizes?'), findsOneWidget);
+        expect(find.textContaining('Main: 2 Carton'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await _settleBriefly(tester);
+        expect(products.updates, isEmpty);
+
+        await tester.tap(find.text('Finish'));
+        await _settleBriefly(tester);
+        await tester.tap(find.text('Change unit sizes'));
+        await _settleBriefly(tester);
+        expect(products.updates, hasLength(1));
+        expect(
+          products.updates.single.product.packUnits.single.factorMilliunits,
+          24000,
+        );
+        expect(products.updates.single.actor, 'owner-1');
+      },
+    );
+
     testWidgets('image picker cancellation keeps image optional', (
       tester,
     ) async {
@@ -497,6 +660,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Product Name *'), findsOneWidget);
     });
+  });
+
+  testWidgets('a slow earlier load never overwrites a newer one (UI-02)', (
+    tester,
+  ) async {
+    final repo = _QueuedInventoryRepository()..stores.add(_store('s1', 'Main'));
+    final slow = Completer<List<InventoryItem>>();
+    final fast = Completer<List<InventoryItem>>();
+    final initial = Completer<List<InventoryItem>>()..complete([]);
+    repo.answers.addAll([initial, slow, fast]);
+    final key = GlobalKey<InventoryScreenState>();
+    await tester.pumpWidget(_wrap(InventoryScreen(key: key, repository: repo)));
+    await tester.pumpAndSettle();
+
+    final first = key.currentState!.refresh(silent: true);
+    final second = key.currentState!.refresh(silent: true);
+    fast.complete([_item('Newer', onHand: 1000, reorder: 0)]);
+    await tester.pump();
+    slow.complete([_item('Older', onHand: 1000, reorder: 0)]);
+    await first;
+    await second;
+    await tester.pumpAndSettle();
+
+    expect(find.text('Newer'), findsOneWidget);
+    expect(find.text('Older'), findsNothing);
   });
 }
 
@@ -536,4 +724,25 @@ Future<void> _fillWizard(
   fields = find.byType(TextField);
   await tester.enterText(fields.last, '10');
   await tester.pumpAndSettle();
+}
+
+/// Records product updates from the wizard's edit path.
+class _RecordingProductRepository implements ProductRepository {
+  final List<({Product product, String? actor})> updates = [];
+
+  @override
+  Future<void> update(Product product, {String? actorUserId}) async {
+    updates.add((product: product, actor: actorUserId));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Pumps a few frames without waiting for every animation to stop: the
+/// wizard shows a progress spinner while it saves.
+Future<void> _settleBriefly(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }

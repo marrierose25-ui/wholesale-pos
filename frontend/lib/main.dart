@@ -36,6 +36,8 @@ import 'features/inventory/inventory_screen_new.dart' as inventory;
 import 'features/inventory/purchased_screen.dart';
 import 'features/licensing/activation_screen.dart';
 import 'features/register/register_screen.dart';
+import 'features/credit/credit_screen.dart' as credit_screen;
+import 'features/customers/customers_screen.dart' as customers_screen;
 import 'features/reports/reports_screen.dart';
 import 'features/startup/unsupported_database_view.dart';
 import 'features/sales/sales_screen.dart';
@@ -54,6 +56,18 @@ Future<void> main() async {
   if (sink != null) {
     await AppLogger.install(sink);
   }
+  // UI-03: errors outside a try/catch (a widget build, a stray future) used
+  // to vanish. Both are logged to the same file; Flutter's own reporting
+  // still runs for framework errors.
+  final previousOnError = FlutterError.onError;
+  FlutterError.onError = (details) {
+    AppLogger.failure(details.exception, details.stack);
+    previousOnError?.call(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    AppLogger.failure(error, stack);
+    return true;
+  };
   try {
     await _startup();
   } catch (error, stackTrace) {
@@ -110,7 +124,7 @@ Future<void> _startup() async {
     unsafeAllowEmbed: const bool.fromEnvironment(
       'WHOLESALE_POS_UNSAFE_EMBED_SYNC_SECRET',
     ),
-    isMobile: !kIsWeb && Platform.isAndroid || !kIsWeb && Platform.isIOS,
+    isMobile: !kIsWeb && Platform.isAndroid,
     licenseProvider: () =>
         LocalDatabase.getSetting(db, SyncGatewayBackend.licenseSettingKey),
     grantProvider: actorGrantStore.grantsForEntry,
@@ -323,6 +337,7 @@ class _LicenseWrapperState extends State<LicenseWrapper> {
 
   bool _isChecking = true;
   bool _isLicensed = false;
+  bool _licenseCheckFailed = false;
   String? _error;
   String? _fingerprint;
 
@@ -345,14 +360,26 @@ class _LicenseWrapperState extends State<LicenseWrapper> {
 
   Future<void> _checkLicense() async {
     if (mounted) setState(() => _isChecking = true);
-    final storedCode = await LocalDatabase.getSetting(
-      widget.db,
-      _licenseCodeKey,
-    );
-    final license = await LicenseValidator.validateLicense(
-      licenseText: storedCode,
-      deviceFingerprint: _fingerprint,
-    );
+    final String? storedCode;
+    final Map<String, dynamic>? license;
+    try {
+      storedCode = await LocalDatabase.getSetting(widget.db, _licenseCodeKey);
+      license = await LicenseValidator.validateLicense(
+        licenseText: storedCode,
+        deviceFingerprint: _fingerprint,
+      );
+    } catch (error, stack) {
+      // UI-03: a failed check used to leave a permanent spinner. Show the
+      // reason with a Retry instead.
+      AppLogger.failure(error, stack);
+      if (!mounted) return;
+      setState(() {
+        _licenseCheckFailed = true;
+        _isChecking = false;
+      });
+      return;
+    }
+    _licenseCheckFailed = false;
 
     // A device joining an existing shop has a valid license and an EMPTY
     // ledger. Pull the shop's accounts/history BEFORE the login gate decides
@@ -423,12 +450,35 @@ class _LicenseWrapperState extends State<LicenseWrapper> {
     if (_isChecking) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    if (_licenseCheckFailed) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Could not check this device\'s licence.',
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: _checkLicense,
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     if (!_isLicensed) {
       return ActivationScreen(
         onActivated: _checkLicense,
         errorMessage: _error,
         onActivateWithCode: _activateWithCode,
-        // Unified code-entry across Windows / Android / iOS. Legacy
+        // Unified code-entry across Windows / Android. Legacy
         // license.key on desktop is still honoured silently at startup by
         // validateLicense's file fallback, so a shop PC with the file just
         // never reaches this screen.
@@ -817,6 +867,24 @@ class _AuthWrapperState extends State<AuthWrapper> {
     setState(() => _currentUser = null);
   }
 
+  /// WEB-02: a till with sync configured must reach the cloud once before it
+  /// may offer first-owner setup, so a second till of an existing shop never
+  /// creates a duplicate owner while offline. Builds without sync (or with no
+  /// cloud target) set up locally as before.
+  Future<bool> _confirmCloudChecked() async {
+    final runtime = widget.syncRuntime;
+    if (runtime == null || !runtime.service.status.value.configured) {
+      return true;
+    }
+    try {
+      await runtime.puller.pullNow();
+      return true;
+    } catch (error) {
+      AppLogger.warn('First download before owner setup failed: $error');
+      return false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_restoring) {
@@ -827,6 +895,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
         userRepository: widget.userRepository,
         onLoginSuccess: _onLoginSuccess,
         onGrantRequest: _onGrantRequest,
+        confirmCloudChecked: _confirmCloudChecked,
       );
     }
 
@@ -953,6 +1022,10 @@ class _MainLayoutState extends State<MainLayout> {
       ? _inventoryRepository as PosInventoryRepository
       : null;
 
+  /// Customer credit directory for loan sales and the Credit tab.
+  late final CreditRepository _creditRepository =
+      SqfliteCreditRepository(widget.db);
+
   /// Silent background refreshes so every data screen shows the latest
   /// figures. Each loader is guarded by its GlobalKey, so a screen the account
   /// can't open (null currentState) is simply skipped.
@@ -1047,6 +1120,7 @@ class _MainLayoutState extends State<MainLayout> {
       saleRepository: widget.saleRepository,
       shiftRepository: widget.shiftRepository,
       inventoryRepository: _posInventory,
+      creditRepository: _creditRepository,
       deviceId: widget.deviceId,
       currentUser: user,
       onSaleCompleted: onSaleCompleted,
@@ -1096,14 +1170,42 @@ class _MainLayoutState extends State<MainLayout> {
       ),
     );
     add('pos', salesScreen);
+    // Credit / receivables rides the same till permission as the loan sales
+    // that create the debt.
+    if (user.can('pos')) {
+      entries.add(
+        _ShellDestination(
+          'credit',
+          'Credit',
+          CupertinoIcons.money_dollar_circle,
+          credit_screen.CreditScreen(
+            creditRepository: _creditRepository,
+            shiftRepository: widget.shiftRepository,
+            currentUser: user,
+            onDataChanged: _wakeSync,
+          ),
+        ),
+      );
+      // The customer directory feeds the checkout picker and the Credit
+      // desk — same till permission, same repository.
+      entries.add(
+        _ShellDestination(
+          'customers',
+          'Customers',
+          CupertinoIcons.person_2,
+          customers_screen.CustomersScreen(
+            creditRepository: _creditRepository,
+            currentUser: user,
+            onDataChanged: _wakeSync,
+          ),
+        ),
+      );
+    }
     add(
       'purchased',
       PurchasedScreen(
         key: _purchasedKey,
-        purchaseOrderRepository: nativeBackend.purchaseOrders,
-        purchaseReceiptRepository: nativeBackend.purchaseReceipts,
         directPurchaseRepository: nativeBackend.directPurchases,
-        supplierRepository: nativeBackend.suppliers,
         productRepository: nativeBackend.products,
         inventoryRepository: _inventoryRepository,
         onDataChanged: _onPurchasedDataChanged,
@@ -1120,9 +1222,9 @@ class _MainLayoutState extends State<MainLayout> {
         currentUser: user,
       ),
     );
-    // Warehouse Picklists: independent of Sales/Register/Finance. Shown when
-    // the account holds either warehouse tick (create or fill); the screen
-    // renders only the job that account is allowed to do, owner sees both.
+    // Warehouse Picklists: independent of Sales/Register/Finance. Picklists
+    // arrive automatically from POS sales, so the tab is a single fill queue
+    // shown when the account holds either warehouse tick.
     if (user.can(FeatureDef.warehouse) || user.can(FeatureDef.warehouseFill)) {
       final def = kFeatures.firstWhere((f) => f.key == FeatureDef.warehouse);
       entries.add(
@@ -1203,25 +1305,21 @@ class _MainLayoutState extends State<MainLayout> {
       builder: (context, constraints) {
         final isCompact = constraints.maxWidth < 600;
         if (isCompact) {
-          final title = allNavItems
-              .firstWhere(
-                (i) => i.index == _selectedIndex,
-                orElse: () =>
-                    _NavItem(settingsIndex, CupertinoIcons.gear, 'Settings'),
-              )
-              .label;
           return Scaffold(
             key: _scaffoldKey,
             backgroundColor: AppDesign.bg,
             // extendBody:false keeps each child screen's body (and its FAB) above
             // the floating pill; extendBody:true let them drop behind the nav.
             extendBody: false,
+            // Slim menu strip only — every tab screen draws its own titled
+            // header, so a second title here read as a duplicate header.
             appBar: AppBar(
+              toolbarHeight: 44,
+              backgroundColor: AppDesign.bg,
               leading: IconButton(
                 icon: const Icon(CupertinoIcons.line_horizontal_3),
                 onPressed: () => _scaffoldKey.currentState?.openDrawer(),
               ),
-              title: Text(title),
             ),
             drawer: _buildDrawer(context, drawerItems),
             body: _backGuard(

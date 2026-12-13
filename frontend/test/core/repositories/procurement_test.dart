@@ -174,6 +174,78 @@ void main() {
       );
     });
 
+    test('restating a draft keeps the line id of a product that stays',
+        () async {
+      final sup = await makeSupplier();
+      final draft = await orders.createOrder(
+        supplierId: sup, storeId: 'store-a',
+        lines: const [
+          PurchaseOrderLineInput(
+            productId: 'prod-1', orderedMilliunits: 10000,
+            unitCostMinorUnits: 500),
+          PurchaseOrderLineInput(
+            productId: 'prod-2', orderedMilliunits: 2000,
+            unitCostMinorUnits: 300),
+        ],
+        userId: ownerId,
+      );
+      final keptId =
+          draft.lines.singleWhere((l) => l.productId == 'prod-1').id;
+      final edited = await orders.updateDraftOrder(
+        id: draft.id,
+        lines: const [
+          PurchaseOrderLineInput(
+            productId: 'prod-1', orderedMilliunits: 20000,
+            unitCostMinorUnits: 450),
+        ],
+        userId: ownerId,
+      );
+      expect(edited.lines, hasLength(1));
+      expect(edited.lines.single.id, keptId);
+      expect(edited.lines.single.orderedMilliunits, 20000);
+    });
+
+    test('a pulled line with a new id replaces the unreceived local line',
+        () async {
+      final sup = await makeSupplier();
+      final draft = await orders.createOrder(
+        supplierId: sup, storeId: 'store-a',
+        lines: const [
+          PurchaseOrderLineInput(
+            productId: 'prod-1', orderedMilliunits: 10000,
+            unitCostMinorUnits: 500),
+        ],
+        userId: ownerId,
+      );
+      final now = DateTime.now().toUtc().toIso8601String();
+      await SyncPullApplier(db).apply(SyncPullResult(changes: {
+        'purchase_orders': [
+          {
+            'id': draft.id, 'supplier_id': sup, 'store_id': 'store-a',
+            'status': 'DRAFT', 'notes': null, 'created_by': ownerId,
+            'created_at': now, 'updated_at': now, 'submitted_at': null,
+            'cancelled_at': null, 'completed_at': null, 'received_at': now,
+          },
+        ],
+        'purchase_order_lines': [
+          {
+            'id': 'cloud-line-1', 'order_id': draft.id,
+            'product_id': 'prod-1', 'line_no': 1, 'description': null,
+            'ordered_milliunits': 7000, 'received_milliunits': 0,
+            'unit_cost_minor_units': 400, 'received_at': now,
+          },
+        ],
+      }));
+      final rows = await db.query(
+        'purchase_order_lines',
+        where: 'order_id = ?',
+        whereArgs: [draft.id],
+      );
+      expect(rows, hasLength(1));
+      expect(rows.single['id'], 'cloud-line-1');
+      expect(rows.single['ordered_milliunits'], 7000);
+    });
+
     test('draft cancel; ordered cancel; invalid lines rejected', () async {
       final sup = await makeSupplier();
       final draft = await orders.createOrder(

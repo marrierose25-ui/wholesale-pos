@@ -644,9 +644,8 @@ Future<String> _seed(Database db) async {
     required int paid,
     int discount = 0,
     String? customer,
+    String? customerId,
     required List<({Product p, int qtyMilli, int? lineDiscount})> lines,
-    String? manualDescription,
-    int manualTotal = 0,
     DateTime? at,
   }) async {
     final saleId = _uuid.v4();
@@ -667,16 +666,6 @@ Future<String> _seed(Database db) async {
               (l.p.sellingPriceMinorUnits * l.qtyMilli ~/ 1000) -
               (l.lineDiscount ?? 0),
         ),
-      if (manualTotal > 0)
-        SaleItem(
-          id: _uuid.v4(),
-          saleId: saleId,
-          productId: 'MANUAL',
-          productNameSnapshot: manualDescription ?? 'Manual charge',
-          unitPriceSnapshotMinorUnits: manualTotal,
-          quantityText: '1',
-          lineTotalMinorUnits: manualTotal,
-        ),
     ];
     // saveSale requires subtotal == sum(line_total) exactly.
     final subtotal = items.fold<int>(0, (s, i) => s + i.lineTotalMinorUnits);
@@ -690,6 +679,7 @@ Future<String> _seed(Database db) async {
         deviceId: deviceId,
         shiftId: (await shifts.getActiveShift())!.id,
         customerName: customer,
+        customerId: customerId,
         paymentMethod: paymentMethod,
         subtotalMinorUnits: subtotal,
         discountMinorUnits: discount,
@@ -701,6 +691,15 @@ Future<String> _seed(Database db) async {
       ),
     );
   }
+
+  // CR-06: a loan is money owed by a named customer, so the demo's credit
+  // sale needs a real pos_customers row to point at.
+  const loanCustomerId = 'demo-customer-chowdeck';
+  await db.insert('pos_customers', {
+    'id': loanCustomerId,
+    'name': 'Chowdeck Wholesale (resale)',
+    'created_at': DateTime.now().toIso8601String(),
+  });
 
   // Six closed trading days so dashboard, reports and sales history show a
   // realistic week. Shifts themselves are stamped "now" (the repository owns
@@ -749,6 +748,7 @@ Future<String> _seed(Database db) async {
         paymentMethod: 'LOAN',
         paid: 1330000,
         customer: 'Chowdeck Wholesale (resale)',
+        customerId: loanCustomerId,
         at: atHour(16),
         lines: [
           (p: rice, qtyMilli: 3000, lineDiscount: null),
@@ -781,8 +781,6 @@ Future<String> _seed(Database db) async {
     paymentMethod: 'CASH',
     paid: 850000,
     customer: 'Phone order',
-    manualDescription: 'Delivery fee',
-    manualTotal: 50000,
     lines: [
       (p: detergent, qtyMilli: 10000, lineDiscount: null),
     ],

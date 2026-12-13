@@ -10,7 +10,7 @@ import 'proof_photo_io.dart'
 /// Returns the image as a base64-encoded compressed JPEG (native, via
 /// image_picker's own resizing, and web, via the shared pure-Dart encoder) or
 /// the picked bytes on desktop, ready to store in the movement's `photo`
-/// column. Null when the user cancels. On Android/iOS the user first chooses
+/// column. Null when the user cancels. On Android the user first chooses
 /// camera or gallery; on web the same choice maps to the HTML camera or file
 /// picker; on Windows desktop a plain file picker opens instead.
 Future<String?> pickProofPhoto(BuildContext context) =>
@@ -18,6 +18,4 @@ Future<String?> pickProofPhoto(BuildContext context) =>
 
 /// Whether the app runs on a phone/tablet where the camera option exists.
 bool get proofSupportsCamera =>
-    !kIsWeb &&
-    (defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS);
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;

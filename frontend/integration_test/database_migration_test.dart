@@ -9,7 +9,7 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Stage 0 native-platform verification: exercises the REAL sqflite plugin
-/// (not sqflite_common_ffi) on Android/iOS — factory selection, migration
+/// (not sqflite_common_ffi) on Android — factory selection, migration
 /// transaction, downgrade refusal and index convergence on device SQLite.
 ///
 /// Run: flutter test integration_test -d DEVICE

@@ -7,9 +7,13 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 
+import '../../helpers/sale_fixtures.dart';
+
 // Renders the POS at a real phone width so any RenderFlex overflow fails the
-// test, and drives the single-item "New Sale" dialog end to end: the recorded
-// sale must land and the shell's onSaleCompleted hand-off must fire.
+// test, and drives the single-screen "New Sale" checkout end to end against
+// the real local repositories: store pick -> stocked product -> quantity ->
+// payment -> reason -> Complete Sale. The recorded sale must land, deduct
+// stock, and the shell's onSaleCompleted hand-off must fire.
 void main() {
   late Database db;
 
@@ -31,6 +35,15 @@ void main() {
       'name': 'Till',
       'platform': 'Windows',
     });
+    await seedSellableStock(
+      db,
+      storeId: 'store-1',
+      productId: 'prod-1',
+      storeName: 'Main Store',
+      productName: 'Super Sugar 1kg',
+      unit: 'kg',
+      sellingPriceMinorUnits: 50000,
+    );
   });
 
   tearDown(() async {
@@ -45,7 +58,7 @@ void main() {
     role: 'OWNER',
   );
 
-  testWidgets('POS lays out at phone width and completes a single-item sale', (
+  testWidgets('POS lays out at phone width and completes a stocked sale', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -56,8 +69,9 @@ void main() {
     var saleCount = 0;
     var totalMinorUnits = 0;
     var quantityText = '';
+    var stockAfter = -1;
 
-    // Pump real-time frames so async DB work + dialog animations advance
+    // Pump real-time frames so async DB work + route animations advance
     // without pumpAndSettle (which hangs inside tester.runAsync).
     Future<void> pumpFrames([int n = 10]) async {
       for (var i = 0; i < n; i++) {
@@ -73,6 +87,8 @@ void main() {
             body: SalesScreen(
               saleRepository: SqfliteSaleRepository(db),
               shiftRepository: SqfliteShiftRepository(db),
+              inventoryRepository: SqfliteInventoryRepository(db),
+              creditRepository: SqfliteCreditRepository(db),
               deviceId: 'test-device',
               currentUser: owner,
               onSaleCompleted: () => completed++,
@@ -88,61 +104,57 @@ void main() {
       // no title, no description, no button label anywhere.
       expect(find.byIcon(CupertinoIcons.plus), findsOneWidget);
       expect(find.text('Ring up a single item'), findsNothing);
-      expect(find.text('New Sale'), findsNothing);
+      expect(find.text('Point of Sale'), findsOneWidget);
       expect(tester.takeException(), isNull); // main screen alone must fit
 
-      // Tap the + circle to open the dialog and ring up one item.
+      // Tap the + circle to open the checkout.
       await tester.tap(find.byIcon(CupertinoIcons.plus));
       await pumpFrames();
-      expect(find.text('Price (Br)'), findsOneWidget);
+      expect(find.text('New Sale'), findsOneWidget);
 
-      await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Sugar');
-      await tester.enterText(find.widgetWithText(TextField, 'Quantity'), '2');
+      // Step 1 — the selling store is mandatory.
+      await tester.tap(find.byIcon(CupertinoIcons.house).first);
+      await pumpFrames(10);
+      await tester.tap(find.text('Main Store').last);
+      await pumpFrames(5);
+
+      // Step 2 — pick the stocked product; the catalogue price prefills.
+      await tester.tap(find.text('Select Item').first);
+      await pumpFrames(10);
+      await tester.tap(find.text('Super Sugar 1kg').last);
+      await pumpFrames(3);
+      expect(find.textContaining('in stock'), findsWidgets);
+
+      // Quantity 2 at the prefilled Br 500.00 -> Br 1,000.00 total.
       await tester.enterText(
-        find.widgetWithText(TextField, 'Price (Br)'),
-        '500',
+        find.widgetWithText(TextField, '0.0').first,
+        '2',
       );
       await tester.pump();
-
-      // Unit is free text on a manual line — type it like any other field.
-      await tester.enterText(find.widgetWithText(TextField, 'Unit'), 'Derzen');
-      await tester.pump();
-
-      // Total = quantity x price, shown live before committing.
       expect(find.text('1,000.00 Br'), findsWidgets);
 
-      // Step 1 ends with Next; the payment choice moved to a second, compact
-      // window so the fields stay visible above the on-screen keyboard.
+      // Step 1 -> step 2: walk-in customer is preselected, so Next unlocks.
       await tester.tap(find.text('Next'));
-      await pumpFrames();
-      expect(find.text('Payment'), findsOneWidget);
+      await pumpFrames(5);
 
-      // Payment method starts unselected and is required: completing without a
-      // pick is blocked with an inline error, not a saved sale.
-      expect(find.text('Select a payment method.'), findsNothing);
-      await tester.tap(find.text('Complete'));
-      await pumpFrames(3);
-      expect(find.text('Select a payment method.'), findsOneWidget);
-
-      // Three till choices: Cash, Bank, Loan. Pick Cash to proceed.
-      expect(find.text('Loan'), findsOneWidget);
-      expect(find.text('Bank'), findsOneWidget);
-      await tester.tap(find.text('Cash'));
-      await pumpFrames();
-
-      // A reason is required before the sale can be completed.
+      // Tender + reason are required before Complete Sale enables.
       await tester.enterText(
-        find.widgetWithText(TextField, 'Reason / Reference'),
+        find.widgetWithText(TextField, 'Cash received'),
+        '1000',
+      );
+      await tester.pump();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Why is this sale being recorded?'),
         'Walk-in customer',
       );
       await tester.pump();
+      await tester.tap(find.text('Complete Sale'));
 
-      await tester.tap(find.text('Complete'));
-      // The save runs as a fire-and-forget real-time future on the screen. Poll
-      // for its row INSIDE runAsync: awaiting sqflite only resolves on the real
-      // event loop, and it must fully land (firing the shell hand-off) before
-      // we leave runAsync - a real DB await afterwards hangs the fake zone.
-      for (var i = 0; i < 50; i++) {
+      // The save runs as a real-time future on the screen. Poll for its row
+      // INSIDE runAsync: awaiting sqflite only resolves on the real event
+      // loop, and it must fully land (firing the shell hand-off) before we
+      // leave runAsync - a real DB await afterwards hangs the fake zone.
+      for (var i = 0; i < 60; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
         await tester.pump(const Duration(milliseconds: 20));
         final rows = await SqfliteSaleRepository(db).getSales();
@@ -150,17 +162,25 @@ void main() {
           saleCount = rows.length;
           totalMinorUnits = rows.single.totalMinorUnits;
           quantityText = rows.single.items.single.quantityText;
+          final stock = await db.query(
+            'store_inventory',
+            columns: ['on_hand_milliunits'],
+            where: 'store_id = ? AND product_id = ?',
+            whereArgs: ['store-1', 'prod-1'],
+          );
+          stockAfter = stock.single['on_hand_milliunits'] as int;
           break;
         }
       }
     });
 
-    // The sale was recorded and the hand-off to the register tab fired.
+    // The sale was recorded, stock deducted (100 units - 2 = 98), and the
+    // hand-off to the register tab fired.
     expect(completed, 1);
     expect(saleCount, 1);
     expect(totalMinorUnits, 100000); // 2 x Br 500 in minor units
-    // The chosen unit is stored alongside the quantity on the sale line.
-    expect(quantityText, '2 Derzen');
+    expect(quantityText, '2 kg');
+    expect(stockAfter, 98000);
 
     // No layout/paint exception was recorded.
     expect(tester.takeException(), isNull);
