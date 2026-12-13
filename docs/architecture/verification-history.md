@@ -1183,3 +1183,42 @@ hardware. `pos_cloud_engine` still has no test directory of its own.
   Staging must first be brought to the base branch's chain through
   `20261231000000_store_auto_picklist.sql`.
 - Edge Functions: `pos-api`, `sync`, `licensing` (all three changed).
+
+## Owner decisions round — web/app parity, unit sizes, voids, visual pass (2026-12-13)
+
+Branch `claude/project-thread-vt7utz` (draft PR #6). Local SQLite
+`schemaVersion = 44`. Cloud container; no Supabase project was linked,
+pushed to or deployed.
+
+Owner answers implemented: sticky device revocation with an owner
+Reactivate button (`c477dac`); web remembers the shop code with "Forget this
+shop" (`9921160`); voiding a part-paid credit sale asks twice and refunds,
+and a void returns completed picklists' stock (`240acf6`, migration
+20270109, schema v44); unit sizes can change on a stocked product with the
+count in the biggest unit kept, on the app and the web (`56861cb`, migration
+20270110); web parity for automatic picklists (`78191e6`), stock
+adjustments/transfers/stocktakes (`6b0e29d`, migration 20270111) and
+suppliers/purchase orders/receipts/direct purchases (`d083ec4`, migration
+20270112, which also fixes re-editing a synced draft order); phone-width
+overflow fixes found by the new `screen_matrix_extra_test.dart` (`8fef160`).
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter analyze --fatal-infos` | No issues found |
+| Full Flutter suite | `cd frontend && flutter test` | 1279 passed, 2 skipped, 0 failed |
+| Screen size matrix (15 screens × 320x568, 390x844, 768x1024, 1280x800, light + dark, plus 390x844 at 1.3× text) | `flutter test test/features/screen_matrix_extra_test.dart` | 135 passed (9 overflows found and fixed first) |
+| Edge Function type check | `deno check` on `pos-api/index.ts`, `sync/index.ts`, `licensing/index.ts` | exit 0 on all three |
+| Edge Function format | `deno fmt --check backend/supabase/functions` | 58 files, clean |
+| Edge Function tests | `deno test --allow-all` in `backend/supabase/functions` | 146 passed, 0 failed |
+| Cold migration replay + every CI SQL gate | empty PostgreSQL 17, `replay_migrations.sh` (48 migrations), then each SQL test in `.github/workflows/ci.yml` | 26 of 26 PASS |
+
+**Not verified (cannot be from here):** production and staging Supabase (by
+design, untouched); the live multi-device sync matrix; the web build in a
+real browser against a deployed pos-api; real printers, scanners and cash
+drawers; release builds on real hardware.
+
+**Staging deploy list (supersedes the list above; nothing deployed):**
+server migrations `20270101000000` through `20270112000000` in order (all
+twelve are used, including `20270105000000_device_revocation_sticky.sql`),
+after the base branch's chain through `20261231000000_store_auto_picklist.sql`;
+Edge Functions `pos-api`, `sync`, `licensing`.
