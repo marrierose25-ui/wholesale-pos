@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/register.dart';
 
@@ -404,6 +405,7 @@ class SqfliteShiftRepository implements ShiftRepository {
              COALESCE(SUM(bank_minor_units), 0) AS bank_total
       FROM credit_repayments
       WHERE shift_id = ? AND created_at >= ? AND created_at < ?
+        AND ${notDemoOperator('created_by')}
     ''',
       [shift.id, start, end],
     );
@@ -423,11 +425,9 @@ class SqfliteShiftRepository implements ShiftRepository {
     return {
       'balance': summary['expected_cash'] ?? 0,
       'today_cash_sales':
-          asInt(sales.first['cash_sales']) +
-          asInt(credit.first['cash_total']),
+          asInt(sales.first['cash_sales']) + asInt(credit.first['cash_total']),
       'today_bank_sales':
-          asInt(sales.first['bank_sales']) +
-          asInt(credit.first['bank_total']),
+          asInt(sales.first['bank_sales']) + asInt(credit.first['bank_total']),
       'today_deposits': asInt(movements.first['deposits']),
       'today_withdrawals': asInt(movements.first['withdrawals']),
     };
@@ -499,7 +499,8 @@ class SqfliteShiftRepository implements ShiftRepository {
       );
       final creditCash = await txn.rawQuery(
         'SELECT COALESCE(SUM(cash_minor_units), 0) AS total '
-        'FROM credit_repayments WHERE shift_id = ?',
+        'FROM credit_repayments WHERE shift_id = ? '
+        'AND ${notDemoOperator('created_by')}',
         [shift.id],
       );
       final expected =
