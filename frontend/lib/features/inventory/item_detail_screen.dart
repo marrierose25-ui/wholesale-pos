@@ -1431,13 +1431,19 @@ class _WarehouseRow extends StatelessWidget {
               ),
             ),
           ),
-          Text(
-            quantity,
-            style: TextStyle(
-              color: isTotal ? AppDesign.textHi : AppDesign.textLo,
-              fontSize: 13,
-              fontWeight: isTotal ? FontWeight.w600 : FontWeight.w400,
-              fontFamily: AppDesign.fontBody,
+          const SizedBox(width: 12),
+          // A long multi-unit breakdown wraps under itself instead of
+          // running past the card edge.
+          Flexible(
+            child: Text(
+              quantity,
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                color: isTotal ? AppDesign.textHi : AppDesign.textLo,
+                fontSize: 13,
+                fontWeight: isTotal ? FontWeight.w600 : FontWeight.w400,
+                fontFamily: AppDesign.fontBody,
+              ),
             ),
           ),
         ],

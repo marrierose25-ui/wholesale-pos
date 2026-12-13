@@ -7,7 +7,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 
 /// [AppLogSink] that writes the rolling `logs/app.log` next to the till's
 /// database, in the per-user support directory (`%APPDATA%\com…\Support` on
-/// Windows, `~/.local/share/…` on Linux, the app container on Android/iOS).
+/// Windows, `~/.local/share/…` on Linux, the app container on Android).
 ///
 /// This file is the only place `dart:io` and `path_provider` are reachable from
 /// the logger, and it is installed by the native entry point (`main.dart`)

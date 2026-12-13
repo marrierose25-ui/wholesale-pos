@@ -394,48 +394,78 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         '${packs[packIndex].unit}';
   }
 
-  /// §7 guard: refuses a packaging-conversion change once the product has
-  /// stock or movement history. Compares only the factor chain — relabeling
-  /// a unit without changing how stock converts stays allowed.
-  Future<String?> _packConversionBlockReason() async {
+  /// Owner decision 2026-12-13 (replaces the MU-02 lock): unit sizes may
+  /// change on a stocked product. The repository keeps the count in the
+  /// biggest unit and rescales the smaller-unit stock through the ledger;
+  /// this only asks the owner to confirm what will happen. Returns false when
+  /// they cancel. A relabel, or a change that keeps the biggest unit's total
+  /// size, moves no stock and asks nothing.
+  Future<bool> _confirmPackConversion() async {
     final existing = widget.existingProduct;
-    if (existing == null) return null;
-    final oldFactors = [for (final p in existing.packUnits) p.factorMilliunits];
-    final newFactors = [for (final p in _packUnits) p.factorMilliunits];
-    final unchanged =
-        oldFactors.length == newFactors.length &&
-        List.generate(
-          oldFactors.length,
-          (i) => oldFactors[i] == newFactors[i],
-        ).every((same) => same);
-    if (unchanged) return null;
+    if (existing == null) return true;
+    final oldTotal = Product.unitFactorMilliunitsForChain(
+      0,
+      existing.packUnits,
+    );
+    final newTotal = Product.unitFactorMilliunitsForChain(0, _packUnits);
+    if (oldTotal == newTotal) return true;
 
-    var hasStock = false;
+    var stocked = <({String store, int onHand})>[];
+    var checked = true;
     try {
       final inventory = await widget.repository.getInventory();
       for (final item in inventory) {
         if (item.product.id != existing.id) continue;
-        if (item.stocks.any((s) => s.onHandMilliunits != 0)) hasStock = true;
+        stocked = [
+          for (final s in item.stocks)
+            if (s.onHandMilliunits != 0)
+              (store: s.storeName, onHand: s.onHandMilliunits),
+        ];
       }
     } catch (_) {
-      // Stock check is best-effort; the movement check below still guards.
+      // Could not read stock: still confirm, since stock may exist.
+      checked = false;
     }
-    var hasHistory = false;
-    final ops = widget.stockOperationsRepository;
-    if (ops != null) {
-      try {
-        hasHistory = (await ops.getMovements(
-          productId: existing.id,
-          limit: 1,
-        )).isNotEmpty;
-      } catch (_) {
-        // Same best-effort posture as the stock check.
-      }
+    if (checked && stocked.isEmpty) return true;
+    if (!mounted) return false;
+
+    final biggest = existing.unit;
+    String count(int m) {
+      final v = m / oldTotal;
+      return v == v.roundToDouble()
+          ? v.round().toString()
+          : v.toStringAsFixed(2);
     }
-    if (!hasStock && !hasHistory) return null;
-    return 'This product already has stock or transaction history, so its '
-        'unit conversion cannot be changed here. A controlled stock '
-        'conversion or reconciliation is required first.';
+
+    final lines = [
+      for (final s in stocked) '${s.store}: ${count(s.onHand)} $biggest',
+    ];
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Change unit sizes?'),
+        content: SingleChildScrollView(
+          child: Text(
+            'This product has stock. The number of $biggest in stock stays '
+            'the same and the smaller units are recalculated to match the '
+            'new size.'
+            '${lines.isEmpty ? '' : '\n\n${lines.join('\n')}'}'
+            '\n\nThe change is recorded as a stock adjustment.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Change unit sizes'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
   }
 
   String get _effectiveCategory => _categoryController.text.trim();
@@ -668,13 +698,10 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         return;
       }
       if (_editing) {
-        final blockReason = await _packConversionBlockReason();
-        if (blockReason != null) {
+        final confirmed = await _confirmPackConversion();
+        if (!confirmed) {
           if (!mounted) return;
-          setState(() {
-            _saving = false;
-            _step2Error = blockReason;
-          });
+          setState(() => _saving = false);
           return;
         }
         final existing = widget.existingProduct!;
@@ -707,7 +734,10 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           createdAt: existing.createdAt,
           updatedAt: now,
         );
-        await productRepository.update(product);
+        await productRepository.update(
+          product,
+          actorUserId: widget.actorUserId,
+        );
         await _persistImages(existing.id);
         if (!mounted) return;
         widget.onFinished(true);

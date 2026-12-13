@@ -1,13 +1,30 @@
 class MoneyUtils {
   static final RegExp _amountPattern = RegExp(r'^(\d+)(?:\.(\d{0,2}))?$');
   static final RegExp _quantityPattern = RegExp(r'^(\d{1,9})(?:\.(\d{1,3}))?$');
+  static final RegExp _groupedPattern = RegExp(r'^\d{1,3}(?:,\d{3})+(?:\.\d*)?$');
+  static final RegExp _decimalCommaPattern = RegExp(r'^\d+,\d{1,2}$');
+
+  /// Normalizes the comma in typed numbers (UI-01). A comma is a thousands
+  /// separator only in a well-formed grouping ("1,234" or "1,234.50"); a
+  /// single comma followed by one or two digits and no '.' is a decimal comma
+  /// ("12,50" means 12.50); any other comma makes the text invalid (null)
+  /// instead of silently turning "12,50" into 1250.
+  static String? _normalizeCommas(String value) {
+    final trimmed = value.trim();
+    if (!trimmed.contains(',')) return trimmed;
+    if (_groupedPattern.hasMatch(trimmed)) return trimmed.replaceAll(',', '');
+    if (_decimalCommaPattern.hasMatch(trimmed)) {
+      return trimmed.replaceFirst(',', '.');
+    }
+    return null;
+  }
 
   /// Converts a user input string (e.g., "4500.50") to integer minor units
   /// (e.g., 450050). Returns null when the value is not a plain non-negative
   /// amount with at most two decimal places.
   static int? stringToMinorUnits(String value) {
-    final cleaned = value.trim().replaceAll(',', '');
-    if (cleaned.isEmpty) return null;
+    final cleaned = _normalizeCommas(value);
+    if (cleaned == null || cleaned.isEmpty) return null;
     final match = _amountPattern.firstMatch(cleaned);
     if (match == null) return null;
 
@@ -60,8 +77,8 @@ class MoneyUtils {
   /// number, which lets callers keep descriptive quantities like
   /// "2 boxes and 1 piece" as text instead of guessing a value.
   static int? stringToMilliunits(String value) {
-    final cleaned = value.trim().replaceAll(',', '');
-    if (cleaned.isEmpty) return null;
+    final cleaned = _normalizeCommas(value);
+    if (cleaned == null || cleaned.isEmpty) return null;
     final match = _quantityPattern.firstMatch(cleaned);
     if (match == null) return null;
 

@@ -39,6 +39,13 @@ class CloudApiClient {
   /// never need it).
   String deviceId;
 
+  /// Called once per refused call when the server says this session is no
+  /// longer valid (the account was disabled or deleted, or its tokens were
+  /// revoked). The token is dropped first, so the shell only has to show the
+  /// login screen. Detection lives here, on the structured response, so no
+  /// caller string-matches error messages (WEB-03).
+  void Function()? onSessionInvalid;
+
   CloudApiClient({
     String? url,
     http.Client? client,
@@ -77,9 +84,10 @@ class CloudApiClient {
           .post(Uri.parse(url), headers: headers, body: jsonEncode(payload))
           .timeout(const Duration(seconds: 20));
     } catch (_) {
-      // A dropped connection looks identical to a server error to the caller;
-      // the message tells them to retry, which is the correct next step.
-      throw CloudApiException('Could not reach the server.');
+      // A timeout or a dropped connection: the server may or may not have
+      // acted on the request. Callers that write must check before retrying
+      // (WEB-01); everyone else can treat it as any other failure.
+      throw CloudApiTimeoutException();
     }
     final dynamic decoded;
     try {
@@ -91,11 +99,16 @@ class CloudApiClient {
       throw CloudApiException('Unexpected response from server.');
     }
     if (decoded['ok'] == true) return decoded;
-    throw CloudApiException(
+    final error = CloudApiException(
       (decoded['error'] as String?) ?? 'Request failed.',
       statusCode: res.statusCode,
       response: decoded,
     );
+    if (error.isSessionInvalid && headers.containsKey('Authorization')) {
+      token = null;
+      onSessionInvalid?.call();
+    }
+    throw error;
   }
 }
 
@@ -107,8 +120,25 @@ class CloudApiException implements Exception {
   final Map<String, dynamic>? response;
 
   CloudApiException(this.message, {this.statusCode, this.response});
+
+  /// The server's refusal for a bearer token whose account is gone, disabled
+  /// or revoked (`pos-api` shared/authorization.ts), or for a missing session.
+  /// The signed-in user must sign in again; retrying cannot succeed.
+  bool get isSessionInvalid =>
+      (statusCode == 403 && message == sessionInvalidMessage) ||
+      (statusCode == 401 && message == notSignedInMessage);
+
+  static const String sessionInvalidMessage = 'Session no longer valid.';
+  static const String notSignedInMessage = 'Not signed in.';
   @override
   String toString() => message;
+}
+
+/// The request timed out or the connection dropped, so the outcome is
+/// unknown: the server may have committed it. A subclass so every existing
+/// `on CloudApiException` still catches it (WEB-01).
+class CloudApiTimeoutException extends CloudApiException {
+  CloudApiTimeoutException() : super('Could not reach the server.');
 }
 
 /// Serializes an instant for a `timestamptz` parameter as UTC ISO-8601.

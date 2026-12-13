@@ -50,6 +50,7 @@ const OWNER_ONLY = new Set([
   // activation code or device fingerprint is NOT proof of ownership.
   "list_devices",
   "deactivate_device",
+  "reactivate_device",
 ]);
 
 // Feature-gated actions: allowed when the actor is an OWNER or holds ANY of the
@@ -68,6 +69,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   reactivate_product: ["inventory"],
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
+  get_sale: ["pos"],
   // Customer credit: the directory and the repayment ledger ride the same
   // till permission as the loan sales that create the debt.
   list_credit_customers: ["pos"],
@@ -152,6 +154,28 @@ const ACTION_FEATURES: Record<string, string[]> = {
   apply_stock_through_ledger: ["inventory"],
   reorder_inventory_stock: ["inventory"],
   save_product_image: ["inventory"],
+  stock_adjust: ["inventory"],
+  stock_transfer: ["inventory"],
+  stocktake_start: ["inventory"],
+  stocktake_confirm: ["inventory"],
+  stocktake_cancel: ["inventory"],
+  list_stock_movements: ["inventory"],
+  list_stock_operations: ["inventory"],
+  list_low_stock: ["inventory"],
+  list_suppliers: ["inventory", "purchased"],
+  get_supplier: ["inventory", "purchased"],
+  save_supplier: ["inventory"],
+  set_supplier_archived: ["inventory"],
+  list_purchase_orders: ["inventory", "purchased"],
+  get_purchase_order: ["inventory", "purchased"],
+  save_purchase_order: ["inventory"],
+  submit_purchase_order: ["inventory"],
+  cancel_purchase_order: ["inventory"],
+  post_purchase_receipt: ["inventory"],
+  list_purchase_receipts: ["inventory", "purchased"],
+  create_direct_purchase: ["inventory"],
+  list_direct_purchases: ["inventory", "purchased"],
+  get_direct_purchase: ["inventory", "purchased"],
 };
 
 async function checkAuthorization(

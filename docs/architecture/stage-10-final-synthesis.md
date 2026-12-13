@@ -1,5 +1,7 @@
 # Stage 10 — Final Synthesis Report
 
+> **Superseded (2026-12-12):** historical snapshot. Schema and version facts here are out of date; the current SQLite schema is `LocalDatabase.schemaVersion = 44` (see `docs/DATABASE.md`).
+
 **Project:** Wholesale POS  
 **Date:** 2026-11-21  
 **Stage:** 10 — FINAL ARCHITECTURE ENFORCEMENT, VERIFICATION AND DOCUMENTATION  

@@ -5,6 +5,8 @@ import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 
+import 'stock_projection.dart';
+
 /// Where a page stopped because a child row's parent has not landed yet.
 ///
 /// [table] is the cloud table being pulled, [index] the position of the
@@ -1254,7 +1256,24 @@ class SyncPullApplier {
       final row = rows[i];
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
-      if (await _exists(txn, 'credit_repayments', id)) continue;
+      if (await _exists(txn, 'credit_repayments', id)) {
+        // A void refund ('refund:<sale id>', migration 20270109) is written
+        // by the till AND by the cloud when it applies the void; the cloud's
+        // amount is authoritative (it sees every device's collections).
+        if (id.startsWith('refund:')) {
+          final cash = _int(row['cash_minor_units']);
+          final bank = _int(row['bank_minor_units']);
+          if (cash + bank < 0) {
+            await txn.update(
+              'credit_repayments',
+              {'cash_minor_units': cash, 'bank_minor_units': bank},
+              where: 'id = ?',
+              whereArgs: [id],
+            );
+          }
+        }
+        continue;
+      }
       final customerId = _str(row['customer_id']);
       final createdBy = _str(row['created_by']);
       if (customerId == null || createdBy == null) {
@@ -2107,6 +2126,15 @@ class SyncPullApplier {
           cost < 0) {
         throw StateError('Cloud returned an invalid purchase order line.');
       }
+      // A draft restated on another device (or by an older app) can give
+      // a product a new line id. Drop the superseded, unreceived local line
+      // for that product so the one-line-per-product key holds.
+      await txn.delete(
+        'purchase_order_lines',
+        where: 'order_id = ? AND product_id = ? AND id <> ? '
+            'AND received_milliunits = 0',
+        whereArgs: [orderId, productId, id],
+      );
       await txn.rawInsert(
         '''
         INSERT INTO purchase_order_lines (
@@ -2753,60 +2781,13 @@ class SyncPullApplier {
 
   /// Visible stock = cloud-authoritative baseline + unacknowledged local
   /// movements + open rejected-sale reservations. Remote movements never
-  /// subtract directly from an already-projected local balance.
+  /// subtract directly from an already-projected local balance. Shared with
+  /// the outbox, which re-projects when the cloud refuses a stock operation.
   Future<void> _recomputeProjectedStock(
     Transaction txn,
     String storeId,
     String productId,
-  ) async {
-    final stock = await txn.query(
-      'store_inventory',
-      columns: const ['id', 'cloud_on_hand_milliunits'],
-      where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
-      whereArgs: [storeId, productId],
-      limit: 1,
-    );
-    if (stock.isEmpty) {
-      throw StateError('Cannot project stock for a missing stock association.');
-    }
-    final pending = await txn.rawQuery(
-      '''
-      SELECT COALESCE(SUM(
-        CASE WHEN kind IN (
-          'SALE_DEDUCTION', 'ADJUSTMENT_OUT', 'TRANSFER_OUT', 'STOCKTAKE_OUT')
-          THEN -quantity_milliunits ELSE quantity_milliunits END
-      ), 0) AS delta
-      FROM stock_movements
-      WHERE store_id = ? AND product_id = ?
-        AND status = 'PENDING' AND cloud_seq IS NULL
-      ''',
-      [storeId, productId],
-    );
-    final conflicts = await txn.rawQuery(
-      '''
-      SELECT COALESCE(SUM(
-        CASE WHEN kind = 'SALE_DEDUCTION'
-          THEN -requested_milliunits ELSE 0 END
-      ), 0) AS delta
-      FROM inventory_sync_conflicts
-      WHERE store_id = ? AND product_id = ? AND status = 'OPEN'
-      ''',
-      [storeId, productId],
-    );
-    final projected =
-        _int(stock.single['cloud_on_hand_milliunits']) +
-        _int(pending.single['delta']) +
-        _int(conflicts.single['delta']);
-    await txn.update(
-      'store_inventory',
-      {
-        'on_hand_milliunits': projected < 0 ? 0 : projected,
-        'updated_at': _nowIso(),
-      },
-      where: 'id = ?',
-      whereArgs: [stock.single['id']],
-    );
-  }
+  ) => recomputeProjectedStock(txn, storeId, productId);
 
   /// Conflict feed follows sale lines and movements. Rejected movements
   /// remain rejected; OPEN/RESOLVED controls only the local reservation.

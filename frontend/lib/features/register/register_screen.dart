@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/proof_photo.dart';
 import 'register_history_screen.dart';
+import '../sales/void_refund_flow.dart';
 
 /// The register ("Money in the drawer"). The redesign drops the open/close
 /// shift ritual in favour of a persistent balance: the hero card shows the
@@ -151,10 +152,15 @@ class RegisterScreenState extends State<RegisterScreen> {
     );
     if (confirmed != true || !mounted) return;
     try {
-      await widget.saleRepository.approveVoidRequest(
-        request.id,
-        widget.currentUser.id,
+      final done = await runVoidWithRefundConfirmation(
+        context,
+        (refundConfirmed) => widget.saleRepository.approveVoidRequest(
+          request.id,
+          widget.currentUser.id,
+          refundConfirmed: refundConfirmed,
+        ),
       );
+      if (!done) return;
       widget.onShiftUpdated();
       await loadData();
     } catch (e) {

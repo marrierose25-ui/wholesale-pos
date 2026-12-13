@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -496,6 +497,138 @@ void main() {
       expect((await backend.push([e])).acked, {e.id});
       expect(seenBody, contains('actorGrant'));
       expect(seenBody, contains('grant-token-1'));
+    });
+  });
+
+  group('SYNC-05 per-entry verdicts', () {
+    test(
+      'an ok:false answer with verdicts still acks the applied rows',
+      () async {
+        final applied = _entry(
+          entityType: 'sale',
+          entityId: 'sale-${uniqueId()}',
+          payload: const {'sale': {}},
+        );
+        final failed = _entry(
+          entityType: 'sale',
+          entityId: 'sale-${uniqueId()}',
+          payload: const {'sale': {}},
+        );
+        final backend = SyncGatewayBackend(
+          fnUrl: gateway,
+          licenseProvider: licenseProviding(license),
+          client: MockClient(
+            (request) async => http.Response(
+              jsonEncode({
+                'ok': false,
+                'error': 'Some entries failed to store.',
+                'results': [
+                  {
+                    'entryId': applied.id,
+                    'entityId': applied.entityId,
+                    'status': 'applied',
+                  },
+                  {
+                    'entryId': failed.id,
+                    'entityId': failed.entityId,
+                    'status': 'failed',
+                    'error': 'STORE_FAILED',
+                  },
+                ],
+              }),
+              200,
+            ),
+          ),
+        );
+        final outcome = await backend.push([applied, failed]);
+        expect(outcome.acked, {applied.id});
+        expect(outcome.rejected, isEmpty);
+      },
+    );
+
+    test('an ok:false answer with no verdicts still throws', () async {
+      final backend = SyncGatewayBackend(
+        fnUrl: gateway,
+        licenseProvider: licenseProviding(license),
+        client: MockClient(
+          (request) async => http.Response(
+            jsonEncode({'ok': false, 'error': 'Invalid JSON body.'}),
+            200,
+          ),
+        ),
+      );
+      await expectLater(
+        backend.push([
+          _entry(
+            entityType: 'sale',
+            entityId: 'sale-${uniqueId()}',
+            payload: const {'sale': {}},
+          ),
+        ]),
+        throwsException,
+      );
+    });
+
+    test('HTTP 413 is reported as payload too large', () async {
+      final backend = SyncGatewayBackend(
+        fnUrl: gateway,
+        licenseProvider: licenseProviding(license),
+        client: MockClient(
+          (request) async => http.Response(
+            jsonEncode({'ok': false, 'error': 'Batch too large (max 500).'}),
+            413,
+          ),
+        ),
+      );
+      await expectLater(
+        backend.push([
+          _entry(
+            entityType: 'sale',
+            entityId: 'sale-${uniqueId()}',
+            payload: const {'sale': {}},
+          ),
+        ]),
+        throwsA(isA<SyncPayloadTooLargeException>()),
+      );
+    });
+  });
+
+  group('SYNC-07 timeouts', () {
+    final savedPush = SyncGatewayBackend.pushTimeout;
+    final savedPull = SyncGatewayBackend.pullTimeout;
+    tearDown(() {
+      SyncGatewayBackend.pushTimeout = savedPush;
+      SyncGatewayBackend.pullTimeout = savedPull;
+    });
+
+    SyncGatewayBackend hung() => SyncGatewayBackend(
+      fnUrl: gateway,
+      licenseProvider: licenseProviding(license),
+      client: MockClient((request) => Completer<http.Response>().future),
+    );
+
+    test('a hung push fails after its timeout, as a retryable error', () async {
+      SyncGatewayBackend.pushTimeout = const Duration(milliseconds: 50);
+      await expectLater(
+        hung().push([
+          _entry(
+            entityType: 'sale',
+            entityId: 's-t',
+            payload: const {'sale': {}},
+          ),
+        ]),
+        throwsA(
+          allOf(isA<TimeoutException>(), isNot(isA<SyncAuthException>())),
+        ),
+      );
+    });
+
+    test('a hung pull fails after its timeout', () async {
+      SyncGatewayBackend.pullTimeout = const Duration(milliseconds: 50);
+      await expectLater(
+        hung().pull(tables: const ['users']),
+        throwsA(isA<TimeoutException>()),
+      );
     });
   });
 }

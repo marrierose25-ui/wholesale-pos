@@ -72,6 +72,11 @@ class InventoryScreenState extends State<InventoryScreen> {
   List<Store> _stores = [];
   final ScrollController _scrollController = ScrollController();
 
+  /// UI-02: every load takes a ticket; only the newest load may write its
+  /// results, so a slow answer for an old filter never overwrites the list
+  /// for the filter now on screen.
+  int _loadSeq = 0;
+
   /// Filter / search state
   String _searchQuery = '';
   String? _selectedCategory;
@@ -94,6 +99,7 @@ class InventoryScreenState extends State<InventoryScreen> {
   Future<void> refresh({bool silent = false}) => _loadInitial(silent: silent);
 
   Future<void> _loadInitial({bool silent = false}) async {
+    final ticket = ++_loadSeq;
     setState(() {
       _isLoading = true;
       _allItems.clear();
@@ -111,8 +117,9 @@ class InventoryScreenState extends State<InventoryScreen> {
         hasMore = page.$2 != null && page.$2 != cursor;
         cursor = page.$2;
         if (page.$1.isEmpty) break;
+        if (ticket != _loadSeq) return;
       }
-      if (!mounted) return;
+      if (!mounted || ticket != _loadSeq) return;
       setState(() {
         _stores = storesResult;
         _allItems
@@ -123,7 +130,7 @@ class InventoryScreenState extends State<InventoryScreen> {
         _isLoading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || ticket != _loadSeq) return;
       setState(() => _isLoading = false);
       if (!silent) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -174,6 +181,7 @@ class InventoryScreenState extends State<InventoryScreen> {
 
   Future<void> _loadMore() async {
     if (_isLoadingMore || !_hasMore || _nextCursor == null) return;
+    final ticket = _loadSeq;
     setState(() => _isLoadingMore = true);
     try {
       final added = <InventoryItem>[];
@@ -187,6 +195,11 @@ class InventoryScreenState extends State<InventoryScreen> {
         if (result.$1.isEmpty) break;
       }
       if (!mounted) return;
+      if (ticket != _loadSeq) {
+        // A new filter started a fresh load meanwhile; drop this page.
+        setState(() => _isLoadingMore = false);
+        return;
+      }
       setState(() {
         _allItems.addAll(added);
         _nextCursor = cursor;
@@ -1062,14 +1075,22 @@ class InventoryScreenState extends State<InventoryScreen> {
                 ],
               ),
             ),
-            // Selling price, green semibold (spec: right-aligned)
-            Text(
-              _formatListPrice(product.sellingPriceMinorUnits),
-              style: TextStyle(
-                color: AppDesign.price,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                fontFamily: AppDesign.fontBody,
+            // Selling price, green semibold (spec: right-aligned). A long
+            // price shrinks to fit a phone row instead of pushing past it.
+            const SizedBox(width: 8),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  _formatListPrice(product.sellingPriceMinorUnits),
+                  style: TextStyle(
+                    color: AppDesign.price,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: AppDesign.fontBody,
+                  ),
+                ),
               ),
             ),
             // Store count badge (multi-store capability, kept subtle)

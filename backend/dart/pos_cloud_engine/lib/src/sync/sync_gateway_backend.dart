@@ -50,6 +50,13 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
            : fnUrl,
        _client = client ?? http.Client();
 
+  /// SYNC-07: a hung request must not stop sync until the app restarts. A
+  /// timeout surfaces as a [TimeoutException], an ordinary retryable failure
+  /// for the sync loop's backoff (never an auth error).
+  static Duration pushTimeout = const Duration(seconds: 60);
+  static Duration pullTimeout = const Duration(seconds: 60);
+  static Duration otherTimeout = const Duration(seconds: 30);
+
   static String gatewayUrlFromEnvironment() => deriveGatewayUrl(
     explicit: const String.fromEnvironment('WHOLESALE_POS_SYNC_FN_URL'),
     licenseFnUrl: const String.fromEnvironment('WHOLESALE_POS_LICENSE_FN_URL'),
@@ -169,16 +176,18 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
       'entries': wireEntries,
     });
 
-    final res = await _client.post(
-      Uri.parse(_fnUrl),
-      headers: const {
-        'Content-Type': 'application/json',
-        // Same server-style UA the PostgREST path uses; the license — not a
-        // key — authenticates this call.
-        'User-Agent': 'WholesalePOS-Sync/1.0',
-      },
-      body: body,
-    );
+    final res = await _client
+        .post(
+          Uri.parse(_fnUrl),
+          headers: const {
+            'Content-Type': 'application/json',
+            // Same server-style UA the PostgREST path uses; the license — not a
+            // key — authenticates this call.
+            'User-Agent': 'WholesalePOS-Sync/1.0',
+          },
+          body: body,
+        )
+        .timeout(pushTimeout);
     if (res.statusCode == 401 || res.statusCode == 403) {
       // The licence itself was refused (expired, revoked, wrong tenant, or a
       // legacy v1 file with no tenant in it). Retrying cannot fix that, so it
@@ -188,15 +197,28 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
             'The cloud refused this device (HTTP ${res.statusCode}).',
       );
     }
+    if (res.statusCode == 413) {
+      // Body or batch over the gateway's limit: nothing was stored. The
+      // caller halves the batch and tries again (SYNC-05).
+      throw SyncPayloadTooLargeException(
+        _errorOf(res.body) ?? 'The upload was too large for the cloud.',
+      );
+    }
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception(
         'Sync gateway push failed (HTTP ${res.statusCode}): ${res.body}',
       );
     }
-    // A 200 with ok:false must also throw — the client only marks rows synced
-    // when the server confirms they landed.
+    // A 200 with ok:false and no per-entry verdicts is a request-level
+    // refusal: throw, nothing is marked synced. Per-entry verdicts are always
+    // honoured when present (SYNC-05): an older gateway answered ok:false
+    // whenever one entry failed, and discarding the other verdicts made the
+    // same batch resend forever.
     final decoded = jsonDecode(res.body);
-    if (decoded is Map && decoded['ok'] == false) {
+    if (decoded is Map &&
+        decoded['ok'] == false &&
+        !(decoded['results'] is List &&
+            (decoded['results'] as List).isNotEmpty)) {
       throw Exception('Sync gateway rejected push: ${decoded['error']}');
     }
 
@@ -225,6 +247,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
     final entityOf = {for (final e in entries) e.id: e.entityId};
     final acked = <String>{};
     final rejected = <SyncPushRejection>[];
+    final deferredEntries = <String, String>{};
     var deferred = 0;
     for (final r in results.whereType<Map>()) {
       final status = '${r['status']}';
@@ -234,6 +257,9 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
           : (idsByEntity['${r['entityId']}'] ?? const <String>[]).firstOrNull;
       if (status == 'deferred') deferred++;
       if (resolvedId == null) continue;
+      if (status == 'deferred') {
+        deferredEntries[resolvedId] = _deferralReason('${r['error'] ?? ''}');
+      }
       if (status == 'applied') {
         // Only a confirmed application is acked — 'stored'/'retryable'/
         // 'deferred' rows stay queued until the server actually books them.
@@ -254,7 +280,26 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
       acked: acked,
       rejected: rejected,
       deferred: deferred,
+      deferredEntries: deferredEntries,
     );
+  }
+
+  /// A short operator-facing reason for a deferral: the server prefixes its
+  /// reason with a machine tag (`ACTOR_AUTH_REQUIRED`, `DEFERRED:`,
+  /// `INVENTORY_CONFLICT:`).
+  static String _deferralReason(String raw) {
+    final text = raw.trim();
+    if (text.startsWith('ACTOR_AUTH_REQUIRED')) {
+      return 'the person who made it needs to sign in on this till';
+    }
+    if (text.startsWith('INVENTORY_CONFLICT')) {
+      return 'stock needs owner review';
+    }
+    if (text.startsWith('DEFERRED:')) {
+      final rest = text.substring('DEFERRED:'.length).trim();
+      return rest.isEmpty ? 'waiting on another record' : rest;
+    }
+    return text.isEmpty ? 'waiting on the cloud' : text;
   }
 
   /// Quarantine recovery (Request 3 P1): asks the gateway to re-queue each
@@ -271,25 +316,27 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
       );
     }
 
-    final res = await _client.post(
-      Uri.parse(_fnUrl),
-      headers: const {
-        'Content-Type': 'application/json',
-        'User-Agent': 'WholesalePOS-Sync/1.0',
-      },
-      body: jsonEncode({
-        'action': 'recover',
-        'license': license.trim(),
-        'entries': [
-          for (final e in entries)
-            {
-              'entryId': e.id,
-              'entityType': e.entityType,
-              'entityId': e.entityId,
-            },
-        ],
-      }),
-    );
+    final res = await _client
+        .post(
+          Uri.parse(_fnUrl),
+          headers: const {
+            'Content-Type': 'application/json',
+            'User-Agent': 'WholesalePOS-Sync/1.0',
+          },
+          body: jsonEncode({
+            'action': 'recover',
+            'license': license.trim(),
+            'entries': [
+              for (final e in entries)
+                {
+                  'entryId': e.id,
+                  'entityType': e.entityType,
+                  'entityId': e.entityId,
+                },
+            ],
+          }),
+        )
+        .timeout(otherTimeout);
     if (res.statusCode == 401 || res.statusCode == 403) {
       throw SyncAuthException(
         _errorOf(res.body) ??
@@ -387,20 +434,22 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
       );
     }
 
-    final res = await _client.post(
-      Uri.parse(_fnUrl),
-      headers: const {
-        'Content-Type': 'application/json',
-        'User-Agent': 'WholesalePOS-Sync/1.0',
-      },
-      body: jsonEncode({
-        'action': 'pull',
-        'license': license.trim(),
-        'limit': limit,
-        if (tables != null && tables.isNotEmpty) 'tables': tables,
-        if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
-      }),
-    );
+    final res = await _client
+        .post(
+          Uri.parse(_fnUrl),
+          headers: const {
+            'Content-Type': 'application/json',
+            'User-Agent': 'WholesalePOS-Sync/1.0',
+          },
+          body: jsonEncode({
+            'action': 'pull',
+            'license': license.trim(),
+            'limit': limit,
+            if (tables != null && tables.isNotEmpty) 'tables': tables,
+            if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+          }),
+        )
+        .timeout(pullTimeout);
     if (res.statusCode == 401 || res.statusCode == 403) {
       throw SyncAuthException(
         _errorOf(res.body) ??
@@ -434,8 +483,9 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
     // The cursor is opaque: {seq}, {received_at, id} or {received_at, k:{…}}
     // depending on the table. Hand it back untouched on the next page.
     final nc = decoded['next_cursor'];
-    final Map<String, dynamic>? nextCursor =
-        nc is Map ? Map<String, dynamic>.from(nc) : null;
+    final Map<String, dynamic>? nextCursor = nc is Map
+        ? Map<String, dynamic>.from(nc)
+        : null;
 
     return SyncPullResult(
       changes: changes,

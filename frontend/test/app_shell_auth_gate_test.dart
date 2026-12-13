@@ -14,6 +14,10 @@ class _FakeBackend extends AppBackend {
   final _MemorySession _session = _MemorySession();
   final Map<String, String> settings = {};
   bool provisioned = true;
+  final ValueNotifier<int> invalidated = ValueNotifier<int>(0);
+
+  @override
+  Listenable? get sessionInvalidated => invalidated;
 
   @override
   ProductRepository get products => _StubProducts();
@@ -217,4 +221,31 @@ void main() {
       }
     },
   );
+
+  testWidgets('a server-revoked session returns to the login screen (WEB-03)', (
+    tester,
+  ) async {
+    final backend = _FakeBackend();
+    backend._users.byId['staff-1'] = User(
+      id: 'staff-1',
+      username: 'sam',
+      passwordHash: 'h',
+      salt: 's',
+      role: 'CASHIER',
+      permissions: const [],
+    );
+    await backend.session.save(
+      SessionData.create('staff-1', lifetime: SessionStore.defaultLifetime),
+    );
+
+    await tester.pumpWidget(PosRoot(backend: backend, initialDarkMode: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Welcome back'), findsNothing);
+
+    backend.invalidated.value++;
+    await tester.pumpAndSettle();
+
+    expect(find.text('Welcome back'), findsOneWidget);
+    expect(await backend.session.load(), isNull);
+  });
 }

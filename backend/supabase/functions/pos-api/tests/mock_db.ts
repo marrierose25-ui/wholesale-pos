@@ -107,6 +107,7 @@ class MockQuery implements PromiseLike<QueryResult> {
   private orderCol: string | null = null;
   private orderAsc = true;
   private limitN: number | null = null;
+  private offsetN = 0;
   private wantRows = false;
   private headCount = false;
 
@@ -145,6 +146,12 @@ class MockQuery implements PromiseLike<QueryResult> {
     this.mode = "upsert";
     this.payload = row;
     this.upsertOpts = opts ?? null;
+    return this;
+  }
+
+  range(from: number, to: number): this {
+    this.offsetN = from;
+    this.limitN = to - from + 1;
     return this;
   }
 
@@ -221,6 +228,7 @@ class MockQuery implements PromiseLike<QueryResult> {
         return av < bv ? -dir : av > bv ? dir : 0;
       });
     }
+    if (this.offsetN > 0) rows = rows.slice(this.offsetN);
     if (this.limitN != null) rows = rows.slice(0, this.limitN);
     return rows;
   }
@@ -340,6 +348,8 @@ export function resetMockRateLimits() {
 }
 
 const DEFAULT_RPC: Record<string, RpcHandler> = {
+  // 20270109: no refund unless a test seeds one.
+  pos_void_refund_amount: () => 0,
   rate_limit_hit: (p) => {
     const now = Date.now();
     const key = String(p.p_key ?? "");
@@ -450,6 +460,14 @@ const DEFAULT_RPC: Record<string, RpcHandler> = {
     shift.status = "CLOSED";
     return 0;
   },
+  pos_update_product_unit_chain: (p, db) => {
+    const product = db.table("pos_products").find((r) =>
+      r.customer_id === p.p_customer && r.id === p.p_product_id
+    );
+    if (!product) return { __error: "Product not found." };
+    product.pack_units_json = p.p_pack_units_json ?? null;
+    return { adjusted_stores: 0 };
+  },
   pos_create_sale: (p, db) => {
     if (p.p_sale_id && db.table("sales").some((r) => r.id === p.p_sale_id)) {
       return {
@@ -472,6 +490,16 @@ const DEFAULT_RPC: Record<string, RpcHandler> = {
       created_at: new Date().toISOString(),
     });
     const items = Array.isArray(p.p_items) ? p.p_items : [];
+    // Like the real RPC, the lines are stored with the sale.
+    for (const item of items) {
+      if (!item || typeof item !== "object") continue;
+      db.table("sale_items").push({
+        ...(item as Row),
+        id: (item as Row).id ?? crypto.randomUUID(),
+        customer_id: p.p_customer,
+        sale_id: id,
+      });
+    }
     return {
       id,
       receipt_number: p.p_receipt,

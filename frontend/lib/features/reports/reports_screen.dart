@@ -268,7 +268,7 @@ class ReportsScreenState extends State<ReportsScreen> {
                         Text(
                           manualLines
                               ? '—'
-                              : MoneyUtils.milliunitsToString(qtyMilliunits),
+                              : _qtyLabel(qtyMilliunits, row['unit']),
                         ),
                       ),
                       DataCell(Text(MoneyUtils.formatBr(revenue))),
@@ -280,6 +280,14 @@ class ReportsScreenState extends State<ReportsScreen> {
         ],
       ),
     );
+  }
+
+  /// MU-03: quantities are summed in the product's smallest unit, so the
+  /// figure carries that unit's label when the row names one.
+  static String _qtyLabel(int milliunits, Object? unit) {
+    final qty = MoneyUtils.milliunitsToString(milliunits);
+    final label = unit?.toString().trim() ?? '';
+    return label.isEmpty ? qty : '$qty $label';
   }
 
   Widget _buildCashiersCard() {

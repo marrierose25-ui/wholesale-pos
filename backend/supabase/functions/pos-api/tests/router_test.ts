@@ -5,14 +5,14 @@
 // against the in-memory MockDb (no network, no production credentials).
 
 import "./test_env.ts";
-import { assert, assertEquals } from "jsr:@std/assert@1";
+import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert@1";
 import {
   createMockDb,
   type MockDb,
   resetMockRateLimits,
   type Row,
 } from "./mock_db.ts";
-import { signJwt } from "../shared/auth.ts";
+import { hashPassword, signJwt } from "../shared/auth.ts";
 import { ACTION_FEATURES, OWNER_ONLY } from "../shared/authorization.ts";
 
 const { handleRequest, ACTIONS } = await import("../index.ts");
@@ -407,6 +407,132 @@ Deno.test("save_product validates and rejects duplicate names", async () => {
   assert(typeof ok.json.id === "string");
 });
 
+// MU-01: an update that omits pack_units_json keeps the stored units; a
+// malformed value is refused; a valid array is stored canonically.
+Deno.test("update_product only touches pack units when sent", async () => {
+  const stored = JSON.stringify([{ unit: "Piece", factor_milliunits: 12000 }]);
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_products: [{
+      id: "p1",
+      customer_id: CID,
+      name: "Soap",
+      unit: "Carton",
+      is_active: 1,
+      selling_price_minor_units: 1000,
+      pack_units_json: stored,
+    }],
+  });
+  const keep = await ownerCall(db, "update_product", {
+    product: { id: "p1", name: "Soap", selling_price_minor_units: 1100 },
+  });
+  assertEquals(keep.status, 200);
+  assertEquals(db.table("pos_products")[0].pack_units_json, stored);
+
+  const bad = await ownerCall(db, "update_product", {
+    product: { id: "p1", name: "Soap", pack_units_json: "{not json" },
+  });
+  assertEquals(bad.status, 400);
+  const zero = await ownerCall(db, "update_product", {
+    product: {
+      id: "p1",
+      name: "Soap",
+      pack_units_json: [{ unit: "Piece", factor_milliunits: 0 }],
+    },
+  });
+  assertEquals(zero.status, 400);
+
+  const relabel = await ownerCall(db, "update_product", {
+    product: {
+      id: "p1",
+      name: "Soap",
+      pack_units_json: [{ unit: "Pcs", factor_milliunits: 12000 }],
+    },
+  });
+  assertEquals(relabel.status, 200);
+  assertEquals(
+    db.table("pos_products")[0].pack_units_json,
+    JSON.stringify([{ unit: "Pcs", factor_milliunits: 12000 }]),
+  );
+});
+
+// Owner decision 2026-12-13: a unit-size change on a stocked product goes
+// through the rescaling RPC with the signed-in actor (not refused).
+Deno.test("update_product sends unit-size changes to the rescale RPC", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_products: [{
+      id: "p1",
+      customer_id: CID,
+      name: "Soap",
+      unit: "Carton",
+      is_active: 1,
+      selling_price_minor_units: 1000,
+      pack_units_json: JSON.stringify([
+        { unit: "Piece", factor_milliunits: 12000 },
+      ]),
+    }],
+    store_inventory: [{
+      id: "si1",
+      customer_id: CID,
+      store_id: "s1",
+      product_id: "p1",
+      on_hand_milliunits: 24000,
+    }],
+  });
+  const r = await ownerCall(db, "update_product", {
+    product: {
+      id: "p1",
+      name: "Soap",
+      pack_units_json: JSON.stringify([
+        { unit: "Piece", factor_milliunits: 24000 },
+      ]),
+    },
+  });
+  assertEquals(r.status, 200);
+  const call = db.rpcCalls.find((c) =>
+    c.name === "pos_update_product_unit_chain"
+  );
+  assert(call);
+  assertEquals(call.params.p_customer, CID);
+  assertEquals(call.params.p_product_id, "p1");
+  assertEquals(typeof call.params.p_actor, "string");
+  assertEquals(
+    JSON.parse(String(db.table("pos_products")[0].pack_units_json))[0]
+      .factor_milliunits,
+    24000,
+  );
+});
+
+Deno.test("update_product maps an open stocktake to 409", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_products: [{
+      id: "p1",
+      customer_id: CID,
+      name: "Soap",
+      unit: "Carton",
+      is_active: 1,
+      selling_price_minor_units: 1000,
+      pack_units_json: null,
+    }],
+  }, {
+    pos_update_product_unit_chain: () => ({
+      __error:
+        "Finish or cancel the open stocktake for this product before changing its unit sizes.",
+    }),
+  });
+  const r = await ownerCall(db, "update_product", {
+    product: {
+      id: "p1",
+      name: "Soap",
+      pack_units_json: [{ unit: "Piece", factor_milliunits: 6000 }],
+    },
+  });
+  assertEquals(r.status, 409);
+  assertStringIncludes(String(r.json.error), "open stocktake");
+});
+
 // ---------------------------------------------------------------------------
 // Sales
 // ---------------------------------------------------------------------------
@@ -575,6 +701,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "reactivate_product",
   "next_receipt_number",
   "insert_sale",
+  "get_sale",
   "list_credit_customers",
   "list_credit_customer_credits",
   "credit_customer_balance",
@@ -645,12 +772,35 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "reorder_inventory_stock",
   "replace_product_images",
   "save_product_image",
+  "stock_adjust",
+  "stock_transfer",
+  "stocktake_start",
+  "stocktake_confirm",
+  "stocktake_cancel",
+  "list_stock_movements",
+  "list_stock_operations",
+  "list_low_stock",
+  "list_suppliers",
+  "get_supplier",
+  "save_supplier",
+  "set_supplier_archived",
+  "list_purchase_orders",
+  "get_purchase_order",
+  "save_purchase_order",
+  "submit_purchase_order",
+  "cancel_purchase_order",
+  "post_purchase_receipt",
+  "list_purchase_receipts",
+  "create_direct_purchase",
+  "list_direct_purchases",
+  "get_direct_purchase",
   "dashboard_summary",
   "revenue_trend",
   "report_summary",
   "list_audit",
   "list_devices",
   "deactivate_device",
+  "reactivate_device",
 ];
 
 Deno.test(
@@ -685,4 +835,136 @@ Deno.test("every registered action is reachable (never 'Unknown action')", async
       (r.json.error as string).startsWith("Unknown action");
     assert(!isUnknown, `action ${action} fell through to Unknown action`);
   }
+});
+
+// SEC-04: guessing the current password in change_password is charged to the
+// same failure bucket as login, so it is throttled the same way.
+Deno.test("change_password wrong guesses share the login throttle", async () => {
+  resetMockRateLimits();
+  const { salt, hash } = await hashPassword("correct-horse-battery");
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_users: [userRow({ pw_salt: salt, pw_hash: hash })],
+  });
+  // Same arithmetic as login: the bucket admits a guess while its failure
+  // count is at most LOGIN_MAX_ATTEMPTS (10), so guess 12 is the first 429.
+  let last = 0;
+  for (let i = 0; i < 12; i++) {
+    const r = await ownerCall(db, "change_password", {
+      current_password: `wrong-${i}`,
+      new_password: "another-long-password",
+    });
+    last = r.status;
+    if (i < 11) assertEquals(r.status, 401);
+  }
+  assertEquals(last, 429);
+});
+
+Deno.test("get_sale answers whether a timed-out sale was recorded", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    sales: [{
+      id: "sale-web-1",
+      customer_id: CID,
+      receipt_number: "R-9",
+      status: "COMPLETED",
+      total_minor_units: 100,
+    }, {
+      id: "sale-other-tenant",
+      customer_id: "00000000-0000-0000-0000-00000000ffff",
+      receipt_number: "R-1",
+      status: "COMPLETED",
+    }],
+  });
+  const found = await ownerCall(db, "get_sale", { sale_id: "sale-web-1" });
+  assertEquals(found.status, 200);
+  assertEquals(found.json.found, true);
+  assertEquals(found.json.receipt_number, "R-9");
+  assertEquals(found.json.total_minor_units, undefined);
+
+  const missing = await ownerCall(db, "get_sale", { sale_id: "nope" });
+  assertEquals(missing.json.found, false);
+
+  const foreign = await ownerCall(db, "get_sale", {
+    sale_id: "sale-other-tenant",
+  });
+  assertEquals(foreign.json.found, false);
+
+  const noId = await ownerCall(db, "get_sale", {});
+  assertEquals(noId.status, 400);
+});
+
+// ---------------------------------------------------------------------------
+// Voids of part-repaid credit sales (owner decision 2026-12-13, 20270109)
+// ---------------------------------------------------------------------------
+
+function refundDb(refund: number) {
+  const calls: string[] = [];
+  const db = createMockDb(
+    {
+      ...baseSeed(),
+      void_requests: [{
+        id: "vr-1",
+        customer_id: CID,
+        sale_id: "s-1",
+        status: "PENDING",
+      }],
+    },
+    {
+      pos_void_refund_amount: () => refund,
+      pos_void_sale: () => {
+        calls.push("void");
+        return null;
+      },
+      pos_approve_void: () => {
+        calls.push("approve");
+        return null;
+      },
+    },
+  );
+  return { db, calls };
+}
+
+Deno.test("void_sale asks for refund confirmation before voiding", async () => {
+  const { db, calls } = refundDb(2500);
+  const first = await ownerCall(db, "void_sale", {
+    sale_id: "s-1",
+    reason: "wrong goods",
+  });
+  assertEquals(first.status, 409);
+  assertEquals(first.json.code, "REFUND_REQUIRED");
+  assertEquals(first.json.refund_minor_units, 2500);
+  assertEquals(calls, []);
+
+  const confirmed = await ownerCall(db, "void_sale", {
+    sale_id: "s-1",
+    reason: "wrong goods",
+    refund_confirmed: true,
+  });
+  assertEquals(confirmed.status, 200);
+  assertEquals(calls, ["void"]);
+});
+
+Deno.test("approve_void asks for refund confirmation too", async () => {
+  const { db, calls } = refundDb(900);
+  const first = await ownerCall(db, "approve_void", { request_id: "vr-1" });
+  assertEquals(first.status, 409);
+  assertEquals(first.json.code, "REFUND_REQUIRED");
+  assertEquals(calls, []);
+  const ok = await ownerCall(db, "approve_void", {
+    request_id: "vr-1",
+    refund_confirmed: true,
+  });
+  assertEquals(ok.status, 200);
+  assertEquals(calls, ["approve"]);
+});
+
+Deno.test("void_sale with nothing to refund needs no confirmation", async () => {
+  const { db, calls } = refundDb(0);
+  const r = await ownerCall(db, "void_sale", {
+    sale_id: "s-1",
+    reason: "till error",
+  });
+  assertEquals(r.status, 200);
+  assertEquals(calls, ["void"]);
 });

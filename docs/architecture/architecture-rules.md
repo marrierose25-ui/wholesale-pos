@@ -35,15 +35,15 @@
 
 | Detail | Enforcement |
 | --- | --- |
-| **`backend/supabase/migrations/` is the single authoritative source for the live Supabase schema** | 21 forward-only timestamped migrations; newest POS inventory migration: `20261215000000_pos_inventory_sync_void.sql` |
-| **`docs/postgres_schema.sql` and `docs/*.sql` are historical reference only** | Not deployed; never rewrite migration history to hide a schema change |
+| **`backend/supabase/migrations/` is the single authoritative source for the live Supabase schema** | Forward-only timestamped migrations (see its README for the full list) |
+| **The old `docs/*.sql` scripts were removed (2026-12-13)** | Server schema exists only as migrations; never rewrite migration history to hide a schema change |
 | **Documentation must reference `backend/supabase/migrations/` as authoritative** | Cold replay and SQL integrity/concurrency gates run against the replayed schema |
 
-### Rule L4: One `schemaVersion = 28` definition only
+### Rule L4: One `schemaVersion = 44` definition only
 
 | Detail | Enforcement |
 | --- | --- |
-| **The single source of truth for SQLite schema version is `backend/dart/pos_local_engine/lib/src/database/local_database.dart`** | `LocalDatabase.schemaVersion = 28` (defined once in `pos_local_engine`) |
+| **The single source of truth for SQLite schema version is `backend/dart/pos_local_engine/lib/src/database/local_database.dart`** | `LocalDatabase.schemaVersion = 44` (defined once in `pos_local_engine`) |
 | **No other file should define or override `schemaVersion`** | Documentation and schema snapshots must align with v28 |
 | **Migrations are forward-only and atomic** | Preserve manual/historical sales, inventory, backups, and movement identities |
 
@@ -265,7 +265,7 @@ Before any code change or stage progression, verify:
 - [ ] All licensing, pos-api, and sync Deno tests pass
 - [ ] PostgreSQL cold replay, POS inventory integrity, and two-session concurrency pass
 - [ ] Web graph has zero sqflite/dart:io/path_provider/LocalDatabase imports from `main_web.dart` entry point
-- [ ] `schemaVersion = 28` is the only definition in the codebase
+- [ ] `schemaVersion = 44` is the only definition in the codebase
 - [ ] `backend/supabase/migrations/` is the authoritative source for server schema references
 - [ ] Transaction inventory count = 38 (verified against risk register)
 - [ ] No new shims added since Stage 6.7

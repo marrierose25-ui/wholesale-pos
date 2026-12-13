@@ -1,5 +1,9 @@
 # SQL File Inventory — Wholesale POS
 
+> **Note (2026-12-13):** the files listed here (`docs/*.sql` and
+> `backend/supabase/migrations_archive/`) were deleted from the tree. This
+> report is kept as history; the files remain readable at commit `e96873c`.
+
 **Purpose:** Classify every SQL file outside `backend/supabase/migrations/` as the single source of truth for server schema, resolving the ambiguity between `docs/postgres_schema.sql` and `backend/supabase/migrations/`.
 
 **Date:** 2026-11-28

@@ -46,9 +46,11 @@
 //
 // Actions (POST /functions/v1/sync):
 //   { action: 'push', license: '<licenseCode>', entries: [outbox entries] }
-//     -> { ok, stored: n, deferred: n,
+//     -> { ok: true, stored: n, deferred: n, failed: n,
 //          results: [{entryId, entityId, status, error?}] }
-//        status: applied | rejected | stored | deferred | failed
+//        status: applied | rejected | stored | deferred | retryable | failed
+//        ok:false only for request-level errors (bad body, auth, batch too
+//        large -> 413); a failed entry is reported per entry (SYNC-05).
 //   { action: 'pull', license: '<licenseCode>', since: '<iso>',
 //     tables: ['<one table>'], cursor?: {received_at, id}, limit?: n }
 //     -> { ok, changes: { <table>: [...] }, server_time, next_cursor,
@@ -65,8 +67,8 @@
 //     nor delete a cloud row.
 //   * MASTER data (accounts, saved names, the money tracker) is mutable, so a
 //     newer version of the same row re-stages over the stale one and pos_sync_apply
-//     resolves the race on `updated_at` — see docs/supabase_sync_mirror.sql and
-//     docs/supabase_sync_master_data.sql.
+//     resolves the race on `updated_at` — see pos_sync_apply in
+//     backend/supabase/migrations/.
 
 import { ed25519 } from "https://esm.sh/@noble/curves@1.4.0/ed25519";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
@@ -646,11 +648,13 @@ async function push(
       ignoreDuplicates: !mutable,
     });
     if (ins.error) {
+      // SEC-07: raw Postgres text stays in the server log, keyed by entry.
+      console.error("sync push store failed:", entryId, ins.error.message);
       results.push({
         entryId,
         entityId,
         status: "failed",
-        error: ins.error.message,
+        error: "STORE_FAILED",
       });
       continue;
     }
@@ -670,11 +674,12 @@ async function push(
         .eq("entity_id", entityId)
         .eq("apply_status", "PENDING");
       if (up.error) {
+        console.error("sync push refresh failed:", entryId, up.error.message);
         results.push({
           entryId,
           entityId,
           status: "failed",
-          error: up.error.message,
+          error: "STORE_FAILED",
         });
         continue;
       }
@@ -696,13 +701,19 @@ async function push(
     });
     if (error) {
       // The entries are safely stored; report them retryable so the client
-      // keeps its outbox until the apply path works again.
+      // keeps its outbox until the apply path works again. SEC-07: the raw
+      // database error is logged, never returned.
+      console.error(
+        "sync push apply failed:",
+        staged.map((s) => s.entryId).join(","),
+        error.message,
+      );
       for (const s of staged) {
         results.push({
           entryId: s.entryId,
           entityId: s.entityId,
           status: "failed",
-          error: error.message,
+          error: "APPLY_FAILED",
         });
       }
     } else {
@@ -749,13 +760,18 @@ async function push(
   // decided void request is staged as data only: pos_sync_apply inserts the
   // sale as COMPLETED and the request as PENDING, and the authoritative
   // transition must arrive through pos-api's JWT-authenticated actions.
-  const anyFailed = results.some((r) => r.status === "failed");
+  // SYNC-05: the request itself was valid, so the answer is ok:true and the
+  // per-entry verdicts decide what the till does. A failed entry stays queued
+  // on the device and is retried; ok:false is kept for request-level errors
+  // only, because the device discards every verdict on ok:false and would
+  // resend the whole batch forever.
+  const failed = results.filter((r) => r.status === "failed").length;
   return json({
-    ok: !anyFailed,
+    ok: true,
     stored,
     deferred,
+    failed,
     results,
-    error: anyFailed ? "Some entries failed to store." : undefined,
   });
 }
 
@@ -1034,16 +1050,16 @@ async function pull(
       nextCursor = t === "stock_movements"
         ? { seq: String(last.cloud_seq) }
         : keys.length === 1
-          ? {
-            received_at: String(last.received_at),
-            [keys[0]]: String(last[keys[0]]),
-          }
-          : {
-            received_at: String(last.received_at),
-            k: Object.fromEntries(
-              keys.map((key) => [key, String(last[key])]),
-            ),
-          };
+        ? {
+          received_at: String(last.received_at),
+          [keys[0]]: String(last[keys[0]]),
+        }
+        : {
+          received_at: String(last.received_at),
+          k: Object.fromEntries(
+            keys.map((key) => [key, String(last[key])]),
+          ),
+        };
     }
   }
   return json({

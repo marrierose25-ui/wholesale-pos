@@ -83,9 +83,9 @@ link cannot drift to an aged-out build. After a deploy, tell testers to close **
 tab and reopen — the service worker serves the previous build until then.
 
 The active Supabase migration chain is `backend/supabase/migrations/`
-(see its README for ordering and cold-replay instructions). The SQL file
-`docs/supabase_pos_integrity.sql` is historical/superseded and MUST NOT be
-applied to a production project. Do not run bootstrap/reset SQL against a
+(see its README for ordering and cold-replay instructions). The old hand-run
+scripts under `docs/*.sql` were removed on 2026-12-13 and must not be
+restored from git history onto a production project. Do not run bootstrap/reset SQL against a
 populated customer database. Before upgrading an existing project, verify its
 recorded migration history and follow the documented production migration-repair
 procedure. Smoke-test a deployment (read-only) with:

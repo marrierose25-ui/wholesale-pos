@@ -368,6 +368,162 @@ Deno.test("inventory sale response reports applied stock and preserves store", a
   assertEquals((rpc.params.p_items as Row[])[0].stock_store_id, "direct");
 });
 
+Deno.test("web sale on an auto-picklist store creates the warehouse list once", async () => {
+  const db = createMockDb(baseSeed());
+  const body = {
+    sale: {
+      id: "sale-auto-1",
+      receipt_number: "REC-AUTO-1",
+      payment_method: "CASH",
+      shift_id: "shift-1",
+    },
+    items: [
+      {
+        id: "line-auto-1",
+        product_id: "sugar",
+        stock_store_id: "direct",
+        product_name_snapshot: "Sugar",
+        quantity_text: "2",
+        billing_quantity_milliunits: 2000,
+        unit_price_snapshot_minor_units: 10500,
+        line_total_minor_units: 21000,
+      },
+      {
+        id: "line-manual-1",
+        product_id: "rice",
+        stock_store_id: "warehouse",
+        product_name_snapshot: "Rice",
+        quantity_text: "1",
+        billing_quantity_milliunits: 1000,
+        unit_price_snapshot_minor_units: 5000,
+        line_total_minor_units: 5000,
+      },
+    ],
+  };
+  const first = await call(db, "insert_sale", body);
+  assertEquals(first.status, 200);
+  const lists = db.table("picklists");
+  assertEquals(lists.length, 1);
+  assertEquals(lists[0].id, "auto:sale-auto-1");
+  assertEquals(lists[0].sale_id, "sale-auto-1");
+  assertEquals(lists[0].customer_id, CID);
+  assertEquals(lists[0].status, "PENDING");
+  assertEquals(lists[0].created_by, CASHIER_ID);
+  assertEquals(lists[0].customer_name, "Walk-in customer");
+  const items = db.table("picklist_items");
+  // Only the line from the auto-picklist store is picked.
+  assertEquals(items.length, 1);
+  assertEquals(items[0].id, "auto:line-auto-1");
+  assertEquals(items[0].picklist_id, "auto:sale-auto-1");
+  assertEquals(items[0].requested_qty, 2);
+  assertEquals(items[0].taken_qty, 0);
+  assertEquals(items[0].unit, "Kg");
+  assertEquals(items[0].line_total_minor_units, 21000);
+
+  // A retried insert_sale (same sale id) must not make a second list.
+  const retry = await call(db, "insert_sale", body);
+  assertEquals(retry.status, 200);
+  assertEquals(retry.json.duplicate, true);
+  assertEquals(db.table("picklists").length, 1);
+  assertEquals(db.table("picklist_items").length, 1);
+});
+
+Deno.test("web auto-picklist labels pack units like the native till", async () => {
+  const db = createMockDb(baseSeed());
+  db.table("pos_products").push({
+    id: "soap",
+    customer_id: CID,
+    name: "Soap",
+    unit: "Carton",
+    pack_units_json: JSON.stringify([
+      { unit: "Piece", factor_milliunits: 12000 },
+    ]),
+    deleted_at: null,
+  });
+  const result = await call(db, "insert_sale", {
+    sale: {
+      id: "sale-auto-2",
+      receipt_number: "REC-AUTO-2",
+      payment_method: "CASH",
+      shift_id: "shift-1",
+      customer_name: "Abebe",
+    },
+    items: [
+      {
+        // 12 Piece billed in pieces: picked as 12 Piece, not 12 Carton.
+        id: "line-pieces",
+        product_id: "soap",
+        stock_store_id: "direct",
+        product_name_snapshot: "Soap",
+        quantity_text: "12",
+        billing_quantity_milliunits: 12000,
+        unit_factor_milliunits: 1000,
+        unit_price_snapshot_minor_units: 100,
+        line_total_minor_units: 1200,
+      },
+      {
+        // 1.5 Carton: converted to 18 Piece.
+        id: "line-cartons",
+        product_id: "soap",
+        stock_store_id: "direct",
+        product_name_snapshot: "Soap",
+        quantity_text: "1.5",
+        billing_quantity_milliunits: 1500,
+        unit_factor_milliunits: 12000,
+        unit_price_snapshot_minor_units: 1200,
+        line_total_minor_units: 1800,
+      },
+      {
+        // 2 Carton billed whole: picked as 2 Carton.
+        id: "line-whole",
+        product_id: "soap",
+        stock_store_id: "direct",
+        product_name_snapshot: "Soap",
+        quantity_text: "2",
+        billing_quantity_milliunits: 2000,
+        unit_factor_milliunits: 12000,
+        unit_price_snapshot_minor_units: 1200,
+        line_total_minor_units: 2400,
+      },
+    ],
+  });
+  assertEquals(result.status, 200);
+  assertEquals(db.table("picklists")[0].customer_name, "Abebe");
+  const byId = new Map(
+    db.table("picklist_items").map((i) => [i.id as string, i]),
+  );
+  assertEquals(byId.get("auto:line-pieces")?.requested_qty, 12);
+  assertEquals(byId.get("auto:line-pieces")?.unit, "Piece");
+  assertEquals(byId.get("auto:line-cartons")?.requested_qty, 18);
+  assertEquals(byId.get("auto:line-cartons")?.unit, "Piece");
+  assertEquals(byId.get("auto:line-whole")?.requested_qty, 2);
+  assertEquals(byId.get("auto:line-whole")?.unit, "Carton");
+});
+
+Deno.test("web sale on a store without auto-picklist makes no list", async () => {
+  const db = createMockDb(baseSeed());
+  const result = await call(db, "insert_sale", {
+    sale: {
+      id: "sale-auto-3",
+      receipt_number: "REC-AUTO-3",
+      payment_method: "CASH",
+      shift_id: "shift-1",
+    },
+    items: [{
+      id: "line-wh",
+      product_id: "rice",
+      stock_store_id: "warehouse",
+      product_name_snapshot: "Rice",
+      quantity_text: "1",
+      billing_quantity_milliunits: 1000,
+      unit_price_snapshot_minor_units: 5000,
+      line_total_minor_units: 5000,
+    }],
+  });
+  assertEquals(result.status, 200);
+  assertEquals(db.table("picklists").length, 0);
+});
+
 Deno.test("preserved sale with rejected stock returns an explicit conflict", async () => {
   const db = createMockDb(baseSeed(), {
     pos_create_sale: () => ({

@@ -14,6 +14,8 @@ import {
   usernamesById,
 } from "../../shared/helpers.ts";
 
+import { createAutoPicklistForSale } from "./auto_picklist.ts";
+
 export { shopDay } from "../../shared/helpers.ts";
 
 export async function insertSale(db: any, ctx: Ctx, body: any) {
@@ -67,6 +69,9 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
   });
   if (error) return rpcFailure(error.message);
   const res = typeof data === "string" ? JSON.parse(data) : (data ?? {});
+  // The sale is committed (even a preserved CONFLICT one), so the warehouse
+  // gets its pick list the same way a native till makes one.
+  await createAutoPicklistForSale(db, ctx, str(res.id));
   const inventoryStatus = String(res.inventory_status ?? "MANUAL");
   if (
     inventoryStatus === "CONFLICT" || inventoryStatus === "UNRECONCILED"
@@ -92,6 +97,34 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
     duplicate: res.duplicate === true,
     inventory_status: inventoryStatus,
     conflict_ids: res.conflict_ids ?? [],
+  });
+}
+
+/**
+ * WEB-01: after a timed-out insert_sale the till cannot tell whether the
+ * server committed. It asks once by the sale id it sent; the answer says only
+ * whether that sale exists (id, receipt, status), so a till with just the
+ * `pos` tick learns nothing beyond the sale it just tried to record.
+ */
+export async function getSale(db: any, ctx: Ctx, body: any) {
+  const saleId = str(body.sale_id);
+  if (!saleId) {
+    return json({ ok: false, error: "Sale id required." }, 400);
+  }
+  const { data, error } = await db.from("sales")
+    .select("id, receipt_number, status")
+    .eq("customer_id", ctx.customerId)
+    .eq("id", saleId)
+    .limit(1);
+  if (error) return rpcFailure(error.message);
+  const row = Array.isArray(data) ? data[0] : null;
+  if (!row) return json({ ok: true, found: false });
+  return json({
+    ok: true,
+    found: true,
+    id: row.id,
+    receipt_number: row.receipt_number,
+    status: row.status,
   });
 }
 
@@ -174,6 +207,33 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
   });
 }
 
+// Owner decision 2026-12-13 (migration 20270109): voiding a credit sale the
+// customer already partly repaid refunds the excess. The server refunds only
+// after the caller confirmed: without `refund_confirmed: true` it answers 409
+// REFUND_REQUIRED with the amount, so the UI can ask the owner first.
+async function refundNeedsConfirmation(
+  db: any,
+  ctx: Ctx,
+  saleId: string,
+  body: any,
+): Promise<Response | null> {
+  if (body?.refund_confirmed === true) return null;
+  const { data, error } = await db.rpc("pos_void_refund_amount", {
+    p_customer: ctx.customerId,
+    p_sale_id: saleId,
+  });
+  if (error) throw new Error(error.message);
+  const amount = Number(data ?? 0);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  return json({
+    ok: false,
+    code: "REFUND_REQUIRED",
+    refund_minor_units: amount,
+    error:
+      "The customer already repaid part of this sale. Confirm the refund to void it.",
+  }, 409);
+}
+
 export async function voidSale(db: any, ctx: Ctx, body: any) {
   const reason = str(body.reason);
   if (!reason || reason.length > 240) {
@@ -181,6 +241,8 @@ export async function voidSale(db: any, ctx: Ctx, body: any) {
   }
   const saleId = String(body.sale_id ?? "");
   if (!saleId) return json({ ok: false, error: "Sale not found." }, 404);
+  const needsRefund = await refundNeedsConfirmation(db, ctx, saleId, body);
+  if (needsRefund) return needsRefund;
   const { error } = await db.rpc("pos_void_sale", {
     p_customer: ctx.customerId,
     p_user: ctx.userId,
@@ -287,6 +349,21 @@ export async function decideVoid(
 ) {
   const requestId = String(body.request_id ?? "");
   if (!requestId) return json({ ok: false, error: "Request not found." }, 404);
+  if (decision === "APPROVED") {
+    const { data: req, error: reqErr } = await db.from("void_requests")
+      .select("sale_id").eq("customer_id", ctx.customerId)
+      .eq("id", requestId).maybeSingle();
+    if (reqErr) throw new Error(reqErr.message);
+    if (req?.sale_id) {
+      const needsRefund = await refundNeedsConfirmation(
+        db,
+        ctx,
+        String(req.sale_id),
+        body,
+      );
+      if (needsRefund) return needsRefund;
+    }
+  }
   const fn = decision === "APPROVED" ? "pos_approve_void" : "pos_reject_void";
   const { error } = await db.rpc(fn, {
     p_customer: ctx.customerId,

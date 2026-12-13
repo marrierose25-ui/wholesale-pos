@@ -655,4 +655,25 @@ void main() {
       expect(c.createdAt, isNotNull);
     });
   });
+
+  group('Product unit chain (MU-06)', () {
+    Product tiny() => Product(
+      id: 'p1',
+      name: 'Bead',
+      code: 'B1',
+      unit: 'Bag',
+      sellingPriceMinorUnits: 1000,
+      packUnits: const [ProductPackUnit(unit: 'Bead', factorMilliunits: 0)],
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+
+    test('a vanishing factor is clamped so no level is worth zero', () {
+      expect(tiny().unitFactorMilliunitsAt(0), greaterThanOrEqualTo(1));
+    });
+
+    test('pricing a smaller unit of a tiny-factor product does not throw', () {
+      expect(() => tiny().priceForUnitIndex(1), returnsNormally);
+    });
+  });
 }

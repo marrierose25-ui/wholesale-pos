@@ -97,7 +97,7 @@ if (-not $has.ok) {
     Write-Host ""
     Write-Host "STOPPED: has_users failed. Most likely causes: the function is not deployed" -ForegroundColor Red
     Write-Host "         (404 NOT_FOUND), the activation code is unknown/revoked, or the" -ForegroundColor Red
-    Write-Host "         schema (docs/supabase_pos_users.sql) has not been applied." -ForegroundColor Red
+    Write-Host "         schema (backend/supabase/migrations/) has not been applied." -ForegroundColor Red
     exit 2
 }
 

@@ -18,7 +18,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | -------- | -------- | -------------- | --------- |
 | `list_products` | POST | POS | Paginated catalogue; POS-only rows omit purchase price |
 | `save_product` | POST | INVENTORY | Upsert product |
-| `update_product` | POST | INVENTORY | Partial update |
+| `update_product` | POST | INVENTORY | Partial update; sent `pack_units_json` goes through `pos_update_product_unit_chain`, which keeps the biggest-unit count of stocked products via ledger adjustments (409 while an open stocktake lists the product) |
 | `deactivate_product` | POST | INVENTORY | Deactivate product |
 | `reactivate_product` | POST | INVENTORY | Reactivate product |
 
@@ -37,10 +37,49 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | `save_product_image` | POST | INVENTORY | Save a product image (v34: composite PK customer_id,product_id,image_id; up to 5 images; hero mirrors image_id onto products.image_id) |
 | `list_inventory_conflicts` | POST | OWNER_ONLY | List persisted inventory conflicts |
 | `resolve_inventory_conflict` | POST | OWNER_ONLY | Record an audited reconciliation decision |
+| `stock_adjust` | POST | INVENTORY | Post a signed adjustment (`ADJUSTMENT_IN/OUT`) for one store and product; returns the operation aggregate |
+| `stock_transfer` | POST | INVENTORY | Move stock between two live stores (`TRANSFER_OUT` + `TRANSFER_IN`, destination row created when needed) |
+| `stocktake_start` | POST | INVENTORY | Open a DRAFT stocktake; each line snapshots the live on-hand |
+| `stocktake_confirm` | POST | INVENTORY | Post a DRAFT stocktake through `pos_confirm_stocktake` (refused with 409 when stock moved after the count; a retry of a posted one is a no-op) |
+| `stocktake_cancel` | POST | INVENTORY | Cancel a DRAFT stocktake |
+| `list_stock_movements` | POST | INVENTORY | Movement ledger, newest first, with sale context; filters store/product/kind/from/to, `offset` + `limit` (max 500) |
+| `list_stock_operations` | POST | INVENTORY | Stock operations with their lines and movements (max 200) |
+| `list_low_stock` | POST | INVENTORY | Products at or below their reorder threshold, per live store |
+
+Web stock operations (web/app parity, 2026-12-13): the write actions build
+the same `{stock_operation, stocktake_lines, stock_movements}` aggregate a
+native till pushes and post it through `pos_apply_stock_operation` in one
+statement, so the browser and the app share one ledger writer and the same
+rules and messages as `SqfliteStockOperationsRepository`.
 
 Store eligibility is fail-closed: `stores.pos_direct_deduction` defaults to false,
 and store names, IDs, and balances are never used to infer warehouse behavior.
 The two lookup actions grant no catalogue, stock, or store-management capability.
+
+## Procurement Module
+
+| Action | Method | Auth | Description |
+| -------- | -------- | ------ | ------------- |
+| `list_suppliers` | POST | INVENTORY or PURCHASED | Suppliers by name; `query` matches name/phone/contact, `include_archived` |
+| `get_supplier` | POST | INVENTORY or PURCHASED | One supplier (404 when missing) |
+| `save_supplier` | POST | INVENTORY | Create (no `id`) or edit a supplier through `pos_web_save_supplier`: unique name, no edits while archived |
+| `set_supplier_archived` | POST | INVENTORY | Archive or unarchive a supplier |
+| `list_purchase_orders` | POST | INVENTORY or PURCHASED | Orders with lines, newest submitted/created first; filters `supplier_id`, `status`, `offset` + `limit` (max 500) |
+| `get_purchase_order` | POST | INVENTORY or PURCHASED | One order with its lines |
+| `save_purchase_order` | POST | INVENTORY | Create a DRAFT (no `id`) or restate a DRAFT's header and lines through `pos_web_save_purchase_order`; a product that stays keeps its line id |
+| `submit_purchase_order` | POST | INVENTORY | DRAFT to ORDERED (needs at least one line) |
+| `cancel_purchase_order` | POST | INVENTORY | Cancel any order that is not cancelled or fully received; optional `reason` is audited |
+| `post_purchase_receipt` | POST | INVENTORY | Receive order lines into a store through `pos_apply_purchase_receipt`; quantities convert through the product's unit chain; without `receipt_id` the native idempotency key is derived, so a retry returns the first receipt |
+| `list_purchase_receipts` | POST | INVENTORY or PURCHASED | Receipts with lines; filters `id`, `order_id`, `store_id` |
+| `create_direct_purchase` | POST | INVENTORY | Buy-and-stock with no supplier or order through `pos_apply_direct_purchase`; a retry with the same `purchase_id` returns the stored purchase |
+| `list_direct_purchases` | POST | INVENTORY or PURCHASED | Direct purchases with lines, newest first |
+| `get_direct_purchase` | POST | INVENTORY or PURCHASED | One direct purchase (`purchase: null` when missing) |
+
+Web procurement (web/app parity, 2026-12-13): suppliers and purchase orders
+are written by the `pos_web_*` functions (migration 20270112), which hold the
+rules and messages of the native repositories in one transaction. Receipts and
+direct purchases build the aggregate a native till pushes and call the same
+apply functions as sync, so stock moves through the one ledger writer.
 
 ## Sales Module
 
@@ -49,16 +88,25 @@ The two lookup actions grant no catalogue, stock, or store-management capability
 | `insert_sale` | POST | POS | Record a sale; inventory lines deduct atomically |
 | `search_sales` | POST | HISTORY / REGISTER_HISTORY | Filtered history query |
 | `next_receipt_number` | POST | POS | Atomic counter increment |
-| `void_sale` | POST | OWNER_ONLY | Finalize void and restore original-store stock once |
+| `void_sale` | POST | OWNER_ONLY | Finalize void and restore original-store stock once. If the customer already repaid part of a credit sale, answers 409 `REFUND_REQUIRED` with `refund_minor_units` until `refund_confirmed: true` is sent; then the excess is refunded (20270109) |
 | `request_void` | POST | POS / HISTORY / REGISTER_HISTORY | Cashier submits void request |
 | `list_void_requests` | POST | OWNER_ONLY | Hydrated pending requests for owner |
-| `approve_void` | POST | OWNER_ONLY | Approve request and restore stock |
+| `approve_void` | POST | OWNER_ONLY | Approve request and restore stock; same `refund_confirmed` rule as `void_sale` |
 | `reject_void` | POST | OWNER_ONLY | Reject request without stock changes |
 
 `insert_sale` reports `inventory_status` as `MANUAL`, `APPLIED`, `CONFLICT`,
 or `UNRECONCILED`. If the sale was preserved but its stock deduction was rejected
 or remains incomplete, the response is HTTP 409 with the sale `id` and durable
 `conflict_ids`; callers must not report inventory synchronization as successful.
+
+Web/app parity (2026-12-13): after the sale commits, `insert_sale` writes the
+same automatic warehouse picklist a native till makes when a line deducts from
+a store with `auto_picklist` on (`modules/sales/auto_picklist.ts`). The list id
+is `auto:<sale id>` and each line `auto:<sale item id>`, so a retried call adds
+nothing; quantities and unit labels follow the native rule (a whole number of
+billed units keeps the billed unit, a fraction becomes the smallest unit
+rounded up). A failure to write the list is logged and never undoes the sale.
+Native sales arrive through `sync` with the list the till already made.
 
 ## Credit Module
 
@@ -155,6 +203,7 @@ the drawer leg on.
 | -------- | ------ | ------------ | ------- |
 | `list_devices` | POST | OWNER_ONLY | List device seats |
 | `deactivate_device` | POST | OWNER_ONLY | Revoke a device seat |
+| `reactivate_device` | POST | OWNER_ONLY | Reactivate a deactivated device (the activation code alone cannot) |
 
 ---
 
@@ -164,7 +213,8 @@ the drawer leg on.
 | -------- | ------ | -------------------- | ------------ | ----- |
 | auth | 4 | 1 | 0 | 5 |
 | catalog | 0 | 5 | 0 | 5 |
-| inventory | 0 | 9 | 2 | 11 |
+| inventory | 0 | 23 | 2 | 25 |
+| procurement | 0 | 14 | 0 | 14 |
 | sales | 0 | 4 | 4 | 8 |
 | register | 0 | 9 | 0 | 9 |
 | finance | 0 | 14 | 0 | 14 |
@@ -173,7 +223,7 @@ the drawer leg on.
 | reporting | 0 | 4 | 0 | 4 |
 | users | 0 | 1 | 6 | 7 |
 | licensing | 0 | 0 | 2 | 2 |
-| **Total** | **4** | **63** | **15** | **82** |
+| **Total** | **4** | **91** | **15** | **110** |
 
 OWNER_ONLY actions reject non-owner roles with HTTP 403 `"Owner access required."`.
 POS, INVENTORY, and the other uppercase labels denote feature gates rather than

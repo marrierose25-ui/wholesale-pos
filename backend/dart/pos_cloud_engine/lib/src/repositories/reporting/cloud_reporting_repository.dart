@@ -82,6 +82,7 @@ class CloudReportingRepository implements ReportingRepository {
         'total_qty_milliunits': (row['qty'] as num?)?.toInt() ?? 0,
         'line_count': (row['lines'] as num?)?.toInt() ?? 0,
         'total_revenue': (row['revenue'] as num?)?.toInt() ?? 0,
+        'unit': row['unit'] as String?,
       };
     }).toList();
   }

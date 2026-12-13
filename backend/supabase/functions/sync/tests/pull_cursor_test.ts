@@ -132,16 +132,13 @@ class RecordingDb {
 
   /** The `.or(...)` expression captured for [table], or null. */
   orExpr(table: string): string | null {
-    const hit = this.calls.find((c) =>
-      c.table === table && c.method === "or"
-    );
+    const hit = this.calls.find((c) => c.table === table && c.method === "or");
     return hit ? String(hit.args[0]) : null;
   }
 
   orders(table: string): string[] {
-    return this.calls.filter((c) =>
-      c.table === table && c.method === "order"
-    ).map((c) => String(c.args[0]));
+    return this.calls.filter((c) => c.table === table && c.method === "order")
+      .map((c) => String(c.args[0]));
   }
 }
 
@@ -398,7 +395,7 @@ for (const id of SERVER_MINTED_IDS) {
 
 Deno.test("pull: injection-shaped id is quoted, never interpreted", async () => {
   const db = new RecordingDb();
-  const hostile = 'x),customer_id.neq.(y';
+  const hostile = "x),customer_id.neq.(y";
   const { status } = await pull(db, "users", {
     cursor: { received_at: "2026-11-01T00:00:00Z", id: hostile },
   });

@@ -2,7 +2,7 @@
 
 Licenses use `base64url(canonical-json).base64url(Ed25519-signature)`. Canonical JSON is UTF-8 compact JSON with every object key recursively sorted; arrays retain order. Version 1 payloads require `format`, `version`, `product`, `entitlements`, `issued_at`, and `expires_at`. `hardware_id` is optional; when present it is checked against the machine fingerprint (Windows WMI UUID, falling back to the hostname).
 
-Version 2 payloads (issued by the licensing Edge Function since Phase 17) additionally require `customer_id`, `activation_code`, and `device_fingerprint`. A v2 license is always bound to a specific device: on Windows the fingerprint is `sha256("win|" + motherboard UUID)`, on Android/iOS it is `sha256("and|<install_uuid>")` where the install_uuid is generated on first launch and stored in the app's SQLite `settings` table. `hardware_id` is not used in v2. The validator accepts both versions so existing `license.key` files keep working on shop PCs unchanged.
+Version 2 payloads (issued by the licensing Edge Function since Phase 17) additionally require `customer_id`, `activation_code`, and `device_fingerprint`. A v2 license is always bound to a specific device: on Windows the fingerprint is `sha256("win|" + motherboard UUID)`, on Android it is `sha256("and|<install_uuid>")` where the install_uuid is generated on first launch and stored in the app's SQLite `settings` table. `hardware_id` is not used in v2. The validator accepts both versions so existing `license.key` files keep working on shop PCs unchanged.
 
 The commercial workflow that surrounds v2 — issuing a code to a new buyer, managing their devices, handling a lost phone — is described under "Selling the app (v2 licensing)" further down this file.
 
@@ -47,7 +47,7 @@ Use `-` only for an intentionally unbound license. The tool refuses to overwrite
 
 Phones and tablets have no file system the user can drop a `license.key` next to, so mobile uses a **one-time activation code** instead. The code is the exact same signed token (`base64url(payload).base64url(signature)`) — only the delivery changes from "a file" to "a string the owner pastes once".
 
-- The activation screen shows a text box; whatever is entered is verified against the build-time public key with the identical Ed25519 path as desktop, and on success is persisted in the app's `settings` table (which lives in app-private storage on Android/iOS, so it is not exported and survives restarts). Nothing is stored if verification fails.
+- The activation screen shows a text box; whatever is entered is verified against the build-time public key with the identical Ed25519 path as desktop, and on success is persisted in the app's `settings` table (which lives in app-private storage on Android, so it is not exported and survives restarts). Nothing is stored if verification fails.
 - Mobile licenses are normally **device-unbound** (no `hardware_id`), so the owner can activate any number of the business's own phones/tablets with codes you issue. A bound code still works but must match the device fingerprint.
 - Mint a copy-paste code for a phone (writes no file, prints the code):
 
@@ -81,7 +81,7 @@ Use this section once you want to hand Wholesale POS to another business. Your o
 
 The steps below were executed once and are complete; they are kept as a reference for rebuilding the environment or setting up a second project:
 
-1. **Supabase → SQL Editor.** Ran `docs/supabase_licensing.sql` — creates `customers`, `licenses`, `device_registrations`, `seat_vouchers`, `license_audit`, the `apply_seat_voucher` RPC, indexes, RLS with no public policies, and the `license_seat_usage` view (`security_invoker = true`). Note: the explicit `grant`/`alter owner` lines were removed from the file — Supabase default privileges already cover `service_role`, and the grants failed with `42501` because schema `public` is owned by `pg_database_owner` there.
+1. **Supabase → SQL Editor.** Ran `docs/supabase_licensing.sql` (that script was removed 2026-12-13; its objects are in `backend/supabase/migrations/20261030000000_production_baseline.sql`) — creates `customers`, `licenses`, `device_registrations`, `seat_vouchers`, `license_audit`, the `apply_seat_voucher` RPC, indexes, RLS with no public policies, and the `license_seat_usage` view (`security_invoker = true`). Note: the explicit `grant`/`alter owner` lines were removed from the file — Supabase default privileges already cover `service_role`, and the grants failed with `42501` because schema `public` is owned by `pg_database_owner` there.
 2. **Supabase → Edge Functions → create one named `licensing`.** Paste the whole of `supabase/functions/licensing/index.ts`. Uncheck "Confirm deployments manually" and "Verify JWT" (this function is authenticated by the (activation_code, device_fingerprint) pair the caller presents, not by a Supabase JWT — see the header comment in that file). Save and Deploy.
 3. **Supabase → Edge Functions → Settings → Add secrets**, three of them:
    - `LICENSE_SIGNING_SEED_B64URL` — the contents of `C:\Users\www\AppData\Local\WholesalePOS\Signing\owner-ed25519.key` (a 43-char base64url string). This is the SAME private key you already use with `generate_license.dart`. The Edge Function holds it as a runtime secret; it is never in the client or in Git.
@@ -115,10 +115,21 @@ Seat vouchers are retired. The `seat_vouchers` table and `apply_seat_voucher` RP
 The buyer does this themselves in **Settings → My devices** — the OWNER signs in with their cloud (pos-api) owner credentials (the same phone + password as the web app). A bare activation code or device fingerprint can no longer list or deactivate devices:
 
 - The screen lists every active device with a masked fingerprint and the device name; the caller's own row is marked "This device". Full fingerprints are never returned.
-- Tap **Deactivate** on the lost phone (a confirmation dialog explains access ends at next sync) → registration is revoked server-side.
+- Tap **Deactivate** on the lost phone (a confirmation dialog explains access ends at next sync) → registration is revoked server-side. Entering the activation code on that phone again is refused.
+- Deactivated devices are listed under **Deactivated devices** with a **Reactivate** button (owner only), for a device that turns up again.
 - On the replacement device, open the app → paste the same activation code on the activation screen → it registers as a new device. Unlimited devices means no seat needs freeing first.
 
 If the buyer lost their ONLY device and cannot reach Settings, use the Supabase dashboard (Table Editor → `device_registrations` filtered by `activation_code`), delete the stale row, then tell them to re-activate. This is the only support case that needs you.
+
+### Web / PWA: the shop code in the browser
+
+The browser build asks for the shop's activation code once and remembers it in
+`localStorage` (`pos.activation_code`) so staff only type their phone number
+and password afterwards. This is a deliberate convenience choice (owner
+decision, 2026-12-13). On a shared computer, the login screen's **Forget this
+shop** button (with a confirmation) erases the code and any saved session;
+the next visitor starts at the shop-code screen. The code alone cannot sign
+anyone in: a user's phone number and password are still required.
 
 ### What protects you against a buyer sharing the code
 
@@ -133,9 +144,11 @@ A full penetration test was run against the live licensing/sync backend (osv.dev
 Enforced invariants (all verified live):
 
 - **RLS default-deny everywhere.** No policies exist on any public table and `anon`/`authenticated` have `rolbypassrls = false`, so those roles read 0 rows from every licensing/mirror table. The licensing tables and the `license_seat_usage` view additionally `REVOKE ALL` from `anon`/`authenticated` as defense-in-depth.
+- **No table or function rights for `anon`/`authenticated` (SEC-02, migration 20270106).** The browser never holds a Supabase key, so every explicit grant to those roles in `public` is revoked and default privileges for new objects created by `postgres` stop granting them anything. New public functions must still follow the `REVOKE ALL ... FROM PUBLIC` + explicit `GRANT` convention, because the cluster-wide PUBLIC execute default is left alone.
+- **Revocation is sticky (SEC-01 A, migration 20270105).** `register_device` returns `device_revoked` for a fingerprint whose registrations are all revoked, and `activate_device` answers 403 with `code: DEVICE_REVOKED` and no license. The activation code alone never brings a deactivated till back; only the owner's `reactivate_device` action (`pos_reactivate_device`, service_role-only, same license-row lock) does. Licence-level revoked/expired checks are unchanged.
 - **Licensing RPCs are service_role-only.** `apply_seat_voucher` (legacy), `try_reserve_seat` (legacy), `register_device`, `rate_limit_hit`, and `rate_limit_reset` are `SECURITY DEFINER` (they run as `postgres` and skip RLS), so `EXECUTE` is revoked from `public, anon, authenticated` and granted only to `service_role`. They are never reachable via `/rest/v1/rpc/…` with an anon key — only the Edge Functions call them.
 - **Seat redemption is tenant-bound (legacy).** `apply_seat_voucher(p_voucher_code, p_activation_code)` only redeems a voucher whose parent `activation_code` equals the caller's; the action is deprecated and unreachable from the Edge Function.
-- **Activation is atomic.** `register_device` locks the license row (`SELECT … FOR UPDATE`) around the revoked/expired checks, the idempotent fingerprint refresh/reactivation, and the insert — there is no seat count anymore, and no non-transactional fallback path. A revocation racing an activation cannot mint a license for a revoked code.
+- **Activation is atomic.** `register_device` locks the license row (`SELECT … FOR UPDATE`) around the revoked/expired checks, the idempotent fingerprint refresh, the sticky-revocation refusal, and the insert — there is no seat count anymore, and no non-transactional fallback path. A revocation racing an activation cannot mint a license for a revoked code.
 - **Device management is owner-authenticated.** `list_devices`/`deactivate_device` on `pos-api` require a verified OWNER JWT (token-version checked); responses carry registration ids + masked fingerprints only, tenant scope comes from the JWT's `customer_id`, and self-deactivation is refused server-side.
 - **Public endpoints are durably rate-limited.** Activation, owner login, owner bootstrap, and activation-code probes go through `rate_limit_hit`/`rate_limit_reset` — Postgres-backed fixed-window counters keyed by HMAC digests (no raw codes, usernames, or IPs stored), returning HTTP 429 with `retry_after_seconds`.
 - **The sync gateway authenticates cryptographically.** Ed25519 signature, embedded expiry, license-row revocation, and an active registered seat are all checked per request; `customer_id` is taken only from the verified payload (a client cannot write into another tenant's partition); PostgREST parameterisation neutralises injection in pushed values.

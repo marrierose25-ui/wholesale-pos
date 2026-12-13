@@ -1212,4 +1212,177 @@ void main() {
       await db.close();
     });
   });
+
+  group('Schema v43 — outbox backoff columns (SYNC-06)', () {
+    test('a v42 outbox gains the columns and keeps its rows', () async {
+      var db = await LocalDatabase.openAt(dbPath);
+      // Rebuild sync_outbox exactly as v42 shipped it.
+      await db.execute('DROP TABLE sync_outbox');
+      await db.execute('''
+        CREATE TABLE sync_outbox (
+          id TEXT PRIMARY KEY,
+          entity_type TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          operation TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          synced_at TEXT,
+          status TEXT NOT NULL DEFAULT 'pending',
+          last_error TEXT,
+          quarantined_at TEXT
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX sync_outbox_pending ON sync_outbox(synced_at)',
+      );
+      await db.insert('sync_outbox', {
+        'id': 'ob-1',
+        'entity_type': 'sale',
+        'entity_id': 'sale-1',
+        'operation': 'upsert',
+        'payload': '{"sale":{"id":"sale-1"}}',
+        'created_at': '2026-01-01T09:00:00.000',
+      });
+      await db.execute('PRAGMA user_version = 42');
+      await db.close();
+
+      db = await LocalDatabase.openAt(dbPath);
+      final version = await db.rawQuery('PRAGMA user_version');
+      expect(version.first.values.first, LocalDatabase.schemaVersion);
+      final cols = (await db.rawQuery('PRAGMA table_info(sync_outbox)'))
+          .map((c) => c['name'])
+          .toSet();
+      expect(cols, containsAll(['next_attempt_at', 'attempt_count']));
+      final indexes = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='index' "
+        "AND tbl_name='sync_outbox'",
+      )).map((r) => r['name']).toSet();
+      expect(indexes, contains('sync_outbox_next_attempt'));
+      final row = (await db.query('sync_outbox')).single;
+      expect(row['id'], 'ob-1');
+      expect(row['attempt_count'], 0);
+      expect(row['next_attempt_at'], isNull);
+      expect(await SqfliteSyncOutboxRepository(db).pendingCount(), 1);
+      await db.close();
+    });
+
+    test('running v43 again changes nothing', () async {
+      var db = await LocalDatabase.openAt(dbPath);
+      await db.execute('PRAGMA user_version = 42');
+      await db.close();
+      db = await LocalDatabase.openAt(dbPath);
+      final cols = await db.rawQuery('PRAGMA table_info(sync_outbox)');
+      expect(cols.where((c) => c['name'] == 'attempt_count'), hasLength(1));
+      await db.close();
+    });
+  });
+
+  group('Schema v44 — void refunds in credit_repayments', () {
+    test('a v43 table is rebuilt, keeps its rows and accepts refunds', () async {
+      var db = await LocalDatabase.openAt(dbPath);
+      final now = DateTime.now().toIso8601String();
+      await db.insert('users', {
+        'id': 'u-1',
+        'username': 'owner',
+        'password_hash': 'x',
+        'salt': 'x',
+        'role': 'OWNER',
+        'created_at': now,
+      });
+      await db.insert('pos_customers', {
+        'id': 'c-1',
+        'name': 'Abebe',
+        'created_at': now,
+      });
+      // Rebuild credit_repayments exactly as v36-v43 shipped it.
+      await db.execute('DROP TABLE credit_repayments');
+      await db.execute('''
+        CREATE TABLE credit_repayments (
+          id TEXT PRIMARY KEY,
+          customer_id TEXT NOT NULL,
+          cash_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_units >= 0),
+          bank_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (bank_minor_units >= 0),
+          note TEXT,
+          shift_id TEXT,
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(customer_id) REFERENCES pos_customers(id),
+          FOREIGN KEY(shift_id) REFERENCES shifts(id),
+          FOREIGN KEY(created_by) REFERENCES users(id),
+          CHECK (cash_minor_units + bank_minor_units > 0)
+        )
+      ''');
+      await db.execute(
+        'CREATE INDEX credit_repayments_customer_id '
+        'ON credit_repayments(customer_id)',
+      );
+      await db.insert('credit_repayments', {
+        'id': 'rep-1',
+        'customer_id': 'c-1',
+        'cash_minor_units': 700,
+        'bank_minor_units': 300,
+        'created_by': 'u-1',
+        'created_at': now,
+      });
+      await db.execute('PRAGMA user_version = 43');
+      await db.close();
+
+      db = await LocalDatabase.openAt(dbPath);
+      final version = await db.rawQuery('PRAGMA user_version');
+      expect(version.first.values.first, LocalDatabase.schemaVersion);
+      final row = (await db.query('credit_repayments')).single;
+      expect(row['id'], 'rep-1');
+      expect(row['cash_minor_units'], 700);
+      expect(row['bank_minor_units'], 300);
+      final sql = (await db.rawQuery(
+        "SELECT sql FROM sqlite_master WHERE name = 'credit_repayments'",
+      )).single['sql'] as String;
+      expect(sql.trim(), LocalDatabase.creditRepaymentsDdl.trim());
+      final indexes = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='index' "
+        "AND tbl_name='credit_repayments'",
+      )).map((r) => r['name']).toSet();
+      expect(indexes, contains('credit_repayments_customer_id'));
+      final leftovers = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE name = 'credit_repayments_v43'",
+      );
+      expect(leftovers, isEmpty);
+
+      // A refund row is accepted; a negative ordinary collection is not.
+      await db.insert('credit_repayments', {
+        'id': 'refund:sale-1',
+        'customer_id': 'c-1',
+        'cash_minor_units': -500,
+        'bank_minor_units': 0,
+        'created_by': 'u-1',
+        'created_at': now,
+      });
+      await expectLater(
+        db.insert('credit_repayments', {
+          'id': 'rep-negative',
+          'customer_id': 'c-1',
+          'cash_minor_units': -500,
+          'bank_minor_units': 0,
+          'created_by': 'u-1',
+          'created_at': now,
+        }),
+        throwsA(isA<DatabaseException>()),
+      );
+      final fk = await db.rawQuery('PRAGMA foreign_key_check');
+      expect(fk, isEmpty);
+      await db.close();
+    });
+
+    test('running v44 again changes nothing', () async {
+      var db = await LocalDatabase.openAt(dbPath);
+      await db.execute('PRAGMA user_version = 43');
+      await db.close();
+      db = await LocalDatabase.openAt(dbPath);
+      final sql = (await db.rawQuery(
+        "SELECT sql FROM sqlite_master WHERE name = 'credit_repayments'",
+      )).single['sql'] as String;
+      expect(sql.trim(), LocalDatabase.creditRepaymentsDdl.trim());
+      await db.close();
+    });
+  });
 }

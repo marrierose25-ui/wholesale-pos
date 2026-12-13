@@ -153,7 +153,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     String type,
     int amount,
     String reason, {
-    String? userId,
+    required String userId,
     String? photo,
   }) async {
     if (amount <= 0) throw Exception('Movement amount must be positive.');
@@ -175,17 +175,15 @@ class SqfliteShiftRepository implements ShiftRepository {
       if (shifts.isEmpty) {
         throw Exception('Cash movement requires an open shift.');
       }
-      if (userId != null) {
-        final users = await txn.query(
-          'users',
-          columns: ['is_active'],
-          where: 'id = ?',
-          whereArgs: [userId],
-          limit: 1,
-        );
-        if (users.isEmpty || users.first['is_active'] != 1) {
-          throw Exception('An active user is required.');
-        }
+      final users = await txn.query(
+        'users',
+        columns: ['is_active'],
+        where: 'id = ?',
+        whereArgs: [userId],
+        limit: 1,
+      );
+      if (users.isEmpty || users.first['is_active'] != 1) {
+        throw Exception('An active user is required.');
       }
       final movementId = const Uuid().v4();
       final createdAt = DateTime.now().toIso8601String();

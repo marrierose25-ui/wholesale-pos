@@ -140,6 +140,45 @@ class StoresScreenState extends State<StoresScreen> {
     }
   }
 
+  Widget _storeToggles(Store store) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'POS deduct',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 11),
+            ),
+            Switch(
+              value: store.posDirectDeduction,
+              onChanged: (value) => _setPosDeduction(store, value),
+              activeThumbColor: AppDesign.accent,
+            ),
+          ],
+        ),
+        if (store.posDirectDeduction) ...[
+          const SizedBox(height: 4),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Auto picklist',
+                style: TextStyle(color: AppDesign.textLo, fontSize: 11),
+              ),
+              Switch(
+                value: store.autoPicklist,
+                onChanged: (value) => _setAutoPicklist(store, value),
+                activeThumbColor: AppDesign.accent,
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
   Future<void> _deleteStore(Store store) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -335,110 +374,82 @@ class StoresScreenState extends State<StoresScreen> {
                           border: Border.all(color: AppDesign.stroke),
                           boxShadow: AppDesign.cardShadow(),
                         ),
-                        child: Row(
-                          children: [
-                            IconChip(icon: CupertinoIcons.bag, size: 40),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    store.name,
-                                    style: TextStyle(
-                                      color: AppDesign.textHi,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    [
-                                      stocked == 0
-                                          ? 'Empty'
-                                          : '$stocked '
-                                                'product${stocked == 1 ? '' : 's'} stocked',
-                                      store.posDirectDeduction
-                                          ? 'POS deducts stock'
-                                          : 'No automatic POS deduction',
-                                      store.autoPicklist
-                                          ? 'Auto picklist'
-                                          : '',
-                                    ].where((s) => s.isNotEmpty).join(' · '),
-                                    style: TextStyle(
-                                      color: AppDesign.textLo,
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (widget.canManagePosDeduction)
-                              Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
+                        // On a narrow phone the switches move under the store
+                        // name instead of squeezing it off the card.
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final narrow =
+                                constraints.maxWidth <
+                                MediaQuery.textScalerOf(context).scale(300);
+                            final row = Row(
+                              children: [
+                                IconChip(icon: CupertinoIcons.bag, size: 40),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        'POS deduct',
+                                        store.name,
+                                        style: TextStyle(
+                                          color: AppDesign.textHi,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        [
+                                          stocked == 0
+                                              ? 'Empty'
+                                              : '$stocked '
+                                                    'product${stocked == 1 ? '' : 's'} stocked',
+                                          store.posDirectDeduction
+                                              ? 'POS deducts stock'
+                                              : 'No automatic POS deduction',
+                                          store.autoPicklist
+                                              ? 'Auto picklist'
+                                              : '',
+                                        ].where((s) => s.isNotEmpty).join(' · '),
                                         style: TextStyle(
                                           color: AppDesign.textLo,
                                           fontSize: 11,
                                         ),
                                       ),
-                                      Switch(
-                                        value: store.posDirectDeduction,
-                                        onChanged: (value) =>
-                                            _setPosDeduction(store, value),
-                                        activeThumbColor: AppDesign.accent,
-                                      ),
                                     ],
                                   ),
-                                  if (store.posDirectDeduction) ...[
-                                    const SizedBox(height: 4),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          'Auto picklist',
-                                          style: TextStyle(
-                                            color: AppDesign.textLo,
-                                            fontSize: 11,
-                                          ),
-                                        ),
-                                        Switch(
-                                          value: store.autoPicklist,
-                                          onChanged: (value) =>
-                                              _setAutoPicklist(store, value),
-                                          activeThumbColor: AppDesign.accent,
-                                        ),
-                                      ],
+                                ),
+                                if (widget.canManagePosDeduction && !narrow)
+                                  _storeToggles(store),
+                                Tooltip(
+                                  message: deletable ? 'Delete store' : 'Remove all stock before deleting (zero is okay)',
+                                  child: Pressable(
+                                    onTap: deletable
+                                        ? () => _deleteStore(store)
+                                        : null,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: Icon(
+                                        CupertinoIcons.trash,
+                                        size: 18,
+                                        color: deletable
+                                            ? AppDesign.danger
+                                            : AppDesign.textFaint,
+                                      ),
                                     ),
-                                  ],
-                                ],
-                              ),
-                            Tooltip(
-                              message: deletable
-                                  ? 'Delete store'
-                                  : 'Remove all stock before deleting (zero is okay)',
-                              child: Pressable(
-                                onTap: deletable
-                                    ? () => _deleteStore(store)
-                                    : null,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(8),
-                                  child: Icon(
-                                    CupertinoIcons.trash,
-                                    size: 18,
-                                    color: deletable
-                                        ? AppDesign.danger
-                                        : AppDesign.textFaint,
                                   ),
                                 ),
-                              ),
-                            ),
-                          ],
+                              ],
+                            );
+                            if (!narrow || !widget.canManagePosDeduction) {
+                              return row;
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [row, _storeToggles(store)],
+                            );
+                          },
                         ),
                       );
                     },

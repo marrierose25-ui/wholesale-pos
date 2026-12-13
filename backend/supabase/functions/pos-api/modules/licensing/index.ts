@@ -93,7 +93,106 @@ export async function listDevices(
     is_self: (verifiedFp ?? selfFp).length > 0 &&
       r.device_fingerprint === (verifiedFp ?? selfFp),
   }));
-  return json({ ok: true, devices, active_devices: devices.length });
+  // SEC-01 (A): deactivated tills stay deactivated until the owner
+  // reactivates them, so the owner needs to see them. One entry per
+  // fingerprint (the most recent revocation) and only for fingerprints with
+  // no active registration.
+  const { data: revokedRows, error: revErr } = await db.from(
+    "device_registrations",
+  )
+    .select("id, activation_code, device_fingerprint, device_name, revoked_at")
+    .in("activation_code", codes).not("revoked_at", "is", null);
+  if (revErr) throw new Error(revErr.message);
+  const activeFps = new Set(
+    (regs ?? []).map((r: any) =>
+      `${r.activation_code}|${r.device_fingerprint}`
+    ),
+  );
+  const latest = new Map<string, any>();
+  for (const r of (revokedRows ?? []) as any[]) {
+    const key = `${r.activation_code}|${r.device_fingerprint}`;
+    if (activeFps.has(key)) continue;
+    const seen = latest.get(key);
+    if (!seen || String(r.revoked_at) > String(seen.revoked_at)) {
+      latest.set(key, r);
+    }
+  }
+  const deactivated = [...latest.values()]
+    .sort((a, b) => String(b.revoked_at).localeCompare(String(a.revoked_at)))
+    .map((r: any) => ({
+      id: r.id,
+      device_name: r.device_name,
+      fingerprint_masked: maskFingerprint(String(r.device_fingerprint ?? "")),
+      revoked_at: r.revoked_at,
+    }));
+  return json({
+    ok: true,
+    devices,
+    active_devices: devices.length,
+    deactivated_devices: deactivated,
+  });
+}
+
+// reactivate_device — owner-only. The only way a deactivated till gets back
+// in (SEC-01 A, migration 20270105): presenting the activation code again is
+// refused with DEVICE_REVOKED. The whole decision (tenant check, license
+// lock, deterministic row choice) runs in pos_reactivate_device.
+// Input:  { action, registration_id }
+// Output: { ok } | 404 unknown/foreign id | 409 already active |
+//         403 the shop's license itself is revoked
+export async function reactivateDevice(
+  db: any,
+  ctx: Ctx,
+  body: any,
+): Promise<Response> {
+  const registrationId = str(body.registration_id ?? body.device_id);
+  if (!registrationId || registrationId.length > MAX_FIELD_LEN) {
+    return json({ ok: false, error: "Missing fields" }, 400);
+  }
+  const { data, error } = await db.rpc("pos_reactivate_device", {
+    p_registration_id: registrationId,
+    p_customer_id: ctx.customerId,
+  });
+  if (error) {
+    // A malformed uuid is just an unknown id to the caller.
+    if (String(error.message ?? "").includes("uuid")) {
+      return json({ ok: false, error: "Device not found." }, 404);
+    }
+    throw new Error(error.message);
+  }
+  const r = (data ?? {}) as any;
+  switch (r.status) {
+    case "reactivated":
+      break;
+    case "already_active":
+      return json({ ok: false, error: "Device is already active." }, 409);
+    case "license_revoked":
+      return json({ ok: false, error: "License revoked." }, 403);
+    default:
+      return json({ ok: false, error: "Device not found." }, 404);
+  }
+  const { data: reg } = await db.from("device_registrations")
+    .select("activation_code, device_fingerprint, device_name")
+    .eq("id", r.registration_id ?? registrationId).maybeSingle();
+  if (reg) {
+    const { error: auditErr } = await db.from("license_audit").insert({
+      activation_code: reg.activation_code,
+      device_fingerprint: reg.device_fingerprint,
+      event: "reactivate",
+      detail: { by_user_id: ctx.userId, device_name: reg.device_name },
+    });
+    if (auditErr) {
+      console.error("license_audit insert failed:", auditErr.message);
+    }
+  }
+  await audit(
+    db,
+    ctx.customerId,
+    ctx.userId,
+    "DEVICE_REACTIVATED",
+    `Device "${reg?.device_name ?? registrationId}" reactivated.`,
+  );
+  return json({ ok: true });
 }
 
 // deactivate_device — revoke one registration by its database id.

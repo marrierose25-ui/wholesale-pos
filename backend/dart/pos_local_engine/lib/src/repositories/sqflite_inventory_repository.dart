@@ -768,6 +768,24 @@ class SqfliteInventoryRepository
       if (dup.isNotEmpty) {
         throw Exception('A product named "$name" already exists.');
       }
+      // INV-05: every target store must be live, exactly like the
+      // single-store path. Opening stock stays a direct balance (with
+      // cloud_on_hand set to match), not a ledger movement: under the
+      // current projection model an unsynced local movement is added on top
+      // of cloud_on_hand, so a ledger write here would double the stock
+      // after the next pull.
+      for (final storeStock in storeStocks) {
+        final storeRows = await txn.query(
+          'stores',
+          columns: ['id'],
+          where: 'id = ? AND deleted_at IS NULL',
+          whereArgs: [storeStock.storeId],
+          limit: 1,
+        );
+        if (storeRows.isEmpty) {
+          throw Exception('The selected store no longer exists.');
+        }
+      }
 
       await txn.insert('products', resolved.toMap());
       // Photo bytes live in product_images (BLOB), never on the product row.
@@ -897,9 +915,12 @@ class SqfliteInventoryRepository
     String productId,
     String storeId,
   ) async {
+    // INV-03: products have no deleted_at column (deactivation is
+    // is_active), so filtering on it made this read-back throw after the
+    // adjustment had already committed.
     final products = await _db.query(
       'products',
-      where: 'id = ? AND deleted_at IS NULL',
+      where: 'id = ?',
       whereArgs: [productId],
       limit: 1,
     );

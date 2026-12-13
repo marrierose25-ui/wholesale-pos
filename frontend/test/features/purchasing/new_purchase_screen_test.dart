@@ -150,7 +150,7 @@ class _FakeProducts implements ProductRepository {
   @override
   Future<void> save(Product product) async {}
   @override
-  Future<void> update(Product product) async {}
+  Future<void> update(Product product, {String? actorUserId}) async {}
   @override
   Future<void> deactivate(String id) async {}
   @override

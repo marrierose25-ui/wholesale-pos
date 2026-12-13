@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart';
 
@@ -40,6 +41,62 @@ Product _product({String id = 'p1', bool active = true}) => Product(
 
 void main() {
   group('CloudApiClient', () {
+    test(
+      'a revoked session drops the token and tells the shell (WEB-03)',
+      () async {
+        var notified = 0;
+        final api =
+            CloudApiClient(
+                url: 'https://example.invalid/pos-api',
+                client: MockClient(
+                  (req) async => http.Response(
+                    jsonEncode({
+                      'ok': false,
+                      'error': 'Session no longer valid.',
+                    }),
+                    403,
+                  ),
+                ),
+              )
+              ..token = 'tok'
+              ..onSessionInvalid = () => notified++;
+        await expectLater(
+          api.call('list_products'),
+          throwsA(
+            isA<CloudApiException>().having(
+              (e) => e.isSessionInvalid,
+              'isSessionInvalid',
+              true,
+            ),
+          ),
+        );
+        expect(notified, 1);
+        expect(api.token, isNull);
+      },
+    );
+
+    test('other refusals keep the session (WEB-03)', () async {
+      var notified = 0;
+      final api =
+          CloudApiClient(
+              url: 'https://example.invalid/pos-api',
+              client: MockClient(
+                (req) async => http.Response(
+                  jsonEncode({'ok': false, 'error': 'Owner access required.'}),
+                  403,
+                ),
+              ),
+            )
+            ..token = 'tok'
+            ..onSessionInvalid = () => notified++;
+      await expectLater(
+        api.call('void_sale'),
+        throwsA(isA<CloudApiException>()),
+      );
+      expect(notified, 0);
+      expect(api.token, 'tok');
+    });
+
     test('call returns the decoded body on ok:true', () async {
       final rec = _Recorder()
         ..reply = (_) => http.Response('{"ok":true,"value":"x"}', 200);
@@ -399,6 +456,136 @@ void main() {
       );
     });
 
+    Sale webSale(String id) => Sale(
+      id: id,
+      receiptNumber: 'REC-20260101-0002',
+      cashierId: 'u1',
+      deviceId: 'dev-1',
+      shiftId: 'sh1',
+      subtotalMinorUnits: 1000,
+      discountMinorUnits: 0,
+      totalMinorUnits: 1000,
+      amountPaidMinorUnits: 1000,
+      changeMinorUnits: 0,
+      createdAt: DateTime.parse('2026-01-01T09:00:00.000'),
+      items: [
+        SaleItem(
+          id: 'i-$id',
+          saleId: id,
+          productId: 'p1',
+          productNameSnapshot: 'Rice',
+          unitPriceSnapshotMinorUnits: 1000,
+          quantityText: '1',
+          billingQuantityMilliunits: 1000,
+          lineTotalMinorUnits: 1000,
+        ),
+      ],
+    );
+
+    /// A server that books every new sale id once, then (optionally) drops
+    /// the connection before answering, and answers get_sale truthfully.
+    CloudSaleRepository serverThatDrops({
+      required Set<String> booked,
+      required List<String> actions,
+      bool dropAfterBooking = true,
+      bool refuse = false,
+    }) {
+      final mock = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final action = body['action'] as String;
+        actions.add(action);
+        if (action == 'insert_sale') {
+          if (refuse) {
+            return http.Response(
+              jsonEncode({'ok': false, 'error': 'Invalid payment method.'}),
+              400,
+            );
+          }
+          final id = (body['sale'] as Map<String, dynamic>)['id'] as String;
+          final duplicate = !booked.add(id);
+          if (dropAfterBooking && !duplicate) {
+            throw http.ClientException('connection reset');
+          }
+          return http.Response(
+            jsonEncode({'ok': true, 'id': id, 'duplicate': duplicate}),
+            200,
+          );
+        }
+        if (action == 'get_sale') {
+          final id = body['sale_id'] as String;
+          return http.Response(
+            jsonEncode(
+              booked.contains(id)
+                  ? {'ok': true, 'found': true, 'id': id}
+                  : {'ok': true, 'found': false},
+            ),
+            200,
+          );
+        }
+        return http.Response('{"ok":false,"error":"unexpected"}', 400);
+      });
+      return CloudSaleRepository(
+        CloudApiClient(url: 'https://example.invalid/pos-api', client: mock),
+      );
+    }
+
+    test(
+      'a sale booked before the connection dropped counts as saved (WEB-01)',
+      () async {
+        final booked = <String>{};
+        final actions = <String>[];
+        final repo = serverThatDrops(booked: booked, actions: actions);
+
+        await repo.saveSale(webSale('s-web'));
+        // A retry of the same draft is answered as a duplicate.
+        await repo.saveSale(webSale('s-web'));
+
+        expect(booked, {'s-web'});
+        expect(actions, ['insert_sale', 'get_sale', 'insert_sale']);
+      },
+    );
+
+    test('a lost sale still reports the connection failure (WEB-01)', () async {
+      final booked = <String>{};
+      final actions = <String>[];
+      final mock = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        actions.add(body['action'] as String);
+        if (body['action'] == 'insert_sale') {
+          throw http.ClientException('connection reset');
+        }
+        return http.Response(jsonEncode({'ok': true, 'found': false}), 200);
+      });
+      final repo = CloudSaleRepository(
+        CloudApiClient(url: 'https://example.invalid/pos-api', client: mock),
+      );
+
+      await expectLater(
+        repo.saveSale(webSale('s-lost')),
+        throwsA(isA<CloudApiTimeoutException>()),
+      );
+      expect(booked, isEmpty);
+      expect(actions, ['insert_sale', 'get_sale']);
+    });
+
+    test('a server refusal is shown, with no lookup (WEB-01)', () async {
+      final actions = <String>[];
+      final repo = serverThatDrops(
+        booked: <String>{},
+        actions: actions,
+        refuse: true,
+      );
+      await expectLater(
+        repo.saveSale(webSale('s-bad')),
+        throwsA(
+          isA<CloudApiException>()
+              .having((e) => e.message, 'message', 'Invalid payment method.')
+              .having((e) => e is CloudApiTimeoutException, 'timeout', false),
+        ),
+      );
+      expect(actions, ['insert_sale']);
+    });
+
     test(
       'saveSale surfaces a preserved inventory conflict from HTTP 409',
       () async {
@@ -535,6 +722,26 @@ void main() {
       // the trimmed query is forwarded lower-cased source untouched.
       expect(rec.body!.containsKey('status'), isFalse);
       expect(rec.body!['search_query'], 'sugar');
+    });
+
+    // CR-02 (web half): the server's `customer_id` is the TENANT; the debtor
+    // of a loan sale is `credit_customer_id`.
+    test('getSales maps the debtor from credit_customer_id', () async {
+      final row = saleRow()
+        ..['customer_id'] = '00000000-0000-0000-0000-00000000aaaa'
+        ..['credit_customer_id'] = 'c-1'
+        ..['payment_method'] = 'LOAN';
+      final rec = _Recorder()
+        ..reply = (_) => http.Response(
+          jsonEncode({
+            'ok': true,
+            'sales': [row],
+          }),
+          200,
+        );
+      final repo = CloudSaleRepository(_clientWith(rec));
+      final sales = await repo.getSales(status: 'ALL');
+      expect(sales.single.customerId, 'c-1');
     });
 
     test('getDashboardStats casts server numbers to int', () async {
@@ -755,5 +962,378 @@ void main() {
         expect(sent['bought_price_minor_units'], 30000);
       },
     );
+  });
+
+  group('CloudStockOperationsRepository (web parity 2026-12-13)', () {
+    Map<String, dynamic> aggregate(String status) => {
+      'stock_operation': {
+        'id': 'op-1',
+        'kind': 'STOCKTAKE',
+        'status': status,
+        'store_id': 's1',
+        'to_store_id': null,
+        'notes': 'count',
+        'created_by': 'u1',
+        'created_at': '2026-12-13T05:00:00.000+00:00',
+        'posted_at': status == 'POSTED'
+            ? '2026-12-13T05:01:00.000+00:00'
+            : null,
+      },
+      'stocktake_lines': [
+        {
+          'product_id': 'p1',
+          'counted_milliunits': 12500,
+          'system_milliunits': 10000,
+        },
+      ],
+      'stock_movements': [
+        if (status == 'POSTED')
+          {
+            'id': 'op-1:mv:0',
+            'operation_id': 'op-1',
+            'kind': 'STOCKTAKE_IN',
+            'store_id': 's1',
+            'product_id': 'p1',
+            'quantity_milliunits': 2500,
+            'occurred_at': '2026-12-13T05:01:00.000+00:00',
+            'created_at': '2026-12-13T05:01:00.000+00:00',
+            'status': 'APPLIED',
+          },
+      ],
+    };
+
+    test('adjust and transfer send the ledger actions', () async {
+      final rec = _Recorder()
+        ..reply = (_) => http.Response(
+          jsonEncode({'ok': true, 'operation': aggregate('POSTED')}),
+          200,
+        );
+      final repo = CloudStockOperationsRepository(_clientWith(rec));
+      await repo.postAdjustment(
+        storeId: 's1',
+        productId: 'p1',
+        deltaMilliunits: -3000,
+        reason: 'Damaged',
+        userId: 'ignored',
+      );
+      expect(rec.body!['action'], 'stock_adjust');
+      expect(rec.body!['delta_milliunits'], -3000);
+      expect(rec.body!['reason'], 'Damaged');
+      expect(rec.body!.containsKey('user_id'), isFalse);
+
+      await repo.transfer(
+        fromStoreId: 's1',
+        toStoreId: 's2',
+        productId: 'p1',
+        quantityMilliunits: 4000,
+        userId: 'ignored',
+      );
+      expect(rec.body!['action'], 'stock_transfer');
+      expect(rec.body!['to_store_id'], 's2');
+      expect(rec.body!.containsKey('reason'), isFalse);
+      await expectLater(
+        repo.transfer(
+          fromStoreId: 's1',
+          toStoreId: 's1',
+          productId: 'p1',
+          quantityMilliunits: 1,
+          userId: 'u',
+        ),
+        throwsException,
+      );
+    });
+
+    test('stocktake start and confirm parse the aggregate', () async {
+      final rec = _Recorder();
+      final repo = CloudStockOperationsRepository(_clientWith(rec));
+      rec.reply = (_) => http.Response(
+        jsonEncode({'ok': true, 'operation': aggregate('DRAFT')}),
+        200,
+      );
+      final draft = await repo.startStocktake(
+        storeId: 's1',
+        countedMilliunits: {'p1': 12500},
+        userId: 'u1',
+      );
+      expect(rec.body!['action'], 'stocktake_start');
+      expect(rec.body!['counted_milliunits'], {'p1': 12500});
+      expect(draft.status, StockOperationStatus.draft);
+      expect(draft.lines.single.deltaMilliunits, 2500);
+
+      rec.reply = (_) => http.Response(
+        jsonEncode({'ok': true, 'operation': aggregate('POSTED')}),
+        200,
+      );
+      final posted = await repo.confirmStocktake(
+        operationId: 'op-1',
+        userId: 'u1',
+      );
+      expect(rec.body!['action'], 'stocktake_confirm');
+      expect(posted.status, StockOperationStatus.posted);
+      expect(posted.movements.single.signedDeltaMilliunits, 2500);
+    });
+
+    test('movements send an inclusive day range', () async {
+      final rec = _Recorder()
+        ..reply = (_) => http.Response(
+          jsonEncode({'ok': true, 'movements': []}),
+          200,
+        );
+      final repo = CloudStockOperationsRepository(_clientWith(rec));
+      await repo.getMovements(
+        productId: 'p1',
+        to: DateTime(2026, 12, 13, 9),
+      );
+      expect(rec.body!['action'], 'list_stock_movements');
+      expect(
+        DateTime.parse(rec.body!['to'] as String).toLocal(),
+        DateTime(2026, 12, 14),
+      );
+      expect(rec.body!.containsKey('store_id'), isFalse);
+    });
+
+    test('low stock maps products and store rows', () async {
+      final rec = _Recorder()
+        ..reply = (_) => http.Response(
+          jsonEncode({
+            'ok': true,
+            'items': [
+              {
+                'product': _product().toMap(),
+                'stocks': [
+                  {
+                    'store_id': 's1',
+                    'store_name': 'Main',
+                    'on_hand_milliunits': 1000,
+                    'reorder_milliunits': 5000,
+                  },
+                ],
+              },
+            ],
+          }),
+          200,
+        );
+      final items = await CloudStockOperationsRepository(
+        _clientWith(rec),
+      ).getLowStock();
+      expect(items.single.product.id, 'p1');
+      expect(items.single.stocks.single.storeName, 'Main');
+    });
+  });
+  group('Cloud procurement repositories (web parity 2026-12-13)', () {
+    final orderJson = {
+      'id': 'po-1',
+      'supplier_id': 'sup-1',
+      'store_id': 's1',
+      'status': 'PARTIALLY_RECEIVED',
+      'notes': null,
+      'created_by': 'u1',
+      'created_at': '2026-12-13T05:00:00+00:00',
+      'updated_at': '2026-12-13T05:00:00+00:00',
+      'submitted_at': '2026-12-13T05:01:00+00:00',
+      'cancelled_at': null,
+      'completed_at': null,
+      'lines': [
+        {
+          'id': 'l2',
+          'order_id': 'po-1',
+          'product_id': 'p2',
+          'line_no': 2,
+          'description': null,
+          'ordered_milliunits': 1000,
+          'received_milliunits': 0,
+          'unit_cost_minor_units': 300,
+        },
+        {
+          'id': 'l1',
+          'order_id': 'po-1',
+          'product_id': 'p1',
+          'line_no': 1,
+          'description': null,
+          'ordered_milliunits': 2000,
+          'received_milliunits': 1000,
+          'unit_cost_minor_units': 500,
+        },
+      ],
+    };
+
+    test('suppliers: create, restating update, archive', () async {
+      final rec = _Recorder()
+        ..reply = (_) => http.Response(
+          jsonEncode({
+            'ok': true,
+            'supplier': {
+              'id': 'sup-1',
+              'name': 'Acme',
+              'phone': '0911',
+              'archived_at': null,
+              'created_by': 'u1',
+              'created_at': '2026-12-13T05:00:00+00:00',
+              'updated_at': '2026-12-13T05:00:00+00:00',
+            },
+          }),
+          200,
+        );
+      final repo = CloudSupplierRepository(_clientWith(rec));
+      final created = await repo.createSupplier(
+        name: '  Acme ',
+        phone: '0911',
+        userId: 'ignored',
+      );
+      expect(rec.body!['action'], 'save_supplier');
+      expect(rec.body!.containsKey('id'), isFalse);
+      expect((rec.body!['supplier'] as Map)['name'], 'Acme');
+      expect(created.name, 'Acme');
+      expect(created.createdAt.isUtc, isFalse);
+
+      await repo.updateSupplier(id: 'sup-1', phone: '1', userId: 'u');
+      final sent = rec.body!['supplier'] as Map;
+      expect(rec.body!['id'], 'sup-1');
+      expect(sent.containsKey('name'), isFalse);
+      expect(sent.containsKey('email'), isTrue);
+
+      await repo.archiveSupplier(id: 'sup-1', userId: 'u');
+      expect(rec.body!['action'], 'set_supplier_archived');
+      expect(rec.body!['archived'], isTrue);
+      await expectLater(
+        repo.createSupplier(name: ' ', userId: 'u'),
+        throwsA(isA<Exception>()),
+      );
+    });
+
+    test('purchase orders: hydrate lines in order, send line inputs',
+        () async {
+      final rec = _Recorder()
+        ..reply = (_) =>
+            http.Response(jsonEncode({'ok': true, 'order': orderJson}), 200);
+      final repo = CloudPurchaseOrderRepository(_clientWith(rec));
+      final order = await repo.createOrder(
+        supplierId: 'sup-1',
+        storeId: 's1',
+        lines: const [
+          PurchaseOrderLineInput(
+            productId: 'p1',
+            orderedMilliunits: 2000,
+            unitCostMinorUnits: 500,
+          ),
+        ],
+        userId: 'u',
+      );
+      expect(rec.body!['action'], 'save_purchase_order');
+      expect((rec.body!['lines'] as List).single, {
+        'product_id': 'p1',
+        'ordered_milliunits': 2000,
+        'unit_cost_minor_units': 500,
+      });
+      expect(order.status, PurchaseOrderStatus.partiallyReceived);
+      expect(order.lines.map((l) => l.id), ['l1', 'l2']);
+      expect(order.totalMinorUnits, 1300);
+
+      await repo.updateDraftOrder(id: 'po-1', notes: 'x', userId: 'u');
+      expect(rec.body!['id'], 'po-1');
+      expect(rec.body!.containsKey('lines'), isFalse);
+
+      await repo.cancelOrder(id: 'po-1', reason: 'late', userId: 'u');
+      expect(rec.body!['action'], 'cancel_purchase_order');
+      expect(rec.body!['reason'], 'late');
+
+      rec.reply = (_) => http.Response(
+        jsonEncode({
+          'ok': true,
+          'orders': [orderJson],
+        }),
+        200,
+      );
+      await repo.getOrders(status: PurchaseOrderStatus.partiallyReceived);
+      expect(rec.body!['status'], 'PARTIALLY_RECEIVED');
+    });
+
+    test('receipts and direct purchases post with idempotency keys',
+        () async {
+      final rec = _Recorder()
+        ..reply = (body) => http.Response(
+          jsonEncode(
+            body['action'] == 'post_purchase_receipt'
+                ? {
+                    'ok': true,
+                    'receipt': {
+                      'id': 'rcpt-1',
+                      'order_id': 'po-1',
+                      'store_id': 's1',
+                      'received_by': 'u1',
+                      'received_at': '2026-12-13T05:02:00+00:00',
+                      'lines': [
+                        {
+                          'id': 'rl1',
+                          'receipt_id': 'rcpt-1',
+                          'order_line_id': 'l1',
+                          'product_id': 'p1',
+                          'quantity_milliunits': 1000,
+                          'unit_cost_minor_units': 500,
+                        },
+                      ],
+                    },
+                  }
+                : {
+                    'ok': true,
+                    'purchase': {
+                      'id': body['purchase_id'],
+                      'store_id': 's1',
+                      'payment_method': 'CASH',
+                      'status': 'POSTED',
+                      'purchased_by': 'u1',
+                      'purchased_at': '2026-12-13T05:03:00+00:00',
+                      'created_at': '2026-12-13T05:03:00+00:00',
+                      'lines': [
+                        {
+                          'id': 'dl1',
+                          'purchase_id': body['purchase_id'],
+                          'line_no': 1,
+                          'product_id': 'p1',
+                          'product_name': 'Sugar',
+                          'unit': 'bag',
+                          'quantity_milliunits': 2000,
+                          'unit_cost_minor_units': 1000,
+                          'unit_factor_milliunits': 1000,
+                        },
+                      ],
+                    },
+                  },
+          ),
+          200,
+        );
+      final client = _clientWith(rec);
+      final receipt = await CloudPurchaseReceiptRepository(client).postReceipt(
+        orderId: 'po-1',
+        storeId: 's1',
+        lines: const [
+          ReceiptLineInput(orderLineId: 'l1', quantityMilliunits: 1000),
+        ],
+        userId: 'u',
+      );
+      expect(rec.body!['action'], 'post_purchase_receipt');
+      expect(rec.body!.containsKey('receipt_id'), isFalse);
+      expect(receipt.lines.single.orderLineId, 'l1');
+
+      final purchases = CloudDirectPurchaseRepository(client);
+      final purchase = await purchases.createPurchase(
+        storeId: 's1',
+        paymentMethod: 'CASH',
+        lines: const [
+          DirectPurchaseLineInput(
+            productId: 'p1',
+            quantityMilliunits: 2000,
+            unitCostMinorUnits: 1000,
+          ),
+        ],
+        userId: 'u',
+      );
+      expect(rec.body!['action'], 'create_direct_purchase');
+      expect(rec.body!['purchase_id'], isA<String>());
+      expect(purchase.id, rec.body!['purchase_id']);
+      expect(purchase.totalMinorUnits, 2000);
+      final recovery = await purchases.recoverPendingPurchases();
+      expect(recovery.pending, isEmpty);
+    });
   });
 }

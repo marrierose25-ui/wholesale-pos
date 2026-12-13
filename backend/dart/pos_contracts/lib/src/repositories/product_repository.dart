@@ -9,7 +9,13 @@ abstract class ProductRepository {
 
   /// Updates name, default price and active flag. Used by the Saved Names
   /// screen for rename, price edits and deactivate/reactivate.
-  Future<void> update(Product product);
+  ///
+  /// Changing how many smaller units fit in a bigger one (the pack factor
+  /// chain) on a product that has stock keeps the count in the BIGGEST unit
+  /// (owner decision 2026-12-13): 5 Carton stay 5 Carton and the stored
+  /// smallest-unit stock is rescaled through the stock ledger as an
+  /// adjustment by [actorUserId]. Reorder thresholds follow the same rule.
+  Future<void> update(Product product, {String? actorUserId});
 
   Future<void> deactivate(String id);
 

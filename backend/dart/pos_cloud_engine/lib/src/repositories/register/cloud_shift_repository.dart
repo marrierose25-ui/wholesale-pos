@@ -74,7 +74,7 @@ class CloudShiftRepository implements ShiftRepository {
     String type,
     int amount,
     String reason, {
-    String? userId,
+    required String userId,
     String? photo,
   }) async {
     await _api.call('add_cash_movement', {

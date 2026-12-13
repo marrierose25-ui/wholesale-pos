@@ -7,7 +7,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:wholesale_pos_app/main.dart';
 
-// The Android/iOS (native) shell is [MainLayout]; it picks its chrome purely by
+// The Android (native) shell is [MainLayout]; it picks its chrome purely by
 // window width: < 600dp is the compact phone layout (hamburger + bottom pill
 // nav), >= 600dp is the wide sidebar layout that tablets and desktops share.
 // This guards the tablet contract of the single APK: a tablet-width window must

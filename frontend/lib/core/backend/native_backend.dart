@@ -177,8 +177,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
        _stockOperations =
            stockOperations ?? SqfliteStockOperationsRepository(db),
        _suppliers = suppliers ?? SqfliteSupplierRepository(db),
-       _purchaseOrders =
-           purchaseOrders ?? SqflitePurchaseOrderRepository(db),
+       _purchaseOrders = purchaseOrders ?? SqflitePurchaseOrderRepository(db),
        _purchaseReceipts =
            purchaseReceipts ?? SqflitePurchaseReceiptRepository(db),
        _directPurchases =

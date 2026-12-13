@@ -17,3 +17,13 @@ export {
   setStoreAutoPicklist,
   setStorePosDeduction,
 } from "./inventory_actions.ts";
+export {
+  cancelStocktake,
+  confirmStocktake,
+  listLowStock,
+  listStockMovements,
+  listStockOperations,
+  postStockAdjustment,
+  postStockTransfer,
+  startStocktake,
+} from "./stock_operations.ts";

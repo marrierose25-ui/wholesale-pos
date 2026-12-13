@@ -141,6 +141,12 @@ class _ReviewLine {
 class _NewSaleScreenState extends State<NewSaleScreen> {
   static const _uuid = Uuid();
 
+  /// The id this draft is posted under, kept across retries (WEB-01).
+  late final String _draftSaleId = _uuid.v4();
+
+  /// The receipt number fetched for this draft's first post attempt.
+  String? _draftReceiptNumber;
+
   bool _loading = true;
   String? _loadError;
   List<PosSellableStore> _stores = const [];
@@ -544,10 +550,12 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         widget.currentUser.id,
         userId: widget.currentUser.id,
       );
-      final receiptNumber = await widget.saleRepository.nextReceiptNumber(
-        userId: widget.currentUser.id,
-      );
-      final saleId = _uuid.v4();
+      // One id and receipt per draft (WEB-01): a retry after a timeout sends
+      // the same sale, which the server answers as a duplicate instead of
+      // booking it twice and deducting stock again.
+      final receiptNumber = _draftReceiptNumber ??= await widget.saleRepository
+          .nextReceiptNumber(userId: widget.currentUser.id);
+      final saleId = _draftSaleId;
       final now = DateTime.now();
       final items = <SaleItem>[
         for (var i = 0; i < review.lines.length; i++)

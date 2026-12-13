@@ -1142,3 +1142,83 @@ directory. `request3_acceptance` passes on a fresh replay but not in a
 repeated sweep: it does a global `DELETE FROM sale_items` that earlier
 inventory suites leave referenced by `stock_movements` (pre-existing ordering
 coupling, not a regression).
+
+## Phases 4–9 — final verification before any staging run (2026-12-12)
+
+Branch `claude/project-thread-vt7utz` (draft PR #6, base
+`feature/pos-credit-multiunit`). Local SQLite `schemaVersion = 43`. Run in a
+cloud container; no Supabase project was linked, pushed to or deployed.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter analyze --fatal-infos` | No issues found |
+| Full Flutter suite (includes fresh-install vs upgrade schema snapshots for every fixture, v2–v43) | `cd frontend && flutter test` | 1120 passed, 2 skipped, 0 failed |
+| Edge Function type check | `deno check` on `pos-api/index.ts`, `sync/index.ts`, `licensing/index.ts` | exit 0 on all three |
+| Edge Function format | `deno fmt --check backend/supabase/functions` | 52 files, clean |
+| Edge Function tests | `deno test --allow-all` in `backend/supabase/functions` | 124 passed, 0 failed |
+| Cold migration replay + every CI SQL gate | empty PostgreSQL 17, `replay_migrations.sh`, then each SQL test wired into `.github/workflows/ci.yml` (including `business_time_test.sql`) | 26 of 26 PASS |
+
+**Phase commits:** Phase 4+5 `cf024f5`, Phase 6 `2248741`, Phase 7
+`b70ff4e`, Phase 8 `12f1ba2`, Phase 9 (this docs pass). Red-first: each
+fix's new test was run and seen failing before the fix (or failing to
+compile where the fix adds the API under test, e.g. UI-04's
+`lockAppAfterRestore`).
+
+**Not verified (cannot be from here):** production and staging Supabase (by
+design, untouched); the live multi-device sync matrix
+(`sync_matrix_live_test`, needs a staging project); real receipt printers,
+barcode scanners and cash drawers; Windows/Android release builds on real
+hardware. `pos_cloud_engine` still has no test directory of its own.
+
+**To deploy to a STAGING project for the live matrix (nothing deployed):**
+
+- Server migrations, in order, after the ones already on the base branch:
+  `20270101000000_credit_pull_columns.sql`,
+  `20270102000000_credit_sync_fixes.sql`,
+  `20270103000000_drawer_repayments.sql`,
+  `20270104000000_picklist_unit_fixes.sql`,
+  `20270106000000_revoke_default_privileges.sql`,
+  `20270107000000_security_hygiene.sql`,
+  `20270108000000_sync_business_time.sql` (20270105 is reserved and unused).
+  Staging must first be brought to the base branch's chain through
+  `20261231000000_store_auto_picklist.sql`.
+- Edge Functions: `pos-api`, `sync`, `licensing` (all three changed).
+
+## Owner decisions round — web/app parity, unit sizes, voids, visual pass (2026-12-13)
+
+Branch `claude/project-thread-vt7utz` (draft PR #6). Local SQLite
+`schemaVersion = 44`. Cloud container; no Supabase project was linked,
+pushed to or deployed.
+
+Owner answers implemented: sticky device revocation with an owner
+Reactivate button (`c477dac`); web remembers the shop code with "Forget this
+shop" (`9921160`); voiding a part-paid credit sale asks twice and refunds,
+and a void returns completed picklists' stock (`240acf6`, migration
+20270109, schema v44); unit sizes can change on a stocked product with the
+count in the biggest unit kept, on the app and the web (`56861cb`, migration
+20270110); web parity for automatic picklists (`78191e6`), stock
+adjustments/transfers/stocktakes (`6b0e29d`, migration 20270111) and
+suppliers/purchase orders/receipts/direct purchases (`d083ec4`, migration
+20270112, which also fixes re-editing a synced draft order); phone-width
+overflow fixes found by the new `screen_matrix_extra_test.dart` (`8fef160`).
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter analyze --fatal-infos` | No issues found |
+| Full Flutter suite | `cd frontend && flutter test` | 1279 passed, 2 skipped, 0 failed |
+| Screen size matrix (15 screens × 320x568, 390x844, 768x1024, 1280x800, light + dark, plus 390x844 at 1.3× text) | `flutter test test/features/screen_matrix_extra_test.dart` | 135 passed (9 overflows found and fixed first) |
+| Edge Function type check | `deno check` on `pos-api/index.ts`, `sync/index.ts`, `licensing/index.ts` | exit 0 on all three |
+| Edge Function format | `deno fmt --check backend/supabase/functions` | 58 files, clean |
+| Edge Function tests | `deno test --allow-all` in `backend/supabase/functions` | 146 passed, 0 failed |
+| Cold migration replay + every CI SQL gate | empty PostgreSQL 17, `replay_migrations.sh` (48 migrations), then each SQL test in `.github/workflows/ci.yml` | 26 of 26 PASS |
+
+**Not verified (cannot be from here):** production and staging Supabase (by
+design, untouched); the live multi-device sync matrix; the web build in a
+real browser against a deployed pos-api; real printers, scanners and cash
+drawers; release builds on real hardware.
+
+**Staging deploy list (supersedes the list above; nothing deployed):**
+server migrations `20270101000000` through `20270112000000` in order (all
+twelve are used, including `20270105000000_device_revocation_sticky.sql`),
+after the base branch's chain through `20261231000000_store_auto_picklist.sql`;
+Edge Functions `pos-api`, `sync`, `licensing`.

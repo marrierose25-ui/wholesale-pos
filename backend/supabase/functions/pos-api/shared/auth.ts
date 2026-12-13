@@ -53,6 +53,7 @@ const OWNER_ONLY = new Set([
   "delete_user",
   "list_devices",
   "deactivate_device",
+  "reactivate_device",
 ]);
 
 const ACTION_FEATURES: Record<string, string[]> = {
@@ -65,6 +66,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   reactivate_product: ["pos"],
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
+  get_sale: ["pos"],
   get_shift: ["register"],
   ensure_shift: ["register"],
   register_snapshot: ["register"],
@@ -1061,9 +1063,31 @@ async function changePassword(db: any, ctx: Ctx, body: any): Promise<Response> {
   ) {
     return json({ ok: false, error: "Password is too long." }, 400);
   }
+  // SEC-04: guessing the current password here is the same attack as
+  // guessing it at login, so it shares the login failure bucket (same key:
+  // tenant + lower-cased username) and the same ceiling.
+  const tkey = `${ctx.customerId}|${String(user.username ?? "").toLowerCase()}`;
+  const pre = await rateLimitAllow(
+    db,
+    "posapi:loginfail",
+    tkey,
+    LOGIN_MAX_ATTEMPTS,
+    LOGIN_WINDOW_SECONDS,
+    false,
+  );
+  if (!pre.allowed) return tooManyAttempts(pre.retryAfter);
   if (!(await verifyPassword(current, user.pw_salt, user.pw_hash))) {
+    await rateLimitAllow(
+      db,
+      "posapi:loginfail",
+      tkey,
+      LOGIN_MAX_ATTEMPTS,
+      LOGIN_WINDOW_SECONDS,
+      true,
+    );
     return json({ ok: false, error: "Current password is incorrect." }, 401);
   }
+  await rateLimitClear(db, "posapi:loginfail", tkey);
   const minLen = user.role === OWNER ? 12 : 8;
   if (next.length < minLen) {
     return json({

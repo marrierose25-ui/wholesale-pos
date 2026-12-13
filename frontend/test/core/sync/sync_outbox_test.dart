@@ -118,15 +118,11 @@ void main() {
     );
   }
 
-  test('direct_purchase is staged immutable, matching the edge function',
-      () {
+  test('direct_purchase is staged immutable, matching the edge function', () {
     // A posted purchase is a ledger row: a duplicate push must never
     // replace the staged payload (a deferred purchase keeps its original
     // request). Mirrors MUTABLE_ENTITIES in functions/sync/index.ts.
-    expect(
-      SyncEntities.mutable,
-      isNot(contains(SyncEntities.directPurchase)),
-    );
+    expect(SyncEntities.mutable, isNot(contains(SyncEntities.directPurchase)));
   });
 
   test('Saving a sale enqueues a pending sale entry with its items', () async {
@@ -170,6 +166,39 @@ void main() {
       pending.any((e) => e.entityType == SyncEntities.voidRequest),
       isTrue,
     );
+  });
+
+  test('void request and sale times reach the cloud as UTC (BIZ-05)', () async {
+    await saleRepository.saveSale(buildSale('sale-1'));
+    await saleRepository.requestVoid('sale-1', 'user-1', 'wrong price');
+    final local = await db.query('void_requests', limit: 1);
+    final localCreated = DateTime.parse(local.single['created_at'] as String);
+
+    final pending = await outbox.pending();
+    final request = pending.firstWhere(
+      (e) => e.entityType == SyncEntities.voidRequest,
+    );
+    final sent =
+        (request.payload['void_request'] as Map)['created_at'] as String;
+    expect(sent, endsWith('Z'));
+    expect(DateTime.parse(sent).isAtSameMomentAs(localCreated), isTrue);
+
+    final sale = pending.firstWhere((e) => e.entityType == SyncEntities.sale);
+    final saleRow = sale.payload['sale'] as Map;
+    expect(saleRow['created_at'] as String, endsWith('Z'));
+    for (final item in sale.payload['items'] as List) {
+      final at = (item as Map)['created_at'];
+      if (at is String && at.isNotEmpty) expect(at, endsWith('Z'));
+    }
+  });
+
+  test('a bare calendar date is never shifted to UTC', () {
+    final out = SyncOutbox.timestampsToUtc({
+      'entry_date': '2026-12-12',
+      'created_at': '2026-12-12T09:00:00.000',
+    });
+    expect(out['entry_date'], '2026-12-12');
+    expect(out['created_at'] as String, endsWith('Z'));
   });
 
   test('Shift open, cash movement and close each enqueue entries', () async {

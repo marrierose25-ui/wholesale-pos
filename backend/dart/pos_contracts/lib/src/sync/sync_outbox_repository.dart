@@ -6,10 +6,21 @@ import 'sync_outbox_entry.dart';
 /// business transactions; this contract only covers draining the queue.
 abstract class SyncOutboxRepository {
   /// Oldest unsynced entries first, so the cloud sees events in order.
+  /// Entries backed off after a deferral are left out until their
+  /// `next_attempt_at` has passed (SYNC-06).
   Future<List<SyncOutboxEntry>> pending({int limit = 200});
 
-  /// Number of entries still waiting to be pushed.
+  /// Number of entries still waiting to be pushed, backed-off ones included.
   Future<int> pendingCount();
+
+  /// Backs off entries the server deferred: each one's attempt count goes up
+  /// and it is skipped until now + min(2^attempts, 60) minutes, so newer
+  /// entries behind it can upload. [reasons] maps outbox id -> server reason.
+  Future<void> markDeferred(Map<String, String> reasons);
+
+  /// How many queued entries are currently backed off, and the reason most
+  /// of them share (null when none are).
+  Future<SyncDeferralSummary> deferralSummary();
 
   /// Marks entries as pushed. Done only after the backend confirmed the
   /// server applied them — never for deferred, retryable, or rejected rows.
@@ -38,4 +49,17 @@ abstract class SyncOutboxRepository {
   /// Removes already-synced rows, returning how many were deleted. Only ever
   /// deletes rows with a non-null synced_at; quarantined rows are untouched.
   Future<int> pruneSynced();
+}
+
+/// What is waiting in the queue after a deferral (SYNC-06).
+class SyncDeferralSummary {
+  /// Queued entries the server deferred and that have not been applied yet.
+  final int count;
+
+  /// The most common server reason among them, or null when [count] is 0.
+  final String? topReason;
+
+  const SyncDeferralSummary({this.count = 0, this.topReason});
+
+  static const SyncDeferralSummary none = SyncDeferralSummary();
 }

@@ -47,8 +47,18 @@ in `supabase_migrations.schema_migrations`.
 | `20270101000000_credit_pull_columns.sql` | Credit pull columns — `pos_customers.received_at` + touch trigger so the table can be pulled; `(customer_id, received_at, id)` pull indexes on `pos_customers`, `sale_payments`, `credit_repayments` |
 | `20270102000000_credit_sync_fixes.sql` | Credit sync fixes — `pos_sync_apply_inventory_base` branch work: `pos_customer` is mutable and applies newest-wins with a `pos` feature check; `credit_repayment` takes the resolved actor as `created_by` and re-homes the cash leg onto the server shift; `pos_record_credit_repayment` locks the customer row and refuses an overpayment; a void that would strand a repayment is refused |
 | `20270103000000_drawer_repayments.sql` | Drawer repayments — `pos_credit_customer_balances` excludes practice money from the derived balance; `pos_expected_cash`, `pos_shift_summary` and `pos_shift_counters` count collections as drawer money; `pos_close_shift_unchecked` includes them in the expected cash |
+| `20270104000000_picklist_unit_fixes.sql` | Picklists and multi-unit — void (direct and approved) tombstones the voided sale's open auto-picklist (completed lists kept, audited); a `pos`-only actor may sync the sale-linked PENDING auto-picklist; product sync refuses a unit-factor change once stock or movements exist; `pos_product_summary` sums in smallest units and returns `unit`. Helpers `pos_pack_factor_chain`, `pos_pack_smallest_unit`, `pos_cancel_sale_picklists` |
 
-The latest active migration is `20270103000000_drawer_repayments.sql`.
+| `20270105000000_device_revocation_sticky.sql` | Sticky device revocation (SEC-01 A) — `register_device` returns `device_revoked` instead of reviving a revoked fingerprint; new service_role-only `pos_reactivate_device(registration_id, customer_id)` (tenant check, license-row lock, latest-revoked row) backs pos-api's owner-only `reactivate_device` |
+| `20270106000000_revoke_default_privileges.sql` | Default privileges (SEC-02) — revokes every `anon`/`authenticated` grant on public tables, sequences and functions, and stops new public tables/sequences/functions from granting them anything. `service_role`/`postgres` untouched. |
+| `20270107000000_security_hygiene.sql` | Session hygiene (SEC-06) — trigger `pos_users_bump_token_on_disable` bumps `token_version` when a user is deactivated or deleted by any path, so their sessions end |
+| `20270108000000_sync_business_time.sql` | Business time (BIZ-01) — `pos_sync_apply_inventory_base` restamps a newly synced sale (and its tenders) or cash movement with the till's `created_at`, clamped to [now − 7 days, now + 10 minutes] by `pos_clamp_business_time`; replays and browser sales keep the booking time |
+| `20270109000000_void_refunds_returns.sql` | Void refunds and return lists (owner decisions 2026-12-13) — `credit_repayments_amount_check` allows a negative row only for a `refund:` id; `pos_void_refund_amount` quotes a void's refund; `pos_refund_for_void` writes it on the actor's open shift inside `pos_void_sale` / `pos_approve_void` (replacing the CR-08 refusal); `pos_cancel_sale_picklists` adds a PENDING `return:` list for a completed sale picklist; the sync base stops refusing part-repaid void requests and refuses device-pushed refunds |
+| `20270110000000_unit_chain_rescale.sql` | Unit sizes may change on a stocked product (owner decision 2026-12-13, replaces MU-02) — `pos_pack_total_factor`, `pos_rescale_milliunits`, `pos_update_product_unit_chain` (web: new pack units plus per-store `ADJUSTMENT` operations and reorder rescale keeping the biggest-unit count, refused while a DRAFT stocktake lists the product); the sync base stops refusing a device's chain change |
+| `20270111000000_web_stock_operations.sql` | Web stock operations (web/app parity, 2026-12-13) — `pos_confirm_stocktake` posts a DRAFT stocktake for pos-api with the native stale-count guard under row locks; idempotent on a posted stocktake |
+| `20270112000000_web_procurement.sql` | Web procurement (web/app parity, 2026-12-13) — `pos_web_save_supplier`, `pos_web_set_supplier_archived`, `pos_web_save_purchase_order`, `pos_web_transition_purchase_order` hold the native supplier/PO rules for pos-api; `pos_sync_apply_inventory_base` now drops a draft's lines that a native push no longer carries before upserting, so re-editing a synced draft no longer fails on the one-line-per-product key |
+
+The latest active migration is `20270112000000_web_procurement.sql`.
 
 ## Deployment and ordering safeguards
 
@@ -75,24 +85,19 @@ migration-history repair explicitly establishes a safe alternative. All
 migrations are forward-only and must not be applied to production without
 explicit owner authorization.
 
-Historical one-off scripts under `docs/*.sql` are not the active migration
-chain. In particular, `docs/supabase_pos_integrity.sql` declares itself
-superseded and says not to apply it to production. Destructive
-bootstrap/reset scripts must never be run against a populated customer
-database.
+The historical one-off scripts that used to live under `docs/*.sql` were
+removed on 2026-12-13; they were never part of the migration chain and must
+not be restored from git history onto a populated customer database.
 
 ## Archived migrations
 
-`backend/supabase/migrations_archive/` holds the ten incremental migrations
-(`20261031…`–`20261111…`) that were applied to production BEFORE the baseline
-export. Their effects are already inside the baseline snapshot, so replaying
-them would fail or double-apply objects. They are preserved for history and
-for `migration repair` bookkeeping — see
-`docs/architecture/migration-history-repair.md`.
-
-Historical one-off SQL under `docs/*.sql` is NOT a migration source; see
-`docs/architecture/migration-history-repair.md` and the SQL classification in
-`docs/architecture/database-target-architecture.md`.
+The ten incremental migrations (`20261031…`–`20261111…`) that were applied
+to production BEFORE the baseline export used to sit in
+`backend/supabase/migrations_archive/`. Their effects are inside the baseline
+snapshot, so they were removed from the tree on 2026-12-13. `migration repair`
+only needs their version numbers (listed in
+`docs/architecture/migration-history-repair.md`); to read one, use
+`git show e96873c:backend/supabase/migrations_archive/<file>`.
 
 ## Cold replay
 

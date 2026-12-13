@@ -42,7 +42,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 42;
+  static const int schemaVersion = 44;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -56,7 +56,7 @@ class LocalDatabase {
   /// [openAt]/[openInMemory] and by the Flutter-side `openApplicationDatabase`.
   static void configureFactoryForPlatform() {
     // On desktop (and in `flutter test`, which runs on the host VM) use the
-    // pure-Dart FFI engine. On Android/iOS the native sqflite plugin is already
+    // pure-Dart FFI engine. On Android the native sqflite plugin is already
     // the default factory, so nothing is overridden there.
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       ffi.sqfliteFfiInit();
@@ -1081,9 +1081,7 @@ class LocalDatabase {
         "AND name = 'picklists'",
       );
       if (picklistTable.isNotEmpty) {
-        final picklistCols = await db.rawQuery(
-          'PRAGMA table_info(picklists)',
-        );
+        final picklistCols = await db.rawQuery('PRAGMA table_info(picklists)');
         if (!picklistCols.any((c) => c['name'] == 'sale_id')) {
           await db.execute('ALTER TABLE picklists ADD COLUMN sale_id TEXT');
           await db.execute(
@@ -1116,9 +1114,7 @@ class LocalDatabase {
         "AND name = 'picklists'",
       );
       if (picklistTable.isNotEmpty) {
-        final picklistCols = await db.rawQuery(
-          'PRAGMA table_info(picklists)',
-        );
+        final picklistCols = await db.rawQuery('PRAGMA table_info(picklists)');
         if (!picklistCols.any((c) => c['name'] == 'sale_id')) {
           await db.execute('ALTER TABLE picklists ADD COLUMN sale_id TEXT');
           await db.execute(
@@ -1137,7 +1133,113 @@ class LocalDatabase {
       await _rebuildStockAdjustmentsForeignKeyIfDangling(db);
       await _ensureStockMovementIndexesAndTriggers(db);
     }
+    if (oldVersion < 43) {
+      // Schema v43 (SYNC-06): per-entry backoff for the outbox. A deferred
+      // entry records how often it was deferred and when it may be offered
+      // again, so a pile of deferred rows no longer holds the front of the
+      // queue. Additive and guarded.
+      await _ensureOutboxBackoffColumns(db);
+    }
+    if (oldVersion < 44) {
+      // Schema v44 (owner decision 2026-12-13): voiding a credit sale the
+      // customer already partly repaid refunds the excess as a NEGATIVE
+      // credit_repayments row with id 'refund:<sale id>'. The v36 table
+      // forbade negatives in CHECK constraints, which SQLite cannot alter,
+      // so the table is rebuilt with the fresh-install DDL.
+      await _rebuildCreditRepaymentsForRefunds(db);
+    }
     if (pause != null) await pause('late');
+  }
+
+  /// The v44 `credit_repayments` DDL, shared by fresh installs and the v44
+  /// rebuild so both produce the same `sqlite_master` text. A normal
+  /// collection is positive; only a void refund ('refund:<sale id>') may be
+  /// negative.
+  static const String creditRepaymentsDdl = '''
+      CREATE TABLE credit_repayments (
+        id TEXT PRIMARY KEY,
+        customer_id TEXT NOT NULL,
+        cash_minor_units INTEGER NOT NULL DEFAULT 0,
+        bank_minor_units INTEGER NOT NULL DEFAULT 0,
+        note TEXT,
+        shift_id TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(customer_id) REFERENCES pos_customers(id),
+        FOREIGN KEY(shift_id) REFERENCES shifts(id),
+        FOREIGN KEY(created_by) REFERENCES users(id),
+        CHECK (
+          (cash_minor_units >= 0 AND bank_minor_units >= 0
+            AND cash_minor_units + bank_minor_units > 0)
+          OR (id LIKE 'refund:%' AND cash_minor_units <= 0
+            AND bank_minor_units <= 0
+            AND cash_minor_units + bank_minor_units < 0)
+        )
+      )
+    ''';
+
+  /// v44: rebuilds `credit_repayments` with [creditRepaymentsDdl] when it
+  /// still carries the v36 constraints. The OLD table is renamed away (not
+  /// the new one renamed in), so the new table's stored SQL is byte-for-byte
+  /// the fresh-install text; nothing references `credit_repayments`, so the
+  /// rename rewrites no other table. Idempotent: a rebuilt table is left as
+  /// is.
+  static Future<void> _rebuildCreditRepaymentsForRefunds(
+    DatabaseExecutor db,
+  ) async {
+    final rows = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'credit_repayments'",
+    );
+    if (rows.isEmpty) return;
+    final sql = (rows.single['sql'] as String?) ?? '';
+    if (sql.contains("'refund:%'")) return;
+    await db.execute('DROP TABLE IF EXISTS credit_repayments_v43');
+    await db.execute(
+      'ALTER TABLE credit_repayments RENAME TO credit_repayments_v43',
+    );
+    await db.execute(creditRepaymentsDdl);
+    // Copy only when there is something to copy: with foreign keys on,
+    // SQLite resolves the parent tables even for an empty INSERT ... SELECT,
+    // and a partial (test or damaged) schema may lack one of them.
+    final countRows = await db.rawQuery(
+      'SELECT COUNT(*) AS n FROM credit_repayments_v43',
+    );
+    if (((countRows.first['n'] as int?) ?? 0) > 0) {
+      await db.execute(
+        'INSERT INTO credit_repayments (id, customer_id, cash_minor_units, '
+        'bank_minor_units, note, shift_id, created_by, created_at) '
+        'SELECT id, customer_id, cash_minor_units, bank_minor_units, note, '
+        'shift_id, created_by, created_at FROM credit_repayments_v43',
+      );
+    }
+    await db.execute('DROP TABLE credit_repayments_v43');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS credit_repayments_customer_id '
+      'ON credit_repayments(customer_id)',
+    );
+  }
+
+  /// v43 outbox backoff columns and their index (SYNC-06). Shared by the
+  /// upgrade step and fresh installs; every step is guarded.
+  static Future<void> _ensureOutboxBackoffColumns(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(sync_outbox)');
+    if (cols.isEmpty) return;
+    if (!cols.any((c) => c['name'] == 'next_attempt_at')) {
+      await db.execute(
+        'ALTER TABLE sync_outbox ADD COLUMN next_attempt_at TEXT',
+      );
+    }
+    if (!cols.any((c) => c['name'] == 'attempt_count')) {
+      await db.execute(
+        'ALTER TABLE sync_outbox ADD COLUMN attempt_count '
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS sync_outbox_next_attempt '
+      'ON sync_outbox(next_attempt_at, created_at)',
+    );
   }
 
   /// Product photos are BLOBs in their own table, mirroring
@@ -2019,22 +2121,7 @@ class LocalDatabase {
       )
     ''');
 
-    batch.execute('''
-      CREATE TABLE credit_repayments (
-        id TEXT PRIMARY KEY,
-        customer_id TEXT NOT NULL,
-        cash_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_units >= 0),
-        bank_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (bank_minor_units >= 0),
-        note TEXT,
-        shift_id TEXT,
-        created_by TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        FOREIGN KEY(customer_id) REFERENCES pos_customers(id),
-        FOREIGN KEY(shift_id) REFERENCES shifts(id),
-        FOREIGN KEY(created_by) REFERENCES users(id),
-        CHECK (cash_minor_units + bank_minor_units > 0)
-      )
-    ''');
+    batch.execute(creditRepaymentsDdl);
     batch.execute(
       'CREATE INDEX IF NOT EXISTS credit_repayments_customer_id '
       'ON credit_repayments(customer_id)',
@@ -2221,11 +2308,14 @@ class LocalDatabase {
         synced_at TEXT,
         status TEXT NOT NULL DEFAULT 'pending',
         last_error TEXT,
-        quarantined_at TEXT
+        quarantined_at TEXT,
+        next_attempt_at TEXT,
+        attempt_count INTEGER NOT NULL DEFAULT 0
       )
     ''');
 
     await batch.commit(noResult: true);
+    await _ensureOutboxBackoffColumns(db);
     await _createIndexesAndTriggers(db);
     await _createInventoryIndexes(db);
     await _createPosInventoryGuards(db);
