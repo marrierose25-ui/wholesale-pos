@@ -120,7 +120,8 @@ void main() {
         repay(id: 'rep-1', customerId: 'c-1', cash: 1000, bank: 0),
         throwsA(
           predicate(
-            (e) => e.toString().contains('Open the register before taking cash'),
+            (e) =>
+                e.toString().contains('Open the register before taking cash'),
             'message names the register',
           ),
         ),
@@ -148,7 +149,8 @@ void main() {
         ),
         throwsA(
           predicate(
-            (e) => e.toString().contains('Open the register before taking cash'),
+            (e) =>
+                e.toString().contains('Open the register before taking cash'),
             'message names the register',
           ),
         ),
@@ -200,7 +202,8 @@ void main() {
         repay(id: 'rep-5', customerId: 'c-1', cash: 500, bank: 500),
         throwsA(
           predicate(
-            (e) => e.toString().contains('Open the register before taking cash'),
+            (e) =>
+                e.toString().contains('Open the register before taking cash'),
             'message names the register',
           ),
         ),
@@ -260,8 +263,11 @@ void main() {
         1000,
         reason: 'expected cash must hold the real collection only',
       );
-      expect(summary['cash_sales'], 1000,
-          reason: 'the practice collection is not a sale and not a tender');
+      expect(
+        summary['cash_sales'],
+        1000,
+        reason: 'the practice collection is not a sale and not a tender',
+      );
     });
 
     test('a demo collection does not reduce the real balance', () async {
@@ -285,5 +291,58 @@ void main() {
       final credits = await credit.listCustomerCredits();
       expect(credits.single.outstandingMinorUnits, 5000);
     });
+
+    test(
+      'a demo collection is not in the day snapshot or the closing cash',
+      () async {
+        await addCustomer('c-1', 'Almaz');
+        await postLoan('c-1');
+        await repay(
+          id: 'rep-real',
+          customerId: 'c-1',
+          cash: 1000,
+          bank: 0,
+          shiftId: 'shift-1',
+        );
+        await repay(
+          id: 'rep-demo',
+          customerId: 'c-1',
+          cash: 2000,
+          bank: 700,
+          shiftId: 'shift-1',
+          createdBy: 'demo-1',
+        );
+
+        final now = DateTime.now();
+        final day = DateRange(
+          start: DateTime(
+            now.year,
+            now.month,
+            now.day,
+          ).subtract(const Duration(days: 1)),
+          end: DateTime(
+            now.year,
+            now.month,
+            now.day,
+          ).add(const Duration(days: 2)),
+        );
+        final snap = await shifts.getRegisterSnapshot(day, userId: 'user-1');
+        expect(snap['today_cash_sales'], 1000);
+        expect(snap['today_bank_sales'], 0);
+
+        final shift = (await shifts.getActiveShift())!;
+        await shifts.closeShift(shift, 1000, userId: 'user-1');
+        final closed = (await db.query(
+          'shifts',
+          where: 'id = ?',
+          whereArgs: ['shift-1'],
+        )).single;
+        expect(
+          closed['expected_cash_minor_units'],
+          1000,
+          reason: 'closing cash must hold the real collection only',
+        );
+      },
+    );
   });
 }
