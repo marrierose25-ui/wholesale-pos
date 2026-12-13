@@ -29,7 +29,7 @@ summary — the document wins on conflict.
 - `pos_contracts` must stay platform-independent — no Flutter widgets, no
   screen factories (those live on the frontend `AppBackend` seam).
 - `backend/supabase/migrations/` is the single source of truth for server
-  schema. `docs/*.sql` files are historical reference only.
+  schema. The old `docs/*.sql` scripts were removed (2026-12-13).
 - No new compatibility shims; converge on the package structure.
 
 ## Known accepted debt (do not "fix" silently)

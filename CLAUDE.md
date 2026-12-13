@@ -21,7 +21,7 @@ Do not rely on memory or this file alone. Read the relevant document first:
 | SQLite schema, migrations, backup/restore | `docs/DATABASE.md` |
 | Cloud sync protocol and guarantees | `docs/CLOUD_SYNC.md` |
 | Licensing model | `docs/LICENSING.md` |
-| Server schema authority | `backend/supabase/migrations/` (never `docs/*.sql`) |
+| Server schema authority | `backend/supabase/migrations/` (the only server schema source) |
 | Past verification evidence | `docs/architecture/verification-history.md` |
 
 Focused rule files live in `.claude/rules/` — they summarize and point back to

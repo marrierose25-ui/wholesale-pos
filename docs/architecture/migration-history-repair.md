@@ -11,7 +11,8 @@
 
 - `supabase_migrations.schema_migrations` on production records **exactly the
   ten archived migration versions** (`20261031000000` … `20261111000000`,
-  the files preserved in `backend/supabase/migrations_archive/`).
+  the files formerly in `backend/supabase/migrations_archive/`, removed
+  2026-12-13; read them with `git show e96873c:backend/supabase/migrations_archive/<file>`).
 - The active baseline `20261030000000_production_baseline.sql` is **NOT
   recorded** remotely — production has the schema it snapshots, but no
   migration row for it.

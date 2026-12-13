@@ -67,8 +67,8 @@
 //     nor delete a cloud row.
 //   * MASTER data (accounts, saved names, the money tracker) is mutable, so a
 //     newer version of the same row re-stages over the stale one and pos_sync_apply
-//     resolves the race on `updated_at` — see docs/supabase_sync_mirror.sql and
-//     docs/supabase_sync_master_data.sql.
+//     resolves the race on `updated_at` — see pos_sync_apply in
+//     backend/supabase/migrations/.
 
 import { ed25519 } from "https://esm.sh/@noble/curves@1.4.0/ed25519";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";

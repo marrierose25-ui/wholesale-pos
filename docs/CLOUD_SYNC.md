@@ -133,7 +133,7 @@ each is a hard-to-reverse or externally-visible action. Building them blind
 would create risk, not value:
 
 * **A real `SyncBackend` + Supabase/Postgres deployment** — needs a provisioned
-  project and credentials. The server DDL is drafted (`docs/postgres_schema.sql`)
+  project and credentials. The server schema now lives in `backend/supabase/migrations/`,
   so this is a "connect", not a "design", when the account exists.
 * **General conflict resolution / CRDTs / row versioning** — still out of scope.
   POS inventory implements the narrower guarantee it needs: a stale offline
@@ -147,7 +147,7 @@ would create risk, not value:
 
 ## 6. How to turn this on later (the intended next step)
 
-1. Provision Postgres (or Supabase), run `docs/postgres_schema.sql`.
+1. Provision Postgres (or Supabase), apply `backend/supabase/migrations/`.
 2. Implement `SyncBackend` against it (`isConfigured` true once credentials are
    present; `push()` performs the idempotent upserts).
 3. Inject that backend into `SyncService` and call `syncNow()` from a timer /
@@ -184,7 +184,7 @@ path. Points an auditor should note:
 * **Credentials never leave the PC.** Only the four transactional entities are
   pushed (sale+items, shift, cash movement, void request). Users, devices and
   products are NOT synced. The cloud mirror is therefore **foreign-key-free**
-  (`docs/supabase_schema.sql`) — no password hashes or account rows are stored in
+  (originally `docs/supabase_schema.sql`, now part of the migration baseline) — no password hashes or account rows are stored in
   the cloud, and a sale lands even though the cloud has no cashier/device rows.
 * **Secret-key handling.** The project URL and key are supplied at build time via
   `--dart-define=SUPABASE_URL/SUPABASE_KEY`, so they are **not committed to the
@@ -278,7 +278,7 @@ client (no keys)                    sync Edge Function (service role)
   a valid-looking request. `customer_id` is taken ONLY from the verified
   license payload, never from client JSON. Seat deactivation cuts sync on the
   next drain (registration check per request).
-* **Schema** (`docs/supabase_sync_multi_tenant.sql`, applied live): every
+* **Schema** (originally `docs/supabase_sync_multi_tenant.sql`; now in the migration baseline): every
   mirror table gained `customer_id uuid NOT NULL REFERENCES customers(id)`,
   PK became `(customer_id, id)` (local uuids are namespaced per shop), and
   read indexes lead with `customer_id`. One Supabase project now hosts many
@@ -321,7 +321,7 @@ enforced in code and covered by a test.
 
 ### Server
 
-* **An UPDATE must move the row forward** (`docs/supabase_sync_delta.sql`).
+* **An UPDATE must move the row forward** (originally `docs/supabase_sync_delta.sql`; now in the migration baseline).
   The pull is a keyset walk over `(received_at, id)`, and `received_at` was a
   `DEFAULT now()` — stamped on INSERT and never again. A void, a decided void
   request or a closed drawer changed the row in place and kept its original

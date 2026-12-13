@@ -35,8 +35,8 @@
 
 | Detail | Enforcement |
 | --- | --- |
-| **`backend/supabase/migrations/` is the single authoritative source for the live Supabase schema** | 21 forward-only timestamped migrations; newest POS inventory migration: `20261215000000_pos_inventory_sync_void.sql` |
-| **`docs/postgres_schema.sql` and `docs/*.sql` are historical reference only** | Not deployed; never rewrite migration history to hide a schema change |
+| **`backend/supabase/migrations/` is the single authoritative source for the live Supabase schema** | Forward-only timestamped migrations (see its README for the full list) |
+| **The old `docs/*.sql` scripts were removed (2026-12-13)** | Server schema exists only as migrations; never rewrite migration history to hide a schema change |
 | **Documentation must reference `backend/supabase/migrations/` as authoritative** | Cold replay and SQL integrity/concurrency gates run against the replayed schema |
 
 ### Rule L4: One `schemaVersion = 44` definition only

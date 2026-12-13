@@ -85,24 +85,19 @@ migration-history repair explicitly establishes a safe alternative. All
 migrations are forward-only and must not be applied to production without
 explicit owner authorization.
 
-Historical one-off scripts under `docs/*.sql` are not the active migration
-chain. In particular, `docs/supabase_pos_integrity.sql` declares itself
-superseded and says not to apply it to production. Destructive
-bootstrap/reset scripts must never be run against a populated customer
-database.
+The historical one-off scripts that used to live under `docs/*.sql` were
+removed on 2026-12-13; they were never part of the migration chain and must
+not be restored from git history onto a populated customer database.
 
 ## Archived migrations
 
-`backend/supabase/migrations_archive/` holds the ten incremental migrations
-(`20261031…`–`20261111…`) that were applied to production BEFORE the baseline
-export. Their effects are already inside the baseline snapshot, so replaying
-them would fail or double-apply objects. They are preserved for history and
-for `migration repair` bookkeeping — see
-`docs/architecture/migration-history-repair.md`.
-
-Historical one-off SQL under `docs/*.sql` is NOT a migration source; see
-`docs/architecture/migration-history-repair.md` and the SQL classification in
-`docs/architecture/database-target-architecture.md`.
+The ten incremental migrations (`20261031…`–`20261111…`) that were applied
+to production BEFORE the baseline export used to sit in
+`backend/supabase/migrations_archive/`. Their effects are inside the baseline
+snapshot, so they were removed from the tree on 2026-12-13. `migration repair`
+only needs their version numbers (listed in
+`docs/architecture/migration-history-repair.md`); to read one, use
+`git show e96873c:backend/supabase/migrations_archive/<file>`.
 
 ## Cold replay
 

@@ -8,7 +8,7 @@ Authoritative sources: `docs/` (see `docs/DEVELOPMENT.md` for the map).
   schema, API, or behavior docs included. A feature is not complete with
   stale docs.
 - `backend/supabase/migrations/` is the ONLY authoritative server schema;
-  docs must point readers there, never to `docs/*.sql` (historical only).
+  docs must point readers there, never to ad-hoc SQL files (the old `docs/*.sql` were removed 2026-12-13).
 - `docs/DATABASE.md` must reflect `schemaVersion = 44`; `docs/DEVELOPMENT.md`
   must reflect the real `frontend/` + `backend/` layout.
 - Record verification evidence (commands + exact results) in

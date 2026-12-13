@@ -200,7 +200,7 @@ Actions that reject any non-owner role with HTTP 403:
 
 ## Notes
 
-1. **Single source of truth for server schema:** `backend/supabase/migrations/` (timestamped files; see its README for the full list). `docs/postgres_schema.sql` is reference only.
+1. **Single source of truth for server schema:** `backend/supabase/migrations/` (timestamped files; see its README for the full list). The old `docs/*.sql` drafts were removed on 2026-12-13.
 2. **Domain entities in pos_core:** `Sale`, `SaleItem`, `SalePayment`, `VoidRequest`, `Shift`, `Product`, `User`, `FinanceEntry`, `FinanceCategory`, `Picklist`, `PicklistItem`, `PicklistCustomer`, `Device`, `PosCustomer`, `CreditRepayment` — all in `backend/dart/pos_core/lib/src/modules/`.
 3. **No active layering violations:** All 5 previously-documented violations were from deleted pre-migration files; resolved in Stages 1-3.
 4. **Feature-gate vs owner-only:** `ACTION_FEATURES` controls feature-based access; the 18 `OWNER_ONLY` actions in `pos-api/shared/authorization.ts` (voids and the void queue, inventory conflicts, store POS-deduction/auto-picklist switches, user administration, `delete_credit_customer`, device list/deactivate/reactivate) always reject non-owners. POS lookup permission does not grant catalogue, stock, store, or conflict-management mutations.
