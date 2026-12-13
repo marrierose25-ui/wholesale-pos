@@ -214,7 +214,7 @@ path. Points an auditor should note:
 A phone build inherits the same `SUPABASE_URL` / `SUPABASE_KEY` defines, but
 the APK is a distributable artifact: anyone who has the file can unpack it and
 extract the key. That is why `SupabaseSyncBackend.fromEnvironment()` adds one
-extra rule for Android/iOS:
+extra rule for Android:
 
 * **Safe default (`NoopSyncBackend`)** — on mobile, if the URL and key are
   baked in but the operator has *not* explicitly opted in, the app refuses

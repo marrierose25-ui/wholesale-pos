@@ -7,7 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import 'proof_photo.dart' show proofSupportsCamera;
 
-/// Native proof-photo picker (Windows/macOS/Linux/Android/iOS).
+/// Native proof-photo picker (Windows/Android).
 ///
 /// Phones get a camera-or-gallery sheet; everything else jumps straight to a
 /// file picker. image_picker downscales to 1280px and re-encodes at quality

@@ -124,7 +124,7 @@ Future<void> _startup() async {
     unsafeAllowEmbed: const bool.fromEnvironment(
       'WHOLESALE_POS_UNSAFE_EMBED_SYNC_SECRET',
     ),
-    isMobile: !kIsWeb && Platform.isAndroid || !kIsWeb && Platform.isIOS,
+    isMobile: !kIsWeb && Platform.isAndroid,
     licenseProvider: () =>
         LocalDatabase.getSetting(db, SyncGatewayBackend.licenseSettingKey),
     grantProvider: actorGrantStore.grantsForEntry,
@@ -478,7 +478,7 @@ class _LicenseWrapperState extends State<LicenseWrapper> {
         onActivated: _checkLicense,
         errorMessage: _error,
         onActivateWithCode: _activateWithCode,
-        // Unified code-entry across Windows / Android / iOS. Legacy
+        // Unified code-entry across Windows / Android. Legacy
         // license.key on desktop is still honoured silently at startup by
         // validateLicense's file fallback, so a shop PC with the file just
         // never reaches this screen.

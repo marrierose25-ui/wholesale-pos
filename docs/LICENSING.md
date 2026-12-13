@@ -2,7 +2,7 @@
 
 Licenses use `base64url(canonical-json).base64url(Ed25519-signature)`. Canonical JSON is UTF-8 compact JSON with every object key recursively sorted; arrays retain order. Version 1 payloads require `format`, `version`, `product`, `entitlements`, `issued_at`, and `expires_at`. `hardware_id` is optional; when present it is checked against the machine fingerprint (Windows WMI UUID, falling back to the hostname).
 
-Version 2 payloads (issued by the licensing Edge Function since Phase 17) additionally require `customer_id`, `activation_code`, and `device_fingerprint`. A v2 license is always bound to a specific device: on Windows the fingerprint is `sha256("win|" + motherboard UUID)`, on Android/iOS it is `sha256("and|<install_uuid>")` where the install_uuid is generated on first launch and stored in the app's SQLite `settings` table. `hardware_id` is not used in v2. The validator accepts both versions so existing `license.key` files keep working on shop PCs unchanged.
+Version 2 payloads (issued by the licensing Edge Function since Phase 17) additionally require `customer_id`, `activation_code`, and `device_fingerprint`. A v2 license is always bound to a specific device: on Windows the fingerprint is `sha256("win|" + motherboard UUID)`, on Android it is `sha256("and|<install_uuid>")` where the install_uuid is generated on first launch and stored in the app's SQLite `settings` table. `hardware_id` is not used in v2. The validator accepts both versions so existing `license.key` files keep working on shop PCs unchanged.
 
 The commercial workflow that surrounds v2 — issuing a code to a new buyer, managing their devices, handling a lost phone — is described under "Selling the app (v2 licensing)" further down this file.
 
@@ -47,7 +47,7 @@ Use `-` only for an intentionally unbound license. The tool refuses to overwrite
 
 Phones and tablets have no file system the user can drop a `license.key` next to, so mobile uses a **one-time activation code** instead. The code is the exact same signed token (`base64url(payload).base64url(signature)`) — only the delivery changes from "a file" to "a string the owner pastes once".
 
-- The activation screen shows a text box; whatever is entered is verified against the build-time public key with the identical Ed25519 path as desktop, and on success is persisted in the app's `settings` table (which lives in app-private storage on Android/iOS, so it is not exported and survives restarts). Nothing is stored if verification fails.
+- The activation screen shows a text box; whatever is entered is verified against the build-time public key with the identical Ed25519 path as desktop, and on success is persisted in the app's `settings` table (which lives in app-private storage on Android, so it is not exported and survives restarts). Nothing is stored if verification fails.
 - Mobile licenses are normally **device-unbound** (no `hardware_id`), so the owner can activate any number of the business's own phones/tablets with codes you issue. A bound code still works but must match the device fingerprint.
 - Mint a copy-paste code for a phone (writes no file, prints the code):
 

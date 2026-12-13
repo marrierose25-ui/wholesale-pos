@@ -99,7 +99,8 @@ The architecture migration into `frontend/` + `backend/dart/` packages is comple
 - `deno check` for `pos-api`, `sync`, and `licensing`
 - All licensing, pos-api, and sync Deno tests
 - PostgreSQL cold migration replay, POS inventory integrity, and two-session concurrency
-- Android/iOS database integration jobs in CI
+- Android database integration job in CI (no iOS app is planned; the iOS job
+  was removed 2026-12-13)
 
 Do not substitute SonarQube for any of these gates.
 

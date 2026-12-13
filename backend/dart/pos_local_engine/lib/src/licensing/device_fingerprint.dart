@@ -23,9 +23,7 @@ import 'license_validator.dart';
 ///    an app uninstall/reinstall — it is fixed per (device, user, signing key)
 ///    and only changes on a factory reset or a different signing key, so a
 ///    reinstalled phone reuses its existing seat instead of burning a new one.
-///  - iOS: identifierForVendor — stable while at least one app from the same
-///    vendor remains installed.
-///    Both fall back to a DB-persisted install UUID only if the platform id is
+///    Falls back to a DB-persisted install UUID only if the platform id is
 ///    unavailable, so activation can never hard-fail (that fallback is NOT
 ///    reinstall-stable, but is a better outcome than crashing the launcher).
 ///
@@ -56,11 +54,7 @@ class DeviceFingerprint {
   }
 
   static Future<String> _rawValue(Database db) async {
-    final prefix = Platform.isAndroid
-        ? 'and'
-        : Platform.isIOS
-        ? 'ios'
-        : 'other';
+    final prefix = Platform.isAndroid ? 'and' : 'other';
 
     // 1. Preferred: a stable, reinstall-surviving platform identifier.
     final stable = await _stablePlatformId();
@@ -90,7 +84,7 @@ class DeviceFingerprint {
 
     // 3. Fallback for mobile when the platform id is unavailable: a random
     //    UUID persisted in SQLite. Reinstall-stable only if the DB survives.
-    if (Platform.isAndroid || Platform.isIOS) {
+    if (Platform.isAndroid) {
       var uuid = await LocalDatabase.getSetting(db, installUuidKey);
       if (uuid == null || uuid.isEmpty) {
         uuid = const Uuid().v4();
@@ -99,7 +93,7 @@ class DeviceFingerprint {
       return '$prefix|$uuid';
     }
 
-    // Unsupported platform (macOS / Linux / web): deterministic fallback so
+    // Unsupported platform (iOS / macOS / Linux / web): deterministic fallback so
     // tests can still exercise the code path. Not shipped.
     return 'other|${Platform.localHostname}';
   }
@@ -112,9 +106,6 @@ class DeviceFingerprint {
       final info = DeviceInfoPlugin();
       if (Platform.isAndroid) {
         return (await info.androidInfo).id;
-      }
-      if (Platform.isIOS) {
-        return (await info.iosInfo).identifierForVendor;
       }
     } catch (_) {
       // Plugin channel unavailable — caller falls back to the safer paths.

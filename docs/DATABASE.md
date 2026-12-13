@@ -449,9 +449,10 @@ the worker can run under the plain Dart VM.
 
 **Native platforms:** `frontend/integration_test/database_migration_test.dart`
 runs the same upgrade/downgrade checks through the real sqflite plugin.
-CI jobs `android-database` (emulator) and `ios-database` (macOS simulator)
-were added to `.github/workflows/ci.yml`; their first execution results are
-recorded in `docs/architecture/verification-history.md`.
+The CI job `android-database` (emulator) runs it on every push; results are
+recorded in `docs/architecture/verification-history.md`. The app ships on
+Windows, Android and the web only; the iOS project and its `ios-database` job
+were removed on 2026-12-13.
 
 ## Backups
 

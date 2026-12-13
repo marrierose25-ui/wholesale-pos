@@ -56,7 +56,7 @@ class LocalDatabase {
   /// [openAt]/[openInMemory] and by the Flutter-side `openApplicationDatabase`.
   static void configureFactoryForPlatform() {
     // On desktop (and in `flutter test`, which runs on the host VM) use the
-    // pure-Dart FFI engine. On Android/iOS the native sqflite plugin is already
+    // pure-Dart FFI engine. On Android the native sqflite plugin is already
     // the default factory, so nothing is overridden there.
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       ffi.sqfliteFfiInit();
