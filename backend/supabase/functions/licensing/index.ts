@@ -307,10 +307,19 @@ async function activateDevice(
       return json({ ok: false, error: "Invalid activation code." }, 404);
     case "revoked":
       return json({ ok: false, error: "License revoked." }, 403);
+    case "device_revoked":
+      // SEC-01 (A): the owner deactivated this till. The activation code
+      // alone never brings it back; the owner reactivates it in Devices.
+      return json({
+        ok: false,
+        error:
+          "This device was deactivated by the shop owner. Ask the owner to reactivate it in Settings > Devices.",
+        code: "DEVICE_REVOKED",
+      }, 403);
     case "expired":
       return json({ ok: false, error: "License expired." }, 403);
   }
-  // activated | reactivated | refreshed -> mint a signed license for this device.
+  // activated | refreshed (| legacy reactivated) -> mint a signed license for this device.
   if (r.status === "activated" || r.status === "reactivated") {
     await writeAudit(db, code, fingerprint, "activate", {
       device_name: deviceName,

@@ -155,6 +155,7 @@ the drawer leg on.
 | -------- | ------ | ------------ | ------- |
 | `list_devices` | POST | OWNER_ONLY | List device seats |
 | `deactivate_device` | POST | OWNER_ONLY | Revoke a device seat |
+| `reactivate_device` | POST | OWNER_ONLY | Reactivate a deactivated device (the activation code alone cannot) |
 
 ---
 

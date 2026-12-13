@@ -741,6 +741,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "list_audit",
   "list_devices",
   "deactivate_device",
+  "reactivate_device",
 ];
 
 Deno.test(

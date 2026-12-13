@@ -72,7 +72,7 @@ $PSQL -c "UPDATE licenses SET revoked_at=now() WHERE activation_code='$CODE';"
 wait $P1 || true
 # Invariant: no ERROR escaped (statuses only), and once revoked every
 # subsequent call returns 'revoked'.
-BAD=$(grep -c -v -E '^(activated|refreshed|reactivated|revoked)$' "$TMP/c3.out" || true)
+BAD=$(grep -c -v -E '^(activated|refreshed|reactivated|revoked|device_revoked)$' "$TMP/c3.out" || true)
 assert_eq "C3 no unexpected statuses" "$BAD" "0"
 LAST=$($PSQL -c "SELECT register_device('$CODE','fp-race','x')->>'status'")
 assert_eq "C3 post-revoke refused" "$LAST" "revoked"

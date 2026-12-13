@@ -53,6 +53,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
   String _fingerprint = '';
   String? _license;
   List<Map<String, dynamic>> _devices = const [];
+  List<Map<String, dynamic>> _deactivated = const [];
   int _activeDevices = 0;
 
   final TextEditingController _usernameController = TextEditingController();
@@ -133,6 +134,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
             : const [];
         _activeDevices =
             (res['active_devices'] as num?)?.toInt() ?? _devices.length;
+        final rawOff = res['deactivated_devices'];
+        _deactivated = rawOff is List
+            ? rawOff.whereType<Map<String, dynamic>>().toList()
+            : const [];
         _error = null;
       });
     } catch (e) {
@@ -189,8 +194,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
         title: const Text('Deactivate device?'),
         content: Text(
           '"$name" will lose access to the cloud as soon as it next '
-          'syncs. You can reactivate it later by signing in on that '
-          'device with the activation code.',
+          'syncs. Entering the activation code on it will not bring it '
+          'back; only you can reactivate it from this screen.',
         ),
         actions: [
           TextButton(
@@ -220,6 +225,48 @@ class _DevicesScreenState extends State<DevicesScreen> {
       setState(() => _loading = false);
       _showSnack(
         e is CloudApiException ? e.message : 'Deactivation failed.',
+        danger: true,
+      );
+    }
+  }
+
+  Future<void> _reactivate(Map<String, dynamic> device) async {
+    final registrationId = device['id'] as String?;
+    if (registrationId == null) return;
+    final name = (device['device_name'] as String?) ?? 'this device';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reactivate device?'),
+        content: Text(
+          '"$name" will be able to activate and sync again. Only do this '
+          'if the device is back in your hands.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Reactivate'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _loading = true);
+    try {
+      await widget.api.call('reactivate_device', {
+        'registration_id': registrationId,
+      });
+      _showSnack('Device reactivated.');
+      await _refreshDevices();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      _showSnack(
+        e is CloudApiException ? e.message : 'Reactivation failed.',
         danger: true,
       );
     }
@@ -280,6 +327,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                         const SizedBox(height: 16),
                       ],
                       if (_error == null) ..._deviceTiles(),
+                      if (_error == null) ..._deactivatedTiles(),
                       if (_error == null) ...[
                         const SizedBox(height: 24),
                         const Text(
@@ -300,7 +348,9 @@ class _DevicesScreenState extends State<DevicesScreen> {
                               'you need; there is no device limit and nothing '
                               'extra to buy. If a device is lost, sign in '
                               'here as the owner and deactivate it, then '
-                              'activate the replacement with the same code.',
+                              'activate the replacement with the same code. '
+                              'A deactivated device stays blocked until you '
+                              'reactivate it here.',
                             ),
                           ),
                         ),
@@ -342,6 +392,48 @@ class _DevicesScreenState extends State<DevicesScreen> {
         ),
       ),
     ];
+  }
+
+  List<Widget> _deactivatedTiles() {
+    if (_deactivated.isEmpty) return const [];
+    return [
+      const SizedBox(height: 24),
+      Text(
+        'Deactivated devices (${_deactivated.length})',
+        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+      ),
+      const SizedBox(height: 8),
+      GlassCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            for (var i = 0; i < _deactivated.length; i++) ...[
+              if (i > 0) const Divider(height: 1),
+              _buildDeactivatedTile(_deactivated[i]),
+            ],
+          ],
+        ),
+      ),
+    ];
+  }
+
+  Widget _buildDeactivatedTile(Map<String, dynamic> device) {
+    final name = (device['device_name'] as String?) ?? 'Unnamed device';
+    final masked = (device['fingerprint_masked'] as String?) ?? '';
+    final revokedAt = device['revoked_at'] as String?;
+    final subtitleParts = <String>[
+      if (masked.isNotEmpty) masked,
+      if (revokedAt != null) 'Deactivated $revokedAt',
+    ];
+    return ListTile(
+      leading: const Icon(CupertinoIcons.nosign),
+      title: Text(name),
+      subtitle: subtitleParts.isEmpty ? null : Text(subtitleParts.join(' · ')),
+      trailing: TextButton(
+        onPressed: _loading ? null : () => _reactivate(device),
+        child: const Text('Reactivate'),
+      ),
+    );
   }
 
   Widget _buildDeviceTile(Map<String, dynamic> device) {

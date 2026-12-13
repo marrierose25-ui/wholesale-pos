@@ -31,5 +31,5 @@ explicitly asked, in logical units.
 
 - Live sync/licensing E2E (`sync_matrix_live_test`) requires dedicated
   `MATRIX_*` credentials — unverified against a live tenant.
-- Server migrations 20270101–20270108 (except the unused 20270105) are
+- Server migrations 20270101 onward are
   unapplied anywhere live; they need a staging run before production.

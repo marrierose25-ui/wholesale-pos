@@ -53,6 +53,7 @@ const OWNER_ONLY = new Set([
   "delete_user",
   "list_devices",
   "deactivate_device",
+  "reactivate_device",
 ]);
 
 const ACTION_FEATURES: Record<string, string[]> = {

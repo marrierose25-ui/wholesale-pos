@@ -89,8 +89,8 @@ function makeDb(opts: {
             existing.last_heartbeat = new Date().toISOString();
             return { status: "refreshed", seats_used: used(), ...base };
           }
-          existing.revoked_at = null;
-          return { status: "reactivated", seats_used: used(), ...base };
+          // SEC-01 (A), migration 20270105: revocation is sticky.
+          return { status: "device_revoked" };
         }
         d.table("device_registrations").push({
           id: crypto.randomUUID(),
@@ -144,22 +144,26 @@ Deno.test("same fingerprint activation is idempotent (no duplicate rows)", async
   assertEquals(db.table("device_registrations").length, 1);
 });
 
-Deno.test("reactivates a revoked registration for the same fingerprint", async () => {
+Deno.test("a deactivated device is not revived by the activation code", async () => {
   resetMockRateLimits();
+  const revokedAt = new Date().toISOString();
   const { db } = makeDb({
     regs: [{
       id: "r1",
       activation_code: CODE,
       device_fingerprint: FP,
       device_name: "Old",
-      revoked_at: new Date().toISOString(),
+      revoked_at: revokedAt,
     }],
   });
-  const { body } = await activate(db);
-  assertEquals(body.ok, true);
+  const { res, body } = await activate(db);
+  assertEquals(res.status, 403);
+  assertEquals(body.ok, false);
+  assertEquals(body.code, "DEVICE_REVOKED");
+  assertEquals(body.license_code, undefined);
   const rows = db.table("device_registrations");
   assertEquals(rows.length, 1);
-  assertEquals(rows[0].revoked_at, null);
+  assertEquals(rows[0].revoked_at, revokedAt);
 });
 
 Deno.test("revoked license cannot register a device", async () => {

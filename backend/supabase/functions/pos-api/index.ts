@@ -192,6 +192,7 @@ export const ACTIONS: Record<string, Handler> = {
   // Device management (owner-only; see OWNER_ONLY in authorization.ts)
   list_devices: licensing.listDevices,
   deactivate_device: licensing.deactivateDevice,
+  reactivate_device: licensing.reactivateDevice,
 
   // Counters, reporting, audit
   dashboard_summary: reporting.dashboardSummary,

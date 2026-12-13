@@ -234,6 +234,7 @@ must not be presented as successfully synchronized.
 | -------- | ----------- | ------------- |
 | `list_devices` | `(db, ctx, body) → Response` | List tenant device seats and license status. |
 | `deactivate_device` | `(db, ctx, body) → Response` | Revoke a device seat. Requires an owner session. |
+| `reactivate_device` | `(db, ctx, body) → Response` | Reactivate a deactivated device via `pos_reactivate_device`. Owner session. |
 
 ---
 
@@ -264,7 +265,7 @@ These 14 actions reject any non-owner role with HTTP 403 regardless of feature p
 - `void_sale`, `approve_void`, `reject_void`, `list_void_requests`
 - `list_inventory_conflicts`, `resolve_inventory_conflict`
 - `reset_password`, `set_user_active`, `create_user`, `set_user_permissions`, `set_user_phone`, `delete_user`
-- `list_devices`, `deactivate_device`
+- `list_devices`, `deactivate_device`, `reactivate_device`
 
 ---
 

@@ -50,6 +50,7 @@ const OWNER_ONLY = new Set([
   // activation code or device fingerprint is NOT proof of ownership.
   "list_devices",
   "deactivate_device",
+  "reactivate_device",
 ]);
 
 // Feature-gated actions: allowed when the actor is an OWNER or holds ANY of the
