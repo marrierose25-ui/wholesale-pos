@@ -1335,5 +1335,25 @@ void main() {
       final recovery = await purchases.recoverPendingPurchases();
       expect(recovery.pending, isEmpty);
     });
+
+    test('lastUnitCostPerSmallestUnitMm parses the cost_mm action',
+        () async {
+      final rec = _Recorder()
+        ..reply = (body) => http.Response(
+          jsonEncode({
+            'ok': true,
+            'cost_mm': body['product_id'] == 'p-none' ? null : 10833333,
+          }),
+          200,
+        );
+      final repo = CloudDirectPurchaseRepository(_clientWith(rec));
+
+      expect(await repo.lastUnitCostPerSmallestUnitMm('p1'), 10833333);
+      expect(rec.body!['action'], 'last_purchase_cost');
+      expect(rec.body!['product_id'], 'p1');
+
+      expect(await repo.lastUnitCostPerSmallestUnitMm('p-none'), isNull);
+      expect(rec.body!['product_id'], 'p-none');
+    });
   });
 }

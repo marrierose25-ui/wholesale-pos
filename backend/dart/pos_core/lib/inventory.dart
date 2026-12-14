@@ -1,6 +1,7 @@
 /// Inventory module public contract: entities only.
 library;
 
+export 'src/shared/cost_math.dart';
 export 'src/modules/inventory/domain/contracts/pos_inventory_repository.dart';
 export 'src/modules/inventory/domain/contracts/store_pos_configuration_repository.dart';
 export 'src/modules/inventory/domain/contracts/inventory_conflict_repository.dart';

@@ -274,4 +274,3 @@ Before any code change or stage progression, verify:
 ---
 
 ## End of Architecture Rules
-End of Architecture Rules

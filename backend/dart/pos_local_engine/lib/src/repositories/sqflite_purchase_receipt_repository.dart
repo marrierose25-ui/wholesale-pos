@@ -183,6 +183,12 @@ class SqflitePurchaseReceiptRepository implements PurchaseReceiptRepository {
           seq: seq++,
           userId: userId,
           occurredAt: now,
+          // Receipt lines always bill the biggest unit, so the cost
+          // converts through that unit's chain factor.
+          inboundUnitCostMm: CostMath.costMmFromBilled(
+            line.unitCostMinorUnits,
+            await stockFactorFor(line.productId),
+          ),
         );
 
         // Received projection — guarded UPDATE is the over-receive guard;

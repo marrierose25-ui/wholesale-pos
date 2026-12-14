@@ -152,6 +152,32 @@ void main() {
     });
   });
 
+  group('cost_profit is a data-visibility tick, never a tab', () {
+    test('grantable and kept by normalizeFeatureKeys', () {
+      expect(isGrantableFeatureKey(FeatureDef.costProfit), isTrue);
+      expect(normalizeFeatureKeys(['cost_profit', 'pos']), [
+        'pos',
+        'cost_profit',
+      ]);
+      expect(kDefaultStaffPermissions, isNot(contains('cost_profit')));
+    });
+
+    test('canSeeCosts: owner always, staff only with the tick', () {
+      final owner = User(
+        id: 'o1',
+        username: 'owner',
+        passwordHash: 'h',
+        salt: 's',
+        role: 'OWNER',
+      );
+      expect(canSeeCosts(owner), isTrue);
+      expect(canSeeCosts(_staff(['cost_profit'])), isTrue);
+      expect(canSeeCosts(_staff(['inventory'])), isFalse);
+      expect(canSeeCosts(_staff([])), isFalse);
+      expect(canSeeCosts(null), isFalse);
+    });
+  });
+
   group('registry defaults', () {
     test('default staff set contains only valid feature keys', () {
       for (final key in kDefaultStaffPermissions) {

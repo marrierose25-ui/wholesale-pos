@@ -7,6 +7,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;
 import 'package:uuid/uuid.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/catalog.dart';
+import 'package:pos_core/inventory.dart';
 
 /// Thrown when the on-disk database carries a `user_version` newer than
 /// [LocalDatabase.schemaVersion] — it was last written by a newer build of
@@ -42,7 +44,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 44;
+  static const int schemaVersion = 45;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -1147,6 +1149,13 @@ class LocalDatabase {
       // forbade negatives in CHECK constraints, which SQLite cannot alter,
       // so the table is rebuilt with the fresh-install DDL.
       await _rebuildCreditRepaymentsForRefunds(db);
+    }
+    if (oldVersion < 45) {
+      // Schema v45 (cost foundation): weighted-average cost columns on
+      // products/sale_items/stock_movements, source linkage on
+      // stock_operations (used from Phase 4), the one-time
+      // profit_tracking_started_at marker and the avg_cost_mm seed.
+      await _applyCostFoundation(db);
     }
     if (pause != null) await pause('late');
   }
@@ -2323,6 +2332,184 @@ class LocalDatabase {
     await _createStockOperationsSchema(db);
     await _createProcurementSchema(db);
     await _createDirectPurchaseSchema(db);
+    await _applyCostFoundation(db);
+  }
+
+  /// Schema v45 (cost foundation): additive cost columns plus the one-time
+  /// average-cost seed. Every step is guarded so it is safe on a fresh
+  /// install (where the CREATE TABLEs already ran without these columns),
+  /// on a v44 upgrade, and on a database that somehow carries some of the
+  /// columns already.
+  ///
+  /// Columns:
+  ///  * `products.avg_cost_mm` — weighted-average cost per smallest unit,
+  ///    in milli-minor units (CostMath.costMm scale). Server is the
+  ///    authority once synced; locally maintained by the posting paths.
+  ///  * `sale_items.unit_cost_mm` — the product's average cost snapshot at
+  ///    sale time. NULL = unknown (pre-v45 rows).
+  ///  * `stock_movements.unit_cost_mm` — the cost the movement carried.
+  ///  * `stock_operations.source_kind`/`source_id` — reserved for the
+  ///    Phase-4 source linkage; added now so v45 is the only stock-table
+  ///    change.
+  ///  * settings `profit_tracking_started_at` — written once, marks the
+  ///    moment cost-aware profit reporting begins.
+  static Future<void> _applyCostFoundation(DatabaseExecutor db) async {
+    Future<void> addColumnIfMissing(
+      String table,
+      String column,
+      String ddl,
+    ) async {
+      final cols = await db.rawQuery('PRAGMA table_info($table)');
+      if (cols.any((c) => c['name'] == column)) return;
+      await db.execute('ALTER TABLE $table ADD COLUMN $ddl');
+    }
+
+    await addColumnIfMissing(
+      'products',
+      'avg_cost_mm',
+      'avg_cost_mm INTEGER',
+    );
+    await addColumnIfMissing(
+      'sale_items',
+      'unit_cost_mm',
+      'unit_cost_mm INTEGER',
+    );
+    await addColumnIfMissing(
+      'stock_movements',
+      'unit_cost_mm',
+      'unit_cost_mm INTEGER',
+    );
+    await addColumnIfMissing(
+      'stock_operations',
+      'source_kind',
+      'source_kind TEXT',
+    );
+    await addColumnIfMissing(
+      'stock_operations',
+      'source_id',
+      'source_id TEXT',
+    );
+
+    await _seedAverageCosts(db);
+    // Hand-built minimal fixtures (e.g. the stock-operations migration
+    // test) skip the early schema steps that create `settings`; a real
+    // database at v44 always has it.
+    final settingsTable = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'settings'",
+    );
+    if (settingsTable.isNotEmpty) {
+      await db.insert(
+        'settings',
+        {
+          'key': 'profit_tracking_started_at',
+          'value': DateTime.now().toUtc().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
+  }
+
+  /// Re-runs the v45 average-cost seed. Backup restore calls this for
+  /// pre-v45 backups whose product rows carry no `avg_cost_mm`.
+  static Future<void> reseedAverageCosts(DatabaseExecutor db) =>
+      _seedAverageCosts(db);
+
+  /// Seeds `products.avg_cost_mm` for every product: the newest purchase
+  /// line's cost (direct purchases and posted receipts, same ordering and
+  /// direct-purchase tie rule as
+  /// [DirectPurchaseRepository.lastUnitCostPerSmallestUnitMm]), else the
+  /// bought price converted through the biggest-unit factor, else NULL
+  /// (a bought price of 0 means unknown, not free).
+  static Future<void> _seedAverageCosts(DatabaseExecutor db) async {
+    final products = await db.query(
+      'products',
+      columns: ['id', 'pack_units_json', 'bought_price_minor_units'],
+    );
+    for (final product in products) {
+      final productId = product['id'] as String;
+      final packs = Product.packUnitsFromJson(product['pack_units_json']);
+      final biggestFactor = Product.unitFactorMilliunitsForChain(0, packs);
+
+      int? costMm;
+      final direct = await db.rawQuery(
+        'SELECT l.unit_cost_minor_units AS cost, '
+        'l.unit_factor_milliunits AS factor, '
+        'p.purchased_at AS occurred_at, p.created_at AS created_at '
+        'FROM direct_purchase_lines l '
+        'JOIN direct_purchases p ON p.id = l.purchase_id '
+        'WHERE l.product_id = ? '
+        'ORDER BY p.purchased_at DESC, p.created_at DESC, l.line_no DESC '
+        'LIMIT 1',
+        [productId],
+      );
+      final receipts = await db.rawQuery(
+        'SELECT l.unit_cost_minor_units AS cost, '
+        'r.received_at AS occurred_at, r.created_at AS created_at '
+        'FROM purchase_receipt_lines l '
+        'JOIN purchase_receipts r ON r.id = l.receipt_id '
+        'WHERE l.product_id = ? '
+        'ORDER BY r.received_at DESC, r.created_at DESC, l.rowid DESC '
+        'LIMIT 1',
+        [productId],
+      );
+
+      Map<String, Object?>? best;
+      var bestOccurred = DateTime.fromMillisecondsSinceEpoch(
+        0,
+        isUtc: true,
+      );
+      var bestCreated = bestOccurred;
+      for (final row in [
+        if (direct.isNotEmpty) {...direct.first, 'is_direct': true},
+        if (receipts.isNotEmpty) {...receipts.first, 'is_direct': false},
+      ]) {
+        final occurred =
+            DateTime.tryParse(row['occurred_at'] as String? ?? '')?.toUtc() ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+        final created =
+            DateTime.tryParse(row['created_at'] as String? ?? '')?.toUtc() ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+        final newer = best == null ||
+            occurred.isAfter(bestOccurred) ||
+            (occurred.isAtSameMomentAs(bestOccurred) &&
+                created.isAfter(bestCreated));
+        if (newer) {
+          best = row;
+          bestOccurred = occurred;
+          bestCreated = created;
+        }
+      }
+      if (best != null) {
+        var factor = best['factor'] == null
+            ? null
+            : (best['factor'] as num).toInt();
+        if (factor == null || !(best['is_direct'] as bool)) {
+          factor = biggestFactor;
+        }
+        if (factor > 0) {
+          costMm = CostMath.costMmFromBilled(
+            (best['cost'] as num).toInt(),
+            factor,
+          );
+        }
+      }
+      if (costMm == null) {
+        final bought =
+            (product['bought_price_minor_units'] as num?)?.toInt() ?? 0;
+        if (bought > 0 && biggestFactor > 0) {
+          costMm = CostMath.costMmFromBilled(bought, biggestFactor);
+        }
+      }
+      if (costMm != null) {
+        await db.update(
+          'products',
+          {'avg_cost_mm': costMm},
+          where: 'id = ?',
+          whereArgs: [productId],
+        );
+      }
+    }
   }
 
   /// Schema v32: procurement — suppliers, purchase orders with immutable

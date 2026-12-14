@@ -208,6 +208,11 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
           seq: seq++,
           userId: userId,
           occurredAt: now,
+          // The line's cost per smallest unit feeds the weighted average.
+          inboundUnitCostMm: CostMath.costMmFromBilled(
+            input.unitCostMinorUnits,
+            billed.factor,
+          ),
         );
       }
 
@@ -288,6 +293,96 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       orderBy: 'line_no ASC',
     );
     return [for (final r in rows) DirectPurchaseLine.fromMap(r)];
+  }
+
+  @override
+  Future<int?> lastUnitCostPerSmallestUnitMm(String productId) async {
+    // The newest line wins across BOTH ledgers. Direct purchases order by
+    // purchased_at then created_at; posted receipts by received_at then
+    // created_at (a receipt line always bills the biggest unit, and a
+    // NULL unit_factor_milliunits means the same — both resolve through
+    // the product's chain, fetched lazily only when needed).
+    final dpRows = await _db.rawQuery(
+      'SELECT l.unit_cost_minor_units AS cost, '
+      'l.unit_factor_milliunits AS factor, '
+      'p.purchased_at AS occurred_at, p.created_at AS created_at '
+      'FROM direct_purchase_lines l '
+      'JOIN direct_purchases p ON p.id = l.purchase_id '
+      'WHERE l.product_id = ? '
+      'ORDER BY p.purchased_at DESC, p.created_at DESC, l.line_no DESC '
+      'LIMIT 1',
+      [productId],
+    );
+    final rcRows = await _db.rawQuery(
+      'SELECT l.unit_cost_minor_units AS cost, '
+      'r.received_at AS occurred_at, r.created_at AS created_at '
+      'FROM purchase_receipt_lines l '
+      'JOIN purchase_receipts r ON r.id = l.receipt_id '
+      'WHERE l.product_id = ? '
+      'ORDER BY r.received_at DESC, r.created_at DESC, l.rowid DESC '
+      'LIMIT 1',
+      [productId],
+    );
+
+    Map<String, Object?>? best;
+    var bestOccurred = _epoch;
+    var bestCreated = _epoch;
+    for (final row in [
+      if (dpRows.isNotEmpty) {...dpRows.first, 'has_factor': true},
+      if (rcRows.isNotEmpty) {...rcRows.first, 'has_factor': false},
+    ]) {
+      final occurred = _instant(row['occurred_at'] as String?);
+      final created = _instant(row['created_at'] as String?);
+      // Direct purchases are listed first, so an exact timestamp tie
+      // keeps them — deterministic, matching the contract's ordering.
+      final newer = best == null ||
+          occurred.isAfter(bestOccurred) ||
+          (occurred.isAtSameMomentAs(bestOccurred) &&
+              created.isAfter(bestCreated));
+      if (newer) {
+        best = row;
+        bestOccurred = occurred;
+        bestCreated = created;
+      }
+    }
+    if (best == null) return null;
+
+    var factor = best['factor'] == null ? null : (best['factor'] as num).toInt();
+    if (factor == null || !(best['has_factor'] as bool)) {
+      factor = await _biggestUnitFactorMilliunits(productId);
+      if (factor == null) return null;
+    }
+    return CostMath.costMmFromBilled(
+      (best['cost'] as num).toInt(),
+      factor,
+    );
+  }
+
+  static final DateTime _epoch = DateTime.fromMillisecondsSinceEpoch(
+    0,
+    isUtc: true,
+  );
+
+  /// ISO-8601 business timestamps; unparseable values sort oldest rather
+  /// than failing the lookup (they can only come from legacy rows).
+  static DateTime _instant(String? raw) =>
+      DateTime.tryParse(raw ?? '')?.toUtc() ?? _epoch;
+
+  /// The product's biggest-unit factor in smallest-unit milliunits —
+  /// what a NULL `unit_factor_milliunits` and every receipt line mean.
+  Future<int?> _biggestUnitFactorMilliunits(String productId) async {
+    final rows = await _db.query(
+      'products',
+      columns: ['pack_units_json'],
+      where: 'id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return Product.unitFactorMilliunitsForChain(
+      0,
+      Product.packUnitsFromJson(rows.first['pack_units_json']),
+    );
   }
 
   /// Resolves which configured unit [input] bills in. A null

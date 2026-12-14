@@ -36,6 +36,19 @@ function drop(row: any, ...keys: string[]): any {
   return out;
 }
 
+/// cost_mm = round_half_up(unit_cost_minor * 1_000_000 / factor_milli),
+/// BigInt internally — the same conversion as pos_core CostMath
+/// .costMmFromBilled and SQL pos_cost_new_average's callers.
+function costMmFromBilled(unitCostMinor: number, factorMilli: number): number {
+  const n = BigInt(Math.trunc(unitCostMinor)) * 1000000n;
+  const d = BigInt(Math.trunc(factorMilli));
+  const num = n * 2n + d;
+  const den = d * 2n;
+  let q = num / den;
+  if (num % den !== 0n && num < 0n) q -= 1n;
+  return Number(q);
+}
+
 function parsePack(raw: unknown): { unit: string; factor: number }[] {
   if (typeof raw !== "string" || raw.trim() === "") return [];
   try {
@@ -396,6 +409,9 @@ export async function postPurchaseReceipt(db: any, ctx: Ctx, body: any) {
       store_id: storeId,
       product_id: l.product_id,
       quantity_milliunits: stockQty,
+      // Receipt lines bill the biggest unit, so the movement's per-
+      // smallest-unit cost feeds pos_apply_stock_operation's average.
+      unit_cost_mm: costMmFromBilled(l.unit_cost_minor_units, factor),
       occurred_at: now,
       created_at: now,
     };
@@ -582,6 +598,9 @@ export async function createDirectPurchase(db: any, ctx: Ctx, body: any) {
       store_id: storeId,
       product_id: product.id,
       quantity_milliunits: Math.floor((qty * factor + 500) / 1000),
+      // Per-smallest-unit cost of THIS billed unit — feeds the server's
+      // weighted average in pos_apply_stock_operation.
+      unit_cost_mm: costMmFromBilled(cost, factor),
       occurred_at: now,
       created_at: now,
     });
@@ -638,4 +657,29 @@ export async function listDirectPurchases(db: any, ctx: Ctx, body: any) {
 export async function getDirectPurchase(db: any, ctx: Ctx, body: any) {
   const purchase = await loadPurchase(db, ctx, str(body.id));
   return json({ ok: true, purchase });
+}
+
+// ---------------------------------------------------- last purchase cost --
+
+/// Newest purchase cost per smallest unit for one product, across direct
+/// purchases and posted receipts. The SQL function
+/// `pos_last_purchase_cost_mm` owns the ordering, the direct-purchase tie
+/// rule and the CostMath-identical NUMERIC conversion; the tenant comes
+/// from the verified session, never the request body.
+export async function lastPurchaseCost(db: any, ctx: Ctx, body: any) {
+  const productId = str(body.product_id);
+  if (!productId) {
+    return json({ ok: false, error: "product_id is required." }, 400);
+  }
+  const { data, error } = await db.rpc("pos_last_purchase_cost_mm", {
+    p_customer: ctx.customerId,
+    p_product_id: productId,
+  });
+  if (error) throw new Error(error.message);
+  const costMm = typeof data === "number"
+    ? data
+    : data == null
+    ? null
+    : Number(data);
+  return json({ ok: true, cost_mm: costMm });
 }

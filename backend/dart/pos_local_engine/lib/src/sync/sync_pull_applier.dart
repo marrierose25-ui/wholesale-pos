@@ -1128,6 +1128,7 @@ class SyncPullApplier {
         'line_discount_minor_units': _int(row['line_discount_minor_units']),
         'line_total_minor_units': _int(row['line_total_minor_units']),
         'notes': _str(row['notes']),
+        'unit_cost_mm': _nullableInt(row['unit_cost_mm']),
       });
     }
     return (created, skipped);
@@ -1467,6 +1468,10 @@ class SyncPullApplier {
         'unit': _str(row['unit']) ?? '',
         'selling_price_minor_units': _int(row['selling_price_minor_units']),
         'bought_price_minor_units': _int(row['bought_price_minor_units']),
+        // Server-authoritative derived cost: written on insert and on
+        // every accepted update, and applied alone even when the rest of
+        // the row loses the updated_at race (see below).
+        'avg_cost_mm': _nullableInt(row['avg_cost_mm']),
         'is_active': row['is_active'] == 0 ? 0 : 1,
         // v34 reference fields. A cloud row that does not carry a photo or
         // text fields is authoritative for them (the server is the newest
@@ -1480,11 +1485,6 @@ class SyncPullApplier {
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
       };
 
-      if (!await _exists(txn, 'products', id)) {
-        count += await _insert(txn, 'products', values);
-        continue;
-      }
-      if (await _hasPending(txn, 'product', id)) continue;
       final local = await txn.query(
         'products',
         columns: const ['updated_at'],
@@ -1492,8 +1492,37 @@ class SyncPullApplier {
         whereArgs: [id],
         limit: 1,
       );
-      if (local.isEmpty ||
-          !_outdated(local.first['updated_at'], values['updated_at'])) {
+      if (local.isEmpty) {
+        count += await _insert(txn, 'products', values);
+        continue;
+      }
+      if (await _hasPending(txn, 'product', id)) continue;
+      final localUpdatedAt = local.first['updated_at'];
+      if (!_outdated(localUpdatedAt, values['updated_at'])) {
+        // The product row lost the newest-wins race, but avg_cost_mm is
+        // server-derived state, not editable master data: the cloud's
+        // value always wins so every device converges on the same
+        // average even when catalogue edits interleave with purchases.
+        final localAvg = await txn.query(
+          'products',
+          columns: const ['avg_cost_mm'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (localAvg.isNotEmpty &&
+            (localAvg.first['avg_cost_mm'] as num?)?.toInt() !=
+                values['avg_cost_mm']) {
+          await _safely(txn, () async {
+            await txn.update(
+              'products',
+              {'avg_cost_mm': values['avg_cost_mm']},
+              where: 'id = ?',
+              whereArgs: [id],
+            );
+          });
+          count++;
+        }
         continue;
       }
       await _safely(txn, () async {
@@ -2372,8 +2401,8 @@ class SyncPullApplier {
         '''
         INSERT INTO stock_operations (
           id, kind, status, store_id, to_store_id, notes,
-          created_by, created_at, posted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          created_by, created_at, posted_at, source_kind, source_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           status = CASE
             WHEN stock_operations.status = 'DRAFT'
@@ -2381,7 +2410,11 @@ class SyncPullApplier {
             ELSE stock_operations.status END,
           posted_at = COALESCE(
             stock_operations.posted_at, excluded.posted_at),
-          notes = excluded.notes
+          notes = excluded.notes,
+          source_kind = COALESCE(
+            stock_operations.source_kind, excluded.source_kind),
+          source_id = COALESCE(
+            stock_operations.source_id, excluded.source_id)
       ''',
         [
           id,
@@ -2393,6 +2426,8 @@ class SyncPullApplier {
           createdBy ?? '',
           _localIso(row['created_at']) ?? _nowIso(),
           _localIso(row['posted_at']),
+          _str(row['source_kind']),
+          _str(row['source_id']),
         ],
       );
       count++;
@@ -2601,6 +2636,7 @@ class SyncPullApplier {
       'store_id': storeId,
       'product_id': productId,
       'quantity_milliunits': quantity,
+      'unit_cost_mm': _nullableInt(row['unit_cost_mm']),
       'occurred_at': _localIso(row['occurred_at']) ?? _nowIso(),
       'created_at': _localIso(row['created_at']) ?? _nowIso(),
       'created_by': _str(row['created_by']),
@@ -2711,6 +2747,7 @@ class SyncPullApplier {
         'store_id': storeId,
         'product_id': productId,
         'quantity_milliunits': quantity,
+        'unit_cost_mm': _nullableInt(row['unit_cost_mm']),
         'occurred_at': _localIso(row['occurred_at']) ?? _nowIso(),
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'created_by': _str(row['created_by']),

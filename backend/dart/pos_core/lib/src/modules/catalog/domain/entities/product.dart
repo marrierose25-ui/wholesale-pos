@@ -24,6 +24,12 @@ class Product {
   /// carried a cost).
   final int boughtPriceMinorUnits;
 
+  /// Weighted-average cost per smallest unit in milli-minor units
+  /// (CostMath cost_mm scale), maintained by the stock posting paths and
+  /// the server. NULL = unknown. Read-only for callers: the server is the
+  /// authority and client product writes must not set it.
+  final int? avgCostMm;
+
   /// Optional product photo as a base64 JPEG, compressed through the same
   /// pipeline as register proof photos. Null when the product has no image.
   final String? imageData;
@@ -46,6 +52,7 @@ class Product {
     this.packUnits = const [],
     required this.sellingPriceMinorUnits,
     this.boughtPriceMinorUnits = 0,
+    this.avgCostMm,
     this.imageData,
     this.imageId,
     this.isActive = true,
@@ -67,6 +74,7 @@ class Product {
           : jsonEncode([for (final u in packUnits) u.toMap()]),
       'selling_price_minor_units': sellingPriceMinorUnits,
       'bought_price_minor_units': boughtPriceMinorUnits,
+      'avg_cost_mm': avgCostMm,
       'is_active': isActive ? 1 : 0,
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
@@ -91,6 +99,7 @@ class Product {
           (map['selling_price_minor_units'] as num?)?.toInt() ?? 0,
       boughtPriceMinorUnits:
           (map['bought_price_minor_units'] as num?)?.toInt() ?? 0,
+      avgCostMm: (map['avg_cost_mm'] as num?)?.toInt(),
       imageData: map['image_data'] as String?,
       imageId: map['image_id'] as String?,
       isActive: ((map['is_active'] as num?)?.toInt() ?? 1) == 1,

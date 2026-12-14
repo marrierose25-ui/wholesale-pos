@@ -845,6 +845,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "create_direct_purchase",
   "list_direct_purchases",
   "get_direct_purchase",
+  "last_purchase_cost",
   "dashboard_summary",
   "revenue_trend",
   "report_summary",

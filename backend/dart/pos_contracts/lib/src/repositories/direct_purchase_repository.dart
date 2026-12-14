@@ -70,4 +70,13 @@ abstract class DirectPurchaseRepository {
 
   /// Purchase lines for one purchase, in line order.
   Future<List<DirectPurchaseLine>> getPurchaseLines(String purchaseId);
+
+  /// Cost per ONE smallest stock unit, in cost_mm, of the most recent
+  /// purchase line for [productId] across direct purchases (newest by
+  /// `purchased_at`, then `created_at`) and posted purchase receipts
+  /// (receipt lines always bill the biggest unit; a NULL
+  /// `unit_factor_milliunits` means the same). An exact timestamp tie
+  /// resolves to the direct purchase. Returns null when the product has
+  /// no purchase history. Used to pre-fill purchase prices.
+  Future<int?> lastUnitCostPerSmallestUnitMm(String productId);
 }

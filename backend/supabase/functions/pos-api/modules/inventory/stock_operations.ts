@@ -1,5 +1,5 @@
 import type { Ctx } from "../../shared/types.ts";
-import { audit, json, str } from "../../shared/helpers.ts";
+import { audit, json, str, stripCostFields } from "../../shared/helpers.ts";
 
 // Web stock operations (owner decision 2026-12-13: the browser build does
 // what a native till does). Each write builds the same aggregate the native
@@ -77,13 +77,21 @@ async function loadOperation(
   return {
     stock_operation: clean(op),
     stocktake_lines: (lines.data ?? []).map(clean),
-    stock_movements: (moves.data ?? []).map(clean),
+    stock_movements: (moves.data ?? []).map((m: any) => cleanForCtx(m, ctx)),
   };
 }
 
 function clean(row: any): any {
   const { customer_id: _c, received_at: _r, ...rest } = row ?? {};
   return rest;
+}
+
+// unit_cost_mm on movements and avg_cost_mm on products are
+// cost_profit-gated; strip them for actors without the tick.
+function cleanForCtx(row: any, ctx: Ctx): any {
+  const r = clean(row);
+  if (!ctx.canSeeCosts) stripCostFields(r);
+  return r;
 }
 
 async function post(
@@ -363,7 +371,7 @@ export async function listStockMovements(db: any, ctx: Ctx, body: any) {
     .order("cloud_seq", { ascending: false })
     .range(offset, offset + limit - 1);
   if (error) throw new Error(error.message);
-  const rows = (data ?? []).map(clean);
+  const rows = (data ?? []).map((m: any) => cleanForCtx(m, ctx));
   await hydrateSaleContext(db, ctx, rows);
   return json({ ok: true, movements: rows });
 }
@@ -448,7 +456,7 @@ export async function listStockOperations(db: any, ctx: Ctx, body: any) {
     const m = new Map<string, any[]>();
     for (const r of rows) {
       const list = m.get(r.operation_id) ?? [];
-      list.push(clean(r));
+      list.push(cleanForCtx(r, ctx));
       m.set(r.operation_id, list);
     }
     return m;
@@ -493,7 +501,10 @@ export async function listLowStock(db: any, ctx: Ctx, body: any) {
     (stores.data ?? []).map((s: any) => [s.id, s.name]),
   );
   const productById = new Map<string, any>(
-    (products.data ?? []).map((p: any) => [p.id, clean(p)]),
+    (products.data ?? []).map((p: any) => [
+      p.id,
+      clean(ctx.canSeeCosts ? p : stripCostFields({ ...p })),
+    ]),
   );
   const byProduct = new Map<string, any>();
   for (const r of low) {

@@ -429,7 +429,11 @@ void main() {
       WidgetTester tester,
       FakeInventoryRepository repo,
     ) async {
-      await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
+      await tester.pumpWidget(
+        _wrap(
+          InventoryScreen(repository: repo, currentUser: _ownerUser()),
+        ),
+      );
       await tester.pumpAndSettle();
       // The green + FAB opens the two-step wizard.
       await tester.tap(find.byType(FloatingActionButton));
@@ -602,6 +606,7 @@ void main() {
               existingProduct: product,
               productRepository: products,
               actorUserId: 'owner-1',
+              currentUser: _ownerUser(),
               onFinished: (_) {},
             ),
           ),
@@ -635,6 +640,78 @@ void main() {
           24000,
         );
         expect(products.updates.single.actor, 'owner-1');
+      },
+    );
+
+    testWidgets(
+      'staff without cost_profit cannot see or change the bought price',
+      (tester) async {
+        final now = DateTime(2026, 1, 1);
+        final product = Product(
+          id: 'p-soap',
+          name: 'Soap',
+          code: 'SOAP',
+          unit: 'Carton',
+          sellingPriceMinorUnits: 12000,
+          boughtPriceMinorUnits: 8000,
+          isActive: true,
+          createdAt: now,
+          updatedAt: now,
+        );
+        final repo = FakeInventoryRepository()
+          ..stores.add(_store('s1', 'Main'))
+          ..items.add(
+            InventoryItem(
+              product: product,
+              stocks: const [
+                StoreStock(
+                  storeId: 's1',
+                  storeName: 'Main',
+                  onHandMilliunits: 0,
+                  reorderMilliunits: 0,
+                ),
+              ],
+            ),
+          );
+        final products = _RecordingProductRepository();
+        final staff = User(
+          id: 'u-staff',
+          username: 'staff',
+          passwordHash: 'h',
+          salt: 's',
+          role: 'CASHIER',
+          permissions: const ['pos', 'inventory'],
+        );
+        await tester.pumpWidget(
+          _wrap(
+            ProductWizardV2(
+              repository: repo,
+              stores: repo.stores,
+              existingProduct: product,
+              productRepository: products,
+              currentUser: staff,
+              onFinished: (_) {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // The bought-price field is hidden; selling price remains.
+        expect(find.text('Bought Price *'), findsNothing);
+        expect(find.text('Selling Price *'), findsOneWidget);
+
+        // Rename the product and finish — the bought price survives.
+        await tester.enterText(find.byType(TextField).first, 'Soap Bar');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Finish'));
+        await _settleBriefly(tester);
+
+        expect(products.updates, hasLength(1));
+        final saved = products.updates.single.product;
+        expect(saved.name, 'Soap Bar');
+        expect(saved.boughtPriceMinorUnits, 8000);
       },
     );
 
@@ -725,6 +802,16 @@ Future<void> _fillWizard(
   await tester.enterText(fields.last, '10');
   await tester.pumpAndSettle();
 }
+
+/// An owner sees every cost field, including the wizard's bought price.
+User _ownerUser() => User(
+  id: 'owner-1',
+  username: 'owner',
+  passwordHash: 'h',
+  salt: 's',
+  role: 'OWNER',
+  permissions: const [],
+);
 
 /// Records product updates from the wizard's edit path.
 class _RecordingProductRepository implements ProductRepository {

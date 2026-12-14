@@ -8,6 +8,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
+import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import 'product_wizard_v2.dart';
 
@@ -31,9 +32,8 @@ class ItemDetailScreen extends StatefulWidget {
   /// (on-hand + outstanding ordered quantities). Null shows '—'.
   final PurchaseOrderRepository? purchaseOrderRepository;
 
-  /// Optional: posted receipts and direct purchases feed the Buying Price
-  /// row — a FIFO-ish estimate of the cost basis still on the shelf.
-  final PurchaseReceiptRepository? purchaseReceiptRepository;
+  /// Last purchase history feeds the cost_profit "Last purchase price" row
+  /// via [lastUnitCostPerSmallestUnitMm].
   final DirectPurchaseRepository? directPurchaseRepository;
   final User? currentUser;
   final VoidCallback? onDataChanged;
@@ -46,7 +46,6 @@ class ItemDetailScreen extends StatefulWidget {
     this.productRepository,
     this.productImageRepository,
     this.purchaseOrderRepository,
-    this.purchaseReceiptRepository,
     this.directPurchaseRepository,
     this.currentUser,
     this.onDataChanged,
@@ -78,12 +77,16 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   Map<String, String> _storeNames = {};
   int? _futureQuantityMilliunits;
 
-  /// Quantity-weighted average unit cost computed from the posted purchase
-  /// history. Null when there is no history (or the repository is
-  /// unavailable) — the card then falls back to the product's stored
-  /// bought price. Selling Price intentionally stays the editable catalog
-  /// price so edits are visible immediately.
-  int? _averageBuyPriceMinorUnits;
+  /// Cost & profit figures are gated by the `cost_profit` tick (the owner
+  /// always passes). [_costUnitIndex] re-expresses the average cost per
+  /// sellable unit; 0 is the biggest unit catalog prices are quoted in.
+  /// [_lastPurchaseCostMm] is the Task-1.1 last-purchase cost per smallest
+  /// unit, null when there is no purchase history.
+  bool get _canSeeCosts => canSeeCosts(widget.currentUser);
+  int _costUnitIndex = 0;
+  int? _lastPurchaseCostMm;
+  final TextEditingController _targetMarginController =
+      TextEditingController();
 
   @override
   void initState() {
@@ -93,7 +96,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     _loadStoreStocks();
     _loadProductImages();
     _loadFutureQuantity();
-    _loadBuyPriceAverage();
+    if (_canSeeCosts) _loadLastPurchaseCost();
     _loadLedger();
     _scrollController.addListener(_onScroll);
   }
@@ -101,6 +104,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _targetMarginController.dispose();
     super.dispose();
   }
 
@@ -234,82 +238,19 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     }
   }
 
-  /// Buying Price = quantity-weighted average unit cost across every posted
-  /// purchase: received receipt lines and direct-purchase lines, each with
-  /// its snapshotted cost. Sales and stock movements do not affect it —
-  /// it answers "what do we pay per unit on average", not "what does the
-  /// remaining stock cost". The result is quoted per the product's biggest
-  /// unit so it sits on the same basis as the catalog bought/selling
-  /// prices. With no purchase history the product's stored bought price
-  /// is kept.
-  Future<void> _loadBuyPriceAverage() async {
-    // Weighted average per smallest stock unit. Each line's quantity is
-    // billed in its own unit, so the numerator stays in billed
-    // qty × billed cost while the denominator converts every line to
-    // stock milliunits through its snapshotted unit factor — algebraically
-    // identical to averaging cost per stock unit without lossy per-line
-    // cost division. The per-stock-unit result is then scaled by the
-    // biggest unit's factor so the displayed price matches the catalog
-    // price basis (per biggest unit).
-    var purchasesWeighted = 0;
-    var purchasesQty = 0;
-    final biggestFactor = _product.unitFactorMilliunitsAt(0);
-    void addPurchase(int qtyMilli, int unitCost, int unitFactor) {
-      if (qtyMilli <= 0) return;
-      purchasesWeighted += qtyMilli * unitCost;
-      purchasesQty += (qtyMilli * unitFactor + 500) ~/ 1000;
+  /// Last purchase price = the most recent purchase line's cost per
+  /// smallest unit (Task 1.1's `lastUnitCostPerSmallestUnitMm`), displayed
+  /// per the biggest unit like every other catalog price.
+  Future<void> _loadLastPurchaseCost() async {
+    final repo = widget.directPurchaseRepository;
+    if (repo == null) return;
+    try {
+      final costMm = await repo.lastUnitCostPerSmallestUnitMm(_product.id);
+      if (!mounted) return;
+      setState(() => _lastPurchaseCostMm = costMm);
+    } catch (_) {
+      // The cost rows degrade to '—' rather than failing the screen.
     }
-
-    // Each source is guarded independently: a missing repository or a
-    // missing feature tick must not discard the others' history.
-    final receiptRepo = widget.purchaseReceiptRepository;
-    if (receiptRepo != null) {
-      try {
-        for (final receipt in await receiptRepo.getReceipts(limit: 500)) {
-          for (final line in receipt.lines) {
-            if (line.productId == _product.id) {
-              // Receipt lines are always billed in the biggest unit.
-              addPurchase(
-                line.quantityMilliunits,
-                line.unitCostMinorUnits,
-                biggestFactor,
-              );
-            }
-          }
-        }
-      } catch (_) {}
-    }
-    final purchaseRepo = widget.directPurchaseRepository;
-    if (purchaseRepo != null) {
-      try {
-        for (final purchase in await purchaseRepo.getPurchases(limit: 500)) {
-          for (final line in await purchaseRepo.getPurchaseLines(purchase.id)) {
-            if (line.productId == _product.id) {
-              addPurchase(
-                line.quantityMilliunits,
-                line.unitCostMinorUnits,
-                // NULL factor = pre-multi-unit row billed in the
-                // biggest unit.
-                line.unitFactorMilliunits ?? biggestFactor,
-              );
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (!mounted) return;
-    setState(() {
-      if (purchasesQty > 0) {
-        // Minor units per smallest stock unit → per biggest unit.
-        final perStockUnit =
-            (purchasesWeighted + purchasesQty ~/ 2) ~/ purchasesQty;
-        _averageBuyPriceMinorUnits =
-            (perStockUnit * biggestFactor + 500) ~/ 1000;
-      } else {
-        _averageBuyPriceMinorUnits = null;
-      }
-    });
   }
 
   int get _totalOnHand =>
@@ -556,6 +497,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       productImageRepository: widget.productImageRepository,
       stockOperationsRepository: widget.stockOperationsRepository,
       actorUserId: widget.currentUser?.id,
+      currentUser: widget.currentUser,
     );
     if (changed == true) {
       await _refreshAfterEdit();
@@ -783,19 +725,200 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                     '${_product.packUnits[i].priceMinorUnits == null ? '' : ' · ${_formatPrice(_product.packUnits[i].priceMinorUnits!)}'}',
             ].join(', '),
           ),
-        _LabelValueRow(
-          label: 'Buying Price',
-          value: _formatPrice(
-            _averageBuyPriceMinorUnits ?? _product.boughtPriceMinorUnits,
-          ),
-        ),
+        if (_canSeeCosts) ..._buildCostRows(),
         _LabelValueRow(
           label: 'Selling Price',
           value: _formatPrice(_product.sellingPriceMinorUnits),
+          showDivider: _showMarginRows,
         ),
+        if (_showMarginRows) ..._buildMarginRows(),
       ],
     );
   }
+
+  /// Cost rows visible only with the `cost_profit` tick. Average cost is
+  /// the server-maintained weighted average per smallest unit
+  /// (`products.avg_cost_mm`), re-expressed per sellable unit; Stock value
+  /// prices everything on hand across all stores at that average; Last
+  /// purchase price is the newest purchase line's cost. A NULL average
+  /// shows '—' and the margin rows below are skipped entirely.
+  List<Widget> _buildCostRows() {
+    final avgMm = _product.avgCostMm;
+    final biggestFactor = _product.unitFactorMilliunitsAt(0);
+    return [
+      _LabelValueRow.widget(
+        label: 'Average cost',
+        valueWidget: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              avgMm == null
+                  ? '—'
+                  : '${_formatPrice(CostMath.priceForUnitMinor(avgMm, _product.unitFactorMilliunitsAt(_costUnitIndex)))}'
+                        ' / ${_product.unitLabelAt(_costUnitIndex)}',
+              style: _valueStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (_product.unitOptionCount > 1) ...[
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 4,
+                children: [
+                  for (var i = 0; i < _product.unitOptionCount; i++)
+                    GestureDetector(
+                      onTap: () => setState(() => _costUnitIndex = i),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: i == _costUnitIndex
+                              ? AppDesign.accent
+                              : AppDesign.chipFill,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: i == _costUnitIndex
+                                ? AppDesign.accent
+                                : AppDesign.chipEdge,
+                          ),
+                        ),
+                        child: Text(
+                          _product.unitLabelAt(i),
+                          style: TextStyle(
+                            color: i == _costUnitIndex
+                                ? Colors.white
+                                : AppDesign.chipText,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+      _LabelValueRow(
+        label: 'Stock value',
+        value: avgMm == null
+            ? '—'
+            : _formatPrice(CostMath.valueMinor(_totalOnHand, avgMm)),
+      ),
+      _LabelValueRow(
+        label: 'Last purchase price',
+        value: _lastPurchaseCostMm == null
+            ? '—'
+            : '${_formatPrice(CostMath.priceForUnitMinor(_lastPurchaseCostMm!, biggestFactor))}'
+                  ' / ${_product.unit}',
+      ),
+    ];
+  }
+
+  /// Margin rows render only for accounts that may see costs and only when
+  /// the margin is computable (known average, positive selling price).
+  bool get _showMarginRows => _canSeeCosts && _marginPercent != null;
+
+  /// Margin % = (selling − average) / selling, both quoted per the biggest
+  /// unit. Null when the average is unknown or the selling price is zero —
+  /// the margin rows are then skipped.
+  double? get _marginPercent {
+    final avgMm = _product.avgCostMm;
+    final selling = _product.sellingPriceMinorUnits;
+    if (avgMm == null || selling <= 0) return null;
+    final avgMinor = CostMath.priceForUnitMinor(
+      avgMm,
+      _product.unitFactorMilliunitsAt(0),
+    );
+    return (selling - avgMinor) / selling * 100;
+  }
+
+  /// Margin % and the what-if "Target margin %" row. The target field is a
+  /// calculator only: typing a margin shows the selling price that would
+  /// yield it (price = average / (1 − m)) and never writes to the product.
+  List<Widget> _buildMarginRows() {
+    final margin = _marginPercent;
+    return [
+      _LabelValueRow(
+        label: 'Margin %',
+        value: margin == null ? '—' : '${margin.toStringAsFixed(1)}%',
+      ),
+      _LabelValueRow.widget(
+        label: 'Target margin %',
+        showDivider: false,
+        valueWidget: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 72,
+              child: TextField(
+                controller: _targetMarginController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                onChanged: (_) => setState(() {}),
+                style: _valueStyle,
+                decoration: InputDecoration(
+                  isDense: true,
+                  suffixText: '%',
+                  suffixStyle: TextStyle(
+                    color: AppDesign.textLo,
+                    fontSize: 11,
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: AppDesign.stroke),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: AppDesign.stroke),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                _targetMarginPrice(),
+                style: _valueStyle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  /// The selling price a typed target margin implies: average / (1 − m),
+  /// per biggest unit. '—' for blank, invalid or ≥100% margins.
+  String _targetMarginPrice() {
+    final avgMm = _product.avgCostMm;
+    if (avgMm == null) return '—';
+    final text = _targetMarginController.text.trim().replaceAll('%', '');
+    final pct = double.tryParse(text);
+    if (pct == null || pct < 0 || pct >= 100) return '—';
+    final avgMinor = CostMath.priceForUnitMinor(
+      avgMm,
+      _product.unitFactorMilliunitsAt(0),
+    );
+    return _formatPrice((avgMinor / (1 - pct / 100)).round());
+  }
+
+  static final TextStyle _valueStyle = TextStyle(
+    color: AppDesign.textHi,
+    fontSize: 13,
+    fontWeight: FontWeight.w500,
+    fontFamily: AppDesign.fontBody,
+  );
 
   Widget _buildDescriptionBox() {
     return Container(
@@ -1346,9 +1469,21 @@ class _SectionCard extends StatelessWidget {
 
 class _LabelValueRow extends StatelessWidget {
   final String label;
-  final String value;
+  final String? value;
+  final Widget? valueWidget;
+  final bool showDivider;
 
-  const _LabelValueRow({required this.label, required this.value});
+  const _LabelValueRow({
+    required this.label,
+    required this.value,
+    this.showDivider = true,
+  }) : valueWidget = null;
+
+  const _LabelValueRow.widget({
+    required this.label,
+    required Widget this.valueWidget,
+    this.showDivider = true,
+  }) : value = null;
 
   @override
   Widget build(BuildContext context) {
@@ -1381,23 +1516,24 @@ class _LabelValueRow extends StatelessWidget {
                   horizontal: 16,
                   vertical: 8,
                 ),
-                child: Text(
-                  value,
-                  style: TextStyle(
-                    color: AppDesign.textHi,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                child: valueWidget ??
+                    Text(
+                      value!,
+                      style: TextStyle(
+                        color: AppDesign.textHi,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                    ),
               ),
             ),
           ],
         ),
-        if (label != 'Selling Price')
-          Divider(height: 1, color: AppDesign.stroke),
+        if (showDivider) Divider(height: 1, color: AppDesign.stroke),
       ],
     );
   }

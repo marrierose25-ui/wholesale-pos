@@ -425,7 +425,7 @@ class SqfliteInventoryRepository
         '(COALESCE(p.code, p.id) COLLATE BINARY < ? OR '
         '(COALESCE(p.code, p.id) COLLATE BINARY = ? AND p.id COLLATE BINARY < ?))',
       );
-      whereArgs.addAll([cursorCode!, cursorCode!, cursorId!]);
+      whereArgs.addAll([cursorCode, cursorCode, cursorId]);
     }
     final productMaps = await _db.query(
       'products p',
@@ -656,6 +656,7 @@ class SqfliteInventoryRepository
       }
 
       await txn.insert('products', resolved.toMap());
+      await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row —
       // same split as cash_movement_photos. imageData arrives as base64 and
       // is bounded by the same budget the proof-photo pipeline guarantees;
@@ -788,6 +789,7 @@ class SqfliteInventoryRepository
       }
 
       await txn.insert('products', resolved.toMap());
+      await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row.
       if (resolved.imageData != null && resolved.imageData!.isNotEmpty) {
         if (resolved.imageData!.length > 400000) {
@@ -978,6 +980,29 @@ class SqfliteInventoryRepository
       entityType: SyncEntities.store,
       entityId: storeId,
       row: row,
+    );
+  }
+
+  /// Seeds `avg_cost_mm` on a freshly created product from its bought
+  /// price, converted to a per-smallest-unit cost through the unit chain —
+  /// the same rule the v45 schema seed applies to existing products. A
+  /// bought price of 0 means unknown, so the column stays NULL.
+  static Future<void> _seedProductAverageCost(
+    DatabaseExecutor txn,
+    Product product,
+  ) async {
+    final bought = product.boughtPriceMinorUnits;
+    if (bought <= 0) return;
+    final biggestFactor = Product.unitFactorMilliunitsForChain(
+      0,
+      product.packUnits,
+    );
+    if (biggestFactor <= 0) return;
+    await txn.update(
+      'products',
+      {'avg_cost_mm': CostMath.costMmFromBilled(bought, biggestFactor)},
+      where: 'id = ?',
+      whereArgs: [product.id],
     );
   }
 

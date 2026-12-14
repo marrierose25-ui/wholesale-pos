@@ -4,6 +4,9 @@ export interface Ctx {
   role: string;
   canSeePicklistMoney: boolean;
   canSeePurchasePrice: boolean;
+  // cost_profit tick (or OWNER): gates avg_cost_mm / unit_cost_mm /
+  // profit / inventory-value fields in every read response.
+  canSeeCosts: boolean;
   deviceId: string | null;
 }
 

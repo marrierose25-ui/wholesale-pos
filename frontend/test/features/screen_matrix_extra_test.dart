@@ -238,7 +238,6 @@ void main() {
       stockOperationsRepository: SqfliteStockOperationsRepository(db),
       productRepository: SqfliteProductRepository(db),
       purchaseOrderRepository: SqflitePurchaseOrderRepository(db),
-      purchaseReceiptRepository: SqflitePurchaseReceiptRepository(db),
       directPurchaseRepository: SqfliteDirectPurchaseRepository(db),
     ),
     'Item detail': () => ItemDetailScreen(
@@ -247,7 +246,6 @@ void main() {
       stockOperationsRepository: SqfliteStockOperationsRepository(db),
       productRepository: SqfliteProductRepository(db),
       purchaseOrderRepository: SqflitePurchaseOrderRepository(db),
-      purchaseReceiptRepository: SqflitePurchaseReceiptRepository(db),
       directPurchaseRepository: SqfliteDirectPurchaseRepository(db),
       currentUser: owner,
     ),

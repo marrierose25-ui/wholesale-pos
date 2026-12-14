@@ -621,6 +621,24 @@ optional `price_minor_units` sell price for that unit); the sync product
 upsert only overwrites it when the payload contains the key, so an older
 client's edit cannot wipe packs.
 
+**Average cost (v45 local / migration 20270113 server).** `products.avg_cost_mm`
+is the moving weighted-average cost per smallest stock unit, maintained
+inside every stock-affecting write — purchase receipts and direct purchases
+blend their line cost in, void/return stock comes back at the line's
+`sale_items.unit_cost_mm` snapshot, and every other movement kind stamps the
+current average on `stock_movements.unit_cost_mm` without changing it. The
+server is the authority: client product payloads never carry `avg_cost_mm`,
+the sync pull applies the server value even when the product row loses its
+`updated_at` race, and `pos_update_product_unit_chain`/`pos_rescale_milliunits`
+rescale the average inversely so a unit-size change keeps stock value
+identical. `sale_items.unit_cost_mm` rides the normal sale pull; devices keep
+the device-supplied snapshot for offline sales and web sales fill it from
+`products.avg_cost_mm`. Cost fields are also a permission surface: the
+`cost_profit` feature tick (owner always passes) gates them — pos-api strips
+`avg_cost_mm`/`unit_cost_mm` from product, sale-item, movement and inventory
+responses for actors without it, and the item-detail screen shows the cost
+rows only through the same `canSeeCosts` check.
+
 **Changing unit sizes on a stocked product (owner decision 2026-12-13,
 20270110, replaces the MU-02 lock).** The count in the BIGGEST unit is kept:
 when the biggest unit's total size changes (12 → 24 Piece per Carton), every

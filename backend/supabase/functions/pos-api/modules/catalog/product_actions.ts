@@ -16,6 +16,9 @@ export async function saveProduct(db: any, ctx: Ctx, body: any) {
     is_active: 1,
     created_at: p.created_at ?? new Date().toISOString(),
   });
+  // F1: bought price is a cost field — without cost_profit the caller's
+  // value is ignored and the column default (0) is stored.
+  if (!ctx.canSeeCosts) delete row.bought_price_minor_units;
   const ins = await db.from("pos_products").insert(row);
   if (ins.error) {
     if (/duplicate key|unique/i.test(ins.error.message)) {

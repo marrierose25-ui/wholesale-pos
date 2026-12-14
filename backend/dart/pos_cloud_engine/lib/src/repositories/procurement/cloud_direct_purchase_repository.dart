@@ -69,4 +69,13 @@ class CloudDirectPurchaseRepository implements DirectPurchaseRepository {
   @override
   Future<List<DirectPurchaseLine>> getPurchaseLines(String purchaseId) async =>
       (await getPurchase(purchaseId))?.lines ?? const [];
+
+  @override
+  Future<int?> lastUnitCostPerSmallestUnitMm(String productId) async {
+    final res = await _api.call('last_purchase_cost', {
+      'product_id': productId,
+    });
+    final raw = res['cost_mm'];
+    return raw == null ? null : (raw as num).toInt();
+  }
 }

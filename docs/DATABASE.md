@@ -1,4 +1,4 @@
-# Database Schema (SQLite, schema version 43)
+# Database Schema (SQLite, schema version 45)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
 > timestamped migrations under `backend/supabase/migrations/`. SQLite schema v43
@@ -51,6 +51,7 @@ Deleting an account is a two-step, owner-only action. An account that never reco
 - `id` TEXT PK, `name`, `code` (UNIQUE, nullable for pre-v34 rows, backfilled with `id`), `category`, `unit`
 - `selling_price_minor_units` INTEGER
 - `bought_price_minor_units` INTEGER — catalogue cost; never returned by POS lookup
+- `avg_cost_mm` INTEGER NULL (v45) — moving weighted-average cost per *smallest* unit in milli-minor units (cost of one smallest unit × 1,000,000), maintained by every stock-affecting write and rescaled inversely on unit-chain changes. Server-authoritative over sync: client product payloads cannot set it. NULL = unknown
 - `weight_text` TEXT (nullable) — free-form weight specification (e.g., "500g", "1kg")
 - `description_text` TEXT (nullable) — free-form product description
 - `image_id` TEXT (nullable) — stable image identity for the composite PK; nullable — products without a photo carry no image row
@@ -87,7 +88,7 @@ it only in the same transaction that appends their ledger movement.
 
 ### `stock_operations`
 
-v31 non-sale stock work headers: `id` TEXT PK, `kind` (`ADJUSTMENT`/`TRANSFER`/`STOCKTAKE`/`PURCHASE_RECEIPT`), `status` (`DRAFT`/`POSTED`/`CANCELLED` — `POSTED`/`CANCELLED` terminal), `store_id`, `to_store_id` (required iff `TRANSFER`), `notes`, `created_by`, `created_at`, `posted_at`. One transaction writes the header, its count lines, movement legs, balance updates, audit and outbox entry; posted operations are immutable.
+v31 non-sale stock work headers: `id` TEXT PK, `kind` (`ADJUSTMENT`/`TRANSFER`/`STOCKTAKE`/`PURCHASE_RECEIPT`), `status` (`DRAFT`/`POSTED`/`CANCELLED` — `POSTED`/`CANCELLED` terminal), `store_id`, `to_store_id` (required iff `TRANSFER`), `notes`, `created_by`, `created_at`, `posted_at`, `source_kind`/`source_id` TEXT NULL (v45 — generic origin pointer reserved for later phases). One transaction writes the header, its count lines, movement legs, balance updates, audit and outbox entry; posted operations are immutable.
 
 ### `stocktake_lines`
 
@@ -103,6 +104,7 @@ v31 immutable count snapshots, PK `(operation_id, product_id)`: `counted_milliun
 - `occurred_at`, `created_at`, `created_by`
 - `cloud_seq` INTEGER (nullable, unique when present)
 - `status` TEXT NOT NULL DEFAULT `'PENDING'` (`PENDING`/`APPLIED`/`REJECTED`) — local lifecycle until the cloud acknowledges the movement
+- `unit_cost_mm` INTEGER NULL (v45) — the per-smallest-unit cost the movement carried: inbound purchases recompute `products.avg_cost_mm` with it; every other movement stamps the average at posting time so the ledger stays cost-auditable
 
 Append-only POS inventory events. A unique `(sale_item_id, kind)` index makes a
 replayed deduction or restoration a no-op at the persistence boundary. Triggers
@@ -205,6 +207,7 @@ A pending request leaves the sale `COMPLETED` and does not touch revenue or the 
 - `billing_quantity_milliunits` INTEGER NULL — the numeric quantity actually charged, in milliunits of the *billed* unit (v37/v38: the biggest unit or a smaller pack unit); `NULL` when the line is billed by a manual amount instead of a quantity
 - `unit_factor_milliunits` INTEGER NULL (v37) — smallest-unit milliunits inside 1000 billed milliunits (a carton of 12 pieces billed as cartons = `12000`); `NULL`/`1000` means the line was billed in the smallest unit. Stock deduction multiplies billing qty × factor to get stock milliunits
 - `line_discount_minor_units`, `line_total_minor_units`
+- `unit_cost_mm` INTEGER NULL (v45) — snapshot of the product's `avg_cost_mm` at sale time; NULL on pre-v45 rows means cost unknown. Void/return stock comes back at this cost so the moving average only blends true new inbound purchases
 - `notes` TEXT — free-text remark on the line
 
 ### `finance_categories` (money tracking)
@@ -331,7 +334,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ### `settings`
 
-- `key` TEXT PK, `value` TEXT — currently stores `theme_mode` (`light`/`dark`), `remember_login` (`1`/`0`, opt-in persistent sign-in, default off) and `auth_session` (opaque JSON nonce for a persisted sign-in; never the password or hash).
+- `key` TEXT PK, `value` TEXT — currently stores `theme_mode` (`light`/`dark`), `remember_login` (`1`/`0`, opt-in persistent sign-in, default off), `auth_session` (opaque JSON nonce for a persisted sign-in; never the password or hash) and `profit_tracking_started_at` (v45 — ISO UTC timestamp written once at upgrade/create; marks when average-cost tracking began so later profit reports do not price pre-tracking stock).
 
 ### `sync_outbox` (transactional cloud-sync change queue)
 
@@ -368,7 +371,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `43`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `45`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -415,6 +418,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
   - **Already-damaged installs are repaired** by the `<42` step, which detects both conditions before acting (`sqlite_master` for the indexes/triggers, `sqlite_master.sql` of `inventory_stock_adjustments` for the foreign key) and does nothing on a healthy database. The step is idempotent.
   - Fixtures: `test/fixtures/database/v30/` (real v30 from `f74cd12`, one sale movement and one adjustment row) and `test/fixtures/database/v31_damaged/` (that file with the pre-fix v31 rebuild applied) are exercised by `stock_ledger_repair_fixture_test.dart`.
 - v44: void refunds — `credit_repayments` is rebuilt (old table renamed away, fresh DDL created, rows copied, index recreated; skipped when already rebuilt) so its CHECK allows a negative row only when the id is `refund:<sale id>`. A void of a credit sale the customer already partly repaid refunds the excess this way after the owner confirms twice (owner decision 2026-12-13); ordinary collections must still be positive.
+- v45: average-cost foundation (Phase 1) — additive only: `products.avg_cost_mm`, `sale_items.unit_cost_mm`, `stock_movements.unit_cost_mm`, `stock_operations.source_kind`/`source_id`, and the `profit_tracking_started_at` setting (written once). `_onUpgrade` seeds every product's average from its latest purchase line (direct or posted receipt, converted through `CostMath`) falling back to `bought_price_minor_units`, mirroring `_onCreate`; `DataImporter` re-runs the same seed when restoring a pre-v45 backup. Mirrored server-side by migration `20270113000000_cost_foundation.sql`.
 - v43: outbox backoff (SYNC-06) — adds `sync_outbox.next_attempt_at` and `attempt_count` (guarded by `PRAGMA table_info`) and the `sync_outbox_next_attempt` index; fresh installs create them in `CREATE TABLE`. Existing rows keep `attempt_count = 0` and are sent as before.
 
 Note: every historical version from v2 upward upgrades to the current schema.
@@ -456,7 +460,7 @@ were removed on 2026-12-13.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (44) are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (45) are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
 Schema v25 added the inventory foundation; v26 added photo update timestamps;

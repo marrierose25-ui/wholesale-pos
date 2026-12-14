@@ -214,6 +214,7 @@ export const ACTIONS: Record<string, Handler> = {
   create_direct_purchase: procurement.createDirectPurchase,
   list_direct_purchases: procurement.listDirectPurchases,
   get_direct_purchase: procurement.getDirectPurchase,
+  last_purchase_cost: procurement.lastPurchaseCost,
 
   // Device management (owner-only; see OWNER_ONLY in authorization.ts)
   list_devices: licensing.listDevices,

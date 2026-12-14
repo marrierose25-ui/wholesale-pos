@@ -130,6 +130,21 @@ Contrary to earlier documentation, there is **ONE shared shell** with **TWO entr
 | `list_audit` | `audit` | Audit log | pos-api |
 | `shift_history`, `list_cash_movements` | `register_history` | Shift history / Cash movements | pos-api |
 
+`cost_profit` is deliberately absent from `ACTION_FEATURES`: it is a
+data-visibility tick, not an action gate. pos-api strips `avg_cost_mm` /
+`unit_cost_mm` (and any profit/inventory-value figure) from read responses
+unless the actor is OWNER or holds the tick (`Ctx.canSeeCosts`); the native
+item-detail screen gates the same rows through `canSeeCosts(User)`.
+`bought_price_minor_units` is a cost field too: pos-api product writes and
+the product-create/sync SQL functions ignore it for actors without the
+tick, and the product wizard hides the field while preserving the stored
+value.
+
+Known limitation (accepted this round): native tills still receive
+`avg_cost_mm` through sync pull — the pull is all-table (SEC-01) and is
+not filtered per actor — so on native the gate is UI-only; the server-side
+stripping protects the pos-api/web surface.
+
 ---
 
 ## Owner-Only Actions (`OWNER_ONLY`)
@@ -165,6 +180,7 @@ Actions that reject any non-owner role with HTTP 403:
 | `device_hw_uuid` | ❌ Lost on restore | Licensing | Write: system | Read: system |
 | `device_install_uuid` | ❌ Lost on restore | Licensing | Write: system | Read: system |
 | `auth_session` | ❌ Lost on restore | Auth | Write: system | Read: system |
+| `profit_tracking_started_at` | ✅ | Average-cost foundation (v45) | Write: system (once, at upgrade/create or pre-v45 restore) | Read: system |
 
 **Export behavior:** `DataExporter.exportToJson` deliberately strips 5 keys (license_code, activation_code, device_hw_uuid, device_install_uuid, auth_session). Password hashes and salts are also stripped per F-8.
 

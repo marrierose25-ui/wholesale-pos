@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:pos_core/pos_core.dart';
 
 /// A single tickable feature-tab permission. Both application shells build
 /// their navigation from [kFeatures] filtered by `User.can(key)`, so this
@@ -28,6 +29,13 @@ class FeatureDef {
   /// only the job the account holds (the owner sees both, with a switch).
   static const String warehouse = 'warehouse';
   static const String warehouseFill = 'warehouse_fill';
+
+  /// Costs & profit: average cost, stock value, margin and every other
+  /// cost/profit/asset figure. A permission tick, not a nav destination —
+  /// no shell adds a tab for it; it unlocks cost rows inside existing
+  /// screens (item detail today). pos-api strips the same fields for
+  /// accounts without it.
+  static const String costProfit = 'cost_profit';
 }
 
 /// Ordered exactly as the navigation renders them. Settings is deliberately
@@ -56,6 +64,12 @@ const List<FeatureDef> kFeatures = [
   // Inventory foundation: stores + per-store product stock. One tickable
   // feature — the Inventory tab renders only when the account holds it.
   FeatureDef('inventory', 'Inventory', CupertinoIcons.cube),
+  // Cost/profit visibility inside inventory surfaces — a tick, never a tab.
+  FeatureDef(
+    FeatureDef.costProfit,
+    'Costs & profit',
+    CupertinoIcons.percent,
+  ),
   FeatureDef('reports', 'Reports', CupertinoIcons.chart_bar),
   FeatureDef('users', 'Users', CupertinoIcons.person_2),
   FeatureDef('audit', 'Audit Logs', CupertinoIcons.lock_shield),
@@ -89,6 +103,12 @@ bool isValidFeatureKey(String key) => kFeatures.any((f) => f.key == key);
 /// real features that a staff list must never contain.
 bool isGrantableFeatureKey(String key) =>
     kFeatures.any((f) => f.key == key && !f.ownerOnly);
+
+/// True when [user] may see cost, profit and stock-value figures: the owner
+/// always may; staff need the `cost_profit` tick. Every cost surface uses
+/// this one check so the UI and the server-side stripping agree.
+bool canSeeCosts(User? user) =>
+    user != null && user.can(FeatureDef.costProfit);
 
 /// Keeps only grantable keys, drops duplicates, and preserves [kFeatures]
 /// ordering so a stored list reads consistently everywhere.

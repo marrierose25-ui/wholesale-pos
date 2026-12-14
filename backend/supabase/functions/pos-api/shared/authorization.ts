@@ -16,6 +16,9 @@ const FEATURE_KEYS = new Set([
   "register_history",
   "inventory",
   "purchased",
+  // Cost/profit visibility inside inventory surfaces — a data-visibility
+  // tick, never an action gate and never a nav destination.
+  "cost_profit",
 ]);
 
 // Permanently owner-only: a feature tick NEVER grants these. Money-integrity
@@ -176,6 +179,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   create_direct_purchase: ["inventory"],
   list_direct_purchases: ["inventory", "purchased"],
   get_direct_purchase: ["inventory", "purchased"],
+  last_purchase_cost: ["inventory", "purchased"],
 };
 
 async function checkAuthorization(
@@ -209,6 +213,8 @@ async function checkAuthorization(
         actor.permissions.includes("warehouse_fill"),
       canSeePurchasePrice: actor.role === OWNER ||
         actor.permissions.includes("inventory"),
+      canSeeCosts: actor.role === OWNER ||
+        actor.permissions.includes("cost_profit"),
       deviceId: null, // set by caller
     },
   };

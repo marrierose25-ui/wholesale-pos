@@ -16,7 +16,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `list_products` | POST | POS | Paginated catalogue; POS-only rows omit purchase price |
+| `list_products` | POST | POS | Paginated catalogue; POS-only rows omit purchase price; `avg_cost_mm` is stripped unless the actor is OWNER or holds `cost_profit` |
 | `save_product` | POST | INVENTORY | Upsert product |
 | `update_product` | POST | INVENTORY | Partial update; sent `pack_units_json` goes through `pos_update_product_unit_chain`, which keeps the biggest-unit count of stocked products via ledger adjustments (409 while an open stocktake lists the product) |
 | `deactivate_product` | POST | INVENTORY | Deactivate product |
@@ -32,7 +32,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | `create_store` | POST | INVENTORY | Create a store |
 | `set_store_pos_deduction` | POST | INVENTORY | Explicitly classify a store for ordinary direct POS deduction |
 | `delete_store` | POST | INVENTORY | Delete an empty store |
-| `list_inventory` | POST | INVENTORY | Per-store inventory balances |
+| `list_inventory` | POST | INVENTORY | Per-store inventory balances; `avg_cost_mm` stripped without `cost_profit` |
 | `create_inventory_product` | POST | INVENTORY | Create a product with initial store stock |
 | `save_product_image` | POST | INVENTORY | Save a product image (v34: composite PK customer_id,product_id,image_id; up to 5 images; hero mirrors image_id onto products.image_id) |
 | `list_inventory_conflicts` | POST | OWNER_ONLY | List persisted inventory conflicts |
@@ -42,8 +42,8 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | `stocktake_start` | POST | INVENTORY | Open a DRAFT stocktake; each line snapshots the live on-hand |
 | `stocktake_confirm` | POST | INVENTORY | Post a DRAFT stocktake through `pos_confirm_stocktake` (refused with 409 when stock moved after the count; a retry of a posted one is a no-op) |
 | `stocktake_cancel` | POST | INVENTORY | Cancel a DRAFT stocktake |
-| `list_stock_movements` | POST | INVENTORY | Movement ledger, newest first, with sale context; filters store/product/kind/from/to, `offset` + `limit` (max 500) |
-| `list_stock_operations` | POST | INVENTORY | Stock operations with their lines and movements (max 200) |
+| `list_stock_movements` | POST | INVENTORY | Movement ledger, newest first, with sale context; filters store/product/kind/from/to, `offset` + `limit` (max 500); `unit_cost_mm` stripped without `cost_profit` |
+| `list_stock_operations` | POST | INVENTORY | Stock operations with their lines and movements (max 200); movement `unit_cost_mm` stripped without `cost_profit` |
 | `list_low_stock` | POST | INVENTORY | Products at or below their reorder threshold, per live store |
 
 Web stock operations (web/app parity, 2026-12-13): the write actions build
@@ -74,6 +74,7 @@ The two lookup actions grant no catalogue, stock, or store-management capability
 | `create_direct_purchase` | POST | INVENTORY | Buy-and-stock with no supplier or order through `pos_apply_direct_purchase`; a retry with the same `purchase_id` returns the stored purchase |
 | `list_direct_purchases` | POST | INVENTORY or PURCHASED | Direct purchases with lines, newest first |
 | `get_direct_purchase` | POST | INVENTORY or PURCHASED | One direct purchase (`purchase: null` when missing) |
+| `last_purchase_cost` | POST | INVENTORY or PURCHASED | `cost_mm` per smallest unit of the newest purchase line for `product_id` across direct purchases and receipts; with no purchase history it falls back to the product's bought price converted by the biggest-unit factor (`null` only when neither exists); powers purchase price pre-fill |
 
 Web procurement (web/app parity, 2026-12-13): suppliers and purchase orders
 are written by the `pos_web_*` functions (migration 20270112), which hold the
@@ -214,7 +215,7 @@ the drawer leg on.
 | auth | 4 | 1 | 0 | 5 |
 | catalog | 0 | 5 | 0 | 5 |
 | inventory | 0 | 23 | 2 | 25 |
-| procurement | 0 | 14 | 0 | 14 |
+| procurement | 0 | 15 | 0 | 15 |
 | sales | 0 | 4 | 4 | 8 |
 | register | 0 | 9 | 0 | 9 |
 | finance | 0 | 14 | 0 | 14 |
@@ -223,9 +224,23 @@ the drawer leg on.
 | reporting | 0 | 4 | 0 | 4 |
 | users | 0 | 1 | 6 | 7 |
 | licensing | 0 | 0 | 2 | 2 |
-| **Total** | **4** | **91** | **15** | **110** |
+| **Total** | **4** | **92** | **15** | **111** |
 
 OWNER_ONLY actions reject non-owner roles with HTTP 403 `"Owner access required."`.
 POS, INVENTORY, and the other uppercase labels denote feature gates rather than
 authenticated-only access. `change_password` is the sole authenticated self-service
 action without a feature gate.
+
+**Cost visibility (`cost_profit`):** `cost_profit` is a data-visibility tick,
+not an action gate — it never appears in `ACTION_FEATURES`. Instead every read
+that can carry a cost field strips `avg_cost_mm` (product rows, inventory page
+items, low-stock products) and `unit_cost_mm` (sale items via `hydrateItems`,
+stock movements and operation aggregates) unless the actor is OWNER or holds
+the tick (`Ctx.canSeeCosts`). On reads, purchase-price fields
+(`bought_price_minor_units`, purchase/receipt line costs) keep their existing
+`inventory`/`purchased` gates. On writes, `bought_price_minor_units` is a cost
+field: `save_product` drops it and the create RPCs / product sync upsert store
+0 (or keep the stored value on update) unless the actor is OWNER or holds
+`cost_profit` — enforced in pos-api and again inside
+`pos_create_inventory_product{,_multi}` / `pos_sync_apply_inventory_base`
+(migration `20270114000000_cost_visibility.sql`).

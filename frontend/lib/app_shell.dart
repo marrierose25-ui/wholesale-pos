@@ -652,7 +652,6 @@ class _MainScaffoldState extends State<MainScaffold>
             productRepository: backend.products,
             productImageRepository: backend.productImages,
             purchaseOrderRepository: backend.purchaseOrders,
-            purchaseReceiptRepository: backend.purchaseReceipts,
             directPurchaseRepository: backend.directPurchases,
           ),
         ),

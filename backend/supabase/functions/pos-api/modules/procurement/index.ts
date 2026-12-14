@@ -4,6 +4,7 @@ export {
   getDirectPurchase,
   getPurchaseOrder,
   getSupplier,
+  lastPurchaseCost,
   listDirectPurchases,
   listPurchaseOrders,
   listPurchaseReceipts,

@@ -826,6 +826,20 @@ class DataImporter {
       for (var row in (data['settings'] as List)) {
         await txn.insert('settings', Map<String, dynamic>.from(row));
       }
+      // Cost foundation: a pre-v45 backup carries no avg_cost_mm or
+      // profit_tracking_started_at, so rebuild the average from the
+      // restored purchase history and stamp the marker once.
+      if (backupVersion < 45) {
+        await LocalDatabase.reseedAverageCosts(txn);
+      }
+      await txn.insert(
+        'settings',
+        {
+          'key': 'profit_tracking_started_at',
+          'value': DateTime.now().toUtc().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
       // Restoring brings back the backup's sync cursors, which would point the
       // next pull at stale positions and risk missing rows. Drop them so the
       // restored till re-syncs from scratch on the next drain.

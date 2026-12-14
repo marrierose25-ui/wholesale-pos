@@ -1,5 +1,11 @@
 import type { Ctx } from "../../shared/types.ts";
-import { audit, json, str, strip } from "../../shared/helpers.ts";
+import {
+  audit,
+  json,
+  str,
+  strip,
+  stripCostFields,
+} from "../../shared/helpers.ts";
 
 // Inventory foundation: stores and per-store product stock. Mirrors the
 // native InventoryRepository contract — same validation, same rules, and
@@ -213,7 +219,9 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
     const storeName = storeRow.data?.name || "";
     return json({
       ok: true,
-      product: productRow.data,
+      product: ctx.canSeeCosts
+        ? productRow.data
+        : stripCostFields({ ...productRow.data }),
       stocks: [{
         store_id: storeId,
         store_name: storeName,
@@ -292,7 +300,9 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
   }
   return json({
     ok: true,
-    product: productRow.data,
+    product: ctx.canSeeCosts
+      ? productRow.data
+      : stripCostFields({ ...productRow.data }),
     stocks: [{
       store_id: storeId,
       store_name: storeRow.data?.name ?? "",
@@ -338,7 +348,11 @@ export async function reorderInventoryStock(db: any, ctx: Ctx, body: any) {
     "STOCK_ON_HAND_SET",
     `Stock for product ${productId} at store ${storeId} set to ${newOnHand} milliunits.`,
   );
-  return json({ ok: true, ...(data ?? {}) });
+  const result = data && typeof data === "object" ? { ...(data as any) } : {};
+  if (result.product) {
+    if (!ctx.canSeeCosts) stripCostFields(result.product);
+  }
+  return json({ ok: true, ...result });
 }
 
 export async function setStorePosDeduction(db: any, ctx: Ctx, body: any) {
@@ -500,9 +514,17 @@ export async function listInventory(db: any, ctx: Ctx, body: any) {
   });
   if (error) throw new Error(error.message);
   const page = data && typeof data === "object" ? data : {};
+  const items = Array.isArray(page.items) ? page.items : [];
+  // pos_list_inventory_page returns to_jsonb(product) — avg_cost_mm is a
+  // cost_profit field, stripped here for actors without the tick.
+  if (!ctx.canSeeCosts) {
+    for (const item of items) {
+      if (item?.product) stripCostFields(item.product);
+    }
+  }
   return json({
     ok: true,
-    items: Array.isArray(page.items) ? page.items : [],
+    items,
     next_cursor: typeof page.next_cursor === "string" ? page.next_cursor : null,
   });
 }
@@ -731,7 +753,8 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
       category: str(p.category) || undefined,
       unit: str(p.unit),
       selling_price_minor_units: sell,
-      bought_price_minor_units: buy,
+      // F1: cost field — the RPC also enforces this; send 0 without the tick.
+      bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
       pack_units_json: typeof p.pack_units_json === "string"
         ? p.pack_units_json
         : null,
@@ -819,7 +842,8 @@ export async function createInventoryProductMulti(
       category: str(p.category) || undefined,
       unit: str(p.unit),
       selling_price_minor_units: sell,
-      bought_price_minor_units: buy,
+      // F1: cost field — the RPC also enforces this; send 0 without the tick.
+      bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
       weight_text: str(p.weight_text) || undefined,
       description_text: str(p.description_text) || undefined,
       image_id: str(p.image_id) || undefined,

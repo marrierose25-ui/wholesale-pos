@@ -34,6 +34,12 @@ class SaleItem {
   final int lineTotalMinorUnits;
   final String? notes;
 
+  /// The product's average cost per smallest unit (CostMath cost_mm scale)
+  /// at the moment the sale was saved — the cost basis a later void
+  /// restoration returns stock at. NULL on rows written before the cost
+  /// foundation or for products with no known cost.
+  final int? unitCostMm;
+
   SaleItem({
     required this.id,
     required this.saleId,
@@ -47,6 +53,7 @@ class SaleItem {
     this.lineDiscountMinorUnits = 0,
     required this.lineTotalMinorUnits,
     this.notes,
+    this.unitCostMm,
   });
 
   bool get hasManualLineTotal => billingQuantityMilliunits == null;
@@ -76,6 +83,7 @@ class SaleItem {
       'line_discount_minor_units': lineDiscountMinorUnits,
       'line_total_minor_units': lineTotalMinorUnits,
       'notes': notes,
+      'unit_cost_mm': unitCostMm,
     };
   }
 
@@ -101,6 +109,7 @@ class SaleItem {
       lineTotalMinorUnits:
           (map['line_total_minor_units'] as num?)?.toInt() ?? 0,
       notes: map['notes'] as String?,
+      unitCostMm: (map['unit_cost_mm'] as num?)?.toInt(),
     );
   }
 }

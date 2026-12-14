@@ -54,6 +54,15 @@ class _PurchaseLine {
   final FocusNode quantityFocus = FocusNode();
   final FocusNode priceFocus = FocusNode();
 
+  /// True once the cashier types into the price field: auto-fill never
+  /// overwrites a hand-entered price.
+  bool priceEdited = false;
+
+  /// Last purchase cost per ONE smallest unit (cost_mm) fetched for the
+  /// current [product]; null means "no history" (or not fetched yet) and
+  /// the bought price is the fallback.
+  int? costMmPerSmallestUnit;
+
   String? get productId => product?.id;
   String get unit => product?.unit ?? '';
 
@@ -939,7 +948,10 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
             height: 1.2,
           ),
         ),
-        onChanged: (_) => setState(() {}),
+        onChanged: (_) {
+          row.priceEdited = true;
+          setState(() {});
+        },
       ),
     );
   }
@@ -959,9 +971,57 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       ),
     );
     if (product == null || !mounted) return;
+    // Re-picking the product already on the row is a no-op: billed unit,
+    // price and priceEdited all stay exactly as they are.
+    if (row.product?.id == product.id) return;
     setState(() {
       row.product = product;
       row.billedUnitIndex = 0;
+      // A different product starts a fresh price: the cashier's typed
+      // price belonged to the old item and must not carry over.
+      row.priceEdited = false;
+      row.costMmPerSmallestUnit = null;
+      _applyAutoPrice(row);
+    });
+    await _refreshLastCost(row, product);
+  }
+
+  /// Fills [row.price] from the last purchase cost (cost_mm per smallest
+  /// unit) converted to the row's billed unit, falling back to the
+  /// product's bought price when there is no purchase history. Never
+  /// overwrites a price the user typed.
+  void _applyAutoPrice(_PurchaseLine row) {
+    final product = row.product;
+    if (product == null || row.priceEdited) return;
+    final costMm = row.costMmPerSmallestUnit ??
+        CostMath.costMmFromBilled(
+          product.boughtPriceMinorUnits,
+          product.unitFactorMilliunitsAt(0),
+        );
+    row.price.text = MoneyUtils.minorUnitsToString(
+      CostMath.priceForUnitMinor(
+        costMm,
+        product.unitFactorMilliunitsAt(row.billedUnitIndex),
+      ),
+    );
+  }
+
+  /// Fetches the last purchase cost for [product] and re-fills the row.
+  /// The row may have changed while the request was in flight — apply
+  /// only when it still shows the same product.
+  Future<void> _refreshLastCost(_PurchaseLine row, Product product) async {
+    int? costMm;
+    try {
+      costMm = await widget.repository.lastUnitCostPerSmallestUnitMm(
+        product.id,
+      );
+    } catch (_) {
+      costMm = null;
+    }
+    if (!mounted || row.product?.id != product.id) return;
+    setState(() {
+      row.costMmPerSmallestUnit = costMm;
+      _applyAutoPrice(row);
     });
   }
 
@@ -991,7 +1051,10 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       ),
     );
     if (picked == null || !mounted) return;
-    setState(() => row.billedUnitIndex = picked);
+    setState(() {
+      row.billedUnitIndex = picked;
+      _applyAutoPrice(row);
+    });
   }
 
   Widget _addItemButton() {

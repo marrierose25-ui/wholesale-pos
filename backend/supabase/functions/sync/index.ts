@@ -119,7 +119,7 @@ export const PULL_TABLES: Record<
   products: {
     from: "pos_products",
     select:
-      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, bought_price_minor_units, is_active, created_at, updated_at, received_at",
+      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, bought_price_minor_units, avg_cost_mm, is_active, created_at, updated_at, received_at",
   },
   // Inventory foundation: stores and per-store stock. Both are mutable
   // master data, read straight through like the picklist tables.
@@ -149,7 +149,7 @@ export const PULL_TABLES: Record<
   stock_movements: {
     from: "stock_movements",
     select:
-      "id, sale_id, sale_item_id, operation_id, kind, store_id, product_id, quantity_milliunits, occurred_at, created_at, created_by, cloud_seq, status, received_at",
+      "id, sale_id, sale_item_id, operation_id, kind, store_id, product_id, quantity_milliunits, unit_cost_mm, occurred_at, created_at, created_by, cloud_seq, status, received_at",
   },
   // Non-sale stock operations (adjustments, transfers, stocktakes) and the
   // count lines a stocktake captured. Operation headers are mutable across

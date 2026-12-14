@@ -1,11 +1,175 @@
 # Verification History — Wholesale POS
 
+## Round 2 baseline — main @ 58c8e50 — 2026-12-14
+
+**Base:** `58c8e50c3479edcaa7171d4f3c5a13f7662bd155` (`main`, fast-forwarded
+from `941dada`; working tree clean except an untracked `frontend/ios/`
+leftover directory — no tracked local edits). Task 0.1, no code changes.
+
+**Environment:** Windows 11, Flutter 3.50.1 stable, Dart 3.14.0, Deno 2.9.8.
+SQL gates ran on a throwaway local **PostgreSQL 18.6** cluster
+(`%TEMP%\pg_replay_42`, port 55437) — the `postgres:17` container path was
+not used; protocol-compatible, CI's PG17 job remains authoritative.
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Flutter pub get | `flutter pub get` (frontend) | exit 0 |
+| Flutter analyze | `flutter analyze --fatal-infos` | **exit 0 — no issues** (132.8s) |
+| Flutter test | `flutter test` (full suite) | **1278 passed, 1 skipped, 0 failed** (~10min; skip = `sync_matrix_live_test`, needs `MATRIX_*`) |
+| dart analyze pos_core | `dart analyze --fatal-infos` | clean — no issues |
+| dart analyze pos_contracts | same | clean — no issues |
+| dart analyze pos_local_engine | same | **3 warnings, exit 2** — pre-existing `unnecessary_non_null_assertion` ×3 at `sqflite_inventory_repository.dart:428` (unchanged from round 1) |
+| dart analyze pos_cloud_engine | same | clean — no issues |
+| dart test pos_core | `dart test` | **37 passed, 0 failed** |
+| dart test pos_contracts / pos_local_engine | — | no `test/` directory |
+| dart test pos_cloud_engine | `dart test` | test dir exists but is empty — 0 tests |
+| Deno format | `deno fmt --check backend/supabase/functions` | clean — 58 files |
+| Deno typecheck | `deno check` pos-api / sync / licensing `index.ts` | exit 0 — all 3 |
+| Deno tests | `deno test --allow-env --allow-read` licensing + pos-api + sync `tests/` | **148 passed, 0 failed** |
+| PG cold replay | `bash backend/supabase/scripts/replay_migrations.sh` | **exit 0 — 48 migrations applied** |
+| SQL gates (CI order) | all 26 suites/scripts from `ci.yml` `supabase-replay` job | **26 passed, 0 failed** (~433 explicit PASS assertions printed; `credit_pull_test.sql` asserts via `DO`/raise and is silent on success) |
+| Web release | `flutter build web --release -t lib/main_web.dart` | **PASS** — `build\web` (238.2s) |
+| Windows release | `flutter build windows --release` | **PASS** — `wholesale_pos_app.exe` (340.0s) |
+| Android release | `flutter build apk --release` | **FAIL** — AGP 9.1.0 < Flutter 3.50.1 minimum 9.1.1 (version-check gate, `settings.gradle`); with `--android-skip-build-dependency-validation` the same build **PASS** — `app-release.apk` 66.3 MB (663.6s). Pre-existing toolchain mismatch on `main`, not a code defect; flagged for the architect (bump AGP or pin Flutter). |
+
+Not run locally (CI-only): Android/iOS emulator database jobs
+(`integration_test` on emulator-5554); live sync matrix (needs staging
+`MATRIX_*` credentials — owner staging run).
+
+An earlier partial gate run failed 4 suites (`h1`, `h1_conc`, `r3fin_conc`,
+`pos_inv_conc`) on FK `RESTRICT` violations — fixture contamination from
+running suites out of CI order on a dirty database, not a schema defect.
+The table above is the clean cold-replay run in exact `ci.yml` order.
+
+### Task 0.2 addendum — toolchain cleanup (2026-12-14, same base)
+
+Three owner-authorized cleanups, no behaviour change:
+
+- `frontend/android/settings.gradle.kts` — AGP `9.1.0` → `9.1.1` (Flutter
+  3.50.1 minimum). Gradle/Kotlin untouched; the build asked for nothing more.
+- `frontend/ios/` — deleted. Contained only the Flutter iOS scaffold/build
+  output (`Flutter/ephemeral`, `Generated.xcconfig`,
+  `Runner/GeneratedPluginRegistrant.*`); iOS was dropped 2026-12-13.
+- `sqflite_inventory_repository.dart:428` — removed three unnecessary `!`
+  on already-promoted cursor values. `dart analyze --fatal-infos` now exits 0.
+
+| Gate | Result |
+| --- | --- |
+| `dart analyze --fatal-infos` pos_local_engine | **exit 0 — no issues** (was 3 warnings / exit 2) |
+| `flutter analyze --fatal-infos` | **exit 0 — no issues** (102.4s); did NOT re-add the `ios/**` exclude |
+| `flutter test` (full suite, run concurrently with the APK build) | **1276 passed, 1 skipped, 2 failed** — both failures are `TimeoutException after 30s` (`backup_purchasing_test`, `schema_characterization_test`) caused by Gradle build contention |
+| same two test files re-run solo | **16 passed, 0 failed** — contention timeouts confirmed, not real failures |
+| `flutter build apk --release` (no skip flag) | **PASS** — `app-release.apk` 66.3 MB (1353.8s under parallel load; only "will soon be dropped" deprecation warnings for AGP 9.1.1→9.3.1, Gradle 9.3.1→9.5.0, Kotlin 2.4.10→2.4.20 remain) |
+
+Net effect: every round-2 baseline gate is now green locally, including the
+APK release build that failed on AGP 9.1.0.
+
+### Task 1.1 — purchase unit price auto-fill (2026-12-14, same base)
+
+`CostMath` (pos_core, BigInt round-half-up) +
+`DirectPurchaseRepository.lastUnitCostPerSmallestUnitMm` (cost_mm of the
+newest purchase line across direct purchases and receipts) implemented in
+Sqflite, Cloud (`last_purchase_cost` pos-api action, `inventory`/`purchased`
+gate), and the New Purchase form (fills the unit price on product pick and
+unit change until the cashier types one). No schema change.
+
+| Gate | Result |
+| --- | --- |
+| `flutter analyze --fatal-infos` | **exit 0 — no issues** (78.0s) |
+| `flutter test` (full suite) | **1289 passed, 1 skipped, 0 failed** (~11min; skip = `sync_matrix_live_test`) |
+| `dart analyze --fatal-infos` pos_core / pos_contracts / pos_local_engine / pos_cloud_engine | clean — no issues on all four |
+| `dart test` pos_core | **47 passed, 0 failed** (incl. new `cost_math_test.dart`) |
+| `deno check` pos-api / sync / licensing `index.ts` | exit 0 — all 3 |
+| `deno fmt --check backend/supabase/functions` | clean — 58 files |
+| `deno test --allow-env --allow-read` licensing + pos-api + sync `tests/` | **149 passed, 0 failed** (was 148; +1 `last_purchase_cost` tenant-isolation test; `router_test` action inventory updated to 111) |
+
+Targeted: `direct_purchase_test.dart` 18/18, `new_purchase_screen_test.dart`
+all pass incl. 5 new auto-fill widget tests, `cloud_repositories_test.dart`
+new action-parse test passes, `procurement_test.ts` 7/7.
+
+### Phase 1 — cost foundation + cost-profit gate (2026-12-14, same base)
+
+Task 1.1 fix-ups (same-product repick no-op, tie-rule doc line,
+`pos_last_purchase_cost_mm` SQL function + pos-api handler switched to the
+RPC), Task 1.2 (CostMath `valueMinor`/`newAverage`/`scaleByRatio`; local
+schema v45 — `products.avg_cost_mm`, `sale_items.unit_cost_mm`,
+`stock_movements.unit_cost_mm`, `stock_operations.source_kind`/`source_id`,
+`profit_tracking_started_at` setting; average maintained in StockPosting +
+repos; sale snapshot in outbox payload; unit-chain rescale; server migration
+`20270113000000_cost_foundation.sql` mirroring all of it incl.
+`pos_cost_new_average`; sync pull server-wins; DataExporter/Importer), and
+Task 1.3 (`cost_profit` feature key; `canSeeCosts`; item-detail cost rows;
+pos-api `stripCostFields` on product/inventory/movement/sale-item reads).
+Demo seed refreshed for schemaVersion 45.
+
+| Gate | Result |
+| --- | --- |
+| `flutter analyze --fatal-infos` | **exit 0 — no issues** (66.4s) |
+| `flutter test` (full suite) | **1308 passed, 1 skipped, 0 failed** (~11min; skip = `sync_matrix_live_test`) |
+| `dart analyze --fatal-infos` pos_core / pos_contracts / pos_local_engine / pos_cloud_engine | clean — no issues on all four |
+| `dart test` pos_core | **55 passed, 0 failed** (incl. extended `cost_math_test.dart`) |
+| `deno check` pos-api / sync / licensing `index.ts` | exit 0 — all 3 |
+| `deno fmt --check backend/supabase/functions` | clean |
+| `deno test` licensing + pos-api + sync `tests/` | **153 passed, 0 failed** (incl. new `cost_visibility_test.ts` 4 tests) |
+| psql `cost_foundation_test.sql` (cold replay + cost vectors) | **PASS** |
+| `cost_foundation_test.dart` (new, local engine) | **13/13 pass** — posting paths, snapshot, rescale, v44 seed, backup round-trip, pull |
+| `item_detail_price_test.dart` (rewritten) | **8/8 pass** — gated cost rows, margin, NULL avg, unit switch |
+
+Schema goldens regenerated under the approved v45 stage
+(`UPDATE_DB_SCHEMA_SNAPSHOTS=1`): `fresh_v45.json` added, all `v*_post` /
+`fresh_vs_upgraded_v*` diffs contain only the five new columns plus
+`user_version` 44→45; `v*_pre` snapshots untouched. One real bug found by
+the suite: the v45 settings seed crashed hand-built minimal fixtures that
+never create `settings` — now guarded by a `sqlite_master` check.
+
+### Phase 1 follow-ups F1–F5 (2026-12-14, same base)
+
+F1: `bought_price_minor_units` is now write-gated on `cost_profit` —
+pos-api `save_product` drops it without the tick, `update_product`'s
+whitelist already excluded it, `create_inventory_product{,_multi}` send 0,
+and new migration `20270114000000_cost_visibility.sql` re-defines
+`pos_create_inventory_product`, `pos_create_inventory_product_multi` and
+`pos_sync_apply_inventory_base` (bought price forced to 0 on insert /
+kept on update for actors without the tick, via `pos_user_has_feature`).
+The product wizard hides the Bought Price field without `canSeeCosts`
+and preserves `existing.boughtPriceMinorUnits` on save.
+
+F2: `pos_last_purchase_cost_mm` falls back to the bought price (biggest-
+unit factor) when no purchase history exists — the web purchase form
+cannot fall back client-side because `bought_price_minor_units` is a
+cost field on writes and stripped on reads for non-`inventory` actors.
+
+F3: verified — `pos_apply_direct_purchase` (20261230) and
+`pos_apply_purchase_receipt` (20261220) both delegate stock posting to
+`pos_apply_stock_operation` (20270113 §7), which maintains
+`products.avg_cost_mm` and stamps `unit_cost_mm`; the 20270112 web
+procurement path calls the same two functions. psql coverage added for a
+direct purchase changing the average (receipt path was already covered).
+
+F4: already present — `item_detail_screen.dart` shows the gated "Last
+purchase price" row per selected unit via `lastUnitCostPerSmallestUnitMm`.
+
+F5: documented in `feature-ownership.md` — native tills still receive
+`avg_cost_mm` via all-table sync pull (SEC-01); the gate is UI-only on
+native this round.
+
+| Gate | Result |
+| --- | --- |
+| `flutter analyze --fatal-infos` | **exit 0 — no issues** (274.9s) |
+| `deno check` pos-api `index.ts` | exit 0 |
+| `deno test --allow-env --allow-read pos-api/tests/` | **118 passed, 0 failed** (incl. 2 new F1 cost-visibility tests + F2 fallback assertions) |
+| Cold migration replay (PG17 container, fresh `replay_f1` DB, all 37 migrations incl. `20270114000000`) | **clean** |
+| psql `cost_foundation_test.sql` | **PASS** (incl. F2 bought-price fallback + F3 direct-purchase average) |
+| Ad-hoc psql F1 check | staff create → bought 0; owner create → 777 stored |
+| `inventory_ui_test.dart` | **18/18 pass** (incl. new staff-without-cost_profit wizard test) |
+| `screen_matrix_extra_test.dart` + `item_detail_price_test.dart` | **143 pass, 0 failed** |
+
 ## Local branch review — feature/pos-credit-multiunit — 2026-12-12
 
 **Base:** `074e04f` plus review fixes (deno fmt on `deno_shim.d.ts`; fresh-schema `picklists_sale_id` index; v25 upgrade step restored to its applied shape; snapshots regenerated). Run in a cloud container, **not** GitHub Actions.
 
 | Gate | Result |
-|---|---|
+| --- | --- |
 | `flutter analyze --fatal-infos` (frontend, Flutter 3.50.3) | no issues |
 | `flutter test` (frontend) | **1009 passed, 2 skipped, 0 failed** |
 | `dart analyze --fatal-infos` pos_core / pos_contracts / pos_cloud_engine | no issues |
@@ -24,7 +188,7 @@ Replay fixes on PR #5: `20261231000000_store_auto_picklist.sql` called `jsonb_ty
 **GitHub Actions run:** [#39, attempt 2](https://github.com/marrierose25-ui/wholesale-pos/actions/runs/45895098268) — completed successfully on 2026-11-27. All five jobs passed.
 
 | Job / gate | Verified result |
-|---|---|
+| --- | --- |
 | Flutter verify | `flutter analyze --fatal-infos`: no issues; **768 tests passed, 1 skipped**; web release build passed |
 | Edge Functions (Deno) | Formatting and entry-point type checks passed; **81 tests passed, 0 failed** |
 | Android database | Integration tests passed |

@@ -56,6 +56,9 @@ The project uses a 4-package architecture distributed under `backend/dart/`:
 - `flutter test test/core/sync/stock_movement_pull_test.dart` — movement-feed reconciliation
 - `flutter test test/core/cloud/cloud_repositories_test.dart` — cloud sale conflict handling
 
+Refresh the demo seed with UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart (do this whenever schemaVersion changes).
+PowerShell: `$env:UPDATE_DEMO_SEED="1"; flutter test test/tools/generate_demo_seed_test.dart; Remove-Item Env:UPDATE_DEMO_SEED`
+
 ---
 
 ## Knowledge Graph Management
@@ -175,7 +178,7 @@ graphify . --no-viz
 - **No new shims after 6.7** (M-24 gate from risk register)
 - **Web graph must be free of sqflite/dart:io/path_provider/LocalDatabase** (F-1 gate)
 - **Single source of truth for server schema:** `backend/supabase/migrations/` (21 forward-only timestamped files)
-- **One `schemaVersion = 44` definition only** — in `backend/dart/pos_local_engine/lib/src/database/local_database.dart`
+- **One `schemaVersion = 45` definition only** — in `backend/dart/pos_local_engine/lib/src/database/local_database.dart`
 - **No core → features model imports** (layering violation gate)
 - **Transaction inventory must remain 38** (M-07 gate)
 - **pos_cloud_engine has no Flutter/sqflite/io imports** — verified by architecture test
@@ -199,7 +202,7 @@ graphify . --no-viz
 | Web build fails | Verify `lib/main_web.dart` entry point; check for `dart:io`/`sqflite` in web graph |
 | Windows build fails | Ensure build tools; check `tools/build_release.ps1` output |
 | Edge function TS errors | Run `deno check` on each entry point under `backend/supabase/functions/` |
-| Schema version confusion | Actual: `LocalDatabase.schemaVersion = 44` in `backend/dart/pos_local_engine`; docs updated to match |
+| Schema version confusion | Actual: `LocalDatabase.schemaVersion = 45` in `backend/dart/pos_local_engine`; docs updated to match |
 
 ---
 

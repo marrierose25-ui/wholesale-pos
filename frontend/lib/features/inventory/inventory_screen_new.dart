@@ -32,9 +32,8 @@ class InventoryScreen extends StatefulWidget {
   /// "Future Quantity" row.
   final PurchaseOrderRepository? purchaseOrderRepository;
 
-  /// Optional: posted receipts and direct purchases feed the detail
-  /// screen's average Buying Price row.
-  final PurchaseReceiptRepository? purchaseReceiptRepository;
+  /// Optional: direct purchases feed the detail screen's cost_profit
+  /// "Last purchase price" row.
   final DirectPurchaseRepository? directPurchaseRepository;
 
   /// Fired after a local write so the shell can nudge the sync engine.
@@ -49,7 +48,6 @@ class InventoryScreen extends StatefulWidget {
     this.productRepository,
     this.productImageRepository,
     this.purchaseOrderRepository,
-    this.purchaseReceiptRepository,
     this.directPurchaseRepository,
     this.onDataChanged,
   });
@@ -234,6 +232,7 @@ class InventoryScreenState extends State<InventoryScreen> {
       productRepository: widget.productRepository,
       productImageRepository: widget.productImageRepository,
       stockOperationsRepository: widget.stockOperationsRepository,
+      currentUser: widget.currentUser,
     );
     widget.onDataChanged?.call();
     await _refresh();
@@ -1124,7 +1123,6 @@ class InventoryScreenState extends State<InventoryScreen> {
           productRepository: widget.productRepository,
           productImageRepository: widget.productImageRepository,
           purchaseOrderRepository: widget.purchaseOrderRepository,
-          purchaseReceiptRepository: widget.purchaseReceiptRepository,
           directPurchaseRepository: widget.directPurchaseRepository,
           currentUser: widget.currentUser,
           onDataChanged: widget.onDataChanged,

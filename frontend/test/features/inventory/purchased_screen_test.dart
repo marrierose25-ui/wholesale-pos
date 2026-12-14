@@ -81,6 +81,9 @@ class FakeDirectPurchases implements DirectPurchaseRepository {
   @override
   Future<List<DirectPurchaseLine>> getPurchaseLines(String purchaseId) async =>
       const [];
+
+  @override
+  Future<int?> lastUnitCostPerSmallestUnitMm(String productId) async => null;
 }
 
 class FakeProducts implements ProductRepository {

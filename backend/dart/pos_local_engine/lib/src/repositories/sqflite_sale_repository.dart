@@ -7,6 +7,7 @@ import 'feature_gate.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
+import 'package:pos_core/inventory.dart';
 import 'package:pos_core/sales.dart';
 import 'package:pos_core/warehouse.dart';
 
@@ -119,12 +120,21 @@ class SqfliteSaleRepository implements SaleRepository {
       }
 
       for (final item in sale.items) {
-        await txn.insert('sale_items', item.toMap());
+        // Cost snapshot: the product's average cost at this moment is
+        // frozen onto the line so a later void restoration returns stock
+        // at the cost it left at, and profit reporting never restates
+        // history when the average moves.
+        final unitCostMm = await _productAvgCostMm(txn, item.productId);
+        await txn.insert('sale_items', {
+          ...item.toMap(),
+          'unit_cost_mm': unitCostMm,
+        });
         await _deductInventoryForLine(
           txn,
           item: item,
           actorId: sale.cashierId,
           occurredAt: sale.createdAt,
+          unitCostMm: unitCostMm,
         );
       }
 
@@ -682,11 +692,43 @@ class SqfliteSaleRepository implements SaleRepository {
   /// Applies one inventory-linked line inside the caller's transaction. The
   /// conditional UPDATE is the final oversell guard; the movement insert is
   /// the durable, deterministic identity of this exact deduction.
+  /// The product's current `avg_cost_mm`, or null when unknown.
+  static Future<int?> _productAvgCostMm(
+    Transaction txn,
+    String productId,
+  ) async {
+    final rows = await txn.query(
+      'products',
+      columns: ['avg_cost_mm'],
+      where: 'id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return (rows.first['avg_cost_mm'] as num?)?.toInt();
+  }
+
+  /// Total live on-hand across every store — the weight the average cost
+  /// is taken over (stock is valued shop-wide, not per store).
+  static Future<int> _totalOnHandMilliunits(
+    Transaction txn,
+    String productId,
+  ) async {
+    final rows = await txn.rawQuery(
+      'SELECT COALESCE(SUM(on_hand_milliunits), 0) AS total '
+      'FROM store_inventory '
+      'WHERE product_id = ? AND deleted_at IS NULL',
+      [productId],
+    );
+    return (rows.first['total'] as num).toInt();
+  }
+
   Future<void> _deductInventoryForLine(
     Transaction txn, {
     required SaleItem item,
     required String actorId,
     required DateTime occurredAt,
+    int? unitCostMm,
   }) async {
     final storeId = item.stockStoreId;
     if (storeId == null) return;
@@ -742,6 +784,7 @@ class SqfliteSaleRepository implements SaleRepository {
       'store_id': storeId,
       'product_id': item.productId,
       'quantity_milliunits': quantity,
+      'unit_cost_mm': unitCostMm,
       'occurred_at': occurredAt.toIso8601String(),
       'created_at': now,
       'created_by': actorId,
@@ -776,6 +819,40 @@ class SqfliteSaleRepository implements SaleRepository {
       if (restored.isNotEmpty) continue;
 
       final quantity = deduction['quantity_milliunits'] as int;
+      final productId = deduction['product_id'] as String;
+
+      // Restocked units come back at the cost snapshot frozen on the sale
+      // line. A NULL snapshot (pre-v45 rows, unknown cost) leaves the
+      // average untouched; the movement still records the current average.
+      final lineRows = await txn.query(
+        'sale_items',
+        columns: ['unit_cost_mm'],
+        where: 'id = ?',
+        whereArgs: [itemId],
+        limit: 1,
+      );
+      final snapshotCost = lineRows.isEmpty
+          ? null
+          : (lineRows.first['unit_cost_mm'] as num?)?.toInt();
+      var movementCostMm = await _productAvgCostMm(txn, productId);
+      if (snapshotCost != null) {
+        final onHandBefore = await _totalOnHandMilliunits(txn, productId);
+        final avgBefore = await _productAvgCostMm(txn, productId);
+        final newAvg = CostMath.newAverage(
+          onHandBefore,
+          avgBefore,
+          quantity,
+          snapshotCost,
+        );
+        await txn.update(
+          'products',
+          {'avg_cost_mm': newAvg},
+          where: 'id = ?',
+          whereArgs: [productId],
+        );
+        movementCostMm = snapshotCost;
+      }
+
       final updated = await txn.rawUpdate(
         '''
         UPDATE store_inventory
@@ -802,6 +879,7 @@ class SqfliteSaleRepository implements SaleRepository {
         'store_id': deduction['store_id'],
         'product_id': deduction['product_id'],
         'quantity_milliunits': quantity,
+        'unit_cost_mm': movementCostMm,
         'occurred_at': now,
         'created_at': now,
         'created_by': actorId,

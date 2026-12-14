@@ -124,14 +124,14 @@ Demo data is disposable. To restore the original sample dataset:
 `docs/demo/demo_seed.json` is generated, not hand-written. To rebuild it
 after schema or seed changes:
 
-```
+```bash
 cd frontend
 UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart
 ```
 
 PowerShell:
 
-```
+```powershell
 cd frontend
 $env:UPDATE_DEMO_SEED="1"; flutter test test/tools/generate_demo_seed_test.dart; Remove-Item Env:UPDATE_DEMO_SEED
 ```

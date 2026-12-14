@@ -1,5 +1,5 @@
 import type { Ctx } from "../../shared/types.ts";
-import { json, strip } from "../../shared/helpers.ts";
+import { json, strip, stripCostFields } from "../../shared/helpers.ts";
 
 export async function listProducts(db: any, ctx: Ctx, body: any) {
   const inactive = body.inactive === true;
@@ -13,9 +13,11 @@ export async function listProducts(db: any, ctx: Ctx, body: any) {
     .order("name", { ascending: true });
   if (error) throw new Error(error.message);
   const products = strip(data).map((row: any) => {
-    if (ctx.canSeePurchasePrice) return row;
     const safe = { ...row };
-    delete safe.bought_price_minor_units;
+    if (!ctx.canSeePurchasePrice) delete safe.bought_price_minor_units;
+    // avg_cost_mm is the cost_profit-gated average, stricter than the
+    // purchase-price tick above.
+    if (!ctx.canSeeCosts) stripCostFields(safe);
     return safe;
   });
   return json({ ok: true, products });

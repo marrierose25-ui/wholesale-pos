@@ -10,6 +10,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
+import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/utils/proof_photo_codec.dart';
 
@@ -52,6 +53,11 @@ class ProductWizardV2 extends StatefulWidget {
   /// The user id recorded on ledger entries written during edit mode.
   final String? actorUserId;
 
+  /// The signed-in user. Without `cost_profit` the bought-price field is
+  /// hidden and the product's existing bought price is preserved on save
+  /// (F1 — a cost field must never be lost by a user who can't see it).
+  final User? currentUser;
+
   /// Called with true when a product was created (the list should reload).
   final ValueChanged<bool> onFinished;
 
@@ -65,6 +71,7 @@ class ProductWizardV2 extends StatefulWidget {
     this.productImageRepository,
     this.stockOperationsRepository,
     this.actorUserId,
+    this.currentUser,
   });
 
   /// Opens the wizard as a full-screen dialog. Resolves true when a
@@ -78,6 +85,7 @@ class ProductWizardV2 extends StatefulWidget {
     ProductImageRepository? productImageRepository,
     StockOperationsRepository? stockOperationsRepository,
     String? actorUserId,
+    User? currentUser,
   }) {
     return Navigator.of(context).push<bool>(
       PageRouteBuilder<bool>(
@@ -90,6 +98,7 @@ class ProductWizardV2 extends StatefulWidget {
           productImageRepository: productImageRepository,
           stockOperationsRepository: stockOperationsRepository,
           actorUserId: actorUserId,
+          currentUser: currentUser,
           onFinished: (created) => Navigator.of(context).pop(created),
         ),
         transitionsBuilder: (_, animation, _, child) =>
@@ -168,6 +177,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
 
   /// Edit mode is on when [widget.existingProduct] is set.
   bool get _editing => widget.existingProduct != null;
+
+  bool get _canSeeCosts => canSeeCosts(widget.currentUser);
 
   @override
   void initState() {
@@ -473,7 +484,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   bool get _step1Valid {
     if (_nameController.text.trim().isEmpty) return false;
     if (_effectiveUnit.isEmpty) return false;
-    if (MoneyUtils.stringToMinorUnits(_boughtController.text) == null) {
+    if (_canSeeCosts &&
+        MoneyUtils.stringToMinorUnits(_boughtController.text) == null) {
       return false;
     }
     if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
@@ -531,7 +543,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   String _validateStep1() {
     if (_nameController.text.trim().isEmpty) return 'Item name is required.';
     if (_effectiveUnit.isEmpty) return 'Choose or enter a unit.';
-    if (MoneyUtils.stringToMinorUnits(_boughtController.text) == null) {
+    if (_canSeeCosts &&
+        MoneyUtils.stringToMinorUnits(_boughtController.text) == null) {
       return 'Bought price must be a non-negative amount.';
     }
     if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
@@ -725,9 +738,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
             _sellingController.text,
           )!,
-          boughtPriceMinorUnits: MoneyUtils.stringToMinorUnits(
-            _boughtController.text,
-          )!,
+          boughtPriceMinorUnits: _canSeeCosts
+              ? MoneyUtils.stringToMinorUnits(_boughtController.text)!
+              : existing.boughtPriceMinorUnits,
           imageData: existing.imageData,
           imageId: existing.imageId,
           isActive: _isActive,
@@ -757,9 +770,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
           _sellingController.text,
         )!,
-        boughtPriceMinorUnits: MoneyUtils.stringToMinorUnits(
-          _boughtController.text,
-        )!,
+        boughtPriceMinorUnits: _canSeeCosts
+            ? MoneyUtils.stringToMinorUnits(_boughtController.text)!
+            : 0,
         imageData: _images.firstWhere(
           (image) => image != null,
           orElse: () => null,
@@ -1058,26 +1071,28 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _fieldLabel('Bought Price *'),
-                  _textField(
-                    controller: _boughtController,
-                    hint: 'Enter bought price',
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+            if (_canSeeCosts) ...[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _fieldLabel('Bought Price *'),
+                    _textField(
+                      controller: _boughtController,
+                      hint: 'Enter bought price',
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                      ],
+                      onChanged: (_) => setState(() {}),
                     ),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                    ],
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 12),
+              const SizedBox(width: 12),
+            ],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

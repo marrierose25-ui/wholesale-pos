@@ -377,7 +377,12 @@ Future<void> _expectHistoricalDataPreserved(int version, Database db) async {
       row['key'] as String: row['value'],
   };
   if (version < 6) {
-    expect(settings, isEmpty);
+    // v45 seeds profit_tracking_started_at on every upgrade; everything
+    // else must still be empty for pre-v6 files.
+    expect(
+      settings.keys.where((key) => key != 'profit_tracking_started_at'),
+      isEmpty,
+    );
   } else {
     expect(settings['theme_mode'], 'dark');
     expect(settings['remember_login'], 'true');
