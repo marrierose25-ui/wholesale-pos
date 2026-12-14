@@ -7,6 +7,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../purchasing/new_purchase_screen.dart';
 
@@ -43,10 +44,11 @@ class PurchasedScreen extends StatefulWidget {
 }
 
 class PurchasedScreenState extends State<PurchasedScreen> {
-  // Date filter state
-  DateFilter _selectedDateFilter = DateFilter.thisMonth;
-  DateTime? _customStartDate;
-  DateTime? _customEndDate;
+  // Shared period controller (Today / Yesterday / This week / This month /
+  // Last month / Custom range) driving the PeriodButton.
+  final PeriodController _periodController = PeriodController(
+    preset: DataPeriodPreset.thisMonth,
+  );
 
   // Search state
   final TextEditingController _searchController = TextEditingController();
@@ -72,6 +74,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   @override
   void initState() {
     super.initState();
+    _periodController.addListener(_onPeriodChanged);
     _refreshPurchases();
     _scrollController.addListener(_onScroll);
   }
@@ -81,8 +84,12 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     _searchDebounce?.cancel();
     _searchController.dispose();
     _scrollController.dispose();
+    _periodController.removeListener(_onPeriodChanged);
+    _periodController.dispose();
     super.dispose();
   }
+
+  void _onPeriodChanged() => _refreshPurchases();
 
   /// Shell refresh hook. Refreshes the visible purchase page and resets
   /// source offsets after a purchase is recorded.
@@ -224,29 +231,8 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     );
   }
 
-  bool _matchesDateFilter(DateTime date) {
-    final now = DateTime.now();
-    DateTime dayStart(DateTime d) => DateTime(d.year, d.month, d.day);
-    final today = dayStart(now);
-    final tomorrow = today.add(const Duration(days: 1));
-    final monthStart = DateTime(now.year, now.month, 1);
-    final nextMonthStart = DateTime(now.year, now.month + 1, 1);
-    return switch (_selectedDateFilter) {
-      DateFilter.today => !date.isBefore(today) && date.isBefore(tomorrow),
-      DateFilter.thisWeek =>
-        !date.isBefore(today.subtract(const Duration(days: 7))) &&
-            date.isBefore(tomorrow),
-      DateFilter.thisMonth =>
-        !date.isBefore(monthStart) && date.isBefore(nextMonthStart),
-      DateFilter.custom =>
-        _customStartDate != null &&
-            _customEndDate != null &&
-            !date.isBefore(dayStart(_customStartDate!)) &&
-            date.isBefore(
-              dayStart(_customEndDate!).add(const Duration(days: 1)),
-            ),
-    };
-  }
+  bool _matchesDateFilter(DateTime date) =>
+      _periodController.range.contains(date);
 
   bool _matchesSearch(PurchaseRecord record) {
     if (_searchQuery.isEmpty) return true;
@@ -274,33 +260,6 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   void _clearSearch() {
     _searchController.clear();
     _onSearchChanged('');
-  }
-
-  void _showCustomDatePicker() async {
-    final start = await showCupertinoModalPopup<DateTime>(
-      context: context,
-      builder: (_) => _CupertinoDatePickerSheet(
-        initialDate: _customStartDate ?? DateTime.now(),
-        title: 'Start Date',
-      ),
-    );
-    if (start == null || !mounted) return;
-
-    final end = await showCupertinoModalPopup<DateTime>(
-      context: context,
-      builder: (_) => _CupertinoDatePickerSheet(
-        initialDate: _customEndDate ?? start,
-        title: 'End Date',
-      ),
-    );
-    if (end == null || !mounted) return;
-
-    setState(() {
-      _customStartDate = start;
-      _customEndDate = end;
-      _selectedDateFilter = DateFilter.custom;
-    });
-    _refreshPurchases();
   }
 
   @override
@@ -336,6 +295,31 @@ class PurchasedScreenState extends State<PurchasedScreen> {
           children: [
             // Date filter chip row
             _buildDateChipRow(),
+            // KPI row
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: KpiGrid(
+                children: [
+                  KpiTile(
+                    icon: CupertinoIcons.bag,
+                    label: 'Purchases',
+                    value: '${_purchases.length}',
+                    accent: AppDesign.blue,
+                  ),
+                  KpiTile(
+                    icon: CupertinoIcons.money_dollar_circle,
+                    label: 'Total spent',
+                    value: MoneyUtils.formatBr(
+                      _purchases.fold<int>(
+                        0,
+                        (sum, purchase) => sum + purchase.totalMinorUnits,
+                      ),
+                    ),
+                    accent: AppDesign.primary,
+                  ),
+                ],
+              ),
+            ),
             // Search bar
             _buildSearchBar(),
             // Purchase list
@@ -424,65 +408,13 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     }
   }
 
-  /// Mint-green date filter chip next to the screen title, per the reference
-  /// Purchased screen. Tapping opens a sheet with the preset ranges and a
-  /// custom range picker.
+  /// Shared period button next to the refresh menu.
   Widget _buildDateChipRow() {
-    final label = switch (_selectedDateFilter) {
-      DateFilter.today => 'Today',
-      DateFilter.thisWeek => 'This Week',
-      DateFilter.thisMonth => 'This Month',
-      DateFilter.custom =>
-        _customStartDate != null && _customEndDate != null
-            ? '${formatAddisDate(_customStartDate!)} – ${formatAddisDate(_customEndDate!)}'
-            : 'Custom',
-    };
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      padding: const EdgeInsets.fromLTRB(8, 12, 16, 4),
       child: Row(
         children: [
-          Builder(
-            builder: (anchorContext) => GestureDetector(
-              onTap: () => _showDateFilterSheet(anchorContext),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
-                ),
-                decoration: BoxDecoration(
-                  color: AppDesign.chipFill,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: AppDesign.chipEdge),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      CupertinoIcons.calendar,
-                      size: 14,
-                      color: AppDesign.chipText,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      label,
-                      style: TextStyle(
-                        color: AppDesign.chipText,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: AppDesign.fontBody,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Icon(
-                      CupertinoIcons.chevron_down,
-                      size: 11,
-                      color: AppDesign.chipText,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+          PeriodButton(controller: _periodController),
           const Spacer(),
           PopupMenuButton<String>(
             tooltip: 'More',
@@ -501,39 +433,6 @@ class PurchasedScreenState extends State<PurchasedScreen> {
         ],
       ),
     );
-  }
-
-  Future<void> _showDateFilterSheet(BuildContext anchorContext) async {
-    final picked = await showAnchoredPanel<DateFilter>(
-      context: anchorContext,
-      panelBuilder: (panelContext, close) => AnchoredOptionsPanel<DateFilter>(
-        options: [
-          for (final (label, filter) in [
-            ('Today', DateFilter.today),
-            ('This Week', DateFilter.thisWeek),
-            ('This Month', DateFilter.thisMonth),
-            ('Custom', DateFilter.custom),
-          ])
-            AnchoredOption(
-              value: filter,
-              title: label,
-              selected: _selectedDateFilter == filter,
-            ),
-        ],
-        close: close,
-      ),
-    );
-    if (picked == null || !mounted) return;
-    if (picked == DateFilter.custom) {
-      _showCustomDatePicker();
-      return;
-    }
-    setState(() {
-      _selectedDateFilter = picked;
-      _customStartDate = null;
-      _customEndDate = null;
-    });
-    _refreshPurchases();
   }
 
   Widget _buildSearchBar() {
@@ -588,32 +487,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   }
 
   Widget _buildEmptyState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(CupertinoIcons.bag, color: AppDesign.textFaint, size: 48),
-            const SizedBox(height: 12),
-            Text(
-              'No purchases yet',
-              style: TextStyle(
-                color: AppDesign.textHi,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                fontFamily: AppDesign.fontBody,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Purchase records will appear here',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-            ),
-          ],
-        ),
-      ),
-    );
+    return const EmptyState('No purchases yet');
   }
 
   /// Purchase card per the reference spec: blue-grey card with a deeper
@@ -1011,17 +885,6 @@ String _birrAmount(
 /// Purchase status
 enum PurchaseStatus { completed, pending, partial, cancelled }
 
-/// Date filter options for purchase history
-enum DateFilter {
-  today('Today'),
-  thisWeek('This Week'),
-  thisMonth('This Month'),
-  custom('Custom');
-
-  const DateFilter(this.label);
-  final String label;
-}
-
 /// One direct purchase as the Purchased screen shows it.
 class PurchaseRecord {
   final String id;
@@ -1064,63 +927,6 @@ class PurchaseItem {
     required this.unitPriceMinorUnits,
     required this.lineTotalMinorUnits,
   });
-}
-
-/// Custom date picker sheet
-class _CupertinoDatePickerSheet extends StatefulWidget {
-  final DateTime initialDate;
-  final String title;
-
-  const _CupertinoDatePickerSheet({
-    required this.initialDate,
-    required this.title,
-  });
-
-  @override
-  State<_CupertinoDatePickerSheet> createState() =>
-      _CupertinoDatePickerSheetState();
-}
-
-class _CupertinoDatePickerSheetState extends State<_CupertinoDatePickerSheet> {
-  late DateTime _selectedDate;
-
-  @override
-  void initState() {
-    super.initState();
-    _selectedDate = widget.initialDate;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return CupertinoActionSheet(
-      title: Text(widget.title, style: TextStyle(color: AppDesign.textHi)),
-      message: SizedBox(
-        height: 200,
-        child: CupertinoDatePicker(
-          mode: CupertinoDatePickerMode.date,
-          initialDateTime: _selectedDate,
-          maximumDate: DateTime.now(),
-          onDateTimeChanged: (date) => setState(() => _selectedDate = date),
-        ),
-      ),
-      actions: [
-        CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(context, _selectedDate),
-          child: Text(
-            'Done',
-            style: TextStyle(
-              color: AppDesign.accent,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ],
-      cancelButton: CupertinoActionSheetAction(
-        onPressed: () => Navigator.pop(context),
-        child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
-      ),
-    );
-  }
 }
 
 /// Purchase Preview Modal with Details/Items/Journal tabs

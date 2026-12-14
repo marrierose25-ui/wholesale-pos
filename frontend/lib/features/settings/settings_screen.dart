@@ -573,7 +573,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             CupertinoIcons.lock_rotation_open,
                           ),
                           title: const Text('Change Password'),
-                          subtitle: const Text('Update your sign-in password'),
                           trailing: const Icon(CupertinoIcons.chevron_right),
                           onTap: _changePassword,
                         ),
@@ -582,11 +581,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ListTile(
                             leading: const Icon(CupertinoIcons.desktopcomputer),
                             title: const Text('My devices'),
-                            subtitle: const Text(
-                              'See which devices use your activation code '
-                              'and deactivate a lost one. Unlimited devices '
-                              'per code — owner sign-in required.',
-                            ),
                             trailing: const Icon(CupertinoIcons.chevron_right),
                             onTap: _isSyncing ? null : _openDevicesScreen,
                           ),
@@ -597,11 +591,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             CupertinoIcons.square_arrow_right,
                           ),
                           title: const Text('Stay signed in on this PC'),
-                          subtitle: const Text(
-                            'Reopen the app straight to the register without '
-                            're-entering the password for 12 hours. Off by default '
-                            'for shared tills.',
-                          ),
                           value: _rememberLogin,
                           onChanged: _toggleRemember,
                         ),
@@ -728,9 +717,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               color: AppDesign.warning,
                             ),
                             title: const Text('Restore Data (Import)'),
-                            subtitle: const Text(
-                              'Restore from a previous JSON backup',
-                            ),
                             trailing: _isImporting
                                 ? const SizedBox(
                                     width: 24,

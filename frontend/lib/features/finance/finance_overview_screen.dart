@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/app_theme.dart';
 import 'finance_person_screen.dart';
 import 'finance_recycle_bin_screen.dart';
@@ -205,49 +206,27 @@ class FinanceOverviewScreenState extends State<FinanceOverviewScreen> {
                 ),
               )
             : ListView(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(16),
                 children: [
-                  GlassCard(
-                    padding: EdgeInsets.zero,
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Pending Across Everyone',
-                            style: TextStyle(
-                              color: AppDesign.textLo,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            MoneyUtils.formatBr(totalPending),
-                            style: TextStyle(
-                              fontSize: 28,
-                              fontWeight: FontWeight.bold,
-                              color: AppDesign.blue,
-                            ),
-                          ),
-                        ],
+                  KpiGrid(
+                    children: [
+                      KpiTile(
+                        icon: CupertinoIcons.money_dollar_circle,
+                        label: 'Pending across everyone',
+                        value: MoneyUtils.formatBr(totalPending),
+                        accent: AppDesign.blue,
                       ),
-                    ),
+                      KpiTile(
+                        icon: CupertinoIcons.person_2,
+                        label: 'People',
+                        value: '${_summaries.length}',
+                        accent: AppDesign.primary,
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 14),
                   if (_summaries.isEmpty)
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(32),
-                        child: Text(
-                          'No people yet. Add the names you want to track '
-                          'money for.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: AppDesign.textLo),
-                        ),
-                      ),
-                    )
+                    const EmptyState('No people yet')
                   else
                     ..._summaries.map(_buildPersonTile),
                 ],
@@ -371,14 +350,7 @@ class _NameDialogState extends State<_NameDialog> {
             decoration: InputDecoration(labelText: 'Name', errorText: _error),
             onSubmitted: (_) => _submit(),
           ),
-          if (widget.title == 'Rename Person')
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                'Renaming keeps all existing entries and history.',
-                style: TextStyle(fontSize: 12, color: AppTheme.muted),
-              ),
-            ),
+
         ],
       ),
       actions: [

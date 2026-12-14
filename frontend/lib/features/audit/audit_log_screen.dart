@@ -1,14 +1,17 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
-import '../dashboard/sales_by_day_screen.dart';
 
-/// Audit history grouped by day, newest first — the same two-level drill-down
-/// the Sales and Register histories use. Level 1 lists the days; tapping one
-/// opens that day's entries.
+/// Audit log (Task 3.4): one row per event — a plain-language action over
+/// "time · user" — with a category filter chip row (All, Sales, Stock, Money,
+/// Users, Settings) mapped from the existing action codes, a search box and
+/// the shared period button. What is logged is unchanged.
 class AuditLogScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User currentUser;
@@ -23,252 +26,357 @@ class AuditLogScreen extends StatefulWidget {
   State<AuditLogScreen> createState() => _AuditLogScreenState();
 }
 
-/// One calendar day of audit entries.
-class _AuditDay {
-  final DateTime day;
-  final List<Map<String, dynamic>> logs;
+enum _AuditCategory { all, sales, stock, money, users, settings }
 
-  _AuditDay(this.day, this.logs);
+const _categoryLabels = ['All', 'Sales', 'Stock', 'Money', 'Users', 'Settings'];
+
+_AuditCategory _categoryFor(String action) {
+  if (action.startsWith('SALE_') ||
+      action.startsWith('VOID') ||
+      action == 'VOIDED_SALE_PICKLIST_RETURN') {
+    return _AuditCategory.sales;
+  }
+  if (action.startsWith('STOCK') ||
+      action.startsWith('DIRECT_PURCHASE') ||
+      action.startsWith('PO_') ||
+      action.startsWith('SUPPLIER_') ||
+      action.startsWith('PICKLIST')) {
+    return _AuditCategory.stock;
+  }
+  if (action.startsWith('CASH_') ||
+      action.startsWith('CREDIT_') ||
+      action.startsWith('SHIFT_') ||
+      action.startsWith('FINANCE_')) {
+    return _AuditCategory.money;
+  }
+  if (action.startsWith('USER_') ||
+      action.startsWith('OWNER_') ||
+      action.startsWith('LOGIN_') ||
+      action.startsWith('PASSWORD_') ||
+      action == 'DEMO_USER_SEEDED') {
+    return _AuditCategory.users;
+  }
+  return _AuditCategory.settings;
+}
+
+/// Plain-language description of an existing audit action code plus its
+/// recorded details. No new logging, only a readable presentation.
+String _plainAction(String action, String details) {
+  final suffix = details.trim().isEmpty ? '' : ' ${details.trim()}';
+  switch (action) {
+    case 'SALE_COMPLETED':
+      return 'Completed sale$suffix';
+    case 'SALE_VOIDED':
+      return 'Voided sale$suffix';
+    case 'VOID_REQUESTED':
+      return 'Requested void$suffix';
+    case 'VOID_REQUEST_APPROVED':
+      return 'Approved void$suffix';
+    case 'VOID_REQUEST_REJECTED':
+      return 'Rejected void$suffix';
+    case 'VOIDED_SALE_PICKLIST_RETURN':
+      return 'Returned picklist stock$suffix';
+    case 'STOCK_ADJUSTMENT':
+      return 'Adjusted stock$suffix';
+    case 'STOCK_TRANSFER':
+      return 'Transferred stock$suffix';
+    case 'STOCK_UNIT_RESCALE':
+      return 'Rescaled stock$suffix';
+    case 'STOCKTAKE_CONFIRMED':
+      return 'Confirmed stocktake$suffix';
+    case 'STOCKTAKE_CANCELLED':
+      return 'Cancelled stocktake$suffix';
+    case 'CASH_MOVEMENT_ADDED':
+      return 'Recorded cash movement$suffix';
+    case 'CREDIT_REPAYMENT':
+      return 'Recorded credit repayment$suffix';
+    case 'CREDIT_REFUND':
+      return 'Refunded credit$suffix';
+    case 'SHIFT_OPENED':
+      return 'Opened shift$suffix';
+    case 'SHIFT_CLOSED':
+      return 'Closed shift$suffix';
+    case 'USER_CREATED':
+      return 'Created user$suffix';
+    case 'USER_ACTIVATED':
+      return 'Activated user$suffix';
+    case 'USER_DEACTIVATED':
+      return 'Deactivated user$suffix';
+    case 'USER_DELETED':
+      return 'Deleted user$suffix';
+    case 'USER_PERMISSIONS_SET':
+      return 'Changed permissions$suffix';
+    case 'USER_PHONE_CHANGED':
+      return 'Changed phone number$suffix';
+    case 'PASSWORD_CHANGED':
+      return 'Changed password$suffix';
+    case 'PASSWORD_RESET':
+      return 'Reset password$suffix';
+    case 'OWNER_CREATED':
+      return 'Created owner account$suffix';
+    case 'LOGIN_SUCCEEDED':
+      return 'Signed in$suffix';
+    case 'LOGIN_FAILED':
+      return 'Failed sign-in$suffix';
+    default:
+      final words = action
+          .split('_')
+          .where((word) => word.isNotEmpty)
+          .map((word) => word[0] + word.substring(1).toLowerCase())
+          .join(' ');
+      return '${words.isEmpty ? 'Event' : words}$suffix';
+  }
 }
 
 class _AuditLogScreenState extends State<AuditLogScreen> {
-  List<_AuditDay> _days = [];
+  List<Map<String, dynamic>> _logs = const [];
   bool _isLoading = true;
+  String? _error;
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
+  int _category = 0;
+  final PeriodController _periodController = PeriodController.allTime();
 
   @override
   void initState() {
     super.initState();
+    _periodController.addListener(_onFilterChanged);
     _loadLogs();
   }
 
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _searchController.dispose();
+    _periodController.removeListener(_onFilterChanged);
+    _periodController.dispose();
+    super.dispose();
+  }
+
+  void _onFilterChanged() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _loadLogs() async {
-    setState(() => _isLoading = true);
-    final logs = await widget.saleRepository.getAuditLogs(
-      userId: widget.currentUser.id,
-    );
-    // Bucketed on the Addis Ababa clock so a day's card and its rows'
-    // displayed times always agree (display-side only — stored timestamps
-    // and queries are untouched).
-    final buckets = <DateTime, List<Map<String, dynamic>>>{};
-    for (final log in logs) {
-      final t = toAddisAbabaTime(DateTime.parse(log['created_at'] as String));
-      (buckets[DateTime(t.year, t.month, t.day)] ??= []).add(log);
-    }
-    final keys = buckets.keys.toList()..sort((a, b) => b.compareTo(a));
     if (!mounted) return;
     setState(() {
-      _days = [for (final k in keys) _AuditDay(k, buckets[k]!)];
-      _isLoading = false;
+      _isLoading = true;
+      _error = null;
     });
+    try {
+      final logs = await widget.saleRepository.getAuditLogs(
+        userId: widget.currentUser.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        _logs = logs;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = e.toString().replaceAll('Exception: ', '');
+      });
+    }
   }
 
-  void _openDay(_AuditDay group) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => AuditDayScreen(day: group.day, logs: group.logs),
-      ),
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      const Duration(milliseconds: 250),
+      () {
+        if (mounted) setState(() {});
+      },
     );
+  }
+
+  List<Map<String, dynamic>> _filtered() {
+    final query = _searchController.text.trim().toLowerCase();
+    final range = _periodController.range;
+    final category = _AuditCategory.values[_category];
+    final result = <Map<String, dynamic>>[];
+    for (final log in _logs) {
+      final action = log['action'] as String? ?? '';
+      if (category != _AuditCategory.all &&
+          _categoryFor(action) != category) {
+        continue;
+      }
+      final createdAt = DateTime.tryParse(log['created_at'] as String? ?? '');
+      if (createdAt != null && !range.contains(createdAt)) continue;
+      final details = log['details'] as String? ?? '';
+      final username = log['username'] as String? ?? 'System';
+      final plain = _plainAction(action, details);
+      if (query.isNotEmpty) {
+        final haystack =
+            '$plain $action $details $username'.toLowerCase();
+        if (!haystack.contains(query)) continue;
+      }
+      result.add(log);
+    }
+    return result;
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) return const Center(child: CircularProgressIndicator());
-
+    final visible = _filtered();
+    final dayKeys = <String>{};
+    for (final log in visible) {
+      final created = DateTime.tryParse(log['created_at'] as String? ?? '');
+      if (created != null) {
+        final local = toAddisAbabaTime(created);
+        dayKeys.add('${local.year}-${local.month}-${local.day}');
+      }
+    }
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      body: AppBackground(
-        child: RefreshIndicator(
-          onRefresh: _loadLogs,
-          child: CustomScrollView(
-            slivers: [
-              IosLargeTitle.sliver(
-                context,
-                title: 'Audit Logs',
-                actions: [
-                  IconButton(
-                    icon: const Icon(CupertinoIcons.arrow_clockwise),
-                    onPressed: _loadLogs,
-                  ),
-                ],
-              ),
-              if (_days.isEmpty)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: Text(
-                      'No audit entries yet.',
-                      style: TextStyle(color: AppDesign.textLo),
-                    ),
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate((context, index) {
-                      final group = _days[index];
-                      return FadeSlideIn(
-                        delay: Duration(milliseconds: index.clamp(0, 8) * 30),
-                        child: _AuditDayCard(
-                          group: group,
-                          isFirst: index == 0,
-                          isLast: index == _days.length - 1,
-                          onTap: () => _openDay(group),
-                        ),
-                      );
-                    }, childCount: _days.length),
-                  ),
-                ),
-            ],
+      appBar: AppBar(
+        backgroundColor: AppDesign.bg,
+        foregroundColor: AppDesign.textHi,
+        title: const Text('Audit Logs'),
+        actions: [
+          PeriodButton(controller: _periodController),
+          IconButton(
+            icon: const Icon(CupertinoIcons.arrow_clockwise),
+            tooltip: 'Refresh',
+            onPressed: _loadLogs,
           ),
-        ),
+        ],
       ),
-    );
-  }
-}
-
-/// Level 1 row: the day and how many events it holds.
-class _AuditDayCard extends StatelessWidget {
-  final _AuditDay group;
-  final bool isFirst;
-  final bool isLast;
-  final VoidCallback onTap;
-
-  const _AuditDayCard({
-    required this.group,
-    required this.onTap,
-    this.isFirst = false,
-    this.isLast = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final count = group.logs.length;
-    return Pressable(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: AppDesign.card,
-          borderRadius: BorderRadius.vertical(
-            top: isFirst
-                ? const Radius.circular(AppDesign.radiusGrouped)
-                : Radius.zero,
-            bottom: isLast
-                ? const Radius.circular(AppDesign.radiusGrouped)
-                : Radius.zero,
-          ),
-          border: isLast
-              ? null
-              : Border(bottom: BorderSide(color: AppDesign.stroke, width: 0.5)),
-        ),
-        child: Row(
+      body: AppBackground(
+        child: Column(
           children: [
-            Expanded(
-              child: Text(
-                SalesByDayScreen.formatDay(group.day),
-                style: TextStyle(
-                  color: AppDesign.textHi,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: -0.2,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: TextField(
+                controller: _searchController,
+                decoration: InputDecoration(
+                  hintText: 'Search audit',
+                  prefixIcon: const Icon(CupertinoIcons.search),
+                  isDense: true,
+                  suffixIcon: _searchController.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          icon: const Icon(CupertinoIcons.xmark),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() {});
+                          },
+                        ),
+                ),
+                onChanged: _onSearchChanged,
+                onSubmitted: (_) => setState(() {}),
+              ),
+            ),
+            const SizedBox(height: 6),
+            PillTabBar(
+              tabs: _categoryLabels,
+              selectedIndex: _category,
+              onSelected: (i) => setState(() => _category = i),
+            ),
+            if (!_isLoading && _error == null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                child: KpiGrid(
+                  children: [
+                    KpiTile(
+                      icon: CupertinoIcons.list_bullet,
+                      label: 'Events',
+                      value: '${visible.length}',
+                      accent: AppDesign.blue,
+                    ),
+                    KpiTile(
+                      icon: CupertinoIcons.calendar,
+                      label: 'Days',
+                      value: '${dayKeys.length}',
+                      accent: AppDesign.primary,
+                    ),
+                  ],
                 ),
               ),
-            ),
-            Text(
-              '$count event${count == 1 ? '' : 's'}',
-              style: TextStyle(
-                color: AppDesign.textLo,
-                fontSize: 13,
-                fontWeight: FontWeight.w400,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              CupertinoIcons.chevron_right,
-              color: AppDesign.textFaint,
-              size: 18,
-            ),
+            Expanded(child: _buildBody(visible)),
           ],
         ),
       ),
     );
   }
-}
 
-/// Level 2: everything logged on the tapped day, newest first.
-class AuditDayScreen extends StatelessWidget {
-  final DateTime day;
-  final List<Map<String, dynamic>> logs;
-
-  const AuditDayScreen({super.key, required this.day, required this.logs});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppDesign.bg,
-      appBar: AppBar(title: Text(SalesByDayScreen.formatDay(day))),
-      body: AppBackground(
-        child: ListView.builder(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          itemCount: logs.length,
-          itemBuilder: (context, index) => FadeSlideIn(
-            delay: Duration(milliseconds: index.clamp(0, 12) * 20),
-            duration: const Duration(milliseconds: 280),
-            child: _AuditEntryRow(log: logs[index]),
-          ),
+  Widget _buildBody(List<Map<String, dynamic>> visible) {
+    if (_isLoading) {
+      return const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
         ),
-      ),
-    );
-  }
-}
-
-/// One compact entry line: icon · ACTION by user · time · details.
-class _AuditEntryRow extends StatelessWidget {
-  final Map<String, dynamic> log;
-
-  const _AuditEntryRow({required this.log});
-
-  @override
-  Widget build(BuildContext context) {
-    final action = log['action'] as String;
-    final username = log['username'] as String? ?? 'System';
-    final details = log['details'] as String? ?? '';
-    final date = DateTime.parse(log['created_at'] as String);
-
-    Color iconColor = AppDesign.accent;
-    IconData icon = CupertinoIcons.info;
-
-    if (action == 'SALE_VOIDED') {
-      iconColor = AppDesign.danger;
-      icon = CupertinoIcons.xmark_circle;
-    } else if (action == 'SALE_COMPLETED') {
-      iconColor = AppDesign.success;
-      icon = CupertinoIcons.checkmark_circle_fill;
+      );
     }
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
-      child: GlassCard(
-        padding: EdgeInsets.zero,
-        child: ListTile(
-          dense: true,
-          visualDensity: VisualDensity.compact,
-          leading: IconChip(icon: icon, size: 28, color: iconColor),
-          title: Text(
-            '$action by $username',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          // Day lives in the screen's app bar — the row only carries the
-          // time and the details on one compact ellipsized line.
-          subtitle: Text(
-            '${formatAddisTime(date)}  ·  $details',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: DataTypography.bodyMuted,
+              ),
+            ),
+            TextButton(onPressed: _loadLogs, child: const Text('Retry')),
+          ],
         ),
+      );
+    }
+    if (visible.isEmpty) {
+      return const EmptyState('No audit entries yet.');
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      itemCount: visible.length,
+      separatorBuilder: (_, _) => Divider(
+        height: 1,
+        thickness: 1,
+        color: AppDesign.stroke,
       ),
+      itemBuilder: (context, index) {
+        final log = visible[index];
+        final action = log['action'] as String? ?? '';
+        final details = log['details'] as String? ?? '';
+        final username = log['username'] as String? ?? 'System';
+        final created = DateTime.tryParse(log['created_at'] as String? ?? '');
+        final when = created == null ? '' : formatAddisTime(created);
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _plainAction(action, details),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: DataTypography.rowPrimary,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$when · $username',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DataTypography.rowSecondary,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

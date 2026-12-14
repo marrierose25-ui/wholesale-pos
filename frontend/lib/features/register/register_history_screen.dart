@@ -6,6 +6,8 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
+import '../../core/utils/date_formatter.dart';
 import '../dashboard/sales_by_day_screen.dart';
 import 'cash_history_screen.dart';
 
@@ -42,12 +44,12 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounce;
 
-  ReportPeriod _period = ReportPeriod.allTime;
-  DateTimeRange? _customRange;
+  final PeriodController _periodController = PeriodController.allTime();
 
   @override
   void initState() {
     super.initState();
+    _periodController.addListener(_onPeriodChanged);
     load();
   }
 
@@ -55,21 +57,19 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
+    _periodController.removeListener(_onPeriodChanged);
+    _periodController.dispose();
     super.dispose();
   }
 
+  void _onPeriodChanged() => load();
+
   bool get _hasActiveFilters =>
-      _searchController.text.isNotEmpty || _period != ReportPeriod.allTime;
+      _searchController.text.isNotEmpty || !_periodController.isAllTime;
 
   /// The day window the period picker currently selects (null = all time).
-  DateRange? get _activeWindow {
-    if (_period == ReportPeriod.allTime) return null;
-    final range = _period.toDateRange();
-    if (range != null) return range;
-    final custom = _customRange;
-    if (custom == null) return null;
-    return DateRange.custom(custom.start, custom.end);
-  }
+  DateRange? get _activeWindow =>
+      _periodController.isAllTime ? null : _periodController.range;
 
   Future<void> load({bool silent = false}) async {
     if (!silent) {
@@ -165,11 +165,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
 
   void _clearFilters() {
     _searchController.clear();
-    setState(() {
-      _period = ReportPeriod.allTime;
-      _customRange = null;
-    });
-    load();
+    _periodController.selectAllTime();
   }
 
   @override
@@ -185,6 +181,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
                 context,
                 title: 'Register History',
                 actions: [
+                  PeriodButton(controller: _periodController),
                   IconButton(
                     icon: const Icon(CupertinoIcons.arrow_clockwise),
                     onPressed: load,
@@ -225,27 +222,16 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
             onChanged: _onSearchChanged,
             onSubmitted: (_) => load(),
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              PeriodDropdown(
-                value: _period,
-                customRange: _customRange,
-                onChanged: (period, range) {
-                  setState(() {
-                    _period = period;
-                    _customRange = range;
-                  });
-                  load();
-                },
+          if (_hasActiveFilters) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: _clearFilters,
+                child: const Text('Clear Filters'),
               ),
-              if (_hasActiveFilters)
-                TextButton(
-                  onPressed: _clearFilters,
-                  child: const Text('Clear Filters'),
-                ),
-            ],
-          ),
+            ),
+          ],
         ],
       ),
     );
@@ -296,25 +282,103 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
         ),
       ];
     }
-    return [
+    var movementCount = 0;
+    for (final group in _days) {
+      movementCount += group.movements.length;
+    }
+    final slivers = <Widget>[
       SliverPadding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        sliver: SliverList(
-          delegate: SliverChildBuilderDelegate((context, index) {
-            final group = _days[index];
-            return FadeSlideIn(
-              delay: Duration(milliseconds: index.clamp(0, 8) * 30),
-              child: _MovementDayCard(
-                group: group,
-                isFirst: index == 0,
-                isLast: index == _days.length - 1,
-                onTap: () => _openDay(group),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+        sliver: SliverToBoxAdapter(
+          child: KpiGrid(
+            children: [
+              KpiTile(
+                icon: CupertinoIcons.calendar,
+                label: 'Days',
+                value: '${_days.length}',
+                accent: AppDesign.primary,
               ),
-            );
-          }, childCount: _days.length),
+              KpiTile(
+                icon: CupertinoIcons.list_bullet,
+                label: 'Movements',
+                value: '$movementCount',
+                accent: AppDesign.blue,
+              ),
+            ],
+          ),
         ),
       ),
     ];
+    for (final group in _days) {
+      final relative = _relativeLabel(group.day);
+      final countLabel =
+          '${group.movements.length} movement${group.movements.length == 1 ? '' : 's'}';
+      final net = group.netMinorUnits;
+      final netText =
+          '${net > 0 ? '+' : net < 0 ? '-' : ''}'
+          '${MoneyUtils.formatBr(net.abs())}';
+      slivers.add(
+        SliverPersistentHeader(
+          pinned: true,
+          delegate: DataDayHeaderDelegate(
+            child: DataDayHeader(
+              title: SalesByDayScreen.formatDay(group.day),
+              secondary: relative.isEmpty
+                  ? countLabel
+                  : '$relative · $countLabel',
+              trailing: netText,
+              onTap: () => _openDay(group),
+            ),
+          ),
+        ),
+      );
+      final rows = [
+        for (final movement in group.movements)
+          DataListRow(
+            primary: movement.reason,
+            secondary: [
+              formatAddisTime(movement.createdAt),
+              movement.isDeposit
+                  ? 'Credit'
+                  : movement.type == 'EXPENSE'
+                  ? 'Expense'
+                  : 'Debit',
+              if ((movement.userName ?? '').trim().isNotEmpty)
+                movement.userName!.trim(),
+            ].join(' · '),
+            values: [
+              '${movement.isDeposit ? '+' : '-'}'
+                  '${MoneyUtils.formatBr(movement.amountMinorUnits)}',
+            ],
+            onTap: () => _openDay(group),
+          ),
+      ];
+      slivers.add(
+        SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (context, index) => ColoredBox(
+              color: AppDesign.card,
+              child: DataListRowTile(
+                row: rows[index],
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+              ),
+            ),
+            childCount: rows.length,
+          ),
+        ),
+      );
+    }
+    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 24)));
+    return slivers;
+  }
+
+  String _relativeLabel(DateTime day) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final diff = today.difference(day).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    return '';
   }
 
   void _openDay(_MovementDayGroup group) {
@@ -353,114 +417,4 @@ class _MovementDayGroup {
       movements.fold(0, (sum, m) {
         return sum + (m.isDeposit ? m.amountMinorUnits : -m.amountMinorUnits);
       });
-}
-
-/// Level 1 row: the day, its movement count and its net.
-class _MovementDayCard extends StatelessWidget {
-  final _MovementDayGroup group;
-  final bool isFirst;
-  final bool isLast;
-  final VoidCallback onTap;
-
-  const _MovementDayCard({
-    required this.group,
-    required this.onTap,
-    this.isFirst = false,
-    this.isLast = false,
-  });
-
-  String _relativeLabel() {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final diff = today.difference(group.day).inDays;
-    if (diff == 0) return 'Today';
-    if (diff == 1) return 'Yesterday';
-    return '';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final relative = _relativeLabel();
-    final countLabel =
-        '${group.movements.length} movement${group.movements.length == 1 ? '' : 's'}';
-    final net = group.netMinorUnits;
-    final netColor = net > 0
-        ? AppDesign.success
-        : net < 0
-        ? AppDesign.danger
-        : AppDesign.textHi;
-    final netText =
-        '${net > 0
-            ? '+'
-            : net < 0
-            ? '-'
-            : ''}'
-        '${MoneyUtils.formatBr(net.abs())}';
-    return Pressable(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: AppDesign.card,
-          borderRadius: BorderRadius.vertical(
-            top: isFirst
-                ? const Radius.circular(AppDesign.radiusGrouped)
-                : Radius.zero,
-            bottom: isLast
-                ? const Radius.circular(AppDesign.radiusGrouped)
-                : Radius.zero,
-          ),
-          border: isLast
-              ? null
-              : Border(bottom: BorderSide(color: AppDesign.stroke, width: 0.5)),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    SalesByDayScreen.formatDay(group.day),
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    relative.isEmpty ? countLabel : '$relative · $countLabel',
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Text(
-              netText,
-              style: TextStyle(
-                color: netColor,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.3,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              CupertinoIcons.chevron_right,
-              color: AppDesign.textFaint,
-              size: 18,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }

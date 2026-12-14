@@ -10,6 +10,7 @@ import 'package:pos_core/inventory.dart';
 
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import 'product_wizard_v2.dart';
 
 /// Inventory Item Detail screen per the reference UI spec.
@@ -1063,15 +1064,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               fontFamily: AppDesign.fontBody,
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            'Coming soon',
-            style: TextStyle(
-              color: AppDesign.textLo,
-              fontSize: 13,
-              fontFamily: AppDesign.fontBody,
-            ),
-          ),
+
         ],
       ),
     );
@@ -1203,31 +1196,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   }
 
   Widget _buildEmptyLedger() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(CupertinoIcons.doc_text, color: AppDesign.textFaint, size: 48),
-            const SizedBox(height: 12),
-            Text(
-              'No transactions yet',
-              style: TextStyle(
-                color: AppDesign.textHi,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                fontFamily: AppDesign.fontBody,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Stock movements will appear here',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-            ),
-          ],
-        ),
-      ),
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 24),
+      child: EmptyState('No transactions yet'),
     );
   }
 

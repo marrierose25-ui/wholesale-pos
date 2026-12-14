@@ -6,6 +6,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import '../purchasing/purchasing_common.dart';
 
 /// Credit — the receivables desk. Lists every credit customer with their
@@ -138,124 +139,65 @@ class _CreditScreenState extends State<CreditScreen> {
 
   Widget _customerList() {
     final owing = _owingCredits;
-    if (owing.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                CupertinoIcons.checkmark_circle,
-                size: 44,
-                color: AppDesign.success,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Nobody owes anything.\nCustomers appear here while they '
-                'have an unpaid loan — once they finish repaying, they drop '
-                'off this list (their history is kept).',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-              ),
-            ],
+    final totalOwed = owing.fold<int>(
+      0,
+      (sum, c) => sum + c.outstandingMinorUnits,
+    );
+    final kpis = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      child: KpiGrid(
+        children: [
+          KpiTile(
+            icon: CupertinoIcons.money_dollar_circle,
+            label: 'Total owed',
+            value: MoneyUtils.formatBr(totalOwed),
+            accent: AppDesign.danger,
           ),
-        ),
+          KpiTile(
+            icon: CupertinoIcons.person_2,
+            label: 'Customers owing',
+            value: '${owing.length}',
+            accent: AppDesign.warning,
+          ),
+        ],
+      ),
+    );
+    if (owing.isEmpty) {
+      return Column(
+        children: [
+          kpis,
+          const Expanded(child: EmptyState('Nobody owes anything')),
+        ],
       );
     }
+    final rows = [
+      for (final credit in owing)
+        DataListRow(
+          primary: credit.customer.name,
+          secondary: credit.customer.phone,
+          values: [MoneyUtils.formatBr(credit.outstandingMinorUnits)],
+          onTap: () => setState(() => _selected = credit),
+        ),
+    ];
     return Column(
       children: [
-        Container(
-          width: double.infinity,
-          margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: AppDesign.cardSoft,
-            borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-            border: Border.all(color: AppDesign.stroke),
-          ),
-          child: Text(
-            '${owing.length} customer${owing.length == 1 ? '' : 's'} owe '
-            '${MoneyUtils.formatBr(owing.fold<int>(
-              0,
-              (sum, c) => sum + c.outstandingMinorUnits,
-            ))}.',
-            style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-          ),
-        ),
+        kpis,
         Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-            itemCount: owing.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 8),
-            itemBuilder: (context, i) {
-              final credit = owing[i];
-              final outstanding = credit.outstandingMinorUnits;
-              return InkWell(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            child: Container(
+              decoration: BoxDecoration(
+                color: AppDesign.card,
                 borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-                onTap: () => setState(() => _selected = credit),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppDesign.card,
-                    borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-                    border: Border.all(color: AppDesign.stroke),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              credit.customer.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: AppDesign.textHi,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            if (credit.customer.phone != null)
-                              Text(
-                                credit.customer.phone!,
-                                style: TextStyle(
-                                  color: AppDesign.textLo,
-                                  fontSize: 12,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        MoneyUtils.formatBr(outstanding),
-                        style: TextStyle(
-                          color: outstanding > 0
-                              ? AppDesign.danger
-                              : AppDesign.textLo,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: const [
-                            FontFeature.tabularFigures(),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        CupertinoIcons.chevron_right,
-                        size: 16,
-                        color: AppDesign.textLo,
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
+                border: Border.all(color: AppDesign.stroke),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: DataList(
+                columns: const ['Owed'],
+                rows: rows,
+                emptyText: 'Nobody owes anything',
+              ),
+            ),
           ),
         ),
       ],

@@ -8,7 +8,14 @@ import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/core/backend/native_backend.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
+import 'package:wholesale_pos_app/features/audit/audit_log_screen.dart';
 import 'package:wholesale_pos_app/features/credit/credit_screen.dart';
+import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
+import 'package:wholesale_pos_app/features/finance/finance_overview_screen.dart';
+import 'package:wholesale_pos_app/features/finance/finance_person_screen.dart';
+import 'package:wholesale_pos_app/features/register/cash_history_screen.dart';
+import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
+import 'package:wholesale_pos_app/features/warehouse/warehouse_history_screen.dart';
 import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
 import 'package:wholesale_pos_app/features/finance/finance_recycle_bin_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_conflicts_screen.dart';
@@ -321,6 +328,44 @@ void main() {
       repository: SqflitePicklistRepository(db),
       picklist: picklist,
       showMoney: true,
+    ),
+    'Sales history': () => SalesByDayScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+      onSaleVoided: () {},
+    ),
+    'POS': () => SalesScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      shiftRepository: SqfliteShiftRepository(db),
+      inventoryRepository: SqfliteInventoryRepository(db),
+      creditRepository: SqfliteCreditRepository(db),
+      deviceId: 'test-device',
+      currentUser: owner,
+      onSaleCompleted: () {},
+    ),
+    'Register day': () => RegisterDayScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+      day: DateTime.now(),
+      movements: const [],
+    ),
+    'Warehouse history': () => WarehouseHistoryScreen(
+      repository: SqflitePicklistRepository(db),
+      showMoney: true,
+    ),
+    'Finance overview': () => FinanceOverviewScreen(
+      financeRepository: SqfliteFinanceRepository(db),
+      currentUser: owner,
+    ),
+    'Finance person': () => FinancePersonScreen(
+      financeRepository: SqfliteFinanceRepository(db),
+      currentUser: owner,
+      categoryId: 'fin-cat-1',
+      personName: 'ABC Shipping Company Limited',
+    ),
+    'Audit log': () => AuditLogScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
     ),
   };
 

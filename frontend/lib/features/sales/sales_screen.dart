@@ -5,6 +5,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import 'new_sale_screen.dart';
 
 /// The POS screen. The redesign trims it to a single action: tapping "New
@@ -169,25 +170,22 @@ class SalesScreenState extends State<SalesScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // Today's tally — quiet context above the one action.
-                      Row(
+                      // Today's tally as a compact KPI row above the action.
+                      KpiGrid(
                         children: [
-                          Expanded(
-                            child: _todayStat(
-                              'Sales today',
-                              '${_todayStats['sales_count'] ?? 0}',
-                            ),
+                          KpiTile(
+                            icon: CupertinoIcons.list_bullet,
+                            label: 'Sales today',
+                            value: '${_todayStats['sales_count'] ?? 0}',
+                            accent: AppDesign.blue,
                           ),
-                          Container(
-                            width: 1,
-                            height: 30,
-                            color: AppDesign.stroke,
-                          ),
-                          Expanded(
-                            child: _todayStat(
-                              "Today's total",
-                              MoneyUtils.formatBr(_todayStats['revenue'] ?? 0),
+                          KpiTile(
+                            icon: CupertinoIcons.money_dollar_circle,
+                            label: "Today's total",
+                            value: MoneyUtils.formatBr(
+                              _todayStats['revenue'] ?? 0,
                             ),
+                            accent: AppDesign.primary,
                           ),
                         ],
                       ),
@@ -237,35 +235,4 @@ class SalesScreenState extends State<SalesScreen> {
     );
   }
 
-  /// One cell of the today's-tally strip: a small secondary label over a
-  /// bold tabular figure, centered in its half of the row.
-  Widget _todayStat(String label, String value) {
-    return Column(
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            color: AppDesign.textLo,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.2,
-          ),
-        ),
-        const SizedBox(height: 4),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            value,
-            style: TextStyle(
-              color: AppDesign.textHi,
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.4,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 }

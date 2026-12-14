@@ -6,6 +6,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_formatter.dart';
 import '../dashboard/sales_by_day_screen.dart';
@@ -383,6 +384,37 @@ class _RegisterDayScreenState extends State<RegisterDayScreen> {
                       ],
                       _ => [
                         _sectionHeader('Sales'),
+                        if (_error == null && _sales.isNotEmpty) ...[
+                          KpiGrid(
+                            children: [
+                              KpiTile(
+                                icon: CupertinoIcons.list_bullet,
+                                label: 'Sales count',
+                                value: '${_sales.length}',
+                                accent: AppDesign.blue,
+                              ),
+                              KpiTile(
+                                icon: CupertinoIcons.cube_box,
+                                label: 'Items sold',
+                                value: MoneyUtils.milliunitsToString(
+                                  _sales.fold<int>(
+                                    0,
+                                    (sum, sale) => sum +
+                                        sale.items.fold<int>(
+                                          0,
+                                          (itemSum, item) =>
+                                              itemSum +
+                                              (item.stockQuantityMilliunits ??
+                                                  0),
+                                        ),
+                                  ),
+                                ),
+                                accent: AppDesign.primary,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                        ],
                         if (_error == null && _sales.isNotEmpty)
                           const SaleLedgerHeader(),
                         if (_error != null)

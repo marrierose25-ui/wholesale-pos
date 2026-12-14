@@ -328,33 +328,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                       ],
                       if (_error == null) ..._deviceTiles(),
                       if (_error == null) ..._deactivatedTiles(),
-                      if (_error == null) ...[
-                        const SizedBox(height: 24),
-                        const Text(
-                          'How devices work',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 18,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        const GlassCard(
-                          padding: EdgeInsets.zero,
-                          child: Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Text(
-                              'One activation code covers your whole business '
-                              '— activate as many phones, PCs, or tills as '
-                              'you need; there is no device limit and nothing '
-                              'extra to buy. If a device is lost, sign in '
-                              'here as the owner and deactivate it, then '
-                              'activate the replacement with the same code. '
-                              'A deactivated device stays blocked until you '
-                              'reactivate it here.',
-                            ),
-                          ),
-                        ),
-                      ],
+                      if (_error == null) const SizedBox(height: 24),
                     ],
                   ],
                 ),

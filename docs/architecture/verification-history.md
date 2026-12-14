@@ -1,5 +1,95 @@
 # Verification History — Wholesale POS
 
+## Phase 3 — Look and feel (Tasks 3.1–3.4) — 2026-12-14
+
+**Change:** frontend-only UI round. New shared data-screen kit in
+`frontend/lib/core/theme/data_kit/` (exported from `data_kit.dart`):
+`PillTabBar`, `PeriodButton` + `PeriodController` (six business-day presets
+plus an all-time default for history screens), `KpiTile`/`KpiGrid`,
+`DataList`, `AmountText`, `EmptyState`, `SectionCard` (title only) and the
+`DataBarChart` CustomPainter, all on `AppDesign` tokens for light/dark.
+Dashboard rebuilt on the kit and the Task 2.1 reporting contract: app-bar
+`PeriodButton` (Today default), KPI grid with Revenue, Sales count, Cash,
+Bank, Credit given/collected and — only with `canSeeCosts` — Gross profit,
+Margin %, Stock loss, Net profit and Total asset (the profit methods are
+never called without the tick), revenue-per-day bar chart (last 7 days for
+Today, max 31 bars, profit overlay with costs, tap → day), Top items
+DataList (by revenue; by profit with costs), low-stock tile when
+`getLowStock` is reachable, and a named `_phase45KpiTiles()` slot for Phase
+4/5 tiles. Reports rebuilt as lazy `PillTabBar` tabs (Sales, Purchases,
+Inventory, Profit & Loss gated by `canSeeCosts`, Credit) with inline
+progress, cache kept until the period changes, and period changes reloading
+only the visible tab. History/audit/finance/credit/purchased/POS screens
+restyled with `PeriodButton`, KPI rows, kit typography and the new audit log
+(plain-language action over `time · user`, category filter chips mapped from
+existing action codes, search box). E8 explanatory subtitle/helper text
+removed across screens (full list in the Phase 3 report).
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter analyze --fatal-infos` | No issues found (exit 0) |
+| Data-screen kit tests | `flutter test test/core/theme/data_kit_test.dart` | **25 passed, 0 failed** (period ranges incl. month/year edges and custom, PeriodButton sheet + custom picker, PillTabBar semantics/keyboard/scroll retention, KpiGrid 2/4 columns at 360/1280, DataList lazy list + sticky header, AmountText negatives, dark/light layouts) |
+| Dashboard tests | `flutter test test/features/dashboard/dashboard_redesign_test.dart` | **4 passed, 0 failed** (cost tiles + profit method calls with `cost_profit`; no tiles and zero profit calls without it; period change reloads; 360/1280 no overflow) |
+| Reports tests | `flutter test test/features/reports/reports_redesign_test.dart` | **4 passed, 0 failed** (each tab lazy-loads and renders; P&L hidden without `cost_profit`; period change reloads only visible tab; 360 px no overflow) |
+| Screen matrix (360/desktop, light/dark) | `flutter test test/features/screen_matrix_extra_test.dart` | **198 passed, 0 failed** (restyled Sales history, POS, Register day, Warehouse history, Finance overview/person, Audit log added) |
+| Full Flutter suite | `cd frontend && flutter test` | **1417 passed, 1 skipped, 0 failed** |
+| Graph refresh | `graphify update .` | 8000 nodes, 11763 edges, 380 communities |
+
+**Not verified:** no backend/SQL/Deno change was made, so no `dart test`,
+`deno check/test`, or PostgreSQL replay was run; the web build and Windows
+build were not run in this pass. Existing test finders updated for the
+spec'd E8 removals: `purchased_screen_test.dart` no longer looks for
+'Purchase records will appear here' and scrolls further for pagination after
+the new KPI row; `devices_screen_phone_test.dart` no longer looks for the
+removed 'unlimited devices' explanatory paragraph.
+
+### Phase 3 follow-ups S1–S5 — 2026-12-14
+
+**Spec:** `docs/tasks/TASK-3.5-phase3-followups.md` (architect text pasted
+verbatim, plus the owner's same-session cancellation of S1).
+
+**S1 — screenshots: skipped at the owner's explicit request**
+("its okay no screenshoots"). The temporary harness
+`frontend/test/tmp_screenshots_test.dart` was deleted; no screenshots were
+generated, listed, or added to the repo. The empty output directory
+`C:\Users\www\round2_screens\` was left outside the repo, untouched.
+
+**S2 — Purchased:** replaced the custom Today/This Week/This Month/Custom
+sheet with the shared `PeriodButton`/`PeriodController`. The shared presets
+and half-open local ranges are unchanged, and `_matchesDateFilter` still
+filters both direct purchases and receipts. `purchased_screen_test.dart` now
+drives `PeriodButton` and the shared `Custom range` picker; assertions still
+check every preset and the same filtering results.
+
+**S3 — Sales/Register/Warehouse history:** each day section is now a sticky
+`DataDayHeader` over `DataListRowTile` rows (primary receipt/customer/item,
+secondary `time · user`, amount right-aligned) instead of a card per day.
+The existing day drill-downs are unchanged: row taps still open
+`SalesByDayScreen`'s day view, `RegisterDayScreen` and `PicklistDayScreen`.
+Finders in `sales_by_day_loan_test.dart` and
+`cash_history_day_detail_test.dart` were scoped to `DataDayHeader` only.
+
+**S4 — explicit profit labels:** the dashboard revenue chart's profit overlay
+is labelled `Gross profit`; the P&L per-day column is `Net profit` (the KPI
+tile keeps its `Net profit` label). The accepted choices remain: credit sales
+are LOAN tenders and items sold are counted in smallest units.
+
+**S5 — web build:** `flutter build web --release -t lib/main_web.dart` was run
+once after the `main.dart`/`app_shell.dart` repository wiring changed.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter pub get && flutter analyze --fatal-infos` | **exit 0 — No issues found** (102.3s) |
+| Targeted follow-up suites | `flutter test test/features/inventory/purchased_screen_test.dart test/features/dashboard/sales_by_day_loan_test.dart test/features/register/cash_history_day_detail_test.dart test/features/reports/reports_redesign_test.dart test/features/dashboard/dashboard_redesign_test.dart test/features/screen_matrix_extra_test.dart` | **230 passed, 0 failed** |
+| Full Flutter suite | `cd frontend && flutter test --reporter compact` | **1417 passed, 1 skipped, 0 failed** (11m 51s; skip = `sync_matrix_live_test`, needs `MATRIX_*`) |
+| Web release | `flutter build web --release -t lib/main_web.dart` | **PASS** — `√ Built build\web`, `EXIT:0` (compile 453.2s) |
+| Graph refresh | `graphify update .` | 7998 nodes, 11769 edges, 392 communities |
+
+**Not verified:** no backend/SQL/Deno change was made in S2–S5, so no
+`dart test`, `deno check/test`, PostgreSQL replay, Windows build or APK build
+was run for the follow-ups. Screenshots were not verified because the owner
+canceled S1.
+
 ## Task 2.1 — F4 core reporting — 2026-12-14
 
 **Change:** cost-aware profit reports on both back ends. `pos_core` gains the

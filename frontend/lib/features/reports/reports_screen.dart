@@ -1,356 +1,909 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
-import '../../core/theme/app_design.dart';
-import '../../core/theme/app_theme.dart';
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/pos_core.dart';
 
+import '../../core/auth/features.dart';
+import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
+
+/// Reports (Task 3.3): pill tabs over the reporting contract — Sales,
+/// Purchases, Inventory, Profit & Loss (cost_profit only) and Credit.
+///
+/// Each tab loads lazily when first opened and keeps its data until the
+/// shared period changes; a period change clears the cache and reloads only
+/// the visible tab. Every number comes from a contract method implemented by
+/// both the Sqflite and cloud backends, so the web shows the same figures.
 class ReportsScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User currentUser;
+  final ReportingRepository? reporting;
+  final DirectPurchaseRepository? directPurchases;
+  final PurchaseReceiptRepository? purchaseReceipts;
+  final InventoryRepository? inventory;
+  final StockOperationsRepository? stockOperations;
+  final CreditRepository? credit;
+  final ProductRepository? products;
 
   const ReportsScreen({
     super.key,
     required this.saleRepository,
     required this.currentUser,
+    this.reporting,
+    this.directPurchases,
+    this.purchaseReceipts,
+    this.inventory,
+    this.stockOperations,
+    this.credit,
+    this.products,
   });
 
   @override
   State<ReportsScreen> createState() => ReportsScreenState();
 }
 
-class ReportsScreenState extends State<ReportsScreen> {
-  List<Map<String, dynamic>> _products = [];
-  List<Map<String, dynamic>> _cashiers = [];
-  bool _isLoading = true;
-  String? _error;
+enum _ReportTab { sales, purchases, inventory, profit, credit }
 
-  ReportPeriod _period = ReportPeriod.thisMonth;
-  DateTimeRange? _customRange;
+String _tabLabel(_ReportTab tab) {
+  switch (tab) {
+    case _ReportTab.sales:
+      return 'Sales';
+    case _ReportTab.purchases:
+      return 'Purchases';
+    case _ReportTab.inventory:
+      return 'Inventory';
+    case _ReportTab.profit:
+      return 'Profit & Loss';
+    case _ReportTab.credit:
+      return 'Credit';
+  }
+}
+
+class _KpiSpec {
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color accent;
+  const _KpiSpec(this.icon, this.label, this.value, this.accent);
+}
+
+class _SectionSpec {
+  final String title;
+  final List<String> columns;
+  final List<DataListRow> rows;
+  final String emptyText;
+  const _SectionSpec({
+    required this.title,
+    required this.columns,
+    required this.rows,
+    this.emptyText = 'Nothing to show',
+  });
+}
+
+class _TabData {
+  final List<_KpiSpec> kpis;
+  final List<_SectionSpec> sections;
+  const _TabData(this.kpis, this.sections);
+}
+
+class _ProductAgg {
+  _ProductAgg(this.productId, this.name);
+  final String productId;
+  String name;
+  int qty = 0;
+  int amount = 0;
+}
+
+class ReportsScreenState extends State<ReportsScreen> {
+  final PeriodController _periodController = PeriodController(
+    preset: DataPeriodPreset.thisMonth,
+  );
+  int _selectedIndex = 0;
+  int _generation = 0;
+  final Map<_ReportTab, _TabData> _cache = {};
+  final Set<_ReportTab> _loading = {};
+  final Map<_ReportTab, String> _errors = {};
+  final Map<String, Product?> _productCache = {};
+
+  bool get _canSeeCosts =>
+      canSeeCosts(widget.currentUser) && widget.reporting != null;
+
+  List<_ReportTab> get _visibleTabs => [
+    _ReportTab.sales,
+    _ReportTab.purchases,
+    _ReportTab.inventory,
+    if (_canSeeCosts) _ReportTab.profit,
+    _ReportTab.credit,
+  ];
 
   @override
   void initState() {
     super.initState();
-    loadReports();
-  }
-
-  DateRange? get _activeRange {
-    if (_period == ReportPeriod.custom) {
-      if (_customRange == null) return null;
-      return DateRange.custom(_customRange!.start, _customRange!.end);
-    }
-    return _period.toDateRange();
-  }
-
-  Future<void> loadReports() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
-    });
-    try {
-      final results = await Future.wait([
-        widget.saleRepository.getProductSalesSummary(
-          userId: widget.currentUser.id,
-          period: _activeRange,
-        ),
-        widget.saleRepository.getCashierPerformance(
-          userId: widget.currentUser.id,
-          period: _activeRange,
-        ),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _products = results[0];
-        _cashiers = results[1];
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
-      });
-    }
-  }
-
-  Future<void> _pickCustomRange() async {
-    final now = DateTime.now();
-    final picked = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(now.year + 1, 12, 31),
-      initialDateRange:
-          _customRange ??
-          DateTimeRange(
-            start: DateTime(
-              now.year,
-              now.month,
-              now.day,
-            ).subtract(const Duration(days: 6)),
-            end: DateTime(now.year, now.month, now.day),
-          ),
-    );
-    if (picked != null) {
-      setState(() {
-        _period = ReportPeriod.custom;
-        _customRange = picked;
-      });
-      loadReports();
-    }
-  }
-
-  String _formatDate(DateTime date) {
-    return '${date.year.toString().padLeft(4, '0')}-'
-        '${date.month.toString().padLeft(2, '0')}-'
-        '${date.day.toString().padLeft(2, '0')}';
+    _periodController.addListener(_onPeriodChanged);
+    _loadTab(_visibleTabs.first);
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_isLoading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_error!),
-            const SizedBox(height: 8),
-            TextButton(onPressed: loadReports, child: const Text('Retry')),
-          ],
+  void dispose() {
+    _periodController.removeListener(_onPeriodChanged);
+    _periodController.dispose();
+    super.dispose();
+  }
+
+  void _onPeriodChanged() {
+    _generation += 1;
+    _cache.clear();
+    _loading.clear();
+    _errors.clear();
+    final tabs = _visibleTabs;
+    if (_selectedIndex >= tabs.length) _selectedIndex = tabs.length - 1;
+    setState(() {});
+    _loadTab(tabs[_selectedIndex]);
+  }
+
+  /// Shell refresh hook: reloads the visible tab (other tabs reload lazily
+  /// when next opened).
+  Future<void> loadReports() async {
+    final tabs = _visibleTabs;
+    final index = _selectedIndex.clamp(0, tabs.length - 1);
+    final tab = tabs[index];
+    _cache.remove(tab);
+    _errors.remove(tab);
+    _loading.remove(tab);
+    if (mounted) setState(() {});
+    await _loadTab(tab);
+  }
+
+  Future<void> _loadTab(_ReportTab tab) async {
+    if (_cache.containsKey(tab) || _loading.contains(tab)) return;
+    final generation = _generation;
+    setState(() {
+      _loading.add(tab);
+      _errors.remove(tab);
+    });
+    try {
+      final data = await _loadData(tab, _periodController.range);
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _cache[tab] = data;
+        _loading.remove(tab);
+      });
+    } catch (e) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _loading.remove(tab);
+        _errors[tab] = e.toString().replaceAll('Exception: ', '');
+      });
+    }
+  }
+
+  Future<_TabData> _loadData(_ReportTab tab, DateRange range) {
+    switch (tab) {
+      case _ReportTab.sales:
+        return _loadSales(range);
+      case _ReportTab.purchases:
+        return _loadPurchases(range);
+      case _ReportTab.inventory:
+        return _loadInventory(range);
+      case _ReportTab.profit:
+        return _loadProfit(range);
+      case _ReportTab.credit:
+        return _loadCredit();
+    }
+  }
+
+  Future<Product?> _product(String id) async {
+    if (_productCache.containsKey(id)) return _productCache[id];
+    Product? product;
+    try {
+      product = await widget.products?.getById(id);
+    } catch (_) {
+      product = null;
+    }
+    _productCache[id] = product;
+    return product;
+  }
+
+  static String _money(int? minorUnits) =>
+      minorUnits == null ? '—' : MoneyUtils.formatBr(minorUnits);
+
+  static String _percent(int? basisPoints) =>
+      basisPoints == null ? '—' : '${(basisPoints / 100).toStringAsFixed(1)}%';
+
+  static String _shortDate(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}/'
+      '${d.month.toString().padLeft(2, '0')}/'
+      '${(d.year % 100).toString().padLeft(2, '0')}';
+
+  static String _qty(int milliunits) => MoneyUtils.milliunitsToString(milliunits);
+
+  Future<List<Sale>> _completedSales(DateRange range) async {
+    try {
+      return await widget.saleRepository.getSales(
+        userId: widget.currentUser.id,
+        period: range,
+        status: 'COMPLETED',
+      );
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Sold quantities (smallest-unit milliunits) and line amounts per product.
+  Future<Map<String, _ProductAgg>> _soldByProduct(DateRange range) async {
+    final sales = await _completedSales(range);
+    final byProduct = <String, _ProductAgg>{};
+    for (final sale in sales) {
+      for (final item in sale.items) {
+        final agg = byProduct.putIfAbsent(
+          item.productId,
+          () => _ProductAgg(item.productId, item.productNameSnapshot),
+        );
+        agg.qty += item.stockQuantityMilliunits ?? 0;
+        agg.amount += item.lineTotalMinorUnits;
+      }
+    }
+    return byProduct;
+  }
+
+  /// Bought quantities and amounts per product from direct purchases and
+  /// posted goods receipts in the period.
+  Future<({Map<String, _ProductAgg> byProduct, int totalAmount, int lines})>
+  _boughtByProduct(DateRange range) async {
+    final byProduct = <String, _ProductAgg>{};
+    var totalAmount = 0;
+    var lines = 0;
+    final direct = widget.directPurchases;
+    if (direct != null) {
+      try {
+        final purchases = await direct.getPurchases(limit: 200);
+        for (final purchase in purchases) {
+          if (!range.contains(purchase.purchasedAt)) continue;
+          final purchaseLines = purchase.lines.isNotEmpty
+              ? purchase.lines
+              : await direct.getPurchaseLines(purchase.id);
+          for (final line in purchaseLines) {
+            lines += 1;
+            final amount = line.lineTotalMinorUnits;
+            totalAmount += amount;
+            final qty = CostMath.smallestQtyMilli(
+              billingQtyMilli: line.quantityMilliunits,
+              unitFactorMilli: line.unitFactorMilliunits,
+            );
+            final agg = byProduct.putIfAbsent(
+              line.productId,
+              () => _ProductAgg(line.productId, line.productName),
+            );
+            agg.qty += qty;
+            agg.amount += amount;
+          }
+        }
+      } catch (_) {
+        // A failed purchase read leaves the receipt side intact.
+      }
+    }
+    final receipts = widget.purchaseReceipts;
+    if (receipts != null) {
+      try {
+        final list = await receipts.getReceipts(limit: 200);
+        for (final receipt in list) {
+          if (!range.contains(receipt.receivedAt)) continue;
+          final receiptLines = receipt.lines.isNotEmpty
+              ? receipt.lines
+              : await receipts.getReceiptLines(receipt.id);
+          for (final line in receiptLines) {
+            lines += 1;
+            final amount =
+                (line.quantityMilliunits * line.unitCostMinorUnits + 500) ~/
+                1000;
+            totalAmount += amount;
+            final product = await _product(line.productId);
+            final agg = byProduct.putIfAbsent(
+              line.productId,
+              () => _ProductAgg(
+                line.productId,
+                product?.name ?? line.productId,
+              ),
+            );
+            agg.qty += line.quantityMilliunits;
+            agg.amount += amount;
+          }
+        }
+      } catch (_) {
+        // A failed receipt read keeps the direct-purchase side intact.
+      }
+    }
+    return (byProduct: byProduct, totalAmount: totalAmount, lines: lines);
+  }
+
+  static String? _topByQty(Map<String, _ProductAgg> byProduct) {
+    _ProductAgg? best;
+    for (final agg in byProduct.values) {
+      if (best == null || agg.qty > best.qty) best = agg;
+    }
+    return best?.name;
+  }
+
+  Future<_TabData> _loadSales(DateRange range) async {
+    final sales = await _completedSales(range);
+    var totalAmount = 0;
+    var itemsSold = 0;
+    var creditSales = 0;
+    final customerTotals = <String, int>{};
+    final byProduct = <String, _ProductAgg>{};
+    for (final sale in sales) {
+      totalAmount += sale.totalMinorUnits;
+      creditSales += sale.loanMinorUnits;
+      final customer = (sale.customerName ?? '').trim();
+      if (customer.isNotEmpty) {
+        customerTotals[customer] =
+            (customerTotals[customer] ?? 0) + sale.totalMinorUnits;
+      }
+      for (final item in sale.items) {
+        itemsSold += item.stockQuantityMilliunits ?? 0;
+        final agg = byProduct.putIfAbsent(
+          item.productId,
+          () => _ProductAgg(item.productId, item.productNameSnapshot),
+        );
+        agg.qty += item.stockQuantityMilliunits ?? 0;
+        agg.amount += item.lineTotalMinorUnits;
+      }
+    }
+    String topCustomer = '—';
+    var topTotal = -1;
+    customerTotals.forEach((name, total) {
+      if (total > topTotal) {
+        topTotal = total;
+        topCustomer = name;
+      }
+    });
+
+    final productRows = <DataListRow>[];
+    final sortedProducts = byProduct.values.toList()
+      ..sort((a, b) => b.amount.compareTo(a.amount));
+    for (final agg in sortedProducts) {
+      final product = await _product(agg.productId);
+      productRows.add(
+        DataListRow(
+          primary: agg.name,
+          secondary: product?.code,
+          values: [_qty(agg.qty), MoneyUtils.formatBr(agg.amount)],
         ),
       );
     }
 
-    return Scaffold(
-      backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: const Text('Reports'),
-        actions: [
-          IconButton(icon: const Icon(CupertinoIcons.arrow_clockwise), onPressed: loadReports),
-          const SizedBox(width: 16),
-        ],
-      ),
-      body: AppBackground(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildPeriodBar(),
-              const SizedBox(height: 24),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final productsCard = _buildProductsCard();
-                  final cashiersCard = _buildCashiersCard();
-                  if (constraints.maxWidth < 1000) {
-                    return Column(
-                      children: [
-                        productsCard,
-                        const SizedBox(height: 24),
-                        cashiersCard,
-                      ],
-                    );
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: productsCard),
-                      const SizedBox(width: 24),
-                      Expanded(child: cashiersCard),
-                    ],
-                  );
-                },
-              ),
-            ],
-          ),
+    List<Map<String, dynamic>> cashiers = const [];
+    try {
+      final reporting = widget.reporting;
+      cashiers = reporting != null
+          ? await reporting.getCashierPerformance(
+              userId: widget.currentUser.id,
+              period: range,
+            )
+          : await widget.saleRepository.getCashierPerformance(
+              userId: widget.currentUser.id,
+              period: range,
+            );
+    } catch (_) {
+      cashiers = const [];
+    }
+    final cashierRows = [
+      for (final row in cashiers)
+        DataListRow(
+          primary: row['username']?.toString() ?? 'Unknown',
+          values: [
+            '${(row['total_sales'] as num?)?.toInt() ?? 0}',
+            MoneyUtils.formatBr((row['total_revenue'] as num?)?.toInt() ?? 0),
+          ],
         ),
-      ),
-    );
-  }
+    ];
 
-  Widget _buildPeriodBar() {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        ...ReportPeriod.values
-            .where((p) => p != ReportPeriod.custom)
-            .map(
-              (period) => ChoiceChip(
-                label: Text(period.label),
-                selected: _period == period,
-                onSelected: (_) {
-                  setState(() => _period = period);
-                  loadReports();
-                },
-              ),
-            ),
-        ActionChip(
-          avatar: Icon(
-            CupertinoIcons.calendar,
-            size: 16,
-            color: _period == ReportPeriod.custom
-                ? Colors.white
-                : AppTheme.foreground,
-          ),
-          label: Text(
-            _period == ReportPeriod.custom && _customRange != null
-                ? '${_formatDate(_customRange!.start)} - '
-                      '${_formatDate(_customRange!.end)}'
-                : 'Custom',
-          ),
-          onPressed: _pickCustomRange,
+    return _TabData(
+      [
+        _KpiSpec(
+          CupertinoIcons.money_dollar_circle,
+          'Total sales amount',
+          MoneyUtils.formatBr(totalAmount),
+          AppDesign.primary,
+        ),
+        _KpiSpec(
+          CupertinoIcons.cube_box,
+          'Items sold',
+          _qty(itemsSold),
+          AppDesign.blue,
+        ),
+        _KpiSpec(
+          CupertinoIcons.list_bullet,
+          'Sales count',
+          '${sales.length}',
+          AppDesign.blue,
+        ),
+        _KpiSpec(
+          CupertinoIcons.creditcard,
+          'Credit sales',
+          MoneyUtils.formatBr(creditSales),
+          AppDesign.warning,
+        ),
+        _KpiSpec(
+          CupertinoIcons.person_2,
+          'Top customer',
+          topCustomer,
+          AppDesign.success,
+        ),
+      ],
+      [
+        _SectionSpec(
+          title: 'By product',
+          columns: const ['Qty', 'Amount'],
+          rows: productRows,
+          emptyText: 'No sales in this period',
+        ),
+        _SectionSpec(
+          title: 'By cashier',
+          columns: const ['Sales', 'Revenue'],
+          rows: cashierRows,
+          emptyText: 'No sales in this period',
         ),
       ],
     );
   }
 
-  Widget _buildProductsCard() {
-    return GlassCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Row(
-              children: [
-                const IconChip(icon: CupertinoIcons.cube_box_fill, size: 38),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Top Products',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppDesign.textHi,
+  Future<_TabData> _loadPurchases(DateRange range) async {
+    final bought = await _boughtByProduct(range);
+    final rows = <DataListRow>[];
+    final sorted = bought.byProduct.values.toList()
+      ..sort((a, b) => b.amount.compareTo(a.amount));
+    for (final agg in sorted) {
+      final product = await _product(agg.productId);
+      rows.add(
+        DataListRow(
+          primary: agg.name,
+          secondary: product?.code,
+          values: [_qty(agg.qty), MoneyUtils.formatBr(agg.amount)],
+        ),
+      );
+    }
+    return _TabData(
+      [
+        _KpiSpec(
+          CupertinoIcons.money_dollar_circle,
+          'Total purchased',
+          MoneyUtils.formatBr(bought.totalAmount),
+          AppDesign.primary,
+        ),
+        _KpiSpec(
+          CupertinoIcons.list_bullet,
+          'Lines',
+          '${bought.lines}',
+          AppDesign.blue,
+        ),
+        _KpiSpec(
+          CupertinoIcons.cube_box,
+          'Most bought',
+          _topByQty(bought.byProduct) ?? '—',
+          AppDesign.success,
+        ),
+      ],
+      [
+        _SectionSpec(
+          title: 'By product',
+          columns: const ['Qty', 'Amount'],
+          rows: rows,
+          emptyText: 'No purchases in this period',
+        ),
+      ],
+    );
+  }
+
+  Future<_TabData> _loadInventory(DateRange range) async {
+    final sold = await _soldByProduct(range);
+    final bought = await _boughtByProduct(range);
+
+    List<InventoryItem> items = const [];
+    final inventory = widget.inventory;
+    if (inventory != null) {
+      try {
+        items = await inventory.getInventory();
+      } catch (_) {
+        items = const [];
+      }
+    }
+
+    final canCosts = _canSeeCosts;
+    var stockValue = 0;
+    String? highestValueItem;
+    var highestValue = -1;
+    final rows = <DataListRow>[];
+    final sortedItems = [...items]
+      ..sort((a, b) => b.totalOnHandMilliunits.compareTo(a.totalOnHandMilliunits));
+    for (final item in sortedItems) {
+      final avgCostMm = item.product.avgCostMm;
+      final value = avgCostMm == null
+          ? null
+          : CostMath.valueMinor(item.totalOnHandMilliunits, avgCostMm);
+      if (value != null) {
+        stockValue += value;
+        if (value > highestValue) {
+          highestValue = value;
+          highestValueItem = item.product.name;
+        }
+      }
+      rows.add(
+        DataListRow(
+          primary: item.product.name,
+          secondary: item.product.code,
+          values: [
+            _qty(item.totalOnHandMilliunits),
+            if (canCosts) ...[
+              avgCostMm == null
+                  ? '—'
+                  : MoneyUtils.formatBr(
+                      CostMath.priceForUnitMinor(avgCostMm, 1000),
                     ),
-                  ),
-                ),
-              ],
-            ),
+              _money(value),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return _TabData(
+      [
+        _KpiSpec(
+          CupertinoIcons.arrow_up_right,
+          'Most sold',
+          _topByQty(sold) ?? '—',
+          AppDesign.blue,
+        ),
+        _KpiSpec(
+          CupertinoIcons.arrow_down_left,
+          'Most bought',
+          _topByQty(bought.byProduct) ?? '—',
+          AppDesign.success,
+        ),
+        if (canCosts) ...[
+          _KpiSpec(
+            CupertinoIcons.money_dollar_circle,
+            'Stock value',
+            MoneyUtils.formatBr(stockValue),
+            AppDesign.primary,
           ),
-          const Divider(height: 1),
-          if (_products.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(
-                'No completed sales in this period.',
-                style: TextStyle(color: AppTheme.muted, fontSize: 13),
+          _KpiSpec(
+            CupertinoIcons.chart_bar,
+            'Highest value item',
+            highestValueItem ?? '—',
+            AppDesign.warning,
+          ),
+        ],
+      ],
+      [
+        _SectionSpec(
+          title: 'By product',
+          columns: canCosts
+              ? const ['On hand', 'Avg cost', 'Value']
+              : const ['On hand'],
+          rows: rows,
+          emptyText: 'No stock yet',
+        ),
+      ],
+    );
+  }
+
+  Future<_TabData> _loadProfit(DateRange range) async {
+    final reporting = widget.reporting!;
+    final user = widget.currentUser.id;
+    ProfitSummary? summary;
+    List<DailyProfit> days = const [];
+    List<ItemProfit> items = const [];
+    List<StockLossRow> losses = const [];
+    try {
+      summary = await reporting.profitSummary(
+        from: range.start,
+        to: range.end,
+        userId: user,
+      );
+    } catch (_) {
+      summary = null;
+    }
+    try {
+      days = await reporting.profitByDay(
+        from: range.start,
+        to: range.end,
+        userId: user,
+      );
+    } catch (_) {
+      days = const [];
+    }
+    try {
+      items = await reporting.itemProfit(
+        from: range.start,
+        to: range.end,
+        limit: 50,
+        sort: ItemProfitSort.profit,
+        userId: user,
+      );
+    } catch (_) {
+      items = const [];
+    }
+    try {
+      losses = await reporting.stockLosses(
+        from: range.start,
+        to: range.end,
+        userId: user,
+      );
+    } catch (_) {
+      losses = const [];
+    }
+
+    final dayRows = [
+      for (final day in days)
+        DataListRow(
+          primary: _shortDate(day.day),
+          values: [
+            MoneyUtils.formatBr(day.revenueMinor),
+            _money(day.netProfitMinor),
+          ],
+        ),
+    ];
+    final itemRows = <DataListRow>[];
+    for (final item in items) {
+      final product = await _product(item.productId);
+      itemRows.add(
+        DataListRow(
+          primary: item.productName,
+          secondary: product?.code,
+          values: [
+            MoneyUtils.formatBr(item.revenueMinor),
+            _money(item.costMinor),
+            _money(item.profitMinor),
+          ],
+        ),
+      );
+    }
+    final lossRows = [
+      for (final loss in losses)
+        DataListRow(
+          primary: loss.productName,
+          values: [_qty(loss.qtyMilliunits), MoneyUtils.formatBr(loss.lossMinor)],
+        ),
+    ];
+
+    return _TabData(
+      [
+        _KpiSpec(
+          CupertinoIcons.money_dollar_circle,
+          'Revenue',
+          MoneyUtils.formatBr(summary?.revenueMinor ?? 0),
+          AppDesign.primary,
+        ),
+        _KpiSpec(
+          CupertinoIcons.cube_box,
+          'Cost',
+          _money(summary?.costMinor),
+          AppDesign.blue,
+        ),
+        _KpiSpec(
+          CupertinoIcons.chart_bar,
+          'Gross profit',
+          _money(summary?.grossProfitMinor),
+          AppDesign.primary,
+        ),
+        _KpiSpec(
+          CupertinoIcons.arrow_down_circle,
+          'Stock loss',
+          MoneyUtils.formatBr(summary?.stockLossMinor ?? 0),
+          AppDesign.danger,
+        ),
+        _KpiSpec(
+          CupertinoIcons.money_dollar_circle,
+          'Net profit',
+          _money(summary?.netProfitMinor),
+          AppDesign.primary,
+        ),
+        _KpiSpec(
+          CupertinoIcons.percent,
+          'Margin',
+          _percent(summary?.marginBasisPoints),
+          AppDesign.primary,
+        ),
+      ],
+      [
+        _SectionSpec(
+          title: 'By day',
+          columns: const ['Revenue', 'Net profit'],
+          rows: dayRows,
+          emptyText: 'No profit data in this period',
+        ),
+        _SectionSpec(
+          title: 'By item',
+          columns: const ['Revenue', 'Cost', 'Profit'],
+          rows: itemRows,
+          emptyText: 'No items in this period',
+        ),
+        _SectionSpec(
+          title: 'Stock losses',
+          columns: const ['Qty', 'Loss'],
+          rows: lossRows,
+          emptyText: 'No stock losses in this period',
+        ),
+      ],
+    );
+  }
+
+  Future<_TabData> _loadCredit() async {
+    final credit = widget.credit;
+    List<CustomerCredit> credits = const [];
+    List<CreditRepayment> repayments = const [];
+    if (credit != null) {
+      try {
+        credits = await credit.listCustomerCredits();
+      } catch (_) {
+        credits = const [];
+      }
+      try {
+        repayments = await credit.listRepayments();
+      } catch (_) {
+        repayments = const [];
+      }
+    }
+    var totalOwed = 0;
+    var owingCount = 0;
+    final lastPayment = <String, DateTime>{};
+    for (final repayment in repayments) {
+      final previous = lastPayment[repayment.customerId];
+      if (previous == null || repayment.createdAt.isAfter(previous)) {
+        lastPayment[repayment.customerId] = repayment.createdAt;
+      }
+    }
+    final rows = <DataListRow>[];
+    for (final entry in credits) {
+      if (entry.outstandingMinorUnits > 0) {
+        totalOwed += entry.outstandingMinorUnits;
+        owingCount += 1;
+      }
+      final last = lastPayment[entry.customer.id];
+      rows.add(
+        DataListRow(
+          primary: entry.customer.name,
+          secondary: entry.customer.phone,
+          values: [
+            MoneyUtils.formatBr(entry.outstandingMinorUnits),
+            last == null ? '—' : _shortDate(last),
+          ],
+        ),
+      );
+    }
+    return _TabData(
+      [
+        _KpiSpec(
+          CupertinoIcons.money_dollar_circle,
+          'Total owed',
+          MoneyUtils.formatBr(totalOwed),
+          AppDesign.danger,
+        ),
+        _KpiSpec(
+          CupertinoIcons.person_2,
+          'Customers owing',
+          '$owingCount',
+          AppDesign.warning,
+        ),
+      ],
+      [
+        _SectionSpec(
+          title: 'By customer',
+          columns: const ['Owed', 'Last payment'],
+          rows: rows,
+          emptyText: 'No customers yet',
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTab(_ReportTab tab) {
+    final data = _cache[tab];
+    if (data == null) {
+      final error = _errors[tab];
+      if (error != null && !_loading.contains(tab)) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(
+                  error,
+                  textAlign: TextAlign.center,
+                  style: DataTypography.bodyMuted,
+                ),
               ),
-            )
-          else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.all(16),
-              child: DataTable(
-                columns: const [
-                  DataColumn(label: Text('Product')),
-                  DataColumn(label: Text('Qty'), numeric: true),
-                  DataColumn(label: Text('Revenue'), numeric: true),
-                ],
-                rows: _products.map((row) {
-                  // Cloud rows may omit or null a field (e.g. a product name
-                  // that was renamed away), and money can arrive as a JSON
-                  // double on web — normalise with num.toInt() and never a bare
-                  // `as String`/`as int` cast, which throws on the PWA.
-                  final revenue = (row['total_revenue'] as num?)?.toInt() ?? 0;
-                  final qtyMilliunits =
-                      (row['total_qty_milliunits'] as num?)?.toInt() ?? 0;
-                  final lineCount = (row['line_count'] as num?)?.toInt() ?? 0;
-                  final manualLines = qtyMilliunits == 0 && lineCount > 0;
-                  return DataRow(
-                    cells: [
-                      DataCell(
-                        Text(row['product_name_snapshot']?.toString() ?? ''),
-                      ),
-                      DataCell(
-                        Text(
-                          manualLines
-                              ? '—'
-                              : _qtyLabel(qtyMilliunits, row['unit']),
-                        ),
-                      ),
-                      DataCell(Text(MoneyUtils.formatBr(revenue))),
-                    ],
-                  );
-                }).toList(),
+              TextButton(
+                onPressed: () => _loadTab(tab),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        );
+      }
+      // Inline progress inside the tab, never a blank full-screen spinner.
+      return const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          KpiGrid(
+            children: [
+              for (final kpi in data.kpis)
+                KpiTile(
+                  icon: kpi.icon,
+                  label: kpi.label,
+                  value: kpi.value,
+                  accent: kpi.accent,
+                ),
+            ],
+          ),
+          for (final section in data.sections) ...[
+            const SizedBox(height: 12),
+            SectionCard(
+              title: section.title,
+              child: DataList(
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                columns: section.columns,
+                rows: section.rows,
+                emptyText: section.emptyText,
               ),
             ),
+          ],
         ],
       ),
     );
   }
 
-  /// MU-03: quantities are summed in the product's smallest unit, so the
-  /// figure carries that unit's label when the row names one.
-  static String _qtyLabel(int milliunits, Object? unit) {
-    final qty = MoneyUtils.milliunitsToString(milliunits);
-    final label = unit?.toString().trim() ?? '';
-    return label.isEmpty ? qty : '$qty $label';
-  }
-
-  Widget _buildCashiersCard() {
-    return GlassCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Row(
-              children: [
-                const IconChip(icon: CupertinoIcons.person_2, size: 38),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Cashier Performance',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppDesign.textHi,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+  @override
+  Widget build(BuildContext context) {
+    final tabs = _visibleTabs;
+    final index = _selectedIndex.clamp(0, tabs.length - 1);
+    final selected = tabs[index];
+    return Scaffold(
+      backgroundColor: AppDesign.bg,
+      appBar: AppBar(
+        backgroundColor: AppDesign.bg,
+        foregroundColor: AppDesign.textHi,
+        title: const Text('Reports'),
+        actions: [
+          PeriodButton(controller: _periodController),
+          IconButton(
+            icon: const Icon(CupertinoIcons.arrow_clockwise),
+            tooltip: 'Refresh',
+            onPressed: loadReports,
           ),
-          const Divider(height: 1),
-          if (_cashiers.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(
-                'No completed sales in this period.',
-                style: TextStyle(color: AppTheme.muted, fontSize: 13),
-              ),
-            )
-          else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.all(16),
-              child: DataTable(
-                columns: const [
-                  DataColumn(label: Text('Cashier')),
-                  DataColumn(label: Text('Sales'), numeric: true),
-                  DataColumn(label: Text('Revenue'), numeric: true),
-                ],
-                rows: _cashiers.map((row) {
-                  // A synced sale's cashier_id may not resolve to a pos_users
-                  // row yet (the table is new), so `username` can be null —
-                  // fall back to a label instead of a crashing `as String`.
-                  final revenue = (row['total_revenue'] as num?)?.toInt() ?? 0;
-                  final salesCount = (row['total_sales'] as num?)?.toInt() ?? 0;
-                  return DataRow(
-                    cells: [
-                      DataCell(Text(row['username']?.toString() ?? 'Unknown')),
-                      DataCell(Text('$salesCount')),
-                      DataCell(Text(MoneyUtils.formatBr(revenue))),
-                    ],
-                  );
-                }).toList(),
-              ),
-            ),
         ],
+      ),
+      body: AppBackground(
+        child: Column(
+          children: [
+            const SizedBox(height: 8),
+            PillTabBar(
+              tabs: [for (final tab in tabs) _tabLabel(tab)],
+              selectedIndex: index,
+              onSelected: (i) {
+                setState(() => _selectedIndex = i);
+                _loadTab(tabs[i]);
+              },
+            ),
+            const SizedBox(height: 8),
+            Expanded(child: _buildTab(selected)),
+          ],
+        ),
       ),
     );
   }

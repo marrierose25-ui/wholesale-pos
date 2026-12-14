@@ -245,9 +245,6 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     final title = _isFirstRun ? 'Create Owner Account' : 'Welcome back';
-    final subtitle = _isFirstRun
-        ? 'Set up the first owner account for this business.'
-        : 'Sign in to your account';
     final buttonLabel = _isFirstRun ? 'Create Account' : 'Sign In';
 
     return Scaffold(
@@ -286,15 +283,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           fontSize: 23,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.5,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        subtitle,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppDesign.textLo,
-                          fontSize: 13.5,
                         ),
                       ),
                       const SizedBox(height: 30),

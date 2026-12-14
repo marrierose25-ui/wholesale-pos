@@ -543,7 +543,14 @@ class _MainScaffoldState extends State<MainScaffold>
       DashboardScreen(
         key: _dashboardKey,
         saleRepository: backend.sales,
+        reporting: backend.reporting,
+        creditRepository: backend.credit,
+        stockOperationsRepository: backend.stockOperations,
         currentUser: user,
+        onOpenInventory: () {
+          final idx = _navFeatureKeys.indexOf('inventory');
+          if (idx >= 0) _selectTab(idx);
+        },
       ),
     );
     add('pos', salesScreen);
@@ -662,6 +669,13 @@ class _MainScaffoldState extends State<MainScaffold>
       ReportsScreen(
         key: _reportsKey,
         saleRepository: backend.sales,
+        reporting: backend.reporting,
+        directPurchases: backend.directPurchases,
+        purchaseReceipts: backend.purchaseReceipts,
+        inventory: backend.inventory,
+        stockOperations: backend.stockOperations,
+        credit: backend.credit,
+        products: backend.products,
         currentUser: user,
       ),
     );

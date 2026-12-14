@@ -3,42 +3,70 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/reporting.dart';
 
+import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import 'sales_by_day_screen.dart';
 
-/// Dashboard screen — restyled with native Cupertino widgets and the shared
-/// design-system components ([GlassCard], [IconChip], [TrendChip],
-/// [FadeSlideIn], [PeriodDropdown], [IosLargeTitle]).
-///
-/// Logic is preserved verbatim: same fields, same methods, same data flow.
-/// No repositories, models, or shell code are touched.
+/// Dashboard (Task 3.2) — the data-screen kit from Task 3.1 over the
+/// reporting contract: KPI grid, a compact revenue/profit bar chart and the
+/// top-items list. Every number comes from [ReportingRepository] (Task 2.1)
+/// and the existing dashboard stats; the screen runs no SQL.
 class DashboardScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User currentUser;
+
+  /// The reporting contract (dashboard stats, revenue trend, profit reports,
+  /// inventory value). When null the screen falls back to the sale
+  /// repository's compatibility delegates and skips cost-aware figures.
+  final ReportingRepository? reporting;
+
+  /// Credit directory used for the "Credit collected" KPI (repayments in the
+  /// period). Optional so tests and partial backends still render.
+  final CreditRepository? creditRepository;
+
+  /// Stock operations repository used for the low-stock count tile. The tile
+  /// only appears when the repository is present and the user holds the
+  /// `inventory` tick.
+  final StockOperationsRepository? stockOperationsRepository;
+
+  /// Switches the shell to the Inventory destination when the low-stock tile
+  /// is tapped.
+  final VoidCallback? onOpenInventory;
 
   const DashboardScreen({
     super.key,
     required this.saleRepository,
     required this.currentUser,
+    this.reporting,
+    this.creditRepository,
+    this.stockOperationsRepository,
+    this.onOpenInventory,
   });
 
   @override
   State<DashboardScreen> createState() => DashboardScreenState();
 }
 
-// ---------------------------------------------------------------------------
-// State
-// ---------------------------------------------------------------------------
-
 class DashboardScreenState extends State<DashboardScreen> {
   Map<String, int> _stats = {};
-  int _prevRevenue = 0;
+  Map<String, int> _prevStats = {};
+  int _creditGivenMinor = 0;
+  int _creditCollectedMinor = 0;
+  ProfitSummary? _profit;
+  InventoryValue? _inventoryValue;
+  List<ItemProfit> _topProfit = const [];
+  List<Map<String, dynamic>> _topSales = const [];
+  List<DataBarPoint> _revenueBars = const [];
+  List<DataBarPoint>? _profitOverlay;
+  int _lowStockCount = 0;
+  bool _lowStockAvailable = false;
   bool _isLoading = true;
   String? _error;
 
-  ReportPeriod _period = ReportPeriod.today;
-  DateTimeRange? _customRange;
+  final PeriodController _periodController = PeriodController();
 
   /// Watches for the local calendar date changing so "Today" rolls over at
   /// midnight without deleting or resetting anything — totals are recomputed
@@ -49,6 +77,7 @@ class DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    _periodController.addListener(_onPeriodChanged);
     loadDashboard();
     _midnightWatcher = Timer.periodic(const Duration(minutes: 1), (_) {
       final now = DateTime.now();
@@ -56,9 +85,9 @@ class DashboardScreenState extends State<DashboardScreen> {
           now.month != _watchedDate.month ||
           now.day != _watchedDate.day) {
         _watchedDate = now;
-        if (_period == ReportPeriod.today ||
-            _period == ReportPeriod.yesterday) {
-          loadDashboard();
+        if (_periodController.preset == DataPeriodPreset.today ||
+            _periodController.preset == DataPeriodPreset.yesterday) {
+          loadDashboard(silent: true);
         }
       }
     });
@@ -67,15 +96,76 @@ class DashboardScreenState extends State<DashboardScreen> {
   @override
   void dispose() {
     _midnightWatcher?.cancel();
+    _periodController.removeListener(_onPeriodChanged);
+    _periodController.dispose();
     super.dispose();
   }
 
-  DateRange? get _activeRange {
-    if (_period == ReportPeriod.custom) {
-      if (_customRange == null) return null;
-      return DateRange.custom(_customRange!.start, _customRange!.end);
+  void _onPeriodChanged() {
+    loadDashboard();
+  }
+
+  bool get _canSeeCosts =>
+      canSeeCosts(widget.currentUser) && widget.reporting != null;
+
+  Future<Map<String, int>> _statsFor(DateRange? period) {
+    final reporting = widget.reporting;
+    if (reporting != null) {
+      return reporting.getDashboardStats(
+        userId: widget.currentUser.id,
+        period: period,
+      );
     }
-    return _period.toDateRange();
+    return widget.saleRepository.getDashboardStats(
+      userId: widget.currentUser.id,
+      period: period,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _trendFor(DateRange range) {
+    final reporting = widget.reporting;
+    if (reporting != null) {
+      return reporting.getRevenueTrend(range, userId: widget.currentUser.id);
+    }
+    return widget.saleRepository.getRevenueTrend(
+      range,
+      userId: widget.currentUser.id,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> _productSummaryFor(DateRange range) {
+    final reporting = widget.reporting;
+    if (reporting != null) {
+      return reporting.getProductSalesSummary(
+        userId: widget.currentUser.id,
+        period: range,
+      );
+    }
+    return widget.saleRepository.getProductSalesSummary(
+      userId: widget.currentUser.id,
+      period: range,
+    );
+  }
+
+  /// Today shows the last 7 days; longer periods are capped at 31 bars.
+  DateRange _chartRange(DateRange selected) {
+    if (_periodController.preset == DataPeriodPreset.today) {
+      final today = _periodController.today;
+      return DateRange(
+        start: DateTime(today.year, today.month, today.day - 6),
+        end: DateTime(today.year, today.month, today.day + 1),
+      );
+    }
+    final days = selected.end.difference(selected.start).inDays;
+    if (days <= 31) return selected;
+    return DateRange(
+      start: DateTime(
+        selected.end.year,
+        selected.end.month,
+        selected.end.day - 31,
+      ),
+      end: selected.end,
+    );
   }
 
   Future<void> loadDashboard({bool silent = false}) async {
@@ -86,27 +176,163 @@ class DashboardScreenState extends State<DashboardScreen> {
       });
     }
 
+    final user = widget.currentUser;
+    final range = _periodController.range;
+    final duration = range.end.difference(range.start);
+    final previousRange = DateRange(
+      start: range.start.subtract(duration),
+      end: range.start,
+    );
+
     try {
-      final range = _activeRange ?? DateRange.today();
-      final stats = await widget.saleRepository.getDashboardStats(
-        userId: widget.currentUser.id,
-        period: _activeRange,
-      );
-      // Comparison against the immediately preceding window of equal length
-      // (for "Today" that is yesterday; for "This Week" last week, etc.).
-      final duration = range.end.difference(range.start);
-      final prevStats = await widget.saleRepository.getDashboardStats(
-        userId: widget.currentUser.id,
-        period: DateRange(
-          start: range.start.subtract(duration),
-          end: range.start,
-        ),
-      );
+      final stats = await _statsFor(range);
+      final prevStats = await _statsFor(previousRange);
+
+      // Credit given = LOAN tenders on completed sales in the period.
+      var creditGiven = 0;
+      try {
+        final sales = await widget.saleRepository.getSales(
+          userId: user.id,
+          period: range,
+          status: 'COMPLETED',
+        );
+        for (final sale in sales) {
+          creditGiven += sale.loanMinorUnits;
+        }
+      } catch (_) {
+        creditGiven = 0;
+      }
+
+      // Credit collected = recorded repayments in the period.
+      var creditCollected = 0;
+      final credit = widget.creditRepository;
+      if (credit != null) {
+        try {
+          final repayments = await credit.listRepayments();
+          for (final repayment in repayments) {
+            if (range.contains(repayment.createdAt)) {
+              creditCollected += repayment.totalMinorUnits;
+            }
+          }
+        } catch (_) {
+          creditCollected = 0;
+        }
+      }
+
+      // Revenue per day (and, with cost_profit, profit as a second series).
+      final chartRange = _chartRange(range);
+      final totalsByDay = <DateTime, int>{};
+      try {
+        final trend = await _trendFor(chartRange);
+        for (final row in trend) {
+          final day = DateTime.tryParse(row['day']?.toString() ?? '');
+          if (day == null) continue;
+          totalsByDay[DateTime(day.year, day.month, day.day)] =
+              (row['total'] as num?)?.toInt() ?? 0;
+        }
+      } catch (_) {
+        totalsByDay.clear();
+      }
+      final bars = <DataBarPoint>[];
+      for (
+        var day = chartRange.start;
+        day.isBefore(chartRange.end);
+        day = DateTime(day.year, day.month, day.day + 1)
+      ) {
+        bars.add(DataBarPoint(day: day, valueMinor: totalsByDay[day] ?? 0));
+      }
+
+      final canCosts = _canSeeCosts;
+      ProfitSummary? profit;
+      InventoryValue? inventoryValue;
+      List<ItemProfit> topProfit = const [];
+      List<Map<String, dynamic>> topSales = const [];
+      List<DataBarPoint>? overlay;
+
+      if (canCosts) {
+        final reporting = widget.reporting!;
+        try {
+          profit = await reporting.profitSummary(
+            from: range.start,
+            to: range.end,
+            userId: user.id,
+          );
+        } catch (_) {
+          profit = null;
+        }
+        try {
+          inventoryValue = await reporting.inventoryValue(userId: user.id);
+        } catch (_) {
+          inventoryValue = null;
+        }
+        try {
+          topProfit = await reporting.itemProfit(
+            from: range.start,
+            to: range.end,
+            limit: 5,
+            sort: ItemProfitSort.profit,
+            userId: user.id,
+          );
+        } catch (_) {
+          topProfit = const [];
+        }
+        try {
+          final days = await reporting.profitByDay(
+            from: chartRange.start,
+            to: chartRange.end,
+            userId: user.id,
+          );
+          final byDay = {
+            for (final d in days)
+              DateTime(d.day.year, d.day.month, d.day.day): d,
+          };
+          overlay = [
+            for (final bar in bars)
+              DataBarPoint(
+                day: bar.day,
+                valueMinor: byDay[bar.day]?.grossProfitMinor ?? 0,
+              ),
+          ];
+        } catch (_) {
+          overlay = null;
+        }
+      } else {
+        try {
+          topSales = await _productSummaryFor(range);
+        } catch (_) {
+          topSales = const [];
+        }
+      }
+
+      // Low-stock count, only when the inventory capability is reachable.
+      var lowStockCount = 0;
+      var lowStockAvailable = false;
+      final stockOps = widget.stockOperationsRepository;
+      if (stockOps != null && user.can('inventory')) {
+        try {
+          lowStockCount = (await stockOps.getLowStock()).length;
+          lowStockAvailable = true;
+        } catch (_) {
+          lowStockAvailable = false;
+        }
+      }
+
       if (!mounted) return;
       setState(() {
         _stats = stats;
-        _prevRevenue = prevStats['revenue'] ?? 0;
+        _prevStats = prevStats;
+        _creditGivenMinor = creditGiven;
+        _creditCollectedMinor = creditCollected;
+        _profit = profit;
+        _inventoryValue = inventoryValue;
+        _topProfit = topProfit;
+        _topSales = topSales;
+        _revenueBars = bars;
+        _profitOverlay = overlay;
+        _lowStockCount = lowStockCount;
+        _lowStockAvailable = lowStockAvailable;
         _isLoading = false;
+        _error = null;
       });
     } catch (e) {
       if (!mounted) return;
@@ -129,6 +355,205 @@ class DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _openDay(DateTime day) async {
+    try {
+      final range = DateRange(
+        start: day,
+        end: DateTime(day.year, day.month, day.day + 1),
+      );
+      final sales = await widget.saleRepository.getSales(
+        userId: widget.currentUser.id,
+        period: range,
+        status: 'ALL',
+      );
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => DaySalesScreen(
+            saleRepository: widget.saleRepository,
+            currentUser: widget.currentUser,
+            day: day,
+            sales: sales,
+            onVoided: () => loadDashboard(silent: true),
+          ),
+        ),
+      );
+    } catch (_) {
+      // No history permission or a failed read: the tap is a no-op.
+    }
+  }
+
+  String? _changeCaption(int current, String key) {
+    final previous = _prevStats[key];
+    if (previous == null || previous <= 0) return null;
+    final percent = ((current - previous) / previous * 100).round();
+    final sign = percent > 0 ? '+' : '';
+    return '$sign$percent% $_comparisonSuffix';
+  }
+
+  String get _comparisonSuffix {
+    switch (_periodController.preset) {
+      case DataPeriodPreset.today:
+        return 'vs yesterday';
+      case DataPeriodPreset.yesterday:
+        return 'vs previous day';
+      case DataPeriodPreset.thisWeek:
+        return 'vs last week';
+      case DataPeriodPreset.thisMonth:
+        return 'vs last month';
+      case DataPeriodPreset.lastMonth:
+        return 'vs month before';
+      case DataPeriodPreset.custom:
+        return 'vs previous period';
+    }
+  }
+
+  String _moneyOrDash(int? minorUnits) =>
+      minorUnits == null ? '—' : MoneyUtils.formatBr(minorUnits);
+
+  String _percentOrDash(int? basisPoints) =>
+      basisPoints == null ? '—' : '${(basisPoints / 100).toStringAsFixed(1)}%';
+
+  /// Phase 4/5 extension slot: "Waiting pickup" and "Bulk orders unpaid" KPI
+  /// tiles are appended here by those tasks.
+  List<Widget> _phase45KpiTiles() => const [];
+
+  List<Widget> _buildKpiTiles() {
+    final revenue = _stats['revenue'] ?? 0;
+    final salesCount = _stats['sales_count'] ?? 0;
+    final cash = _stats['cash_revenue'] ?? 0;
+    final bank = _stats['bank_revenue'] ?? 0;
+    final tiles = <Widget>[
+      KpiTile(
+        icon: CupertinoIcons.money_dollar_circle,
+        label: 'Revenue',
+        value: MoneyUtils.formatBr(revenue),
+        caption: _changeCaption(revenue, 'revenue'),
+        accent: AppDesign.primary,
+      ),
+      KpiTile(
+        icon: CupertinoIcons.list_bullet,
+        label: 'Sales count',
+        value: '$salesCount',
+        caption: _changeCaption(salesCount, 'sales_count'),
+        accent: AppDesign.blue,
+        onTap: _openCompletedSalesByDay,
+      ),
+      KpiTile(
+        icon: CupertinoIcons.creditcard,
+        label: 'Cash collected',
+        value: MoneyUtils.formatBr(cash),
+        caption: _changeCaption(cash, 'cash_revenue'),
+        accent: AppDesign.blue,
+      ),
+      KpiTile(
+        icon: CupertinoIcons.building_2_fill,
+        label: 'Bank collected',
+        value: MoneyUtils.formatBr(bank),
+        caption: _changeCaption(bank, 'bank_revenue'),
+        accent: AppDesign.blue,
+      ),
+      KpiTile(
+        icon: CupertinoIcons.arrow_up_right,
+        label: 'Credit given',
+        value: MoneyUtils.formatBr(_creditGivenMinor),
+        accent: AppDesign.warning,
+      ),
+      KpiTile(
+        icon: CupertinoIcons.arrow_down_left,
+        label: 'Credit collected',
+        value: MoneyUtils.formatBr(_creditCollectedMinor),
+        accent: AppDesign.success,
+      ),
+    ];
+
+    if (_canSeeCosts) {
+      final profit = _profit;
+      tiles.addAll([
+        KpiTile(
+          icon: CupertinoIcons.chart_bar,
+          label: 'Gross profit',
+          value: _moneyOrDash(profit?.grossProfitMinor),
+          accent: AppDesign.primary,
+        ),
+        KpiTile(
+          icon: CupertinoIcons.percent,
+          label: 'Margin %',
+          value: _percentOrDash(profit?.marginBasisPoints),
+          accent: AppDesign.primary,
+        ),
+        KpiTile(
+          icon: CupertinoIcons.arrow_down_circle,
+          label: 'Stock loss',
+          value: _moneyOrDash(profit?.stockLossMinor),
+          accent: AppDesign.danger,
+        ),
+        KpiTile(
+          icon: CupertinoIcons.money_dollar_circle,
+          label: 'Net profit',
+          value: _moneyOrDash(profit?.netProfitMinor),
+          accent: AppDesign.primary,
+        ),
+        KpiTile(
+          icon: CupertinoIcons.cube_box,
+          label: 'Total asset',
+          value: _moneyOrDash(_inventoryValue?.totalValueMinor),
+          accent: AppDesign.blue,
+        ),
+      ]);
+    }
+
+    if (_lowStockAvailable) {
+      tiles.add(
+        KpiTile(
+          icon: CupertinoIcons.exclamationmark_triangle,
+          label: 'Low stock',
+          value: '$_lowStockCount',
+          accent: AppDesign.warning,
+          onTap: widget.onOpenInventory,
+        ),
+      );
+    }
+
+    tiles.addAll(_phase45KpiTiles());
+    return tiles;
+  }
+
+  List<DataListRow> _buildTopItemRows() {
+    if (_canSeeCosts) {
+      return [
+        for (final item in _topProfit.take(5))
+          DataListRow(
+            primary: item.productName,
+            values: [
+              MoneyUtils.formatBr(item.revenueMinor),
+              _moneyOrDash(item.profitMinor),
+            ],
+          ),
+      ];
+    }
+    return [
+      for (final row in _topSales.take(5))
+        DataListRow(
+          primary: row['product_name_snapshot']?.toString() ?? '',
+          secondary: (row['unit']?.toString().trim().isEmpty ?? true)
+              ? null
+              : row['unit'].toString(),
+          values: [
+            _qtyLabel(row),
+            MoneyUtils.formatBr((row['total_revenue'] as num?)?.toInt() ?? 0),
+          ],
+        ),
+    ];
+  }
+
+  static String _qtyLabel(Map<String, dynamic> row) {
+    final milliunits = (row['total_qty_milliunits'] as num?)?.toInt() ?? 0;
+    final lineCount = (row['line_count'] as num?)?.toInt() ?? 0;
+    if (milliunits == 0 && lineCount > 0) return '—';
+    return MoneyUtils.milliunitsToString(milliunits);
   }
 
   @override
@@ -154,260 +579,56 @@ class DashboardScreenState extends State<DashboardScreen> {
 
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      body: CustomScrollView(
-        slivers: [
-          IosLargeTitle.sliver(
-            context,
-            title: 'Dashboard',
-            actions: [
-              IconButton(
-                icon: const Icon(CupertinoIcons.arrow_clockwise),
-                onPressed: loadDashboard,
-              ),
-            ],
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 18, 32),
-            sliver: SliverList(
-              delegate: SliverChildListDelegate([
-                _buildPeriodSelector(),
-                const SizedBox(height: 20),
-                FadeSlideIn(
-                  delay: const Duration(milliseconds: 60),
-                  child: _buildHeroBalance(),
+      body: AppBackground(
+        child: CustomScrollView(
+          slivers: [
+            IosLargeTitle.sliver(
+              context,
+              title: 'Dashboard',
+              actions: [
+                PeriodButton(controller: _periodController),
+                IconButton(
+                  icon: const Icon(CupertinoIcons.arrow_clockwise),
+                  tooltip: 'Refresh',
+                  onPressed: loadDashboard,
                 ),
-                const SizedBox(height: 16),
-                _buildMetricGrid(),
-              ]),
+              ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Compact day/week/month/… selector backed by the shared [PeriodDropdown].
-  Widget _buildPeriodSelector() {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: PeriodDropdown(
-        value: _period,
-        customRange: _customRange,
-        onChanged: (period, range) {
-          setState(() {
-            _period = period;
-            _customRange = range;
-          });
-          loadDashboard();
-        },
-      ),
-    );
-  }
-
-  /// Big balance figure at the top of the dashboard.
-  Widget _buildHeroBalance() {
-    final revenue = _stats['revenue'] ?? 0;
-    final pct = _prevRevenue > 0
-        ? (revenue - _prevRevenue) / _prevRevenue * 100
-        : 0.0;
-    return GlassCard(
-      padding: const EdgeInsets.all(28),
-      radius: AppDesign.radiusCard,
-      shadow: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: 0.04),
-          blurRadius: 12,
-          offset: const Offset(0, 4),
-        ),
-      ],
-      border: Border.all(color: AppDesign.strokeStrong),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              IconChip(
-                icon: CupertinoIcons.money_dollar_circle,
-                size: 42,
-                color: AppDesign.blue,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Total Revenue',
-                  style: TextStyle(
-                    color: AppDesign.textFaint,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    height: 1.0,
-                    letterSpacing: 0.08,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          // The figure and its trend share one baseline, so a wide card reads
-          // as a single hero line instead of a number stranded on the left.
-          // The selected period is already named by the chip above the card,
-          // so it is not repeated underneath.
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    MoneyUtils.formatBr(revenue),
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 52,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -1.4,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  KpiGrid(children: _buildKpiTiles()),
+                  const SizedBox(height: 14),
+                  SectionCard(
+                    title: 'Revenue by day',
+                    child: DataBarChart(
+                      bars: _revenueBars,
+                      overlay: _profitOverlay,
+                      barLabel: 'Revenue',
+                      overlayLabel: 'Gross profit',
+                      onBarTap: _openDay,
                     ),
                   ),
-                ),
+                  const SizedBox(height: 14),
+                  SectionCard(
+                    title: 'Top items',
+                    child: DataList(
+                      shrinkWrap: true,
+                      padding: EdgeInsets.zero,
+                      columns: _canSeeCosts
+                          ? const ['Revenue', 'Profit']
+                          : const ['Qty', 'Revenue'],
+                      rows: _buildTopItemRows(),
+                      emptyText: 'No sales in this period',
+                    ),
+                  ),
+                ]),
               ),
-              if (_prevRevenue > 0)
-                Padding(
-                  padding: const EdgeInsets.only(left: 12, bottom: 10),
-                  child: TrendChip(percent: pct),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// The four headline figures under the hero card: how many sales completed,
-  /// how much arrived in cash vs by bank transfer, and the average per sale.
-  Widget _buildMetricGrid() {
-    final metrics = <_Metric>[
-      _Metric(
-        'Completed Sales',
-        '${_stats['sales_count'] ?? 0}',
-        CupertinoIcons.list_bullet,
-        AppDesign.success,
-        onTap: _openCompletedSalesByDay,
-      ),
-      _Metric(
-        'Cash Collected',
-        MoneyUtils.formatBr(_stats['cash_revenue'] ?? 0),
-        CupertinoIcons.creditcard,
-        AppDesign.blue,
-      ),
-      _Metric(
-        'Bank Collected',
-        MoneyUtils.formatBr(_stats['bank_revenue'] ?? 0),
-        CupertinoIcons.building_2_fill,
-        AppDesign.blue,
-      ),
-      _Metric(
-        'Average / Sale',
-        MoneyUtils.formatBr(_stats['average_sale'] ?? 0),
-        CupertinoIcons.arrow_up_right,
-        AppDesign.warning,
-      ),
-    ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const spacing = 16.0;
-        final columns = constraints.maxWidth >= 560 ? 4 : 2;
-        final itemWidth =
-            (constraints.maxWidth - spacing * (columns - 1)) / columns;
-        return Wrap(
-          spacing: spacing,
-          runSpacing: spacing,
-          children: [
-            for (int i = 0; i < metrics.length; i++)
-              FadeSlideIn(
-                delay: Duration(milliseconds: 80 + i * 50),
-                child: SizedBox(
-                  width: itemWidth,
-                  child: _buildMetricCard(metrics[i]),
-                ),
-              ),
+            ),
           ],
-        );
-      },
-    );
-  }
-
-  Widget _buildMetricCard(_Metric metric) {
-    final isActive = metric.onTap != null;
-    return GlassCard(
-      padding: const EdgeInsets.all(20),
-      radius: AppDesign.radiusCard,
-      shadow: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: 0.04),
-          blurRadius: 8,
-          offset: const Offset(0, 2),
         ),
-      ],
-      border: Border.all(color: AppDesign.strokeStrong),
-      onTap: metric.onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              IconChip(icon: metric.icon, size: 32, color: metric.color),
-              const Spacer(),
-              if (isActive)
-                Icon(
-                  CupertinoIcons.chevron_right,
-                  size: 14,
-                  color: AppDesign.textFaint,
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            metric.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: AppDesign.textLo,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              height: 1.0,
-              letterSpacing: 0.08,
-              fontFamily: AppDesign.fontData,
-            ),
-          ),
-          const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              metric.value,
-              style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w700,
-                color: metric.color,
-                letterSpacing: -0.5,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
-}
-
-/// One headline figure shown in the dashboard metric grid. Cards with an
-/// [onTap] drill into a detail view and render a small affordance icon.
-class _Metric {
-  final String title;
-  final String value;
-  final IconData icon;
-  final Color color;
-  final VoidCallback? onTap;
-
-  const _Metric(this.title, this.value, this.icon, this.color, {this.onTap});
 }

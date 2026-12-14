@@ -146,7 +146,6 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
                   ListTile(
                     leading: const Icon(CupertinoIcons.lock_rotation_open),
                     title: const Text('Change Password'),
-                    subtitle: const Text('Update your sign-in password'),
                     trailing: const Icon(CupertinoIcons.chevron_right),
                     onTap: _changePassword,
                   ),
@@ -154,11 +153,6 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
                   SwitchListTile(
                     secondary: const Icon(CupertinoIcons.square_arrow_right),
                     title: const Text('Stay signed in in this browser'),
-                    subtitle: const Text(
-                      'Reopen the app straight to the register without '
-                      're-entering the password for 12 hours. Off by default '
-                      'for shared tills.',
-                    ),
                     value: _rememberLogin,
                     onChanged: _toggleRemember,
                   ),

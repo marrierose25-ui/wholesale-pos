@@ -120,7 +120,6 @@ void main() {
       expect(find.text('Lost phone'), findsOneWidget);
       expect(find.text('This device'), findsOneWidget);
       expect(find.text('Active devices (2)'), findsOneWidget);
-      expect(find.textContaining('unlimited devices'), findsOneWidget);
       // Masked fingerprints only — the full 64-char fingerprint must never
       // appear in the management UI.
       expect(find.textContaining(selfFp), findsNothing);

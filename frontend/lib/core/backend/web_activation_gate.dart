@@ -98,17 +98,7 @@ class _WebActivationGateState extends State<WebActivationGate> {
                           letterSpacing: -0.5,
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Paste this business\'s activation code once to link '
-                        'this browser to your cloud till.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppDesign.textLo,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                      const SizedBox(height: 30),
+                      const SizedBox(height: 24),
                       TextField(
                         controller: _codeController,
                         style: TextStyle(color: AppDesign.textHi),

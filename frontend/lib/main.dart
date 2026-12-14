@@ -1166,7 +1166,14 @@ class _MainLayoutState extends State<MainLayout> {
       DashboardScreen(
         key: _dashboardKey,
         saleRepository: widget.saleRepository,
+        reporting: nativeBackend.reporting,
+        creditRepository: _creditRepository,
+        stockOperationsRepository: nativeBackend.stockOperations,
         currentUser: user,
+        onOpenInventory: () {
+          final idx = _navFeatureKeys.indexOf('inventory');
+          if (idx >= 0) setState(() => _selectedIndex = idx);
+        },
       ),
     );
     add('pos', salesScreen);
@@ -1261,6 +1268,13 @@ class _MainLayoutState extends State<MainLayout> {
       ReportsScreen(
         key: _reportsKey,
         saleRepository: widget.saleRepository,
+        reporting: nativeBackend.reporting,
+        directPurchases: nativeBackend.directPurchases,
+        purchaseReceipts: nativeBackend.purchaseReceipts,
+        inventory: _inventoryRepository,
+        stockOperations: nativeBackend.stockOperations,
+        credit: _creditRepository,
+        products: nativeBackend.products,
         currentUser: user,
       ),
     );

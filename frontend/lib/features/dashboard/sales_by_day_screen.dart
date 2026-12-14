@@ -6,6 +6,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../sales/sale_details.dart';
 
@@ -69,12 +70,12 @@ class SalesByDayScreenState extends State<SalesByDayScreen> {
   static const _tabLabels = ['All', 'Completed', 'Voided'];
   static const _tabStatuses = ['ALL', 'COMPLETED', 'VOIDED'];
 
-  ReportPeriod _period = ReportPeriod.allTime;
-  DateTimeRange? _customRange;
+  final PeriodController _periodController = PeriodController.allTime();
 
   @override
   void initState() {
     super.initState();
+    _periodController.addListener(_onPeriodChanged);
     load();
   }
 
@@ -82,21 +83,18 @@ class SalesByDayScreenState extends State<SalesByDayScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
+    _periodController.removeListener(_onPeriodChanged);
+    _periodController.dispose();
     super.dispose();
   }
 
-  DateRange get _activeRange {
-    if (_period == ReportPeriod.custom) {
-      final range = _customRange;
-      if (range == null) return DateRange.allTime();
-      return DateRange.custom(range.start, range.end);
-    }
-    return _period.toDateRange() ?? DateRange.allTime();
-  }
+  void _onPeriodChanged() => load();
+
+  DateRange get _activeRange => _periodController.range;
 
   bool get _hasActiveFilters =>
       _searchController.text.isNotEmpty ||
-      _period != ReportPeriod.allTime ||
+      !_periodController.isAllTime ||
       _tab != 0;
 
   Future<void> load({bool silent = false}) async {
@@ -142,12 +140,8 @@ class SalesByDayScreenState extends State<SalesByDayScreen> {
 
   void _clearFilters() {
     _searchController.clear();
-    setState(() {
-      _period = ReportPeriod.allTime;
-      _customRange = null;
-      _tab = 0;
-    });
-    load();
+    setState(() => _tab = 0);
+    _periodController.selectAllTime();
   }
 
   @override
@@ -163,6 +157,7 @@ class SalesByDayScreenState extends State<SalesByDayScreen> {
                 context,
                 title: 'Sales History',
                 actions: [
+                  PeriodButton(controller: _periodController),
                   IconButton(
                     icon: const Icon(CupertinoIcons.arrow_clockwise),
                     onPressed: load,
@@ -212,27 +207,16 @@ class SalesByDayScreenState extends State<SalesByDayScreen> {
             onChanged: _onSearchChanged,
             onSubmitted: (_) => load(),
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              PeriodDropdown(
-                value: _period,
-                customRange: _customRange,
-                onChanged: (period, range) {
-                  setState(() {
-                    _period = period;
-                    _customRange = range;
-                  });
-                  load();
-                },
+          if (_hasActiveFilters) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: _clearFilters,
+                child: const Text('Clear Filters'),
               ),
-              if (_hasActiveFilters)
-                TextButton(
-                  onPressed: _clearFilters,
-                  child: const Text('Clear Filters'),
-                ),
-            ],
-          ),
+            ),
+          ],
         ],
       ),
     );
@@ -283,27 +267,94 @@ class SalesByDayScreenState extends State<SalesByDayScreen> {
         ),
       ];
     }
-    // iOS inset-grouped list: one continuous rounded block, hairline
-    // separators, 16px side margins — not a stack of separate cards.
-    return [
+    var saleCount = 0;
+    for (final group in _days) {
+      saleCount += group.sales.length;
+    }
+    final slivers = <Widget>[
       SliverPadding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        sliver: SliverList(
-          delegate: SliverChildBuilderDelegate((context, index) {
-            final group = _days[index];
-            return FadeSlideIn(
-              delay: Duration(milliseconds: index.clamp(0, 8) * 30),
-              child: _DayCard(
-                group: group,
-                isFirst: index == 0,
-                isLast: index == _days.length - 1,
-                onTap: () => _openDay(group),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+        sliver: SliverToBoxAdapter(
+          child: KpiGrid(
+            children: [
+              KpiTile(
+                icon: CupertinoIcons.calendar,
+                label: 'Days',
+                value: '${_days.length}',
+                accent: AppDesign.primary,
               ),
-            );
-          }, childCount: _days.length),
+              KpiTile(
+                icon: CupertinoIcons.list_bullet,
+                label: 'Sales',
+                value: '$saleCount',
+                accent: AppDesign.blue,
+              ),
+            ],
+          ),
         ),
       ),
     ];
+    for (final group in _days) {
+      final relative = _relativeLabel(group.day);
+      final countLabel =
+          '${group.sales.length} sale${group.sales.length == 1 ? '' : 's'}';
+      slivers.add(
+        SliverPersistentHeader(
+          pinned: true,
+          delegate: DataDayHeaderDelegate(
+            child: DataDayHeader(
+              title: SalesByDayScreen.formatDay(group.day),
+              secondary: relative.isEmpty
+                  ? countLabel
+                  : '$relative · $countLabel',
+              trailing: MoneyUtils.formatBr(group.collectedMinorUnits),
+              onTap: () => _openDay(group),
+            ),
+          ),
+        ),
+      );
+      final rows = [
+        for (final sale in group.sales)
+          DataListRow(
+            primary: (sale.customerName ?? '').trim().isNotEmpty
+                ? sale.customerName!.trim()
+                : sale.receiptNumber,
+            secondary: [
+              formatAddisTime(sale.createdAt),
+              if ((sale.cashierName ?? '').trim().isNotEmpty)
+                sale.cashierName!.trim(),
+              if (sale.status == 'VOIDED') 'Voided',
+            ].join(' · '),
+            values: [MoneyUtils.formatBr(sale.totalMinorUnits)],
+            onTap: () => _openDay(group),
+          ),
+      ];
+      slivers.add(
+        SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (context, index) => ColoredBox(
+              color: AppDesign.card,
+              child: DataListRowTile(
+                row: rows[index],
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+              ),
+            ),
+            childCount: rows.length,
+          ),
+        ),
+      );
+    }
+    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 24)));
+    return slivers;
+  }
+
+  String _relativeLabel(DateTime day) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final diff = today.difference(day).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    return '';
   }
 
   void _openDay(_DayGroup group) {
@@ -340,105 +391,6 @@ class _DayGroup {
             (s.paymentMethod == 'CASH' || s.paymentMethod == 'BANK'),
       )
       .fold(0, (sum, s) => sum + s.totalMinorUnits);
-}
-
-/// Level 1 row inside the inset-grouped block: the day, its sale count and
-/// its collected total. Renders as a plain row — the first/last rows carry
-/// the block's rounded corners, hairlines separate the rest.
-class _DayCard extends StatelessWidget {
-  final _DayGroup group;
-  final bool isFirst;
-  final bool isLast;
-  final VoidCallback onTap;
-
-  const _DayCard({
-    required this.group,
-    required this.onTap,
-    this.isFirst = false,
-    this.isLast = false,
-  });
-
-  String _relativeLabel() {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final diff = today.difference(group.day).inDays;
-    if (diff == 0) return 'Today';
-    if (diff == 1) return 'Yesterday';
-    return '';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final relative = _relativeLabel();
-    final countLabel =
-        '${group.sales.length} sale${group.sales.length == 1 ? '' : 's'}';
-    return Pressable(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: AppDesign.card,
-          borderRadius: BorderRadius.vertical(
-            top: isFirst
-                ? const Radius.circular(AppDesign.radiusGrouped)
-                : Radius.zero,
-            bottom: isLast
-                ? const Radius.circular(AppDesign.radiusGrouped)
-                : Radius.zero,
-          ),
-          border: isLast
-              ? null
-              : Border(bottom: BorderSide(color: AppDesign.stroke, width: 0.5)),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    SalesByDayScreen.formatDay(group.day),
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    relative.isEmpty ? countLabel : '$relative · $countLabel',
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Text(
-              MoneyUtils.formatBr(group.collectedMinorUnits),
-              style: TextStyle(
-                color: AppDesign.textHi,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.3,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              CupertinoIcons.chevron_right,
-              color: AppDesign.textFaint,
-              size: 18,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// Level 2: a compact ledger of the day's sales, newest first — one row per

@@ -6,6 +6,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
 import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
 
 // ---------------------------------------------------------------------------
@@ -175,7 +176,6 @@ class FakeProducts implements ProductRepository {
 final _testNow = DateTime.now();
 final _testToday = DateTime(_testNow.year, _testNow.month, _testNow.day);
 final _testYesterday = _testToday.subtract(const Duration(days: 1));
-final _testLastWeek = _testToday.subtract(const Duration(days: 5));
 // A date within "This Month" (Nov 1–Dec 31 for Dec 6) but outside "This Week"
 // (7 days back = Nov 29). 10 days ago = Nov 26 fits both.
 // Middle of the previous calendar month: always outside "This Month" and
@@ -280,31 +280,34 @@ void main() {
     expect(find.text('No purchases yet'), findsOneWidget);
   });
 
-  /// Opens the mint date-filter chip and picks an option from the sheet.
+  /// Opens the shared PeriodButton and picks an option from its sheet.
   Future<void> pickDateFilter(WidgetTester tester, String label) async {
-    await tester.tap(find.text('This Month').first);
+    await tester.tap(find.byType(PeriodButton));
     await tester.pumpAndSettle();
     await tester.tap(find.text(label).last);
     await tester.pumpAndSettle();
   }
 
-  testWidgets('date filter chip opens a sheet with range options', (
+  testWidgets('period button opens a sheet with the shared range options', (
     tester,
   ) async {
     bigScreen(tester);
     final h = _Harness();
     await pump(tester, h);
 
-    // The chip shows the active range (This Month by default).
-    expect(find.text('This Month'), findsOneWidget);
+    // The PeriodButton shows the active range (This month by default).
+    expect(find.byType(PeriodButton), findsOneWidget);
+    expect(find.text('This month'), findsOneWidget);
 
-    await tester.tap(find.text('This Month').first);
+    await tester.tap(find.byType(PeriodButton));
     await tester.pumpAndSettle();
 
     expect(find.text('Today'), findsOneWidget);
-    expect(find.text('This Week'), findsOneWidget);
-    expect(find.text('This Month'), findsWidgets);
-    expect(find.text('Custom'), findsOneWidget);
+    expect(find.text('Yesterday'), findsOneWidget);
+    expect(find.text('This week'), findsOneWidget);
+    expect(find.text('This month'), findsWidgets);
+    expect(find.text('Last month'), findsOneWidget);
+    expect(find.text('Custom range'), findsOneWidget);
   });
 
   testWidgets(
@@ -371,20 +374,33 @@ void main() {
     expect(find.text('Direct purchase'), findsOneWidget);
   });
 
-  testWidgets('date filter this week shows last 7 days', (tester) async {
+  testWidgets('date filter this week uses the shared Monday-based week', (
+    tester,
+  ) async {
     bigScreen(tester);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final monday = today.subtract(
+      Duration(days: today.weekday - DateTime.monday),
+    );
+    final mondayInWeek = !monday.isAtSameMomentAs(today);
     final h = _Harness()
       ..directPurchases.items.addAll([
         _directPurchase(id: 'dp1', purchasedAt: _testNow),
-        _directPurchase(id: 'dp2', purchasedAt: _testLastWeek),
+        if (mondayInWeek)
+          _directPurchase(
+            id: 'dp2',
+            purchasedAt: monday.add(const Duration(hours: 9)),
+          ),
         _directPurchase(id: 'dp3', purchasedAt: _testOlder),
       ]);
     await pump(tester, h);
 
-    await pickDateFilter(tester, 'This Week');
+    await pickDateFilter(tester, 'This week');
 
-    // This week includes today and 5 days ago, but not last month.
-    expect(find.text('Direct purchase'), findsNWidgets(2));
+    // This week includes today (and Monday when it is a different day), but
+    // not last month.
+    expect(find.text('Direct purchase'), findsNWidgets(mondayInWeek ? 2 : 1));
   });
 
   testWidgets('purchase card shows expanded items and summary footer', (
@@ -721,7 +737,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('No purchases yet'), findsOneWidget);
-    expect(find.text('Purchase records will appear here'), findsOneWidget);
   });
 
   testWidgets('custom date filter opens picker and filters results', (
@@ -737,18 +752,20 @@ void main() {
       ]);
     await pump(tester, h);
 
-    // Open the date chip sheet and choose Custom.
-    await tester.tap(find.text('This Month').first);
+    // Open the PeriodButton sheet and choose Custom range.
+    await tester.tap(find.byType(PeriodButton));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Custom').last);
-    await tester.pumpAndSettle();
-
-    // Picker opens - pick start date = today
-    await tester.tap(find.text('Done').last);
+    await tester.tap(find.text('Custom range').last);
     await tester.pumpAndSettle();
 
-    // Pick end date = today
-    await tester.tap(find.text('Done').last);
+    // Pick a single-day range for today in the date range picker.
+    final day = '${_testNow.day}';
+    // The picker lists several months; the first occurrence is this month.
+    await tester.tap(find.text(day).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(day).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save').last);
     await tester.pumpAndSettle();
 
     // Only today's purchase should show
@@ -765,14 +782,14 @@ void main() {
       );
     await pump(tester, h);
 
-    // This Month is the default chip label.
-    expect(find.text('This Month'), findsOneWidget);
+    // This month is the default PeriodButton label.
+    expect(find.text('This month'), findsOneWidget);
 
-    await pickDateFilter(tester, 'This Week');
+    await pickDateFilter(tester, 'This week');
 
-    // The chip now reads This Week.
-    expect(find.text('This Week'), findsOneWidget);
-    expect(find.text('This Month'), findsNothing);
+    // The button now reads This week.
+    expect(find.text('This week'), findsOneWidget);
+    expect(find.text('This month'), findsNothing);
   });
 
   testWidgets('search clear button works', (tester) async {
@@ -842,7 +859,7 @@ void main() {
         .first;
     // One drag should cross the 200px trigger. Avoid pumpAndSettle: the
     // loading spinner runs a continuous animation while visible
-    await tester.drag(listFinder, const Offset(0, -2000));
+    await tester.drag(listFinder, const Offset(0, -3200));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(seconds: 2));
 

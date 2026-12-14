@@ -6,6 +6,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/app_theme.dart';
 
 /// The dedicated page for one person in the owner's private money area.
@@ -37,10 +38,12 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
 
   final _searchController = TextEditingController();
   Timer? _searchDebounce;
+  final PeriodController _periodController = PeriodController.allTime();
 
   @override
   void initState() {
     super.initState();
+    _periodController.addListener(_load);
     _load();
   }
 
@@ -48,6 +51,8 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
+    _periodController.removeListener(_load);
+    _periodController.dispose();
     super.dispose();
   }
 
@@ -219,9 +224,27 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final range = _periodController.range;
+    final visible = [
+      for (final entry in _entries)
+        if (range.contains(entry.entryDate)) entry,
+    ];
+    final buckets = <DateTime, List<FinanceEntry>>{};
+    for (final entry in visible) {
+      final day = DateTime(
+        entry.entryDate.year,
+        entry.entryDate.month,
+        entry.entryDate.day,
+      );
+      (buckets[day] ??= []).add(entry);
+    }
+    final days = buckets.keys.toList()..sort((a, b) => b.compareTo(a));
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(title: Text(widget.personName)),
+      appBar: AppBar(
+        title: Text(widget.personName),
+        actions: [PeriodButton(controller: _periodController)],
+      ),
       body: AppBackground(
         // A single scroll view: with the on-screen keyboard open the viewport
         // shrinks to a phone's top half, so the summary/search header must be
@@ -250,23 +273,31 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
                   ),
                 ),
               )
-            else if (_entries.isEmpty)
-              SliverFillRemaining(
+            else if (visible.isEmpty)
+              const SliverFillRemaining(
                 hasScrollBody: false,
-                child: Center(
-                  child: Text(
-                    'No entries yet.',
-                    style: TextStyle(color: AppDesign.textLo),
-                  ),
-                ),
+                child: EmptyState('No entries yet.'),
               )
             else
               SliverPadding(
                 padding: const EdgeInsets.all(16),
                 sliver: SliverList.builder(
-                  itemCount: _entries.length,
-                  itemBuilder: (context, index) =>
-                      _buildEntryCard(_entries[index]),
+                  itemCount: days.length,
+                  itemBuilder: (context, index) {
+                    final day = days[index];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: SectionCard(
+                        title: _formatDate(day),
+                        child: Column(
+                          children: [
+                            for (final entry in buckets[day]!)
+                              _buildEntryCard(entry),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
           ],
@@ -284,60 +315,20 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
 
   Widget _buildSummary() {
     return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Row(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: KpiGrid(
         children: [
-          Expanded(
-            child: GlassCard(
-              padding: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Pending',
-                      style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      MoneyUtils.formatBr(_totals['pending_total'] ?? 0),
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: AppDesign.blue,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          KpiTile(
+            icon: CupertinoIcons.clock,
+            label: 'Pending',
+            value: MoneyUtils.formatBr(_totals['pending_total'] ?? 0),
+            accent: AppDesign.blue,
           ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: GlassCard(
-              padding: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Taken (Completed)',
-                      style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      MoneyUtils.formatBr(_totals['completed_total'] ?? 0),
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          KpiTile(
+            icon: CupertinoIcons.checkmark_circle,
+            label: 'Taken (Completed)',
+            value: MoneyUtils.formatBr(_totals['completed_total'] ?? 0),
+            accent: AppDesign.success,
           ),
         ],
       ),

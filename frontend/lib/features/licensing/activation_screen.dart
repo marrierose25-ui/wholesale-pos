@@ -189,14 +189,6 @@ class _ActivationScreenState extends State<ActivationScreen> {
           icon: CupertinoIcons.bolt_fill,
           onPressed: _submit,
         ),
-      const SizedBox(height: 16),
-      Text(
-        'One code covers your whole business — activate as many devices as '
-        'you need. If you change device, deactivate the old one under '
-        'Settings → Devices — no need to contact your provider.',
-        textAlign: TextAlign.center,
-        style: TextStyle(fontSize: 12, color: AppDesign.textLo),
-      ),
     ];
   }
 
