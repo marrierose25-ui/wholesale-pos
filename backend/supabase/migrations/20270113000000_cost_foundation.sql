@@ -234,6 +234,16 @@ CREATE TRIGGER pos_products_rescale_avg_cost
   AFTER UPDATE OF pack_units_json ON public.pos_products
   FOR EACH ROW EXECUTE FUNCTION public.pos_products_rescale_avg_cost();
 
+-- Both trigger functions are SECURITY DEFINER, and Supabase's default
+-- privileges grant EXECUTE on every new public function to anon and
+-- authenticated by name (REVOKE ... FROM PUBLIC alone does not undo that).
+-- The trigger keeps firing for every write: EXECUTE on the function is
+-- checked when the trigger is created, not when it runs.
+REVOKE EXECUTE ON FUNCTION public.pos_products_seed_avg_cost()
+  FROM PUBLIC, "anon", "authenticated";
+REVOKE EXECUTE ON FUNCTION public.pos_products_rescale_avg_cost()
+  FROM PUBLIC, "anon", "authenticated";
+
 -- ===========================================================================
 -- 6. pos_last_purchase_cost_mm — newest purchase cost per smallest unit
 -- ===========================================================================

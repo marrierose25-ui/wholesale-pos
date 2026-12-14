@@ -13,7 +13,11 @@ import {
   type Row,
 } from "./mock_db.ts";
 import { hashPassword, signJwt } from "../shared/auth.ts";
-import { ACTION_FEATURES, OWNER_ONLY } from "../shared/authorization.ts";
+import {
+  ACTION_FEATURES,
+  COST_REPORTS,
+  OWNER_ONLY,
+} from "../shared/authorization.ts";
 
 const { handleRequest, ACTIONS } = await import("../index.ts");
 
@@ -327,6 +331,70 @@ Deno.test("feature gate rejects cashier missing the tick", async () => {
 Deno.test("feature gate allows cashier holding the tick", async () => {
   const db = await cashierDb(["finance"]);
   const r = await cashierCall(db, "finance_categories");
+  assertEquals(r.status, 200);
+  assertEquals(r.json.ok, true);
+});
+
+// F4 reporting (Task 2.1): the five profit reports are the ONE place where a
+// single tick is not enough — `reports` reaches the screen and `cost_profit`
+// unlocks cost, so a cashier holding only one of them must be refused.
+Deno.test("profit reports need reports AND cost_profit", async () => {
+  for (const action of COST_REPORTS) {
+    const onlyReports = await cashierCall(
+      await cashierDb(["reports"]),
+      action,
+      {},
+    );
+    assertEquals(
+      onlyReports.status,
+      403,
+      `${action} must refuse a caller without cost_profit`,
+    );
+    assertEquals(onlyReports.json.error, "Not permitted for this account.");
+
+    const onlyCosts = await cashierCall(
+      await cashierDb(["cost_profit"]),
+      action,
+      {},
+    );
+    assertEquals(
+      onlyCosts.status,
+      403,
+      `${action} must refuse a caller without reports`,
+    );
+  }
+});
+
+// The mock only needs to answer the two report RPCs these tests reach.
+const REPORT_RPCS = {
+  pos_report_profit_summary: () => ({}),
+  pos_report_profit_by_day: () => [],
+  pos_report_item_profit: () => [],
+  pos_report_inventory_value: () => ({}),
+  pos_report_stock_losses: () => [],
+};
+
+Deno.test("profit reports allow a cashier holding both ticks", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_users: [
+      userRow(),
+      userRow({
+        id: CASHIER_ID,
+        username: "0922222222",
+        role: "CASHIER",
+        permissions: ["reports", "cost_profit"],
+      }),
+    ],
+  }, REPORT_RPCS);
+  const r = await cashierCall(db, "report_profit_summary", {});
+  assertEquals(r.status, 200);
+  assertEquals(r.json.ok, true);
+});
+
+Deno.test("an owner reaches the profit reports without ticks", async () => {
+  const db = createMockDb(baseSeed(), REPORT_RPCS);
+  const r = await ownerCall(db, "report_profit_by_day", {});
   assertEquals(r.status, 200);
   assertEquals(r.json.ok, true);
 });
@@ -849,6 +917,13 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "dashboard_summary",
   "revenue_trend",
   "report_summary",
+  // F4 reporting (Task 2.1): profit, per-day, per-item, inventory value and
+  // stock losses — the `cost_profit` reports.
+  "report_profit_summary",
+  "report_profit_by_day",
+  "report_item_profit",
+  "report_inventory_value",
+  "report_stock_losses",
   "list_audit",
   "list_devices",
   "deactivate_device",
@@ -864,6 +939,7 @@ Deno.test(
     const unclassified = Object.keys(ACTIONS).filter((action) =>
       !OWNER_ONLY.has(action) &&
       !Object.hasOwn(ACTION_FEATURES, action) &&
+      !COST_REPORTS.has(action) &&
       !selfService.has(action)
     );
     assertEquals(unclassified, []);

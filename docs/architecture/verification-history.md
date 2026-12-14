@@ -1,5 +1,136 @@
 # Verification History — Wholesale POS
 
+## Task 2.1 — F4 core reporting — 2026-12-14
+
+**Change:** cost-aware profit reports on both back ends. `pos_core` gains the
+report value types (`ProfitSummary`, `DailyProfit`, `ItemProfit`,
+`InventoryValue`, `StockLossRow`), the shared `DiscountAllocation`
+largest-remainder split of a sale's header discount, and
+`CostMath.smallestQtyMilli`. `pos_contracts.ReportingRepository` gains five
+methods, implemented by `SqfliteReportingRepository` (Dart math) and
+`CloudReportingRepository` (five new `pos-api` actions).
+`CloudBackend.reporting` is now wired instead of null. Server:
+migration `20270115000000_reporting_pnl.sql` (new table `pos_cost_tracking`,
+helpers `pos_cost_value_minor`, `pos_report_sale_revenue_lines`,
+`pos_report_stock_loss_totals`, and the five `pos_report_*` report functions).
+No SQLite schema change: V45's `avg_cost_mm` / `unit_cost_mm` /
+`source_kind` columns and the `profit_tracking_started_at` setting already
+carry every input.
+
+**Environment:** Windows 11; Flutter 3.50.1; Dart 3.14.0; Deno 2.9.8;
+throwaway local **PostgreSQL 17.12** container on port 55432 (the
+`postgres:17` path from `migrations/README.md`). The container already held
+the `pgcrypto`/`uuid-ossp` extensions from an earlier replay, so they were
+dropped (public schema had zero tables) before the cold replay.
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Flutter analyze | `flutter analyze --fatal-infos` | **exit 0 — no issues** (131.6s) |
+| Flutter test | `flutter test` (full suite) | **1319 passed, 1 skipped, 0 failed** (skip = `sync_matrix_live_test`, needs `MATRIX_*`) |
+| Reporting fixture (Dart) | `flutter test test/core/repositories/reporting_pnl_test.dart` | **10 passed, 0 failed** |
+| dart analyze pos_core / pos_contracts / pos_local_engine / pos_cloud_engine | `dart analyze` | **clean — 0 issues** in all four |
+| dart test pos_core | `dart test` | **68 passed, 0 failed** (adds 11 reporting tests) |
+| dart test pos_contracts / pos_local_engine / pos_cloud_engine | — | no tests (pos_cloud_engine has an empty `test/`) |
+| Deno typecheck | `deno check` pos-api / sync / licensing `index.ts` | exit 0 — all three |
+| Deno tests | `deno test --allow-env --allow-read` pos-api + licensing + sync | **158 passed, 0 failed** (pos-api 121, licensing 17, sync 20) |
+| PG cold replay | `bash backend/supabase/scripts/replay_migrations.sh` | **exit 0 — 51 migrations applied** |
+| Reporting SQL proof | `psql -f backend/supabase/tests/reporting_pnl/reporting_pnl_test.sql` | **passed** (one `DO` block, every assertion silent on success — the same fixture and numbers as the Dart suite) |
+
+Not re-run this task: the Flutter web/Windows/APK builds and the live sync
+matrix (owner staging run). `graphify update .` was run after the code
+changes.
+
+### Task 2.1 follow-ups P1–P4 — 2026-12-14
+
+**P1 — fail closed.** `SqfliteReportingRepository._requireProfitReports` now
+refuses a null or empty `userId` with the same message as an account without
+`cost_profit`, so the native engine cannot be reached without an identified
+user. Red test first: the two new cases failed against the previous body
+(`Actual: <Instance of 'Future<ProfitSummary>'>` — the call returned a summary
+instead of throwing), then passed once the guard was restored.
+
+**P2 — no client-chosen tenant.** Confirmed in the live replayed schema that
+EXECUTE on all five `pos_report_*` functions, on `pos_report_sale_revenue_lines`,
+`pos_report_stock_loss_totals` and `pos_cost_value_minor` is revoked from
+PUBLIC, `anon` AND `authenticated`, and granted only to `service_role` and
+`postgres`. The psql test now asserts that for every one of them, that
+`service_role` still may, and that another tenant's `customer_id` returns zero.
+
+**P3 — the whole SQL gate.** Reset the scratch database, cold-replayed, then
+ran every step of the `supabase-replay` job in `ci.yml` order (replay + 27
+suites). **26 steps passed, 2 failed**, and both failures are PRE-EXISTING
+Task 1.2 defects, proven by re-running the same two suites with
+`20270115000000_reporting_pnl.sql` held out of the replay (50 migrations):
+
+| Failing suite | Failure | Cause |
+| --- | --- | --- |
+| `inventory_foundation/inventory_foundation_test.sql` (step 11) | `FAIL I7 purchase price survived sync` — `bought_price_minor_units` is 0, not 4321 | `20270114000000_cost_visibility.sql` (Task 1.2 follow-up F1) forces the bought price to 0 for a pushing actor without `cost_profit`; this test was not updated |
+| `security/default_privileges_test.sql` (step 25) | `FAIL SEC-02a 2 public functions executable by anon/authenticated` | `20270113000000_cost_foundation.sql` (Task 1.2) creates the trigger functions `pos_products_seed_avg_cost` / `pos_products_rescale_avg_cost` without revoking EXECUTE |
+
+Neither failing function or table is touched by this task: a direct query of
+the replayed schema lists exactly those two leaking functions and none of the
+`pos_report_*` ones. **Both were fixed later in the same task** (owner
+authorized editing the round-2 migrations) — see "Round-2 migration fix"
+below; the final full-chain run is 28/28 steps green.
+
+**P4 — noise removed.** `docs/CLOUD_SYNC.md` and
+`.github/workflows/deploy-web.yml` were restored to HEAD (owner-authorized);
+they carried a trailing-newline-only diff that predates this task.
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Reporting fixture (Dart) | `flutter test test/core/repositories/reporting_pnl_test.dart` | **12 passed, 0 failed** (10 + 2 fail-closed cases) |
+| Flutter analyze | `flutter analyze --fatal-infos` | **exit 0 — no issues** (88.0s) |
+| Flutter test | `flutter test` (full suite) | **1321 passed, 1 skipped, 0 failed** |
+| dart analyze pos_local_engine / pos_contracts | `dart analyze` | clean — 0 issues |
+| SQL gate (CI order) | replay + 26 suites + `reporting_pnl` | **26/28 steps passed** at this point — both failures fixed below |
+| Reporting SQL proof | `psql -f backend/supabase/tests/reporting_pnl/reporting_pnl_test.sql` | **passed** on the full chain, including the new `authenticated`/tenant assertions |
+| `graphify update .` | — | 7737 nodes, 11346 edges |
+
+### Round-2 migration fix — 2026-12-14
+
+Owner-authorized in-place edits of the round-2 migrations (20270113,
+20270114, 20270115 are not applied anywhere yet), with the two red suites
+turned green in the same task run. No new migration files.
+
+**1. EXECUTE leak (`20270113000000_cost_foundation.sql`, SEC-02a).** The two
+`SECURITY DEFINER` trigger functions `pos_products_seed_avg_cost()` and
+`pos_products_rescale_avg_cost()` are now unexecutable by clients:
+
+```sql
+REVOKE EXECUTE ON FUNCTION public.pos_products_seed_avg_cost()
+  FROM PUBLIC, "anon", "authenticated";
+REVOKE EXECUTE ON FUNCTION public.pos_products_rescale_avg_cost()
+  FROM PUBLIC, "anon", "authenticated";
+```
+
+Both triggers still fire: Postgres checks EXECUTE on the function when the
+trigger is created, not when it runs (the product-create seed and the
+unit-chain rescale cases in `multi_unit_factors_test.sql` and
+`pos_inventory_integrity_test.sql` stay green).
+
+**2. I7 expectations (`inventory_foundation_test.sql`).** Actor `stock-a`
+holds `inventory` only, so under the F1 rule its bought price is correctly 0.
+The two assertions that said 4321 for `stock-a` now say 0 and are renamed
+`I7 inventory-only actor cannot set purchase price` and `I7 replay keeps
+inventory-only purchase price at 0`. Two positive cases were added in the
+same block: the same create by a new `inv-stockcost-a` actor
+(`["inventory","cost_profit"]`) stores 4321 (product + opening stock), and so
+does the owner's create. No other assertion was changed. The new payloads
+carry distinct codes (`SC-1`, `OW-1`) because `pos_products_customer_code`
+refuses a second empty code for the same tenant — the first found on the
+first run.
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Full SQL gate, cold replay | `$TEMP/p3_sql_suites.sh` (reset + replay + every `run:` step of the `supabase-replay` job in `ci.yml` order) | **28 steps, 28 passed, 0 failed** — replay applied 51 migrations |
+| `security/default_privileges_test.sql` | step 25 | **PASS** (SEC-02a: 0 public functions executable by anon/authenticated) |
+| `inventory_foundation/inventory_foundation_test.sql` | step 11 | **PASS** (I7: inventory-only → 0, inventory+cost_profit and owner → 4321) |
+
+**Standing rule (from the architect).** Every phase report runs the full
+`supabase-replay` list from `ci.yml` against a cold replay — replay plus all
+27 SQL suites — not only the suite the phase added.
+
 ## Round 2 baseline — main @ 58c8e50 — 2026-12-14
 
 **Base:** `58c8e50c3479edcaa7171d4f3c5a13f7662bd155` (`main`, fast-forwarded

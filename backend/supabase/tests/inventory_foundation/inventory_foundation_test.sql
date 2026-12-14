@@ -18,8 +18,10 @@
 --   I6  product_image persistence: bytes stored and retrievable,
 --       invalid base64 REJECTED, tombstone clears bytes
 --   I7  inventory-only product creation sync: product + stock + image land;
---       purchase price survives; updates still require 'pos'; an actor with
---       neither feature is rejected; older payloads default bought price to 0
+--       the purchase price is a cost field, so an actor without cost_profit
+--       stores 0 and an actor with it (and the owner) stores the pushed
+--       value; updates still require 'pos'; an actor with neither feature is
+--       rejected; older payloads default bought price to 0
 --   I8  authorization: an actor without the 'inventory' feature is
 --       REJECTED; anon/authenticated cannot execute the RPCs directly
 --
@@ -126,6 +128,9 @@ INSERT INTO pos_users
    'CASHIER', 's', 'h', true, '["pos"]'::jsonb),
   ('inv-stock-a', '11111111-1111-1111-1111-111111111111', 'inv-stock-a',
    'CASHIER', 's', 'h', true, '["inventory"]'::jsonb),
+  ('inv-stockcost-a', '11111111-1111-1111-1111-111111111111',
+   'inv-stockcost-a', 'CASHIER', 's', 'h', true,
+   '["inventory","cost_profit"]'::jsonb),
   ('inv-none-a', '11111111-1111-1111-1111-111111111111', 'inv-none-a',
    'CASHIER', 's', 'h', true, '[]'::jsonb),
   ('inv-owner-b', '22222222-2222-2222-2222-222222222222', 'inv-owner-b',
@@ -141,6 +146,9 @@ INSERT INTO inv_grants (label, token) VALUES
     '11111111-1111-1111-1111-111111111111', 'inv-nofeat-a', 'fp-inv1', 3600)->>'grant')),
   ('stock-a', (public.pos_issue_actor_grant(
     '11111111-1111-1111-1111-111111111111', 'inv-stock-a', 'fp-inv1', 3600)->>'grant')),
+  ('stockcost-a', (public.pos_issue_actor_grant(
+    '11111111-1111-1111-1111-111111111111', 'inv-stockcost-a', 'fp-inv1',
+    3600)->>'grant')),
   ('none-a', (public.pos_issue_actor_grant(
     '11111111-1111-1111-1111-111111111111', 'inv-none-a', 'fp-inv1', 3600)->>'grant')),
   ('owner-b', (public.pos_issue_actor_grant(
@@ -512,10 +520,11 @@ BEGIN
     SELECT 1 FROM public.pos_products
     WHERE customer_id = '11111111-1111-1111-1111-111111111111'
       AND id = 'p-stock-create' AND name = 'Inventory Created'));
-  PERFORM pg_temp.expect_true('I7 purchase price survived sync', EXISTS (
+  PERFORM pg_temp.expect_true(
+    'I7 inventory-only actor cannot set purchase price', EXISTS (
     SELECT 1 FROM public.pos_products
     WHERE customer_id = '11111111-1111-1111-1111-111111111111'
-      AND id = 'p-stock-create' AND bought_price_minor_units = 4321));
+      AND id = 'p-stock-create' AND bought_price_minor_units = 0));
   PERFORM pg_temp.expect_true('I7 opening stock applied', EXISTS (
     SELECT 1 FROM public.store_inventory
     WHERE customer_id = '11111111-1111-1111-1111-111111111111'
@@ -549,12 +558,69 @@ BEGIN
     WHERE customer_id = '11111111-1111-1111-1111-111111111111'
       AND entity_type = 'product' AND entity_id = 'p-stock-create'
       AND apply_status = 'APPLIED'));
-  PERFORM pg_temp.expect_true('I7 replay left product unchanged', EXISTS (
+  PERFORM pg_temp.expect_true(
+    'I7 replay keeps inventory-only purchase price at 0', EXISTS (
     SELECT 1 FROM public.pos_products
     WHERE customer_id = '11111111-1111-1111-1111-111111111111'
       AND id = 'p-stock-create' AND name = 'Inventory Created'
       AND selling_price_minor_units = 9999
-      AND bought_price_minor_units = 4321));
+      AND bought_price_minor_units = 0));
+END $$;
+
+-- The same create by an actor that holds inventory AND cost_profit stores
+-- the pushed purchase price.
+SELECT pg_temp.stage(
+  '11111111-1111-1111-1111-111111111111', 'product', 'p-stockcost-create',
+  jsonb_build_object('product', jsonb_build_object(
+    'id', 'p-stockcost-create', 'name', 'Stock Cost Created', 'code', 'SC-1',
+    'category', NULL, 'unit', 'Pc',
+    'selling_price_minor_units', 9999,
+    'bought_price_minor_units', 4321,
+    'is_active', 1,
+    'created_at', '2026-01-01T00:00:00Z',
+    'updated_at', '2026-01-02T00:00:00Z')),
+  pg_temp.igrant('stockcost-a'));
+SELECT pg_temp.stage(
+  '11111111-1111-1111-1111-111111111111', 'store_inventory',
+  'si-stockcost-create',
+  jsonb_build_object('store_inventory', jsonb_build_object(
+    'id', 'si-stockcost-create', 'store_id', 'st-a1',
+    'product_id', 'p-stockcost-create',
+    'on_hand_milliunits', 123, 'reorder_milliunits', 4,
+    'created_at', '2026-01-01T00:00:00Z',
+    'updated_at', '2026-01-02T00:00:00Z')),
+  pg_temp.igrant('stockcost-a'));
+
+-- And so does the owner's create through the same sync path.
+SELECT pg_temp.stage(
+  '11111111-1111-1111-1111-111111111111', 'product', 'p-owner-create',
+  jsonb_build_object('product', jsonb_build_object(
+    'id', 'p-owner-create', 'name', 'Owner Created', 'code', 'OW-1',
+    'category', NULL, 'unit', 'Pc',
+    'selling_price_minor_units', 9999,
+    'bought_price_minor_units', 4321,
+    'is_active', 1,
+    'created_at', '2026-01-01T00:00:00Z',
+    'updated_at', '2026-01-02T00:00:00Z')),
+  pg_temp.igrant('owner-a'));
+SELECT public.pos_sync_apply('11111111-1111-1111-1111-111111111111', 500, 'fp-inv1');
+DO $$
+BEGIN
+  PERFORM pg_temp.expect_true(
+    'I7 inventory+cost_profit actor stores purchase price', EXISTS (
+    SELECT 1 FROM public.pos_products
+    WHERE customer_id = '11111111-1111-1111-1111-111111111111'
+      AND id = 'p-stockcost-create' AND bought_price_minor_units = 4321));
+  PERFORM pg_temp.expect_true(
+    'I7 inventory+cost_profit opening stock applied', EXISTS (
+    SELECT 1 FROM public.store_inventory
+    WHERE customer_id = '11111111-1111-1111-1111-111111111111'
+      AND id = 'si-stockcost-create'
+      AND on_hand_milliunits = 123 AND reorder_milliunits = 4));
+  PERFORM pg_temp.expect_true('I7 owner stores purchase price', EXISTS (
+    SELECT 1 FROM public.pos_products
+    WHERE customer_id = '11111111-1111-1111-1111-111111111111'
+      AND id = 'p-owner-create' AND bought_price_minor_units = 4321));
 END $$;
 
 -- The same inventory-only actor cannot update an existing product: that is

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
+import 'package:pos_core/reporting.dart';
 import 'package:wholesale_pos_app/app_shell.dart';
 import 'package:wholesale_pos_app/core/backend/app_backend.dart';
 
@@ -158,6 +159,59 @@ class _StubReporting implements ReportingRepository {
     String? userId,
     DateRange? period,
   }) async => [];
+
+  // F4 reporting (Task 2.1): the shell in this test never opens a profit
+  // report, so the stubs only satisfy the contract.
+  @override
+  Future<ProfitSummary> profitSummary({
+    required DateTime from,
+    required DateTime to,
+    String? productId,
+    String? userId,
+  }) async => const ProfitSummary(
+    revenueMinor: 0,
+    costMinor: null,
+    grossProfitMinor: null,
+    stockLossMinor: 0,
+    netProfitMinor: null,
+    marginBasisPoints: null,
+    salesCount: 0,
+    missingCostLines: 0,
+    trackingStartedAt: null,
+  );
+
+  @override
+  Future<List<DailyProfit>> profitByDay({
+    required DateTime from,
+    required DateTime to,
+    String? userId,
+  }) async => const [];
+
+  @override
+  Future<List<ItemProfit>> itemProfit({
+    required DateTime from,
+    required DateTime to,
+    required int limit,
+    required ItemProfitSort sort,
+    String? userId,
+  }) async => const [];
+
+  @override
+  Future<InventoryValue> inventoryValue({
+    String? storeId,
+    String? userId,
+  }) async => const InventoryValue(
+    totalValueMinor: 0,
+    itemCount: 0,
+    missingCostItems: 0,
+  );
+
+  @override
+  Future<List<StockLossRow>> stockLosses({
+    required DateTime from,
+    required DateTime to,
+    String? userId,
+  }) async => const [];
 }
 
 void main() {

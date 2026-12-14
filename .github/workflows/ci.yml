@@ -365,3 +365,12 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/business_time/business_time_test.sql
+      # Task 2.1 (F4 reporting): profit, per-day, per-item, inventory value and
+      # stock losses — the same fixture and numbers as the Dart suite.
+      - name: Reporting profit SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/reporting_pnl/reporting_pnl_test.sql

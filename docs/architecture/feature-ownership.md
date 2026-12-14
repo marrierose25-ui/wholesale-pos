@@ -126,9 +126,24 @@ Contrary to earlier documentation, there is **ONE shared shell** with **TWO entr
 | `list_stores`, `create_store`, `set_store_pos_deduction`, `delete_store`, `list_inventory`, `create_inventory_product`, `save_product_image` | `inventory` | Inventory management | pos-api |
 | `search_sales` | `history`, `register_history` | Sales history | pos-api |
 | `report_summary` | `reports` | Reporting | pos-api |
+| `report_profit_summary`, `report_profit_by_day`, `report_item_profit`, `report_inventory_value`, `report_stock_losses` | `reports` **and** `cost_profit` | Cost-aware profit / inventory value / stock loss (Task 2.1) | pos-api |
 | `list_users` | `users` | Staff management | pos-api |
 | `list_audit` | `audit` | Audit log | pos-api |
 | `shift_history`, `list_cash_movements` | `register_history` | Shift history / Cash movements | pos-api |
+
+The five `pos_report_*` functions are the one place where a single tick is not
+enough, so they live in `COST_REPORTS` (not `ACTION_FEATURES`, which unlocks on
+ANY listed tick): a caller needs `reports` to reach the screen and
+`cost_profit` to see cost. The SQL functions repeat the same pair of checks,
+and EXECUTE on every one of them (and on their `pos_report_sale_revenue_lines`
+/ `pos_report_stock_loss_totals` sources and `pos_cost_value_minor`) is revoked
+from PUBLIC, `anon` and `authenticated` — only `service_role`, which `pos-api`
+uses after verifying the JWT, can call them. Natively the same methods FAIL
+CLOSED: a null or empty `userId` is refused exactly like an account without
+`cost_profit`, so a caller cannot skip the gate by omitting the user.
+Their one-row `pos_cost_tracking` table holds the moment cost-aware profit
+reporting began (stamped when `20270115000000_reporting_pnl.sql` ran); the
+till's equivalent is the `profit_tracking_started_at` setting.
 
 `cost_profit` is deliberately absent from `ACTION_FEATURES`: it is a
 data-visibility tick, not an action gate. pos-api strips `avg_cost_mm` /

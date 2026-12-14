@@ -267,6 +267,7 @@ must not be presented as successfully synchronized.
 | `search_sales` | `history`, `register_history` |
 | `request_void` | `pos`, `history`, `register_history` |
 | `report_summary` | `reports` |
+| `report_profit_summary`, `report_profit_by_day`, `report_item_profit`, `report_inventory_value`, `report_stock_losses` | `reports` **and** `cost_profit` (the `COST_REPORTS` policy — every other gate unlocks on ANY listed tick) |
 | Procurement reads (`list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase`, `last_purchase_cost`) | `inventory`, `purchased` |
 | Procurement writes (`save_supplier`, `set_supplier_archived`, `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order`, `post_purchase_receipt`, `create_direct_purchase`) | `inventory` |
 | `list_users` | `users` |

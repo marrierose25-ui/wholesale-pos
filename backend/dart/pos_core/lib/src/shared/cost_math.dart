@@ -42,6 +42,27 @@ abstract final class CostMath {
     );
   }
 
+  /// Smallest-unit milliunits behind a billed quantity: the line's
+  /// `billing_quantity_milliunits` scaled by its `unit_factor_milliunits`
+  /// (`2 cartons of 12` = 24000). A missing billed quantity is zero, and a
+  /// missing, zero or 1000 factor leaves the billed quantity alone — the
+  /// fallbacks the product-summary report already uses, so one line is worth
+  /// the same quantity to every report.
+  static int smallestQtyMilli({
+    required int? billingQtyMilli,
+    required int? unitFactorMilli,
+  }) {
+    if (billingQtyMilli == null) return 0;
+    final factor = unitFactorMilli ?? 1000;
+    if (factor == 0 || factor == 1000) return billingQtyMilli;
+    // round_half_up below is the same as SQL's `(qty * factor + 500) / 1000`
+    // integer division for the non-negative quantities this takes.
+    return _roundHalfUp(
+      BigInt.from(billingQtyMilli) * BigInt.from(factor),
+      BigInt.from(1000),
+    );
+  }
+
   /// Moving weighted-average cost per smallest unit after [inMilli]
   /// smallest-unit milliunits arrive at [inCostMm]. [onHandMilli] is the
   /// product's total stock BEFORE the inbound quantity posts and [avgMm]

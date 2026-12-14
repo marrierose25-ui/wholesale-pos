@@ -4,7 +4,7 @@
 Supabase CLI applies every `*.sql` here, in filename order, and records each
 in `supabase_migrations.schema_migrations`.
 
-## Active chain (in order — 36 files)
+## Active chain (in order — 51 files)
 
 | File | Represents |
 | --- | --- |
@@ -58,7 +58,11 @@ in `supabase_migrations.schema_migrations`.
 | `20270111000000_web_stock_operations.sql` | Web stock operations (web/app parity, 2026-12-13) — `pos_confirm_stocktake` posts a DRAFT stocktake for pos-api with the native stale-count guard under row locks; idempotent on a posted stocktake |
 | `20270112000000_web_procurement.sql` | Web procurement (web/app parity, 2026-12-13) — `pos_web_save_supplier`, `pos_web_set_supplier_archived`, `pos_web_save_purchase_order`, `pos_web_transition_purchase_order` hold the native supplier/PO rules for pos-api; `pos_sync_apply_inventory_base` now drops a draft's lines that a native push no longer carries before upserting, so re-editing a synced draft no longer fails on the one-line-per-product key |
 
-The latest active migration is `20270112000000_web_procurement.sql`.
+| `20270113000000_cost_foundation.sql` | Cost foundation (Phase 1, Task 1.2) — `pos_products.avg_cost_mm`, `sale_items.unit_cost_mm`, `stock_movements.unit_cost_mm`, `stock_operations.source_kind`/`source_id`; server-authoritative average cost, sale snapshot and movement stamp |
+| `20270114000000_cost_visibility.sql` | Cost visibility (Phase 1 follow-up F1) — `bought_price_minor_units` is a cost field: product creation/update and the sync base force it to 0 (or keep it) for an actor without `cost_profit` |
+| `20270115000000_reporting_pnl.sql` | F4 core reporting (Task 2.1) — `pos_cost_tracking` (one row, stamped when the migration ran), `pos_cost_value_minor`, the named revenue source `pos_report_sale_revenue_lines` (header discount split by largest remainder) and `pos_report_stock_loss_totals`, plus `pos_report_profit_summary`, `pos_report_profit_by_day`, `pos_report_item_profit`, `pos_report_inventory_value` and `pos_report_stock_losses` — each requiring `reports` AND `cost_profit` |
+
+The latest active migration is `20270115000000_reporting_pnl.sql`.
 
 ## Deployment and ordering safeguards
 

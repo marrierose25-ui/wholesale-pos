@@ -56,6 +56,18 @@ const OWNER_ONLY = new Set([
   "reactivate_device",
 ]);
 
+// The cost_profit reports need BOTH ticks, which no OTHER entry can express:
+// `ACTION_FEATURES` unlocks on ANY listed feature. `reports` reaches the
+// screen; `cost_profit` is the money-visibility tick. A caller holding only
+// one of them is refused, and the SQL functions repeat the same check.
+const COST_REPORTS = new Set([
+  "report_profit_summary",
+  "report_profit_by_day",
+  "report_item_profit",
+  "report_inventory_value",
+  "report_stock_losses",
+]);
+
 // Feature-gated actions: allowed when the actor is an OWNER or holds ANY of the
 // listed features. This replaces the old blanket OWNER_ONLY gate for the
 // readable/navigable actions so per-account ticks actually take effect. Keys
@@ -196,6 +208,13 @@ async function checkAuthorization(
   if (OWNER_ONLY.has(action) && actor.role !== OWNER) {
     return { error: "Owner access required.", status: 403 };
   }
+  if (
+    COST_REPORTS.has(action) && actor.role !== OWNER &&
+    !(actor.permissions.includes("reports") &&
+      actor.permissions.includes("cost_profit"))
+  ) {
+    return { error: "Not permitted for this account.", status: 403 };
+  }
   const gated = ACTION_FEATURES[action];
   if (
     gated && actor.role !== OWNER &&
@@ -223,6 +242,7 @@ async function checkAuthorization(
 export {
   ACTION_FEATURES,
   checkAuthorization,
+  COST_REPORTS,
   FEATURE_KEYS,
   loadActiveUser,
   OWNER,

@@ -50,6 +50,9 @@ class CloudBackend extends AppBackend {
       CloudPurchaseReceiptRepository(_api);
   late final CloudDirectPurchaseRepository _directPurchases =
       CloudDirectPurchaseRepository(_api);
+  late final CloudReportingRepository _reporting = CloudReportingRepository(
+    _api,
+  );
   late final WebSessionStore _session = WebSessionStore(_api);
   late final String _deviceId = _resolveDeviceId();
 
@@ -82,7 +85,7 @@ class CloudBackend extends AppBackend {
   @override
   SaleRepository get sales => _sales;
   @override
-  ReportingRepository? get reporting => null;
+  ReportingRepository get reporting => _reporting;
   @override
   UserRepository get users => _users;
   @override

@@ -6,6 +6,7 @@
 library;
 
 export 'credit.dart';
+export 'reporting.dart';
 export 'src/shared/cost_math.dart';
 export 'src/modules/catalog/domain/entities/product.dart';
 export 'src/modules/catalog/domain/entities/product_pack_unit.dart';

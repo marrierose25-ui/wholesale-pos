@@ -184,6 +184,11 @@ the drawer leg on.
 | `dashboard_summary` | POST | DASHBOARD | KPI tiles |
 | `revenue_trend` | POST | DASHBOARD | Time-series chart data |
 | `report_summary` | POST | REPORTS | Detailed report |
+| `report_profit_summary` | POST | REPORTS **and** COST_PROFIT | Cost-aware profit for a period (revenue, cost, gross, stock loss, net, margin) |
+| `report_profit_by_day` | POST | REPORTS **and** COST_PROFIT | The same figures per local business day |
+| `report_item_profit` | POST | REPORTS **and** COST_PROFIT | Per-product quantity, revenue, cost and profit (sort, limit) |
+| `report_inventory_value` | POST | REPORTS **and** COST_PROFIT | Stock value at the average cost, with the missing-cost count |
+| `report_stock_losses` | POST | REPORTS **and** COST_PROFIT | Adjustment and stocktake write-offs; a transfer is never a loss |
 | `list_audit` | POST | AUDIT | Audit log with filters |
 
 ## Users Module

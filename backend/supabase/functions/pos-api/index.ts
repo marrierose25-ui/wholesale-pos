@@ -225,6 +225,14 @@ export const ACTIONS: Record<string, Handler> = {
   dashboard_summary: reporting.dashboardSummary,
   revenue_trend: reporting.revenueTrend,
   report_summary: reporting.reportSummary,
+  // F4 reporting (Task 2.1): cost-aware profit, per day, per item, inventory
+  // value and stock losses. Both `reports` and `cost_profit` are required
+  // (COST_REPORTS in shared/authorization.ts).
+  report_profit_summary: reporting.profitSummary,
+  report_profit_by_day: reporting.profitByDay,
+  report_item_profit: reporting.itemProfit,
+  report_inventory_value: reporting.inventoryValue,
+  report_stock_losses: reporting.stockLosses,
   list_audit: reporting.listAudit,
 };
 
