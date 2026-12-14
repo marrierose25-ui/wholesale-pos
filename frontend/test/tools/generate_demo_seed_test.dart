@@ -3,6 +3,8 @@
 // Run from `frontend/`:
 //   flutter test test/tools/generate_demo_seed_test.dart
 //
+// Refresh the demo seed with UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart (do this whenever schemaVersion changes).
+// PowerShell: $env:UPDATE_DEMO_SEED="1"; flutter test test/tools/generate_demo_seed_test.dart; Remove-Item Env:UPDATE_DEMO_SEED
 // The script builds a throwaway SQLite database at schema version
 // [LocalDatabase.schemaVersion] using the real repositories — so every stock
 // movement, receipt projection, shift total and audit row is produced by the
@@ -46,16 +48,32 @@ class _FakePathProvider extends PathProviderPlatform {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
-    'generates docs/demo/demo_seed.json',
+    'builds and validates the demo seed backup',
     timeout: const Timeout(Duration(minutes: 5)),
     () async {
       PathProviderPlatform.instance = _FakePathProvider(
         Directory.systemTemp.path,
       );
-      final docsDir = p.join(Directory.current.path, '..', 'docs', 'demo');
-      await Directory(docsDir).create(recursive: true);
-      final outPath = p.join(docsDir, 'demo_seed.json');
       final stamp = DateTime.now().millisecondsSinceEpoch;
+      // Plain test runs write to a temp file so the suite never dirties the
+      // tree; UPDATE_DEMO_SEED=1 is the explicit refresh path.
+      final updateSeed = Platform.environment['UPDATE_DEMO_SEED'] == '1';
+      final String outPath;
+      if (updateSeed) {
+        final docsDir = p.join(
+          Directory.current.path,
+          '..',
+          'docs',
+          'demo',
+        );
+        await Directory(docsDir).create(recursive: true);
+        outPath = p.join(docsDir, 'demo_seed.json');
+      } else {
+        outPath = p.join(
+          Directory.systemTemp.path,
+          'wholesale_pos_demo_seed_$stamp.json',
+        );
+      }
       final dbPath = p.join(
         Directory.systemTemp.path,
         'wholesale_pos_demo_seed_$stamp.db',
