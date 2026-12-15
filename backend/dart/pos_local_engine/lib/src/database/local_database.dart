@@ -44,7 +44,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 45;
+  static const int schemaVersion = 46;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -990,8 +990,8 @@ class LocalDatabase {
         CREATE TABLE IF NOT EXISTS credit_repayments (
           id TEXT PRIMARY KEY,
           customer_id TEXT NOT NULL,
-          cash_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_units >= 0),
-          bank_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (bank_minor_units >= 0),
+          cash_minor_units INTEGER NOT NULL DEFAULT 0,
+          bank_minor_units INTEGER NOT NULL DEFAULT 0,
           note TEXT,
           shift_id TEXT,
           created_by TEXT NOT NULL,
@@ -1006,6 +1006,10 @@ class LocalDatabase {
         'CREATE INDEX IF NOT EXISTS credit_repayments_customer_id '
         'ON credit_repayments(customer_id)',
       );
+      // v46-fix: a fresh install ran the v36 DDL above (positive-only CHECK)
+      // and never reached the v44 rebuild; bring it to the refund-aware
+      // shape so 'refund:%' rows can be written on a new database too.
+      await _rebuildCreditRepaymentsForRefunds(db);
     }
     if (oldVersion < 37) {
       // Schema v37: sellable pack units. `products.pack_units_json` holds a
@@ -1156,6 +1160,11 @@ class LocalDatabase {
       // stock_operations (used from Phase 4), the one-time
       // profit_tracking_started_at marker and the avg_cost_mm seed.
       await _applyCostFoundation(db);
+    }
+    if (oldVersion < 46) {
+      // Schema v46 (F1 collect later): sales.collect_later, the append-only
+      // sale_pickups ledger and the sale_item link on picklist_items.
+      await _applyCollectLater(db);
     }
     if (pause != null) await pause('late');
   }
@@ -2333,6 +2342,122 @@ class LocalDatabase {
     await _createProcurementSchema(db);
     await _createDirectPurchaseSchema(db);
     await _applyCostFoundation(db);
+    await _applyCollectLater(db);
+  }
+
+  /// Schema v46 (F1): collect-later header flag, append-only pickup ledger and
+  /// the sale-item link used by auto-picklists. Every step is guarded so a
+  /// fresh install (which creates the base tables without these columns), a
+  /// v45 upgrade, and a partly-migrated database all converge.
+  static Future<void> _applyCollectLater(DatabaseExecutor db) async {
+    Future<void> addColumnIfMissing(
+      String table,
+      String column,
+      String ddl,
+    ) async {
+      final tableExists = await db.rawQuery(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        [table],
+      );
+      if (tableExists.isEmpty) return;
+      final cols = await db.rawQuery('PRAGMA table_info($table)');
+      if (cols.any((c) => c['name'] == column)) return;
+      await db.execute('ALTER TABLE $table ADD COLUMN $ddl');
+    }
+
+    await addColumnIfMissing(
+      'sales',
+      'collect_later',
+      'collect_later INTEGER NOT NULL DEFAULT 0 CHECK (collect_later IN (0,1))',
+    );
+    await addColumnIfMissing(
+      'picklist_items',
+      'sale_item_id',
+      'sale_item_id TEXT',
+    );
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sale_pickups (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL,
+        sale_item_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('PICKUP', 'CANCEL')),
+        quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+        refund_minor_units INTEGER NOT NULL DEFAULT 0
+          CHECK (refund_minor_units >= 0),
+        refund_method TEXT CHECK (refund_method IN ('CASH', 'BANK', 'LOAN')),
+        shift_id TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        note TEXT,
+        FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+        FOREIGN KEY(sale_item_id) REFERENCES sale_items(id) ON DELETE CASCADE,
+        FOREIGN KEY(shift_id) REFERENCES shifts(id)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS sale_pickups_sale_id '
+      'ON sale_pickups(sale_id, created_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS sale_pickups_sale_item_id '
+      'ON sale_pickups(sale_item_id, kind)',
+    );
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS sale_pickups_no_update
+      BEFORE UPDATE ON sale_pickups
+      BEGIN
+        SELECT RAISE(ABORT, 'sale_pickups is append-only');
+      END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS sale_pickups_no_delete
+      BEFORE DELETE ON sale_pickups
+      BEGIN
+        SELECT RAISE(ABORT, 'sale_pickups is append-only');
+      END
+    ''');
+    // v46 also relaxes the void-restoration trigger for collect-later lines:
+    // a void after a partial cancellation restores only the remainder of the
+    // original deduction (the cancelled part came back via PICKUP_CANCEL).
+    // An older v45 database still carries the strict trigger, so replace it
+    // once when its SQL lacks the CANCEL-aware branch.
+    final restoreTriggers = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'trigger' "
+      "AND name = 'stock_movements_restore_requires_deduction'",
+    );
+    final restoreSql = restoreTriggers.isEmpty
+        ? ''
+        : ((restoreTriggers.single['sql'] as String?) ?? '');
+    if (restoreSql.isNotEmpty && !restoreSql.contains("'CANCEL'")) {
+      await db.execute(
+        'DROP TRIGGER IF EXISTS stock_movements_restore_requires_deduction',
+      );
+      await db.execute('''
+        CREATE TRIGGER stock_movements_restore_requires_deduction
+        BEFORE INSERT ON stock_movements
+        WHEN NEW.kind = 'VOID_RESTORATION'
+          AND NOT EXISTS (
+          SELECT 1 FROM stock_movements deduction
+          WHERE deduction.sale_item_id = NEW.sale_item_id
+            AND deduction.kind = 'SALE_DEDUCTION'
+            AND deduction.sale_id = NEW.sale_id
+            AND deduction.store_id = NEW.store_id
+            AND deduction.product_id = NEW.product_id
+            AND (
+              deduction.quantity_milliunits = NEW.quantity_milliunits
+              OR deduction.quantity_milliunits = NEW.quantity_milliunits
+                + COALESCE((
+                  SELECT SUM(c.quantity_milliunits) FROM sale_pickups c
+                  WHERE c.sale_item_id = NEW.sale_item_id
+                    AND c.kind = 'CANCEL'
+                ), 0)
+            )
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'A void restoration requires its original deduction.');
+        END
+      ''');
+    }
   }
 
   /// Schema v45 (cost foundation): additive cost columns plus the one-time

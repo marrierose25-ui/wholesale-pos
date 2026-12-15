@@ -38,6 +38,27 @@ class CloudSaleRepository implements SaleRepository {
         'sale': sale.toMap(),
         'items': sale.items.map((item) => item.toMap()).toList(),
         'payments': sale.payments.map((p) => p.toMap()).toList(),
+        // F1: initial take-now quantities ride with create_sale so the sale,
+        // stock deduction and pickup ledger commit in one server transaction.
+        'initial_pickups': sale.collectLater
+            ? [
+                for (final item in sale.items)
+                  if ((item.takeNowBillingMilliunits ??
+                              item.billingQuantityMilliunits ??
+                              0) >
+                          0)
+                    {
+                      'sale_item_id': item.id,
+                      'quantity_milliunits': CollectLaterMath.takeNowMilliunits(
+                        takeNowBillingMilliunits:
+                            item.takeNowBillingMilliunits ??
+                                item.billingQuantityMilliunits ??
+                                0,
+                        unitFactorMilliunits: item.unitFactorMilliunits,
+                      ),
+                    },
+              ]
+            : const [],
       });
     } on CloudApiTimeoutException {
       // The server may have booked the sale before the connection dropped.

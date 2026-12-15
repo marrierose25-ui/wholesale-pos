@@ -21,7 +21,7 @@ export async function listStores(db: any, ctx: Ctx, _body: any) {
 
 export async function listSellableStores(db: any, ctx: Ctx, _body: any) {
   const { data, error } = await db.from("stores")
-    .select("id, name")
+    .select("id, name, auto_picklist")
     .eq("customer_id", ctx.customerId)
     .eq("pos_direct_deduction", true)
     .is("deleted_at", null)
@@ -29,7 +29,11 @@ export async function listSellableStores(db: any, ctx: Ctx, _body: any) {
   if (error) throw new Error(error.message);
   return json({
     ok: true,
-    stores: (data ?? []).map((row: any) => ({ id: row.id, name: row.name })),
+    stores: (data ?? []).map((row: any) => ({
+      id: row.id,
+      name: row.name,
+      auto_picklist: row.auto_picklist === true,
+    })),
   });
 }
 

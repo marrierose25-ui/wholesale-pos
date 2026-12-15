@@ -20,6 +20,10 @@ class RegisterScreen extends StatefulWidget {
   final User currentUser;
   final ShiftRepository shiftRepository;
   final SaleRepository saleRepository;
+
+  /// Collect-later ledger — lets a collect-later receipt show its
+  /// collected / waiting / cancelled quantities per line.
+  final PickupRepository? pickupRepository;
   final VoidCallback onShiftUpdated;
 
   const RegisterScreen({
@@ -27,6 +31,7 @@ class RegisterScreen extends StatefulWidget {
     required this.currentUser,
     required this.shiftRepository,
     required this.saleRepository,
+    this.pickupRepository,
     required this.onShiftUpdated,
   });
 
@@ -297,6 +302,7 @@ class RegisterScreenState extends State<RegisterScreen> {
           builder: (_) => RegisterHistoryScreen(
             shiftRepository: widget.shiftRepository,
             saleRepository: widget.saleRepository,
+            pickupRepository: widget.pickupRepository,
             currentUser: widget.currentUser,
           ),
         ),

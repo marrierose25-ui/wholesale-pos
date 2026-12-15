@@ -1,0 +1,150 @@
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/pos_core.dart';
+
+import '../../api/cloud_api_client.dart';
+
+/// Web/PWA [PickupRepository]. The tenant and actor come from the session, so
+/// the userId arguments exist only for native parity and are never trusted by
+/// pos-api.
+class CloudPickupRepository implements PickupRepository {
+  final CloudApiClient _api;
+
+  CloudPickupRepository(this._api);
+
+  static int _int(Object? value) => (value as num?)?.toInt() ?? 0;
+
+  @override
+  Future<List<WaitingPickupOrder>> listWaiting({String? search}) async {
+    final json = await _api.call('list_waiting_pickups', {
+      if (search != null && search.isNotEmpty) 'search': search,
+    });
+    final orders = json['orders'];
+    if (orders is! List) return const [];
+    return [
+      for (final order in orders)
+        WaitingPickupOrder(
+          saleId: order['sale_id'] as String,
+          receiptNumber: order['receipt_number'] as String,
+          customerName: order['customer_name'] as String? ?? 'Walk-in customer',
+          customerId: order['customer_id'] as String?,
+          saleDate: DateTime.parse(order['sale_date'] as String),
+          waitingItemCount: _int(order['waiting_item_count']),
+          lines: [
+            for (final line in (order['lines'] as List? ?? const []))
+              WaitingPickupLine(
+                saleItemId: line['sale_item_id'] as String,
+                productName: line['product_name'] as String,
+                orderedMilliunits: _int(line['ordered_milliunits']),
+                collectedMilliunits: _int(line['collected_milliunits']),
+                cancelledMilliunits: _int(line['cancelled_milliunits']),
+                waitingMilliunits: _int(line['waiting_milliunits']),
+                unitFactorMilliunits: line['unit_factor_milliunits'] == null
+                    ? null
+                    : _int(line['unit_factor_milliunits']),
+                revenueMinorUnits: _int(line['revenue_minor_units']),
+              ),
+          ],
+        ),
+    ];
+  }
+
+  @override
+  Future<void> recordPickup({
+    required String saleId,
+    required Map<String, int> quantitiesMilliunits,
+    required String userId,
+  }) async {
+    await _api.call('record_pickup', {
+      'sale_id': saleId,
+      'lines': [
+        for (final entry in quantitiesMilliunits.entries)
+          {'sale_item_id': entry.key, 'quantity_milliunits': entry.value},
+      ],
+    });
+  }
+
+  @override
+  Future<int> cancelRemainder({
+    required String saleId,
+    required Map<String, int> cancelMilliunits,
+    required String refundMethod,
+    required String userId,
+  }) async {
+    final json = await _api.call('cancel_pickup_remainder', {
+      'sale_id': saleId,
+      'refund_method': refundMethod,
+      'lines': [
+        for (final entry in cancelMilliunits.entries)
+          {'sale_item_id': entry.key, 'quantity_milliunits': entry.value},
+      ],
+    });
+    return _int(json['refund_minor']);
+  }
+
+  @override
+  Future<SwapResult> swap({
+    required String saleId,
+    required Map<String, int> cancelMilliunits,
+    required Sale newSale,
+    required String userId,
+  }) async {
+    final json = await _api.call('swap_collect_later', {
+      'sale_id': saleId,
+      'cancel_lines': [
+        for (final entry in cancelMilliunits.entries)
+          {'sale_item_id': entry.key, 'quantity_milliunits': entry.value},
+      ],
+      'new_sale': {
+        'sale': newSale.toMap(),
+        'items': newSale.items.map((item) => item.toMap()).toList(),
+        'payments': newSale.payments.map((p) => p.toMap()).toList(),
+      },
+      // The replacement is collect-later, so its take-now quantities become
+      // PICKUP rows inside the same server transaction — computed exactly
+      // like CloudSaleRepository.saveSale's initial_pickups.
+      'initial_pickups': [
+        for (final item in newSale.items)
+          if ((item.takeNowBillingMilliunits ??
+                      item.billingQuantityMilliunits ??
+                      0) >
+                  0)
+            {
+              'sale_item_id': item.id,
+              'quantity_milliunits': CollectLaterMath.takeNowMilliunits(
+                takeNowBillingMilliunits: item.takeNowBillingMilliunits ??
+                    item.billingQuantityMilliunits ??
+                    0,
+                unitFactorMilliunits: item.unitFactorMilliunits,
+              ),
+            },
+      ],
+    });
+    return SwapResult(
+      refundMinor: _int(json['refund_minor']),
+      newSaleId: json['new_sale_id'] as String,
+      newReceiptNumber: json['new_receipt_number'] as String,
+    );
+  }
+
+  @override
+  Future<List<PickupHistoryRow>> listHistory({required String saleId}) async {
+    final json = await _api.call('pickup_history', {'sale_id': saleId});
+    final rows = json['rows'];
+    if (rows is! List) return const [];
+    return [
+      for (final row in rows)
+        PickupHistoryRow(
+          id: row['id'] as String,
+          saleItemId: row['sale_item_id'] as String? ?? '',
+          kind: row['kind'] as String,
+          quantityMilliunits: _int(row['quantity_milliunits']),
+          refundMinorUnits: _int(row['refund_minor_units']),
+          refundMethod: row['refund_method'] as String?,
+          createdBy: row['created_by'] as String,
+          actorName: row['actor_name'] as String?,
+          createdAt: DateTime.parse(row['created_at'] as String),
+          note: row['note'] as String?,
+        ),
+    ];
+  }
+}

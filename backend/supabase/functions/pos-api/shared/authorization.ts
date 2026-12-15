@@ -19,6 +19,8 @@ const FEATURE_KEYS = new Set([
   // Cost/profit visibility inside inventory surfaces — a data-visibility
   // tick, never an action gate and never a nav destination.
   "cost_profit",
+  // F1 collect-later ledger and Pickups screen.
+  "pickups",
 ]);
 
 // Permanently owner-only: a feature tick NEVER grants these. Money-integrity
@@ -54,6 +56,9 @@ const OWNER_ONLY = new Set([
   "list_devices",
   "deactivate_device",
   "reactivate_device",
+  // F1: cancelling and swapping collect-later sales moves stock and money.
+  "cancel_pickup_remainder",
+  "swap_collect_later",
 ]);
 
 // The cost_profit reports need BOTH ticks, which no OTHER entry can express:
@@ -85,6 +90,11 @@ const ACTION_FEATURES: Record<string, string[]> = {
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
   get_sale: ["pos"],
+  // F1 collect-later ledger: cashiers with the Pickups tick may record what
+  // a customer collected; cancellation/swap are owner-only above.
+  list_waiting_pickups: ["pickups"],
+  record_pickup: ["pickups"],
+  pickup_history: ["pickups"],
   // Customer credit: the directory and the repayment ledger ride the same
   // till permission as the loan sales that create the debt.
   list_credit_customers: ["pos"],

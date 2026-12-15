@@ -1,7 +1,9 @@
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/sales.dart';
 import 'package:pos_core/warehouse.dart';
 
 class SqflitePicklistRepository implements PicklistRepository {
@@ -422,6 +424,93 @@ class SqflitePicklistRepository implements PicklistRepository {
       );
       if (itemRows.isEmpty) throw Exception('Item not found.');
       final requested = (itemRows.first['requested_qty'] as num?)?.toInt() ?? 0;
+      final saleItemId = itemRows.first['sale_item_id'] as String?;
+
+      // F1: ticking an auto-picklist line means the customer collected that
+      // quantity. Write a PICKUP row in the same transaction. Unticking a line
+      // that has already been collected is refused — the ledger is append-only.
+      if (saleItemId != null && saleItemId.isNotEmpty) {
+        final existing = await txn.query(
+          'sale_pickups',
+          columns: ['id'],
+          where: 'sale_item_id = ? AND kind = ?',
+          whereArgs: [saleItemId, 'PICKUP'],
+          limit: 1,
+        );
+        if (!isTaken && existing.isNotEmpty) {
+          throw Exception(
+            'This line was already collected; record a cancellation instead.',
+          );
+        }
+        if (isTaken && existing.isEmpty) {
+          // TASK-4.3: taking the line records a PICKUP for the sale line's
+          // WAITING quantity — ordered minus what earlier PICKUP/CANCEL rows
+          // already settled — in the line's smallest unit, the same figure
+          // the Pickups screen shows.
+          final lineRows = await txn.query(
+            'sale_items',
+            columns: [
+              'sale_id',
+              'billing_quantity_milliunits',
+              'unit_factor_milliunits',
+            ],
+            where: 'id = ?',
+            whereArgs: [saleItemId],
+            limit: 1,
+          );
+          final header = await txn.query(
+            'picklists',
+            columns: ['created_by'],
+            where: 'id = ?',
+            whereArgs: [picklistId],
+            limit: 1,
+          );
+          if (lineRows.isNotEmpty && header.isNotEmpty) {
+            final line = lineRows.first;
+            final ordered = CollectLaterMath.lineOutMilliunits(
+              billingQuantityMilliunits:
+                  (line['billing_quantity_milliunits'] as num?)?.toInt(),
+              unitFactorMilliunits:
+                  (line['unit_factor_milliunits'] as num?)?.toInt(),
+            );
+            final usedRows = await txn.rawQuery(
+              "SELECT COALESCE(SUM(quantity_milliunits), 0) AS used "
+              "FROM sale_pickups WHERE sale_item_id = ?",
+              [saleItemId],
+            );
+            final used = (usedRows.first['used'] as num?)?.toInt() ?? 0;
+            final waiting = CollectLaterMath.waitingMilliunits(
+              lineOutMilliunits: ordered,
+              collectedMilliunits: used,
+              cancelledMilliunits: 0,
+            );
+            if (waiting > 0) {
+              final pickupId = const Uuid().v4();
+              await txn.insert('sale_pickups', {
+                'id': pickupId,
+                'sale_id': line['sale_id'],
+                'sale_item_id': saleItemId,
+                'kind': 'PICKUP',
+                'quantity_milliunits': waiting,
+                'created_by': header.first['created_by'],
+                'created_at': DateTime.now().toIso8601String(),
+              });
+              final pickupRow = await txn.query(
+                'sale_pickups',
+                where: 'id = ?',
+                whereArgs: [pickupId],
+                limit: 1,
+              );
+              await SyncOutbox.upsertRow(
+                txn,
+                entityType: SyncEntities.salePickup,
+                entityId: pickupId,
+                row: pickupRow.first,
+              );
+            }
+          }
+        }
+      }
 
       final nowText = DateTime.now().toIso8601String();
       await txn.update(

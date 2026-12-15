@@ -217,7 +217,11 @@ Deno.test("POS-only user can list explicitly sellable stores", async () => {
   const db = createMockDb(baseSeed());
   const result = await call(db, "list_sellable_stores");
   assertEquals(result.status, 200);
-  assertEquals(result.json.stores, [{ id: "direct", name: "Direct Store" }]);
+  assertEquals(result.json.stores, [{
+    id: "direct",
+    name: "Direct Store",
+    auto_picklist: true,
+  }]);
 });
 
 Deno.test("legacy POS product list hides purchase price", async () => {

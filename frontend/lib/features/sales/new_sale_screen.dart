@@ -46,6 +46,12 @@ class NewSaleScreen extends StatefulWidget {
   /// and nudge sync.
   final VoidCallback? onDataChanged;
 
+  /// F1 swap mode: set when this checkout replaces the waiting remainder of
+  /// an earlier collect-later sale. Posting calls
+  /// [SaleSwapRequest.pickups].swap instead of
+  /// [SaleRepository.saveSale].
+  final SaleSwapRequest? swap;
+
   const NewSaleScreen({
     super.key,
     required this.saleRepository,
@@ -55,6 +61,7 @@ class NewSaleScreen extends StatefulWidget {
     required this.deviceId,
     required this.currentUser,
     this.onDataChanged,
+    this.swap,
   });
 
   @override
@@ -123,6 +130,35 @@ class _SaleLine {
   }
 }
 
+/// F1 swap checkout context: everything [NewSaleScreen] needs to replace
+/// the waiting remainder of an earlier collect-later sale atomically.
+class SaleSwapRequest {
+  /// The waiting collect-later sale being swapped out of.
+  final String saleId;
+
+  /// sale_item_id → quantity to cancel, in each line's SMALLEST unit
+  /// (milliunits) — the same unit the pickups ledger stores.
+  final Map<String, int> cancelMilliunits;
+
+  /// The refund the cancellation returns — pre-fills the CASH tender.
+  final int refundMinor;
+
+  /// The customer the replacement must stay booked against.
+  final String customerId;
+  final String customerName;
+
+  final PickupRepository pickups;
+
+  const SaleSwapRequest({
+    required this.saleId,
+    required this.cancelMilliunits,
+    required this.refundMinor,
+    required this.customerId,
+    required this.customerName,
+    required this.pickups,
+  });
+}
+
 /// One validated line ready to post.
 class _ReviewLine {
   final _SaleLine row;
@@ -163,6 +199,11 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   final _cashController = TextEditingController();
   final _bankController = TextEditingController();
 
+  /// F1: when on, each line gets a "Take now" quantity and the sale is saved
+  /// collect_later with the remainder waiting in sale_pickups.
+  bool _collectLater = false;
+  final List<TextEditingController> _takeNowControllers = [];
+
   /// The directory customer every sale is booked against. Required on
   /// every sale — walk-in sales use the seeded [walkInCustomerId] record.
   PosCustomer? _creditCustomer;
@@ -177,6 +218,13 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   @override
   void initState() {
     super.initState();
+    final swap = widget.swap;
+    if (swap != null) {
+      // A swap replacement is always collect-later and its CASH tender
+      // starts at the refund being swapped out (TASK-4.0 clarification 2d).
+      _collectLater = true;
+      _cashController.text = MoneyUtils.minorUnitsToString(swap.refundMinor);
+    }
     _loadStores();
     _loadCreditCustomers();
   }
@@ -210,7 +258,20 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       setState(() {
         _creditCustomers = customers;
         _creditCustomersLoaded = true;
-        _creditCustomer ??= _preferredCustomer(customers);
+        final swap = widget.swap;
+        if (swap != null) {
+          // A swap keeps the original sale's customer — locked, not picked.
+          final matches = customers.where((c) => c.id == swap.customerId);
+          _creditCustomer = matches.isEmpty
+              ? PosCustomer(
+                  id: swap.customerId,
+                  name: swap.customerName,
+                  createdAt: _epochDate,
+                )
+              : matches.first;
+        } else {
+          _creditCustomer ??= _preferredCustomer(customers);
+        }
       });
     } catch (_) {
       // The picker shows an empty list; posting stays disabled because
@@ -349,6 +410,9 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     _reasonController.dispose();
     _cashController.dispose();
     _bankController.dispose();
+    for (final controller in _takeNowControllers) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -505,14 +569,33 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     return MoneyUtils.stringToMinorUnits(text);
   }
 
+  /// F1: an auto-picklist store always sells collect-later — the warehouse
+  /// picks first and ticking the picklist records the PICKUP, so nothing is
+  /// taken at the counter (TASK-4.3).
+  bool get _autoPicklistStore => _store?.autoPicklist ?? false;
+  bool get _effectiveCollectLater => _collectLater || _autoPicklistStore;
+
   /// The loan remainder: total minus cash minus bank. Null when the tenders
-  /// overpay the bill or a field does not parse.
+  /// overpay the bill or a field does not parse. A swap replacement may
+  /// over-tender on purpose — the excess goes back to the customer out of
+  /// the same refund — so there the remainder clamps to 0 and the give-back
+  /// shows separately.
   int? get _loanRemainder {
     final cash = _cashTender;
     final bank = _bankTender;
     if (cash == null || bank == null) return null;
     final loan = _grandTotal - cash - bank;
-    return loan < 0 ? null : loan;
+    if (loan < 0) return widget.swap == null ? null : 0;
+    return loan;
+  }
+
+  /// Swap give-back: tendered cash+bank beyond the replacement total, in
+  /// minor units. Always 0 outside swap mode.
+  int get _swapGiveBack {
+    if (widget.swap == null) return 0;
+    final collected = (_cashTender ?? 0) + (_bankTender ?? 0);
+    final diff = collected - _grandTotal;
+    return diff > 0 ? diff : 0;
   }
 
   /// Step 0 → 1 gate: a store, a valid cart and a directory customer must
@@ -528,9 +611,67 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         r.lines.isNotEmpty;
   }
 
+  /// Take-now is entered in the line's billing unit, 0..line quantity.
+  int? _takeNowMilliunits(int index) {
+    if (index >= _review.lines.length) return null;
+    final text = _takeNowControllers[index].text.trim();
+    if (text.isEmpty) return _review.lines[index].quantityMilliunits;
+    return MoneyUtils.stringToMilliunits(text);
+  }
+
+  bool get _takeNowValid {
+    if (!_effectiveCollectLater || _autoPicklistStore) return true;
+    for (var i = 0; i < _review.lines.length; i++) {
+      final take = _takeNowMilliunits(i);
+      final lineQty = _review.lines[i].quantityMilliunits;
+      if (take == null || take < 0 || take > lineQty) return false;
+    }
+    return true;
+  }
+
+  /// Take-now starts at 0 for a swap replacement (the customer is trading
+  /// the waiting remainder, not collecting it now) and for an auto-picklist
+  /// store (the warehouse has not picked yet); otherwise the full line.
+  int _takeNowDefault(int index) {
+    if (widget.swap != null || _autoPicklistStore) return 0;
+    return _review.lines[index].quantityMilliunits;
+  }
+
+  void _syncTakeNowControllers() {
+    while (_takeNowControllers.length < _review.lines.length) {
+      final index = _takeNowControllers.length;
+      _takeNowControllers.add(
+        TextEditingController(
+          text: MoneyUtils.milliunitsToString(_takeNowDefault(index)),
+        ),
+      );
+    }
+    if (_takeNowControllers.length > _review.lines.length) {
+      _takeNowControllers
+          .sublist(_review.lines.length)
+          .map((c) => c.dispose())
+          .toList();
+      _takeNowControllers.removeRange(
+        _review.lines.length,
+        _takeNowControllers.length,
+      );
+    }
+  }
+
+  void _enterPaymentStep() {
+    _syncTakeNowControllers();
+    setState(() => _step = 1);
+  }
+
   bool get _canPost {
     final reason = _reasonController.text.trim();
-    return _canNext && _loanRemainder != null && reason.isNotEmpty;
+    return _canNext &&
+        _loanRemainder != null &&
+        reason.isNotEmpty &&
+        _takeNowValid &&
+        // A swap give-back is cash coming out of the refund; the bank
+        // tender alone can never exceed the replacement total.
+        (_swapGiveBack == 0 || (_bankTender ?? 0) <= _grandTotal);
   }
 
   Future<void> _post() async {
@@ -563,6 +704,9 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
             final line = review.lines[i];
             final match = line.row.match!;
             final quantityMilliunits = line.quantityMilliunits;
+            final takeNow = _effectiveCollectLater
+                ? (_autoPicklistStore ? 0 : _takeNowMilliunits(i))
+                : null;
             final billingUnit = line.row.billingUnit;
             final quantityText = billingUnit.isEmpty
                 ? MoneyUtils.milliunitsToString(quantityMilliunits)
@@ -578,6 +722,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
               quantityText: quantityText,
               billingQuantityMilliunits: quantityMilliunits,
               unitFactorMilliunits: line.row.unitFactorMilliunits,
+              takeNowBillingMilliunits: takeNow,
               lineDiscountMinorUnits: 0,
               lineTotalMinorUnits: line.totalMinorUnits,
               // The reason/reference rides on the first line's notes — the
@@ -588,55 +733,82 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
           }(),
       ];
       final total = _grandTotal;
+      final giveBack = _swapGiveBack;
+      // Payment rows always allocate exactly the total. A swap give-back
+      // tenders more than the replacement costs, so the cash allocation is
+      // capped at what the total still needs and the header records the
+      // tendered amount plus the change — the same contract a plain CASH
+      // sale uses.
+      // _canPost guarantees bank <= total whenever giveBack > 0.
+      final cashPay = giveBack > 0 ? total - bank : cash;
+      final bankPay = bank;
+      final loanPay = giveBack > 0 ? 0 : loan;
       final salePayments = <SalePayment>[
-        if (cash > 0)
+        if (cashPay > 0)
           SalePayment(
             id: _uuid.v4(),
             saleId: saleId,
             method: 'CASH',
-            amountMinorUnits: cash,
+            amountMinorUnits: cashPay,
             createdAt: now,
           ),
-        if (bank > 0)
+        if (bankPay > 0)
           SalePayment(
             id: _uuid.v4(),
             saleId: saleId,
             method: 'BANK',
-            amountMinorUnits: bank,
+            amountMinorUnits: bankPay,
             createdAt: now,
           ),
-        if (loan > 0)
+        if (loanPay > 0)
           SalePayment(
             id: _uuid.v4(),
             saleId: saleId,
             method: 'LOAN',
-            amountMinorUnits: loan,
+            amountMinorUnits: loanPay,
             createdAt: now,
           ),
       ];
       final method = deriveSalePaymentMethod(salePayments);
-      await widget.saleRepository.saveSale(
-        Sale(
-          id: saleId,
-          receiptNumber: receiptNumber,
-          cashierId: widget.currentUser.id,
-          deviceId: widget.deviceId,
-          shiftId: shift.id,
-          customerName: _creditCustomer?.name ?? '',
-          customerId: _creditCustomer?.id,
-          paymentMethod: method,
-          subtotalMinorUnits: total,
-          discountMinorUnits: 0,
-          totalMinorUnits: total,
-          // Header contract: MIXED records the collected cash+bank with no
-          // change; every other method settles for the full total.
-          amountPaidMinorUnits: method == 'MIXED' ? cash + bank : total,
-          changeMinorUnits: 0,
-          createdAt: now,
-          items: items,
-          payments: salePayments,
-        ),
+      final swapReq = widget.swap;
+      final sale = Sale(
+        id: saleId,
+        receiptNumber: receiptNumber,
+        cashierId: widget.currentUser.id,
+        deviceId: widget.deviceId,
+        shiftId: shift.id,
+        // A swap keeps the original sale's customer verbatim — the repo
+        // refuses a replacement booked against anybody else.
+        customerName: swapReq?.customerName ?? _creditCustomer?.name ?? '',
+        customerId: swapReq?.customerId ?? _creditCustomer?.id,
+        paymentMethod: method,
+        collectLater: _effectiveCollectLater,
+        subtotalMinorUnits: total,
+        discountMinorUnits: 0,
+        totalMinorUnits: total,
+        // Header contract: MIXED records the collected cash+bank with no
+        // change; CASH records the tendered amount with the give-back as
+        // change; every other method settles for the full total.
+        amountPaidMinorUnits: method == 'MIXED'
+            ? cashPay + bankPay
+            : method == 'CASH' && giveBack > 0
+            ? cash + bank
+            : total,
+        changeMinorUnits: method == 'CASH' && giveBack > 0 ? giveBack : 0,
+        createdAt: now,
+        items: items,
+        payments: salePayments,
       );
+      if (swapReq != null) {
+        await swapReq.pickups.swap(
+          saleId: swapReq.saleId,
+          cancelMilliunits: swapReq.cancelMilliunits,
+          newSale: sale,
+          userId: widget.currentUser.id,
+        );
+      } else {
+        await widget.saleRepository.saveSale(sale);
+      }
       widget.onDataChanged?.call();
       if (mounted) {
         Navigator.of(context).pop((receiptNumber, null));
@@ -815,6 +987,8 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                 ] else ...[
                   _sectionLabel('Payment'),
                   _paymentSplit(),
+                  const SizedBox(height: 12),
+                  _collectLaterSection(review),
                   const SizedBox(height: 16),
                   _sectionLabel('Reason / Reference'),
                   TextField(
@@ -1420,7 +1594,9 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     final repo = widget.creditRepository;
     return Builder(
       builder: (anchorContext) => InkWell(
-        onTap: repo == null ? null : () => _pickCreditCustomer(anchorContext),
+        onTap: repo == null || widget.swap != null
+            ? null
+            : () => _pickCreditCustomer(anchorContext),
         borderRadius: BorderRadius.circular(AppDesign.radiusCard),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -1467,6 +1643,62 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _collectLaterSection(
+    ({List<_ReviewLine> lines, String? invalidReason}) review,
+  ) {
+    final locked = _autoPicklistStore || widget.swap != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _effectiveCollectLater,
+          title: Text(
+            'Collect later',
+            style: TextStyle(color: AppDesign.textHi, fontSize: 14),
+          ),
+          onChanged: locked
+              ? null
+              : (value) {
+                  setState(() {
+                    _collectLater = value;
+                    if (value) _syncTakeNowControllers();
+                    _error = null;
+                  });
+                },
+        ),
+        if (_autoPicklistStore)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'This store is picked by the warehouse: the sale is '
+              'collect-later and ticking the picklist records the pickup.',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 11),
+            ),
+          ),
+        if (_effectiveCollectLater) ...[
+          for (var i = 0; i < review.lines.length; i++) ...[
+            Text(
+              'Take now — ${review.lines[i].row.product?.name ?? 'Line ${i + 1}'} '
+              '(${review.lines[i].row.billingUnit})',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _takeNowControllers[i],
+              enabled: !_autoPicklistStore,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              style: TextStyle(color: AppDesign.textHi, fontSize: 14),
+              decoration: purchasingInputDecoration('Take now'),
+              onChanged: (_) => setState(() => _error = null),
+            ),
+            const SizedBox(height: 10),
+          ],
+        ],
+      ],
     );
   }
 
@@ -1563,6 +1795,21 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
               style: TextStyle(color: AppDesign.textLo, fontSize: 11),
             ),
           ),
+        if (widget.swap != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              _swapGiveBack > 0
+                  ? 'The refund exceeds this sale — give back '
+                        '${MoneyUtils.formatBr(_swapGiveBack)}.'
+                  : 'Difference to settle: '
+                        '${MoneyUtils.formatBr(
+                          _grandTotal -
+                              ((_cashTender ?? 0) + (_bankTender ?? 0)),
+                        )}.',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 11),
+            ),
+          ),
       ],
     );
   }
@@ -1649,7 +1896,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                   ),
                 ),
                 onPressed: enabled
-                    ? (onPaymentStep ? _post : () => setState(() => _step = 1))
+                    ? (onPaymentStep ? _post : _enterPaymentStep)
                     : null,
                 child: _busy
                     ? const CupertinoActivityIndicator()

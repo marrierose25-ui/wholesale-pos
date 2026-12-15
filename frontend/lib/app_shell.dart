@@ -19,10 +19,12 @@ import 'features/credit/credit_screen.dart' as credit_screen;
 import 'features/customers/customers_screen.dart' as customers_screen;
 import 'features/register/register_screen.dart';
 import 'features/reports/reports_screen.dart';
+import 'features/sales/new_sale_screen.dart';
 import 'features/sales/sales_screen.dart';
 import 'features/users/user_management_screen.dart';
 import 'features/audit/audit_log_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
+import 'features/pickups/pickups_screen.dart' as pickups_ui;
 
 /// The adaptive, storage-agnostic application shell shared by the native and
 /// web builds. It owns only theming + the auth gate + the navigation layout;
@@ -302,6 +304,9 @@ class _MainScaffoldState extends State<MainScaffold>
       GlobalKey<inventory_ui.InventoryScreenState>();
   final GlobalKey<purchased_ui.PurchasedScreenState> _purchasedKey =
       GlobalKey<purchased_ui.PurchasedScreenState>();
+  // The Pickups screen owns its own refresh after a detail write; an untyped
+  // key is enough to keep the instance stable across tab rebuilds.
+  final GlobalKey _pickupsKey = GlobalKey();
 
   /// Drives the quick fade-in that plays whenever a tab becomes visible.
   late final AnimationController _tabFadeController = AnimationController(
@@ -467,6 +472,49 @@ class _MainScaffoldState extends State<MainScaffold>
     }
   }
 
+  /// The Pickups screen's owner-only swap entry: opens the sale checkout in
+  /// swap mode against the waiting order. Returns null-safe no-op pieces are
+  /// checked inside — a backend without the checkout deps just explains.
+  pickups_ui.PickupSwapLauncher _pickupSwapLauncher(
+    AppBackend backend,
+    User user,
+  ) {
+    return (ctx, {required order, required cancelMilliunits, required refundMinor}) async {
+      final inventory = backend.posInventory;
+      final credit = backend.credit;
+      final pickups = backend.pickups;
+      if (inventory == null || credit == null || pickups == null) {
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          const SnackBar(
+            content: Text('Swap checkout is unavailable on this device.'),
+          ),
+        );
+        return;
+      }
+      final result = await Navigator.of(ctx).push<(String, String?)>(
+        MaterialPageRoute<(String, String?)>(
+          builder: (_) => NewSaleScreen(
+            saleRepository: backend.sales,
+            shiftRepository: backend.shifts,
+            inventoryRepository: inventory,
+            creditRepository: credit,
+            deviceId: backend.deviceId,
+            currentUser: user,
+            swap: SaleSwapRequest(
+              saleId: order.saleId,
+              cancelMilliunits: cancelMilliunits,
+              refundMinor: refundMinor,
+              customerId: order.customerId ?? '',
+              customerName: order.customerName,
+              pickups: pickups,
+            ),
+          ),
+        ),
+      );
+      if (result != null) _refreshDataScreens();
+    };
+  }
+
   /// Single funnel for every tab change: switch, then silently re-pull that
   /// screen's data so it is never stale when landed on.
   void _selectTab(int index) {
@@ -520,6 +568,7 @@ class _MainScaffoldState extends State<MainScaffold>
       currentUser: user,
       shiftRepository: backend.shifts,
       saleRepository: backend.sales,
+      pickupRepository: backend.pickups,
     );
     final settingsScreen = backend.settingsScreen(
       currentUser: user,
@@ -546,9 +595,14 @@ class _MainScaffoldState extends State<MainScaffold>
         reporting: backend.reporting,
         creditRepository: backend.credit,
         stockOperationsRepository: backend.stockOperations,
+        pickupRepository: backend.pickups,
         currentUser: user,
         onOpenInventory: () {
           final idx = _navFeatureKeys.indexOf('inventory');
+          if (idx >= 0) _selectTab(idx);
+        },
+        onOpenPickups: () {
+          final idx = _navFeatureKeys.indexOf('pickups');
           if (idx >= 0) _selectTab(idx);
         },
       ),
@@ -660,6 +714,24 @@ class _MainScaffoldState extends State<MainScaffold>
             productImageRepository: backend.productImages,
             purchaseOrderRepository: backend.purchaseOrders,
             directPurchaseRepository: backend.directPurchases,
+          ),
+        ),
+      );
+    }
+    final pickups = backend.pickups;
+    if (pickups != null && user.can('pickups')) {
+      final def = kFeatures.firstWhere((f) => f.key == 'pickups');
+      entries.add(
+        _ShellDestination(
+          'pickups',
+          def.label,
+          def.icon,
+          pickups_ui.PickupsScreen(
+            key: _pickupsKey,
+            repository: pickups,
+            currentUser: user,
+            onDataChanged: _refreshDataScreens,
+            swapLauncher: _pickupSwapLauncher(backend, user),
           ),
         ),
       );

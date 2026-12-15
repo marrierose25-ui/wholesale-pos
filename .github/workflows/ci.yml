@@ -374,3 +374,12 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/reporting_pnl/reporting_pnl_test.sql
+      # F1 collect-later: pushed sale_pickup apply, record/cancel/swap RPCs,
+      # owner/tenant/feature refusals, D-LOAN/D-VOID/D-SWAP/D-REPORT numbers.
+      - name: Collect-later SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/collect_later/collect_later_test.sql

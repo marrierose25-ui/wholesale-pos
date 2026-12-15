@@ -25,6 +25,7 @@ import 'package:wholesale_pos_app/features/inventory/product_wizard_v2.dart';
 import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/stock_operations_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
+import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
 import 'package:wholesale_pos_app/features/purchasing/new_purchase_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_history_screen.dart';
 import 'package:wholesale_pos_app/features/sales/new_sale_screen.dart';
@@ -52,6 +53,7 @@ void main() {
   late Product product;
   late Picklist picklist;
   late List<Store> stores;
+  late WaitingPickupOrder pickupOrder;
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
@@ -161,6 +163,42 @@ void main() {
       ),
     );
 
+    // A collect-later sale with nothing taken yet, so the Pickups screens
+    // render a populated waiting order at every matrix size.
+    await SqfliteSaleRepository(db).saveSale(
+      Sale(
+        id: 'sale-cl',
+        receiptNumber: 'REC-000000002',
+        cashierId: 'u-owner',
+        deviceId: 'test-device',
+        shiftId: 'shift-1',
+        customerName: 'Abebe Kebede Wholesale Merchant and Sons PLC',
+        customerId: 'cust-1',
+        paymentMethod: 'LOAN',
+        collectLater: true,
+        subtotalMinorUnits: 617283945,
+        discountMinorUnits: 0,
+        totalMinorUnits: 617283945,
+        amountPaidMinorUnits: 617283945,
+        changeMinorUnits: 0,
+        createdAt: DateTime.now(),
+        items: [
+          SaleItem(
+            id: 'item-cl',
+            saleId: 'sale-cl',
+            productId: 'prod-1',
+            stockStoreId: 'store-1',
+            productNameSnapshot: _longName,
+            unitPriceSnapshotMinorUnits: 123456789,
+            quantityText: '5',
+            billingQuantityMilliunits: 5000,
+            lineTotalMinorUnits: 617283945,
+            takeNowBillingMilliunits: 0,
+          ),
+        ],
+      ),
+    );
+
     final suppliers = SqfliteSupplierRepository(db);
     final supplier = await suppliers.createSupplier(
       name: 'Ethiopian Sugar Corporation Import and Distribution',
@@ -224,6 +262,7 @@ void main() {
 
     product = (await SqfliteProductRepository(db).getById('prod-1'))!;
     stores = await SqfliteInventoryRepository(db).getStores();
+    pickupOrder = (await SqflitePickupRepository(db).listWaiting()).single;
     picklist = Picklist.fromMap(
       (await db.query(
         'picklists',
@@ -323,6 +362,27 @@ void main() {
     'Finance recycle bin': () => FinanceRecycleBinScreen(
       financeRepository: SqfliteFinanceRepository(db),
       currentUser: owner,
+    ),
+    'Pickups': () => PickupsScreen(
+      repository: SqflitePickupRepository(db),
+      currentUser: owner,
+      swapLauncher: (
+        _, {
+        required order,
+        required cancelMilliunits,
+        required refundMinor,
+      }) async {},
+    ),
+    'Pickup detail': () => PickupDetailScreen(
+      order: pickupOrder,
+      repository: SqflitePickupRepository(db),
+      currentUser: owner,
+      swapLauncher: (
+        _, {
+        required order,
+        required cancelMilliunits,
+        required refundMinor,
+      }) async {},
     ),
     'Picklist detail': () => PicklistDetailScreen(
       repository: SqflitePicklistRepository(db),

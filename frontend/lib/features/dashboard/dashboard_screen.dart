@@ -36,6 +36,11 @@ class DashboardScreen extends StatefulWidget {
   /// is tapped.
   final VoidCallback? onOpenInventory;
 
+  /// Phase 4: enables the "Waiting pickup" tile when the backend exposes the
+  /// collect-later ledger and the account holds the `pickups` tick.
+  final PickupRepository? pickupRepository;
+  final VoidCallback? onOpenPickups;
+
   const DashboardScreen({
     super.key,
     required this.saleRepository,
@@ -44,6 +49,8 @@ class DashboardScreen extends StatefulWidget {
     this.creditRepository,
     this.stockOperationsRepository,
     this.onOpenInventory,
+    this.pickupRepository,
+    this.onOpenPickups,
   });
 
   @override
@@ -57,6 +64,7 @@ class DashboardScreenState extends State<DashboardScreen> {
   int _creditCollectedMinor = 0;
   ProfitSummary? _profit;
   InventoryValue? _inventoryValue;
+  late Future<List<WaitingPickupOrder>> _waitingPickupsFuture;
   List<ItemProfit> _topProfit = const [];
   List<Map<String, dynamic>> _topSales = const [];
   List<DataBarPoint> _revenueBars = const [];
@@ -77,6 +85,8 @@ class DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    _waitingPickupsFuture =
+        widget.pickupRepository?.listWaiting() ?? Future.value(const []);
     _periodController.addListener(_onPeriodChanged);
     loadDashboard();
     _midnightWatcher = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -351,6 +361,7 @@ class DashboardScreenState extends State<DashboardScreen> {
         builder: (_) => SalesByDayScreen(
           saleRepository: widget.saleRepository,
           currentUser: widget.currentUser,
+          pickupRepository: widget.pickupRepository,
           onSaleVoided: () => loadDashboard(silent: true),
         ),
       ),
@@ -416,9 +427,22 @@ class DashboardScreenState extends State<DashboardScreen> {
   String _percentOrDash(int? basisPoints) =>
       basisPoints == null ? '—' : '${(basisPoints / 100).toStringAsFixed(1)}%';
 
-  /// Phase 4/5 extension slot: "Waiting pickup" and "Bulk orders unpaid" KPI
-  /// tiles are appended here by those tasks.
-  List<Widget> _phase45KpiTiles() => const [];
+  /// Phase 4 adds "Waiting pickup"; Phase 5 will add "Bulk orders unpaid".
+  List<Widget> _phase45KpiTiles() {
+    final repo = widget.pickupRepository;
+    if (repo == null || !widget.currentUser.can('pickups')) return const [];
+    return [
+      FutureBuilder<List<WaitingPickupOrder>>(
+        future: _waitingPickupsFuture,
+        builder: (context, snapshot) => KpiTile(
+          icon: CupertinoIcons.cube_box,
+          label: 'Waiting pickup',
+          value: snapshot.hasData ? '${snapshot.data!.length}' : '—',
+          onTap: widget.onOpenPickups,
+        ),
+      ),
+    ];
+  }
 
   List<Widget> _buildKpiTiles() {
     final revenue = _stats['revenue'] ?? 0;

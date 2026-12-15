@@ -129,6 +129,28 @@ receivables list. `record_credit_repayment` refuses an amount above the
 outstanding balance and, for a cash collection, needs an open shift to put
 the drawer leg on.
 
+## Pickups Module (F1 collect later)
+
+| Action | Method | Requires Auth | Summary |
+| -------- | -------- | -------------- | --------- |
+| `list_waiting_pickups` | POST | PICKUPS | Collect-later sales with per-line Ordered/Collected/Cancelled/Waiting |
+| `record_pickup` | POST | PICKUPS | Append PICKUP rows for collected quantities |
+| `pickup_history` | POST | PICKUPS | Append-only PICKUP/CANCEL history for one sale |
+| `cancel_pickup_remainder` | POST | OWNER_ONLY | Cancel waiting quantity: stock back, refund/credit returned |
+| `swap_collect_later` | POST | OWNER_ONLY | Cancel + replacement collect-later sale in one transaction |
+
+All five are thin wrappers over the `SECURITY DEFINER` RPCs in migration
+`20270116000000_collect_later.sql` (`pos_list_waiting_pickups`,
+`pos_record_pickup`, `pos_cancel_pickup_remainder`,
+`pos_swap_collect_later`); the tenant comes from the verified caller and
+EXECUTE is revoked from PUBLIC/anon/authenticated. Quantities are
+smallest-unit milliunits. `cancel_pickup_remainder` returns
+`{refund_minor}`; `swap_collect_later` returns
+`{refund_minor, new_sale_id, new_receipt_number}` and takes
+`initial_pickups` so the replacement's take-now PICKUP rows commit in the
+same transaction. The OWNER check runs inside the RPC as well as at the
+gateway.
+
 ## Register Module
 
 | Action | Method | Requires Auth | Summary |
@@ -219,17 +241,18 @@ the drawer leg on.
 | -------- | ------ | -------------------- | ------------ | ----- |
 | auth | 4 | 1 | 0 | 5 |
 | catalog | 0 | 5 | 0 | 5 |
-| inventory | 0 | 23 | 2 | 25 |
+| inventory | 0 | 23 | 4 | 27 |
 | procurement | 0 | 15 | 0 | 15 |
 | sales | 0 | 4 | 4 | 8 |
 | register | 0 | 9 | 0 | 9 |
 | finance | 0 | 14 | 0 | 14 |
 | warehouse | 0 | 10 | 0 | 10 |
 | credit | 0 | 6 | 1 | 7 |
+| pickups | 0 | 3 | 2 | 5 |
 | reporting | 0 | 4 | 0 | 4 |
 | users | 0 | 1 | 6 | 7 |
-| licensing | 0 | 0 | 2 | 2 |
-| **Total** | **4** | **92** | **15** | **111** |
+| licensing | 0 | 0 | 3 | 3 |
+| **Total** | **4** | **95** | **20** | **119** |
 
 OWNER_ONLY actions reject non-owner roles with HTTP 403 `"Owner access required."`.
 POS, INVENTORY, and the other uppercase labels denote feature gates rather than

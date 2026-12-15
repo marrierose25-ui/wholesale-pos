@@ -4,7 +4,7 @@
 Supabase CLI applies every `*.sql` here, in filename order, and records each
 in `supabase_migrations.schema_migrations`.
 
-## Active chain (in order — 51 files)
+## Active chain (in order — 52 files)
 
 | File | Represents |
 | --- | --- |
@@ -62,7 +62,9 @@ in `supabase_migrations.schema_migrations`.
 | `20270114000000_cost_visibility.sql` | Cost visibility (Phase 1 follow-up F1) — `bought_price_minor_units` is a cost field: product creation/update and the sync base force it to 0 (or keep it) for an actor without `cost_profit` |
 | `20270115000000_reporting_pnl.sql` | F4 core reporting (Task 2.1) — `pos_cost_tracking` (one row, stamped when the migration ran), `pos_cost_value_minor`, the named revenue source `pos_report_sale_revenue_lines` (header discount split by largest remainder) and `pos_report_stock_loss_totals`, plus `pos_report_profit_summary`, `pos_report_profit_by_day`, `pos_report_item_profit`, `pos_report_inventory_value` and `pos_report_stock_losses` — each requiring `reports` AND `cost_profit` |
 
-The latest active migration is `20270115000000_reporting_pnl.sql`.
+| `20270116000000_collect_later.sql` | Collect later (Phase 4, F1) — `sales.collect_later`, append-only `sale_pickups` (PICKUP/CANCEL ledger, tenant-scoped composite keys, `sale_pickup` sync payload key), take-now PICKUP rows via `pos_create_sale`'s `p_initial_pickups`, and the SECURITY DEFINER RPCs `pos_list_waiting_pickups`, `pos_record_pickup`, `pos_cancel_pickup_remainder` (shared `pos_pickup_cancel_core`), `pos_swap_collect_later`, `pos_pickup_history`; D-LOAN balances, D-VOID refund/stock netting, D-REPORT revenue lines, and drawer functions that net CASH pickup refunds |
+
+The latest active migration is `20270116000000_collect_later.sql`.
 
 ## Deployment and ordering safeguards
 

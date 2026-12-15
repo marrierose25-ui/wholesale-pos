@@ -1,0 +1,133 @@
+import 'package:pos_core/sales.dart';
+
+/// One sale line still waiting for a collect-later customer.
+class WaitingPickupLine {
+  final String saleItemId;
+  final String productName;
+  final int orderedMilliunits;
+  final int collectedMilliunits;
+  final int cancelledMilliunits;
+  final int waitingMilliunits;
+  final int? unitFactorMilliunits;
+
+  /// The line's revenue after its header-discount share — the base the
+  /// D-REFUND cancelled-quantity share is computed from, so a confirm
+  /// dialog can show the exact refund [PickupRepository.cancelRemainder]
+  /// will return.
+  final int revenueMinorUnits;
+
+  const WaitingPickupLine({
+    required this.saleItemId,
+    required this.productName,
+    required this.orderedMilliunits,
+    required this.collectedMilliunits,
+    required this.cancelledMilliunits,
+    required this.waitingMilliunits,
+    this.unitFactorMilliunits,
+    this.revenueMinorUnits = 0,
+  });
+}
+
+/// A collect-later sale with the lines still waiting on it.
+class WaitingPickupOrder {
+  final String saleId;
+  final String receiptNumber;
+  final String customerName;
+
+  /// The credit-customer id the sale is booked against — the same value a
+  /// swap replacement must carry. May be null on pre-directory sales.
+  final String? customerId;
+  final DateTime saleDate;
+  final List<WaitingPickupLine> lines;
+  final int waitingItemCount;
+
+  const WaitingPickupOrder({
+    required this.saleId,
+    required this.receiptNumber,
+    required this.customerName,
+    this.customerId,
+    required this.saleDate,
+    required this.lines,
+    required this.waitingItemCount,
+  });
+}
+
+/// Append-only pickup/cancel history for one sale.
+class PickupHistoryRow {
+  final String id;
+  final String saleItemId;
+  final String kind;
+  final int quantityMilliunits;
+  final int refundMinorUnits;
+  final String? refundMethod;
+  final String createdBy;
+
+  /// Display name of [createdBy] when the directory knows it.
+  final String? actorName;
+  final DateTime createdAt;
+  final String? note;
+
+  const PickupHistoryRow({
+    required this.id,
+    required this.saleItemId,
+    required this.kind,
+    required this.quantityMilliunits,
+    required this.refundMinorUnits,
+    this.refundMethod,
+    required this.createdBy,
+    this.actorName,
+    required this.createdAt,
+    this.note,
+  });
+}
+
+/// Result of an atomic collect-later swap.
+class SwapResult {
+  final int refundMinor;
+  final String newSaleId;
+  final String newReceiptNumber;
+
+  const SwapResult({
+    required this.refundMinor,
+    required this.newSaleId,
+    required this.newReceiptNumber,
+  });
+}
+
+/// F1 collect-later ledger. Every write is append-only: a correction is a new
+/// row, never an update or delete of an existing one.
+abstract class PickupRepository {
+  /// Open collect-later sales with their lines' waiting quantities.
+  Future<List<WaitingPickupOrder>> listWaiting({String? search});
+
+  /// Records PICKUP rows. No stock movement — stock left at sale time.
+  /// Quantities are in each line's SMALLEST unit (milliunits) — the same
+  /// unit [WaitingPickupLine] reports and `sale_pickups` stores.
+  Future<void> recordPickup({
+    required String saleId,
+    required Map<String, int> quantitiesMilliunits,
+    required String userId,
+  });
+
+  /// Records CANCEL rows, returns stock at the line's sale cost and refunds
+  /// the customer. Quantities are in each line's SMALLEST unit (milliunits).
+  Future<int> cancelRemainder({
+    required String saleId,
+    required Map<String, int> cancelMilliunits,
+    required String refundMethod,
+    required String userId,
+  });
+
+  /// Owner-only atomic swap: cancel part of the old sale and save a new
+  /// collect-later sale in one transaction.
+  /// [cancelMilliunits] is in each line's SMALLEST unit (milliunits).
+  Future<SwapResult> swap({
+    required String saleId,
+    required Map<String, int> cancelMilliunits,
+    required Sale newSale,
+    required String userId,
+  });
+
+  /// Append-only history shown on the pickup detail screen.
+  Future<List<PickupHistoryRow>> listHistory({required String saleId});
+}

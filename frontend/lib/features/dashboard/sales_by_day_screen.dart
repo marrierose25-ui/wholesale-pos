@@ -25,6 +25,10 @@ class SalesByDayScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User currentUser;
 
+  /// Collect-later ledger — lets a collect-later receipt show its
+  /// collected / waiting / cancelled quantities per line.
+  final PickupRepository? pickupRepository;
+
   /// Fires after a sale is voided so the shell can refresh its other screens.
   final VoidCallback? onSaleVoided;
 
@@ -32,6 +36,7 @@ class SalesByDayScreen extends StatefulWidget {
     super.key,
     required this.saleRepository,
     required this.currentUser,
+    this.pickupRepository,
     this.onSaleVoided,
   });
 
@@ -363,6 +368,7 @@ class SalesByDayScreenState extends State<SalesByDayScreen> {
         builder: (_) => DaySalesScreen(
           saleRepository: widget.saleRepository,
           currentUser: widget.currentUser,
+          pickupRepository: widget.pickupRepository,
           day: group.day,
           sales: group.sales,
           onVoided: () {
@@ -400,6 +406,7 @@ class _DayGroup {
 class DaySalesScreen extends StatelessWidget {
   final SaleRepository saleRepository;
   final User currentUser;
+  final PickupRepository? pickupRepository;
   final DateTime day;
   final List<Sale> sales;
   final VoidCallback? onVoided;
@@ -408,6 +415,7 @@ class DaySalesScreen extends StatelessWidget {
     super.key,
     required this.saleRepository,
     required this.currentUser,
+    this.pickupRepository,
     required this.day,
     required this.sales,
     this.onVoided,
@@ -474,6 +482,7 @@ class DaySalesScreen extends StatelessWidget {
                         sale: sale,
                         repository: saleRepository,
                         currentUser: currentUser,
+                        pickups: pickupRepository,
                         onChanged: onVoided,
                       ),
                     ),

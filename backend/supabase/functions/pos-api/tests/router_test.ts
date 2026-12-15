@@ -928,6 +928,13 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "list_devices",
   "deactivate_device",
   "reactivate_device",
+  // F1 collect later (Task 4.2/4.3): pickups board, record, owner cancel,
+  // swap and per-line history.
+  "list_waiting_pickups",
+  "record_pickup",
+  "cancel_pickup_remainder",
+  "swap_collect_later",
+  "pickup_history",
 ];
 
 Deno.test(

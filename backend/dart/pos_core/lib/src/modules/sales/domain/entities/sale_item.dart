@@ -30,6 +30,12 @@ class SaleItem {
   /// this factor to get stock milliunits.
   final int? unitFactorMilliunits;
 
+  /// F1 checkout: quantity the customer takes now, in the line's BILLED unit
+  /// (milliunits). Null means the full line; 0 means collect everything later.
+  /// This is a checkout instruction, not a persisted sale_items column — the
+  /// durable record is the `sale_pickups` row.
+  final int? takeNowBillingMilliunits;
+
   final int lineDiscountMinorUnits;
   final int lineTotalMinorUnits;
   final String? notes;
@@ -50,6 +56,7 @@ class SaleItem {
     required this.quantityText,
     this.billingQuantityMilliunits,
     this.unitFactorMilliunits,
+    this.takeNowBillingMilliunits,
     this.lineDiscountMinorUnits = 0,
     required this.lineTotalMinorUnits,
     this.notes,

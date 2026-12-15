@@ -5,8 +5,9 @@ class CustomerCredit {
   final PosCustomer customer;
 
   /// Outstanding loan balance in minor units: loan tenders on completed
-  /// sales minus recorded repayments. Negative means the shop owes the
-  /// customer a refund/credit.
+  /// sales minus LOAN collect-later cancel credits minus recorded
+  /// repayments. Negative means the shop owes the customer a
+  /// refund/credit.
   final int outstandingMinorUnits;
 
   const CustomerCredit({
@@ -19,9 +20,10 @@ class CustomerCredit {
 /// money on loan sales, plus the repayment ledger that collects it.
 ///
 /// A customer's balance is derived, never stored: it is always
-/// `SUM(LOAN sale_payments on COMPLETED sales) - SUM(credit_repayments)`.
-/// Voided sales drop out of the first term automatically; append-only
-/// repayments keep the second auditable.
+/// `SUM(LOAN sale_payments on COMPLETED sales) - SUM(LOAN collect-later
+/// cancel credits on COMPLETED sales) - SUM(credit_repayments)`.
+/// Voided sales and their CANCEL rows drop out of the first two terms
+/// automatically; append-only repayments keep the third auditable.
 abstract class CreditRepository {
   /// Active (non-deleted) customers, alphabetical.
   Future<List<PosCustomer>> listCustomers();
@@ -46,8 +48,8 @@ abstract class CreditRepository {
     required String actorUserId,
   });
 
-  /// Loan tenders booked against [customerId] on completed sales,
-  /// in minor units.
+  /// Net loan debt booked against [customerId] on completed sales — loan
+  /// tenders minus LOAN collect-later cancel credits — in minor units.
   Future<int> customerDebtMinorUnits(String customerId);
 
   /// Total repaid by [customerId], in minor units.

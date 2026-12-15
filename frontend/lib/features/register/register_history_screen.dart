@@ -21,11 +21,16 @@ class RegisterHistoryScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User currentUser;
 
+  /// Collect-later ledger — forwarded to the day detail so collect-later
+  /// receipts can show per-line collected / waiting / cancelled figures.
+  final PickupRepository? pickupRepository;
+
   const RegisterHistoryScreen({
     super.key,
     required this.shiftRepository,
     required this.saleRepository,
     required this.currentUser,
+    this.pickupRepository,
   });
 
   @override
@@ -393,6 +398,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
       MaterialPageRoute<void>(
         builder: (_) => RegisterDayScreen(
           saleRepository: widget.saleRepository,
+          pickupRepository: widget.pickupRepository,
           currentUser: widget.currentUser,
           day: group.day,
           movements: dayMovements,

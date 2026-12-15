@@ -330,12 +330,33 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
+    // F1 collect-later cancellations: the CANCEL row's refund_minor_units is
+    // the money that actually left (CASH out of this drawer, BANK out of the
+    // account). Rows of a since-voided sale no longer subtract — the void
+    // already took the whole tender back out (D-VOID).
+    final pickupRefunds = await _db.rawQuery(
+      '''
+      SELECT COALESCE(SUM(CASE WHEN pk.refund_method = 'CASH'
+                        THEN pk.refund_minor_units ELSE 0 END), 0) AS cash_total,
+             COALESCE(SUM(CASE WHEN pk.refund_method = 'BANK'
+                        THEN pk.refund_minor_units ELSE 0 END), 0) AS bank_total
+      FROM sale_pickups pk
+      JOIN sales cs ON cs.id = pk.sale_id
+      WHERE pk.kind = 'CANCEL' AND pk.shift_id = ?
+        AND cs.status = 'COMPLETED'
+        AND ${notDemoOperator('pk.created_by')}
+    ''',
+      [shift.id],
+    );
+
     final cashTotal =
         ((cashSales.first['total'] as int?) ?? 0) +
-        ((creditCollections.first['cash_total'] as num?)?.toInt() ?? 0);
+        ((creditCollections.first['cash_total'] as num?)?.toInt() ?? 0) -
+        ((pickupRefunds.first['cash_total'] as num?)?.toInt() ?? 0);
     final bankTotal =
         ((bankSales.first['total'] as int?) ?? 0) +
-        ((creditCollections.first['bank_total'] as num?)?.toInt() ?? 0);
+        ((creditCollections.first['bank_total'] as num?)?.toInt() ?? 0) -
+        ((pickupRefunds.first['bank_total'] as num?)?.toInt() ?? 0);
     final voidTotal = (voids.first['total'] as int?) ?? 0;
 
     final deposits = (cashMovements.first['deposits'] as int?) ?? 0;
@@ -420,14 +441,33 @@ class SqfliteShiftRepository implements ShiftRepository {
     ''',
       [shift.id, start, end],
     );
+    // F1: collect-later cancel refunds taken today come out of the same
+    // takings the tenders went into (see getShiftSummary).
+    final pickupRefunds = await _db.rawQuery(
+      '''
+      SELECT COALESCE(SUM(CASE WHEN pk.refund_method = 'CASH'
+                        THEN pk.refund_minor_units ELSE 0 END), 0) AS cash_total,
+             COALESCE(SUM(CASE WHEN pk.refund_method = 'BANK'
+                        THEN pk.refund_minor_units ELSE 0 END), 0) AS bank_total
+      FROM sale_pickups pk
+      JOIN sales cs ON cs.id = pk.sale_id
+      WHERE pk.kind = 'CANCEL' AND pk.shift_id = ?
+        AND cs.status = 'COMPLETED'
+        AND pk.created_at >= ? AND pk.created_at < ?
+        AND ${notDemoOperator('pk.created_by')}
+    ''',
+      [shift.id, start, end],
+    );
 
     int asInt(Object? v) => (v as num?)?.toInt() ?? 0;
     return {
       'balance': summary['expected_cash'] ?? 0,
-      'today_cash_sales':
-          asInt(sales.first['cash_sales']) + asInt(credit.first['cash_total']),
-      'today_bank_sales':
-          asInt(sales.first['bank_sales']) + asInt(credit.first['bank_total']),
+      'today_cash_sales': asInt(sales.first['cash_sales']) +
+          asInt(credit.first['cash_total']) -
+          asInt(pickupRefunds.first['cash_total']),
+      'today_bank_sales': asInt(sales.first['bank_sales']) +
+          asInt(credit.first['bank_total']) -
+          asInt(pickupRefunds.first['bank_total']),
       'today_deposits': asInt(movements.first['deposits']),
       'today_withdrawals': asInt(movements.first['withdrawals']),
     };
@@ -441,18 +481,27 @@ class SqfliteShiftRepository implements ShiftRepository {
   Future<int> _cashRefundsForShift(String shiftId) async {
     // Only the cash tender leaves the drawer; a voided mixed sale refunds
     // its cash portion here while the bank/loan portions were never cash.
+    // F1 (D-VOID): a collect-later sale already refunded part of that cash
+    // through its CANCEL rows, so the voiding shift only pays what is left —
+    // the cash tender minus the CASH cancel credits, never below zero.
     final rows = await _db.rawQuery(
       '''
-      SELECT COALESCE(SUM(
-        COALESCE(
-          (SELECT SUM(sp.amount_minor_units) FROM sale_payments sp
-           WHERE sp.sale_id = sales.id AND sp.method = 'CASH'),
-          CASE WHEN sales.payment_method = 'CASH'
-               THEN sales.total_minor_units ELSE 0 END)
-      ), 0) AS total FROM sales
-      WHERE status = 'VOIDED' AND payment_method <> 'LOAN'
-        AND ${notDemoOperator('cashier_id')}
-        AND voided_shift_id = ? AND shift_id <> ?
+      SELECT COALESCE(SUM(MAX(tender - cancels, 0)), 0) AS total FROM (
+        SELECT
+          COALESCE(
+            (SELECT SUM(sp.amount_minor_units) FROM sale_payments sp
+             WHERE sp.sale_id = sales.id AND sp.method = 'CASH'),
+            CASE WHEN sales.payment_method = 'CASH'
+                 THEN sales.total_minor_units ELSE 0 END) AS tender,
+          COALESCE((
+            SELECT SUM(pk.refund_minor_units) FROM sale_pickups pk
+            WHERE pk.sale_id = sales.id AND pk.kind = 'CANCEL'
+              AND pk.refund_method = 'CASH'), 0) AS cancels
+        FROM sales
+        WHERE status = 'VOIDED' AND payment_method <> 'LOAN'
+          AND ${notDemoOperator('cashier_id')}
+          AND voided_shift_id = ? AND shift_id <> ?
+      ) x
     ''',
       [shiftId, shiftId],
     );
@@ -492,9 +541,28 @@ class SqfliteShiftRepository implements ShiftRepository {
         [shift.id],
       );
       // Only cross-shift cash refunds reduce this drawer; see
-      // [_cashRefundsForShift] for the same-shift netting rule.
+      // [_cashRefundsForShift] for the same-shift netting rule. F1 (D-VOID):
+      // a collect-later sale's CASH cancel credits already left their own
+      // drawers, so only the untendered remainder comes out of this one.
       final cashVoids = await txn.rawQuery(
-        "SELECT COALESCE(SUM(${tender('CASH')}), 0) AS total FROM sales WHERE status = 'VOIDED' AND payment_method <> 'LOAN' AND $notDemoSale AND voided_shift_id = ? AND shift_id <> ?",
+        '''
+        SELECT COALESCE(SUM(MAX(tender - cancels, 0)), 0) AS total FROM (
+          SELECT
+            COALESCE(
+              (SELECT SUM(sp.amount_minor_units) FROM sale_payments sp
+               WHERE sp.sale_id = sales.id AND sp.method = 'CASH'),
+              CASE WHEN sales.payment_method = 'CASH'
+                   THEN sales.total_minor_units ELSE 0 END) AS tender,
+            COALESCE((
+              SELECT SUM(pk.refund_minor_units) FROM sale_pickups pk
+              WHERE pk.sale_id = sales.id AND pk.kind = 'CANCEL'
+                AND pk.refund_method = 'CASH'), 0) AS cancels
+          FROM sales
+          WHERE status = 'VOIDED' AND payment_method <> 'LOAN'
+            AND $notDemoSale
+            AND voided_shift_id = ? AND shift_id <> ?
+        ) x
+        ''',
         [shift.id, shift.id],
       );
       final creditCash = await txn.rawQuery(
@@ -503,10 +571,25 @@ class SqfliteShiftRepository implements ShiftRepository {
         'AND ${notDemoOperator('created_by')}',
         [shift.id],
       );
+      // F1: the same pickup-refund netting getShiftSummary applies — a CASH
+      // cancel refund already left this drawer, so the counted figure must
+      // not expect it back (D-SWAP/D-VOID drawer parity).
+      final pickupCash = await txn.rawQuery(
+        '''
+        SELECT COALESCE(SUM(pk.refund_minor_units), 0) AS total
+        FROM sale_pickups pk
+        JOIN sales cs ON cs.id = pk.sale_id
+        WHERE pk.kind = 'CANCEL' AND pk.refund_method = 'CASH'
+          AND pk.shift_id = ? AND cs.status = 'COMPLETED'
+          AND ${notDemoOperator('pk.created_by')}
+        ''',
+        [shift.id],
+      );
       final expected =
           currentShift.openingCashMinorUnits +
           (cashSales.first['total'] as int) +
-          ((creditCash.first['total'] as num?)?.toInt() ?? 0) +
+          ((creditCash.first['total'] as num?)?.toInt() ?? 0) -
+          ((pickupCash.first['total'] as num?)?.toInt() ?? 0) +
           (movements.first['total'] as int) -
           (cashVoids.first['total'] as int);
       await txn.update(

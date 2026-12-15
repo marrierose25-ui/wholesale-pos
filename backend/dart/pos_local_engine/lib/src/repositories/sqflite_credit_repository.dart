@@ -7,9 +7,10 @@ import 'package:pos_core/pos_core.dart';
 import '../sync/sync_outbox.dart';
 
 /// SQLite [CreditRepository]: the receivables directory and repayment
-/// ledger. Balances are always derived — loan tenders on completed sales
-/// minus recorded repayments — never stored, so a voided sale or a synced
-/// repayment corrects the figure everywhere at once.
+/// ledger. Balances are always derived — loan tenders on completed sales,
+/// minus the debt LOAN collect-later cancellations already credited, minus
+/// recorded repayments — never stored, so a voided sale, a cancel or a
+/// synced repayment corrects the figure everywhere at once.
 class SqfliteCreditRepository implements CreditRepository {
   final Database _db;
   static const _uuid = Uuid();
@@ -39,6 +40,44 @@ class SqfliteCreditRepository implements CreditRepository {
       'CASE WHEN created_by IN (SELECT id FROM users WHERE is_demo = 1) '
       'THEN 0 ELSE cash_minor_units + bank_minor_units END';
 
+  /// LOAN collect-later cancellations credited against one customer's
+  /// COMPLETED sales (F1 D-LOAN): a CANCEL row with refund_method 'LOAN'
+  /// reduces the debt directly and writes no credit_repayments row.
+  /// [customerExpr] is a SQL expression for the pos customer id — `?` for a
+  /// single-customer query, `s.customer_id` inside a per-customer aggregate.
+  static String _loanCancelSql(String customerExpr) =>
+      'COALESCE((SELECT SUM(pk.refund_minor_units) FROM sale_pickups pk '
+      'JOIN sales cs ON cs.id = pk.sale_id AND cs.customer_id = $customerExpr '
+      "WHERE cs.status = 'COMPLETED' AND pk.kind = 'CANCEL' "
+      "AND pk.refund_method = 'LOAN'), 0)";
+
+  /// Net debt (loan tenders minus LOAN cancel credits) for one customer.
+  static Future<int> _debtMinorUnits(
+    DatabaseExecutor txn,
+    String customerId,
+  ) async {
+    final rows = await txn.rawQuery(
+      'SELECT COALESCE(SUM($_saleLoanSql), 0) - ${_loanCancelSql('?')} AS debt '
+      "FROM sales s WHERE s.customer_id = ? AND s.status = 'COMPLETED'",
+      [customerId, customerId],
+    );
+    return (rows.first['debt'] as num).toInt();
+  }
+
+  /// Outstanding = net debt - repaid (F1 D-LOAN), inside [txn].
+  static Future<int> _outstandingMinorUnits(
+    DatabaseExecutor txn,
+    String customerId,
+  ) async {
+    final repaidRows = await txn.rawQuery(
+      'SELECT COALESCE(SUM($_repaidSql), 0) AS repaid '
+      'FROM credit_repayments WHERE customer_id = ?',
+      [customerId],
+    );
+    return await _debtMinorUnits(txn, customerId) -
+        (repaidRows.first['repaid'] as num).toInt();
+  }
+
   @override
   Future<List<PosCustomer>> listCustomers() async {
     final rows = await _db.query(
@@ -56,7 +95,8 @@ class SqfliteCreditRepository implements CreditRepository {
     if (customers.isEmpty) return const [];
 
     final debtRows = await _db.rawQuery('''
-      SELECT s.customer_id AS customer_id, SUM($_saleLoanSql) AS debt
+      SELECT s.customer_id AS customer_id,
+             SUM($_saleLoanSql) - ${_loanCancelSql('s.customer_id')} AS debt
       FROM sales s
       WHERE s.customer_id IS NOT NULL AND s.status = 'COMPLETED'
       GROUP BY s.customer_id
@@ -135,18 +175,7 @@ class SqfliteCreditRepository implements CreditRepository {
       }
       // A customer with an outstanding balance must stay in the directory;
       // soft-deleting them would strand the debt off the receivables list.
-      final debtRows = await txn.rawQuery(
-        'SELECT COALESCE(SUM($_saleLoanSql), 0) AS debt '
-        "FROM sales s WHERE s.customer_id = ? AND s.status = 'COMPLETED'",
-        [customerId],
-      );
-      final repaidRows = await txn.rawQuery(
-        'SELECT COALESCE(SUM($_repaidSql), 0) '
-        'AS repaid FROM credit_repayments WHERE customer_id = ?',
-        [customerId],
-      );
-      final outstanding = (debtRows.first['debt'] as num).toInt() -
-          (repaidRows.first['repaid'] as num).toInt();
+      final outstanding = await _outstandingMinorUnits(txn, customerId);
       if (outstanding != 0) {
         throw Exception(
           'This customer still owes money. Settle the balance first.',
@@ -164,17 +193,8 @@ class SqfliteCreditRepository implements CreditRepository {
   }
 
   @override
-  Future<int> customerDebtMinorUnits(String customerId) async {
-    final rows = await _db.rawQuery(
-      '''
-      SELECT COALESCE(SUM($_saleLoanSql), 0) AS debt
-      FROM sales s
-      WHERE s.customer_id = ? AND s.status = 'COMPLETED'
-      ''',
-      [customerId],
-    );
-    return (rows.first['debt'] as num).toInt();
-  }
+  Future<int> customerDebtMinorUnits(String customerId) =>
+      _debtMinorUnits(_db, customerId);
 
   @override
   Future<int> customerRepaidMinorUnits(String customerId) async {
@@ -189,9 +209,8 @@ class SqfliteCreditRepository implements CreditRepository {
   }
 
   @override
-  Future<int> customerOutstandingMinorUnits(String customerId) async =>
-      await customerDebtMinorUnits(customerId) -
-      await customerRepaidMinorUnits(customerId);
+  Future<int> customerOutstandingMinorUnits(String customerId) =>
+      _outstandingMinorUnits(_db, customerId);
 
   @override
   Future<List<CreditRepayment>> listRepayments({String? customerId}) async {
@@ -230,19 +249,7 @@ class SqfliteCreditRepository implements CreditRepository {
       );
       if (customer.isEmpty) throw Exception('Customer not found.');
 
-      final debtRows = await txn.rawQuery(
-        'SELECT COALESCE(SUM($_saleLoanSql), 0) AS debt '
-        "FROM sales s WHERE s.customer_id = ? AND s.status = 'COMPLETED'",
-        [customerId],
-      );
-      final repaidRows = await txn.rawQuery(
-        'SELECT COALESCE(SUM($_repaidSql), 0) '
-        'AS repaid FROM credit_repayments WHERE customer_id = ?',
-        [customerId],
-      );
-      final outstanding =
-          (debtRows.first['debt'] as num).toInt() -
-          (repaidRows.first['repaid'] as num).toInt();
+      final outstanding = await _outstandingMinorUnits(txn, customerId);
       final amount = cashMinorUnits + bankMinorUnits;
       if (amount > outstanding) {
         throw Exception(

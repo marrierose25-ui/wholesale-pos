@@ -39,6 +39,9 @@ class SyncApplyReport {
   /// Payment allocation rows (`sale_payments`) pulled for mixed-payment
   /// sales. Counted with the sale children, not the ledger headers.
   final int salePayments;
+
+  /// F1 append-only collect-later rows (PICKUP/CANCEL) applied from cloud.
+  final int salePickups;
   final int shifts;
   final int cashMovements;
   final int voidRequests;
@@ -107,6 +110,7 @@ class SyncApplyReport {
     this.sales = 0,
     this.saleItems = 0,
     this.salePayments = 0,
+    this.salePickups = 0,
     this.shifts = 0,
     this.cashMovements = 0,
     this.voidRequests = 0,
@@ -142,6 +146,7 @@ class SyncApplyReport {
       sales +
       saleItems +
       salePayments +
+      salePickups +
       shifts +
       cashMovements +
       voidRequests +
@@ -172,6 +177,7 @@ class SyncApplyReport {
     sales: sales + other.sales,
     saleItems: saleItems + other.saleItems,
     salePayments: salePayments + other.salePayments,
+    salePickups: salePickups + other.salePickups,
     shifts: shifts + other.shifts,
     cashMovements: cashMovements + other.cashMovements,
     voidRequests: voidRequests + other.voidRequests,
@@ -302,6 +308,7 @@ class SyncPullApplier {
     var sales = 0,
         saleItems = 0,
         salePayments = 0,
+        salePickups = 0,
         shifts = 0,
         cash = 0,
         voids = 0,
@@ -412,6 +419,13 @@ class SyncPullApplier {
       );
       salePayments = tenders.$1;
       skipped += tenders.$2;
+      final collected = await _applySalePickups(
+        txn,
+        page.changes['sale_pickups'] ?? const [],
+        'sale_pickups',
+      );
+      salePickups = collected.$1;
+      skipped += collected.$2;
       // Stock operations land before their movements: a movement's
       // operation_id foreign-keys stock_operations, and a POSTED echo is
       // what tells this device its own queued op reached the cloud.
@@ -489,6 +503,7 @@ class SyncPullApplier {
       sales: sales,
       saleItems: saleItems,
       salePayments: salePayments,
+      salePickups: salePickups,
       shifts: shifts,
       cashMovements: cash,
       voidRequests: voids,
@@ -1172,6 +1187,61 @@ class SyncPullApplier {
         'method': (_str(row['method']) ?? 'CASH').toUpperCase(),
         'amount_minor_units': _int(row['amount_minor_units']),
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
+      });
+    }
+    return (created, skipped);
+  }
+
+  /// F1 collect-later ledger rows. Append-only and additive: an existing id
+  /// is a replay and is ignored. Both parents (sale + sale_item) and the
+  /// actor must already be local before a row is inserted.
+  Future<(int, int)> _applySalePickups(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+    String table,
+  ) async {
+    if (rows.isEmpty) return (0, 0);
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'sale_pickups'",
+    );
+    if (tables.isEmpty) return (0, rows.length);
+    var created = 0;
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      if (await _exists(txn, 'sale_pickups', id)) continue;
+      final saleId = _str(row['sale_id']);
+      final saleItemId = _str(row['sale_item_id']);
+      final createdBy = _str(row['created_by']);
+      final kind = (_str(row['kind']) ?? '').toUpperCase();
+      if (saleId == null ||
+          saleItemId == null ||
+          createdBy == null ||
+          (kind != 'PICKUP' && kind != 'CANCEL')) {
+        skipped++;
+        continue;
+      }
+      if (!await _exists(txn, 'sales', saleId) ||
+          !await _exists(txn, 'sale_items', saleItemId) ||
+          !await _exists(txn, 'users', createdBy)) {
+        _noteOrphan(table, i, row);
+        break;
+      }
+      created += await _insert(txn, 'sale_pickups', {
+        'id': id,
+        'sale_id': saleId,
+        'sale_item_id': saleItemId,
+        'kind': kind,
+        'quantity_milliunits': _int(row['quantity_milliunits']),
+        'refund_minor_units': _int(row['refund_minor_units']),
+        'refund_method': _str(row['refund_method']),
+        'shift_id': _str(row['shift_id']),
+        'created_by': createdBy,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'note': _str(row['note']),
       });
     }
     return (created, skipped);
@@ -3489,8 +3559,9 @@ class CloudSyncPuller {
     'pos_customers',
     'sales',
     'sale_items',
-    // Payment allocations are sale children: the parent sale must exist
-    // before a tender row has anything to attach to.
+    // F1 ledger rows point at both sale and sale_item, so they land after
+    // both parents. Payment allocations are sale children too.
+    'sale_pickups',
     'sale_payments',
     // Posted procurement documents land before stock_movements so their
     // PURCHASE_RECEIPT movements always find operation headers and stock.

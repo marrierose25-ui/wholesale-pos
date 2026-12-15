@@ -432,6 +432,10 @@ class DataImporter {
     final salePayments = data['sale_payments'] is List
         ? data['sale_payments'] as List
         : <dynamic>[];
+    // F1 collect-later ledger. Optional in backups taken before schema v46.
+    final salePickups = data['sale_pickups'] is List
+        ? data['sale_pickups'] as List
+        : <dynamic>[];
     // v36 customer credit tables. Optional: backups taken before the credit
     // domain existed restore with an empty directory and ledger.
     final posCustomers = data['pos_customers'] is List
@@ -539,6 +543,7 @@ class DataImporter {
       await txn.delete('stocktake_lines');
       await txn.delete('stock_operations');
       await txn.delete('sale_payments');
+      await txn.delete('sale_pickups');
       await txn.delete('sale_items');
       await txn.delete('sales');
       // Credit children before their customer parents.
@@ -740,6 +745,12 @@ class DataImporter {
       for (var row in salePayments) {
         await txn.insert(
           'sale_payments',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in salePickups) {
+        await txn.insert(
+          'sale_pickups',
           Map<String, dynamic>.from(row as Map),
         );
       }

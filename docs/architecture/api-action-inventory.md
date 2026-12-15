@@ -21,11 +21,16 @@ production entry point; see "Production request path" below.
 | Register / Shifts | 9 | modules/register |
 | Finance | 14 | modules/finance |
 | Warehouse / Picklists | 10 | modules/warehouse |
+| Pickups / Collect later (F1) | 5 | modules/pickups |
 | Reporting | 4 | modules/reporting |
 | Users | 7 | modules/users |
 | Devices / Licensing | 2 | modules/licensing |
 | Procurement (suppliers, purchase orders, receipts, direct purchases) | 15 | modules/procurement |
-| **Total** | **111** | |
+| **Total** | **116** | |
+
+> Phase 4 note: this inventory predates the credit module (7 actions) and
+> other later additions; `docs/api/pos-api.md` carries the current action
+> count (119). The pickups row above reflects `modules/pickups`.
 
 ## Production request path (Stage 2)
 
@@ -220,6 +225,20 @@ must not be presented as successfully synchronized.
 | `addCustomer` | `(db, ctx, body) → Response` | Create new supplier/customer record. Deduplicates by normalized name. Audit: `CUSTOMER_ADDED`. |
 | `togglePicklistItem` | `(db, ctx, body) → Response` | Toggle item taken/completed status. Updates `taken_qty` and recalculates picklist status. Audit: `PICKLIST_UPDATED`. |
 
+### pickups — Collect later (F1)
+
+Thin wrappers over the `SECURITY DEFINER` RPCs in migration
+`20270116000000_collect_later.sql`; all money/quantity math runs inside
+Postgres in one transaction.
+
+| Action | Signature | Description |
+| -------- | ----------- | ------------- |
+| `listWaitingPickups` | `(db, ctx, body) → Response` | `pickups` gate. Waiting collect-later sales with per-line Ordered/Collected/Cancelled/Waiting (smallest-unit milliunits) via `pos_list_waiting_pickups`. |
+| `recordPickup` | `(db, ctx, body) → Response` | `pickups` gate. Appends PICKUP rows via `pos_record_pickup`; no stock movement. |
+| `pickupHistory` | `(db, ctx, body) → Response` | `pickups` gate. Append-only history for one sale; resolves actor display names. |
+| `cancelPickupRemainder` | `(db, ctx, body) → Response` | OWNER_ONLY (+ `pickups` inside the RPC). `pos_cancel_pickup_remainder` returns `{refund_minor}`; stock returns via a `PICKUP_CANCEL` operation. |
+| `swapCollectLater` | `(db, ctx, body) → Response` | OWNER_ONLY (+ `pickups` inside the RPC). `pos_swap_collect_later` cancels the waiting remainder (CASH, note `SWAP:<new receipt>`) and books the replacement collect-later sale atomically; returns `{refund_minor, new_sale_id, new_receipt_number}`. |
+
 ### reporting — Dashboards & Audit
 
 | Action | Signature | Description |
@@ -264,6 +283,8 @@ must not be presented as successfully synchronized.
 | `finance_*` | `finance` |
 | `list_picklists`, `get_picklist_items`, `create_picklist`, `update_picklist_items`, `update_picklist_item`, `toggle_picklist_item` | `warehouse`, `warehouse_fill` |
 | `delete_picklist_item`, `delete_picklist`, `get_customers`, `add_customer` | `warehouse`, `warehouse_fill` |
+| `list_waiting_pickups`, `record_pickup`, `pickup_history` | `pickups` |
+| `cancel_pickup_remainder`, `swap_collect_later` | OWNER_ONLY |
 | `search_sales` | `history`, `register_history` |
 | `request_void` | `pos`, `history`, `register_history` |
 | `report_summary` | `reports` |

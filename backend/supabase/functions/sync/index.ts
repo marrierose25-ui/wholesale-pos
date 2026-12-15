@@ -144,6 +144,10 @@ export const PULL_TABLES: Record<
   // Mixed-payment tenders (cash/bank collected, loan outstanding). Children
   // of the sale aggregate; pushed inside the sale payload, pulled as rows.
   sale_payments: { from: "sale_payments", select: "*" },
+  // F1 collect-later ledger: append-only PICKUP/CANCEL rows against a sale
+  // line. CANCEL rows carry the refund that actually left (cash/bank) or the
+  // debt credit (loan); they are never updated or deleted.
+  sale_pickups: { from: "sale_pickups", select: "*" },
   // Applied movements are the authoritative cross-device stock feed. Rejected
   // deductions stay in the owner conflict queue and never move a balance.
   stock_movements: {
@@ -262,6 +266,9 @@ const ENTITY_ALIAS: Record<string, string> = {
   credit_repayments: "credit_repayment",
   credit_repayment: "credit_repayment",
   creditRepayment: "credit_repayment",
+  sale_pickups: "sale_pickup",
+  sale_pickup: "sale_pickup",
+  salePickup: "sale_pickup",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is

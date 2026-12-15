@@ -19,6 +19,7 @@ Future<void> showSaleDetails({
   required Sale sale,
   required SaleRepository repository,
   required User currentUser,
+  PickupRepository? pickups,
   VoidCallback? onChanged,
 }) async {
   await showDialog<void>(
@@ -27,6 +28,7 @@ Future<void> showSaleDetails({
       sale: sale,
       repository: repository,
       currentUser: currentUser,
+      pickups: pickups,
       onChanged: onChanged,
     ),
   );
@@ -36,12 +38,17 @@ class _SaleDetailsDialog extends StatefulWidget {
   final Sale sale;
   final SaleRepository repository;
   final User currentUser;
+
+  /// Collect-later ledger. When present and the sale is collect-later, each
+  /// line shows its collected / waiting / cancelled quantities.
+  final PickupRepository? pickups;
   final VoidCallback? onChanged;
 
   const _SaleDetailsDialog({
     required this.sale,
     required this.repository,
     required this.currentUser,
+    this.pickups,
     this.onChanged,
   });
 
@@ -51,6 +58,50 @@ class _SaleDetailsDialog extends StatefulWidget {
 
 class _SaleDetailsDialogState extends State<_SaleDetailsDialog> {
   bool _busy = false;
+
+  /// sale_item_id → (collected, cancelled) in smallest-unit milliunits,
+  /// aggregated from the append-only pickup ledger.
+  Map<String, ({int collected, int cancelled})>? _pickupTotals;
+
+  @override
+  void initState() {
+    super.initState();
+    final pickups = widget.pickups;
+    if (widget.sale.collectLater && pickups != null) {
+      pickups.listHistory(saleId: widget.sale.id).then((rows) {
+        if (!mounted) return;
+        final totals = <String, ({int collected, int cancelled})>{};
+        for (final row in rows) {
+          final current = totals[row.saleItemId] ?? (collected: 0, cancelled: 0);
+          totals[row.saleItemId] = row.kind == 'CANCEL'
+              ? (collected: current.collected, cancelled: current.cancelled + row.quantityMilliunits)
+              : (collected: current.collected + row.quantityMilliunits, cancelled: current.cancelled);
+        }
+        setState(() => _pickupTotals = totals);
+      }).catchError((_) {});
+    }
+  }
+
+  /// Collected / waiting / cancelled for one line, or null when the sale is
+  /// not collect-later or the ledger is unavailable.
+  String? _pickupSummary(SaleItem item) {
+    final totals = _pickupTotals;
+    if (totals == null) return null;
+    final t = totals[item.id] ?? (collected: 0, cancelled: 0);
+    final ordered = CollectLaterMath.lineOutMilliunits(
+      billingQuantityMilliunits: item.billingQuantityMilliunits,
+      unitFactorMilliunits: item.unitFactorMilliunits,
+    );
+    final waiting = CollectLaterMath.waitingMilliunits(
+      lineOutMilliunits: ordered,
+      collectedMilliunits: t.collected,
+      cancelledMilliunits: t.cancelled,
+    );
+    String qty(int milli) => MoneyUtils.milliunitsToString(milli);
+    return 'Collected ${qty(t.collected)} · '
+        'Waiting ${qty(waiting)} · '
+        'Cancelled ${qty(t.cancelled)}';
+  }
 
   Future<void> _voidSale() async {
     final reason = await showDialog<String>(
@@ -184,6 +235,14 @@ class _SaleDetailsDialogState extends State<_SaleDetailsDialog> {
                         '${item.hasManualLineTotal ? ' (manual amount)' : ''}',
                         style: TextStyle(color: AppDesign.textLo, fontSize: 12),
                       ),
+                      if (_pickupSummary(item) != null)
+                        Text(
+                          _pickupSummary(item)!,
+                          style: TextStyle(
+                            color: AppDesign.accent,
+                            fontSize: 12,
+                          ),
+                        ),
                       if (item.notes != null && item.notes!.trim().isNotEmpty)
                         Text(
                           'Note: ${item.notes}',

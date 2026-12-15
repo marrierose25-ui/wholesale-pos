@@ -64,6 +64,7 @@ import * as procurement from "./modules/procurement/index.ts";
 import * as register from "./modules/register/index.ts";
 import * as reporting from "./modules/reporting/index.ts";
 import * as sales from "./modules/sales/index.ts";
+import * as pickups from "./modules/pickups/pickup_actions.ts";
 import * as users from "./modules/users/index.ts";
 import * as warehouse from "./modules/warehouse/index.ts";
 
@@ -112,6 +113,13 @@ export const ACTIONS: Record<string, Handler> = {
   list_void_requests: sales.listVoidRequests,
   approve_void: (db, ctx, body) => sales.decideVoid(db, ctx, body, "APPROVED"),
   reject_void: (db, ctx, body) => sales.decideVoid(db, ctx, body, "REJECTED"),
+
+  // F1 collect-later pickups
+  list_waiting_pickups: pickups.listWaitingPickups,
+  record_pickup: pickups.recordPickup,
+  cancel_pickup_remainder: pickups.cancelPickupRemainder,
+  pickup_history: pickups.pickupHistory,
+  swap_collect_later: pickups.swapCollectLater,
 
   // Customer credit / receivables
   list_credit_customers: credit.listCreditCustomers,

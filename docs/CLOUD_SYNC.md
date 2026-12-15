@@ -574,7 +574,8 @@ enforced in code and covered by a test.
   and refusing every orphan.
 * **The pull walk covers the credit tables.** `pos_customers` is pulled
   immediately before `sales` (a pulled loan sale finds its customer),
-  `sale_payments` immediately after `sale_items`, and `credit_repayments`
+  `sale_payments` immediately after `sale_items`, `sale_pickups`
+  immediately after `sale_payments`, and `credit_repayments`
   immediately after `cash_movements`.
 * **A child row whose parent has not landed stops the page — it is never
   skipped past the cursor.** When `sale_items`, `sale_payments`,
@@ -1008,4 +1009,53 @@ counter with TTL). This is a real decision for scale, not a bug.
 * **Practice money settles nothing.** `pos_is_demo` excludes a training
   account's collections from the drawer *and* from
   `pos_credit_customer_balances`, mirroring `notDemoOperator` natively.
+
+### Phase 4 — collect later (migration 20270116000000_collect_later)
+
+* **`sale_pickups` is an append-only mirror table.** `PICKUP` rows record
+  what a collect-later customer took (at sale time for the take-now part,
+  later from the Pickups screen or an auto-picklist tick); `CANCEL` rows
+  record an owner cancellation with the refund that actually left
+  (`refund_minor_units`/`refund_method`, `LOAN` meaning debt credited, not
+  cash paid) and `note = 'SWAP:<new receipt>'` on swap cancellations. Rows
+  are never updated or deleted on either side — local triggers abort both,
+  and the sync branch only inserts.
+* **The payload key is `sale_pickup`.** Devices enqueue the entity under
+  `SyncEntities.salePickup` → payload key `sale_pickup`; `pos_sync_apply`
+  reads that key (the table is `sale_pickups`). Initial take-now pickups
+  written by `pos_create_sale` reuse the client's row id, so a sale push
+  and its `sale_pickup` push converge on one row instead of doubling it.
+* **Pickup/cancel/swap run as `SECURITY DEFINER` RPCs, not PostgREST
+  writes.** `pos_record_pickup`, `pos_cancel_pickup_remainder`,
+  `pos_swap_collect_later` and `pos_list_waiting_pickups` do the whole
+  operation in one transaction with integer/NUMERIC math mirroring
+  `CollectLaterMath` and the Task 2.1 discount allocation. The tenant comes
+  from the verified caller (pos-api passes it after JWT verification),
+  EXECUTE is revoked from PUBLIC/anon/authenticated, `pickups` feature is
+  checked inside record/list, and cancel/swap additionally require OWNER.
+  pos-api's pickup actions are thin RPC wrappers — no money math in JS.
+* **Quantities are smallest-unit milliunits everywhere.** The API contract,
+  `sale_pickups.quantity_milliunits`, `pos_list_waiting_pickups` output and
+  `CollectLaterMath` all speak the line's smallest unit; billed→smallest
+  conversion happens once via `unit_factor_milliunits`.
+* **D-LOAN:** a `CANCEL` with `refund_method = 'LOAN'` reduces the
+  customer's debt — `pos_credit_customer_balances` nets
+  `LOAN tenders − LOAN cancels − repayments` over non-voided sales. No
+  `credit_repayments` row is written for a pickup cancellation.
+* **D-VOID/D-REPORT:** voiding a collect-later sale restores
+  `ordered − Σ CANCEL` per line at the line's `unit_cost_mm`, refunds
+  `paid(CASH/BANK) − Σ CASH/BANK cancel refunds`, and drops LOAN tenders
+  and LOAN cancels out of the debt automatically (non-voided only).
+  `pos_report_sale_revenue_lines` nets each sale's revenue by its CANCEL
+  `refund_minor_units` and its cost by cancelled qty × `unit_cost_mm` on
+  the SALE day, identical to the local reporting repository.
+* **Drawer functions net pickup refunds.** `pos_expected_cash`,
+  `pos_shift_summary`, `pos_shift_counters` and
+  `pos_close_shift_unchecked` subtract CASH-method CANCEL refunds, matching
+  `SqfliteShiftRepository`'s register math.
+* **Auto-picklist fulfilment records pickups.** `picklist_items.sale_item_id`
+  links an auto-generated picklist line to its sale line; ticking it taken
+  appends a `PICKUP` for the line's waiting quantity in the same local
+  transaction (and queues a `sale_pickup` outbox row). Manual lists carry
+  no link and are unchanged.
 

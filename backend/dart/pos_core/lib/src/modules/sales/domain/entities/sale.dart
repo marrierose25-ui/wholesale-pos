@@ -14,6 +14,11 @@ class Sale {
   /// directory existed (those still carry [customerName] as free text).
   final String? customerId;
   final String paymentMethod;
+
+  /// F1: the customer will collect part or all of this sale later. The full
+  /// line quantity still leaves stock at sale time; PICKUP rows record what
+  /// the customer has actually taken.
+  final bool collectLater;
   final int subtotalMinorUnits;
   final int discountMinorUnits;
   final int totalMinorUnits;
@@ -57,6 +62,7 @@ class Sale {
     this.customerName,
     this.customerId,
     this.paymentMethod = 'CASH',
+    this.collectLater = false,
     required this.subtotalMinorUnits,
     required this.discountMinorUnits,
     required this.totalMinorUnits,
@@ -86,6 +92,7 @@ class Sale {
       'customer_name': customerName,
       'customer_id': customerId,
       'payment_method': paymentMethod,
+      'collect_later': collectLater ? 1 : 0,
       'subtotal_minor_units': subtotalMinorUnits,
       'discount_minor_units': discountMinorUnits,
       'total_minor_units': totalMinorUnits,

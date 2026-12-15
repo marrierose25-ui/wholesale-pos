@@ -48,6 +48,22 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
       }
     }
   }
+  // F1 collect-later checkout. The RPC recomputes and validates every line;
+  // the API only checks the envelope shape, as it does for payments.
+  const collectLater = sale.collect_later === true || sale.collect_later === 1;
+  const initialPickups = collectLater && Array.isArray(body.initial_pickups)
+    ? body.initial_pickups
+    : [];
+  for (const pickup of initialPickups) {
+    if (
+      pickup == null || typeof pickup !== "object" ||
+      !str(pickup.sale_item_id) ||
+      !Number.isFinite(Number(pickup.quantity_milliunits)) ||
+      Number(pickup.quantity_milliunits) <= 0
+    ) {
+      return json({ ok: false, error: "Invalid initial pickup." }, 400);
+    }
+  }
   const { data, error } = await db.rpc("pos_create_sale", {
     p_customer: ctx.customerId,
     p_cashier: ctx.userId,
@@ -66,6 +82,8 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
     p_credit_customer_id: sale.customer_id == null
       ? null
       : str(sale.customer_id) || null,
+    p_collect_later: collectLater,
+    p_initial_pickups: collectLater ? initialPickups : null,
   });
   if (error) return rpcFailure(error.message);
   const res = typeof data === "string" ? JSON.parse(data) : (data ?? {});

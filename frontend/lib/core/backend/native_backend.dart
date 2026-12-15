@@ -23,6 +23,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   late final ProductRepository _products;
   late final ProductImageRepository _productImages;
   late final SaleRepository _sales;
+  late final PickupRepository _pickups;
   late final ReportingRepository _reporting;
   late final UserRepository _users;
   late final ShiftRepository _shifts;
@@ -151,6 +152,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
     required this.deviceId,
     ProductRepository? products,
     SaleRepository? sales,
+    PickupRepository? pickups,
     ReportingRepository? reporting,
     UserRepository? users,
     ShiftRepository? shifts,
@@ -168,6 +170,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
        _products = products ?? SqfliteProductRepository(db),
        _productImages = SqfliteProductImageRepository(db),
        _sales = sales ?? SqfliteSaleRepository(db),
+       _pickups = pickups ?? SqflitePickupRepository(db),
        _reporting = reporting ?? SqfliteReportingRepository(db),
        _users = users ?? SqfliteUserRepository(db),
        _shifts = shifts ?? SqfliteShiftRepository(db),
@@ -192,6 +195,8 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   ProductImageRepository get productImages => _productImages;
   @override
   SaleRepository get sales => _sales;
+  @override
+  PickupRepository get pickups => _pickups;
   @override
   ReportingRepository get reporting => _reporting;
   @override

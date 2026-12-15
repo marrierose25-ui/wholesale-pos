@@ -28,8 +28,13 @@ class SqfliteSaleRepository implements SaleRepository {
   /// Compatibility façade — delegates to [ReportingRepository]. Scheduled for
   /// removal once all consumers migrate to the reporting contract.
   @override
-  Future<void> saveSale(Sale sale) async {
-    await _db.transaction((txn) async {
+  Future<void> saveSale(Sale sale) =>
+      _db.transaction((txn) => saveSaleInTransaction(txn, sale));
+
+  /// Shared with the atomic swap path. The caller owns the transaction, so
+  /// the new sale, its stock and its outbox entry roll back with a failed
+  /// cancellation.
+  static Future<void> saveSaleInTransaction(Transaction txn, Sale sale) async {
       // A retried local operation is a no-op. The sale, its movements and its
       // outbox row committed together, so an existing sale ID also proves the
       // original deduction was either applied or rolled back with the sale.
@@ -67,6 +72,14 @@ class SqfliteSaleRepository implements SaleRepository {
       for (final item in sale.items) {
         _validateLineItem(item);
         itemSubtotal += item.lineTotalMinorUnits;
+        if (!sale.collectLater) continue;
+        final lineQty = item.billingQuantityMilliunits ?? 0;
+        final takeNow = item.takeNowBillingMilliunits ?? lineQty;
+        if (takeNow < 0 || takeNow > lineQty) {
+          throw Exception(
+            'Take now must be between 0 and the line quantity.',
+          );
+        }
       }
       if (itemSubtotal != sale.subtotalMinorUnits) {
         throw Exception('Sale totals do not match the line items or payment.');
@@ -138,6 +151,30 @@ class SqfliteSaleRepository implements SaleRepository {
         );
       }
 
+      if (sale.collectLater) {
+        // The full line already left stock above. PICKUP rows only record how
+        // much the customer took at the counter; the rest waits in the F1
+        // ledger and is written by the Pickups screens.
+        for (final item in sale.items) {
+          final lineQty = item.billingQuantityMilliunits ?? 0;
+          final takeNow = item.takeNowBillingMilliunits ?? lineQty;
+          final quantityMilliunits = CollectLaterMath.takeNowMilliunits(
+            takeNowBillingMilliunits: takeNow,
+            unitFactorMilliunits: item.unitFactorMilliunits,
+          );
+          if (quantityMilliunits <= 0) continue;
+          await txn.insert('sale_pickups', SalePickup(
+            id: const Uuid().v4(),
+            saleId: sale.id,
+            saleItemId: item.id,
+            kind: 'PICKUP',
+            quantityMilliunits: quantityMilliunits,
+            createdBy: sale.cashierId,
+            createdAt: DateTime.now(),
+          ).toMap());
+        }
+      }
+
       await _createAutoPicklistForSale(txn, sale);
 
       await txn.insert('audit_logs', {
@@ -150,7 +187,6 @@ class SqfliteSaleRepository implements SaleRepository {
         'created_at': DateTime.now().toIso8601String(),
       });
       await _enqueueSale(txn, sale.id);
-    });
   }
 
   /// A line item is valid when it is backed by a real catalogue product and
@@ -234,6 +270,7 @@ class SqfliteSaleRepository implements SaleRepository {
       await txn.insert('picklist_items', {
         'id': itemId,
         'picklist_id': picklistId,
+        'sale_item_id': item.id,
         'product_name': item.productNameSnapshot,
         'requested_qty': line.qty,
         'taken_qty': 0,
@@ -513,9 +550,17 @@ class SqfliteSaleRepository implements SaleRepository {
   /// amount-paid/change fields keep their per-method contract: CASH records
   /// the tendered amount with change, MIXED records the collected cash+bank
   /// with no change, BANK/LOAN settle for the total as before.
-  /// What voiding [sale] would refund (owner decision 2026-12-13, replacing
-  /// the CR-08 refusal): the money the customer already repaid beyond the
-  /// debt that survives the void. 0 when there is nothing to refund.
+  /// F1 Task 4.2 (D-VOID): what voiding [sale] would refund
+  /// (owner decision 2026-12-13, replacing the CR-08 refusal): the money the
+  /// customer already repaid beyond the debt that survives the void. 0 when
+  /// there is nothing to refund. The cash/bank leg of a collect-later void
+  /// needs no row here — the shift summary nets it from the sale's tenders
+  /// and CANCEL rows automatically.
+  ///
+  /// The loan side: voiding drops this sale's LOAN tenders AND its LOAN
+  /// cancel credits out of the derived balance (both are non-voided-only),
+  /// so the surviving debt is `outstanding - loan + loanCancels`. What the
+  /// customer overpaid against that is the refund.
   static Future<int> _voidRefundMinorUnits(
     DatabaseExecutor txn,
     Map<String, Object?> sale,
@@ -524,8 +569,16 @@ class SqfliteSaleRepository implements SaleRepository {
     if (customerId == null || customerId.isEmpty) return 0;
     final loan = await _saleLoanMinorUnits(txn, sale);
     if (loan <= 0) return 0;
-    final outstanding = await _customerOutstandingMinorUnits(txn, customerId);
-    final after = outstanding - loan;
+    final outstanding = await customerOutstandingMinorUnits(txn, customerId);
+    final saleId = sale['id'] as String;
+    final loanCancels = await txn.rawQuery(
+      "SELECT COALESCE(SUM(refund_minor_units), 0) AS credited "
+      "FROM sale_pickups WHERE sale_id = ? AND kind = 'CANCEL' "
+      "AND refund_method = 'LOAN'",
+      [saleId],
+    );
+    final credited = ((loanCancels.first['credited'] as num?)?.toInt() ?? 0);
+    final after = outstanding - loan + credited;
     return after < 0 ? -after : 0;
   }
 
@@ -611,9 +664,11 @@ class SqfliteSaleRepository implements SaleRepository {
         : 0;
   }
 
-  /// What the customer still owes: the loan parts of their COMPLETED sales
-  /// minus every repayment collected.
-  static Future<int> _customerOutstandingMinorUnits(
+  /// What the customer still owes (F1 D-LOAN): the loan parts of their
+  /// COMPLETED sales, minus the debt their LOAN collect-later cancellations
+  /// already credited, minus everything collected. Voided sales and their
+  /// CANCEL rows drop out of both sides automatically.
+  static Future<int> customerOutstandingMinorUnits(
     DatabaseExecutor txn,
     String customerId,
   ) async {
@@ -632,14 +687,25 @@ class SqfliteSaleRepository implements SaleRepository {
       ''',
       [customerId],
     );
+    final loanCancelRows = await txn.rawQuery(
+      '''
+      SELECT COALESCE(SUM(pk.refund_minor_units), 0) AS credited
+      FROM sale_pickups pk
+      JOIN sales cs ON cs.id = pk.sale_id
+      WHERE cs.customer_id = ? AND cs.status = 'COMPLETED'
+        AND pk.kind = 'CANCEL' AND pk.refund_method = 'LOAN'
+      ''',
+      [customerId],
+    );
     final repaidRows = await txn.rawQuery(
       'SELECT COALESCE(SUM(cash_minor_units + bank_minor_units), 0) AS repaid '
       'FROM credit_repayments WHERE customer_id = ?',
       [customerId],
     );
     final debt = (debtRows.first['debt'] as num).toInt();
+    final credited = (loanCancelRows.first['credited'] as num).toInt();
     final repaid = (repaidRows.first['repaid'] as num).toInt();
-    return debt - repaid;
+    return debt - credited - repaid;
   }
 
   static void _validatePayments(Sale sale) {
@@ -723,7 +789,7 @@ class SqfliteSaleRepository implements SaleRepository {
     return (rows.first['total'] as num).toInt();
   }
 
-  Future<void> _deductInventoryForLine(
+  static Future<void> _deductInventoryForLine(
     Transaction txn, {
     required SaleItem item,
     required String actorId,
@@ -818,7 +884,19 @@ class SqfliteSaleRepository implements SaleRepository {
       );
       if (restored.isNotEmpty) continue;
 
-      final quantity = deduction['quantity_milliunits'] as int;
+      final deductedQuantity = deduction['quantity_milliunits'] as int;
+      // F1 Task 4.2: the remainder already cancelled from a collect-later line
+      // came back through PICKUP_CANCEL, so the void only restores what was
+      // still out of the shop. Never restore more than was deducted.
+      final canceledRows = await txn.rawQuery(
+        "SELECT COALESCE(SUM(quantity_milliunits), 0) AS qty "
+        "FROM sale_pickups WHERE sale_item_id = ? AND kind = 'CANCEL'",
+        [itemId],
+      );
+      final alreadyCanceled = ((canceledRows.first['qty']) as num?)?.toInt() ?? 0;
+      var quantity = deductedQuantity - alreadyCanceled;
+      if (quantity > deductedQuantity) quantity = deductedQuantity;
+      if (quantity <= 0) continue;
       final productId = deduction['product_id'] as String;
 
       // Restocked units come back at the cost snapshot frozen on the sale
@@ -1509,7 +1587,7 @@ class SqfliteSaleRepository implements SaleRepository {
   /// Appends the current state of a sale (row + its items) to the outbox, in
   /// the caller's transaction. The cloud receives the whole aggregate so it can
   /// reconstruct the sale; re-enqueueing on void simply sends the newer state.
-  Future<void> _enqueueSale(Transaction txn, String saleId) async {
+  static Future<void> _enqueueSale(Transaction txn, String saleId) async {
     final saleRow = await txn.query(
       'sales',
       where: 'id = ?',
@@ -1529,6 +1607,12 @@ class SqfliteSaleRepository implements SaleRepository {
       whereArgs: [saleId],
       orderBy: 'rowid ASC',
     );
+    final pickups = await txn.query(
+      'sale_pickups',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+      orderBy: 'created_at ASC, id ASC',
+    );
     await SyncOutbox.upsert(
       txn,
       entityType: SyncEntities.sale,
@@ -1537,6 +1621,9 @@ class SqfliteSaleRepository implements SaleRepository {
         'sale': saleRow.first,
         'items': items,
         'payments': payments,
+        // Initial PICKUP rows travel with the sale so the server applies the
+        // sale, its stock deduction and the take-now ledger atomically.
+        'pickups': pickups,
       },
     );
   }
@@ -1610,6 +1697,8 @@ class SqfliteSaleRepository implements SaleRepository {
         customerName: map['customer_name'] as String?,
         customerId: map['customer_id'] as String?,
         paymentMethod: map['payment_method'] as String,
+        collectLater: map['collect_later'] == 1 ||
+            map['collect_later'] == true,
         subtotalMinorUnits: map['subtotal_minor_units'] as int,
         discountMinorUnits: map['discount_minor_units'] as int,
         totalMinorUnits: map['total_minor_units'] as int,

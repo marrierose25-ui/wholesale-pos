@@ -173,6 +173,10 @@ Future<void> _openProof(BuildContext context, CashMovement m) async {
 class RegisterDayScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User? currentUser;
+
+  /// Collect-later ledger — lets collect-later receipts show per-line
+  /// collected / waiting / cancelled quantities.
+  final PickupRepository? pickupRepository;
   final DateTime day;
   final List<CashMovement> movements;
 
@@ -180,6 +184,7 @@ class RegisterDayScreen extends StatefulWidget {
     super.key,
     required this.saleRepository,
     this.currentUser,
+    this.pickupRepository,
     required this.day,
     required this.movements,
   });
@@ -307,6 +312,7 @@ class _RegisterDayScreenState extends State<RegisterDayScreen> {
                 sale: s,
                 repository: widget.saleRepository,
                 currentUser: widget.currentUser!,
+                pickups: widget.pickupRepository,
                 onChanged: _load,
               ),
       ),

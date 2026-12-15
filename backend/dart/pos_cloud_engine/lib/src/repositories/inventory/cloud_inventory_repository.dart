@@ -35,6 +35,7 @@ class CloudInventoryRepository
         PosSellableStore(
           id: (row as Map)['id'] as String,
           name: row['name'] as String,
+          autoPicklist: row['auto_picklist'] == true,
         ),
     ];
   }

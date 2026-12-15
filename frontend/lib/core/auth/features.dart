@@ -79,6 +79,7 @@ const List<FeatureDef> kFeatures = [
     CupertinoIcons.arrow_branch,
   ),
   FeatureDef('history', 'Sales History', CupertinoIcons.time),
+  FeatureDef('pickups', 'Pickups', CupertinoIcons.cube_box),
 ];
 
 /// The features a brand-new staff account receives when the owner adds it

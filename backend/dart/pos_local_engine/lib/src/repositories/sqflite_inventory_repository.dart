@@ -45,13 +45,17 @@ class SqfliteInventoryRepository
   Future<List<PosSellableStore>> getSellableStores() async {
     final maps = await _db.query(
       'stores',
-      columns: ['id', 'name'],
+      columns: ['id', 'name', 'auto_picklist'],
       where: 'deleted_at IS NULL AND pos_direct_deduction = 1',
       orderBy: 'name COLLATE NOCASE ASC',
     );
     return [
       for (final row in maps)
-        PosSellableStore(id: row['id'] as String, name: row['name'] as String),
+        PosSellableStore(
+          id: row['id'] as String,
+          name: row['name'] as String,
+          autoPicklist: row['auto_picklist'] == 1,
+        ),
     ];
   }
 

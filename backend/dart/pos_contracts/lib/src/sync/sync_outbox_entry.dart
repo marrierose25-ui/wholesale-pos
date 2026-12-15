@@ -99,6 +99,10 @@ abstract final class SyncEntities {
   static const String posCustomer = 'pos_customer';
   static const String creditRepayment = 'credit_repayment';
 
+  /// F1 append-only collect-later ledger. Never mutable: a correction is a
+  /// new PICKUP/CANCEL row, not an edit of the old one.
+  static const String salePickup = 'sale_pickup';
+
   /// Master data: the newest payload wins, so a later edit of the same id must
   /// replace what is already staged rather than be dropped as a duplicate.
   static const Set<String> mutable = {
@@ -156,6 +160,7 @@ abstract final class SyncEntities {
     productCategory: 'product_category',
     posCustomer: 'pos_customer',
     creditRepayment: 'credit_repayment',
+    salePickup: 'sale_pickup',
   };
 }
 

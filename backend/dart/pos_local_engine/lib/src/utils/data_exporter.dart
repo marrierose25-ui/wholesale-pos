@@ -62,6 +62,14 @@ class DataExporter {
     final salePayments = salePaymentsTable.isEmpty
         ? const <Map<String, dynamic>>[]
         : await db.query('sale_payments');
+    // F1 append-only collect-later ledger. Optional in pre-v46 backups.
+    final pickupTable = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'sale_pickups'",
+    );
+    final salePickups = pickupTable.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : await db.query('sale_pickups');
     final voidRequests = await db.query('void_requests');
     final shifts = await db.query('shifts');
     final cashMovements = await db.query('cash_movements');
@@ -205,6 +213,7 @@ class DataExporter {
       'sales': sales,
       'sale_items': saleItems,
       'sale_payments': salePayments,
+      'sale_pickups': salePickups,
       'void_requests': voidRequests,
       'shifts': shifts,
       'cash_movements': cashMovementsWithPhotos,

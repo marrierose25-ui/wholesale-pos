@@ -1,5 +1,56 @@
 # Verification History — Wholesale POS
 
+## Phase 4 — Collect later (Tasks 4.0–4.3) — 2026-12-15
+
+**Change:** F1 collect-later, round 2 (takeover). Local schema v46 adds
+`sales.collect_later`, `sale_items.take_now_billing_milliunits` and the
+append-only `sale_pickups` table (ordered/collected/cancelled milliunits per
+sale line); `CollectLaterMath` in `pos_core` is the single unit-conversion
+source. Checkout gains a collect-later section: take-now defaults per line,
+PICKUP rows at save, and auto-picklist stores prefill take-now from the
+warehouse list. `SqflitePickupRepository` owns record/cancel/swap/history;
+cancel returns stock once via `stock_operation` kind `ADJUSTMENT` /
+`source_kind` `PICKUP_CANCEL` at the line's `unit_cost_mm`, never a stock
+loss; swap is one transaction (CASH cancel + new collect-later sale + audit).
+D-LOAN/D-VOID/D-REPORT: LOAN cancels net against customer debt with no
+`credit_repayments` rows; void refunds only what was actually paid in
+CASH/BANK; revenue/cost reporting nets cancellations on the sale day in both
+Sqflite and SQL. Server migration `20270116000000_collect_later.sql` adds the
+same math as SECURITY DEFINER RPCs (`pos_record_pickup`,
+`pos_cancel_pickup_remainder`, `pos_swap_collect_later`,
+`pos_list_waiting_pickups`, pickup-history support in `pos_sync_apply` /
+pull tables), redefines `pos_create_sale` (collect-later + pickups in one
+transaction), `pos_credit_customer_balances`, `pos_void_refund_amount`, the
+drawer expected-cash functions and `pos_report_sale_revenue_lines`; pos-api
+pickup actions are thin verified-tenant RPC wrappers and sync pulls/pushes
+`sale_pickups`. UI: Pickups desk (per-line Ordered/Collected/Cancelled/
+Waiting, Record pickup, owner-only Cancel remainder and Swap with refund
+confirm, pickup history), dashboard "Waiting pickup" tile, per-line pickup
+figures on sale details, picklist-take records a PICKUP in the same
+transaction.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter analyze --fatal-infos` | No issues found (exit 0) |
+| Full Flutter suite | `cd frontend && flutter test` | **1456 passed, 1 skipped, 1 failed** — the single failure `cash_history_day_detail_test.dart: tapping a ledger day opens its tabbed sales, credits and debits` is a timing flake (real-event-loop settle under parallel load); the file passes **3/3 standalone** and was not touched by this change |
+| Pickups widget tests | `flutter test test/features/pickups/pickups_screen_test.dart` | **6 passed, 0 failed** |
+| Screen matrix | `flutter test test/features/screen_matrix_extra_test.dart` + theme/device matrix | **216 passed, 0 failed** (Pickups desk added at 360 px and desktop, light and dark) |
+| Dart packages | `dart analyze` in pos_core, pos_contracts, pos_local_engine, pos_cloud_engine | No issues found in all four |
+| pos_core tests | `cd backend/dart/pos_core && dart test` | **71 passed, 0 failed** (incl. CollectLaterMath) |
+| Pickup repository tests | `flutter test` picklist/pickup repository suites | pickup_repository_test **9/9**, picklist auto-pickup **10/10** |
+| Deno format | `deno fmt --check backend/supabase/functions` | 61 files clean |
+| Deno types | `deno check pos-api/index.ts sync/index.ts licensing/index.ts` | clean |
+| Deno tests | `deno test --allow-env --allow-read` licensing + pos-api + sync tests | **158 passed, 0 failed** |
+| Cold migration replay | `backend/supabase/scripts/replay_migrations.sh` | **52 migrations applied, OK** |
+| SQL suites (ci.yml order) | every `backend/supabase/tests/**` suite + concurrency scripts on the fresh replay | all pass, incl. new `collect_later/collect_later_test.sql` (**41 assertions**: pushed `sale_pickup` apply, record/cancel/swap RPCs, owner/tenant/feature refusals, D-LOAN balance, D-VOID scenario, D-SWAP drawer, D-REPORT numbers, `pos_expected_cash`/stock) |
+| Demo seed | `UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart` | `docs/demo/demo_seed.json` regenerated for v46 |
+| Web build | `flutter build web --release -t lib/main_web.dart` | Built `build/web` |
+| Graph refresh | `graphify update .` | 8223 nodes, 12123 edges, 361 communities |
+
+**Not verified:** no deploy and no production Supabase access (per rules);
+edge functions were type-checked and unit-tested only. The one flaky widget
+test above is pre-existing timing sensitivity, not a Phase 4 regression.
+
 ## Phase 3 — Look and feel (Tasks 3.1–3.4) — 2026-12-14
 
 **Change:** frontend-only UI round. New shared data-screen kit in

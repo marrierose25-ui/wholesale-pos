@@ -40,10 +40,12 @@ import 'features/credit/credit_screen.dart' as credit_screen;
 import 'features/customers/customers_screen.dart' as customers_screen;
 import 'features/reports/reports_screen.dart';
 import 'features/startup/unsupported_database_view.dart';
+import 'features/sales/new_sale_screen.dart';
 import 'features/sales/sales_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/users/user_management_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
+import 'features/pickups/pickups_screen.dart' as pickups_ui;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -1125,6 +1127,10 @@ class _MainLayoutState extends State<MainLayout> {
       currentUser: user,
       onSaleCompleted: onSaleCompleted,
     );
+    final nativeBackend = NativeBackend(
+      db: widget.db,
+      deviceId: widget.deviceId,
+    );
     final registerScreen = RegisterScreen(
       key: _registerKey,
       onShiftUpdated: () {
@@ -1137,10 +1143,7 @@ class _MainLayoutState extends State<MainLayout> {
       currentUser: user,
       shiftRepository: widget.shiftRepository,
       saleRepository: widget.saleRepository,
-    );
-    final nativeBackend = NativeBackend(
-      db: widget.db,
-      deviceId: widget.deviceId,
+      pickupRepository: nativeBackend.pickups,
     );
     final settingsScreen = SettingsScreen(
       currentUser: user,
@@ -1169,9 +1172,14 @@ class _MainLayoutState extends State<MainLayout> {
         reporting: nativeBackend.reporting,
         creditRepository: _creditRepository,
         stockOperationsRepository: nativeBackend.stockOperations,
+        pickupRepository: nativeBackend.pickups,
         currentUser: user,
         onOpenInventory: () {
           final idx = _navFeatureKeys.indexOf('inventory');
+          if (idx >= 0) setState(() => _selectedIndex = idx);
+        },
+        onOpenPickups: () {
+          final idx = _navFeatureKeys.indexOf('pickups');
           if (idx >= 0) setState(() => _selectedIndex = idx);
         },
       ),
@@ -1263,6 +1271,56 @@ class _MainLayoutState extends State<MainLayout> {
         onDataChanged: _onInventoryDataChanged,
       ),
     );
+    if (user.can('pickups')) {
+      final def = kFeatures.firstWhere((f) => f.key == 'pickups');
+      entries.add(
+        _ShellDestination(
+          'pickups',
+          def.label,
+          def.icon,
+          pickups_ui.PickupsScreen(
+            repository: nativeBackend.pickups,
+            currentUser: user,
+            onDataChanged: _wakeSync,
+            swapLauncher: (ctx,
+                {required order,
+                required cancelMilliunits,
+                required refundMinor}) async {
+              final inventory = _posInventory;
+              if (inventory == null) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(
+                    content: Text('Swap checkout is unavailable on this device.'),
+                  ),
+                );
+                return;
+              }
+              final result = await Navigator.of(ctx).push<(String, String?)>(
+                MaterialPageRoute<(String, String?)>(
+                  builder: (_) => NewSaleScreen(
+                    saleRepository: widget.saleRepository,
+                    shiftRepository: widget.shiftRepository,
+                    inventoryRepository: inventory,
+                    creditRepository: _creditRepository,
+                    deviceId: widget.deviceId,
+                    currentUser: user,
+                    swap: SaleSwapRequest(
+                      saleId: order.saleId,
+                      cancelMilliunits: cancelMilliunits,
+                      refundMinor: refundMinor,
+                      customerId: order.customerId ?? '',
+                      customerName: order.customerName,
+                      pickups: nativeBackend.pickups,
+                    ),
+                  ),
+                ),
+              );
+              if (result != null) _wakeSync();
+            },
+          ),
+        ),
+      );
+    }
     add(
       'reports',
       ReportsScreen(

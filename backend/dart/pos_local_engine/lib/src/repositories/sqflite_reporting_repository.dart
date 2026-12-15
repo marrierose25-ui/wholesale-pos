@@ -484,6 +484,35 @@ class SqfliteReportingRepository implements ReportingRepository {
       args,
     );
 
+    // F1 (D-REPORT): a collect-later CANCEL reduces its sale line's revenue
+    // by the refund actually credited and its cost by the cancelled quantity
+    // at the line's frozen cost — on the SALE's day, because the reduction
+    // rides inside the sale's own line rather than appearing on the cancel
+    // date. A voided sale drops out above, and its CANCEL rows drop out with
+    // it, so nothing is subtracted twice.
+    final cancelRows = await _db.rawQuery(
+      '''
+      SELECT pk.sale_item_id AS line_id,
+             SUM(pk.quantity_milliunits) AS cancel_qty,
+             SUM(pk.refund_minor_units) AS refund_minor
+      FROM sale_pickups pk
+      JOIN sales s ON s.id = pk.sale_id
+      WHERE pk.kind = 'CANCEL'
+        AND s.status = 'COMPLETED'
+        AND ${notDemoOperator('s.cashier_id')}
+        AND s.created_at >= ? AND s.created_at < ?
+      GROUP BY pk.sale_item_id
+    ''',
+      args,
+    );
+    final cancels = <String, ({int qtyMilli, int refundMinor})>{
+      for (final row in cancelRows)
+        row['line_id'] as String: (
+          qtyMilli: (row['cancel_qty'] as num?)?.toInt() ?? 0,
+          refundMinor: (row['refund_minor'] as num?)?.toInt() ?? 0,
+        ),
+    };
+
     // One sale's header discount is split across its own lines, so the shares
     // are computed per sale. Rows arrive ordered by sale then line id, which
     // is the tie-break order [DiscountAllocation] documents.
@@ -512,6 +541,12 @@ class SqfliteReportingRepository implements ReportingRepository {
           unitFactorMilli: (row['unit_factor'] as num?)?.toInt(),
         );
         final unitCostMm = (row['unit_cost_mm'] as num?)?.toInt();
+        final cancel = cancels[row['line_id'] as String? ?? ''];
+        final cancelQty = cancel?.qtyMilli ?? 0;
+        final revenueMinor =
+            ((row['line_total'] as num?)?.toInt() ?? 0) -
+            shares[i] -
+            (cancel?.refundMinor ?? 0);
         lines.add(
           _RevenueLine(
             saleId: saleId,
@@ -519,11 +554,11 @@ class SqfliteReportingRepository implements ReportingRepository {
             productName: row['product_name'] as String? ?? '',
             occurredAt: occurredAt,
             qtyMilli: qtyMilli,
-            revenueMinor:
-                ((row['line_total'] as num?)?.toInt() ?? 0) - shares[i],
+            revenueMinor: revenueMinor,
             costMinor: unitCostMm == null
                 ? null
-                : CostMath.valueMinor(qtyMilli, unitCostMm),
+                : CostMath.valueMinor(qtyMilli, unitCostMm) -
+                      CostMath.valueMinor(cancelQty, unitCostMm),
             tracked:
                 trackingStartedAt != null &&
                 !occurredAt.isBefore(trackingStartedAt),
@@ -695,7 +730,8 @@ class _RevenueLine {
   final DateTime occurredAt;
   final int qtyMilli;
 
-  /// Line total minus this line's share of the header discount.
+  /// Line total minus this line's share of the header discount, minus the
+  /// collect-later CANCEL refunds credited against the line (F1 D-REPORT).
   final int revenueMinor;
 
   /// Cost at the line's `unit_cost_mm` snapshot, or null when unknown.

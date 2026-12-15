@@ -48,6 +48,8 @@ class SyncOutbox {
     SyncEntities.creditRepayment: _LedgerOwner('credit_repayments', [
       'created_by',
     ]),
+    // A collect-later ledger row belongs to the operator who recorded it.
+    SyncEntities.salePickup: _LedgerOwner('sale_pickups', ['created_by']),
   };
 
   /// True when this row was written by an account flagged `is_demo`.
