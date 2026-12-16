@@ -14,6 +14,7 @@ import '../repositories/supplier_repository.dart';
 import '../repositories/reporting_repository.dart';
 import '../repositories/sale_repository.dart';
 import '../repositories/pickup_repository.dart';
+import '../repositories/bulk_order_repository.dart';
 import '../repositories/stock_operations_repository.dart';
 import '../repositories/shift_repository.dart';
 import '../repositories/user_repository.dart';
@@ -39,6 +40,11 @@ abstract class AppBackend {
   /// F1 collect-later ledger. Null on backends that do not expose pickups;
   /// the Pickups navigation entry is gated on both the backend and the tick.
   PickupRepository? get pickups => null;
+
+  /// Bulk orders (F2): large sales paid later. Null on backends that do
+  /// not expose them; the navigation entry is gated on the backend and the
+  /// `bulk_orders`/`bulk_orders_take` ticks.
+  BulkOrderRepository? get bulkOrders => null;
 
   /// Read-only reporting capability (dashboard stats, revenue trend, audit
   /// log, product summary, cashier performance). Separated from

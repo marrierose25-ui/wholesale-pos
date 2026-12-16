@@ -103,6 +103,13 @@ abstract final class SyncEntities {
   /// new PICKUP/CANCEL row, not an edit of the old one.
   static const String salePickup = 'sale_pickup';
 
+  /// F2 bulk orders. The order itself is mutable (owner edits, check,
+  /// release, cancel re-stage newest-wins); takes and payments are
+  /// append-only ledger rows like [salePickup].
+  static const String bulkOrder = 'bulk_order';
+  static const String bulkOrderTake = 'bulk_order_take';
+  static const String bulkOrderPayment = 'bulk_order_payment';
+
   /// Master data: the newest payload wins, so a later edit of the same id must
   /// replace what is already staged rather than be dropped as a duplicate.
   static const Set<String> mutable = {
@@ -134,6 +141,9 @@ abstract final class SyncEntities {
     // A credit customer's name/phone/notes are edited in place; the newest
     // payload wins. Deletes arrive as soft-deletes inside the same payload.
     posCustomer,
+    // A bulk order's lines, prices and check/release/cancel stamps change
+    // in place; the newest payload wins.
+    bulkOrder,
   };
 
   /// Payload key each entity type is filed under, so the gateway and the
@@ -161,6 +171,9 @@ abstract final class SyncEntities {
     posCustomer: 'pos_customer',
     creditRepayment: 'credit_repayment',
     salePickup: 'sale_pickup',
+    bulkOrder: 'bulk_order',
+    bulkOrderTake: 'bulk_order_take',
+    bulkOrderPayment: 'bulk_order_payment',
   };
 }
 

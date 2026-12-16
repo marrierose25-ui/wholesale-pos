@@ -33,6 +33,8 @@ class CloudBackend extends AppBackend {
       CloudProductImageRepository(_api);
   late final CloudSaleRepository _sales = CloudSaleRepository(_api);
   late final CloudPickupRepository _pickups = CloudPickupRepository(_api);
+  late final CloudBulkOrderRepository _bulkOrders =
+      CloudBulkOrderRepository(_api);
   late final CloudShiftRepository _shifts = CloudShiftRepository(_api);
   late final CloudFinanceRepository _finance = CloudFinanceRepository(_api);
   late final CloudPicklistRepository _picklists = CloudPicklistRepository(_api);
@@ -87,6 +89,8 @@ class CloudBackend extends AppBackend {
   SaleRepository get sales => _sales;
   @override
   PickupRepository get pickups => _pickups;
+  @override
+  BulkOrderRepository get bulkOrders => _bulkOrders;
   @override
   ReportingRepository get reporting => _reporting;
   @override

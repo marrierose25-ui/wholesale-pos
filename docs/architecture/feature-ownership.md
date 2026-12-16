@@ -30,7 +30,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 
 ---
 
-## Table Ownership Map (SQLite) — As of Schema v46
+## Table Ownership Map (SQLite) — As of Schema v48
 
 | Table(s) | Owning Repository | Cross-Module Access | Sync Applicable | Export/Import Status |
 | --- | --- | --- | --- | --- |
@@ -41,6 +41,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 | `sales`, `sale_items` (incl. v37 `unit_factor_milliunits` billed→smallest-unit snapshot), `sale_payments` (v35), `counters` | `SaleRepository` (`SqfliteSaleRepository`) | `shift_repository` (summary), `finance_repository` (joins), `credit_repository` (reads LOAN tenders for balances), inventory deduction/void restoration inside the sale transaction, `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `pos_customers`, `credit_repayments` (v36) | `CreditRepository` (`SqfliteCreditRepository`) — receivables directory + append-only repayment ledger; balances derived, never stored | `sale_repository` (writes `sales.customer_id` link), `pickup_repository` (LOAN CANCEL rows net the debt), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `sale_pickups` (v46), `sales.collect_later`, `picklist_items.sale_item_id` | `PickupRepository` (`SqflitePickupRepository`; web: `CloudPickupRepository` over the pos-api pickup RPCs) — append-only PICKUP/CANCEL ledger for collect-later sales; `SqfliteSaleRepository` writes initial take-now PICKUP rows inside `saveSale`, `SqflitePicklistRepository.toggleItemTaken` appends a PICKUP for linked auto-picklist lines | `sale_repository` (initial pickups, void netting), `shift_repository` (CASH refund netting), `credit_repository`/`reporting_repository` (cancel-aware balances/reports), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments` (v48) | `BulkOrderRepository` (`SqfliteBulkOrderRepository` in `pos_local_engine`; web: `CloudBulkOrderRepository` over the pos-api bulk-order actions) — a big sale paid later: owner check → release lifecycle, lines carry list/unit/workers prices, append-only TAKE/RETURN take ledger posts `BULK_ORDER_*` stock operations through `stock_posting`, append-only PAYMENT/REFUND ledger split items/workers parts | `credit_repository` (unpaid items balance joins receivables), `shift_repository` (drawer nets CASH payments/refunds), `reporting_repository` (checked-order revenue + dashboard stats), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `shifts`, `cash_movements`, `cash_movement_photos` | `ShiftRepository` (`SqfliteShiftRepository`) | `sale_repository` (summary), `finance_repository` (reads), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `finance_categories`, `finance_entries` | `FinanceRepository` (`SqfliteFinanceRepository`) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `picklists`, `picklist_items`, `picklist_customers` | `PicklistRepository` (`SqflitePicklistRepository`) | `sync_pull_applier` | ✅ Yes | ✅ Exported/Imported |
@@ -53,7 +54,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 | `settings` | `SettingsSessionStore` (wraps `LocalDatabase` KV helpers) | All features (read), owner only (write) | ❌ No | ✅ Exported/Imported (excluding 5 stripped keys) |
 | `sync_outbox` | `SyncOutbox` (enqueue from all repos) | `SyncOutboxRepository`, `SyncPullApplier` | ✅ Yes | ❌ Not in export (plumbing table) |
 
-**Business Tables:** users, products, product_categories, product_images, sales, sale_items, sale_payments, sale_pickups, pos_customers, credit_repayments, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, suppliers, purchase_orders, purchase_order_lines, purchase_receipts, purchase_receipt_lines, direct_purchases, direct_purchase_lines, devices, audit_logs, counters
+**Business Tables:** users, products, product_categories, product_images, sales, sale_items, sale_payments, sale_pickups, bulk_orders, bulk_order_lines, bulk_order_takes, bulk_order_payments, pos_customers, credit_repayments, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, suppliers, purchase_orders, purchase_order_lines, purchase_receipts, purchase_receipt_lines, direct_purchases, direct_purchase_lines, devices, audit_logs, counters
 
 **Infrastructure Tables:** settings, sync_outbox
 
@@ -130,6 +131,11 @@ Contrary to earlier documentation, there is **ONE shared shell** with **TWO entr
 | `report_profit_summary`, `report_profit_by_day`, `report_item_profit`, `report_inventory_value`, `report_stock_losses` | `reports` **and** `cost_profit` | Cost-aware profit / inventory value / stock loss (Task 2.1) | pos-api |
 | `list_waiting_pickups`, `record_pickup`, `pickup_history` | `pickups` | Collect-later pickups (F1) | pos-api |
 | `cancel_pickup_remainder`, `swap_collect_later` | **OWNER_ONLY** (+ `pickups` re-checked inside the RPC) | Collect-later cancel / swap (F1) | pos-api |
+| `list_bulk_orders`, `get_bulk_order` | `bulk_orders` **or** `bulk_orders_take` | Bulk orders read (F2) | pos-api |
+| `save_bulk_order` | `bulk_orders` | Bulk order entry/edit (F2) | pos-api |
+| `take_bulk_order_line` | `bulk_orders_take` | Worker take tick on released orders (F2) | pos-api |
+| `bulk_orders_report` | `reports` | Bulk orders report (F2) | pos-api |
+| `check_bulk_order`, `uncheck_bulk_order`, `release_bulk_order`, `unrelease_bulk_order`, `untake_bulk_order_line`, `pay_bulk_order`, `cancel_bulk_order_lines` | **OWNER_ONLY** | Bulk order lifecycle/money actions (F2) | pos-api + SQL |
 | `list_users` | `users` | Staff management | pos-api |
 | `list_audit` | `audit` | Audit log | pos-api |
 | `shift_history`, `list_cash_movements` | `register_history` | Shift history / Cash movements | pos-api |

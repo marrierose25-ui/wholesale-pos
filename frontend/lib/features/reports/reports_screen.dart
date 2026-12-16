@@ -25,6 +25,9 @@ class ReportsScreen extends StatefulWidget {
   final CreditRepository? credit;
   final ProductRepository? products;
 
+  /// Phase 5: bulk-orders report tab; visible when the backend exposes it.
+  final BulkOrderRepository? bulkOrders;
+
   const ReportsScreen({
     super.key,
     required this.saleRepository,
@@ -36,13 +39,14 @@ class ReportsScreen extends StatefulWidget {
     this.stockOperations,
     this.credit,
     this.products,
+    this.bulkOrders,
   });
 
   @override
   State<ReportsScreen> createState() => ReportsScreenState();
 }
 
-enum _ReportTab { sales, purchases, inventory, profit, credit }
+enum _ReportTab { sales, purchases, inventory, profit, credit, bulkOrders }
 
 String _tabLabel(_ReportTab tab) {
   switch (tab) {
@@ -56,6 +60,8 @@ String _tabLabel(_ReportTab tab) {
       return 'Profit & Loss';
     case _ReportTab.credit:
       return 'Credit';
+    case _ReportTab.bulkOrders:
+      return 'Bulk orders';
   }
 }
 
@@ -114,6 +120,7 @@ class ReportsScreenState extends State<ReportsScreen> {
     _ReportTab.inventory,
     if (_canSeeCosts) _ReportTab.profit,
     _ReportTab.credit,
+    if (widget.bulkOrders != null) _ReportTab.bulkOrders,
   ];
 
   @override
@@ -189,6 +196,8 @@ class ReportsScreenState extends State<ReportsScreen> {
         return _loadProfit(range);
       case _ReportTab.credit:
         return _loadCredit();
+      case _ReportTab.bulkOrders:
+        return _loadBulkOrders(range);
     }
   }
 
@@ -794,6 +803,63 @@ class ReportsScreenState extends State<ReportsScreen> {
           columns: const ['Owed', 'Last payment'],
           rows: rows,
           emptyText: 'No customers yet',
+        ),
+      ],
+    );
+  }
+
+  Future<_TabData> _loadBulkOrders(DateRange range) async {
+    final report = await widget.bulkOrders!.report(
+      from: range.start,
+      to: range.end,
+    );
+    final rows = <DataListRow>[
+      for (final r in report.rows)
+        DataListRow(
+          primary: r.order.customerName ?? 'Customer',
+          secondary:
+              '${r.order.numberLabel} · '
+              '${r.order.checkedAt == null ? '—' : _shortDate(r.order.checkedAt!)}',
+          values: [
+            _money(r.itemsTotalMinorUnits),
+            _money(r.paidMinorUnits),
+            _money(r.balanceMinorUnits),
+          ],
+        ),
+    ];
+    return _TabData(
+      [
+        _KpiSpec(
+          CupertinoIcons.doc_text,
+          'Orders',
+          '${report.orderCount}',
+          AppDesign.primary,
+        ),
+        _KpiSpec(
+          CupertinoIcons.money_dollar_circle,
+          'Items total',
+          _money(report.itemsTotalMinorUnits),
+          AppDesign.success,
+        ),
+        _KpiSpec(
+          CupertinoIcons.arrow_down_doc,
+          "Workers' price collected",
+          _money(report.workersPaidMinorUnits),
+          AppDesign.blue,
+        ),
+        _KpiSpec(
+          CupertinoIcons.exclamationmark_circle,
+          'Unpaid balance',
+          _money(report.unpaidBalanceMinorUnits),
+          AppDesign.warning,
+        ),
+      ],
+      [
+        _SectionSpec(
+          title: 'Orders',
+          columns: const ['Items', 'Paid', 'Balance'],
+          rows: rows,
+          emptyText: 'No bulk orders in this period',
         ),
       ],
     );

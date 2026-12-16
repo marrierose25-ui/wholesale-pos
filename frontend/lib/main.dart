@@ -45,6 +45,7 @@ import 'features/sales/sales_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/users/user_management_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
+import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
 import 'features/pickups/pickups_screen.dart' as pickups_ui;
 
 Future<void> main() async {
@@ -998,6 +999,10 @@ class _MainLayoutState extends State<MainLayout> {
   final GlobalKey<FinanceOverviewScreenState> _financeKey =
       GlobalKey<FinanceOverviewScreenState>();
 
+  /// The dashboard "Bulk orders unpaid" tile writes the tab index the
+  /// BulkOrdersScreen should switch to.
+  final ValueNotifier<int> _bulkOrdersTabRequest = ValueNotifier<int>(0);
+
   /// Warehouse tab handle + its SQLite repository. Constructed lazily from the
   /// shared [widget.db]; the feature is independent, so it only ever touches the
   /// picklist tables and the sync outbox.
@@ -1173,6 +1178,7 @@ class _MainLayoutState extends State<MainLayout> {
         creditRepository: _creditRepository,
         stockOperationsRepository: nativeBackend.stockOperations,
         pickupRepository: nativeBackend.pickups,
+        bulkOrderRepository: nativeBackend.bulkOrders,
         currentUser: user,
         onOpenInventory: () {
           final idx = _navFeatureKeys.indexOf('inventory');
@@ -1181,6 +1187,13 @@ class _MainLayoutState extends State<MainLayout> {
         onOpenPickups: () {
           final idx = _navFeatureKeys.indexOf('pickups');
           if (idx >= 0) setState(() => _selectedIndex = idx);
+        },
+        onOpenBulkOrders: () {
+          final idx = _navFeatureKeys.indexOf('bulk_orders');
+          if (idx >= 0) {
+            _bulkOrdersTabRequest.value = 2; // Unpaid
+            setState(() => _selectedIndex = idx);
+          }
         },
       ),
     );
@@ -1198,6 +1211,7 @@ class _MainLayoutState extends State<MainLayout> {
             shiftRepository: widget.shiftRepository,
             currentUser: user,
             onDataChanged: _wakeSync,
+            bulkOrders: nativeBackend.bulkOrders,
           ),
         ),
       );
@@ -1322,6 +1336,24 @@ class _MainLayoutState extends State<MainLayout> {
         ),
       );
     }
+    if (user.can('bulk_orders') || user.can('bulk_orders_take')) {
+      final def = kFeatures.firstWhere((f) => f.key == 'bulk_orders');
+      entries.add(
+        _ShellDestination(
+          'bulk_orders',
+          def.label,
+          def.icon,
+          bulk_ui.BulkOrdersScreen(
+            repository: nativeBackend.bulkOrders,
+            currentUser: user,
+            creditRepository: _creditRepository,
+            posInventory: _posInventory,
+            onDataChanged: _wakeSync,
+            tabRequest: _bulkOrdersTabRequest,
+          ),
+        ),
+      );
+    }
     add(
       'reports',
       ReportsScreen(
@@ -1334,6 +1366,7 @@ class _MainLayoutState extends State<MainLayout> {
         stockOperations: nativeBackend.stockOperations,
         credit: _creditRepository,
         products: nativeBackend.products,
+        bulkOrders: nativeBackend.bulkOrders,
         currentUser: user,
       ),
     );

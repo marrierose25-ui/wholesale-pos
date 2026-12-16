@@ -5,6 +5,8 @@
 /// sync, UI) can share one authoritative model definition.
 library;
 
+export 'src/modules/bulk_orders/domain/bulk_order_math.dart';
+export 'src/modules/bulk_orders/domain/entities/bulk_order.dart';
 export 'credit.dart';
 export 'reporting.dart';
 export 'src/shared/cost_math.dart';

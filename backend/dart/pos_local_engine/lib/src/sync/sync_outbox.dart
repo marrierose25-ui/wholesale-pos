@@ -50,6 +50,13 @@ class SyncOutbox {
     ]),
     // A collect-later ledger row belongs to the operator who recorded it.
     SyncEntities.salePickup: _LedgerOwner('sale_pickups', ['created_by']),
+    SyncEntities.bulkOrder: _LedgerOwner('bulk_orders', ['created_by']),
+    SyncEntities.bulkOrderTake: _LedgerOwner('bulk_order_takes', [
+      'created_by',
+    ]),
+    SyncEntities.bulkOrderPayment: _LedgerOwner('bulk_order_payments', [
+      'created_by',
+    ]),
   };
 
   /// True when this row was written by an account flagged `is_demo`.

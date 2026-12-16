@@ -9,6 +9,8 @@ import 'package:wholesale_pos_app/core/backend/native_backend.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/features/audit/audit_log_screen.dart';
+import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
+import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
 import 'package:wholesale_pos_app/features/credit/credit_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
 import 'package:wholesale_pos_app/features/finance/finance_overview_screen.dart';
@@ -54,6 +56,7 @@ void main() {
   late Picklist picklist;
   late List<Store> stores;
   late WaitingPickupOrder pickupOrder;
+  late BulkOrder bulkOrder;
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
@@ -263,6 +266,40 @@ void main() {
     product = (await SqfliteProductRepository(db).getById('prod-1'))!;
     stores = await SqfliteInventoryRepository(db).getStores();
     pickupOrder = (await SqflitePickupRepository(db).listWaiting()).single;
+
+    // A checked, released bulk order so both bulk screens render populated
+    // rows at every matrix size.
+    final bulk = SqfliteBulkOrderRepository(db);
+    final orderNow = DateTime.now();
+    await bulk.save(
+      order: BulkOrder(
+        id: 'bo-1',
+        customerId: 'cust-1',
+        storeId: 'store-1',
+        createdBy: 'u-owner',
+        createdAt: orderNow,
+        updatedAt: orderNow,
+        lines: [
+          BulkOrderLine(
+            id: 'bol-1',
+            orderId: 'bo-1',
+            lineNo: 1,
+            productId: 'prod-1',
+            productNameSnapshot: _longName,
+            quantityMilliunits: 5000,
+            listPriceMinorUnits: 123456789,
+            unitPriceMinorUnits: 110000000,
+            workersPriceMinorUnits: 5000000,
+            createdAt: orderNow,
+            updatedAt: orderNow,
+          ),
+        ],
+      ),
+      userId: 'u-owner',
+    );
+    await bulk.check('bo-1', userId: 'u-owner');
+    await bulk.release('bo-1', userId: 'u-owner');
+    bulkOrder = await bulk.get('bo-1');
     picklist = Picklist.fromMap(
       (await db.query(
         'picklists',
@@ -383,6 +420,19 @@ void main() {
         required cancelMilliunits,
         required refundMinor,
       }) async {},
+    ),
+    'Bulk orders': () => BulkOrdersScreen(
+      repository: SqfliteBulkOrderRepository(db),
+      currentUser: owner,
+      creditRepository: SqfliteCreditRepository(db),
+      posInventory: SqfliteInventoryRepository(db),
+    ),
+    'Bulk order': () => BulkOrderEditorScreen(
+      repository: SqfliteBulkOrderRepository(db),
+      currentUser: owner,
+      creditRepository: SqfliteCreditRepository(db),
+      posInventory: SqfliteInventoryRepository(db),
+      order: bulkOrder,
     ),
     'Picklist detail': () => PicklistDetailScreen(
       repository: SqflitePicklistRepository(db),

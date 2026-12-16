@@ -100,6 +100,11 @@ class SyncApplyReport {
   /// (mutable) and the append-only repayment ledger.
   final int posCustomers;
   final int creditRepayments;
+
+  /// F2 bulk orders applied from the cloud: orders and lines upserted
+  /// newest-wins, takes and payments appended. Pulled takes never move
+  /// local stock — that arrives through stock_movements.
+  final int bulkOrders;
   final int skipped;
 
   /// Set when a child row's parent has not landed: the page committed only
@@ -136,6 +141,7 @@ class SyncApplyReport {
     this.productCategories = 0,
     this.posCustomers = 0,
     this.creditRepayments = 0,
+    this.bulkOrders = 0,
     this.skipped = 0,
     this.orphanStop,
   });
@@ -171,7 +177,8 @@ class SyncApplyReport {
       productImages +
       productCategories +
       posCustomers +
-      creditRepayments;
+      creditRepayments +
+      bulkOrders;
 
   SyncApplyReport operator +(SyncApplyReport other) => SyncApplyReport(
     sales: sales + other.sales,
@@ -204,6 +211,7 @@ class SyncApplyReport {
     productCategories: productCategories + other.productCategories,
     posCustomers: posCustomers + other.posCustomers,
     creditRepayments: creditRepayments + other.creditRepayments,
+    bulkOrders: bulkOrders + other.bulkOrders,
     skipped: skipped + other.skipped,
   );
 
@@ -334,6 +342,7 @@ class SyncPullApplier {
         productCategories = 0,
         posCustomers = 0,
         creditRepayments = 0,
+        bulkOrders = 0,
         skipped = 0;
 
     await db.transaction((txn) async {
@@ -426,6 +435,31 @@ class SyncPullApplier {
       );
       salePickups = collected.$1;
       skipped += collected.$2;
+      // F2 bulk orders land with the other sale children: orders and lines
+      // upsert newest-wins, takes and payments append. A pulled take never
+      // moves local stock — the movements arrive through stock_movements.
+      bulkOrders += await _applyBulkOrders(
+        txn,
+        page.changes['bulk_orders'] ?? const [],
+      );
+      bulkOrders += await _applyBulkOrderLines(
+        txn,
+        page.changes['bulk_order_lines'] ?? const [],
+      );
+      final takes = await _applyBulkOrderTakes(
+        txn,
+        page.changes['bulk_order_takes'] ?? const [],
+        'bulk_order_takes',
+      );
+      bulkOrders += takes.$1;
+      skipped += takes.$2;
+      final payments = await _applyBulkOrderPayments(
+        txn,
+        page.changes['bulk_order_payments'] ?? const [],
+        'bulk_order_payments',
+      );
+      bulkOrders += payments.$1;
+      skipped += payments.$2;
       // Stock operations land before their movements: a movement's
       // operation_id foreign-keys stock_operations, and a POSTED echo is
       // what tells this device its own queued op reached the cloud.
@@ -528,6 +562,7 @@ class SyncPullApplier {
       productImages: productImages,
       posCustomers: posCustomers,
       creditRepayments: creditRepayments,
+      bulkOrders: bulkOrders,
       productCategories: productCategories,
       skipped: skipped,
       orphanStop: _orphanStop,
@@ -1242,6 +1277,262 @@ class SyncPullApplier {
         'created_by': createdBy,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'note': _str(row['note']),
+      });
+    }
+    return (created, skipped);
+  }
+
+  /// F2 bulk orders are mutable master data: the server row wins when it is
+  /// newer, gated by [_hasPending] on the order entity so an un-acked local
+  /// edit is never clobbered. `order_no` and `unit_cost_mm` come from the
+  /// server. `bulk_orders` exists from schema v48; an older database
+  /// records nothing rather than failing the page.
+  Future<int> _applyBulkOrders(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return 0;
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'bulk_orders'",
+    );
+    if (tables.isEmpty) return 0;
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final customerId = _str(row['customer_id']);
+      final storeId = _str(row['store_id']);
+      final createdBy = _str(row['created_by']);
+      if (id == null ||
+          id.isEmpty ||
+          customerId == null ||
+          storeId == null ||
+          createdBy == null) {
+        continue;
+      }
+      final values = <String, Object?>{
+        'id': id,
+        'order_no': (row['order_no'] as num?)?.toInt(),
+        'customer_id': customerId,
+        'store_id': storeId,
+        'status': (_str(row['status']) ?? 'OPEN').toUpperCase(),
+        'note': _str(row['note']),
+        'created_by': createdBy,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
+        'checked_at': _localIso(row['checked_at']),
+        'checked_by': _str(row['checked_by']),
+        'released_at': _localIso(row['released_at']),
+        'released_by': _str(row['released_by']),
+        'cancelled_at': _localIso(row['cancelled_at']),
+        'cancelled_by': _str(row['cancelled_by']),
+      };
+      if (!await _exists(txn, 'bulk_orders', id)) {
+        count += await _insert(txn, 'bulk_orders', values);
+        continue;
+      }
+      if (await _hasPending(txn, 'bulk_order', id)) continue;
+      final local = await txn.query(
+        'bulk_orders',
+        columns: const ['updated_at'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (local.isEmpty ||
+          !_outdated(local.first['updated_at'], values['updated_at'])) {
+        continue;
+      }
+      await _safely(txn, () async {
+        await txn.update(
+          'bulk_orders',
+          values,
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
+      count++;
+    }
+    return count;
+  }
+
+  /// Order lines ride the same newest-wins upsert as the header, including
+  /// `deleted_at` tombstones. A pending order write on this device outranks
+  /// any pulled line because the outbox entity is the order itself.
+  Future<int> _applyBulkOrderLines(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return 0;
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'bulk_order_lines'",
+    );
+    if (tables.isEmpty) return 0;
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final orderId = _str(row['order_id']);
+      final productId = _str(row['product_id']);
+      if (id == null ||
+          id.isEmpty ||
+          orderId == null ||
+          productId == null) {
+        continue;
+      }
+      final values = <String, Object?>{
+        'id': id,
+        'order_id': orderId,
+        'line_no': (row['line_no'] as num?)?.toInt() ?? 0,
+        'product_id': productId,
+        'product_name_snapshot':
+            _str(row['product_name_snapshot']) ?? '',
+        'unit_label': _str(row['unit_label']),
+        'unit_factor_milliunits':
+            (row['unit_factor_milliunits'] as num?)?.toInt() ?? 1000,
+        'quantity_milliunits':
+            (row['quantity_milliunits'] as num?)?.toInt() ?? 0,
+        'list_price_minor_units':
+            (row['list_price_minor_units'] as num?)?.toInt() ?? 0,
+        'unit_price_minor_units':
+            (row['unit_price_minor_units'] as num?)?.toInt() ?? 0,
+        'workers_price_minor_units':
+            (row['workers_price_minor_units'] as num?)?.toInt() ?? 0,
+        'unit_cost_mm': (row['unit_cost_mm'] as num?)?.toInt(),
+        'cancelled_milliunits':
+            (row['cancelled_milliunits'] as num?)?.toInt() ?? 0,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
+        'deleted_at': _localIso(row['deleted_at']),
+      };
+      if (!await _exists(txn, 'bulk_order_lines', id)) {
+        count += await _insert(txn, 'bulk_order_lines', values);
+        continue;
+      }
+      if (await _hasPending(txn, 'bulk_order', orderId)) continue;
+      final local = await txn.query(
+        'bulk_order_lines',
+        columns: const ['updated_at'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (local.isEmpty ||
+          !_outdated(local.first['updated_at'], values['updated_at'])) {
+        continue;
+      }
+      await _safely(txn, () async {
+        await txn.update(
+          'bulk_order_lines',
+          values,
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
+      count++;
+    }
+    return count;
+  }
+
+  /// Append-only take rows. A pulled take never moves local stock — the
+  /// stock arrives through pulled `stock_movements` like every other
+  /// operation. Both parents (order + line) must already be local.
+  Future<(int, int)> _applyBulkOrderTakes(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+    String table,
+  ) async {
+    if (rows.isEmpty) return (0, 0);
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'bulk_order_takes'",
+    );
+    if (tables.isEmpty) return (0, rows.length);
+    var created = 0;
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      if (await _exists(txn, 'bulk_order_takes', id)) continue;
+      final orderId = _str(row['order_id']);
+      final lineId = _str(row['line_id']);
+      final createdBy = _str(row['created_by']);
+      final kind = (_str(row['kind']) ?? '').toUpperCase();
+      if (orderId == null ||
+          lineId == null ||
+          createdBy == null ||
+          (kind != 'TAKE' && kind != 'RETURN')) {
+        skipped++;
+        continue;
+      }
+      if (!await _exists(txn, 'bulk_orders', orderId) ||
+          !await _exists(txn, 'bulk_order_lines', lineId) ||
+          !await _exists(txn, 'users', createdBy)) {
+        _noteOrphan(table, i, row);
+        break;
+      }
+      created += await _insert(txn, 'bulk_order_takes', {
+        'id': id,
+        'order_id': orderId,
+        'line_id': lineId,
+        'kind': kind,
+        'quantity_milliunits': _int(row['quantity_milliunits']),
+        'stock_operation_id': _str(row['stock_operation_id']) ?? '',
+        'created_by': createdBy,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+      });
+    }
+    return (created, skipped);
+  }
+
+  /// Append-only payment/refund rows, same contract as
+  /// [_applyBulkOrderTakes]: the order parent must already be local.
+  Future<(int, int)> _applyBulkOrderPayments(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+    String table,
+  ) async {
+    if (rows.isEmpty) return (0, 0);
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'bulk_order_payments'",
+    );
+    if (tables.isEmpty) return (0, rows.length);
+    var created = 0;
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      if (await _exists(txn, 'bulk_order_payments', id)) continue;
+      final orderId = _str(row['order_id']);
+      final createdBy = _str(row['created_by']);
+      final kind = (_str(row['kind']) ?? '').toUpperCase();
+      final method = (_str(row['method']) ?? '').toUpperCase();
+      if (orderId == null ||
+          createdBy == null ||
+          (kind != 'PAYMENT' && kind != 'REFUND') ||
+          (method != 'CASH' && method != 'BANK')) {
+        skipped++;
+        continue;
+      }
+      if (!await _exists(txn, 'bulk_orders', orderId) ||
+          !await _exists(txn, 'users', createdBy)) {
+        _noteOrphan(table, i, row);
+        break;
+      }
+      created += await _insert(txn, 'bulk_order_payments', {
+        'id': id,
+        'order_id': orderId,
+        'kind': kind,
+        'method': method,
+        'amount_minor_units': _int(row['amount_minor_units']),
+        'items_part_minor_units': _int(row['items_part_minor_units']),
+        'workers_part_minor_units': _int(row['workers_part_minor_units']),
+        'shift_id': _str(row['shift_id']),
+        'created_by': createdBy,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
       });
     }
     return (created, skipped);
@@ -3568,6 +3859,12 @@ class CloudSyncPuller {
     // both parents. Payment allocations are sale children too.
     'sale_pickups',
     'sale_payments',
+    // F2 bulk orders: parents before children, right after the sale
+    // children they mirror.
+    'bulk_orders',
+    'bulk_order_lines',
+    'bulk_order_takes',
+    'bulk_order_payments',
     // Posted procurement documents land before stock_movements so their
     // PURCHASE_RECEIPT movements always find operation headers and stock.
     'direct_purchases',

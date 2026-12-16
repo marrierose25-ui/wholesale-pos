@@ -70,6 +70,28 @@ class DataExporter {
     final salePickups = pickupTable.isEmpty
         ? const <Map<String, dynamic>>[]
         : await db.query('sale_pickups');
+    // v48 bulk orders: the order, its lines (with tombstones) and the
+    // append-only take/payment ledgers. Optional in pre-v48 backups.
+    final bulkTables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('bulk_orders', 'bulk_order_lines', "
+      "'bulk_order_takes', 'bulk_order_payments')",
+    );
+    final bulkTableNames = bulkTables
+        .map((r) => r['name'] as String)
+        .toSet();
+    final bulkOrders = bulkTableNames.contains('bulk_orders')
+        ? await db.query('bulk_orders')
+        : const <Map<String, dynamic>>[];
+    final bulkOrderLines = bulkTableNames.contains('bulk_order_lines')
+        ? await db.query('bulk_order_lines')
+        : const <Map<String, dynamic>>[];
+    final bulkOrderTakes = bulkTableNames.contains('bulk_order_takes')
+        ? await db.query('bulk_order_takes')
+        : const <Map<String, dynamic>>[];
+    final bulkOrderPayments = bulkTableNames.contains('bulk_order_payments')
+        ? await db.query('bulk_order_payments')
+        : const <Map<String, dynamic>>[];
     final voidRequests = await db.query('void_requests');
     final shifts = await db.query('shifts');
     final cashMovements = await db.query('cash_movements');
@@ -214,6 +236,10 @@ class DataExporter {
       'sale_items': saleItems,
       'sale_payments': salePayments,
       'sale_pickups': salePickups,
+      'bulk_orders': bulkOrders,
+      'bulk_order_lines': bulkOrderLines,
+      'bulk_order_takes': bulkOrderTakes,
+      'bulk_order_payments': bulkOrderPayments,
       'void_requests': voidRequests,
       'shifts': shifts,
       'cash_movements': cashMovementsWithPhotos,

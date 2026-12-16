@@ -7,6 +7,7 @@ import 'package:pos_core/pos_core.dart';
 
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
+import '../bulk_orders/bulk_order_editor_screen.dart';
 import '../purchasing/purchasing_common.dart';
 
 /// Credit — the receivables desk. Lists every credit customer with their
@@ -23,12 +24,17 @@ class CreditScreen extends StatefulWidget {
   final User currentUser;
   final VoidCallback? onDataChanged;
 
+  /// Phase 5: the customer's checked, unpaid bulk orders appear in the
+  /// customer detail and open the order editor on tap.
+  final BulkOrderRepository? bulkOrders;
+
   const CreditScreen({
     super.key,
     required this.creditRepository,
     this.shiftRepository,
     required this.currentUser,
     this.onDataChanged,
+    this.bulkOrders,
   });
 
   @override
@@ -40,6 +46,7 @@ class _CreditScreenState extends State<CreditScreen> {
 
   List<CustomerCredit> _credits = const [];
   List<CreditRepayment> _repayments = const [];
+  List<BulkOrder> _bulkOrders = const [];
   bool _loading = true;
   String? _error;
   CustomerCredit? _selected;
@@ -51,15 +58,20 @@ class _CreditScreenState extends State<CreditScreen> {
   }
 
   Future<void> _load() async {
+    final bulk = widget.bulkOrders;
     try {
       final results = await Future.wait([
         widget.creditRepository.listCustomerCredits(),
         widget.creditRepository.listRepayments(),
+        if (bulk != null) bulk.list(),
       ]);
       if (!mounted) return;
       setState(() {
         _credits = results[0] as List<CustomerCredit>;
         _repayments = results[1] as List<CreditRepayment>;
+        _bulkOrders = bulk == null
+            ? const []
+            : results[2] as List<BulkOrder>;
         _loading = false;
         _error = null;
         // Keep the open detail pointing at the refreshed record.
@@ -280,6 +292,7 @@ class _CreditScreenState extends State<CreditScreen> {
         _balanceCard(credit),
         const SizedBox(height: 12),
         _repaymentForm(credit),
+        ..._bulkOrderSection(customer),
         const SizedBox(height: 16),
         _sectionLabel('Credit history'),
         if (repayments.isEmpty)
@@ -338,6 +351,97 @@ class _CreditScreenState extends State<CreditScreen> {
           ),
       ],
     );
+  }
+
+  /// Checked bulk orders still carrying an items balance — that balance is
+  /// part of the customer's debt, so it belongs on this detail.
+  List<Widget> _bulkOrderSection(PosCustomer customer) {
+    if (widget.bulkOrders == null) return const [];
+    final orders = [
+      for (final o in _bulkOrders)
+        if (o.customerId == customer.id &&
+            o.isOpen &&
+            o.isChecked &&
+            o.itemsBalance > 0)
+          o,
+    ]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    if (orders.isEmpty) return const [];
+    return [
+      const SizedBox(height: 16),
+      _sectionLabel('Bulk orders'),
+      for (final o in orders)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+            onTap: () => _openBulkOrder(o),
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+              decoration: BoxDecoration(
+                color: AppDesign.cardSoft,
+                borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+                border: Border.all(color: AppDesign.stroke),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          o.numberLabel,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppDesign.textHi,
+                          ),
+                        ),
+                        Text(
+                          '${o.checkedAt!.year}-'
+                          '${o.checkedAt!.month.toString().padLeft(2, '0')}-'
+                          '${o.checkedAt!.day.toString().padLeft(2, '0')}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppDesign.textLo,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    MoneyUtils.formatBr(o.itemsBalance),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppDesign.danger,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  Future<void> _openBulkOrder(BulkOrder order) async {
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => BulkOrderEditorScreen(
+          repository: widget.bulkOrders!,
+          creditRepository: widget.creditRepository,
+          currentUser: widget.currentUser,
+          order: order,
+        ),
+      ),
+    );
+    if (result == true) {
+      widget.onDataChanged?.call();
+      await _load();
+    }
   }
 
   Widget _balanceCard(CustomerCredit credit) {

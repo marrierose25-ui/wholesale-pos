@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
-import 'package:pos_core/reporting.dart';
+import 'package:pos_core/pos_core.dart';
 
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
@@ -41,6 +41,11 @@ class DashboardScreen extends StatefulWidget {
   final PickupRepository? pickupRepository;
   final VoidCallback? onOpenPickups;
 
+  /// Phase 5: enables the "Bulk orders unpaid" tile (owners only) when the
+  /// backend exposes the bulk-order ledger.
+  final BulkOrderRepository? bulkOrderRepository;
+  final VoidCallback? onOpenBulkOrders;
+
   const DashboardScreen({
     super.key,
     required this.saleRepository,
@@ -51,6 +56,8 @@ class DashboardScreen extends StatefulWidget {
     this.onOpenInventory,
     this.pickupRepository,
     this.onOpenPickups,
+    this.bulkOrderRepository,
+    this.onOpenBulkOrders,
   });
 
   @override
@@ -375,21 +382,52 @@ class DashboardScreenState extends State<DashboardScreen> {
   String _percentOrDash(int? basisPoints) =>
       basisPoints == null ? '—' : '${(basisPoints / 100).toStringAsFixed(1)}%';
 
-  /// Phase 4 adds "Waiting pickup"; Phase 5 will add "Bulk orders unpaid".
+  /// Phase 4 adds "Waiting pickup"; Phase 5 adds "Bulk orders unpaid".
   List<Widget> _phase45KpiTiles() {
+    final tiles = <Widget>[];
     final repo = widget.pickupRepository;
-    if (repo == null || !widget.currentUser.can('pickups')) return const [];
-    return [
-      FutureBuilder<List<WaitingPickupOrder>>(
-        future: _waitingPickupsFuture,
-        builder: (context, snapshot) => KpiTile(
-          icon: CupertinoIcons.cube_box,
-          label: 'Waiting pickup',
-          value: snapshot.hasData ? '${snapshot.data!.length}' : '—',
-          onTap: widget.onOpenPickups,
+    if (repo != null && widget.currentUser.can('pickups')) {
+      tiles.add(
+        FutureBuilder<List<WaitingPickupOrder>>(
+          future: _waitingPickupsFuture,
+          builder: (context, snapshot) => KpiTile(
+            icon: CupertinoIcons.cube_box,
+            label: 'Waiting pickup',
+            value: snapshot.hasData ? '${snapshot.data!.length}' : '—',
+            onTap: widget.onOpenPickups,
+          ),
         ),
-      ),
-    ];
+      );
+    }
+    final bulk = widget.bulkOrderRepository;
+    if (bulk != null && widget.currentUser.role == 'OWNER') {
+      tiles.add(
+        FutureBuilder<List<BulkOrder>>(
+          future: bulk.list(),
+          builder: (context, snapshot) {
+            final unpaid = snapshot.data
+                ?.where(
+                  (o) => o.isOpen && o.isChecked && o.balance > 0,
+                )
+                .toList();
+            final balance = unpaid?.fold<int>(
+              0,
+              (sum, o) => sum + o.itemsBalance,
+            );
+            return KpiTile(
+              icon: CupertinoIcons.doc_text,
+              label: 'Bulk orders unpaid',
+              value: unpaid == null
+                  ? '—'
+                  : '${unpaid.length} · '
+                        '${MoneyUtils.formatBr(balance ?? 0)}',
+              onTap: widget.onOpenBulkOrders,
+            );
+          },
+        ),
+      );
+    }
+    return tiles;
   }
 
   List<Widget> _buildKpiTiles() {

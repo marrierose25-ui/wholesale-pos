@@ -1,5 +1,5 @@
 {
-  "user_version": 47,
+  "user_version": 48,
   "tables": {
     "audit_logs": {
       "sql": "CREATE TABLE audit_logs (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)",
@@ -50,6 +50,514 @@
             "created_at"
           ],
           "sql": "CREATE INDEX audit_logs_created_at ON audit_logs(created_at)"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "bulk_order_lines": {
+      "sql": "CREATE TABLE bulk_order_lines (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES bulk_orders(id) ON DELETE CASCADE, line_no INTEGER NOT NULL, product_id TEXT NOT NULL REFERENCES products(id), product_name_snapshot TEXT NOT NULL, unit_label TEXT, unit_factor_milliunits INTEGER NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), list_price_minor_units INTEGER NOT NULL CHECK (list_price_minor_units >= 0), unit_price_minor_units INTEGER NOT NULL CHECK (unit_price_minor_units >= 0), workers_price_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (workers_price_minor_units >= 0), unit_cost_mm INTEGER, cancelled_milliunits INTEGER NOT NULL DEFAULT 0 CHECK (cancelled_milliunits >= 0), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "order_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "line_no",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "product_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "product_name_snapshot",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "unit_label",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "unit_factor_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "quantity_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "list_price_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "unit_price_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "workers_price_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
+          "primary_key": 0
+        },
+        {
+          "name": "unit_cost_mm",
+          "type": "INTEGER",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "cancelled_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "deleted_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "products",
+          "from": "product_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "bulk_orders",
+          "from": "order_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "CASCADE",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "bulk_order_lines_order_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "order_id"
+          ],
+          "sql": "CREATE INDEX bulk_order_lines_order_id ON bulk_order_lines(order_id)"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "bulk_order_payments": {
+      "sql": "CREATE TABLE bulk_order_payments (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES bulk_orders(id), kind TEXT NOT NULL CHECK (kind IN ('PAYMENT', 'REFUND')), method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK')), amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0), items_part_minor_units INTEGER NOT NULL CHECK (items_part_minor_units >= 0), workers_part_minor_units INTEGER NOT NULL CHECK (workers_part_minor_units >= 0), shift_id TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL, CHECK (items_part_minor_units + workers_part_minor_units = amount_minor_units))",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "order_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "method",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "amount_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "items_part_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "workers_part_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "shift_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "bulk_orders",
+          "from": "order_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "bulk_order_payments_order_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "order_id"
+          ],
+          "sql": "CREATE INDEX bulk_order_payments_order_id ON bulk_order_payments(order_id)"
+        },
+        {
+          "name": "bulk_order_payments_shift_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "shift_id"
+          ],
+          "sql": "CREATE INDEX bulk_order_payments_shift_id ON bulk_order_payments(shift_id)"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "bulk_order_takes": {
+      "sql": "CREATE TABLE bulk_order_takes (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES bulk_orders(id), line_id TEXT NOT NULL REFERENCES bulk_order_lines(id), kind TEXT NOT NULL CHECK (kind IN ('TAKE', 'RETURN')), quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), stock_operation_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL)",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "order_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "line_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "quantity_milliunits",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "stock_operation_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "bulk_order_lines",
+          "from": "line_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "bulk_orders",
+          "from": "order_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "bulk_order_takes_line_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "line_id"
+          ],
+          "sql": "CREATE INDEX bulk_order_takes_line_id ON bulk_order_takes(line_id)"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "bulk_orders": {
+      "sql": "CREATE TABLE bulk_orders (id TEXT PRIMARY KEY, order_no INTEGER, customer_id TEXT NOT NULL REFERENCES pos_customers(id), store_id TEXT NOT NULL REFERENCES stores(id), status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CANCELLED')), note TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, checked_at TEXT, checked_by TEXT, released_at TEXT, released_by TEXT, cancelled_at TEXT, cancelled_by TEXT)",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "order_no",
+          "type": "INTEGER",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "customer_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "store_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": "'OPEN'",
+          "primary_key": 0
+        },
+        {
+          "name": "note",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "checked_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "checked_by",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "released_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "released_by",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "cancelled_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "cancelled_by",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [
+        {
+          "id": 0,
+          "seq": 0,
+          "table": "stores",
+          "from": "store_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        },
+        {
+          "id": 1,
+          "seq": 0,
+          "table": "pos_customers",
+          "from": "customer_id",
+          "to": "id",
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION",
+          "match": "NONE"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "bulk_orders_customer_id",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "customer_id"
+          ],
+          "sql": "CREATE INDEX bulk_orders_customer_id ON bulk_orders(customer_id)"
+        },
+        {
+          "name": "bulk_orders_status_checked",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "status",
+            "checked_at"
+          ],
+          "sql": "CREATE INDEX bulk_orders_status_checked ON bulk_orders(status, checked_at)"
         }
       ],
       "unique_constraints": []
@@ -3765,6 +4273,10 @@
     }
   },
   "triggers": {
+    "bulk_order_payments_no_delete": "CREATE TRIGGER bulk_order_payments_no_delete BEFORE DELETE ON bulk_order_payments BEGIN SELECT RAISE(ABORT, 'bulk_order_payments is append-only'); END",
+    "bulk_order_payments_no_update": "CREATE TRIGGER bulk_order_payments_no_update BEFORE UPDATE ON bulk_order_payments BEGIN SELECT RAISE(ABORT, 'bulk_order_payments is append-only'); END",
+    "bulk_order_takes_no_delete": "CREATE TRIGGER bulk_order_takes_no_delete BEFORE DELETE ON bulk_order_takes BEGIN SELECT RAISE(ABORT, 'bulk_order_takes is append-only'); END",
+    "bulk_order_takes_no_update": "CREATE TRIGGER bulk_order_takes_no_update BEFORE UPDATE ON bulk_order_takes BEGIN SELECT RAISE(ABORT, 'bulk_order_takes is append-only'); END",
     "prevent_second_open_shift_insert": "CREATE TRIGGER prevent_second_open_shift_insert BEFORE INSERT ON shifts WHEN NEW.status = 'OPEN' AND EXISTS (SELECT 1 FROM shifts WHERE status = 'OPEN') BEGIN SELECT RAISE(ABORT, 'A shift is already open'); END",
     "prevent_second_open_shift_update": "CREATE TRIGGER prevent_second_open_shift_update BEFORE UPDATE OF status ON shifts WHEN NEW.status = 'OPEN' AND EXISTS (SELECT 1 FROM shifts WHERE status = 'OPEN' AND id != NEW.id) BEGIN SELECT RAISE(ABORT, 'A shift is already open'); END",
     "sale_pickups_no_delete": "CREATE TRIGGER sale_pickups_no_delete BEFORE DELETE ON sale_pickups BEGIN SELECT RAISE(ABORT, 'sale_pickups is append-only'); END",

@@ -340,4 +340,133 @@ void main() {
       }
     },
   );
+
+  test('JSON round-trip carries the four bulk-order tables', () async {
+    final db = await LocalDatabase.openAt(dbPath);
+    try {
+      await seedOwner(db);
+      final now = DateTime.now().toIso8601String();
+      await db.insert('stores', {
+        'id': 'store-1',
+        'name': 'Store',
+        'pos_direct_deduction': 1,
+        'created_at': now,
+        'updated_at': now,
+      });
+      await db.insert('pos_customers', {
+        'id': 'c-1',
+        'name': 'Walk-in Customer',
+        'created_at': now,
+        'updated_at': now,
+      });
+      await db.insert('products', {
+        'id': 'p-1',
+        'name': 'Flour',
+        'code': 'FL',
+        'unit': 'piece',
+        'selling_price_minor_units': 10000,
+        'bought_price_minor_units': 5000,
+        'is_active': 1,
+        'created_at': now,
+        'updated_at': now,
+      });
+      await db.insert('bulk_orders', {
+        'id': 'bo-1',
+        'order_no': 7,
+        'customer_id': 'c-1',
+        'store_id': 'store-1',
+        'status': 'OPEN',
+        'created_by': 'owner-1',
+        'created_at': now,
+        'updated_at': now,
+        'checked_at': now,
+        'checked_by': 'owner-1',
+      });
+      await db.insert('bulk_order_lines', {
+        'id': 'line-1',
+        'order_id': 'bo-1',
+        'line_no': 1,
+        'product_id': 'p-1',
+        'product_name_snapshot': 'Flour',
+        'unit_factor_milliunits': 1000,
+        'quantity_milliunits': 2000,
+        'list_price_minor_units': 10000,
+        'unit_price_minor_units': 9000,
+        'workers_price_minor_units': 500,
+        'unit_cost_mm': 4000,
+        'cancelled_milliunits': 0,
+        'created_at': now,
+        'updated_at': now,
+      });
+      await db.insert('bulk_order_takes', {
+        'id': 'take-1',
+        'order_id': 'bo-1',
+        'line_id': 'line-1',
+        'kind': 'TAKE',
+        'quantity_milliunits': 500,
+        'stock_operation_id': 'op-1',
+        'created_by': 'owner-1',
+        'created_at': now,
+      });
+      await db.insert('bulk_order_payments', {
+        'id': 'pay-1',
+        'order_id': 'bo-1',
+        'kind': 'PAYMENT',
+        'method': 'CASH',
+        'amount_minor_units': 9500,
+        'items_part_minor_units': 9000,
+        'workers_part_minor_units': 500,
+        'created_by': 'owner-1',
+        'created_at': now,
+      });
+
+      final exportedPath = await DataExporter.exportToJson(
+        db,
+        requestingUserId: 'owner-1',
+      );
+      final exported =
+          jsonDecode(await File(exportedPath).readAsString()) as Map;
+      for (final key in const [
+        'bulk_orders',
+        'bulk_order_lines',
+        'bulk_order_takes',
+        'bulk_order_payments',
+      ]) {
+        expect((exported[key] as List), hasLength(1), reason: key);
+      }
+
+      // Import into a fresh database: the takes/payments tables are
+      // append-only, so the wipe-and-restore path cannot be exercised by
+      // deleting rows on the source.
+      final restorePath = p.join(tempDir.path, 'restored.db');
+      final restored = await LocalDatabase.openAt(restorePath);
+      try {
+        await seedOwner(restored);
+        await DataImporter.importFromJson(
+          restored,
+          exportedPath,
+          requestingUserId: 'owner-1',
+        );
+
+        final order = (await restored.query('bulk_orders')).single;
+        expect(order['order_no'], 7);
+        expect(order['checked_by'], 'owner-1');
+        expect(
+          (await restored.query('bulk_order_lines')).single['unit_cost_mm'],
+          4000,
+        );
+        expect(
+          (await restored.query('bulk_order_takes')).single['kind'],
+          'TAKE',
+        );
+        final payment = (await restored.query('bulk_order_payments')).single;
+        expect(payment['items_part_minor_units'], 9000);
+        expect(payment['workers_part_minor_units'], 500);
+      } finally {
+        await restored.close();
+      }
+    } finally {
+      await db.close();
+    }
+  });
 }

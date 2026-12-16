@@ -1,4 +1,4 @@
-# Database Schema (SQLite, schema version 47)
+# Database Schema (SQLite, schema version 48)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
 > timestamped migrations under `backend/supabase/migrations/`. SQLite schema v43
@@ -295,6 +295,46 @@ The append-only collect-later ledger behind `sales.collect_later`. A collect-lat
 
 Waiting quantity per line = ordered (billing qty × `unit_factor_milliunits`) − Σ PICKUP − Σ CANCEL, computed by `CollectLaterMath`. The take-now portion of a collect-later sale is written as initial `PICKUP` rows inside `saveSale`'s transaction; auto-picklist ticks and the Pickups screens append the rest.
 
+### `bulk_orders` (v48)
+
+The header of a bulk order — a big sale arranged for a customer and paid later (F2). An order moves `OPEN` → owner `check` → owner `release`; only a released order can be taken from or paid. `status` stays `OPEN`/`CANCELLED`; cancellation is per-line (`bulk_order_lines.cancelled_milliunits`) plus an optional whole-order cancel that cancels every remaining line. `order_no` is the server-assigned per-tenant display number (null until synced, like `pos_customers.customer_no`).
+
+- `id` TEXT PK, `order_no` INTEGER NULL, `customer_id` FK -> pos_customers, `store_id` FK -> stores
+- `status` TEXT (`OPEN`/`CANCELLED`), `note` TEXT
+- `created_by`, `created_at`, `updated_at`
+- `checked_at`/`checked_by`, `released_at`/`released_by`, `cancelled_at`/`cancelled_by` — lifecycle stamps written by the owner-only transitions
+
+### `bulk_order_lines` (v48)
+
+One ordered line per product on a bulk order. Prices are snapshotted at entry: `list_price_minor_units` is the catalogue price, `unit_price_minor_units` the agreed price, `workers_price_minor_units` an optional per-unit amount owed to workers (paid out of the same payment ledger, tracked separately from the items part). `unit_factor_milliunits` converts the billed unit to the product's smallest stock unit; `quantity_milliunits` is in that smallest unit.
+
+- `id` TEXT PK, `order_id` FK -> bulk_orders ON DELETE CASCADE, `line_no` INTEGER
+- `product_id` FK -> products, `product_name_snapshot`, `unit_label`, `unit_factor_milliunits`
+- `quantity_milliunits` (> 0), `list_price_minor_units`/`unit_price_minor_units`/`workers_price_minor_units` (≥ 0)
+- `unit_cost_mm` INTEGER NULL — average-cost stamp taken when the line is added to a checked order, so later takes value stock correctly
+- `cancelled_milliunits` (≥ 0) — quantity cancelled by the owner; remaining = quantity − cancelled − taken
+- `created_at`, `updated_at`, `deleted_at` (soft delete for removed draft lines)
+
+### `bulk_order_takes` (v48)
+
+Append-only take/return ledger — the warehouse worker's tick. A `TAKE` row records quantity leaving stock for the order (posts a `BULK_ORDER_TAKE` stock operation in the same transaction); a `RETURN` row records untaken stock coming back (`BULK_ORDER_RETURN`, cost-bearing). Rows are never updated or deleted — `bulk_order_takes_no_update`/`bulk_order_takes_no_delete` triggers abort both — and every write enqueues a `bulk_order_take` outbox entry.
+
+- `id` TEXT PK, `order_id` FK -> bulk_orders, `line_id` FK -> bulk_order_lines
+- `kind` TEXT (`TAKE`/`RETURN`), `quantity_milliunits` (> 0, smallest unit)
+- `stock_operation_id` — the stock operation the take/return posted
+- `created_by`, `created_at`
+
+### `bulk_order_payments` (v48)
+
+Append-only payment/refund ledger for a bulk order. Each row splits the amount into the items part (what the customer owes for goods) and the workers part (what is owed to workers); `BulkOrderMath` derives items/workers paid and balances from these rows — nothing stores a running total.
+
+- `id` TEXT PK, `order_id` FK -> bulk_orders
+- `kind` TEXT (`PAYMENT`/`REFUND`), `method` TEXT (`CASH`/`BANK`)
+- `amount_minor_units` (> 0) = `items_part_minor_units` + `workers_part_minor_units` (CHECK)
+- `shift_id` FK -> shifts (drawer attribution for CASH), `created_by`, `created_at`
+
+`SqfliteBulkOrderRepository` guards the lifecycle: only the creator (or owner) edits an open order, only the owner checks/releases/unchecks/cancels, takes require a released open order and remaining untaken quantity, and payments require remaining balance. Cashiers with the `bulk_orders_take` tick may tick released rows but cannot edit, check, release, pay or cancel.
+
 ### `pos_customers` (v36)
 
 The till-side receivables directory — distinct from the tenant `customers` table and from `picklist_customers`.
@@ -355,7 +395,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ### `sync_outbox` (transactional cloud-sync change queue)
 
-- `id` TEXT PK, `entity_type` TEXT (`sale`, `shift`, `cash_movement`, `void_request`, `user`, `product`, `finance_category`, `finance_entry`, `picklist`, `picklist_item`, `store`, `store_inventory`, `product_image`, `stock_operation`, `supplier`, `purchase_order`, `purchase_receipt`, `product_category`), `entity_id` TEXT
+- `id` TEXT PK, `entity_type` TEXT (`sale`, `shift`, `cash_movement`, `void_request`, `user`, `product`, `finance_category`, `finance_entry`, `picklist`, `picklist_item`, `store`, `store_inventory`, `product_image`, `stock_operation`, `supplier`, `purchase_order`, `purchase_receipt`, `product_category`, `bulk_order`, `bulk_order_take`, `bulk_order_payment`), `entity_id` TEXT
 - `operation` TEXT (`UPSERT`/`DELETE`), `payload` TEXT (serialized aggregate: the row plus any children)
 - `created_at` TEXT, `synced_at` TEXT (null until acknowledged), `status` TEXT (`pending`/`quarantined`), `last_error` TEXT, `quarantined_at` TEXT
 - `next_attempt_at` TEXT (UTC, second precision; null = send now) and `attempt_count` INTEGER NOT NULL DEFAULT 0 (schema v43, SYNC-06): a row the server deferred is skipped until `next_attempt_at`, which moves out by min(2^attempt_count, 60) minutes per deferral. `last_error` then holds the deferral reason shown as "N waiting: reason" on the Settings sync tile. Pending rows are read oldest first with `id` as the tie-break.
@@ -387,10 +427,16 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - `stores_code_unique` (partial unique on `stores.code WHERE code IS NOT NULL`, v34)
 - `sale_pickups_sale_id` (on `sale_pickups(sale_id, created_at)`, v46)
 - `sale_pickups_sale_item_id` (on `sale_pickups(sale_item_id, kind)`, v46)
+- `bulk_orders_customer_id` (on `bulk_orders(customer_id)`, v48)
+- `bulk_orders_status_checked` (on `bulk_orders(status, checked_at)`, v48)
+- `bulk_order_lines_order_id` (on `bulk_order_lines(order_id)`, v48)
+- `bulk_order_takes_line_id` (on `bulk_order_takes(line_id)`, v48)
+- `bulk_order_payments_order_id` (on `bulk_order_payments(order_id)`, v48)
+- `bulk_order_payments_shift_id` (on `bulk_order_payments(shift_id)`, v48)
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `47`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `48`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -441,6 +487,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v43: outbox backoff (SYNC-06) — adds `sync_outbox.next_attempt_at` and `attempt_count` (guarded by `PRAGMA table_info`) and the `sync_outbox_next_attempt` index; fresh installs create them in `CREATE TABLE`. Existing rows keep `attempt_count = 0` and are sent as before.
 - v46: collect later (F1) — `sales.collect_later`, the append-only `sale_pickups` ledger (`PICKUP`/`CANCEL` rows in smallest-unit milliunits with refund amount/method, guarded by no-update/no-delete triggers), `picklist_items.sale_item_id` linking auto-picklist lines to their sale line, and a relaxed `stock_movements_restore_requires_deduction` trigger that accepts a void restoration net of earlier CANCEL quantities. Take-now quantity is not a column: it is written as the sale's initial `PICKUP` rows inside `saveSale`'s transaction. Mirrored server-side by migration `20270116000000_collect_later.sql`.
 - v47: owner review fixes — `picklist_items.pickup_milliunits` preserves the exact smallest-unit quantity represented by a warehouse list item; `picklist_items.pickup_store_id` remembers the chosen warehouse store for tick-time transfer; `pos_customers.customer_no` stores the server-assigned customer number (nullable offline, shown as "New"); inventory pages use case-insensitive product-name/id keyset ordering. Mirrored server-side by `20270117000000_review_fixes.sql`.
+- v48: bulk orders (F2) — `bulk_orders` headers with owner check/release/cancel lifecycle stamps, `bulk_order_lines` with list/unit/workers price snapshots and `unit_cost_mm`, and the append-only `bulk_order_takes` (TAKE/RETURN, posts `BULK_ORDER_TAKE`/`BULK_ORDER_RETURN` stock operations) and `bulk_order_payments` (PAYMENT/REFUND split into items/workers parts) ledgers, all guarded by no-update/no-delete triggers. Mirrored server-side by migration `20270118000000_bulk_orders.sql`.
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -481,7 +528,7 @@ were removed on 2026-12-13.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (47) are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (48) are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
 Schema v25 added the inventory foundation; v26 added photo update timestamps;

@@ -44,7 +44,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 47;
+  static const int schemaVersion = 48;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -1169,6 +1169,11 @@ class LocalDatabase {
     }
     if (oldVersion < 47) {
       await _applyReviewFixes(db);
+    }
+    if (oldVersion < 48) {
+      // Schema v48 (F2 bulk orders): orders, lines, append-only takes and
+      // payments.
+      await _applyBulkOrders(db);
     }
     if (pause != null) await pause('late');
   }
@@ -2350,6 +2355,7 @@ class LocalDatabase {
     await _createDirectPurchaseSchema(db);
     await _applyCostFoundation(db);
     await _applyCollectLater(db);
+    await _applyBulkOrders(db);
   }
 
   /// Schema v46 (F1): collect-later header flag, append-only pickup ledger and
@@ -2487,6 +2493,145 @@ class LocalDatabase {
         'ALTER TABLE pos_customers ADD COLUMN customer_no INTEGER',
       );
     }
+  }
+
+  /// Schema v48 (F2 bulk orders): a big sale paid later. Orders and lines
+  /// are mutable (owner edits, check/release/cancel stamps); takes and
+  /// payments are append-only ledgers like `sale_pickups`. Every statement
+  /// is IF NOT EXISTS / guarded so fresh installs, v47 upgrades and
+  /// re-runs all converge.
+  static Future<void> _applyBulkOrders(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bulk_orders (
+        id TEXT PRIMARY KEY,
+        order_no INTEGER,
+        customer_id TEXT NOT NULL REFERENCES pos_customers(id),
+        store_id TEXT NOT NULL REFERENCES stores(id),
+        status TEXT NOT NULL DEFAULT 'OPEN'
+          CHECK (status IN ('OPEN', 'CANCELLED')),
+        note TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        checked_at TEXT,
+        checked_by TEXT,
+        released_at TEXT,
+        released_by TEXT,
+        cancelled_at TEXT,
+        cancelled_by TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bulk_order_lines (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES bulk_orders(id) ON DELETE CASCADE,
+        line_no INTEGER NOT NULL,
+        product_id TEXT NOT NULL REFERENCES products(id),
+        product_name_snapshot TEXT NOT NULL,
+        unit_label TEXT,
+        unit_factor_milliunits INTEGER NOT NULL,
+        quantity_milliunits INTEGER NOT NULL
+          CHECK (quantity_milliunits > 0),
+        list_price_minor_units INTEGER NOT NULL
+          CHECK (list_price_minor_units >= 0),
+        unit_price_minor_units INTEGER NOT NULL
+          CHECK (unit_price_minor_units >= 0),
+        workers_price_minor_units INTEGER NOT NULL DEFAULT 0
+          CHECK (workers_price_minor_units >= 0),
+        unit_cost_mm INTEGER,
+        cancelled_milliunits INTEGER NOT NULL DEFAULT 0
+          CHECK (cancelled_milliunits >= 0),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bulk_order_takes (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES bulk_orders(id),
+        line_id TEXT NOT NULL REFERENCES bulk_order_lines(id),
+        kind TEXT NOT NULL CHECK (kind IN ('TAKE', 'RETURN')),
+        quantity_milliunits INTEGER NOT NULL
+          CHECK (quantity_milliunits > 0),
+        stock_operation_id TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bulk_order_payments (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES bulk_orders(id),
+        kind TEXT NOT NULL CHECK (kind IN ('PAYMENT', 'REFUND')),
+        method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK')),
+        amount_minor_units INTEGER NOT NULL
+          CHECK (amount_minor_units > 0),
+        items_part_minor_units INTEGER NOT NULL
+          CHECK (items_part_minor_units >= 0),
+        workers_part_minor_units INTEGER NOT NULL
+          CHECK (workers_part_minor_units >= 0),
+        shift_id TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        CHECK (
+          items_part_minor_units + workers_part_minor_units
+            = amount_minor_units
+        )
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_orders_customer_id '
+      'ON bulk_orders(customer_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_orders_status_checked '
+      'ON bulk_orders(status, checked_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_order_lines_order_id '
+      'ON bulk_order_lines(order_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_order_takes_line_id '
+      'ON bulk_order_takes(line_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_order_payments_order_id '
+      'ON bulk_order_payments(order_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_order_payments_shift_id '
+      'ON bulk_order_payments(shift_id)',
+    );
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_takes_no_update
+      BEFORE UPDATE ON bulk_order_takes
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_takes is append-only');
+      END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_takes_no_delete
+      BEFORE DELETE ON bulk_order_takes
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_takes is append-only');
+      END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_payments_no_update
+      BEFORE UPDATE ON bulk_order_payments
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_payments is append-only');
+      END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_payments_no_delete
+      BEFORE DELETE ON bulk_order_payments
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_payments is append-only');
+      END
+    ''');
   }
 
   /// Schema v45 (cost foundation): additive cost columns plus the one-time

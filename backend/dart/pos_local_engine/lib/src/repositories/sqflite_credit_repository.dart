@@ -51,15 +51,36 @@ class SqfliteCreditRepository implements CreditRepository {
       "WHERE cs.status = 'COMPLETED' AND pk.kind = 'CANCEL' "
       "AND pk.refund_method = 'LOAN'), 0)";
 
-  /// Net debt (loan tenders minus LOAN cancel credits) for one customer.
+  /// Unpaid items balance of one customer's CHECKED bulk orders (F2):
+  /// `itemsTotal - itemsPaid` per order, summed. The workers' price is
+  /// never debt. [customerExpr] is a SQL expression for the pos customer
+  /// id — `?` for a single-customer query, `o.customer_id` inside a
+  /// per-customer aggregate.
+  static String _bulkDebtSql(String customerExpr) =>
+      'COALESCE((SELECT SUM('
+      'COALESCE((SELECT SUM('
+      '((l.quantity_milliunits - l.cancelled_milliunits) '
+      '* l.unit_price_minor_units + 500) / 1000) '
+      'FROM bulk_order_lines l '
+      'WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0) '
+      '- COALESCE((SELECT SUM('
+      'CASE WHEN p.kind = \'PAYMENT\' THEN p.items_part_minor_units '
+      'ELSE -p.items_part_minor_units END) '
+      'FROM bulk_order_payments p WHERE p.order_id = o.id), 0)'
+      ') FROM bulk_orders o '
+      'WHERE o.customer_id = $customerExpr AND o.checked_at IS NOT NULL), 0)';
+
+  /// Net debt (loan tenders minus LOAN cancel credits plus checked bulk
+  /// order items balances) for one customer.
   static Future<int> _debtMinorUnits(
     DatabaseExecutor txn,
     String customerId,
   ) async {
     final rows = await txn.rawQuery(
-      'SELECT COALESCE(SUM($_saleLoanSql), 0) - ${_loanCancelSql('?')} AS debt '
+      'SELECT COALESCE(SUM($_saleLoanSql), 0) - ${_loanCancelSql('?')} '
+      '+ ${_bulkDebtSql('?')} AS debt '
       "FROM sales s WHERE s.customer_id = ? AND s.status = 'COMPLETED'",
-      [customerId, customerId],
+      [customerId, customerId, customerId],
     );
     return (rows.first['debt'] as num).toInt();
   }
@@ -105,6 +126,32 @@ class SqfliteCreditRepository implements CreditRepository {
       for (final r in debtRows)
         r['customer_id'] as String: (r['debt'] as num).toInt(),
     };
+
+    // Checked bulk orders add their items balance to the debt; customers
+    // with no sales still appear through this aggregate.
+    final bulkDebtRows = await _db.rawQuery('''
+      SELECT o.customer_id AS customer_id,
+             SUM(
+               COALESCE((SELECT SUM(
+                 ((l.quantity_milliunits - l.cancelled_milliunits)
+                  * l.unit_price_minor_units + 500) / 1000)
+                FROM bulk_order_lines l
+                WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0)
+               - COALESCE((SELECT SUM(
+                 CASE WHEN p.kind = 'PAYMENT'
+                      THEN p.items_part_minor_units
+                      ELSE -p.items_part_minor_units END)
+                FROM bulk_order_payments p WHERE p.order_id = o.id), 0)
+             ) AS debt
+      FROM bulk_orders o
+      WHERE o.checked_at IS NOT NULL
+      GROUP BY o.customer_id
+    ''');
+    for (final r in bulkDebtRows) {
+      final id = r['customer_id'] as String;
+      debtByCustomer[id] =
+          (debtByCustomer[id] ?? 0) + (r['debt'] as num).toInt();
+    }
 
     final repaidRows = await _db.rawQuery('''
       SELECT customer_id, SUM($_repaidSql) AS repaid

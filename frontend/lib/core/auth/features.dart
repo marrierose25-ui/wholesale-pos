@@ -80,6 +80,12 @@ const List<FeatureDef> kFeatures = [
   ),
   FeatureDef('history', 'Sales History', CupertinoIcons.time),
   FeatureDef('pickups', 'Pickups', CupertinoIcons.cube_box),
+  FeatureDef('bulk_orders', 'Bulk orders', CupertinoIcons.doc_text),
+  FeatureDef(
+    'bulk_orders_take',
+    'Bulk orders: mark taken',
+    CupertinoIcons.checkmark_square,
+  ),
 ];
 
 /// The features a brand-new staff account receives when the owner adds it

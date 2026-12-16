@@ -374,6 +374,13 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/reporting_pnl/reporting_pnl_test.sql
+      - name: Cost foundation SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/cost_foundation/cost_foundation_test.sql
       # F1 collect-later: pushed sale_pickup apply, record/cancel/swap RPCs,
       # owner/tenant/feature refusals, D-LOAN/D-VOID/D-SWAP/D-REPORT numbers.
       - name: Collect-later SQL tests
@@ -406,3 +413,10 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: bash backend/supabase/tests/credit/customer_numbers_concurrency.sh
+      - name: Bulk orders SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/bulk_orders/bulk_orders_test.sql

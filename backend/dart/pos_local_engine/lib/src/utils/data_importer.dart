@@ -436,6 +436,19 @@ class DataImporter {
     final salePickups = data['sale_pickups'] is List
         ? data['sale_pickups'] as List
         : <dynamic>[];
+    // v48 bulk orders. Optional in backups taken before schema v48.
+    final bulkOrders = data['bulk_orders'] is List
+        ? data['bulk_orders'] as List
+        : <dynamic>[];
+    final bulkOrderLines = data['bulk_order_lines'] is List
+        ? data['bulk_order_lines'] as List
+        : <dynamic>[];
+    final bulkOrderTakes = data['bulk_order_takes'] is List
+        ? data['bulk_order_takes'] as List
+        : <dynamic>[];
+    final bulkOrderPayments = data['bulk_order_payments'] is List
+        ? data['bulk_order_payments'] as List
+        : <dynamic>[];
     // v36 customer credit tables. Optional: backups taken before the credit
     // domain existed restore with an empty directory and ledger.
     final posCustomers = data['pos_customers'] is List
@@ -544,6 +557,12 @@ class DataImporter {
       await txn.delete('stock_operations');
       await txn.delete('sale_payments');
       await txn.delete('sale_pickups');
+      // v48 bulk orders: children (takes, payments, lines) before the
+      // order headers they reference.
+      await txn.delete('bulk_order_takes');
+      await txn.delete('bulk_order_payments');
+      await txn.delete('bulk_order_lines');
+      await txn.delete('bulk_orders');
       await txn.delete('sale_items');
       await txn.delete('sales');
       // Credit children before their customer parents.
@@ -763,6 +782,32 @@ class DataImporter {
       for (var row in creditRepayments) {
         await txn.insert(
           'credit_repayments',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      // Bulk orders land after their customers, stores, products, users and
+      // shifts — every foreign key they carry is already restored.
+      for (var row in bulkOrders) {
+        await txn.insert(
+          'bulk_orders',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in bulkOrderLines) {
+        await txn.insert(
+          'bulk_order_lines',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in bulkOrderTakes) {
+        await txn.insert(
+          'bulk_order_takes',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in bulkOrderPayments) {
+        await txn.insert(
+          'bulk_order_payments',
           Map<String, dynamic>.from(row as Map),
         );
       }

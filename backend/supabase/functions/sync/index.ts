@@ -148,6 +148,13 @@ export const PULL_TABLES: Record<
   // line. CANCEL rows carry the refund that actually left (cash/bank) or the
   // debt credit (loan); they are never updated or deleted.
   sale_pickups: { from: "sale_pickups", select: "*" },
+  // F2 bulk orders: the mutable order header, its lines (children of the
+  // order aggregate, pulled so consumers see the same shape), and the
+  // append-only take/payment ledgers.
+  bulk_orders: { from: "bulk_orders", select: "*" },
+  bulk_order_lines: { from: "bulk_order_lines", select: "*" },
+  bulk_order_takes: { from: "bulk_order_takes", select: "*" },
+  bulk_order_payments: { from: "bulk_order_payments", select: "*" },
   // Applied movements are the authoritative cross-device stock feed. Rejected
   // deductions stay in the owner conflict queue and never move a balance.
   stock_movements: {
@@ -269,6 +276,15 @@ const ENTITY_ALIAS: Record<string, string> = {
   sale_pickups: "sale_pickup",
   sale_pickup: "sale_pickup",
   salePickup: "sale_pickup",
+  bulk_orders: "bulk_order",
+  bulk_order: "bulk_order",
+  bulkOrders: "bulk_order",
+  bulk_order_takes: "bulk_order_take",
+  bulk_order_take: "bulk_order_take",
+  bulkOrderTakes: "bulk_order_take",
+  bulk_order_payments: "bulk_order_payment",
+  bulk_order_payment: "bulk_order_payment",
+  bulkOrderPayments: "bulk_order_payment",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is
@@ -316,6 +332,10 @@ const MUTABLE_ENTITIES = new Set([
   // the device was told APPLIED and dropped its outbox row while the cloud kept
   // the older copy forever.
   "pos_customer",
+  // F2: a bulk order is edited, checked, released and cancelled after
+  // creation, so a later payload must replace the mirror copy. Takes and
+  // payments stay immutable ledger rows.
+  "bulk_order",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).

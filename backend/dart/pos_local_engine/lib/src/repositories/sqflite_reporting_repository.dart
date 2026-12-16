@@ -125,15 +125,39 @@ class SqfliteReportingRepository implements ReportingRepository {
       }
     }
 
+    // F2 bulk orders checked in the range: their items total is revenue and
+    // each order counts as one sale. Workers' price is excluded.
+    final bulkRow = await _db.rawQuery('''
+      SELECT COUNT(DISTINCT o.id) AS count,
+             COALESCE(SUM(line_totals.items_total), 0) AS total
+      FROM bulk_orders o
+      JOIN (
+        SELECT l.order_id AS order_id,
+               SUM(((l.quantity_milliunits - l.cancelled_milliunits)
+                    * l.unit_price_minor_units + 500) / 1000) AS items_total
+        FROM bulk_order_lines l
+        WHERE l.deleted_at IS NULL
+          AND l.quantity_milliunits > l.cancelled_milliunits
+        GROUP BY l.order_id
+      ) line_totals ON line_totals.order_id = o.id
+      WHERE o.checked_at IS NOT NULL
+        AND o.checked_at >= ? AND o.checked_at < ?
+        AND ${notDemoOperator('o.created_by')}
+    ''', rangeArgs);
+
     final salesCount = revenueRow.first['count'] as int;
     final revenue = revenueRow.first['total'] as int;
+    final bulkCount = (bulkRow.first['count'] as num?)?.toInt() ?? 0;
+    final bulkRevenue = (bulkRow.first['total'] as num?)?.toInt() ?? 0;
 
     return {
-      'revenue': revenue,
-      'sales_count': salesCount,
+      'revenue': revenue + bulkRevenue,
+      'sales_count': salesCount + bulkCount,
       'cash_revenue': cashRow.first['total'] as int,
       'bank_revenue': bankRow.first['total'] as int,
-      'average_sale': salesCount == 0 ? 0 : revenue ~/ salesCount,
+      'average_sale': salesCount + bulkCount == 0
+          ? 0
+          : (revenue + bulkRevenue) ~/ (salesCount + bulkCount),
       'expected_cash': expectedCash,
       'is_shift_open': shiftResult.isEmpty ? 0 : 1,
       'void_count': voidRow.first['count'] as int,
@@ -565,6 +589,58 @@ class SqfliteReportingRepository implements ReportingRepository {
           ),
         );
       }
+    }
+    // F2 bulk orders: a checked order's live lines are revenue on the day it
+    // was checked, and the order counts as one sale. Workers' price never
+    // enters revenue. The filter mirrors pos_report_sale_revenue_lines.
+    final bulkRows = await _db.rawQuery(
+      '''
+      SELECT o.id AS order_id,
+             o.checked_at AS checked_at,
+             l.id AS line_id,
+             l.product_id AS product_id,
+             l.product_name_snapshot AS product_name,
+             l.unit_factor_milliunits AS unit_factor,
+             l.quantity_milliunits - l.cancelled_milliunits AS active_qty,
+             l.unit_price_minor_units AS unit_price,
+             l.unit_cost_mm AS unit_cost_mm
+      FROM bulk_orders o
+      JOIN bulk_order_lines l ON l.order_id = o.id
+      WHERE o.checked_at IS NOT NULL
+        AND l.deleted_at IS NULL
+        AND l.quantity_milliunits > l.cancelled_milliunits
+        AND o.checked_at >= ? AND o.checked_at < ?
+        AND ${notDemoOperator('o.created_by')}
+      ORDER BY o.id ASC, l.id ASC
+    ''',
+      args,
+    );
+    for (final row in bulkRows) {
+      if (productId != null && row['product_id'] != productId) continue;
+      final occurredAt = DateTime.parse(row['checked_at'] as String);
+      final activeQty = (row['active_qty'] as num).toInt();
+      final qtyMilli = CostMath.smallestQtyMilli(
+        billingQtyMilli: activeQty,
+        unitFactorMilli: (row['unit_factor'] as num?)?.toInt(),
+      );
+      final unitCostMm = (row['unit_cost_mm'] as num?)?.toInt();
+      lines.add(
+        _RevenueLine(
+          saleId: row['order_id'] as String,
+          productId: row['product_id'] as String,
+          productName: row['product_name'] as String? ?? '',
+          occurredAt: occurredAt,
+          qtyMilli: qtyMilli,
+          revenueMinor:
+              (activeQty * (row['unit_price'] as num).toInt() + 500) ~/ 1000,
+          costMinor: unitCostMm == null
+              ? null
+              : CostMath.valueMinor(qtyMilli, unitCostMm),
+          tracked:
+              trackingStartedAt != null &&
+              !occurredAt.isBefore(trackingStartedAt),
+        ),
+      );
     }
     return lines;
   }

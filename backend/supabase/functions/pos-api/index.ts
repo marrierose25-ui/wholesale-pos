@@ -55,6 +55,7 @@ import {
 } from "./shared/helpers.ts";
 import { publicSourceAllowed } from "./shared/auth.ts";
 import type { Ctx } from "./shared/types.ts";
+import * as bulkOrders from "./modules/bulk_orders/bulk_order_actions.ts";
 import * as catalog from "./modules/catalog/index.ts";
 import * as credit from "./modules/credit/index.ts";
 import * as finance from "./modules/finance/index.ts";
@@ -122,6 +123,20 @@ export const ACTIONS: Record<string, Handler> = {
   cancel_pickup_remainder: pickups.cancelPickupRemainder,
   pickup_history: pickups.pickupHistory,
   swap_collect_later: pickups.swapCollectLater,
+
+  // F2 bulk orders
+  list_bulk_orders: bulkOrders.listBulkOrders,
+  get_bulk_order: bulkOrders.getBulkOrder,
+  save_bulk_order: bulkOrders.saveBulkOrder,
+  check_bulk_order: bulkOrders.checkBulkOrder,
+  uncheck_bulk_order: bulkOrders.uncheckBulkOrder,
+  release_bulk_order: bulkOrders.releaseBulkOrder,
+  unrelease_bulk_order: bulkOrders.unreleaseBulkOrder,
+  take_bulk_order_line: bulkOrders.takeBulkOrderLine,
+  untake_bulk_order_line: bulkOrders.untakeBulkOrderLine,
+  pay_bulk_order: bulkOrders.payBulkOrder,
+  cancel_bulk_order_lines: bulkOrders.cancelBulkOrderLines,
+  bulk_orders_report: bulkOrders.bulkOrdersReport,
 
   // Customer credit / receivables
   list_credit_customers: credit.listCreditCustomers,

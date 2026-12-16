@@ -24,6 +24,7 @@ import 'features/sales/sales_screen.dart';
 import 'features/users/user_management_screen.dart';
 import 'features/audit/audit_log_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
+import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
 import 'features/pickups/pickups_screen.dart' as pickups_ui;
 
 /// The adaptive, storage-agnostic application shell shared by the native and
@@ -307,6 +308,10 @@ class _MainScaffoldState extends State<MainScaffold>
   // The Pickups screen owns its own refresh after a detail write; an untyped
   // key is enough to keep the instance stable across tab rebuilds.
   final GlobalKey _pickupsKey = GlobalKey();
+
+  /// The dashboard "Bulk orders unpaid" tile writes the tab index the
+  /// BulkOrdersScreen should switch to.
+  final ValueNotifier<int> _bulkOrdersTabRequest = ValueNotifier<int>(0);
 
   /// Drives the quick fade-in that plays whenever a tab becomes visible.
   late final AnimationController _tabFadeController = AnimationController(
@@ -596,6 +601,7 @@ class _MainScaffoldState extends State<MainScaffold>
         creditRepository: backend.credit,
         stockOperationsRepository: backend.stockOperations,
         pickupRepository: backend.pickups,
+        bulkOrderRepository: backend.bulkOrders,
         currentUser: user,
         onOpenInventory: () {
           final idx = _navFeatureKeys.indexOf('inventory');
@@ -604,6 +610,13 @@ class _MainScaffoldState extends State<MainScaffold>
         onOpenPickups: () {
           final idx = _navFeatureKeys.indexOf('pickups');
           if (idx >= 0) _selectTab(idx);
+        },
+        onOpenBulkOrders: () {
+          final idx = _navFeatureKeys.indexOf('bulk_orders');
+          if (idx >= 0) {
+            _bulkOrdersTabRequest.value = 2; // Unpaid
+            _selectTab(idx);
+          }
         },
       ),
     );
@@ -623,6 +636,7 @@ class _MainScaffoldState extends State<MainScaffold>
             shiftRepository: backend.shifts,
             currentUser: user,
             onDataChanged: _refreshDataScreens,
+            bulkOrders: backend.bulkOrders,
           ),
         ),
       );
@@ -737,6 +751,26 @@ class _MainScaffoldState extends State<MainScaffold>
         ),
       );
     }
+    final bulkOrders = backend.bulkOrders;
+    if (bulkOrders != null &&
+        (user.can('bulk_orders') || user.can('bulk_orders_take'))) {
+      final def = kFeatures.firstWhere((f) => f.key == 'bulk_orders');
+      entries.add(
+        _ShellDestination(
+          'bulk_orders',
+          def.label,
+          def.icon,
+          bulk_ui.BulkOrdersScreen(
+            repository: bulkOrders,
+            currentUser: user,
+            creditRepository: backend.credit,
+            posInventory: backend.posInventory,
+            onDataChanged: _refreshDataScreens,
+            tabRequest: _bulkOrdersTabRequest,
+          ),
+        ),
+      );
+    }
     add(
       'reports',
       ReportsScreen(
@@ -749,6 +783,7 @@ class _MainScaffoldState extends State<MainScaffold>
         stockOperations: backend.stockOperations,
         credit: backend.credit,
         products: backend.products,
+        bulkOrders: backend.bulkOrders,
         currentUser: user,
       ),
     );

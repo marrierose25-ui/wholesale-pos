@@ -575,12 +575,15 @@ enforced in code and covered by a test.
 * **The pull walk covers the credit tables.** `pos_customers` is pulled
   immediately before `sales` (a pulled loan sale finds its customer),
   `sale_payments` immediately after `sale_items`, `sale_pickups`
-  immediately after `sale_payments`, and `credit_repayments`
+  immediately after `sale_payments`, the four `bulk_order*` tables
+  immediately after `sale_pickups` (orders/lines upsert newest-wins,
+  takes/payments append), and `credit_repayments`
   immediately after `cash_movements`.
 * **A child row whose parent has not landed stops the page — it is never
   skipped past the cursor.** When `sale_items`, `sale_payments`,
   `credit_repayments`, `product_images`, `stocktake_lines`,
-  `picklist_items`, `direct_purchase_lines`, `void_requests` or a
+  `picklist_items`, `direct_purchase_lines`, `void_requests`,
+  `bulk_order_takes`, `bulk_order_payments` or a
   `stock_movements` operation leg meets a missing parent, the applier
   commits the rows before it and reports the stop index; the puller saves
   the cursor of the LAST APPLIED row (never the page cursor) and retries
@@ -1088,3 +1091,39 @@ counter with TTL). This is a real decision for scale, not a bug.
   `lower(name)` then `id` with a matching hex-encoded keyset cursor so the
   native and web product lists show the same order.
 
+
+### Phase 5 — bulk orders (migration 20270118000000_bulk_orders)
+
+* **Four mirror tables, two ledgers.** `bulk_orders` (mutable header with
+  owner check/release/cancel stamps and a server-assigned `order_no`) and
+  `bulk_order_lines` (price/qty snapshots, soft-deleted draft lines) upsert
+  newest-wins; `bulk_order_takes` (`TAKE`/`RETURN`) and
+  `bulk_order_payments` (`PAYMENT`/`REFUND`, split into items/workers parts)
+  are append-only — local triggers abort update/delete and the sync branch
+  only inserts, exactly like `sale_pickups`.
+* **Payload keys are `bulk_order`, `bulk_order_take`, `bulk_order_payment`.**
+  `bulk_order` is a MUTABLE entity (the whole order aggregate rides one
+  outbox row); takes and payments enqueue their own rows inside the same
+  local transaction as the stock operation / drawer write.
+* **Takes post stock through the shared posting path.** A `TAKE` writes a
+  `BULK_ORDER_TAKE` stock operation and a `RETURN` a cost-bearing
+  `BULK_ORDER_RETURN`; `pos_apply_stock_operation` treats the return kind
+  as cost-bearing so average cost is restored. Pulled takes never move
+  local stock — the movements arrive through `stock_movements` like every
+  other operation.
+* **Lifecycle and money are owner-gated twice.** pos-api's seven
+  check/uncheck/release/unrelease/untake/pay/cancel-lines actions are
+  OWNER_ONLY in `authorization.ts`, and the SQL `pos_bulk_order_*`
+  functions re-check `pos_is_owner` inside the transaction. Feature ticks
+  `bulk_orders` (entry/edit) and `bulk_orders_take` (tick released rows)
+  gate `save_bulk_order`, `take_bulk_order_line`, `list_bulk_orders`,
+  `get_bulk_order` and `bulk_orders_report` (`reports`).
+* **Derived balances, never stored.** Items/workers paid and balances come
+  from `BulkOrderMath` over the payment ledger; the customer's receivable
+  balance adds the unpaid items part via `pos_credit_customer_balances`,
+  shift drawer math nets CASH payments/refunds, and revenue reporting
+  counts checked orders — all mirrored identically in SQL and Dart.
+* **Pull order:** the four tables land with the sale children — after
+  `sale_pickups`, before `stock_movements` — so a pulled take's
+  `stock_operation_id` resolves. Takes/payments whose order, line or
+  author has not landed stop the page at the cursor like other orphans.

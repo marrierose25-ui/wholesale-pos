@@ -1,5 +1,44 @@
 # Verification History — Wholesale POS
 
+## Phase 5 — Bulk Orders (F2) — 2026-12-16
+
+**Change:** F2 bulk orders. Local schema v48 adds `bulk_orders`,
+`bulk_order_lines` and the append-only `bulk_order_takes` /
+`bulk_order_payments` ledgers; `BulkOrderMath` owns allocation, paid/balance
+and refund math. `pos_core`/`pos_contracts` own entities, math and repository
+contracts; `pos_local_engine` owns the SQLite repository, stock posting
+(`BULK_ORDER_TAKE` / `BULK_ORDER_RETURN`) and sync/export; `pos_cloud_engine`
+owns the cloud repository. Server migration `20270118000000_bulk_orders.sql`
+(**UNAPPLIED** — staging first) adds 4 tables, RLS, grants, triggers and the
+SECURITY DEFINER RPCs; pos-api adds the `bulk_orders` module (12 registered
+actions) and the `bulk_orders` / `bulk_orders_take` feature keys; sync pulls
+the four mirror tables. Frontend adds the bulk-orders list and editor screens,
+shared `CustomerPickerField`, nav wiring, dashboard KPI tile, reports tab and
+credit-screen bulk debt.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter analyze --fatal-infos` | No issues found (exit 0) |
+| Dart packages | `dart analyze` in pos_core, pos_contracts, pos_local_engine, pos_cloud_engine | No issues found in all four |
+| pos_core tests | `cd backend/dart/pos_core && dart test` | **84 passed, 0 failed** |
+| Full Flutter suite | `cd frontend && flutter test` | **1508 passed, 1 skipped, 0 failed** |
+| Bulk-order tests | repository (13), v47→v48 migration, sync pull handlers, backup round-trip, 4 screen widget tests, 18 screen-matrix cases, 49 schema snapshots (v48) | all pass |
+| Web build | `flutter build web --release -t lib/main_web.dart` | Built `build/web` |
+| Deno checks | `deno fmt --check`, `deno check` for licensing, pos-api, sync | clean |
+| Deno tests | `deno test --allow-env --allow-read` licensing + pos-api + sync | **160 passed, 0 failed** (licensing 17, pos-api 122, sync 21) |
+| Cold migration replay | `bash backend/supabase/scripts/run_sql_suites.sh` (PG17 scratch) | **54 migrations applied, OK** |
+| SQL suites (ci.yml order) | `run_sql_suites.sh` — every psql + concurrency line from ci.yml in file order | **33 passed, 0 failed** = 25 psql suites + 8 concurrency scripts, incl. `bulk_orders/bulk_orders_test.sql` and `cost_foundation/cost_foundation_test.sql` |
+| Demo seed | `cd frontend && UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart` | `docs/demo/demo_seed.json` regenerated for v48 |
+| Graph refresh | `graphify update .` | 8674 nodes, 12781 edges, 402 communities |
+| Web layering | `main_web.dart` import graph | no `sqflite`, `dart:io`, `path_provider` or `LocalDatabase` imports |
+
+**Not verified:** no deploy and no production Supabase access (per rules).
+Migration `20270118000000_bulk_orders.sql` is UNAPPLIED; apply it to staging
+first and to production only with explicit owner approval. The earlier Phase 5
+note said "63 migrations applied": 63 is not a valid replay count — the active
+chain has 54 files (the old 53-file chain plus the 10 archived migrations is
+63, but the archived files are not replayed; the current replay reports 54).
+
 ## Phase 4 — Collect later (Tasks 4.0–4.3) — 2026-12-15
 
 **Change:** F1 collect-later, round 2 (takeover). Local schema v46 adds

@@ -4,7 +4,7 @@
 Supabase CLI applies every `*.sql` here, in filename order, and records each
 in `supabase_migrations.schema_migrations`.
 
-## Active chain (in order — 53 files)
+## Active chain (in order — 54 files)
 
 | File | Represents |
 | --- | --- |
@@ -65,8 +65,12 @@ in `supabase_migrations.schema_migrations`.
 | `20270116000000_collect_later.sql` | Collect later (Phase 4, F1) — `sales.collect_later`, append-only `sale_pickups` (PICKUP/CANCEL ledger, tenant-scoped composite keys, `sale_pickup` sync payload key), take-now PICKUP rows via `pos_create_sale`'s `p_initial_pickups`, and the SECURITY DEFINER RPCs `pos_list_waiting_pickups`, `pos_record_pickup`, `pos_cancel_pickup_remainder` (shared `pos_pickup_cancel_core`), `pos_swap_collect_later`, `pos_pickup_history`; D-LOAN balances, D-VOID refund/stock netting, D-REPORT revenue lines, and drawer functions that net CASH pickup refunds |
 
 | `20270117000000_review_fixes.sql` | Phase 4B review fixes — exact `picklist_items.pickup_milliunits`/`pickup_store_id`, pickup send-to-warehouse and tick RPCs, `pos_customers.customer_no` trigger/backfill, and name/id inventory keyset paging. |
+| `20270118000000_bulk_orders.sql` | Bulk orders (Phase 5, F2) — **UNAPPLIED** (not yet applied to production; apply to staging first): `bulk_orders`, `bulk_order_lines`, append-only `bulk_order_takes` / `bulk_order_payments`, RLS, grants, triggers and the SECURITY DEFINER RPCs `pos_bulk_order_save`, `pos_bulk_order_check`, `pos_bulk_order_release`, `pos_bulk_order_take`, `pos_bulk_order_untake`, `pos_bulk_order_pay`, `pos_bulk_order_cancel_lines`, `pos_list_bulk_orders`, `pos_bulk_order_json`, `pos_bulk_orders_report`. |
 
-The latest active migration is `20270117000000_review_fixes.sql`.
+The latest active migration is `20270118000000_bulk_orders.sql`. It is
+**UNAPPLIED** to production: apply it to staging first, verify it there, and
+apply it to production only after explicit owner approval and a fresh
+`supabase migration list --linked` reconciliation.
 
 ## Deployment and ordering safeguards
 

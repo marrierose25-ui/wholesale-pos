@@ -349,14 +349,37 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
+    // F2 bulk orders: only the items part of a payment or refund moves the
+    // drawer. The workers' price is collected outside the app and never
+    // touches expected cash or bank takings.
+    final bulkPayments = await _db.rawQuery(
+      '''
+      SELECT COALESCE(SUM(CASE
+               WHEN method = 'CASH' AND kind = 'PAYMENT'
+                 THEN items_part_minor_units
+               WHEN method = 'CASH' THEN -items_part_minor_units
+               ELSE 0 END), 0) AS cash_total,
+             COALESCE(SUM(CASE
+               WHEN method = 'BANK' AND kind = 'PAYMENT'
+                 THEN items_part_minor_units
+               WHEN method = 'BANK' THEN -items_part_minor_units
+               ELSE 0 END), 0) AS bank_total
+      FROM bulk_order_payments
+      WHERE shift_id = ?
+    ''',
+      [shift.id],
+    );
+
     final cashTotal =
         ((cashSales.first['total'] as int?) ?? 0) +
         ((creditCollections.first['cash_total'] as num?)?.toInt() ?? 0) -
-        ((pickupRefunds.first['cash_total'] as num?)?.toInt() ?? 0);
+        ((pickupRefunds.first['cash_total'] as num?)?.toInt() ?? 0) +
+        ((bulkPayments.first['cash_total'] as num?)?.toInt() ?? 0);
     final bankTotal =
         ((bankSales.first['total'] as int?) ?? 0) +
         ((creditCollections.first['bank_total'] as num?)?.toInt() ?? 0) -
-        ((pickupRefunds.first['bank_total'] as num?)?.toInt() ?? 0);
+        ((pickupRefunds.first['bank_total'] as num?)?.toInt() ?? 0) +
+        ((bulkPayments.first['bank_total'] as num?)?.toInt() ?? 0);
     final voidTotal = (voids.first['total'] as int?) ?? 0;
 
     final deposits = (cashMovements.first['deposits'] as int?) ?? 0;

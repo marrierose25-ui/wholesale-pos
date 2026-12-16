@@ -21,6 +21,9 @@ const FEATURE_KEYS = new Set([
   "cost_profit",
   // F1 collect-later ledger and Pickups screen.
   "pickups",
+  // F2 bulk orders: entry/edit vs the worker take tick.
+  "bulk_orders",
+  "bulk_orders_take",
 ]);
 
 // Permanently owner-only: a feature tick NEVER grants these. Money-integrity
@@ -59,6 +62,14 @@ const OWNER_ONLY = new Set([
   // F1: cancelling and swapping collect-later sales moves stock and money.
   "cancel_pickup_remainder",
   "swap_collect_later",
+  // F2: check/release/paid/cancel move revenue, stock release and money.
+  "check_bulk_order",
+  "uncheck_bulk_order",
+  "release_bulk_order",
+  "unrelease_bulk_order",
+  "untake_bulk_order_line",
+  "pay_bulk_order",
+  "cancel_bulk_order_lines",
 ]);
 
 // The cost_profit reports need BOTH ticks, which no OTHER entry can express:
@@ -97,6 +108,14 @@ const ACTION_FEATURES: Record<string, string[]> = {
   list_warehouse_stores: ["pickups"],
   send_pickup_to_warehouse: ["pickups"],
   pickup_history: ["pickups"],
+  // F2 bulk orders: readers see the list/detail with either tick; the entry
+  // tick edits, the take tick only ticks released rows. The owner-only money
+  // and lifecycle actions sit in OWNER_ONLY above.
+  list_bulk_orders: ["bulk_orders", "bulk_orders_take"],
+  get_bulk_order: ["bulk_orders", "bulk_orders_take"],
+  save_bulk_order: ["bulk_orders"],
+  take_bulk_order_line: ["bulk_orders_take"],
+  bulk_orders_report: ["reports"],
   // Customer credit: the directory and the repayment ledger ride the same
   // till permission as the loan sales that create the debt.
   list_credit_customers: ["pos"],

@@ -21,9 +21,11 @@ class CustomerCredit {
 ///
 /// A customer's balance is derived, never stored: it is always
 /// `SUM(LOAN sale_payments on COMPLETED sales) - SUM(LOAN collect-later
-/// cancel credits on COMPLETED sales) - SUM(credit_repayments)`.
+/// cancel credits on COMPLETED sales) - SUM(credit_repayments)
+/// + SUM(itemsBalance of the customer's CHECKED bulk orders)`.
 /// Voided sales and their CANCEL rows drop out of the first two terms
-/// automatically; append-only repayments keep the third auditable.
+/// automatically; append-only repayments keep the third auditable; a bulk
+/// order's workers' price is never part of the debt.
 abstract class CreditRepository {
   /// Active (non-deleted) customers, alphabetical.
   Future<List<PosCustomer>> listCustomers();

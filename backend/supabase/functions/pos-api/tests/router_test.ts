@@ -729,6 +729,54 @@ function creditDb(outstanding: number): MockDb {
   );
 }
 
+Deno.test("bulk order money actions are owner-only", async () => {
+  const db = await cashierDb(["pos", "bulk_orders", "bulk_orders_take"]);
+  for (
+    const action of [
+      "check_bulk_order",
+      "uncheck_bulk_order",
+      "release_bulk_order",
+      "unrelease_bulk_order",
+      "untake_bulk_order_line",
+      "pay_bulk_order",
+      "cancel_bulk_order_lines",
+    ]
+  ) {
+    const r = await cashierCall(db, action, { order_id: "bo-1" });
+    assertEquals(r.status, 403, `${action} must refuse a cashier`);
+    assertEquals(r.json.error, "Owner access required.");
+  }
+});
+
+Deno.test("bulk order feature gates", async () => {
+  // A plain cashier holds neither bulk tick.
+  const db = await cashierDb(["pos"]);
+  for (
+    const action of [
+      "list_bulk_orders",
+      "get_bulk_order",
+      "save_bulk_order",
+      "take_bulk_order_line",
+      "bulk_orders_report",
+    ]
+  ) {
+    const r = await cashierCall(db, action, {});
+    assertEquals(r.status, 403, `${action} must refuse a plain cashier`);
+    assertEquals(r.json.error, "Not permitted for this account.");
+  }
+  // The take tick alone unlocks take + reads, never save/report.
+  const taker = await cashierDb(["bulk_orders_take"]);
+  const takeRes = await call(taker, "take_bulk_order_line", {
+    line_id: "l1",
+    quantity_milliunits: 1,
+  }, { token: await tokenFor(CASHIER_ID, CID, "CASHIER", 0) });
+  assert(takeRes.status !== 403, "bulk_orders_take must reach the handler");
+  const saveRes = await call(taker, "save_bulk_order", {}, {
+    token: await tokenFor(CASHIER_ID, CID, "CASHIER", 0),
+  });
+  assertEquals(saveRes.status, 403);
+});
+
 Deno.test("delete_credit_customer is owner-only", async () => {
   const db = creditDb(0);
   const r = await cashierCall(db, "delete_credit_customer", { id: "c1" });
@@ -937,6 +985,19 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "cancel_pickup_remainder",
   "swap_collect_later",
   "pickup_history",
+  // F2 bulk orders: entry/edit, worker take tick, owner money actions.
+  "list_bulk_orders",
+  "get_bulk_order",
+  "save_bulk_order",
+  "check_bulk_order",
+  "uncheck_bulk_order",
+  "release_bulk_order",
+  "unrelease_bulk_order",
+  "take_bulk_order_line",
+  "untake_bulk_order_line",
+  "pay_bulk_order",
+  "cancel_bulk_order_lines",
+  "bulk_orders_report",
 ];
 
 Deno.test(

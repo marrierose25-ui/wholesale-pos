@@ -1,0 +1,258 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_local_engine/pos_local_engine.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+/// Phase 5: the four bulk-order tables pull like every other ledger —
+/// orders/lines newest-wins, takes/payments insert-or-ignore, and a pulled
+/// take never moves local stock (the movement arrives via stock_movements).
+void main() {
+  late Database db;
+
+  setUp(() async {
+    db = await LocalDatabase.openInMemory();
+    final now = DateTime.now().toIso8601String();
+    await db.insert('users', {
+      'id': 'owner-1',
+      'username': 'owner',
+      'password_hash': 'x',
+      'salt': 'x',
+      'role': 'OWNER',
+      'is_active': 1,
+      'permissions': '[]',
+      'is_demo': 0,
+      'created_at': now,
+    });
+    await db.insert('devices', {
+      'id': 'd-1',
+      'name': 'PC',
+      'platform': 'Windows',
+    });
+    await db.insert('stores', {
+      'id': 'store-1',
+      'name': 'Store',
+      'pos_direct_deduction': 1,
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('pos_customers', {
+      'id': 'c-1',
+      'name': 'Walk-in Customer',
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('products', {
+      'id': 'prod-1',
+      'name': 'Flour',
+      'code': 'FL',
+      'unit': 'piece',
+      'selling_price_minor_units': 10000,
+      'bought_price_minor_units': 5000,
+      'is_active': 1,
+      'created_at': now,
+      'updated_at': now,
+    });
+  });
+
+  tearDown(() async => db.close());
+
+  Map<String, Object?> orderRow({int orderNo = 12}) => {
+    'id': 'bo-1',
+    'order_no': orderNo,
+    'customer_id': 'c-1',
+    'store_id': 'store-1',
+    'status': 'OPEN',
+    'note': null,
+    'created_by': 'owner-1',
+    'created_at': '2026-12-10T10:00:00+00:00',
+    'updated_at': '2026-12-10T10:00:00+00:00',
+    'checked_at': '2026-12-11T09:00:00+00:00',
+    'checked_by': 'owner-1',
+    'released_at': '2026-12-11T09:05:00+00:00',
+    'released_by': 'owner-1',
+    'cancelled_at': null,
+    'cancelled_by': null,
+  };
+
+  Map<String, Object?> lineRow() => {
+    'id': 'line-1',
+    'order_id': 'bo-1',
+    'line_no': 1,
+    'product_id': 'prod-1',
+    'product_name_snapshot': 'Flour',
+    'unit_label': null,
+    'unit_factor_milliunits': 1000,
+    'quantity_milliunits': 2000,
+    'list_price_minor_units': 10000,
+    'unit_price_minor_units': 9000,
+    'workers_price_minor_units': 500,
+    'unit_cost_mm': 4000,
+    'cancelled_milliunits': 0,
+    'created_at': '2026-12-10T10:00:00+00:00',
+    'updated_at': '2026-12-10T10:00:00+00:00',
+    'deleted_at': null,
+  };
+
+  test('pull applies all four bulk tables in one page', () async {
+    final applier = SyncPullApplier(db);
+    final report = await applier.apply(
+      SyncPullResult(changes: {
+        'bulk_orders': [orderRow()],
+        'bulk_order_lines': [lineRow()],
+        'bulk_order_takes': [
+          {
+            'id': 'take-1',
+            'order_id': 'bo-1',
+            'line_id': 'line-1',
+            'kind': 'TAKE',
+            'quantity_milliunits': 500,
+            'stock_operation_id': 'op-1',
+            'created_by': 'owner-1',
+            'created_at': '2026-12-12T08:00:00+00:00',
+          },
+        ],
+        'bulk_order_payments': [
+          {
+            'id': 'pay-1',
+            'order_id': 'bo-1',
+            'kind': 'PAYMENT',
+            'method': 'CASH',
+            'amount_minor_units': 9500,
+            'items_part_minor_units': 9000,
+            'workers_part_minor_units': 500,
+            'shift_id': 'shift-1',
+            'created_by': 'owner-1',
+            'created_at': '2026-12-12T09:00:00+00:00',
+          },
+        ],
+      }),
+    );
+
+    expect(report.bulkOrders, greaterThan(0));
+    final order = (await db.query('bulk_orders')).single;
+    expect(order['order_no'], 12);
+    expect(order['checked_at'], isNotNull);
+    final line = (await db.query('bulk_order_lines')).single;
+    expect(line['unit_cost_mm'], 4000);
+    expect((await db.query('bulk_order_takes')).single['kind'], 'TAKE');
+    final payment = (await db.query('bulk_order_payments')).single;
+    expect(payment['method'], 'CASH');
+    expect(payment['items_part_minor_units'], 9000);
+  });
+
+  test('server row wins on updated_at; takes and payments ignore replays',
+      () async {
+    final applier = SyncPullApplier(db);
+    await applier.apply(
+      SyncPullResult(changes: {
+        'bulk_orders': [orderRow()],
+        'bulk_order_lines': [lineRow()],
+      }),
+    );
+    // Local copy is newer than the pulled one: the pulled update is skipped.
+    await db.update(
+      'bulk_orders',
+      {'updated_at': '2099-01-01T00:00:00.000'},
+      where: 'id = ?',
+      whereArgs: ['bo-1'],
+    );
+    await applier.apply(
+      SyncPullResult(changes: {
+        'bulk_orders': [
+          {...orderRow(), 'status': 'CANCELLED', 'order_no': 99},
+        ],
+      }),
+    );
+    var order = (await db.query('bulk_orders')).single;
+    expect(order['status'], 'OPEN');
+    expect(order['order_no'], 12);
+
+    // Re-pulling the same take/payment rows is a no-op.
+    await applier.apply(
+      SyncPullResult(changes: {
+        'bulk_order_takes': [
+          {
+            'id': 'take-1',
+            'order_id': 'bo-1',
+            'line_id': 'line-1',
+            'kind': 'TAKE',
+            'quantity_milliunits': 500,
+            'stock_operation_id': 'op-1',
+            'created_by': 'owner-1',
+            'created_at': '2026-12-12T08:00:00+00:00',
+          },
+        ],
+        'bulk_order_payments': [
+          {
+            'id': 'pay-1',
+            'order_id': 'bo-1',
+            'kind': 'PAYMENT',
+            'method': 'BANK',
+            'amount_minor_units': 100,
+            'items_part_minor_units': 100,
+            'workers_part_minor_units': 0,
+            'shift_id': null,
+            'created_by': 'owner-1',
+            'created_at': '2026-12-12T09:00:00+00:00',
+          },
+        ],
+      }),
+    );
+    await applier.apply(
+      SyncPullResult(changes: {
+        'bulk_order_takes': [
+          {
+            'id': 'take-1',
+            'order_id': 'bo-1',
+            'line_id': 'line-1',
+            'kind': 'TAKE',
+            'quantity_milliunits': 500,
+            'stock_operation_id': 'op-1',
+            'created_by': 'owner-1',
+            'created_at': '2026-12-12T08:00:00+00:00',
+          },
+        ],
+        'bulk_order_payments': [
+          {
+            'id': 'pay-1',
+            'order_id': 'bo-1',
+            'kind': 'PAYMENT',
+            'method': 'BANK',
+            'amount_minor_units': 100,
+            'items_part_minor_units': 100,
+            'workers_part_minor_units': 0,
+            'shift_id': null,
+            'created_by': 'owner-1',
+            'created_at': '2026-12-12T09:00:00+00:00',
+          },
+        ],
+      }),
+    );
+    expect(await db.query('bulk_order_takes'), hasLength(1));
+    expect(await db.query('bulk_order_payments'), hasLength(1));
+    order = (await db.query('bulk_orders')).single;
+    expect(order['status'], 'OPEN');
+  });
+
+  test('a take whose order has not landed is skipped, not fatal', () async {
+    final applier = SyncPullApplier(db);
+    final report = await applier.apply(
+      SyncPullResult(changes: {
+        'bulk_order_takes': [
+          {
+            'id': 'take-orphan',
+            'order_id': 'bo-missing',
+            'line_id': 'line-missing',
+            'kind': 'TAKE',
+            'quantity_milliunits': 100,
+            'stock_operation_id': 'op-x',
+            'created_by': 'owner-1',
+            'created_at': '2026-12-12T08:00:00+00:00',
+          },
+        ],
+      }),
+    );
+    expect(await db.query('bulk_order_takes'), isEmpty);
+    expect(report.bulkOrders, greaterThanOrEqualTo(0));
+  });
+}

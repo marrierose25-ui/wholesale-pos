@@ -11,6 +11,7 @@ import 'package:pos_cloud_engine/pos_cloud_engine.dart'
     show CloudInventoryConflictException;
 
 import '../../core/theme/app_design.dart';
+import '../credit/customer_picker.dart';
 import '../purchasing/purchasing_common.dart';
 
 /// New Sale — the single-screen checkout form behind the POS "+" button.
@@ -288,121 +289,29 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     return customers.isEmpty ? null : customers.first;
   }
 
-  /// Opens the credit-customer picker: existing directory entries plus a
-  /// "new customer" row that collects name/phone inline.
+  /// Opens the shared credit-customer picker (directory entries plus a
+  /// "new customer" row that collects name/phone inline).
   Future<void> _pickCreditCustomer(BuildContext anchorContext) async {
     final credit = widget.creditRepository;
     if (credit == null) return;
     if (!_creditCustomersLoaded) await _loadCreditCustomers();
     if (!mounted || !anchorContext.mounted) return;
-    final newCustomer = PosCustomer(id: '', name: '', createdAt: _epochDate);
-    final picked = await showAnchoredPanel<PosCustomer>(
-      context: anchorContext,
-      panelBuilder: (panelContext, close) => AnchoredOptionsPanel<PosCustomer>(
-        options: [
-          for (final c in _creditCustomers)
-            AnchoredOption(
-              value: c,
-              title: c.name,
-              subtitle: (c.phone == null || c.phone!.isEmpty)
-                  ? c.numberLabel
-                  : '${c.numberLabel} · ${c.phone}',
-              leading: Icon(
-                CupertinoIcons.person,
-                size: 16,
-                color: AppDesign.textLo,
-              ),
-              selected: _creditCustomer?.id == c.id,
-            ),
-          AnchoredOption(
-            value: newCustomer,
-            title: 'New customer',
-            leading: Icon(
-              CupertinoIcons.person_badge_plus,
-              size: 16,
-              color: AppDesign.accent,
-            ),
-          ),
-        ],
-        close: close,
-      ),
+    final picked = await pickPosCustomer(
+      anchorContext,
+      credit: credit,
+      customers: _creditCustomers,
+      selected: _creditCustomer,
     );
     if (picked == null || !mounted) return;
-    if (picked.id.isNotEmpty) {
-      setState(() => _creditCustomer = picked);
-      return;
-    }
-    await _createCreditCustomer(credit);
+    setState(() {
+      _creditCustomer = picked;
+      if (!_creditCustomers.any((c) => c.id == picked.id)) {
+        _creditCustomers = [..._creditCustomers, picked];
+      }
+    });
   }
 
   static final DateTime _epochDate = DateTime.utc(1970);
-
-  Future<void> _createCreditCustomer(CreditRepository credit) async {
-    final nameController = TextEditingController();
-    final phoneController = TextEditingController();
-    final created = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('New credit customer'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              autofocus: true,
-              decoration: purchasingInputDecoration('Name'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: phoneController,
-              decoration: purchasingInputDecoration('Phone (optional)'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    final name = nameController.text.trim();
-    final phone = phoneController.text.trim();
-    nameController.dispose();
-    phoneController.dispose();
-    if (created != true || !mounted) return;
-    try {
-      // The id is generated here so the new record can be selected
-      // unambiguously after the save — names are not unique.
-      final id = _uuid.v4();
-      await credit.saveCustomer(
-        PosCustomer(
-          id: id,
-          name: name,
-          phone: phone.isEmpty ? null : phone,
-          createdAt: DateTime.now(),
-        ),
-      );
-      final customers = await credit.listCustomers();
-      if (!mounted) return;
-      setState(() {
-        _creditCustomers = customers;
-        for (final c in customers) {
-          if (c.id == id) _creditCustomer = c;
-        }
-      });
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
-      }
-    }
-  }
 
   @override
   void dispose() {
@@ -1593,55 +1502,14 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     final customer = _creditCustomer;
     final repo = widget.creditRepository;
     return Builder(
-      builder: (anchorContext) => InkWell(
+      builder: (anchorContext) => CustomerPickerField(
+        customer: customer,
+        hint: repo == null
+            ? 'Customer directory unavailable'
+            : 'Select customer *',
         onTap: repo == null || widget.swap != null
             ? null
             : () => _pickCreditCustomer(anchorContext),
-        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: AppDesign.cardSoft,
-            borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-            border: Border.all(
-              color: customer == null ? AppDesign.warning : AppDesign.stroke,
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                CupertinoIcons.person,
-                size: 18,
-                color: customer == null ? AppDesign.warning : AppDesign.textLo,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  customer?.name ??
-                      (repo == null
-                          ? 'Customer directory unavailable'
-                          : 'Select customer *'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: customer == null
-                        ? AppDesign.warning
-                        : AppDesign.textHi,
-                    fontSize: 14,
-                    fontWeight: customer == null
-                        ? FontWeight.w600
-                        : FontWeight.w400,
-                  ),
-                ),
-              ),
-              Icon(
-                CupertinoIcons.chevron_down,
-                size: 16,
-                color: AppDesign.textLo,
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

@@ -15,22 +15,24 @@ production entry point; see "Production request path" below.
 | ---------- | --------- | -------- |
 | Auth (unauthenticated) | 4 | shared/auth |
 | Auth (authenticated) | 1 | modules/auth |
-| Products / Catalog | 12 | modules/catalog |
+| Products / Catalog | 5 | modules/catalog |
 | Inventory / POS lookup / conflicts / images / categories / stock operations | 25 | modules/inventory |
-| Sales | 8 | modules/sales |
+| Sales | 9 | modules/sales |
 | Register / Shifts | 9 | modules/register |
 | Finance | 14 | modules/finance |
 | Warehouse / Picklists | 10 | modules/warehouse |
-| Pickups / Collect later (F1) | 5 | modules/pickups |
-| Reporting | 4 | modules/reporting |
+| Pickups / Collect later (F1) | 7 | modules/pickups |
+| Bulk Orders (F2) | 12 | modules/bulk_orders |
+| Reporting | 9 | modules/reporting |
 | Users | 7 | modules/users |
-| Devices / Licensing | 2 | modules/licensing |
+| Devices / Licensing | 3 | modules/licensing |
 | Procurement (suppliers, purchase orders, receipts, direct purchases) | 15 | modules/procurement |
-| **Total** | **116** | |
+| **Total** | **137** | |
 
-> Phase 4 note: this inventory predates the credit module (7 actions) and
-> other later additions; `docs/api/pos-api.md` carries the current action
-> count (119). The pickups row above reflects `modules/pickups`.
+> Counts match the `ACTIONS` dispatch table and `PUBLIC_ACTIONS` in
+> `index.ts`: 4 public + 106 feature/self-service + 27 owner-only = 137.
+> `docs/api/pos-api.md` carries the same totals and the per-module action
+> tables.
 
 ## Production request path (Stage 2)
 
@@ -239,6 +241,27 @@ Postgres in one transaction.
 | `cancelPickupRemainder` | `(db, ctx, body) → Response` | OWNER_ONLY (+ `pickups` inside the RPC). `pos_cancel_pickup_remainder` returns `{refund_minor}`; stock returns via a `PICKUP_CANCEL` operation. |
 | `swapCollectLater` | `(db, ctx, body) → Response` | OWNER_ONLY (+ `pickups` inside the RPC). `pos_swap_collect_later` cancels the waiting remainder (CASH, note `SWAP:<new receipt>`) and books the replacement collect-later sale atomically; returns `{refund_minor, new_sale_id, new_receipt_number}`. |
 
+### bulk_orders — Bulk orders (F2)
+
+Thin wrappers over the `SECURITY DEFINER` RPCs in migration
+`20270118000000_bulk_orders.sql`; the tenant comes from the verified caller
+and EXECUTE is revoked from PUBLIC/anon/authenticated.
+
+| Action | Signature | Description |
+| -------- | ----------- | ------------- |
+| `list_bulk_orders` | `(db, ctx, body) → Response` | Feature-gated (`bulk_orders` or `bulk_orders_take`): paginated orders with items/workers paid and balance. |
+| `get_bulk_order` | `(db, ctx, body) → Response` | Feature-gated (`bulk_orders` or `bulk_orders_take`): one order with lines, takes, payments and `pos_bulk_order_json` totals. |
+| `save_bulk_order` | `(db, ctx, body) → Response` | Requires `bulk_orders`: create or edit an order and its lines; lines get `unit_cost_mm` when checked. |
+| `check_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: freeze the order and stamp costs on lines. |
+| `uncheck_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: unfreeze the order and clear cost stamps. |
+| `release_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: make the order takable and payments allowed. |
+| `unrelease_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: stop takes and block payments. |
+| `take_bulk_order_line` | `(db, ctx, body) → Response` | Requires `bulk_orders_take`: append a TAKE row and post the `BULK_ORDER_TAKE` stock operation. |
+| `untake_bulk_order_line` | `(db, ctx, body) → Response` | OWNER_ONLY: append a RETURN row and post the cost-bearing `BULK_ORDER_RETURN` stock operation. |
+| `pay_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: record a payment or refund split into items/workers parts; CASH needs an open shift. |
+| `cancel_bulk_order_lines` | `(db, ctx, body) → Response` | OWNER_ONLY: cancel selected lines and refund the paid portion. |
+| `bulk_orders_report` | `(db, ctx, body) → Response` | Requires `reports`: bulk-order revenue lines for a date range. |
+
 ### reporting — Dashboards & Audit
 
 | Action | Signature | Description |
@@ -289,6 +312,10 @@ Postgres in one transaction.
 | `request_void` | `pos`, `history`, `register_history` |
 | `report_summary` | `reports` |
 | `report_profit_summary`, `report_profit_by_day`, `report_item_profit`, `report_inventory_value`, `report_stock_losses` | `reports` **and** `cost_profit` (the `COST_REPORTS` policy — every other gate unlocks on ANY listed tick) |
+| `list_bulk_orders`, `get_bulk_order` | `bulk_orders`, `bulk_orders_take` |
+| `save_bulk_order` | `bulk_orders` |
+| `take_bulk_order_line` | `bulk_orders_take` |
+| `bulk_orders_report` | `reports` |
 | Procurement reads (`list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase`, `last_purchase_cost`) | `inventory`, `purchased` |
 | Procurement writes (`save_supplier`, `set_supplier_archived`, `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order`, `post_purchase_receipt`, `create_direct_purchase`) | `inventory` |
 | `list_users` | `users` |
@@ -297,12 +324,15 @@ Postgres in one transaction.
 
 ### Owner-Only Actions (`OWNER_ONLY`)
 
-These 14 actions reject any non-owner role with HTTP 403 regardless of feature permissions:
+These 27 actions reject any non-owner role with HTTP 403 regardless of feature permissions:
 
 - `void_sale`, `approve_void`, `reject_void`, `list_void_requests`
-- `list_inventory_conflicts`, `resolve_inventory_conflict`
+- `list_inventory_conflicts`, `resolve_inventory_conflict`, `set_store_pos_deduction`, `set_store_auto_picklist`
 - `reset_password`, `set_user_active`, `create_user`, `set_user_permissions`, `set_user_phone`, `delete_user`
+- `delete_credit_customer`
 - `list_devices`, `deactivate_device`, `reactivate_device`
+- `cancel_pickup_remainder`, `swap_collect_later`
+- `check_bulk_order`, `uncheck_bulk_order`, `release_bulk_order`, `unrelease_bulk_order`, `untake_bulk_order_line`, `pay_bulk_order`, `cancel_bulk_order_lines`
 
 ---
 

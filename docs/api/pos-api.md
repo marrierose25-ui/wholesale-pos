@@ -160,6 +160,38 @@ Ticking a collect-later picklist line through `toggle_picklist_item` calls
 posts the warehouse-to-counter `TRANSFER` when the stores differ. The OWNER
 check runs inside the RPC as well as at the gateway.
 
+## Bulk Orders Module (F2)
+
+| Action | Method | Requires Auth | Summary |
+| -------- | -------- | -------------- | --------- |
+| `list_bulk_orders` | POST | BULK_ORDERS (entry) or BULK_ORDERS_TAKE (worker) | Paginated list of orders with items/workers paid/balance |
+| `get_bulk_order` | POST | BULK_ORDERS (entry) or BULK_ORDERS_TAKE (worker) | One order with lines, takes, payments, and `pos_bulk_order_json` totals |
+| `save_bulk_order` | POST | BULK_ORDERS (entry) | Create or edit order/lines; lines get `unit_cost_mm` when checked |
+| `check_bulk_order` | POST | OWNER_ONLY | Owner check: freezes order, stamps costs on lines |
+| `uncheck_bulk_order` | POST | OWNER_ONLY | Owner uncheck: unfreezes order, clears cost stamps |
+| `release_bulk_order` | POST | OWNER_ONLY | Owner release: order becomes takable, payments allowed |
+| `unrelease_bulk_order` | POST | OWNER_ONLY | Owner unrelease: order no longer takable, payments blocked |
+| `take_bulk_order_line` | POST | BULK_ORDERS_TAKE (worker) | Tick released order line: append TAKE row, post `BULK_ORDER_TAKE` stock operation |
+| `untake_bulk_order_line` | POST | OWNER_ONLY | Untake line: append RETURN row, post cost-bearing `BULK_ORDER_RETURN` stock operation |
+| `pay_bulk_order` | POST | OWNER_ONLY | Record payment/refund split into items/workers parts; drawer nets CASH |
+| `cancel_bulk_order_lines` | POST | OWNER_ONLY | Cancel selected lines: increase `cancelled_milliunits`, refund paid portion |
+| `bulk_orders_report` | POST | REPORTS | Revenue lines for a date range (checked orders count) |
+
+All bulk-order actions are thin wrappers over the `SECURITY DEFINER` RPCs in
+migration `20270118000000_bulk_orders.sql` (`pos_bulk_order_save`,
+`pos_bulk_order_check`, `pos_bulk_order_release`, `pos_bulk_order_take`,
+`pos_bulk_order_untake`, `pos_bulk_order_pay`, `pos_bulk_order_cancel_lines`,
+`pos_list_bulk_orders`, `pos_bulk_order_json`, `pos_bulk_orders_report`);
+the tenant comes from the verified caller and EXECUTE is revoked from
+PUBLIC/anon/authenticated. Quantities are smallest-unit milliunits; prices
+are minor units. `pay_bulk_order` requires an open shift for CASH
+(`pos_bulk_order_pay` resolves the actor's open shift like the local repo).
+`take_bulk_order_line` requires a released open order and remaining untaken
+quantity; untake requires a prior take. The owner checks run inside the RPCs
+as well as at the gateway. Items/workers paid and balances are derived from
+the append-only `bulk_order_payments` ledger via `BulkOrderMath` (Dart) or
+`pos_bulk_order_json` (SQL); nothing stores a running total.
+
 ## Register Module
 
 | Action | Method | Requires Auth | Summary |
@@ -250,18 +282,19 @@ check runs inside the RPC as well as at the gateway.
 | -------- | ------ | -------------------- | ------------ | ----- |
 | auth | 4 | 1 | 0 | 5 |
 | catalog | 0 | 5 | 0 | 5 |
-| inventory | 0 | 23 | 4 | 27 |
+| inventory | 0 | 21 | 4 | 25 |
 | procurement | 0 | 15 | 0 | 15 |
-| sales | 0 | 4 | 4 | 8 |
+| sales | 0 | 5 | 4 | 9 |
 | register | 0 | 9 | 0 | 9 |
 | finance | 0 | 14 | 0 | 14 |
 | warehouse | 0 | 10 | 0 | 10 |
 | credit | 0 | 6 | 1 | 7 |
-| pickups | 0 | 3 | 2 | 5 |
-| reporting | 0 | 4 | 0 | 4 |
+| pickups | 0 | 5 | 2 | 7 |
+| bulk_orders | 0 | 5 | 7 | 12 |
+| reporting | 0 | 9 | 0 | 9 |
 | users | 0 | 1 | 6 | 7 |
 | licensing | 0 | 0 | 3 | 3 |
-| **Total** | **4** | **95** | **20** | **119** |
+| **Total** | **4** | **106** | **27** | **137** |
 
 OWNER_ONLY actions reject non-owner roles with HTTP 403 `"Owner access required."`.
 POS, INVENTORY, and the other uppercase labels denote feature gates rather than

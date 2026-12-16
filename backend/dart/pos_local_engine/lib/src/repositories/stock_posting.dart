@@ -241,9 +241,10 @@ class StockPosting {
         _ => kind,
       };
 
-  /// Queues a stock operation with its stocktake lines and movements for
-  /// sync, in the shape SqfliteStockOperationsRepository uses.
-  Future<void> enqueueOperation(
+  /// The sync payload for a posted stock operation: the operation header,
+  /// its stocktake lines and its movement rows — the shape
+  /// `pos_sync_apply`/`pos_apply_stock_operation` expect.
+  Future<Map<String, Object?>> operationPayload(
     DatabaseExecutor txn,
     String operationId,
   ) async {
@@ -253,7 +254,9 @@ class StockPosting {
       whereArgs: [operationId],
       limit: 1,
     );
-    if (opRows.isEmpty) return;
+    if (opRows.isEmpty) {
+      throw Exception('Stock operation not found.');
+    }
     final lines = await txn.query(
       'stocktake_lines',
       where: 'operation_id = ?',
@@ -265,15 +268,30 @@ class StockPosting {
       whereArgs: [operationId],
       orderBy: 'rowid ASC',
     );
+    return {
+      'stock_operation': opRows.first,
+      'stocktake_lines': lines,
+      'stock_movements': movements,
+    };
+  }
+
+  /// Queues a stock operation with its stocktake lines and movements for
+  /// sync, in the shape SqfliteStockOperationsRepository uses.
+  Future<void> enqueueOperation(
+    DatabaseExecutor txn,
+    String operationId,
+  ) async {
+    Map<String, Object?> payload;
+    try {
+      payload = await operationPayload(txn, operationId);
+    } on Exception {
+      return; // no operation row: nothing to enqueue (unchanged behaviour)
+    }
     await SyncOutbox.upsert(
       txn,
       entityType: SyncEntities.stockOperation,
       entityId: operationId,
-      payload: {
-        'stock_operation': opRows.first,
-        'stocktake_lines': lines,
-        'stock_movements': movements,
-      },
+      payload: payload,
     );
   }
 
