@@ -656,6 +656,33 @@ void main() {
     });
   });
 
+  group('PosCustomer', () {
+    PosCustomer customer(int? no) => PosCustomer(
+      id: 'c1',
+      name: 'Abebe',
+      customerNo: no,
+      createdAt: DateTime.utc(2026),
+    );
+
+    test('numberLabel pads to 4 digits and grows above 9999', () {
+      expect(customer(null).numberLabel, 'New');
+      expect(customer(1).numberLabel, 'C-0001');
+      expect(customer(5).numberLabel, 'C-0005');
+      expect(customer(9999).numberLabel, 'C-9999');
+      expect(customer(12345).numberLabel, 'C-12345');
+    });
+
+    test('number search accepts label, padded digits and plain digits', () {
+      final c = customer(5);
+      expect(c.matchesNumberQuery('C-0005'), isTrue);
+      expect(c.matchesNumberQuery('c-0005'), isTrue);
+      expect(c.matchesNumberQuery('0005'), isTrue);
+      expect(c.matchesNumberQuery('5'), isTrue);
+      expect(c.matchesNumberQuery('6'), isFalse);
+      expect(customer(null).matchesNumberQuery('New'), isTrue);
+    });
+  });
+
   group('Product unit chain (MU-06)', () {
     Product tiny() => Product(
       id: 'p1',

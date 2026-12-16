@@ -113,10 +113,10 @@ Native sales arrive through `sync` with the list the till already made.
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `list_credit_customers` | POST | POS | Credit customer directory |
+| `list_credit_customers` | POST | POS | Credit customer directory (includes `customer_no`) |
 | `list_credit_customer_credits` | POST | POS | Every customer with their derived balance |
 | `credit_customer_balance` | POST | POS | One customer's debt / repaid / outstanding |
-| `save_credit_customer` | POST | POS | Create or rename a credit customer |
+| `save_credit_customer` | POST | POS | Create or rename a credit customer; returns `warning` when the phone matches another customer |
 | `delete_credit_customer` | POST | OWNER_ONLY | Soft-delete a customer whose balance is zero |
 | `list_credit_repayments` | POST | POS | Repayment ledger, newest first |
 | `record_credit_repayment` | POST | POS | Collect cash and/or bank against a debt |
@@ -127,29 +127,38 @@ SUM(credit_repayments)`), never stored. `delete_credit_customer` returns HTTP
 outstanding figure is non-zero — a debtor must not vanish from the
 receivables list. `record_credit_repayment` refuses an amount above the
 outstanding balance and, for a cash collection, needs an open shift to put
-the drawer leg on.
+the drawer leg on. Customer numbers are assigned by the database trigger
+(`pos_customers_assign_no`); duplicate phones do not block the save, they
+return `warning` naming the existing customer number and name.
 
 ## Pickups Module (F1 collect later)
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `list_waiting_pickups` | POST | PICKUPS | Collect-later sales with per-line Ordered/Collected/Cancelled/Waiting |
-| `record_pickup` | POST | PICKUPS | Append PICKUP rows for collected quantities |
+| `list_waiting_pickups` | POST | PICKUPS | Collect-later sales with per-line Ordered/Collected/Cancelled/Waiting/At-warehouse |
+| `record_pickup` | POST | PICKUPS | Append PICKUP rows for collected quantities (free waiting, net of at-warehouse) |
+| `send_pickup_to_warehouse` | POST | PICKUPS | Create a PENDING warehouse picklist for free waiting quantity at a chosen warehouse store |
 | `pickup_history` | POST | PICKUPS | Append-only PICKUP/CANCEL history for one sale |
 | `cancel_pickup_remainder` | POST | OWNER_ONLY | Cancel waiting quantity: stock back, refund/credit returned |
 | `swap_collect_later` | POST | OWNER_ONLY | Cancel + replacement collect-later sale in one transaction |
 
-All five are thin wrappers over the `SECURITY DEFINER` RPCs in migration
-`20270116000000_collect_later.sql` (`pos_list_waiting_pickups`,
+All pickup actions are thin wrappers over the `SECURITY DEFINER` RPCs in
+migrations `20270116000000_collect_later.sql` and
+`20270117000000_review_fixes.sql` (`pos_list_waiting_pickups`,
 `pos_record_pickup`, `pos_cancel_pickup_remainder`,
-`pos_swap_collect_later`); the tenant comes from the verified caller and
-EXECUTE is revoked from PUBLIC/anon/authenticated. Quantities are
+`pos_swap_collect_later`, `pos_send_pickup_to_warehouse`,
+`pos_toggle_picklist_pickup_item`); the tenant comes from the verified caller
+and EXECUTE is revoked from PUBLIC/anon/authenticated. Quantities are
 smallest-unit milliunits. `cancel_pickup_remainder` returns
 `{refund_minor}`; `swap_collect_later` returns
 `{refund_minor, new_sale_id, new_receipt_number}` and takes
 `initial_pickups` so the replacement's take-now PICKUP rows commit in the
-same transaction. The OWNER check runs inside the RPC as well as at the
-gateway.
+same transaction. `send_pickup_to_warehouse` returns `{picklist_id}` and
+only accepts a live store with `auto_picklist` and `pos_direct_deduction`.
+Ticking a collect-later picklist line through `toggle_picklist_item` calls
+`pos_toggle_picklist_pickup_item`, which records the exact `PICKUP` and
+posts the warehouse-to-counter `TRANSFER` when the stores differ. The OWNER
+check runs inside the RPC as well as at the gateway.
 
 ## Register Module
 

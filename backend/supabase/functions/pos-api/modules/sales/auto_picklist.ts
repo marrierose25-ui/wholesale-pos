@@ -113,7 +113,7 @@ async function createAutoPicklist(db: any, ctx: Ctx, saleId: string) {
   if (Array.isArray(existing) && existing.length > 0) return;
 
   const { data: saleRows, error: saleErr } = await db.from("sales")
-    .select("id, cashier_id, customer_name, created_at, status")
+    .select("id, cashier_id, customer_name, created_at, status, collect_later")
     .eq("customer_id", ctx.customerId)
     .eq("id", saleId)
     .limit(1);
@@ -163,17 +163,28 @@ async function createAutoPicklist(db: any, ctx: Ctx, saleId: string) {
       Math.max(Math.trunc(Number(v ?? 0)) || 0, 0),
       PICKLIST_MAX_MINOR_UNITS,
     );
+  const collectLater = sale.collect_later === true ||
+    sale.collect_later === 1 || sale.collect_later === "1";
   const itemRows: any[] = [];
   for (const line of picked) {
     const unitFactor = line.unit_factor_milliunits == null
       ? null
       : Number(line.unit_factor_milliunits);
+    // Collect-later lists only carry what the customer takes now; the rest
+    // stays waiting and is sent to a warehouse later from Pickups.
+    const qtyMilli = collectLater
+      ? Math.max(Number(line.take_now_billing_milliunits ?? 0), 0)
+      : Number(line.billing_quantity_milliunits);
+    if (collectLater && qtyMilli <= 0) continue;
     const pick = pickQuantityFor(
-      Number(line.billing_quantity_milliunits),
+      qtyMilli,
       unitFactor,
       productById.get(line.product_id) ?? null,
     );
     if (pick.qty <= 0 || pick.qty > PICKLIST_MAX_MINOR_UNITS) continue;
+    const pickupMilli = collectLater
+      ? Math.max(Math.trunc(qtyMilli * (unitFactor ?? 1000) / 1000), 1)
+      : null;
     itemRows.push({
       id: `auto:${line.id}`,
       customer_id: ctx.customerId,
@@ -184,6 +195,9 @@ async function createAutoPicklist(db: any, ctx: Ctx, saleId: string) {
       unit: pick.unit,
       unit_price_minor_units: cap(line.unit_price_snapshot_minor_units),
       line_total_minor_units: cap(line.line_total_minor_units),
+      sale_item_id: collectLater ? line.id : null,
+      pickup_milliunits: pickupMilli,
+      pickup_store_id: collectLater ? line.stock_store_id : null,
       updated_at: now,
     });
   }

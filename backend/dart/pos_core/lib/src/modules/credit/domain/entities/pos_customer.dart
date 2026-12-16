@@ -10,6 +10,7 @@ class PosCustomer {
   final String name;
   final String? phone;
   final String? notes;
+  final int? customerNo;
   final DateTime createdAt;
   final DateTime? updatedAt;
   final DateTime? deletedAt;
@@ -19,6 +20,7 @@ class PosCustomer {
     required this.name,
     this.phone,
     this.notes,
+    this.customerNo,
     required this.createdAt,
     this.updatedAt,
     this.deletedAt,
@@ -26,11 +28,27 @@ class PosCustomer {
 
   bool get isDeleted => deletedAt != null;
 
+  /// Offline-created customers show "New" until the server assigns a number.
+  String get numberLabel => customerNo == null
+      ? 'New'
+      : 'C-${customerNo!.toString().padLeft(4, '0')}';
+
+  /// True when [query] matches this customer's number label or digits
+  /// (for example "C-0005", "0005" and "5").
+  bool matchesNumberQuery(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    if (numberLabel.toLowerCase().contains(q)) return true;
+    final no = customerNo;
+    return no != null && no.toString().contains(q);
+  }
+
   Map<String, dynamic> toMap() => {
     'id': id,
     'name': name,
     'phone': phone,
     'notes': notes,
+    'customer_no': customerNo,
     'created_at': createdAt.toIso8601String(),
     'updated_at': updatedAt?.toIso8601String(),
     'deleted_at': deletedAt?.toIso8601String(),
@@ -41,6 +59,7 @@ class PosCustomer {
     name: map['name'] as String,
     phone: map['phone'] as String?,
     notes: map['notes'] as String?,
+    customerNo: (map['customer_no'] as num?)?.toInt(),
     createdAt: DateTime.parse(map['created_at'] as String),
     updatedAt: map['updated_at'] == null
         ? null

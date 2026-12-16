@@ -35,6 +35,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
   List<PosCustomer> _customers = const [];
   Map<String, int> _outstanding = const {};
   bool _loading = true;
+  String _search = '';
   String? _error;
 
   @override
@@ -95,16 +96,13 @@ class _CustomersScreenState extends State<CustomersScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      _error!,
-                      style: TextStyle(color: AppDesign.danger),
-                    ),
-                  ),
-                )
-              : _customerList(),
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(_error!, style: TextStyle(color: AppDesign.danger)),
+              ),
+            )
+          : _customerList(),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _editCustomer,
         icon: const Icon(CupertinoIcons.person_badge_plus),
@@ -124,11 +122,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                CupertinoIcons.person_2,
-                size: 44,
-                color: AppDesign.textLo,
-              ),
+              Icon(CupertinoIcons.person_2, size: 44, color: AppDesign.textLo),
               const SizedBox(height: 12),
               Text(
                 'No customers yet. Add the people who buy from you — the '
@@ -141,80 +135,144 @@ class _CustomersScreenState extends State<CustomersScreen> {
         ),
       );
     }
-    final sorted = [..._customers]
-      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    return ListView.separated(
+    final query = _search.trim().toLowerCase();
+    final sorted =
+        [
+          for (final c in _customers)
+            if (query.isEmpty ||
+                c.name.toLowerCase().contains(query) ||
+                (c.phone ?? '').toLowerCase().contains(query) ||
+                c.matchesNumberQuery(query))
+              c,
+        ]..sort((a, b) {
+          final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          return byName == 0 ? a.id.compareTo(b.id) : byName;
+        });
+    const minWidth = 620.0;
+    TextStyle headerStyle = TextStyle(
+      color: AppDesign.textLo,
+      fontSize: 11,
+      fontWeight: FontWeight.w700,
+    );
+    Widget cell(String text, {double? width, TextStyle? style}) => SizedBox(
+      width: width,
+      child: Text(
+        text,
+        style: style ?? TextStyle(color: AppDesign.textHi, fontSize: 13),
+      ),
+    );
+    return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
-      itemCount: sorted.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, i) {
-        final customer = sorted[i];
-        final outstanding = _outstanding[customer.id] ?? 0;
-        return InkWell(
-          borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-          onTap: () => _editCustomer(customer),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: AppDesign.card,
-              borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-              border: Border.all(color: AppDesign.stroke),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        customer.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: AppDesign.textHi,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        [
-                          if (customer.phone != null) customer.phone!,
-                          if (customer.notes != null &&
-                              customer.notes!.isNotEmpty)
-                            customer.notes!,
-                        ].join('  ·  '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: AppDesign.textLo,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                if (outstanding > 0)
-                  Text(
-                    MoneyUtils.formatBr(outstanding),
-                    style: TextStyle(
-                      color: AppDesign.danger,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                const SizedBox(width: 4),
-                Icon(
-                  CupertinoIcons.chevron_right,
-                  size: 16,
-                  color: AppDesign.textLo,
-                ),
-              ],
+      scrollDirection: Axis.vertical,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: TextField(
+              onChanged: (value) => setState(() => _search = value),
+              decoration: purchasingInputDecoration(
+                'Search by number, name or phone',
+              ),
             ),
           ),
-        );
-      },
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: minWidth,
+              child: Column(
+                children: [
+                  Container(
+                    color: AppDesign.cardSoft,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        cell('No.', width: 55, style: headerStyle),
+                        cell('Name and phone', width: 270, style: headerStyle),
+                        cell('Date added', width: 150, style: headerStyle),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: Text('Owes', style: headerStyle),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  for (var i = 0; i < sorted.length; i++)
+                    InkWell(
+                      onTap: () => _editCustomer(sorted[i]),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: i.isEven ? AppDesign.card : AppDesign.bg,
+                          border: Border(
+                            bottom: BorderSide(color: AppDesign.stroke),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            cell(sorted[i].numberLabel, width: 55),
+                            SizedBox(
+                              width: 270,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    sorted[i].name,
+                                    style: TextStyle(
+                                      color: AppDesign.primary,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (sorted[i].phone != null)
+                                    Text(
+                                      sorted[i].phone!,
+                                      style: TextStyle(
+                                        color: AppDesign.textHi,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            cell(
+                              '${sorted[i].createdAt.day.toString().padLeft(2, '0')}/${sorted[i].createdAt.month.toString().padLeft(2, '0')}/${sorted[i].createdAt.year}',
+                              width: 150,
+                            ),
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: (_outstanding[sorted[i].id] ?? 0) > 0
+                                    ? Text(
+                                        MoneyUtils.formatBr(
+                                          _outstanding[sorted[i].id]!,
+                                        ),
+                                        style: TextStyle(
+                                          color: AppDesign.danger,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      )
+                                    : const SizedBox.shrink(),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -254,10 +312,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 Navigator.of(dialogContext).pop(false);
                 _deleteCustomer(existing);
               },
-              child: Text(
-                'Remove',
-                style: TextStyle(color: AppDesign.danger),
-              ),
+              child: Text('Remove', style: TextStyle(color: AppDesign.danger)),
             ),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -281,6 +336,13 @@ class _CustomersScreenState extends State<CustomersScreen> {
       _showMessage('A customer needs a name.');
       return;
     }
+    final duplicate = phone.isEmpty
+        ? null
+        : _customers.where((c) => c.id != existing?.id && c.phone == phone);
+    final warning = duplicate == null || duplicate.isEmpty
+        ? null
+        : 'Phone already belongs to customer '
+              '${duplicate.first.numberLabel} (${duplicate.first.name}).';
     try {
       await widget.creditRepository.saveCustomer(
         PosCustomer(
@@ -294,6 +356,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       );
       await _load();
       widget.onDataChanged?.call();
+      if (warning != null) _showMessage(warning);
     } catch (e) {
       _showMessage('$e');
     }

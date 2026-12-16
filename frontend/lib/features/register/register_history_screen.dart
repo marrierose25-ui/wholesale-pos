@@ -20,9 +20,6 @@ class RegisterHistoryScreen extends StatefulWidget {
   final ShiftRepository shiftRepository;
   final SaleRepository saleRepository;
   final User currentUser;
-
-  /// Collect-later ledger — forwarded to the day detail so collect-later
-  /// receipts can show per-line collected / waiting / cancelled figures.
   final PickupRepository? pickupRepository;
 
   const RegisterHistoryScreen({
@@ -38,7 +35,7 @@ class RegisterHistoryScreen extends StatefulWidget {
 }
 
 class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
-  List<_MovementDayGroup> _days = [];
+  List<Shift> _shifts = [];
 
   /// Every movement, unfiltered — used so a tapped day always shows its
   /// complete picture (all types) even when a tab/search narrows the list.
@@ -49,12 +46,12 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounce;
 
-  final PeriodController _periodController = PeriodController.allTime();
+  ReportPeriod _period = ReportPeriod.allTime;
+  DateTimeRange? _customRange;
 
   @override
   void initState() {
     super.initState();
-    _periodController.addListener(_onPeriodChanged);
     load();
   }
 
@@ -62,19 +59,21 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
-    _periodController.removeListener(_onPeriodChanged);
-    _periodController.dispose();
     super.dispose();
   }
 
-  void _onPeriodChanged() => load();
-
   bool get _hasActiveFilters =>
-      _searchController.text.isNotEmpty || !_periodController.isAllTime;
+      _searchController.text.isNotEmpty || _period != ReportPeriod.allTime;
 
   /// The day window the period picker currently selects (null = all time).
-  DateRange? get _activeWindow =>
-      _periodController.isAllTime ? null : _periodController.range;
+  DateRange? get _activeWindow {
+    if (_period == ReportPeriod.allTime) return null;
+    final range = _period.toDateRange();
+    if (range != null) return range;
+    final custom = _customRange;
+    if (custom == null) return null;
+    return DateRange.custom(custom.start, custom.end);
+  }
 
   Future<void> load({bool silent = false}) async {
     if (!silent) {
@@ -95,63 +94,23 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
         userId: widget.currentUser.id,
       );
 
-      final sales = await widget.saleRepository.getSales(
-        userId: widget.currentUser.id,
-        status: 'COMPLETED',
-      );
-      final cashByDay = <DateTime, int>{};
-      for (final s in sales) {
-        if (s.paymentMethod != 'CASH') continue;
-        final t = s.createdAt;
-        final key = DateTime(t.year, t.month, t.day);
-        cashByDay[key] = (cashByDay[key] ?? 0) + s.totalMinorUnits;
-      }
-
       final text = _searchController.text.trim().toLowerCase();
       final window = _activeWindow;
-
-      final visible = movements.where((m) {
-        if (window != null && !window.contains(m.createdAt)) {
-          return false;
-        }
+      final visibleShifts = shifts.where((shift) {
+        if (window != null && !window.contains(shift.openedAt)) return false;
         if (text.isNotEmpty) {
           final haystack = [
-            m.reason,
-            m.userName ?? '',
-            MoneyUtils.formatBr(m.amountMinorUnits),
+            shift.cashierName ?? shift.cashierId,
+            shift.status,
           ].join(' ').toLowerCase();
           if (!haystack.contains(text)) return false;
         }
         return true;
       }).toList();
 
-      final buckets = <DateTime, List<CashMovement>>{};
-      final allDays = <DateTime>{};
-
-      // 1. Add days from cash movements
-      for (final m in visible) {
-        final t = m.createdAt;
-        final key = DateTime(t.year, t.month, t.day);
-        (buckets[key] ??= []).add(m);
-        allDays.add(key);
-      }
-
-      // 2. Add days from shifts (even if they have 0 movements)
-      for (final shift in shifts) {
-        if (window != null && !window.contains(shift.openedAt)) continue;
-        if (text.isNotEmpty) continue;
-        final t = shift.openedAt;
-        allDays.add(DateTime(t.year, t.month, t.day));
-      }
-
-      final keys = allDays.toList()..sort((a, b) => b.compareTo(a));
-
       if (!mounted) return;
       setState(() {
-        _days = [
-          for (final k in keys)
-            _MovementDayGroup(k, buckets[k] ?? [], cashByDay[k] ?? 0),
-        ];
+        _shifts = visibleShifts;
         _isLoading = false;
       });
     } catch (e) {
@@ -170,7 +129,11 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
 
   void _clearFilters() {
     _searchController.clear();
-    _periodController.selectAllTime();
+    setState(() {
+      _period = ReportPeriod.allTime;
+      _customRange = null;
+    });
+    load();
   }
 
   @override
@@ -186,7 +149,6 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
                 context,
                 title: 'Register History',
                 actions: [
-                  PeriodButton(controller: _periodController),
                   IconButton(
                     icon: const Icon(CupertinoIcons.arrow_clockwise),
                     onPressed: load,
@@ -227,23 +189,34 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
             onChanged: _onSearchChanged,
             onSubmitted: (_) => load(),
           ),
-          if (_hasActiveFilters) ...[
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: _clearFilters,
-                child: const Text('Clear Filters'),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              PeriodDropdown(
+                value: _period,
+                customRange: _customRange,
+                onChanged: (period, range) {
+                  setState(() {
+                    _period = period;
+                    _customRange = range;
+                  });
+                  load();
+                },
               ),
-            ),
-          ],
+              if (_hasActiveFilters)
+                TextButton(
+                  onPressed: _clearFilters,
+                  child: const Text('Clear Filters'),
+                ),
+            ],
+          ),
         ],
       ),
     );
   }
 
   List<Widget> _buildBodySlivers() {
-    if (_isLoading && _days.isEmpty) {
+    if (_isLoading && _shifts.isEmpty) {
       return const [
         SliverFillRemaining(
           hasScrollBody: false,
@@ -251,7 +224,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
         ),
       ];
     }
-    if (_error != null && _days.isEmpty) {
+    if (_error != null && _shifts.isEmpty) {
       return [
         SliverFillRemaining(
           hasScrollBody: false,
@@ -268,7 +241,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
         ),
       ];
     }
-    if (_days.isEmpty) {
+    if (_shifts.isEmpty) {
       return [
         SliverFillRemaining(
           hasScrollBody: false,
@@ -287,112 +260,63 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
         ),
       ];
     }
-    var movementCount = 0;
-    for (final group in _days) {
-      movementCount += group.movements.length;
-    }
-    final slivers = <Widget>[
+    return [
       SliverPadding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
         sliver: SliverToBoxAdapter(
-          child: KpiGrid(
-            children: [
-              KpiTile(
-                icon: CupertinoIcons.calendar,
-                label: 'Days',
-                value: '${_days.length}',
-                accent: AppDesign.primary,
-              ),
-              KpiTile(
-                icon: CupertinoIcons.list_bullet,
-                label: 'Movements',
-                value: '$movementCount',
-                accent: AppDesign.blue,
-              ),
+          child: HistoryTable(
+            columns: const [
+              'No.',
+              'Date',
+              'Cashier',
+              'Opened',
+              'Closed',
+              'Expected',
+              'Counted',
+              'Difference',
+            ],
+            columnWidths: const [44, 110, 120, 70, 70, 100, 100, 100],
+            rows: [
+              for (var i = 0; i < _shifts.length; i++)
+                HistoryTableRow(
+                  [
+                    '${i + 1}',
+                    SalesByDayScreen.formatDay(_shifts[i].openedAt),
+                    _shifts[i].cashierName ?? _shifts[i].cashierId,
+                    formatAddisTime(_shifts[i].openedAt),
+                    _shifts[i].closedAt == null
+                        ? '—'
+                        : formatAddisTime(_shifts[i].closedAt!),
+                    _shifts[i].expectedCashMinorUnits == null
+                        ? '—'
+                        : MoneyUtils.formatBr(
+                            _shifts[i].expectedCashMinorUnits!,
+                          ),
+                    _shifts[i].closingCashMinorUnits == null
+                        ? '—'
+                        : MoneyUtils.formatBr(
+                            _shifts[i].closingCashMinorUnits!,
+                          ),
+                    _shifts[i].discrepancy == null
+                        ? '—'
+                        : '${_shifts[i].discrepancy! > 0 ? '+' : _shifts[i].discrepancy! < 0 ? '-' : ''}'
+                              '${MoneyUtils.formatBr(_shifts[i].discrepancy!.abs())}',
+                  ],
+                  onTap: () => _openShift(_shifts[i]),
+                ),
             ],
           ),
         ),
       ),
     ];
-    for (final group in _days) {
-      final relative = _relativeLabel(group.day);
-      final countLabel =
-          '${group.movements.length} movement${group.movements.length == 1 ? '' : 's'}';
-      final net = group.netMinorUnits;
-      final netText =
-          '${net > 0 ? '+' : net < 0 ? '-' : ''}'
-          '${MoneyUtils.formatBr(net.abs())}';
-      slivers.add(
-        SliverPersistentHeader(
-          pinned: true,
-          delegate: DataDayHeaderDelegate(
-            child: DataDayHeader(
-              title: SalesByDayScreen.formatDay(group.day),
-              secondary: relative.isEmpty
-                  ? countLabel
-                  : '$relative · $countLabel',
-              trailing: netText,
-              onTap: () => _openDay(group),
-            ),
-          ),
-        ),
-      );
-      final rows = [
-        for (final movement in group.movements)
-          DataListRow(
-            primary: movement.reason,
-            secondary: [
-              formatAddisTime(movement.createdAt),
-              movement.isDeposit
-                  ? 'Credit'
-                  : movement.type == 'EXPENSE'
-                  ? 'Expense'
-                  : 'Debit',
-              if ((movement.userName ?? '').trim().isNotEmpty)
-                movement.userName!.trim(),
-            ].join(' · '),
-            values: [
-              '${movement.isDeposit ? '+' : '-'}'
-                  '${MoneyUtils.formatBr(movement.amountMinorUnits)}',
-            ],
-            onTap: () => _openDay(group),
-          ),
-      ];
-      slivers.add(
-        SliverList(
-          delegate: SliverChildBuilderDelegate(
-            (context, index) => ColoredBox(
-              color: AppDesign.card,
-              child: DataListRowTile(
-                row: rows[index],
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-              ),
-            ),
-            childCount: rows.length,
-          ),
-        ),
-      );
-    }
-    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 24)));
-    return slivers;
   }
 
-  String _relativeLabel(DateTime day) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final diff = today.difference(day).inDays;
-    if (diff == 0) return 'Today';
-    if (diff == 1) return 'Yesterday';
-    return '';
-  }
-
-  void _openDay(_MovementDayGroup group) {
-    // Always the complete day (ignores the active search filter).
+  void _openShift(Shift shift) {
+    final t = shift.openedAt;
+    final day = DateTime(t.year, t.month, t.day);
     final dayMovements = _all.where((m) {
-      final t = m.createdAt;
-      return t.year == group.day.year &&
-          t.month == group.day.month &&
-          t.day == group.day.day;
+      final mt = m.createdAt;
+      return mt.year == day.year && mt.month == day.month && mt.day == day.day;
     }).toList();
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -400,7 +324,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
           saleRepository: widget.saleRepository,
           pickupRepository: widget.pickupRepository,
           currentUser: widget.currentUser,
-          day: group.day,
+          day: day,
           movements: dayMovements,
         ),
       ),
@@ -408,19 +332,3 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
   }
 }
 
-/// One calendar day of cash movements plus that day's cash sales (for the net).
-class _MovementDayGroup {
-  final DateTime day;
-  final List<CashMovement> movements;
-  final int cashSalesMinorUnits;
-
-  _MovementDayGroup(this.day, this.movements, this.cashSalesMinorUnits);
-
-  /// Net drawer change: cash sales + credits − debits — the same figure the
-  /// day detail reports, so the list and the drill-down always agree.
-  int get netMinorUnits =>
-      cashSalesMinorUnits +
-      movements.fold(0, (sum, m) {
-        return sum + (m.isDeposit ? m.amountMinorUnits : -m.amountMinorUnits);
-      });
-}

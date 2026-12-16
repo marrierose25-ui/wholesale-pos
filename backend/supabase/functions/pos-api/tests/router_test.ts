@@ -932,6 +932,8 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   // swap and per-line history.
   "list_waiting_pickups",
   "record_pickup",
+  "list_warehouse_stores",
+  "send_pickup_to_warehouse",
   "cancel_pickup_remainder",
   "swap_collect_later",
   "pickup_history",

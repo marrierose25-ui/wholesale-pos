@@ -185,6 +185,7 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
 
   final Map<String, TextEditingController> _controllers = {};
   List<PickupHistoryRow> _history = const [];
+  List<PickupWarehouseStore> _warehouseStores = const [];
   String _refundMethod = 'CASH';
   String? _error;
   bool _busy = false;
@@ -200,6 +201,124 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
       );
     }
     _loadHistory();
+    _loadWarehouseStores();
+  }
+
+  Future<void> _loadWarehouseStores() async {
+    try {
+      final stores = await widget.repository.listWarehouseStores();
+      if (mounted) setState(() => _warehouseStores = stores);
+    } catch (_) {
+      // A cashier without store access simply sees no warehouse choice.
+    }
+  }
+
+  int? _lineQty(WaitingPickupLine line) {
+    final text = _controllers[line.saleItemId]!.text.trim();
+    if (text.isEmpty) return 0;
+    return MoneyUtils.stringToMilliunits(text);
+  }
+
+  Future<void> _handOverLine(WaitingPickupLine line) async {
+    final qty = _lineQty(line);
+    if (qty == null || qty <= 0 || qty > line.freeMilliunits) {
+      setState(() {
+        _error = line.atWarehouseMilliunits > 0
+            ? 'Hand over must be 1..${_qty(line.freeMilliunits)} '
+                  '(${_qty(line.atWarehouseMilliunits)} at warehouse).'
+            : 'Take-now must be 1..${_qty(line.waitingMilliunits)}.';
+      });
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.repository.recordPickup(
+        saleId: widget.order.saleId,
+        quantitiesMilliunits: {line.saleItemId: qty},
+        userId: widget.currentUser.id,
+      );
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> _sendLine(WaitingPickupLine line) async {
+    final qty = _lineQty(line);
+    if (qty == null || qty <= 0 || qty > line.freeMilliunits) {
+      setState(() {
+        _error = line.atWarehouseMilliunits > 0
+            ? 'Send must be 1..${_qty(line.freeMilliunits)} '
+                  '(${_qty(line.atWarehouseMilliunits)} at warehouse).'
+            : 'Send must be 1..${_qty(line.waitingMilliunits)}.';
+      });
+      return;
+    }
+    if (_warehouseStores.isEmpty) {
+      setState(() => _error = 'Choose a warehouse store first.');
+      return;
+    }
+    var selected = _warehouseStores.first.id;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Send to warehouse'),
+          content: DropdownButtonFormField<String>(
+            initialValue: selected,
+            decoration: const InputDecoration(labelText: 'Warehouse store'),
+            items: [
+              for (final store in _warehouseStores)
+                DropdownMenuItem(value: store.id, child: Text(store.name)),
+            ],
+            onChanged: (value) {
+              if (value != null) {
+                setDialogState(() => selected = value);
+              }
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Send'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.repository.sendToWarehouse(
+        saleId: widget.order.saleId,
+        quantitiesMilliunits: {line.saleItemId: qty},
+        warehouseStoreId: selected,
+        userId: widget.currentUser.id,
+      );
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = '$e';
+        });
+      }
+    }
   }
 
   @override
@@ -216,19 +335,6 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
     );
     if (!mounted) return;
     setState(() => _history = rows);
-  }
-
-  /// Quantities the take-now fields currently hold, in each line's smallest
-  /// unit — the unit the pickups ledger and recordPickup speak.
-  Map<String, int> _takeNowQuantities() {
-    final result = <String, int>{};
-    for (final line in widget.order.lines) {
-      final qty = MoneyUtils.stringToMilliunits(
-        _controllers[line.saleItemId]!.text.trim(),
-      );
-      if (qty != null && qty > 0) result[line.saleItemId] = qty;
-    }
-    return result;
   }
 
   /// The exact refund cancelRemainder/swap will return for [cancel] — the
@@ -255,39 +361,6 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
     for (final line in widget.order.lines)
       if (line.waitingMilliunits > 0) line.saleItemId: line.waitingMilliunits,
   };
-
-  Future<void> _record() async {
-    final lines = _takeNowQuantities();
-    for (final line in widget.order.lines) {
-      final qty = MoneyUtils.stringToMilliunits(
-        _controllers[line.saleItemId]!.text.trim(),
-      );
-      if (qty == null || qty < 0 || qty > line.waitingMilliunits) {
-        setState(() => _error = 'Take-now must be 0..waiting for every line.');
-        return;
-      }
-    }
-    if (lines.isEmpty) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.repository.recordPickup(
-        saleId: widget.order.saleId,
-        quantitiesMilliunits: lines,
-        userId: widget.currentUser.id,
-      );
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = '$e';
-        });
-      }
-    }
-  }
 
   Future<void> _cancelRemainder() async {
     final cancel = _waitingCancel;
@@ -442,6 +515,36 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
                             _qtyChip('Collected', line.collectedMilliunits),
                             _qtyChip('Cancelled', line.cancelledMilliunits),
                             _qtyChip('Waiting', line.waitingMilliunits),
+                            if (line.atWarehouseMilliunits > 0)
+                              Text(
+                                'At warehouse: ${_qty(line.atWarehouseMilliunits)}',
+                                style: TextStyle(
+                                  color: AppDesign.accent,
+                                  fontSize: 11,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _handOverLine(line),
+                                child: const Text('Hand over'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _sendLine(line),
+                                child: const Text('Send to warehouse'),
+                              ),
+                            ),
                           ],
                         ),
                       ],
@@ -473,10 +576,6 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
             ),
             const SizedBox(height: 12),
           ],
-          FilledButton(
-            onPressed: _busy ? null : _record,
-            child: const Text('Record pickup'),
-          ),
           if (owner) ...[
             const SizedBox(height: 12),
             OutlinedButton(

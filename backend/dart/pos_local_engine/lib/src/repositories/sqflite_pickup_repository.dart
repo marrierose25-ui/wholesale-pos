@@ -76,6 +76,23 @@ class SqflitePickupRepository implements PickupRepository {
     return totals;
   }
 
+  Future<int> _atWarehouseMilliunits(
+    DatabaseExecutor txn,
+    String saleItemId,
+  ) async {
+    final rows = await txn.rawQuery(
+      '''
+      SELECT COALESCE(SUM(pi.pickup_milliunits), 0) AS qty
+      FROM picklist_items pi
+      JOIN picklists p ON p.id = pi.picklist_id
+      WHERE pi.sale_item_id = ? AND pi.deleted_at IS NULL
+        AND p.deleted_at IS NULL AND pi.taken_qty = 0
+      ''',
+      [saleItemId],
+    );
+    return _int(rows.first['qty']);
+  }
+
   @override
   Future<List<WaitingPickupOrder>> listWaiting({String? search}) async {
     final term = search?.trim().toLowerCase() ?? '';
@@ -133,6 +150,7 @@ class SqflitePickupRepository implements PickupRepository {
           cancelledMilliunits: cancelled,
         );
         if (waiting <= 0) continue;
+        final atWarehouse = await _atWarehouseMilliunits(_db, itemId);
         lines.add(WaitingPickupLine(
           saleItemId: itemId,
           productName: item['product_name_snapshot'] as String,
@@ -140,6 +158,7 @@ class SqflitePickupRepository implements PickupRepository {
           collectedMilliunits: collected,
           cancelledMilliunits: cancelled,
           waitingMilliunits: waiting,
+          atWarehouseMilliunits: atWarehouse,
           unitFactorMilliunits: item['unit_factor_milliunits'] as int?,
           revenueMinorUnits: revenueByItemId[itemId] ?? 0,
         ));
@@ -248,7 +267,9 @@ class SqflitePickupRepository implements PickupRepository {
           collectedMilliunits: used,
           cancelledMilliunits: 0,
         );
-        if (qtySmallest > waiting) {
+        final atWarehouse = await _atWarehouseMilliunits(txn, entry.key);
+        final free = waiting - atWarehouse;
+        if (qtySmallest > (free > 0 ? free : 0)) {
           throw Exception('Pickup exceeds the waiting quantity.');
         }
         final pickupId = _uuid.v4();
@@ -365,7 +386,9 @@ class SqflitePickupRepository implements PickupRepository {
         collectedMilliunits: used,
         cancelledMilliunits: 0,
       );
-      if (qty > waiting) {
+      final atWarehouse = await _atWarehouseMilliunits(txn, itemId);
+      final free = waiting - atWarehouse;
+      if (qty > (free > 0 ? free : 0)) {
         throw Exception('Cancellation exceeds the waiting quantity.');
       }
       final revenue = _int(item['line_total_minor_units']) - discountShares[i];
@@ -597,6 +620,159 @@ class SqflitePickupRepository implements PickupRepository {
         newSaleId: newSale.id,
         newReceiptNumber: newSale.receiptNumber,
       );
+    });
+  }
+
+  @override
+  Future<List<PickupWarehouseStore>> listWarehouseStores() async {
+    final rows = await _db.query(
+      'stores',
+      columns: ['id', 'name'],
+      where: 'deleted_at IS NULL AND pos_direct_deduction = 1 '
+          'AND auto_picklist = 1',
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    return [
+      for (final row in rows)
+        PickupWarehouseStore(
+          id: row['id'] as String,
+          name: row['name'] as String,
+        ),
+    ];
+  }
+
+  @override
+  Future<void> sendToWarehouse({
+    required String saleId,
+    required Map<String, int> quantitiesMilliunits,
+    required String warehouseStoreId,
+    required String userId,
+  }) async {
+    await requireFeature(_db, userId, feature: 'pickups');
+    if (quantitiesMilliunits.isEmpty) {
+      throw Exception('Enter a quantity to send.');
+    }
+    await _db.transaction((txn) async {
+      final saleRows = await txn.query(
+        'sales',
+        where: "id = ? AND collect_later = 1 AND status = 'COMPLETED'",
+        whereArgs: [saleId],
+        limit: 1,
+      );
+      if (saleRows.isEmpty) throw Exception('Waiting sale not found.');
+      final sale = saleRows.first;
+      final storeRows = await txn.query(
+        'stores',
+        columns: ['id'],
+        where: 'id = ? AND deleted_at IS NULL '
+            'AND pos_direct_deduction = 1 AND auto_picklist = 1',
+        whereArgs: [warehouseStoreId],
+        limit: 1,
+      );
+      if (storeRows.isEmpty) {
+        throw Exception('Choose a warehouse store.');
+      }
+      final totals = await _pickupTotals(txn, saleId);
+      final itemRows = await txn.query(
+        'sale_items',
+        where: 'sale_id = ?',
+        whereArgs: [saleId],
+      );
+      final byId = {for (final item in itemRows) item['id'] as String: item};
+      final now = DateTime.now();
+      final nowText = now.toIso8601String();
+      final picklistId = _uuid.v4();
+      final pending = <Map<String, Object?>>[];
+      for (final entry in quantitiesMilliunits.entries) {
+        final item = byId[entry.key];
+        if (item == null) throw Exception('Sale line not found.');
+        final qty = entry.value;
+        if (qty <= 0) throw Exception('Send quantity must be positive.');
+        final ordered = CollectLaterMath.lineOutMilliunits(
+          billingQuantityMilliunits:
+              (item['billing_quantity_milliunits'] as num?)?.toInt(),
+          unitFactorMilliunits:
+              (item['unit_factor_milliunits'] as num?)?.toInt(),
+        );
+        final used = (totals[entry.key + ':PICKUP'] ?? 0) +
+            (totals[entry.key + ':CANCEL'] ?? 0);
+        final waiting = CollectLaterMath.waitingMilliunits(
+          lineOutMilliunits: ordered,
+          collectedMilliunits: used,
+          cancelledMilliunits: 0,
+        );
+        final atWarehouse = await _atWarehouseMilliunits(txn, entry.key);
+        final free = waiting - atWarehouse;
+        if (qty > (free > 0 ? free : 0)) {
+          throw Exception('Send exceeds the free waiting quantity.');
+        }
+        final billing = (item['billing_quantity_milliunits'] as num?)?.toInt();
+        var requested = qty;
+        if (billing != null && billing > 0 && ordered > 0) {
+          requested = ((billing * qty + ordered - 1) ~/ ordered + 999) ~/ 1000;
+          if (requested < 1) requested = 1;
+        }
+        final quantityText = item['quantity_text'] as String? ?? '';
+        final unit = quantityText.contains(' ')
+            ? quantityText.substring(quantityText.indexOf(' ') + 1).trim()
+            : null;
+        final price = _int(item['unit_price_snapshot_minor_units']);
+        pending.add({
+          'id': _uuid.v4(),
+          'picklist_id': picklistId,
+          'sale_item_id': entry.key,
+          'product_name': item['product_name_snapshot'] as String,
+          'requested_qty': requested,
+          'taken_qty': 0,
+          'unit': unit,
+          'unit_price_minor_units': price,
+          'line_total_minor_units': price * requested,
+          'pickup_milliunits': qty,
+          'pickup_store_id': warehouseStoreId,
+          'updated_at': nowText,
+          'deleted_at': null,
+        });
+      }
+      if (pending.isEmpty) return;
+      final customer = (sale['customer_name'] as String?)?.trim();
+      await txn.insert('picklists', {
+        'id': picklistId,
+        'customer_name': (customer == null || customer.isEmpty)
+            ? 'Walk-in customer'
+            : customer,
+        'status': Picklist.statusPending,
+        'created_by': userId,
+        'sale_id': saleId,
+        'created_at': nowText,
+        'updated_at': nowText,
+        'deleted_at': null,
+      });
+      await SyncOutbox.upsertRow(
+        txn,
+        entityType: SyncEntities.picklist,
+        entityId: picklistId,
+        row: (await txn.query(
+          'picklists',
+          where: 'id = ?',
+          whereArgs: [picklistId],
+          limit: 1,
+        )).single,
+      );
+      for (final row in pending) {
+        await txn.insert('picklist_items', row);
+        final itemId = row['id'] as String;
+        await SyncOutbox.upsertRow(
+          txn,
+          entityType: SyncEntities.picklistItem,
+          entityId: itemId,
+          row: (await txn.query(
+            'picklist_items',
+            where: 'id = ?',
+            whereArgs: [itemId],
+            limit: 1,
+          )).single,
+        );
+      }
     });
   }
 }

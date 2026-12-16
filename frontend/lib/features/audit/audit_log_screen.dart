@@ -7,11 +7,11 @@ import 'package:pos_contracts/pos_contracts.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
+import '../dashboard/sales_by_day_screen.dart';
 
-/// Audit log (Task 3.4): one row per event — a plain-language action over
-/// "time · user" — with a category filter chip row (All, Sales, Stock, Money,
-/// Users, Settings) mapped from the existing action codes, a search box and
-/// the shared period button. What is logged is unchanged.
+/// Audit history grouped by day, newest first — the same two-level drill-down
+/// the Sales and Register histories use. Level 1 lists the days; tapping one
+/// opens that day's entries. Category chips and search filter the days.
 class AuditLogScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User currentUser;
@@ -128,19 +128,25 @@ String _plainAction(String action, String details) {
   }
 }
 
+/// One calendar day of audit entries.
+class _AuditDay {
+  final DateTime day;
+  final List<Map<String, dynamic>> logs;
+
+  _AuditDay(this.day, this.logs);
+}
+
 class _AuditLogScreenState extends State<AuditLogScreen> {
   List<Map<String, dynamic>> _logs = const [];
+  List<_AuditDay> _days = [];
   bool _isLoading = true;
-  String? _error;
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounce;
   int _category = 0;
-  final PeriodController _periodController = PeriodController.allTime();
 
   @override
   void initState() {
     super.initState();
-    _periodController.addListener(_onFilterChanged);
     _loadLogs();
   }
 
@@ -148,52 +154,31 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
-    _periodController.removeListener(_onFilterChanged);
-    _periodController.dispose();
     super.dispose();
   }
 
-  void _onFilterChanged() {
-    if (mounted) setState(() {});
-  }
-
   Future<void> _loadLogs() async {
+    setState(() => _isLoading = true);
+    final logs = await widget.saleRepository.getAuditLogs(
+      userId: widget.currentUser.id,
+    );
     if (!mounted) return;
     setState(() {
-      _isLoading = true;
-      _error = null;
+      _logs = logs;
+      _rebuildDays();
+      _isLoading = false;
     });
-    try {
-      final logs = await widget.saleRepository.getAuditLogs(
-        userId: widget.currentUser.id,
-      );
-      if (!mounted) return;
-      setState(() {
-        _logs = logs;
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
-      });
-    }
   }
 
   void _onSearchChanged(String value) {
     _searchDebounce?.cancel();
-    _searchDebounce = Timer(
-      const Duration(milliseconds: 250),
-      () {
-        if (mounted) setState(() {});
-      },
-    );
+    _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+      if (mounted) setState(_rebuildDays);
+    });
   }
 
   List<Map<String, dynamic>> _filtered() {
     final query = _searchController.text.trim().toLowerCase();
-    final range = _periodController.range;
     final category = _AuditCategory.values[_category];
     final result = <Map<String, dynamic>>[];
     for (final log in _logs) {
@@ -202,14 +187,11 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
           _categoryFor(action) != category) {
         continue;
       }
-      final createdAt = DateTime.tryParse(log['created_at'] as String? ?? '');
-      if (createdAt != null && !range.contains(createdAt)) continue;
       final details = log['details'] as String? ?? '';
       final username = log['username'] as String? ?? 'System';
       final plain = _plainAction(action, details);
       if (query.isNotEmpty) {
-        final haystack =
-            '$plain $action $details $username'.toLowerCase();
+        final haystack = '$plain $action $details $username'.toLowerCase();
         if (!haystack.contains(query)) continue;
       }
       result.add(log);
@@ -217,166 +199,225 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
     return result;
   }
 
+  void _rebuildDays() {
+    final buckets = <DateTime, List<Map<String, dynamic>>>{};
+    for (final log in _filtered()) {
+      final raw = log['created_at'] as String?;
+      final parsed = DateTime.tryParse(raw ?? '');
+      if (parsed == null) continue;
+      final t = toAddisAbabaTime(parsed);
+      (buckets[DateTime(t.year, t.month, t.day)] ??= []).add(log);
+    }
+    final keys = buckets.keys.toList()..sort((a, b) => b.compareTo(a));
+    _days = [for (final k in keys) _AuditDay(k, buckets[k]!)];
+  }
+
+  void _openDay(_AuditDay group) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AuditDayScreen(day: group.day, logs: group.logs),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final visible = _filtered();
-    final dayKeys = <String>{};
-    for (final log in visible) {
-      final created = DateTime.tryParse(log['created_at'] as String? ?? '');
-      if (created != null) {
-        final local = toAddisAbabaTime(created);
-        dayKeys.add('${local.year}-${local.month}-${local.day}');
-      }
-    }
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: AppDesign.bg,
-        foregroundColor: AppDesign.textHi,
-        title: const Text('Audit Logs'),
-        actions: [
-          PeriodButton(controller: _periodController),
-          IconButton(
-            icon: const Icon(CupertinoIcons.arrow_clockwise),
-            tooltip: 'Refresh',
-            onPressed: _loadLogs,
-          ),
-        ],
-      ),
       body: AppBackground(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-              child: TextField(
-                controller: _searchController,
-                decoration: InputDecoration(
-                  hintText: 'Search audit',
-                  prefixIcon: const Icon(CupertinoIcons.search),
-                  isDense: true,
-                  suffixIcon: _searchController.text.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'Clear search',
-                          icon: const Icon(CupertinoIcons.xmark),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() {});
-                          },
+        child: RefreshIndicator(
+          onRefresh: _loadLogs,
+          child: CustomScrollView(
+            slivers: [
+              IosLargeTitle.sliver(
+                context,
+                title: 'Audit Logs',
+                actions: [
+                  IconButton(
+                    icon: const Icon(CupertinoIcons.arrow_clockwise),
+                    onPressed: _loadLogs,
+                  ),
+                ],
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  child: TextField(
+                    controller: _searchController,
+                    decoration: InputDecoration(
+                      hintText: 'Search audit',
+                      prefixIcon: const Icon(CupertinoIcons.search),
+                      isDense: true,
+                      suffixIcon: _searchController.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear search',
+                              icon: const Icon(CupertinoIcons.xmark),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(_rebuildDays);
+                              },
+                            ),
+                    ),
+                    onChanged: _onSearchChanged,
+                    onSubmitted: (_) => setState(_rebuildDays),
+                  ),
+                ),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 6)),
+              SliverToBoxAdapter(
+                child: PillTabBar(
+                  tabs: _categoryLabels,
+                  selectedIndex: _category,
+                  onSelected: (i) => setState(() {
+                    _category = i;
+                    _rebuildDays();
+                  }),
+                ),
+              ),
+              if (_isLoading)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_days.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Text(
+                      'No audit entries yet.',
+                      style: TextStyle(color: AppDesign.textLo),
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate((context, index) {
+                      final group = _days[index];
+                      return FadeSlideIn(
+                        delay: Duration(milliseconds: index.clamp(0, 8) * 30),
+                        child: _AuditDayCard(
+                          group: group,
+                          isFirst: index == 0,
+                          isLast: index == _days.length - 1,
+                          onTap: () => _openDay(group),
                         ),
+                      );
+                    }, childCount: _days.length),
+                  ),
                 ),
-                onChanged: _onSearchChanged,
-                onSubmitted: (_) => setState(() {}),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Level 1 row: the day and how many events it holds.
+class _AuditDayCard extends StatelessWidget {
+  final _AuditDay group;
+  final bool isFirst;
+  final bool isLast;
+  final VoidCallback onTap;
+
+  const _AuditDayCard({
+    required this.group,
+    required this.onTap,
+    this.isFirst = false,
+    this.isLast = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final count = group.logs.length;
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppDesign.card,
+          borderRadius: BorderRadius.vertical(
+            top: isFirst
+                ? const Radius.circular(AppDesign.radiusGrouped)
+                : Radius.zero,
+            bottom: isLast
+                ? const Radius.circular(AppDesign.radiusGrouped)
+                : Radius.zero,
+          ),
+          border: isLast
+              ? null
+              : Border(bottom: BorderSide(color: AppDesign.stroke, width: 0.5)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                SalesByDayScreen.formatDay(group.day),
+                style: TextStyle(
+                  color: AppDesign.textHi,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: -0.2,
+                ),
               ),
             ),
-            const SizedBox(height: 6),
-            PillTabBar(
-              tabs: _categoryLabels,
-              selectedIndex: _category,
-              onSelected: (i) => setState(() => _category = i),
-            ),
-            if (!_isLoading && _error == null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                child: KpiGrid(
-                  children: [
-                    KpiTile(
-                      icon: CupertinoIcons.list_bullet,
-                      label: 'Events',
-                      value: '${visible.length}',
-                      accent: AppDesign.blue,
-                    ),
-                    KpiTile(
-                      icon: CupertinoIcons.calendar,
-                      label: 'Days',
-                      value: '${dayKeys.length}',
-                      accent: AppDesign.primary,
-                    ),
-                  ],
-                ),
+            Text(
+              '$count event${count == 1 ? '' : 's'}',
+              style: TextStyle(
+                color: AppDesign.textLo,
+                fontSize: 13,
+                fontWeight: FontWeight.w400,
               ),
-            Expanded(child: _buildBody(visible)),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              CupertinoIcons.chevron_right,
+              color: AppDesign.textFaint,
+              size: 18,
+            ),
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildBody(List<Map<String, dynamic>> visible) {
-    if (_isLoading) {
-      return const Center(
-        child: SizedBox(
-          width: 22,
-          height: 22,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-      );
-    }
-    if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Text(
-                _error!,
-                textAlign: TextAlign.center,
-                style: DataTypography.bodyMuted,
-              ),
-            ),
-            TextButton(onPressed: _loadLogs, child: const Text('Retry')),
-          ],
-        ),
-      );
-    }
-    if (visible.isEmpty) {
-      return const EmptyState('No audit entries yet.');
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      itemCount: visible.length,
-      separatorBuilder: (_, _) => Divider(
-        height: 1,
-        thickness: 1,
-        color: AppDesign.stroke,
-      ),
-      itemBuilder: (context, index) {
-        final log = visible[index];
-        final action = log['action'] as String? ?? '';
-        final details = log['details'] as String? ?? '';
-        final username = log['username'] as String? ?? 'System';
-        final created = DateTime.tryParse(log['created_at'] as String? ?? '');
-        final when = created == null ? '' : formatAddisTime(created);
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _plainAction(action, details),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: DataTypography.rowPrimary,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '$when · $username',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DataTypography.rowSecondary,
-                    ),
-                  ],
-                ),
-              ),
+/// Level 2: everything logged on the tapped day, newest first.
+class AuditDayScreen extends StatelessWidget {
+  final DateTime day;
+  final List<Map<String, dynamic>> logs;
+
+  const AuditDayScreen({super.key, required this.day, required this.logs});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppDesign.bg,
+      appBar: AppBar(title: Text(SalesByDayScreen.formatDay(day))),
+      body: AppBackground(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+          child: HistoryTable(
+            columns: const ['No.', 'Time', 'User', 'Action', 'Details'],
+            columnWidths: const [44, 70, 110, 170, 200],
+            rows: [
+              for (var i = 0; i < logs.length; i++)
+                HistoryTableRow([
+                  '${i + 1}',
+                  formatAddisTime(DateTime.parse(logs[i]['created_at'] as String)),
+                  logs[i]['username'] as String? ?? 'System',
+                  _plainAction(logs[i]['action'] as String? ?? '', ''),
+                  (logs[i]['details'] as String? ?? '').trim().isEmpty
+                      ? '—'
+                      : (logs[i]['details'] as String).trim(),
+                ]),
             ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_design.dart';
 import 'period.dart';
-import 'typography.dart';
 
 /// Picker invoked for [DataPeriodPreset.custom]. Injectable so tests can
 /// drive the custom-range path without tapping a calendar dialog.
@@ -30,45 +29,14 @@ class PeriodButton extends StatelessWidget {
   });
 
   Future<void> _open(BuildContext context) async {
-    final picked = await showModalBottomSheet<DataPeriodPreset>(
+    final picked = await showAnchoredPanel<DataPeriodPreset>(
       context: context,
-      backgroundColor: AppDesign.card,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final preset in DataPeriodPreset.values)
-                InkWell(
-                  key: ValueKey('data-kit-period-option-${preset.name}'),
-                  onTap: () => Navigator.of(sheetContext).pop(preset),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 12,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            preset.label,
-                            style: DataTypography.body,
-                          ),
-                        ),
-                        if (controller.preset == preset)
-                          Icon(
-                            CupertinoIcons.checkmark,
-                            size: 16,
-                            color: AppDesign.primary,
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+      panelBuilder: (panelContext, close) => AnchoredOptionsPanel<DataPeriodPreset>(
+        options: [
+          for (final preset in DataPeriodPreset.values)
+            AnchoredOption(value: preset, title: preset.label),
+        ],
+        close: close,
       ),
     );
     if (picked == null) return;

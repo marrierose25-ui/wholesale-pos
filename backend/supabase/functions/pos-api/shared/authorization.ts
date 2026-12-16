@@ -94,6 +94,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   // a customer collected; cancellation/swap are owner-only above.
   list_waiting_pickups: ["pickups"],
   record_pickup: ["pickups"],
+  list_warehouse_stores: ["pickups"],
+  send_pickup_to_warehouse: ["pickups"],
   pickup_history: ["pickups"],
   // Customer credit: the directory and the repayment ledger ride the same
   // till permission as the loan sales that create the debt.

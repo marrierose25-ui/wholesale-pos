@@ -6,125 +6,13 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/theme/app_design.dart';
-import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../dashboard/sales_by_day_screen.dart';
 import '../sales/sale_details.dart';
 
 String _hhmm(DateTime date) => formatAddisTime(date);
-
-/// One compact ledger line for a cash movement: time · reason · type · user,
-/// with a signed amount on the right. When a proof photo was attached, the
-/// whole row is tappable (a "Proof" chip hints at it) and opens the viewer.
-class _MovementRow extends StatelessWidget {
-  final CashMovement m;
-
-  const _MovementRow({required this.m});
-
-  @override
-  Widget build(BuildContext context) {
-    final typeColor = m.isDeposit ? AppTheme.success : AppTheme.danger;
-    final typeLabel = m.isDeposit
-        ? 'Credit'
-        : m.type == 'EXPENSE'
-        ? 'Expense'
-        : 'Debit';
-    final hasProof = m.photo != null;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: GlassCard(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-        radius: AppDesign.radiusCardSm,
-        // Touch the transaction anywhere to view its attached proof.
-        onTap: hasProof ? () => _openProof(context, m) : null,
-        child: Row(
-          children: [
-            Icon(
-              // Credit arrow points down, debit arrow points up.
-              m.isDeposit
-                  ? CupertinoIcons.arrow_down_left
-                  : CupertinoIcons.arrow_up_right,
-              size: 18,
-              color: typeColor,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    m.reason,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${_hhmm(m.createdAt)}  •  $typeLabel'
-                    '${m.userName == null ? '' : '  •  ${m.userName}'}',
-                    style: TextStyle(fontSize: 11.5, color: AppTheme.muted),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            // Proof photo attached at record time — a labelled chip so it is
-            // obvious the row can be tapped to open the full-screen viewer.
-            if (hasProof)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 7,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppDesign.blue.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: AppDesign.blue.withValues(alpha: 0.4),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        CupertinoIcons.camera,
-                        size: 13,
-                        color: AppDesign.blue,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'Proof',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppDesign.blue,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            Text(
-              '${m.isDeposit ? '+' : '-'}'
-              '${MoneyUtils.formatBr(m.amountMinorUnits)}',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: typeColor,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 /// Full-screen viewer for a movement's proof photo. MemoryImage decodes and
 /// caches the base64 blob by bytes; the error builder keeps a corrupt proof
@@ -173,9 +61,6 @@ Future<void> _openProof(BuildContext context, CashMovement m) async {
 class RegisterDayScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User? currentUser;
-
-  /// Collect-later ledger — lets collect-later receipts show per-line
-  /// collected / waiting / cancelled quantities.
   final PickupRepository? pickupRepository;
   final DateTime day;
   final List<CashMovement> movements;
@@ -258,6 +143,41 @@ class _RegisterDayScreenState extends State<RegisterDayScreen> {
     );
   }
 
+  Widget _movementTable(List<CashMovement> movements) {
+    return HistoryTable(
+      columns: const ['No.', 'Time', 'Type', 'Reason', 'User', 'Amount'],
+      columnWidths: const [44, 70, 90, 170, 110, 110],
+      rows: [
+        for (var i = 0; i < movements.length; i++)
+          HistoryTableRow(
+            [
+              '${i + 1}',
+              _hhmm(movements[i].createdAt),
+              movements[i].isDeposit
+                  ? 'Credit'
+                  : movements[i].type == 'EXPENSE'
+                  ? 'Expense'
+                  : 'Debit',
+              movements[i].reason,
+              movements[i].userName ?? '—',
+              '${movements[i].isDeposit ? '+' : '-'}'
+                  '${MoneyUtils.formatBr(movements[i].amountMinorUnits)}',
+            ],
+            onTap: movements[i].photo == null
+                ? null
+                : () => _openProof(context, movements[i]),
+            trailing: movements[i].photo == null
+                ? null
+                : const Icon(
+                    CupertinoIcons.camera,
+                    size: 14,
+                    color: AppDesign.blue,
+                  ),
+          ),
+      ],
+    );
+  }
+
   Widget _summaryRow(
     String label,
     int minorUnits,
@@ -307,7 +227,7 @@ class _RegisterDayScreenState extends State<RegisterDayScreen> {
         sale: s,
         onTap: widget.currentUser == null
             ? null
-            : () => showSaleDetails(
+            :               () => showSaleDetails(
                 context: context,
                 sale: s,
                 repository: widget.saleRepository,
@@ -379,48 +299,17 @@ class _RegisterDayScreenState extends State<RegisterDayScreen> {
                         if (deposits.isEmpty)
                           _empty('No credits this day.')
                         else
-                          for (final m in deposits) _MovementRow(m: m),
+                          _movementTable(deposits),
                       ],
                       2 => [
                         _sectionHeader('Debits'),
                         if (withdrawals.isEmpty)
                           _empty('No debits this day.')
                         else
-                          for (final m in withdrawals) _MovementRow(m: m),
+                          _movementTable(withdrawals),
                       ],
                       _ => [
                         _sectionHeader('Sales'),
-                        if (_error == null && _sales.isNotEmpty) ...[
-                          KpiGrid(
-                            children: [
-                              KpiTile(
-                                icon: CupertinoIcons.list_bullet,
-                                label: 'Sales count',
-                                value: '${_sales.length}',
-                                accent: AppDesign.blue,
-                              ),
-                              KpiTile(
-                                icon: CupertinoIcons.cube_box,
-                                label: 'Items sold',
-                                value: MoneyUtils.milliunitsToString(
-                                  _sales.fold<int>(
-                                    0,
-                                    (sum, sale) => sum +
-                                        sale.items.fold<int>(
-                                          0,
-                                          (itemSum, item) =>
-                                              itemSum +
-                                              (item.stockQuantityMilliunits ??
-                                                  0),
-                                        ),
-                                  ),
-                                ),
-                                accent: AppDesign.primary,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                        ],
                         if (_error == null && _sales.isNotEmpty)
                           const SaleLedgerHeader(),
                         if (_error != null)

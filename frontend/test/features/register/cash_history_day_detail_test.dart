@@ -4,7 +4,6 @@ import 'package:sqflite/sqflite.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
-import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
 import 'package:wholesale_pos_app/features/register/cash_history_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_history_screen.dart';
 
@@ -47,7 +46,17 @@ void main() {
       'cashier_id': 'u-owner',
       'opening_cash_minor_units': 5000,
       'status': 'OPEN',
-      'opened_at': stamp,
+      'opened_at': DateTime(2026, 8, 8, 9).toIso8601String(),
+    });
+    await db.insert('shifts', {
+      'id': 'shift-2',
+      'cashier_id': 'u-owner',
+      'opening_cash_minor_units': 0,
+      'expected_cash_minor_units': 0,
+      'closing_cash_minor_units': -1000,
+      'status': 'CLOSED',
+      'opened_at': DateTime(2026, 8, 7, 9).toIso8601String(),
+      'closed_at': DateTime(2026, 8, 7, 18).toIso8601String(),
     });
     await db.insert('products', {
       'id': 'prod-1',
@@ -202,25 +211,12 @@ void main() {
       // list itself carries no All/Credits/Debits pills anymore.
       expect(find.text('8 August 2026'), findsOneWidget);
       expect(find.text('7 August 2026'), findsOneWidget);
-      // Each card's number is the net drawer change, not the movement total:
-      // 8 Aug = 120 cash sale + 50 credit - 20 debit = +150.00 Br (the raw
-      // movement net alone would be +30.00). 7 Aug = -10.00 debit.
-      final aug8Header = find.ancestor(
-        of: find.text('8 August 2026'),
-        matching: find.byType(DataDayHeader),
-      );
-      final aug7Header = find.ancestor(
-        of: find.text('7 August 2026'),
-        matching: find.byType(DataDayHeader),
-      );
-      expect(
-        find.descendant(of: aug8Header, matching: find.text('+150.00 Br')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: aug7Header, matching: find.text('-10.00 Br')),
-        findsOneWidget,
-      );
+      // Register history lists each shift as a row of the shared HistoryTable.
+      expect(find.text('Cashier'), findsOneWidget);
+      expect(find.text('Opened'), findsOneWidget);
+      expect(find.text('Expected'), findsOneWidget);
+      expect(find.text('Counted'), findsOneWidget);
+      expect(find.text('Difference'), findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(RegisterHistoryScreen),

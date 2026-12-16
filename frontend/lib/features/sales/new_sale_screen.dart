@@ -304,7 +304,9 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
             AnchoredOption(
               value: c,
               title: c.name,
-              subtitle: c.phone,
+              subtitle: (c.phone == null || c.phone!.isEmpty)
+                  ? c.numberLabel
+                  : '${c.numberLabel} · ${c.phone}',
               leading: Icon(
                 CupertinoIcons.person,
                 size: 16,
@@ -572,8 +574,6 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// F1: an auto-picklist store always sells collect-later — the warehouse
   /// picks first and ticking the picklist records the PICKUP, so nothing is
   /// taken at the counter (TASK-4.3).
-  bool get _autoPicklistStore => _store?.autoPicklist ?? false;
-  bool get _effectiveCollectLater => _collectLater || _autoPicklistStore;
 
   /// The loan remainder: total minus cash minus bank. Null when the tenders
   /// overpay the bill or a field does not parse. A swap replacement may
@@ -620,7 +620,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   }
 
   bool get _takeNowValid {
-    if (!_effectiveCollectLater || _autoPicklistStore) return true;
+    if (!_collectLater) return true;
     for (var i = 0; i < _review.lines.length; i++) {
       final take = _takeNowMilliunits(i);
       final lineQty = _review.lines[i].quantityMilliunits;
@@ -633,7 +633,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// the waiting remainder, not collecting it now) and for an auto-picklist
   /// store (the warehouse has not picked yet); otherwise the full line.
   int _takeNowDefault(int index) {
-    if (widget.swap != null || _autoPicklistStore) return 0;
+    if (widget.swap != null || _collectLater) return 0;
     return _review.lines[index].quantityMilliunits;
   }
 
@@ -704,8 +704,8 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
             final line = review.lines[i];
             final match = line.row.match!;
             final quantityMilliunits = line.quantityMilliunits;
-            final takeNow = _effectiveCollectLater
-                ? (_autoPicklistStore ? 0 : _takeNowMilliunits(i))
+            final takeNow = _collectLater
+                ? _takeNowMilliunits(i)
                 : null;
             final billingUnit = line.row.billingUnit;
             final quantityText = billingUnit.isEmpty
@@ -782,7 +782,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         customerName: swapReq?.customerName ?? _creditCustomer?.name ?? '',
         customerId: swapReq?.customerId ?? _creditCustomer?.id,
         paymentMethod: method,
-        collectLater: _effectiveCollectLater,
+        collectLater: _collectLater,
         subtotalMinorUnits: total,
         discountMinorUnits: 0,
         totalMinorUnits: total,
@@ -1649,13 +1649,13 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   Widget _collectLaterSection(
     ({List<_ReviewLine> lines, String? invalidReason}) review,
   ) {
-    final locked = _autoPicklistStore || widget.swap != null;
+    final locked = widget.swap != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          value: _effectiveCollectLater,
+          value: _collectLater,
           title: Text(
             'Collect later',
             style: TextStyle(color: AppDesign.textHi, fontSize: 14),
@@ -1670,16 +1670,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                   });
                 },
         ),
-        if (_autoPicklistStore)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              'This store is picked by the warehouse: the sale is '
-              'collect-later and ticking the picklist records the pickup.',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 11),
-            ),
-          ),
-        if (_effectiveCollectLater) ...[
+        if (_collectLater) ...[
           for (var i = 0; i < review.lines.length; i++) ...[
             Text(
               'Take now — ${review.lines[i].row.product?.name ?? 'Line ${i + 1}'} '
@@ -1689,7 +1680,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
             const SizedBox(height: 6),
             TextField(
               controller: _takeNowControllers[i],
-              enabled: !_autoPicklistStore,
+              enabled: true,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               style: TextStyle(color: AppDesign.textHi, fontSize: 14),
               decoration: purchasingInputDecoration('Take now'),

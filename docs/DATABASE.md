@@ -1,4 +1,4 @@
-# Database Schema (SQLite, schema version 46)
+# Database Schema (SQLite, schema version 47)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
 > timestamped migrations under `backend/supabase/migrations/`. SQLite schema v43
@@ -236,6 +236,8 @@ Finance entries are completely separate from sales: completing one never affects
 - `id` TEXT PK, `picklist_id` TEXT FK -> `picklists` ON DELETE CASCADE
 - `product_name`, `requested_qty`, `taken_qty`, `unit`, `unit_price_minor_units`, `line_total_minor_units`
 - `sale_item_id` TEXT NULL (v46) — set only on auto-generated picklist lines: the `sale_items` row this line fulfils. Ticking such a line records a PICKUP for the sale line's waiting quantity in the same transaction; manual lists leave it NULL
+- `pickup_milliunits` INTEGER NULL (v47) — exact smallest-unit collect-later quantity this line represents; ticking records this exact quantity instead of rounding `requested_qty`
+- `pickup_store_id` TEXT NULL (v47) — warehouse store chosen for the send-to-warehouse line; when it differs from the sale line's `stock_store_id`, ticking posts a TRANSFER from the warehouse to the counter
 - `updated_at`, `deleted_at` (soft-delete tombstone)
 
 ### `picklist_customers`
@@ -298,6 +300,7 @@ Waiting quantity per line = ordered (billing qty × `unit_factor_milliunits`) �
 The till-side receivables directory — distinct from the tenant `customers` table and from `picklist_customers`.
 
 - `id` TEXT PK, `name` TEXT NOT NULL, `phone` TEXT, `notes` TEXT
+- `customer_no` INTEGER NULL (v47) — server-assigned per-tenant number (the cloud trigger fills `MAX + 1`); null for customers created offline until they sync, shown as "New"
 - `created_at`, `updated_at`, `deleted_at` (soft delete — history survives)
 
 ### `credit_repayments` (v36)
@@ -387,7 +390,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `46`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `47`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -437,6 +440,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v45: average-cost foundation (Phase 1) — additive only: `products.avg_cost_mm`, `sale_items.unit_cost_mm`, `stock_movements.unit_cost_mm`, `stock_operations.source_kind`/`source_id`, and the `profit_tracking_started_at` setting (written once). `_onUpgrade` seeds every product's average from its latest purchase line (direct or posted receipt, converted through `CostMath`) falling back to `bought_price_minor_units`, mirroring `_onCreate`; `DataImporter` re-runs the same seed when restoring a pre-v45 backup. Mirrored server-side by migration `20270113000000_cost_foundation.sql`.
 - v43: outbox backoff (SYNC-06) — adds `sync_outbox.next_attempt_at` and `attempt_count` (guarded by `PRAGMA table_info`) and the `sync_outbox_next_attempt` index; fresh installs create them in `CREATE TABLE`. Existing rows keep `attempt_count = 0` and are sent as before.
 - v46: collect later (F1) — `sales.collect_later`, the append-only `sale_pickups` ledger (`PICKUP`/`CANCEL` rows in smallest-unit milliunits with refund amount/method, guarded by no-update/no-delete triggers), `picklist_items.sale_item_id` linking auto-picklist lines to their sale line, and a relaxed `stock_movements_restore_requires_deduction` trigger that accepts a void restoration net of earlier CANCEL quantities. Take-now quantity is not a column: it is written as the sale's initial `PICKUP` rows inside `saveSale`'s transaction. Mirrored server-side by migration `20270116000000_collect_later.sql`.
+- v47: owner review fixes — `picklist_items.pickup_milliunits` preserves the exact smallest-unit quantity represented by a warehouse list item; `picklist_items.pickup_store_id` remembers the chosen warehouse store for tick-time transfer; `pos_customers.customer_no` stores the server-assigned customer number (nullable offline, shown as "New"); inventory pages use case-insensitive product-name/id keyset ordering. Mirrored server-side by `20270117000000_review_fixes.sql`.
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -477,7 +481,7 @@ were removed on 2026-12-13.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (46) are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (47) are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
 Schema v25 added the inventory foundation; v26 added photo update timestamps;

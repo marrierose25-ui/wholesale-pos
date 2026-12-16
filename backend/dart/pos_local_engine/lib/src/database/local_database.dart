@@ -44,7 +44,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 46;
+  static const int schemaVersion = 47;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -980,6 +980,7 @@ class LocalDatabase {
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
           phone TEXT,
+          customer_no INTEGER,
           notes TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT,
@@ -1165,6 +1166,9 @@ class LocalDatabase {
       // Schema v46 (F1 collect later): sales.collect_later, the append-only
       // sale_pickups ledger and the sale_item link on picklist_items.
       await _applyCollectLater(db);
+    }
+    if (oldVersion < 47) {
+      await _applyReviewFixes(db);
     }
     if (pause != null) await pause('late');
   }
@@ -2132,6 +2136,7 @@ class LocalDatabase {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         phone TEXT,
+        customer_no INTEGER,
         notes TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT,
@@ -2223,6 +2228,8 @@ class LocalDatabase {
         unit TEXT,
         unit_price_minor_units INTEGER NOT NULL DEFAULT 0,
         line_total_minor_units INTEGER NOT NULL DEFAULT 0,
+        pickup_milliunits INTEGER,
+        pickup_store_id TEXT,
         updated_at TEXT NOT NULL,
         deleted_at TEXT,
         FOREIGN KEY(picklist_id) REFERENCES picklists(id) ON DELETE CASCADE
@@ -2457,6 +2464,28 @@ class LocalDatabase {
           SELECT RAISE(ABORT, 'A void restoration requires its original deduction.');
         END
       ''');
+    }
+  }
+
+  static Future<void> _applyReviewFixes(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(picklist_items)');
+    if (cols.isNotEmpty &&
+        !cols.any((row) => row['name'] == 'pickup_milliunits')) {
+      await db.execute(
+        'ALTER TABLE picklist_items ADD COLUMN pickup_milliunits INTEGER',
+      );
+    }
+    if (cols.isNotEmpty &&
+        !cols.any((row) => row['name'] == 'pickup_store_id')) {
+      await db.execute(
+        'ALTER TABLE picklist_items ADD COLUMN pickup_store_id TEXT',
+      );
+    }
+    final customerCols = await db.rawQuery('PRAGMA table_info(pos_customers)');
+    if (!customerCols.any((row) => row['name'] == 'customer_no')) {
+      await db.execute(
+        'ALTER TABLE pos_customers ADD COLUMN customer_no INTEGER',
+      );
     }
   }
 

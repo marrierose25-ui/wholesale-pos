@@ -93,7 +93,9 @@ class _CreditScreenState extends State<CreditScreen> {
         backgroundColor: AppDesign.bg,
         foregroundColor: AppDesign.textHi,
         title: Text(
-          selected == null ? 'Credit' : selected.customer.name,
+          selected == null
+              ? 'Credit'
+              : '${selected.customer.numberLabel} ${selected.customer.name}',
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
         ),
         actions: [
@@ -139,65 +141,125 @@ class _CreditScreenState extends State<CreditScreen> {
 
   Widget _customerList() {
     final owing = _owingCredits;
-    final totalOwed = owing.fold<int>(
-      0,
-      (sum, c) => sum + c.outstandingMinorUnits,
-    );
-    final kpis = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      child: KpiGrid(
-        children: [
-          KpiTile(
-            icon: CupertinoIcons.money_dollar_circle,
-            label: 'Total owed',
-            value: MoneyUtils.formatBr(totalOwed),
-            accent: AppDesign.danger,
-          ),
-          KpiTile(
-            icon: CupertinoIcons.person_2,
-            label: 'Customers owing',
-            value: '${owing.length}',
-            accent: AppDesign.warning,
-          ),
-        ],
-      ),
-    );
     if (owing.isEmpty) {
-      return Column(
-        children: [
-          kpis,
-          const Expanded(child: EmptyState('Nobody owes anything')),
-        ],
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                CupertinoIcons.checkmark_circle,
+                size: 44,
+                color: AppDesign.success,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Nobody owes anything.\nCustomers appear here while they '
+                'have an unpaid loan — once they finish repaying, they drop '
+                'off this list (their history is kept).',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
       );
     }
-    final rows = [
-      for (final credit in owing)
-        DataListRow(
-          primary: credit.customer.name,
-          secondary: credit.customer.phone,
-          values: [MoneyUtils.formatBr(credit.outstandingMinorUnits)],
-          onTap: () => setState(() => _selected = credit),
-        ),
-    ];
     return Column(
       children: [
-        kpis,
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppDesign.cardSoft,
+            borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+            border: Border.all(color: AppDesign.stroke),
+          ),
+          child: Text(
+            '${owing.length} customer${owing.length == 1 ? '' : 's'} owe '
+            '${MoneyUtils.formatBr(owing.fold<int>(
+              0,
+              (sum, c) => sum + c.outstandingMinorUnits,
+            ))}.',
+            style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+          ),
+        ),
         Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-            child: Container(
-              decoration: BoxDecoration(
-                color: AppDesign.card,
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            itemCount: owing.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (context, i) {
+              final credit = owing[i];
+              final outstanding = credit.outstandingMinorUnits;
+              return InkWell(
                 borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-                border: Border.all(color: AppDesign.stroke),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: DataList(
-                columns: const ['Owed'],
-                rows: rows,
-                emptyText: 'Nobody owes anything',
-              ),
-            ),
+                onTap: () => setState(() => _selected = credit),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppDesign.card,
+                    borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+                    border: Border.all(color: AppDesign.stroke),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${credit.customer.numberLabel} '
+                              '${credit.customer.name}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: AppDesign.textHi,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (credit.customer.phone != null)
+                              Text(
+                                credit.customer.phone!,
+                                style: TextStyle(
+                                  color: AppDesign.textLo,
+                                  fontSize: 12,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        MoneyUtils.formatBr(outstanding),
+                        style: TextStyle(
+                          color: outstanding > 0
+                              ? AppDesign.danger
+                              : AppDesign.textLo,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        CupertinoIcons.chevron_right,
+                        size: 16,
+                        color: AppDesign.textLo,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ],
@@ -219,7 +281,7 @@ class _CreditScreenState extends State<CreditScreen> {
         const SizedBox(height: 12),
         _repaymentForm(credit),
         const SizedBox(height: 16),
-        _sectionLabel('Repayments'),
+        _sectionLabel('Credit history'),
         if (repayments.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -229,7 +291,35 @@ class _CreditScreenState extends State<CreditScreen> {
             ),
           )
         else
-          for (final r in repayments) _repaymentTile(r),
+          HistoryTable(
+            columns: const [
+              'No.',
+              'Date',
+              'Type',
+              'Receipt',
+              'Amount',
+              'Balance',
+            ],
+            columnWidths: const [44, 120, 90, 90, 110, 110],
+            rows: [
+              for (var i = 0; i < repayments.length; i++)
+                HistoryTableRow([
+                  '${i + 1}',
+                  '${repayments[i].createdAt.year}-'
+                      '${repayments[i].createdAt.month.toString().padLeft(2, '0')}-'
+                      '${repayments[i].createdAt.day.toString().padLeft(2, '0')}',
+                  'Repayment',
+                  '—',
+                  MoneyUtils.formatBr(repayments[i].totalMinorUnits),
+                  MoneyUtils.formatBr(
+                    credit.outstandingMinorUnits +
+                        repayments
+                            .take(i)
+                            .fold<int>(0, (sum, r) => sum + r.totalMinorUnits),
+                  ),
+                ]),
+            ],
+          ),
         const SizedBox(height: 20),
         if (widget.currentUser.role == 'OWNER')
           Center(
@@ -462,60 +552,6 @@ class _CreditScreenState extends State<CreditScreen> {
     } finally {
       if (mounted) setState(() => _recording = false);
     }
-  }
-
-  Widget _repaymentTile(CreditRepayment r) {
-    final when = r.createdAt;
-    final stamp =
-        '${when.year}-${when.month.toString().padLeft(2, '0')}-'
-        '${when.day.toString().padLeft(2, '0')} '
-        '${when.hour.toString().padLeft(2, '0')}:'
-        '${when.minute.toString().padLeft(2, '0')}';
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: AppDesign.card,
-        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-        border: Border.all(color: AppDesign.stroke),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  [
-                    if (r.cashMinorUnits > 0)
-                      'Cash ${MoneyUtils.formatBr(r.cashMinorUnits)}',
-                    if (r.bankMinorUnits > 0)
-                      'Bank ${MoneyUtils.formatBr(r.bankMinorUnits)}',
-                  ].join('  ·  '),
-                  style: TextStyle(color: AppDesign.textHi, fontSize: 13),
-                ),
-                Text(
-                  [
-                    stamp,
-                    if (r.note != null) r.note!,
-                  ].join('  ·  '),
-                  style: TextStyle(color: AppDesign.textLo, fontSize: 11),
-                ),
-              ],
-            ),
-          ),
-          Text(
-            MoneyUtils.formatBr(r.totalMinorUnits),
-            style: TextStyle(
-              color: AppDesign.accent,
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   // -- Customer management ------------------------------------------------

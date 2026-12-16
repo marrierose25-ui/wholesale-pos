@@ -327,6 +327,48 @@ void main() {
       expect(find.text('Branch'), findsWidgets);
     });
 
+    testWidgets('phone row shows running number and full qty and SKU', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final repo = FakeInventoryRepository()
+        ..stores.add(_store('s1', 'Main'))
+        ..items.add(
+          _item('Berbere', onHand: 200000, reorder: 2000, imageData: null),
+        );
+      final item = InventoryItem(
+        product: Product(
+          id: 'p-long',
+          name: 'Berbere Spice With A Long Name That Wraps',
+          code: 'SKU-000123',
+          unit: 'Kg',
+          sellingPriceMinorUnits: 12000,
+          boughtPriceMinorUnits: 8000,
+          createdAt: DateTime(2026, 1, 1),
+          updatedAt: DateTime(2026, 1, 1),
+        ),
+        stocks: const [
+          StoreStock(
+            storeId: 's1',
+            storeName: 'Main',
+            onHandMilliunits: 200000,
+            reorderMilliunits: 2000,
+          ),
+        ],
+      );
+      repo.items
+        ..clear()
+        ..add(item);
+      await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
+      await tester.pumpAndSettle();
+      expect(find.text('1.'), findsOneWidget);
+      expect(find.text('200 Kg'), findsOneWidget);
+      expect(find.text('SKU-000123'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('tapping a product card opens the item detail screen', (
       tester,
     ) async {
@@ -340,7 +382,8 @@ void main() {
       // Detail screen shows the spec segmented tabs.
       expect(find.text('General'), findsOneWidget);
       expect(find.text('Sold Items'), findsOneWidget);
-      expect(find.text('Profit And Loss'), findsOneWidget);
+      // Cost-aware tabs are hidden when the active user lacks cost_profit.
+      expect(find.text('Profit And Loss'), findsNothing);
     });
 
     testWidgets('overflow menu offers Search, Inactive toggle and Categories', (

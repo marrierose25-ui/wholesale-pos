@@ -4,7 +4,7 @@
 Supabase CLI applies every `*.sql` here, in filename order, and records each
 in `supabase_migrations.schema_migrations`.
 
-## Active chain (in order — 52 files)
+## Active chain (in order — 53 files)
 
 | File | Represents |
 | --- | --- |
@@ -64,7 +64,9 @@ in `supabase_migrations.schema_migrations`.
 
 | `20270116000000_collect_later.sql` | Collect later (Phase 4, F1) — `sales.collect_later`, append-only `sale_pickups` (PICKUP/CANCEL ledger, tenant-scoped composite keys, `sale_pickup` sync payload key), take-now PICKUP rows via `pos_create_sale`'s `p_initial_pickups`, and the SECURITY DEFINER RPCs `pos_list_waiting_pickups`, `pos_record_pickup`, `pos_cancel_pickup_remainder` (shared `pos_pickup_cancel_core`), `pos_swap_collect_later`, `pos_pickup_history`; D-LOAN balances, D-VOID refund/stock netting, D-REPORT revenue lines, and drawer functions that net CASH pickup refunds |
 
-The latest active migration is `20270116000000_collect_later.sql`.
+| `20270117000000_review_fixes.sql` | Phase 4B review fixes — exact `picklist_items.pickup_milliunits`/`pickup_store_id`, pickup send-to-warehouse and tick RPCs, `pos_customers.customer_no` trigger/backfill, and name/id inventory keyset paging. |
+
+The latest active migration is `20270117000000_review_fixes.sql`.
 
 ## Deployment and ordering safeguards
 

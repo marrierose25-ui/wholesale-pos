@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
+import 'package:pos_core/reporting.dart';
 
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
@@ -17,8 +18,7 @@ import 'product_wizard_v2.dart';
 ///
 /// Three tabs:
 /// - General: Item Detail card (SKU, name, unit, weight, buy/sell price),
-///   Description box, Quantity in Warehouse card (per-store + totals +
-///   Future Quantity / Quantity on hand)
+///   Description box and Quantity in Warehouse card (per-store + totals)
 /// - Sold Items: horizontally scrollable ledger table (No., Partner, Type, Date,
 ///   Before, Qty, After, Price, Total) with transaction type filter
 /// - Profit And Loss: placeholder (not shown in reference recordings)
@@ -29,13 +29,13 @@ class ItemDetailScreen extends StatefulWidget {
   final ProductRepository? productRepository;
   final ProductImageRepository? productImageRepository;
 
-  /// Optional: open purchase orders feed the "Future Quantity" row
-  /// (on-hand + outstanding ordered quantities). Null shows '—'.
+  /// Retained for composition compatibility with inventory navigation.
   final PurchaseOrderRepository? purchaseOrderRepository;
 
   /// Last purchase history feeds the cost_profit "Last purchase price" row
   /// via [lastUnitCostPerSmallestUnitMm].
   final DirectPurchaseRepository? directPurchaseRepository;
+  final ReportingRepository? reporting;
   final User? currentUser;
   final VoidCallback? onDataChanged;
 
@@ -48,6 +48,7 @@ class ItemDetailScreen extends StatefulWidget {
     this.productImageRepository,
     this.purchaseOrderRepository,
     this.directPurchaseRepository,
+    this.reporting,
     this.currentUser,
     this.onDataChanged,
   });
@@ -76,7 +77,6 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   List<StoreStock> _storeStocks = const [];
   List<ProductImage> _productImages = const [];
   Map<String, String> _storeNames = {};
-  int? _futureQuantityMilliunits;
 
   /// Cost & profit figures are gated by the `cost_profit` tick (the owner
   /// always passes). [_costUnitIndex] re-expresses the average cost per
@@ -88,6 +88,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   int? _lastPurchaseCostMm;
   final TextEditingController _targetMarginController =
       TextEditingController();
+  final PeriodController _profitPeriod = PeriodController();
+  ProfitSummary? _profitSummary;
+  List<DailyProfit> _profitDays = const [];
+  ItemProfit? _itemProfit;
+  bool _profitLoading = false;
 
   @override
   void initState() {
@@ -96,9 +101,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     _loadStoreNames();
     _loadStoreStocks();
     _loadProductImages();
-    _loadFutureQuantity();
     if (_canSeeCosts) _loadLastPurchaseCost();
     _loadLedger();
+    _profitPeriod.addListener(_loadProfit);
     _scrollController.addListener(_onScroll);
   }
 
@@ -106,6 +111,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   void dispose() {
     _scrollController.dispose();
     _targetMarginController.dispose();
+    _profitPeriod.dispose();
     super.dispose();
   }
 
@@ -213,32 +219,6 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     await _loadProductImages();
   }
 
-  /// "Future Quantity" = on-hand + outstanding quantities on open purchase
-  /// orders (ordered minus received, drafts and cancelled excluded).
-  Future<void> _loadFutureQuantity() async {
-    final repo = widget.purchaseOrderRepository;
-    if (repo == null) return;
-    try {
-      final orders = await repo.getOrders();
-      var outstanding = 0;
-      for (final order in orders) {
-        if (order.status == PurchaseOrderStatus.draft ||
-            order.status == PurchaseOrderStatus.cancelled) {
-          continue;
-        }
-        for (final line in order.lines) {
-          if (line.productId == _product.id) {
-            outstanding += line.outstandingMilliunits;
-          }
-        }
-      }
-      if (!mounted) return;
-      setState(() => _futureQuantityMilliunits = _totalOnHand + outstanding);
-    } catch (_) {
-      // Future quantity is informational; the card stays usable without it.
-    }
-  }
-
   /// Last purchase price = the most recent purchase line's cost per
   /// smallest unit (Task 1.1's `lastUnitCostPerSmallestUnitMm`), displayed
   /// per the biggest unit like every other catalog price.
@@ -283,104 +263,26 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   }
 
   void _showOverflowMenu(BuildContext anchorContext) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppDesign.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+    showAnchoredPanel<String>(
+      context: anchorContext,
+      panelBuilder: (panelContext, close) => AnchoredOptionsPanel<String>(
+        options: [
+          const AnchoredOption(value: 'date', title: 'Filter By Date'),
+          const AnchoredOption(value: 'edit', title: 'Edit'),
+          AnchoredOption(value: 'toggle', title: _product.isActive ? 'Delete' : 'Restore'),
+          const AnchoredOption(value: 'print', title: 'Print'),
+        ],
+        close: close,
       ),
-      builder: (sheetContext) {
-        Widget action(
-          IconData icon,
-          Color color,
-          String label,
-          VoidCallback onTap,
-        ) {
-          return ListTile(
-            leading: Icon(icon, color: color, size: 22),
-            title: Text(
-              label,
-              style: TextStyle(
-                color: AppDesign.textHi,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              onTap();
-            },
-          );
-        }
-
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 8),
-              Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppDesign.stroke,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Actions',
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.4,
-                    ),
-                  ),
-                ),
-              ),
-              action(
-                CupertinoIcons.calendar,
-                AppDesign.success,
-                'Filter By Date',
-                () => _showFilterByDate(anchorContext),
-              ),
-              action(
-                CupertinoIcons.pencil,
-                AppDesign.accent,
-                'Edit',
-                _openEditWizard,
-              ),
-              action(
-                _product.isActive
-                    ? CupertinoIcons.trash
-                    : CupertinoIcons.arrow_counterclockwise_circle,
-                _product.isActive ? AppDesign.danger : AppDesign.success,
-                _product.isActive ? 'Delete' : 'Restore',
-                _confirmToggleActive,
-              ),
-              action(CupertinoIcons.printer, AppDesign.textLo, 'Print', () {}),
-              const Divider(height: 1),
-              ListTile(
-                title: Text(
-                  'Cancel',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: AppDesign.textLo,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                onTap: () => Navigator.pop(sheetContext),
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-      },
-    );
+    ).then((choice) {
+      if (!mounted || choice == null) return;
+      switch (choice) {
+        case 'date': _showFilterByDate(context);
+        case 'edit': _openEditWizard();
+        case 'toggle': _confirmToggleActive();
+        case 'print': break;
+      }
+    });
   }
 
   /// "Filter By Date" on the Sold Items ledger: presets plus a custom
@@ -580,7 +482,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final tabs = ['General', 'Profit And Loss', 'Sold Items'];
+    final tabs = _canSeeCosts
+        ? ['General', 'Profit And Loss', 'Sold Items']
+        : ['General', 'Sold Items'];
 
     return Scaffold(
       backgroundColor: AppDesign.bg,
@@ -630,7 +534,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             Expanded(
               child: _selectedTab == 0
                   ? _buildGeneralTab()
-                  : _selectedTab == 1
+                  : (_canSeeCosts && _selectedTab == 1)
                   ? _buildProfitAndLossTab()
                   : _buildSoldItemsTab(),
             ),
@@ -986,88 +890,66 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         isTotal: true,
       ),
     );
-    // Spec: a two-column row under the totals — Future Quantity (on-hand +
-    // open purchase-order outstanding) beside Quantity on hand.
-    rows.add(
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Future Quantity',
-                    style: TextStyle(color: AppDesign.textLo, fontSize: 11),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _futureQuantityMilliunits == null
-                        ? '—'
-                        : _product.formatStockBreakdown(
-                            _futureQuantityMilliunits!,
-                          ),
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    'Quantity on hand',
-                    style: TextStyle(color: AppDesign.textLo, fontSize: 11),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _product.formatStockBreakdown(_totalOnHand),
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
     return _SectionCard(title: 'Quantity in Warehouse', children: rows);
   }
 
   Widget _buildProfitAndLossTab() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            CupertinoIcons.chart_bar_square,
-            color: AppDesign.textFaint,
-            size: 56,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Profit And Loss',
-            style: TextStyle(
-              color: AppDesign.textHi,
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              fontFamily: AppDesign.fontBody,
-            ),
-          ),
-
-        ],
-      ),
+    if (!_canSeeCosts || widget.reporting == null) return const SizedBox.shrink();
+    if (_profitSummary == null && !_profitLoading) _loadProfit();
+    final summary = _profitSummary;
+    final dash = '—';
+    String money(int? value) => value == null ? dash : MoneyUtils.formatBr(value);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+      children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text('Profit And Loss', style: TextStyle(color: AppDesign.textHi, fontSize: 15, fontWeight: FontWeight.w600)),
+          PeriodButton(controller: _profitPeriod),
+        ]),
+        const SizedBox(height: 12),
+        if (_profitLoading) const LinearProgressIndicator(),
+        KpiGrid(children: [
+          KpiTile(label: 'Revenue', value: money(summary?.revenueMinor), icon: CupertinoIcons.money_dollar_circle),
+          KpiTile(label: 'Cost', value: money(summary?.costMinor), icon: CupertinoIcons.arrow_down_circle),
+          KpiTile(label: 'Net profit', value: money(summary?.netProfitMinor), icon: CupertinoIcons.chart_bar),
+          KpiTile(label: 'Margin %', value: summary?.marginBasisPoints == null ? dash : '${(summary!.marginBasisPoints! / 100).toStringAsFixed(1)}%', icon: CupertinoIcons.percent),
+          KpiTile(label: 'Qty sold', value: _itemProfit == null ? dash : MoneyUtils.milliunitsToString(_itemProfit!.qtyMilliunits), icon: CupertinoIcons.cube_box),
+        ]),
+        const SizedBox(height: 14),
+        SectionCard(title: 'Per day', child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: DataTable(
+          columns: const [DataColumn(label: Text('Date')), DataColumn(label: Text('Revenue')), DataColumn(label: Text('Profit'))],
+          rows: [for (final day in _profitDays) DataRow(cells: [
+            DataCell(Text('${day.day.day}/${day.day.month}/${day.day.year}')),
+            DataCell(Text(MoneyUtils.formatBr(day.revenueMinor))),
+            DataCell(Text(money(day.netProfitMinor))),
+          ])],
+        )))
+      ],
     );
+  }
+
+  Future<void> _loadProfit() async {
+    final repo = widget.reporting;
+    if (!_canSeeCosts || repo == null || _profitLoading) return;
+    setState(() => _profitLoading = true);
+    final range = _profitPeriod.range;
+    try {
+      final results = await Future.wait([
+        repo.profitSummary(from: range.start, to: range.end, productId: _product.id, userId: widget.currentUser?.id),
+        repo.profitByDay(from: range.start, to: range.end, userId: widget.currentUser?.id),
+        repo.itemProfit(from: range.start, to: range.end, limit: 1, sort: ItemProfitSort.profit, userId: widget.currentUser?.id),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _profitSummary = results[0] as ProfitSummary;
+        _profitDays = results[1] as List<DailyProfit>;
+        final rows = results[2] as List<ItemProfit>;
+        _itemProfit = rows.where((row) => row.productId == _product.id).firstOrNull;
+        _profitLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _profitLoading = false);
+    }
   }
 
   Widget _buildSoldItemsTab() {
@@ -1202,145 +1084,32 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     );
   }
 
-  Widget _buildLedgerTable() {
-    const columns = [
-      ('No.', 50.0),
-      ('Partner', 140.0),
-      ('Type', 80.0),
-      ('Date', 100.0),
-      ('Before', 70.0),
-      ('Qty', 70.0),
-      ('After', 80.0),
-      ('Price', 90.0),
-      ('Total', 100.0),
-    ];
-
-    return SizedBox(
-      width: columns.fold<double>(0.0, (sum, c) => sum + c.$2),
-      child: Column(
-        children: [
-          // Header row
-          Container(
-            color: AppDesign.panel,
-            child: Row(
-              children: columns.map((c) {
-                return SizedBox(
-                  width: c.$2,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 10,
-                    ),
-                    child: Text(
-                      c.$1,
-                      style: TextStyle(
-                        color: AppDesign.textHi,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: AppDesign.fontBody,
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-          // Data rows
-          ...List.generate(_ledger.length, (i) {
-            final m = _ledger[i];
-            final rowColor = i % 2 == 0 ? AppDesign.card : AppDesign.cardSoft;
-            return Container(
-              color: rowColor,
-              child: Column(
-                children: [
-                  Row(
-                    children: columns.map((c) {
-                      String value;
-                      switch (c.$1) {
-                        case 'No.':
-                          value = '${i + 1}';
-                          break;
-                        case 'Partner':
-                          value = m.partnerName ??
-                              (m.saleId != null
-                                  ? 'Walk-in customer'
-                                  : (_storeNames[m.storeId] ?? m.storeId));
-                          break;
-                        case 'Type':
-                          value = _kindLabel(m.kind);
-                          break;
-                        case 'Date':
-                          value = m.occurredAt
-                              .toIso8601String()
-                              .split('T')
-                              .first;
-                          break;
-                        case 'Before':
-                          value = _product.formatStockBreakdown(
-                            _beforeBalance(i),
-                          );
-                          break;
-                        case 'Qty':
-                          value = m.quantityText ??
-                              _product.formatStockBreakdown(
-                                m.signedDeltaMilliunits,
-                              );
-                          break;
-                        case 'After':
-                          value = _product.formatStockBreakdown(
-                            _afterBalance(i),
-                          );
-                          break;
-                        case 'Price':
-                          value = m.unitPriceMinorUnits != null
-                              ? _formatPrice(m.unitPriceMinorUnits!)
-                              : '—';
-                          break;
-                        case 'Total':
-                          value = m.lineTotalMinorUnits != null
-                              ? _formatPrice(m.lineTotalMinorUnits!)
-                              : '—';
-                          break;
-                        default:
-                          value = '';
-                      }
-                      return SizedBox(
-                        width: c.$2,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 8,
-                          ),
-                          child: Text(
-                            value,
-                            style: TextStyle(
-                              color: AppDesign.textHi,
-                              fontSize: 11,
-                              fontFamily: AppDesign.fontBody,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  if (i < _ledger.length - 1)
-                    Divider(height: 1, color: AppDesign.stroke),
-                ],
-              ),
-            );
-          }),
-          // Load more indicator
-          if (_hasMoreLedger && !_isLoadingLedger)
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Center(child: CupertinoActivityIndicator()),
-            ),
+  Widget _buildLedgerTable() => HistoryTable(
+        columns: const [
+          'No.', 'Partner', 'Type', 'Date', 'Before', 'Qty', 'After', 'Price', 'Total',
         ],
-      ),
-    );
-  }
+        rows: [
+          for (var i = 0; i < _ledger.length; i++)
+            HistoryTableRow([
+              '${i + 1}',
+              _ledger[i].partnerName ?? (_ledger[i].saleId != null
+                  ? 'Walk-in customer'
+                  : (_storeNames[_ledger[i].storeId] ?? _ledger[i].storeId)),
+              _kindLabel(_ledger[i].kind),
+              _ledger[i].occurredAt.toIso8601String().split('T').first,
+              _product.formatStockBreakdown(_beforeBalance(i)),
+              _ledger[i].quantityText ??
+                  _product.formatStockBreakdown(_ledger[i].signedDeltaMilliunits),
+              _product.formatStockBreakdown(_afterBalance(i)),
+              _ledger[i].unitPriceMinorUnits == null
+                  ? '—'
+                  : _formatPrice(_ledger[i].unitPriceMinorUnits!),
+              _ledger[i].lineTotalMinorUnits == null
+                  ? '—'
+                  : _formatPrice(_ledger[i].lineTotalMinorUnits!),
+            ]),
+        ],
+      );
 
   String _formatPrice(int minorUnits) {
     return 'Birr ${MoneyUtils.minorUnitsToString(minorUnits)}';

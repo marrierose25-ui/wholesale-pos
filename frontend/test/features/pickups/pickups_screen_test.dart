@@ -12,6 +12,8 @@ class _FakePickups implements PickupRepository {
   List<WaitingPickupOrder> orders = [];
   List<PickupHistoryRow> history = [];
   Map<String, int>? lastPickup;
+  Map<String, int>? lastSend;
+  String? lastSendStore;
   Map<String, int>? lastCancel;
   String? lastRefundMethod;
   int cancelResult = 0;
@@ -52,6 +54,22 @@ class _FakePickups implements PickupRepository {
     newSaleId: 'sale-new',
     newReceiptNumber: 'R-2',
   );
+
+  @override
+  Future<List<PickupWarehouseStore>> listWarehouseStores() async => const [
+    PickupWarehouseStore(id: 'wh-1', name: 'Warehouse'),
+  ];
+
+  @override
+  Future<void> sendToWarehouse({
+    required String saleId,
+    required Map<String, int> quantitiesMilliunits,
+    required String warehouseStoreId,
+    required String userId,
+  }) async {
+    lastSend = quantitiesMilliunits;
+    lastSendStore = warehouseStoreId;
+  }
 
   @override
   Future<List<PickupHistoryRow>> listHistory({required String saleId}) async =>
@@ -130,7 +148,8 @@ void main() {
     expect(find.textContaining('Collected'), findsOneWidget);
     expect(find.textContaining('Cancelled'), findsOneWidget);
     expect(find.textContaining('Waiting'), findsOneWidget);
-    expect(find.text('Record pickup'), findsOneWidget);
+    expect(find.text('Hand over'), findsOneWidget);
+    expect(find.text('Send to warehouse'), findsOneWidget);
     expect(find.text('Cancel remainder'), findsOneWidget);
     expect(find.text('Swap for a new sale'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -148,7 +167,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     // The take-now field defaults to the full waiting quantity.
-    await tester.tap(find.text('Record pickup'));
+    await tester.tap(find.text('Hand over'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -170,7 +189,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('Record pickup'), findsOneWidget);
+    expect(find.text('Hand over'), findsOneWidget);
+    expect(find.text('Send to warehouse'), findsOneWidget);
     expect(find.text('Cancel remainder'), findsNothing);
     expect(find.text('Swap for a new sale'), findsNothing);
     expect(find.text('Refund method'), findsNothing);
@@ -245,6 +265,30 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(launched, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('send to warehouse posts quantity and chosen store', (tester) async {
+    final repo = _FakePickups()..orders = [_order()];
+    await _pump(
+      tester,
+      PickupsScreen(repository: repo, currentUser: _user()),
+      const Size(390, 1400),
+    );
+    await tester.tap(find.text('Abebe Kebede'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.tap(find.text('Send to warehouse'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Warehouse store'), findsOneWidget);
+    await tester.tap(find.text('Send'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(repo.lastSend, {'item-1': 8000});
+    expect(repo.lastSendStore, 'wh-1');
     expect(tester.takeException(), isNull);
   });
 

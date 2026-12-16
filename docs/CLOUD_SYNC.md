@@ -1059,3 +1059,32 @@ counter with TTL). This is a real decision for scale, not a bug.
   transaction (and queues a `sale_pickup` outbox row). Manual lists carry
   no link and are unchanged.
 
+### Phase 4B review fixes (migration 20270117000000_review_fixes)
+
+* **Exact pickup lines carry `pickup_milliunits` and `pickup_store_id`.**
+  A collect-later auto-picklist line keeps the exact smallest-unit quantity
+  and the chosen warehouse store; ticking it taken records that exact
+  `PICKUP` instead of rounding to `requested_qty`, and the source store (the
+  warehouse) may differ from the sale line's `stock_store_id` (the counter).
+* **Send to warehouse and warehouse tick are atomic RPCs.**
+  `pos_send_pickup_to_warehouse` creates a PENDING picklist for a free
+  waiting quantity at a store with `auto_picklist` + `pos_direct_deduction`;
+  `pos_toggle_picklist_pickup_item` writes the `PICKUP`, posts a `TRANSFER`
+  stock operation (with `TRANSFER_OUT`/`TRANSFER_IN` movements) when the
+  warehouse store differs from the sale store, and completes the list.
+  `pos_record_pickup` and `pos_list_waiting_pickups` subtract the
+  at-warehouse quantity from the free waiting quantity and report
+  `at_warehouse_milliunits` on each line.
+* **Customer numbers are server-assigned per tenant.** `pos_customers.customer_no`
+  is filled by the `pos_customers_assign_no` BEFORE INSERT trigger using
+  `MAX(customer_no) + 1` under a per-tenant advisory lock; incoming client
+  numbers are ignored. A BEFORE UPDATE guard keeps `OLD.customer_no`, so no
+  payload can set or change it. Existing rows were
+  backfilled by `created_at, id`, and the unique index covers
+  `(customer_id, customer_no)`. Deleted
+  customers keep their number, so a number is never reused. A duplicate phone
+  is a non-blocking warning containing the existing customer's number/name.
+* **Inventory paging is name-first.** `pos_list_inventory_page` orders by
+  `lower(name)` then `id` with a matching hex-encoded keyset cursor so the
+  native and web product lists show the same order.
+

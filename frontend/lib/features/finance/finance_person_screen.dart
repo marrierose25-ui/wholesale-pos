@@ -38,12 +38,10 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
 
   final _searchController = TextEditingController();
   Timer? _searchDebounce;
-  final PeriodController _periodController = PeriodController.allTime();
 
   @override
   void initState() {
     super.initState();
-    _periodController.addListener(_load);
     _load();
   }
 
@@ -51,8 +49,6 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     _searchController.dispose();
-    _periodController.removeListener(_load);
-    _periodController.dispose();
     super.dispose();
   }
 
@@ -224,27 +220,9 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final range = _periodController.range;
-    final visible = [
-      for (final entry in _entries)
-        if (range.contains(entry.entryDate)) entry,
-    ];
-    final buckets = <DateTime, List<FinanceEntry>>{};
-    for (final entry in visible) {
-      final day = DateTime(
-        entry.entryDate.year,
-        entry.entryDate.month,
-        entry.entryDate.day,
-      );
-      (buckets[day] ??= []).add(entry);
-    }
-    final days = buckets.keys.toList()..sort((a, b) => b.compareTo(a));
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: Text(widget.personName),
-        actions: [PeriodButton(controller: _periodController)],
-      ),
+      appBar: AppBar(title: Text(widget.personName)),
       body: AppBackground(
         // A single scroll view: with the on-screen keyboard open the viewport
         // shrinks to a phone's top half, so the summary/search header must be
@@ -273,31 +251,79 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
                   ),
                 ),
               )
-            else if (visible.isEmpty)
-              const SliverFillRemaining(
+            else if (_entries.isEmpty)
+              SliverFillRemaining(
                 hasScrollBody: false,
-                child: EmptyState('No entries yet.'),
+                child: Center(
+                  child: Text(
+                    'No entries yet.',
+                    style: TextStyle(color: AppDesign.textLo),
+                  ),
+                ),
               )
             else
               SliverPadding(
                 padding: const EdgeInsets.all(16),
-                sliver: SliverList.builder(
-                  itemCount: days.length,
-                  itemBuilder: (context, index) {
-                    final day = days[index];
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: SectionCard(
-                        title: _formatDate(day),
-                        child: Column(
-                          children: [
-                            for (final entry in buckets[day]!)
-                              _buildEntryCard(entry),
+                sliver: SliverToBoxAdapter(
+                  child: HistoryTable(
+                    columns: const [
+                      'No.',
+                      'Date',
+                      'Category',
+                      'Description',
+                      'Method',
+                      'Amount',
+                    ],
+                    columnWidths: const [44, 100, 130, 170, 80, 110],
+                    rows: [
+                      for (var i = 0; i < _entries.length; i++)
+                        HistoryTableRow(
+                          [
+                            '${i + 1}',
+                            _formatDate(_entries[i].entryDate),
+                            _entries[i].source,
+                            _entries[i].description ?? '—',
+                            _entries[i].paymentMethod == 'CASH'
+                                ? 'Cash'
+                                : _entries[i].paymentMethod == 'BANK'
+                                ? 'Bank'
+                                : '—',
+                            MoneyUtils.formatBr(
+                              _entries[i].amountMinorUnits,
+                            ),
                           ],
+                          trailing: PopupMenuButton<String>(
+                            onSelected: (value) {
+                              if (value == 'complete') {
+                                _markCompleted(_entries[i]);
+                              }
+                              if (value == 'edit') {
+                                _showAddEntryDialog(editing: _entries[i]);
+                              }
+                              if (value == 'delete') {
+                                _deleteEntry(_entries[i]);
+                              }
+                            },
+                            itemBuilder: (context) => [
+                              if (!_entries[i].isCompleted) ...[
+                                const PopupMenuItem(
+                                  value: 'complete',
+                                  child: Text('Mark as Taken'),
+                                ),
+                                const PopupMenuItem(
+                                  value: 'edit',
+                                  child: Text('Edit'),
+                                ),
+                              ],
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Text('Delete'),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    );
-                  },
+                    ],
+                  ),
                 ),
               ),
           ],
@@ -315,20 +341,60 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
 
   Widget _buildSummary() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-      child: KpiGrid(
+      padding: const EdgeInsets.all(24),
+      child: Row(
         children: [
-          KpiTile(
-            icon: CupertinoIcons.clock,
-            label: 'Pending',
-            value: MoneyUtils.formatBr(_totals['pending_total'] ?? 0),
-            accent: AppDesign.blue,
+          Expanded(
+            child: GlassCard(
+              padding: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pending',
+                      style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      MoneyUtils.formatBr(_totals['pending_total'] ?? 0),
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: AppDesign.blue,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
-          KpiTile(
-            icon: CupertinoIcons.checkmark_circle,
-            label: 'Taken (Completed)',
-            value: MoneyUtils.formatBr(_totals['completed_total'] ?? 0),
-            accent: AppDesign.success,
+          const SizedBox(width: 16),
+          Expanded(
+            child: GlassCard(
+              padding: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Taken (Completed)',
+                      style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      MoneyUtils.formatBr(_totals['completed_total'] ?? 0),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -360,82 +426,6 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
     );
   }
 
-  Widget _buildEntryCard(FinanceEntry entry) {
-    final isPending = !entry.isCompleted;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: GlassCard(
-        padding: EdgeInsets.zero,
-        child: ListTile(
-          leading: Icon(
-            isPending
-                ? CupertinoIcons.clock
-                : CupertinoIcons.checkmark_circle_fill,
-            color: isPending ? AppDesign.warning : AppDesign.success,
-          ),
-          title: Text(
-            entry.source,
-            style: const TextStyle(fontWeight: FontWeight.w500),
-          ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${_formatDate(entry.entryDate)} • ${entry.status}'
-                '${entry.paymentMethod == null ? '' : ' • ${entry.paymentMethod == 'CASH' ? 'Cash' : 'Bank'}'}',
-              ),
-              if (entry.description != null &&
-                  entry.description!.trim().isNotEmpty)
-                Text(
-                  entry.description!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              if (entry.isCompleted && entry.completedAt != null)
-                Text(
-                  'Taken on ${_formatDate(entry.completedAt!)}',
-                  style: TextStyle(fontSize: 11, color: AppTheme.muted),
-                ),
-            ],
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 120),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerRight,
-                  child: Text(
-                    MoneyUtils.formatBr(entry.amountMinorUnits),
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              PopupMenuButton<String>(
-                onSelected: (value) {
-                  if (value == 'complete') _markCompleted(entry);
-                  if (value == 'edit') _showAddEntryDialog(editing: entry);
-                  if (value == 'delete') _deleteEntry(entry);
-                },
-                itemBuilder: (context) => [
-                  if (isPending) ...[
-                    const PopupMenuItem(
-                      value: 'complete',
-                      child: Text('Mark as Taken'),
-                    ),
-                    const PopupMenuItem(value: 'edit', child: Text('Edit')),
-                  ],
-                  const PopupMenuItem(value: 'delete', child: Text('Delete')),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _EntryDialog extends StatefulWidget {

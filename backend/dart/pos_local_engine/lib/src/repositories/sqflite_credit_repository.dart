@@ -18,7 +18,7 @@ class SqfliteCreditRepository implements CreditRepository {
   SqfliteCreditRepository(this._db);
 
   static const _customerColumns =
-      'id, name, phone, notes, created_at, updated_at, deleted_at';
+      'id, name, phone, notes, customer_no, created_at, updated_at, deleted_at';
 
   /// Loan amount one sale row contributes to its customer's debt. Sales
   /// with `sale_payments` rows use their LOAN tender; sales written before
@@ -84,7 +84,7 @@ class SqfliteCreditRepository implements CreditRepository {
       'pos_customers',
       columns: _customerColumns.split(', '),
       where: 'deleted_at IS NULL',
-      orderBy: 'name COLLATE NOCASE ASC',
+      orderBy: 'name COLLATE NOCASE ASC, id COLLATE BINARY ASC',
     );
     return rows.map(PosCustomer.fromMap).toList();
   }
@@ -134,11 +134,23 @@ class SqfliteCreditRepository implements CreditRepository {
     final name = customer.name.trim();
     if (name.isEmpty) throw Exception('Customer name is required.');
     final now = DateTime.now();
+    final id = customer.id.isEmpty ? _uuid.v4() : customer.id;
+    final phone = _blankToNull(customer.phone);
+    final existing = await _db.query(
+      'pos_customers',
+      columns: ['customer_no'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    final customerNo = customer.customerNo ??
+        (existing.isEmpty ? null : existing.first['customer_no'] as int?);
     final row = PosCustomer(
-      id: customer.id.isEmpty ? _uuid.v4() : customer.id,
+      id: id,
       name: name,
-      phone: _blankToNull(customer.phone),
+      phone: phone,
       notes: _blankToNull(customer.notes),
+      customerNo: customerNo,
       createdAt: customer.createdAt,
       updatedAt: now,
       deletedAt: customer.deletedAt,

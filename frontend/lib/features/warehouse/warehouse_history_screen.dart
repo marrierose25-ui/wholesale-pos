@@ -35,23 +35,13 @@ class WarehouseHistoryScreen extends StatefulWidget {
 
 class _WarehouseHistoryScreenState extends State<WarehouseHistoryScreen> {
   List<_DayGroup> _days = const [];
-  Map<String, int> _totals = const {};
   bool _isLoading = true;
   String? _error;
-  final PeriodController _periodController = PeriodController.allTime();
 
   @override
   void initState() {
     super.initState();
-    _periodController.addListener(_load);
     _load();
-  }
-
-  @override
-  void dispose() {
-    _periodController.removeListener(_load);
-    _periodController.dispose();
-    super.dispose();
   }
 
   Future<void> _load() async {
@@ -60,42 +50,16 @@ class _WarehouseHistoryScreenState extends State<WarehouseHistoryScreen> {
       _error = null;
     });
     try {
-      final allLists = await widget.repository.getPicklists();
-      final range = _periodController.range;
-      final lists = [
-        for (final list in allLists)
-          if (range.contains(list.createdAt.toLocal())) list,
-      ];
+      final lists = await widget.repository.getPicklists();
       final buckets = <DateTime, List<Picklist>>{};
       for (final list in lists) {
         final t = list.createdAt.toLocal();
         (buckets[DateTime(t.year, t.month, t.day)] ??= []).add(list);
       }
       final keys = buckets.keys.toList()..sort((a, b) => b.compareTo(a));
-      final groups = [for (final key in keys) _DayGroup(key, buckets[key]!)];
-      final totals = <String, int>{};
-      if (widget.showMoney) {
-        await Future.wait([
-          for (final group in groups)
-            for (final list in group.lists)
-              () async {
-                try {
-                  final items = await widget.repository.getItems(list.id);
-                  totals[list.id] = items.fold(
-                    0,
-                    (sum, item) =>
-                        sum + item.unitPriceMinorUnits * item.takenQty,
-                  );
-                } catch (_) {
-                  totals[list.id] = 0;
-                }
-              }(),
-        ]);
-      }
       if (!mounted) return;
       setState(() {
-        _days = groups;
-        _totals = totals;
+        _days = [for (final key in keys) _DayGroup(key, buckets[key]!)];
         _isLoading = false;
       });
     } catch (e) {
@@ -114,7 +78,6 @@ class _WarehouseHistoryScreenState extends State<WarehouseHistoryScreen> {
       appBar: AppBar(
         title: const Text('History'),
         actions: [
-          PeriodButton(controller: _periodController),
           IconButton(
             icon: const Icon(CupertinoIcons.arrow_clockwise),
             tooltip: 'Refresh',
@@ -154,128 +117,28 @@ class _WarehouseHistoryScreenState extends State<WarehouseHistoryScreen> {
         ),
       );
     }
-    var listCount = 0;
-    var customerCount = 0;
-    var doneCount = 0;
-    for (final group in _days) {
-      listCount += group.lists.length;
-      customerCount += group.customerCount;
-      doneCount += group.doneCount;
-    }
-    final slivers = <Widget>[
-      SliverPadding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-        sliver: SliverToBoxAdapter(
-          child: KpiGrid(
-            children: [
-              KpiTile(
-                icon: CupertinoIcons.cube_box,
-                label: 'Lists',
-                value: '$listCount',
-                accent: AppDesign.blue,
-              ),
-              KpiTile(
-                icon: CupertinoIcons.person_2,
-                label: 'Customers',
-                value: '$customerCount',
-                accent: AppDesign.primary,
-              ),
-              KpiTile(
-                icon: CupertinoIcons.checkmark_circle,
-                label: 'Finished',
-                value: '$doneCount',
-                accent: AppDesign.success,
-              ),
-            ],
-          ),
-        ),
-      ),
-    ];
-    for (final group in _days) {
-      final relative = _relativeLabel(group.day);
-      final customers =
-          '${group.customerCount} customer${group.customerCount == 1 ? '' : 's'}';
-      final finished = '${group.doneCount} of ${group.lists.length} finished';
-      slivers.add(
-        SliverPersistentHeader(
-          pinned: true,
-          delegate: DataDayHeaderDelegate(
-            child: DataDayHeader(
-              title: formatPicklistDay(group.day),
-              secondary: relative.isEmpty
-                  ? '$customers · $finished'
-                  : '$relative · $customers · $finished',
-              onTap: () => _openDay(group),
-            ),
-          ),
-        ),
-      );
-      final rows = [
-        for (final list in group.lists)
-          DataListRow(
-            primary: list.customerName,
-            secondary: [
-              'WL-${list.id.length >= 4 ? list.id.substring(0, 4).toUpperCase() : list.id.toUpperCase()}',
-              formatAddisTime(list.createdAt),
-              list.isCompleted ? 'Done' : 'Open',
-            ].join(' · '),
-            values: [
-              widget.showMoney
-                  ? MoneyUtils.formatBr(_totals[list.id] ?? 0)
-                  : '—',
-            ],
-            onTap: () => _openDay(group),
-          ),
-      ];
-      slivers.add(
-        SliverList(
-          delegate: SliverChildBuilderDelegate(
-            (context, index) => ColoredBox(
-              color: AppDesign.card,
-              child: DataListRowTile(
-                row: rows[index],
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+        itemCount: _days.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
+        itemBuilder: (context, index) {
+          final group = _days[index];
+          return _DayCard(
+            group: group,
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => PicklistDayScreen(
+                  repository: widget.repository,
+                  day: group.day,
+                  picklists: group.lists,
+                  showMoney: widget.showMoney,
+                ),
               ),
             ),
-            childCount: rows.length,
-          ),
-        ),
-      );
-    }
-    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 24)));
-    return Column(
-      children: [
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: _load,
-            child: CustomScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: slivers,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  String _relativeLabel(DateTime day) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final diff = today.difference(day).inDays;
-    if (diff == 0) return 'Today';
-    if (diff == 1) return 'Yesterday';
-    return '';
-  }
-
-  void _openDay(_DayGroup group) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PicklistDayScreen(
-          repository: widget.repository,
-          day: group.day,
-          picklists: group.lists,
-          showMoney: widget.showMoney,
-        ),
+          );
+        },
       ),
     );
   }
@@ -291,6 +154,74 @@ class _DayGroup {
   int get customerCount => lists.map((l) => l.customerName).toSet().length;
 
   int get doneCount => lists.where((l) => l.isCompleted).length;
+}
+
+/// Level 1 row: the day, how many customers it served and how many lists are
+/// finished.
+class _DayCard extends StatelessWidget {
+  final _DayGroup group;
+  final VoidCallback onTap;
+
+  const _DayCard({required this.group, required this.onTap});
+
+  String _relativeLabel() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final diff = today.difference(group.day).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    return '';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final relative = _relativeLabel();
+    final customers =
+        '${group.customerCount} '
+        'customer${group.customerCount == 1 ? '' : 's'}';
+    final finished = '${group.doneCount} of ${group.lists.length} finished';
+    return GlassCard(
+      radius: AppDesign.radiusCardSm,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      onTap: onTap,
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  formatPicklistDay(group.day),
+                  style: TextStyle(
+                    color: AppDesign.textHi,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  relative.isEmpty
+                      ? '$customers · $finished'
+                      : '$relative · $customers · $finished',
+                  style: TextStyle(
+                    color: AppDesign.textLo,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Icon(
+            CupertinoIcons.chevron_right,
+            color: AppDesign.textFaint,
+            size: 19,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Level 2: the customers served on one day. One row per list so two orders
@@ -315,22 +246,26 @@ class PicklistDayScreen extends StatefulWidget {
 }
 
 class _PicklistDayScreenState extends State<PicklistDayScreen> {
+  /// Picklist id -> number of lines on that list.
+  Map<String, int> _counts = const {};
+
   /// Picklist id -> value of the goods taken (unit price x taken quantity).
-  /// Empty only when money is off, in which case the item rows are not fetched.
   Map<String, int> _totals = const {};
 
   @override
   void initState() {
     super.initState();
-    if (widget.showMoney) _loadTotals();
+    _loadMeta();
   }
 
-  Future<void> _loadTotals() async {
+  Future<void> _loadMeta() async {
+    final counts = <String, int>{};
     final totals = <String, int>{};
     await Future.wait(
       widget.picklists.map((list) async {
         try {
           final items = await widget.repository.getItems(list.id);
+          counts[list.id] = items.length;
           totals[list.id] = items.fold(
             0,
             (sum, item) => sum + item.unitPriceMinorUnits * item.takenQty,
@@ -341,7 +276,10 @@ class _PicklistDayScreenState extends State<PicklistDayScreen> {
       }),
     );
     if (!mounted) return;
-    setState(() => _totals = totals);
+    setState(() {
+      _counts = counts;
+      _totals = totals;
+    });
   }
 
   @override
@@ -352,115 +290,51 @@ class _PicklistDayScreenState extends State<PicklistDayScreen> {
       backgroundColor: AppDesign.bg,
       appBar: AppBar(title: Text(formatPicklistDay(widget.day))),
       body: AppBackground(
-        child: ListView.separated(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
-          itemCount: ordered.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 8),
-          itemBuilder: (context, index) {
-            final list = ordered[index];
-            return _CustomerRow(
-              picklist: list,
-              totalMinorUnits: widget.showMoney ? _totals[list.id] : null,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => PicklistTakenScreen(
-                    repository: widget.repository,
-                    picklist: list,
-                    showMoney: widget.showMoney,
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-}
-
-class _CustomerRow extends StatelessWidget {
-  final Picklist picklist;
-  final int? totalMinorUnits;
-  final VoidCallback onTap;
-
-  const _CustomerRow({
-    required this.picklist,
-    required this.onTap,
-    this.totalMinorUnits,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final name = picklist.customerName;
-    final shortId = picklist.id.length >= 4
-        ? picklist.id.substring(0, 4).toUpperCase()
-        : picklist.id.toUpperCase();
-    final subtitle = totalMinorUnits == null
-        ? 'WL-$shortId'
-        : 'WL-$shortId · ${MoneyUtils.formatBr(totalMinorUnits!)}';
-    return GlassCard(
-      padding: EdgeInsets.zero,
-      radius: AppDesign.radiusCardSm,
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-        child: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: AppDesign.buttonGradient,
-              ),
-              child: Center(
-                child: Text(
-                  name.isEmpty ? '?' : name[0].toUpperCase(),
-                  style: const TextStyle(
-                    color: AppDesign.onBlue,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13.5,
-                      color: AppDesign.textHi,
+          child: HistoryTable(
+            columns: [
+              'No.',
+              'Date',
+              'Customer',
+              'Items',
+              if (widget.showMoney) 'Value',
+              'Status',
+            ],
+            columnWidths: [
+              44,
+              110,
+              150,
+              70,
+              if (widget.showMoney) 110,
+              100,
+            ],
+            rows: [
+              for (var i = 0; i < ordered.length; i++)
+                HistoryTableRow(
+                  [
+                    '${i + 1}',
+                    formatAddisDate(ordered[i].createdAt),
+                    ordered[i].customerName,
+                    '${_counts[ordered[i].id] ?? 0}',
+                    if (widget.showMoney)
+                      _totals[ordered[i].id] == null
+                          ? '—'
+                          : MoneyUtils.formatBr(_totals[ordered[i].id]!),
+                    ordered[i].status,
+                  ],
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => PicklistTakenScreen(
+                        repository: widget.repository,
+                        picklist: ordered[i],
+                        showMoney: widget.showMoney,
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 1),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            PicklistStatusChip(status: picklist.status),
-            Icon(
-              CupertinoIcons.chevron_right,
-              color: AppDesign.textFaint,
-              size: 18,
-            ),
-          ],
+                ),
+            ],
+          ),
         ),
       ),
     );

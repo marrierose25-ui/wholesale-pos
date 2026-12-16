@@ -60,8 +60,6 @@ class DashboardScreen extends StatefulWidget {
 class DashboardScreenState extends State<DashboardScreen> {
   Map<String, int> _stats = {};
   Map<String, int> _prevStats = {};
-  int _creditGivenMinor = 0;
-  int _creditCollectedMinor = 0;
   ProfitSummary? _profit;
   InventoryValue? _inventoryValue;
   late Future<List<WaitingPickupOrder>> _waitingPickupsFuture;
@@ -69,8 +67,6 @@ class DashboardScreenState extends State<DashboardScreen> {
   List<Map<String, dynamic>> _topSales = const [];
   List<DataBarPoint> _revenueBars = const [];
   List<DataBarPoint>? _profitOverlay;
-  int _lowStockCount = 0;
-  bool _lowStockAvailable = false;
   bool _isLoading = true;
   String? _error;
 
@@ -198,37 +194,6 @@ class DashboardScreenState extends State<DashboardScreen> {
       final stats = await _statsFor(range);
       final prevStats = await _statsFor(previousRange);
 
-      // Credit given = LOAN tenders on completed sales in the period.
-      var creditGiven = 0;
-      try {
-        final sales = await widget.saleRepository.getSales(
-          userId: user.id,
-          period: range,
-          status: 'COMPLETED',
-        );
-        for (final sale in sales) {
-          creditGiven += sale.loanMinorUnits;
-        }
-      } catch (_) {
-        creditGiven = 0;
-      }
-
-      // Credit collected = recorded repayments in the period.
-      var creditCollected = 0;
-      final credit = widget.creditRepository;
-      if (credit != null) {
-        try {
-          final repayments = await credit.listRepayments();
-          for (final repayment in repayments) {
-            if (range.contains(repayment.createdAt)) {
-              creditCollected += repayment.totalMinorUnits;
-            }
-          }
-        } catch (_) {
-          creditCollected = 0;
-        }
-      }
-
       // Revenue per day (and, with cost_profit, profit as a second series).
       final chartRange = _chartRange(range);
       final totalsByDay = <DateTime, int>{};
@@ -314,33 +279,16 @@ class DashboardScreenState extends State<DashboardScreen> {
         }
       }
 
-      // Low-stock count, only when the inventory capability is reachable.
-      var lowStockCount = 0;
-      var lowStockAvailable = false;
-      final stockOps = widget.stockOperationsRepository;
-      if (stockOps != null && user.can('inventory')) {
-        try {
-          lowStockCount = (await stockOps.getLowStock()).length;
-          lowStockAvailable = true;
-        } catch (_) {
-          lowStockAvailable = false;
-        }
-      }
-
       if (!mounted) return;
       setState(() {
         _stats = stats;
         _prevStats = prevStats;
-        _creditGivenMinor = creditGiven;
-        _creditCollectedMinor = creditCollected;
         _profit = profit;
         _inventoryValue = inventoryValue;
         _topProfit = topProfit;
         _topSales = topSales;
         _revenueBars = bars;
         _profitOverlay = overlay;
-        _lowStockCount = lowStockCount;
-        _lowStockAvailable = lowStockAvailable;
         _isLoading = false;
         _error = null;
       });
@@ -479,40 +427,16 @@ class DashboardScreenState extends State<DashboardScreen> {
         caption: _changeCaption(bank, 'bank_revenue'),
         accent: AppDesign.blue,
       ),
-      KpiTile(
-        icon: CupertinoIcons.arrow_up_right,
-        label: 'Credit given',
-        value: MoneyUtils.formatBr(_creditGivenMinor),
-        accent: AppDesign.warning,
-      ),
-      KpiTile(
-        icon: CupertinoIcons.arrow_down_left,
-        label: 'Credit collected',
-        value: MoneyUtils.formatBr(_creditCollectedMinor),
-        accent: AppDesign.success,
-      ),
     ];
 
     if (_canSeeCosts) {
       final profit = _profit;
       tiles.addAll([
         KpiTile(
-          icon: CupertinoIcons.chart_bar,
-          label: 'Gross profit',
-          value: _moneyOrDash(profit?.grossProfitMinor),
-          accent: AppDesign.primary,
-        ),
-        KpiTile(
           icon: CupertinoIcons.percent,
           label: 'Margin %',
           value: _percentOrDash(profit?.marginBasisPoints),
           accent: AppDesign.primary,
-        ),
-        KpiTile(
-          icon: CupertinoIcons.arrow_down_circle,
-          label: 'Stock loss',
-          value: _moneyOrDash(profit?.stockLossMinor),
-          accent: AppDesign.danger,
         ),
         KpiTile(
           icon: CupertinoIcons.money_dollar_circle,
@@ -527,18 +451,6 @@ class DashboardScreenState extends State<DashboardScreen> {
           accent: AppDesign.blue,
         ),
       ]);
-    }
-
-    if (_lowStockAvailable) {
-      tiles.add(
-        KpiTile(
-          icon: CupertinoIcons.exclamationmark_triangle,
-          label: 'Low stock',
-          value: '$_lowStockCount',
-          accent: AppDesign.warning,
-          onTap: widget.onOpenInventory,
-        ),
-      );
     }
 
     tiles.addAll(_phase45KpiTiles());

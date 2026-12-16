@@ -1,5 +1,12 @@
 import type { Ctx } from "../../shared/types.ts";
-import { audit, json, pageLimit, str, strip } from "../../shared/helpers.ts";
+import {
+  audit,
+  json,
+  pageLimit,
+  rpcFailure,
+  str,
+  strip,
+} from "../../shared/helpers.ts";
 
 // Status re-derived from the full item set, mirroring the native
 // SqflitePicklistRepository: all lines fulfilled -> COMPLETED, none taken ->
@@ -184,6 +191,11 @@ export async function createPicklist(
       unit,
       unit_price_minor_units: unitPrice,
       line_total_minor_units: unitPrice * requested,
+      sale_item_id: str(raw.sale_item_id) || null,
+      pickup_milliunits: raw.pickup_milliunits == null
+        ? null
+        : Number(raw.pickup_milliunits),
+      pickup_store_id: str(raw.pickup_store_id) || null,
       updated_at: now,
     });
   }
@@ -355,11 +367,36 @@ export async function togglePicklistItem(
   }
 
   const { data: item, error: itemErr } = await db.from("picklist_items")
-    .select("id, requested_qty").eq("customer_id", ctx.customerId)
+    .select(
+      "id, requested_qty, sale_item_id, pickup_milliunits, pickup_store_id",
+    )
+    .eq("customer_id", ctx.customerId)
     .eq("picklist_id", picklistId).eq("id", itemId).is("deleted_at", null)
     .maybeSingle();
   if (itemErr) throw new Error(itemErr.message);
   if (!item) return json({ ok: false, error: "Item not found." }, 404);
+
+  // Collect-later pickup lines tick through the atomic SQL engine so the
+  // PICKUP row and the warehouse-to-counter transfer land together.
+  if (item.pickup_milliunits != null && item.sale_item_id != null) {
+    const { data: rpcData, error: rpcErr } = await db.rpc(
+      "pos_toggle_picklist_pickup_item",
+      {
+        p_customer: ctx.customerId,
+        p_user: ctx.userId,
+        p_picklist_id: picklistId,
+        p_item_id: itemId,
+        p_is_taken: isTaken,
+      },
+    );
+    if (rpcErr) return rpcFailure(rpcErr.message);
+    const res = typeof rpcData === "string"
+      ? JSON.parse(rpcData)
+      : (rpcData ?? {});
+    if (res.handled !== false) {
+      return json({ ok: true, status: res.status ?? "PENDING" });
+    }
+  }
 
   const now = new Date().toISOString();
   const taken = isTaken ? Number(item.requested_qty ?? 0) : 0;

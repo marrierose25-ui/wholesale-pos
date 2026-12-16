@@ -3,8 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
+import 'package:pos_core/reporting.dart';
 
+import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:wholesale_pos_app/core/auth/features.dart';
+import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
 import 'package:wholesale_pos_app/features/inventory/item_detail_screen.dart';
 
 /// Minimal fakes: `noSuchMethod` satisfies the unused contract members so
@@ -293,4 +296,174 @@ void main() {
 
     expect(find.text('Weight'), findsNothing);
   });
+
+  testWidgets('real inventory repository supplies the average cost and stock value', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final db = await LocalDatabase.openInMemory();
+      addTearDown(db.close);
+      final now = DateTime.now().toIso8601String();
+      await db.insert('stores', {
+        'id': 's1',
+        'name': 'Main',
+        'created_at': now,
+        'updated_at': now,
+      });
+      await db.insert('products', {
+        'id': 'p1',
+        'name': 'Sugar',
+        'code': 'SKU-1',
+        'unit': 'kg',
+        'pack_units_json': '[]',
+        'selling_price_minor_units': 99900,
+        'bought_price_minor_units': 88800,
+        'avg_cost_mm': 8000000,
+        'is_active': 1,
+        'created_at': now,
+        'updated_at': now,
+      });
+      await db.insert('store_inventory', {
+        'id': 'si-1',
+        'store_id': 's1',
+        'product_id': 'p1',
+        'on_hand_milliunits': 5000,
+        'reorder_milliunits': 0,
+        'created_at': now,
+        'updated_at': now,
+      });
+      final repository = SqfliteInventoryRepository(db);
+      final item = (await repository.getInventory()).single;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ItemDetailScreen(
+            product: item.product,
+            repository: repository,
+            currentUser: _user(),
+          ),
+        ),
+      );
+      for (var i = 0; i < 12; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+    });
+
+    expect(find.text('Birr 80.00 / kg'), findsOneWidget);
+    expect(find.text('Birr 400.00'), findsOneWidget);
+  });
+
+  testWidgets('Profit And Loss tab shows period KPIs and per-day totals', (
+    tester,
+  ) async {
+    final reporting = _FakeReporting();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ItemDetailScreen(
+          product: _product(avgCostMm: 8000000),
+          repository: _FakeInventory(
+            [_item(_product(avgCostMm: 8000000))],
+            [_store()],
+          ),
+          reporting: reporting,
+          currentUser: _user(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Profit And Loss'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(KpiTile), findsNWidgets(5));
+    for (final label in const [
+      'Revenue',
+      'Cost',
+      'Net profit',
+      'Margin %',
+      'Qty sold',
+    ]) {
+      expect(find.text(label), findsWidgets, reason: label);
+    }
+    expect(find.byType(PeriodButton), findsOneWidget);
+    expect(find.text('500.00 Br'), findsWidgets);
+    expect(find.text('200.00 Br'), findsWidgets);
+    expect(find.text('60.0%'), findsOneWidget);
+    expect(find.text('10'), findsOneWidget);
+  });
+
+  testWidgets('Profit And Loss tab is hidden without cost_profit', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _screen(
+        product: _product(avgCostMm: 8000000),
+        user: _user(role: 'CASHIER', permissions: const ['inventory']),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Profit And Loss'), findsNothing);
+  });
+}
+
+class _FakeReporting implements ReportingRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+
+  @override
+  Future<ProfitSummary> profitSummary({
+    required DateTime from,
+    required DateTime to,
+    String? productId,
+    String? userId,
+  }) async => const ProfitSummary(
+    revenueMinor: 50000,
+    costMinor: 30000,
+    grossProfitMinor: 20000,
+    stockLossMinor: 0,
+    netProfitMinor: 20000,
+    marginBasisPoints: 6000,
+    salesCount: 1,
+    missingCostLines: 0,
+    trackingStartedAt: null,
+  );
+
+  @override
+  Future<List<DailyProfit>> profitByDay({
+    required DateTime from,
+    required DateTime to,
+    String? userId,
+  }) async => [
+    DailyProfit(
+      day: DateTime(2026, 1, 2),
+      revenueMinor: 50000,
+      costMinor: 30000,
+      grossProfitMinor: 20000,
+      stockLossMinor: 0,
+      netProfitMinor: 20000,
+      marginBasisPoints: 6000,
+      salesCount: 1,
+    ),
+  ];
+
+  @override
+  Future<List<ItemProfit>> itemProfit({
+    required DateTime from,
+    required DateTime to,
+    required int limit,
+    required ItemProfitSort sort,
+    String? userId,
+  }) async => const [
+    ItemProfit(
+      productId: 'p1',
+      productName: 'Sugar',
+      qtyMilliunits: 10000,
+      revenueMinor: 50000,
+      costMinor: 30000,
+      profitMinor: 20000,
+      marginBasisPoints: 4000,
+    ),
+  ];
 }

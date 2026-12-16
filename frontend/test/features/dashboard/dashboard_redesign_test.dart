@@ -315,28 +315,34 @@ void main() {
     await pumpDashboard(tester, owner);
     expect(tester.takeException(), isNull);
 
-    for (final label in const [
-      'Revenue',
-      'Sales count',
-      'Cash collected',
-      'Bank collected',
+    final tileLabels = {
+      for (final tile in tester.widgetList<KpiTile>(find.byType(KpiTile)))
+        tile.label,
+    };
+    expect(
+      tileLabels,
+      {
+        'Revenue',
+        'Sales count',
+        'Cash collected',
+        'Bank collected',
+        'Margin %',
+        'Net profit',
+        'Total asset',
+      },
+    );
+    for (final removed in const [
       'Credit given',
       'Credit collected',
-      'Gross profit',
-      'Margin %',
       'Stock loss',
-      'Net profit',
-      'Total asset',
       'Low stock',
     ]) {
-      expect(find.text(label), findsWidgets, reason: 'missing $label');
+      expect(find.text(removed), findsNothing, reason: 'removed $removed');
     }
     expect(find.byType(DataBarChart), findsOneWidget);
     expect(find.byType(PeriodButton), findsOneWidget);
     // Revenue = cash collected (the 30,000 cash sale; the loan is credit).
     expect(find.text('300.00 Br'), findsWidgets);
-    // Credit given = the 20,000 loan tender.
-    expect(find.text('200.00 Br'), findsWidgets);
     expect(spy.profitSummaryCalls, greaterThan(0));
     expect(spy.profitByDayCalls, greaterThan(0));
     expect(spy.itemProfitCalls, greaterThan(0));
@@ -354,19 +360,18 @@ void main() {
     await pumpDashboard(tester, cashierNoCosts);
     expect(tester.takeException(), isNull);
 
-    for (final label in const [
-      'Revenue',
-      'Sales count',
-      'Credit given',
-      'Credit collected',
-    ]) {
-      expect(find.text(label), findsWidgets, reason: 'missing $label');
-    }
+    final tileLabels = {
+      for (final tile in tester.widgetList<KpiTile>(find.byType(KpiTile)))
+        tile.label,
+    };
+    expect(
+      tileLabels,
+      {'Revenue', 'Sales count', 'Cash collected', 'Bank collected'},
+    );
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
     await tester.pumpAndSettle();
     expect(find.text('Top items'), findsOneWidget);
     for (final label in const [
-      'Gross profit',
       'Margin %',
       'Stock loss',
       'Net profit',

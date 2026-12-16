@@ -117,6 +117,8 @@ export const ACTIONS: Record<string, Handler> = {
   // F1 collect-later pickups
   list_waiting_pickups: pickups.listWaitingPickups,
   record_pickup: pickups.recordPickup,
+  list_warehouse_stores: pickups.listWarehouseStores,
+  send_pickup_to_warehouse: pickups.sendPickupToWarehouse,
   cancel_pickup_remainder: pickups.cancelPickupRemainder,
   pickup_history: pickups.pickupHistory,
   swap_collect_later: pickups.swapCollectLater,

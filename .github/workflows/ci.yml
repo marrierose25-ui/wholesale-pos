@@ -383,3 +383,26 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/collect_later/collect_later_test.sql
+      # Phase 4B: exact pickup quantity/store, send-to-warehouse, at-warehouse
+      # free quantity, warehouse tick transfer; customer numbers trigger/unique.
+      - name: Collect-later review fixes SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/collect_later/review_fixes_test.sql
+      - name: Customer numbers SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/credit/customer_numbers_test.sql
+      - name: Customer numbers concurrency
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: bash backend/supabase/tests/credit/customer_numbers_concurrency.sh

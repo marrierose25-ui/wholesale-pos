@@ -1263,6 +1263,7 @@ class _MainLayoutState extends State<MainLayout> {
         repository: _inventoryRepository,
         currentUser: user,
         conflictRepository: nativeBackend.inventoryConflicts,
+        reporting: nativeBackend.reporting,
         stockOperationsRepository: nativeBackend.stockOperations,
         productRepository: nativeBackend.products,
         productImageRepository: nativeBackend.productImages,

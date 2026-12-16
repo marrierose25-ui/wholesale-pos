@@ -19,6 +19,7 @@ function customerMap(row: any) {
     name: row.name,
     phone: row.phone ?? null,
     notes: row.notes ?? null,
+    customer_no: row.customer_no == null ? null : Number(row.customer_no),
     created_at: row.created_at,
     updated_at: row.updated_at ?? null,
     deleted_at: row.deleted_at ?? null,
@@ -46,7 +47,8 @@ export async function listCreditCustomers(
   const { data, error } = await db.from("pos_customers").select("*")
     .eq("customer_id", ctx.customerId)
     .is("deleted_at", null)
-    .order("name")
+    .order("name", { ascending: true, nullsFirst: false })
+    .order("id", { ascending: true })
     .limit(pageLimit(body));
   if (error) throw new Error(error.message);
   return json({ ok: true, customers: strip(data).map(customerMap) });
@@ -122,12 +124,27 @@ export async function saveCreditCustomer(
   if (!name) {
     return json({ ok: false, error: "A customer name is required." }, 400);
   }
+  const phone = str(c.phone) || null;
+  let warning: string | null = null;
+  if (phone) {
+    const { data: duplicate, error: dupErr } = await db.from("pos_customers")
+      .select("customer_no, name").eq("customer_id", ctx.customerId)
+      .is("deleted_at", null).eq("phone", phone).neq("id", id)
+      .limit(1).maybeSingle();
+    if (dupErr) throw new Error(dupErr.message);
+    if (duplicate) {
+      const no = duplicate.customer_no == null
+        ? "New"
+        : `C-${String(duplicate.customer_no).padStart(4, "0")}`;
+      warning = `Phone already belongs to customer ${no} (${duplicate.name}).`;
+    }
+  }
   const now = new Date().toISOString();
   const values = {
     id,
     customer_id: ctx.customerId,
     name,
-    phone: str(c.phone) || null,
+    phone,
     notes: str(c.notes) || null,
     updated_at: now,
     // Deleting goes through delete_credit_customer (owner-only, refuses a
@@ -138,7 +155,7 @@ export async function saveCreditCustomer(
     onConflict: "customer_id,id",
   });
   if (error) throw new Error(error.message);
-  return json({ ok: true, id });
+  return json({ ok: true, id, ...(warning ? { warning } : {}) });
 }
 
 export async function deleteCreditCustomer(

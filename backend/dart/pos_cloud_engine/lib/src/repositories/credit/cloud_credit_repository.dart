@@ -17,6 +17,7 @@ class CloudCreditRepository implements CreditRepository {
         name: row['name'] as String,
         phone: row['phone'] as String?,
         notes: row['notes'] as String?,
+        customerNo: (row['customer_no'] as num?)?.toInt(),
         createdAt: DateTime.parse(row['created_at'] as String),
         updatedAt: row['updated_at'] == null
             ? null

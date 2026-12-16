@@ -13,6 +13,7 @@ export 'data_bar_chart.dart';
 export 'data_day_header.dart';
 export 'data_list.dart';
 export 'empty_state.dart';
+export 'history_table.dart';
 export 'kpi_tile.dart';
 export 'period.dart';
 export 'period_button.dart';

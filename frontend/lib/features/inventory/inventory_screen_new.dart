@@ -28,13 +28,13 @@ class InventoryScreen extends StatefulWidget {
   final ProductRepository? productRepository;
   final ProductImageRepository? productImageRepository;
 
-  /// Optional: open purchase orders feed the detail screen's
-  /// "Future Quantity" row.
+  /// Optional purchasing repository retained for detail-screen composition.
   final PurchaseOrderRepository? purchaseOrderRepository;
 
   /// Optional: direct purchases feed the detail screen's cost_profit
   /// "Last purchase price" row.
   final DirectPurchaseRepository? directPurchaseRepository;
+  final ReportingRepository? reporting;
 
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
@@ -49,6 +49,7 @@ class InventoryScreen extends StatefulWidget {
     this.productImageRepository,
     this.purchaseOrderRepository,
     this.directPurchaseRepository,
+    this.reporting,
     this.onDataChanged,
   });
 
@@ -444,6 +445,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                       packUnits: p.packUnits,
                       sellingPriceMinorUnits: p.sellingPriceMinorUnits,
                       boughtPriceMinorUnits: p.boughtPriceMinorUnits,
+                      avgCostMm: p.avgCostMm,
                       imageData: p.imageData,
                       imageId: p.imageId,
                       isActive: p.isActive,
@@ -848,7 +850,11 @@ class InventoryScreenState extends State<InventoryScreen> {
                                     ),
                                   );
                                 }
-                                return _buildProductCard(context, _allItems[i]);
+                                return _buildProductCard(
+                                  context,
+                                  _allItems[i],
+                                  i + 1,
+                                );
                               },
                             ),
                     ),
@@ -946,7 +952,11 @@ class InventoryScreenState extends State<InventoryScreen> {
     );
   }
 
-  Widget _buildProductCard(BuildContext context, InventoryItem item) {
+  Widget _buildProductCard(
+    BuildContext context,
+    InventoryItem item,
+    int number,
+  ) {
     final product = item.product;
     final stock = _storeFilter == null ? null : item.stockFor(_storeFilter!);
     final onHand = _storeFilter == null
@@ -971,7 +981,7 @@ class InventoryScreenState extends State<InventoryScreen> {
     return Pressable(
       onTap: () => _openItemDetail(product),
       child: Container(
-        height: 88,
+        constraints: const BoxConstraints(minHeight: 104),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
           color: AppDesign.card,
@@ -981,6 +991,18 @@ class InventoryScreenState extends State<InventoryScreen> {
         ),
         child: Row(
           children: [
+            SizedBox(
+              width: 26,
+              child: Text(
+                '$number.',
+                style: TextStyle(
+                  color: AppDesign.textLo,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: AppDesign.fontBody,
+                ),
+              ),
+            ),
             // Letter tile avatar (44x44) with status dot
             Stack(
               clipBehavior: Clip.none,
@@ -1028,7 +1050,7 @@ class InventoryScreenState extends State<InventoryScreen> {
                 children: [
                   Text(
                     product.name,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: AppDesign.textHi,
@@ -1038,39 +1060,13 @@ class InventoryScreenState extends State<InventoryScreen> {
                     ),
                   ),
                   const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          product.formatStockBreakdown(onHand),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: qtyColor,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w500,
-                            fontFamily: AppDesign.fontBody,
-                          ),
-                        ),
-                      ),
-                      if (product.code.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            product.code,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: AppDesign.link,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              fontFamily: AppDesign.fontBody,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                  Text(product.formatStockBreakdown(onHand),
+                    style: TextStyle(color: qtyColor, fontSize: 11.5,
+                      fontWeight: FontWeight.w500, fontFamily: AppDesign.fontBody)),
+                  if (product.code.isNotEmpty)
+                    Text(product.code,
+                      style: TextStyle(color: AppDesign.link, fontSize: 11,
+                        fontWeight: FontWeight.w500, fontFamily: AppDesign.fontBody)),
                 ],
               ),
             ),
@@ -1124,6 +1120,7 @@ class InventoryScreenState extends State<InventoryScreen> {
           productImageRepository: widget.productImageRepository,
           purchaseOrderRepository: widget.purchaseOrderRepository,
           directPurchaseRepository: widget.directPurchaseRepository,
+          reporting: widget.reporting,
           currentUser: widget.currentUser,
           onDataChanged: widget.onDataChanged,
         ),

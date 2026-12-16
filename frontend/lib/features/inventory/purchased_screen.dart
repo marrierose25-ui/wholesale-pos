@@ -44,11 +44,10 @@ class PurchasedScreen extends StatefulWidget {
 }
 
 class PurchasedScreenState extends State<PurchasedScreen> {
-  // Shared period controller (Today / Yesterday / This week / This month /
-  // Last month / Custom range) driving the PeriodButton.
-  final PeriodController _periodController = PeriodController(
-    preset: DataPeriodPreset.thisMonth,
-  );
+  // Date filter state
+  DateFilter _selectedDateFilter = DateFilter.thisMonth;
+  DateTime? _customStartDate;
+  DateTime? _customEndDate;
 
   // Search state
   final TextEditingController _searchController = TextEditingController();
@@ -67,14 +66,12 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   int _directOffset = 0;
   bool _directPurchasesHaveMore = true;
 
-  final Set<String> _expandedPurchases = {};
   int _refreshSequence = 0;
   Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
-    _periodController.addListener(_onPeriodChanged);
     _refreshPurchases();
     _scrollController.addListener(_onScroll);
   }
@@ -84,12 +81,8 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     _searchDebounce?.cancel();
     _searchController.dispose();
     _scrollController.dispose();
-    _periodController.removeListener(_onPeriodChanged);
-    _periodController.dispose();
     super.dispose();
   }
-
-  void _onPeriodChanged() => _refreshPurchases();
 
   /// Shell refresh hook. Refreshes the visible purchase page and resets
   /// source offsets after a purchase is recorded.
@@ -231,8 +224,29 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     );
   }
 
-  bool _matchesDateFilter(DateTime date) =>
-      _periodController.range.contains(date);
+  bool _matchesDateFilter(DateTime date) {
+    final now = DateTime.now();
+    DateTime dayStart(DateTime d) => DateTime(d.year, d.month, d.day);
+    final today = dayStart(now);
+    final tomorrow = today.add(const Duration(days: 1));
+    final monthStart = DateTime(now.year, now.month, 1);
+    final nextMonthStart = DateTime(now.year, now.month + 1, 1);
+    return switch (_selectedDateFilter) {
+      DateFilter.today => !date.isBefore(today) && date.isBefore(tomorrow),
+      DateFilter.thisWeek =>
+        !date.isBefore(today.subtract(const Duration(days: 7))) &&
+            date.isBefore(tomorrow),
+      DateFilter.thisMonth =>
+        !date.isBefore(monthStart) && date.isBefore(nextMonthStart),
+      DateFilter.custom =>
+        _customStartDate != null &&
+            _customEndDate != null &&
+            !date.isBefore(dayStart(_customStartDate!)) &&
+            date.isBefore(
+              dayStart(_customEndDate!).add(const Duration(days: 1)),
+            ),
+    };
+  }
 
   bool _matchesSearch(PurchaseRecord record) {
     if (_searchQuery.isEmpty) return true;
@@ -260,6 +274,33 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   void _clearSearch() {
     _searchController.clear();
     _onSearchChanged('');
+  }
+
+  void _showCustomDatePicker() async {
+    final start = await showCupertinoModalPopup<DateTime>(
+      context: context,
+      builder: (_) => _CupertinoDatePickerSheet(
+        initialDate: _customStartDate ?? DateTime.now(),
+        title: 'Start Date',
+      ),
+    );
+    if (start == null || !mounted) return;
+
+    final end = await showCupertinoModalPopup<DateTime>(
+      context: context,
+      builder: (_) => _CupertinoDatePickerSheet(
+        initialDate: _customEndDate ?? start,
+        title: 'End Date',
+      ),
+    );
+    if (end == null || !mounted) return;
+
+    setState(() {
+      _customStartDate = start;
+      _customEndDate = end;
+      _selectedDateFilter = DateFilter.custom;
+    });
+    _refreshPurchases();
   }
 
   @override
@@ -295,31 +336,6 @@ class PurchasedScreenState extends State<PurchasedScreen> {
           children: [
             // Date filter chip row
             _buildDateChipRow(),
-            // KPI row
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: KpiGrid(
-                children: [
-                  KpiTile(
-                    icon: CupertinoIcons.bag,
-                    label: 'Purchases',
-                    value: '${_purchases.length}',
-                    accent: AppDesign.blue,
-                  ),
-                  KpiTile(
-                    icon: CupertinoIcons.money_dollar_circle,
-                    label: 'Total spent',
-                    value: MoneyUtils.formatBr(
-                      _purchases.fold<int>(
-                        0,
-                        (sum, purchase) => sum + purchase.totalMinorUnits,
-                      ),
-                    ),
-                    accent: AppDesign.primary,
-                  ),
-                ],
-              ),
-            ),
             // Search bar
             _buildSearchBar(),
             // Purchase list
@@ -327,34 +343,52 @@ class PurchasedScreenState extends State<PurchasedScreen> {
               child: RefreshIndicator(
                 onRefresh: () => _refreshPurchases(),
                 child: LayoutBuilder(
-                  builder: (context, constraints) => ListView.builder(
+                  builder: (context, constraints) => ListView(
                     controller: _scrollController,
                     // Empty and initial-loading states must remain scrollable
                     // so pull-to-refresh works even before the first purchase.
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-                    itemCount: _purchases.isEmpty
-                        ? 1
-                        : _purchases.length + (_hasMore ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      if (_purchases.isEmpty) {
-                        return SizedBox(
+                    children: [
+                      if (_purchases.isEmpty)
+                        SizedBox(
                           height: constraints.maxHeight,
                           child: Center(
                             child: _isLoading
                                 ? const CupertinoActivityIndicator()
                                 : _buildEmptyState(),
                           ),
-                        );
-                      }
-                      if (index == _purchases.length) {
-                        return const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Center(child: CupertinoActivityIndicator()),
-                        );
-                      }
-                      return _buildPurchaseCard(_purchases[index]);
-                    },
+                        )
+                      else
+                        HistoryTable(
+                          columns: const [
+                            'No.',
+                            'Date',
+                            'Store',
+                            'Items',
+                            'Total',
+                          ],
+                          columnWidths: const [44, 110, 100, 180, 110],
+                          rows: [
+                            for (var i = 0; i < _purchases.length; i++)
+                              HistoryTableRow(
+                                [
+                                  '${i + 1}',
+                                  _formatCardDate(_purchases[i].date),
+                                  _purchases[i].storeId,
+                                  _purchases[i].items
+                                      .map((item) => item.productName)
+                                      .join(', '),
+                                  _formatBirr(_purchases[i].totalMinorUnits),
+                                ],
+                                onTap: () =>
+                                    _showPurchasePreview(_purchases[i]),
+                              ),
+                          ],
+                        ),
+                      if (_hasMore && _purchases.isNotEmpty)
+                        const SizedBox(height: 24),
+                    ],
                   ),
                 ),
               ),
@@ -408,13 +442,65 @@ class PurchasedScreenState extends State<PurchasedScreen> {
     }
   }
 
-  /// Shared period button next to the refresh menu.
+  /// Mint-green date filter chip next to the screen title, per the reference
+  /// Purchased screen. Tapping opens a sheet with the preset ranges and a
+  /// custom range picker.
   Widget _buildDateChipRow() {
+    final label = switch (_selectedDateFilter) {
+      DateFilter.today => 'Today',
+      DateFilter.thisWeek => 'This Week',
+      DateFilter.thisMonth => 'This Month',
+      DateFilter.custom =>
+        _customStartDate != null && _customEndDate != null
+            ? '${formatAddisDate(_customStartDate!)} – ${formatAddisDate(_customEndDate!)}'
+            : 'Custom',
+    };
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 12, 16, 4),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Row(
         children: [
-          PeriodButton(controller: _periodController),
+          Builder(
+            builder: (anchorContext) => GestureDetector(
+              onTap: () => _showDateFilterSheet(anchorContext),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: AppDesign.chipFill,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppDesign.chipEdge),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      CupertinoIcons.calendar,
+                      size: 14,
+                      color: AppDesign.chipText,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: AppDesign.chipText,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      CupertinoIcons.chevron_down,
+                      size: 11,
+                      color: AppDesign.chipText,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
           const Spacer(),
           PopupMenuButton<String>(
             tooltip: 'More',
@@ -433,6 +519,39 @@ class PurchasedScreenState extends State<PurchasedScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _showDateFilterSheet(BuildContext anchorContext) async {
+    final picked = await showAnchoredPanel<DateFilter>(
+      context: anchorContext,
+      panelBuilder: (panelContext, close) => AnchoredOptionsPanel<DateFilter>(
+        options: [
+          for (final (label, filter) in [
+            ('Today', DateFilter.today),
+            ('This Week', DateFilter.thisWeek),
+            ('This Month', DateFilter.thisMonth),
+            ('Custom', DateFilter.custom),
+          ])
+            AnchoredOption(
+              value: filter,
+              title: label,
+              selected: _selectedDateFilter == filter,
+            ),
+        ],
+        close: close,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    if (picked == DateFilter.custom) {
+      _showCustomDatePicker();
+      return;
+    }
+    setState(() {
+      _selectedDateFilter = picked;
+      _customStartDate = null;
+      _customEndDate = null;
+    });
+    _refreshPurchases();
   }
 
   Widget _buildSearchBar() {
@@ -487,293 +606,27 @@ class PurchasedScreenState extends State<PurchasedScreen> {
   }
 
   Widget _buildEmptyState() {
-    return const EmptyState('No purchases yet');
-  }
-
-  /// Purchase card per the reference spec: blue-grey card with a deeper
-  /// header band (title, reference on the right), the purchase date, a compact item summary with a `more`/`less` expander, and a
-  /// big green total footer.
-  Widget _buildPurchaseCard(PurchaseRecord purchase) {
-    final expanded = _expandedPurchases.contains(purchase.id);
-    final previewItems = purchase.items.take(2).toList();
-    return GestureDetector(
-      onTap: () => _showPurchasePreview(purchase),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        decoration: BoxDecoration(
-          color: AppDesign.purchaseCard,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppDesign.purchaseCardEdge),
-        ),
-        clipBehavior: Clip.antiAlias,
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            // Header band
-            Container(
-              width: double.infinity,
-              color: AppDesign.purchaseCardHeader,
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          purchase.title,
-                          style: TextStyle(
-                            color: AppDesign.textHi,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            fontFamily: AppDesign.fontBody,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Text(
-                    purchase.reference,
-                    style: TextStyle(
-                      color: AppDesign.accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: AppDesign.fontBody,
-                    ),
-                  ),
-                ],
+            Icon(CupertinoIcons.bag, color: AppDesign.textFaint, size: 48),
+            const SizedBox(height: 12),
+            Text(
+              'No purchases yet',
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                fontFamily: AppDesign.fontBody,
               ),
             ),
-            // Purchase date
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-              child: Text(
-                _formatCardDate(purchase.date),
-                style: TextStyle(
-                  color: AppDesign.textHi,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: AppDesign.fontBody,
-                ),
-              ),
-            ),
-            // Item summary: names left, quantities middle, prices right
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 5,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final item in previewItems)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 1.5),
-                            child: Text(
-                              item.productName,
-                              style: TextStyle(
-                                color: AppDesign.textHi,
-                                fontSize: 11.5,
-                                fontFamily: AppDesign.fontBody,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        if (purchase.items.isEmpty)
-                          Text(
-                            '—',
-                            style: TextStyle(
-                              color: AppDesign.textOnPale,
-                              fontSize: 11.5,
-                              fontFamily: AppDesign.fontBody,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    flex: 3,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        for (final item in previewItems)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 1.5),
-                            child: Text(
-                              '${item.qty}${item.unit.isEmpty ? '' : ' ${item.unit}'}',
-                              style: TextStyle(
-                                color: AppDesign.textHi,
-                                fontSize: 11.5,
-                                fontFamily: AppDesign.fontBody,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 4,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        for (var i = 0; i < previewItems.length; i++) ...[
-                          if (i > 0)
-                            Container(
-                              width: 1,
-                              height: 10,
-                              color: AppDesign.paleLine,
-                              margin: const EdgeInsets.symmetric(vertical: 2),
-                            ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 1.5),
-                            child: Text(
-                              _formatPriceCompact(
-                                previewItems[i].unitPriceMinorUnits,
-                              ),
-                              style: TextStyle(
-                                color: AppDesign.textHi,
-                                fontSize: 11.5,
-                                fontFamily: AppDesign.fontBody,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // Expanded item lines + more/less toggle
-            if (expanded && purchase.items.length > 2)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 4, 14, 2),
-                child: Column(
-                  children: [
-                    for (final item in purchase.items.skip(2))
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 3),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                item.productName,
-                                style: TextStyle(
-                                  color: AppDesign.textHi,
-                                  fontSize: 11.5,
-                                  fontFamily: AppDesign.fontBody,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '${item.qty}${item.unit.isEmpty ? '' : ' ${item.unit}'}',
-                              style: TextStyle(
-                                color: AppDesign.textOnPale,
-                                fontSize: 11.5,
-                                fontFamily: AppDesign.fontBody,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Text(
-                              _formatPriceCompact(item.unitPriceMinorUnits),
-                              style: TextStyle(
-                                color: AppDesign.textHi,
-                                fontSize: 11.5,
-                                fontFamily: AppDesign.fontBody,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            if (purchase.items.length > 2)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: GestureDetector(
-                  onTap: () => setState(() {
-                    expanded
-                        ? _expandedPurchases.remove(purchase.id)
-                        : _expandedPurchases.add(purchase.id);
-                  }),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 18,
-                          height: 18,
-                          decoration: const BoxDecoration(
-                            color: AppDesign.primary,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            expanded
-                                ? CupertinoIcons.chevron_up
-                                : CupertinoIcons.chevron_down,
-                            size: 11,
-                            color: AppDesign.onPrimary,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          expanded ? 'less' : 'more',
-                          style: TextStyle(
-                            color: AppDesign.primary,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: AppDesign.fontBody,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            // Footer: big green total, right aligned
-            Container(
-              width: double.infinity,
-              color: AppDesign.card,
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  _buildStatusBadge(purchase.status),
-                  const SizedBox(width: 12),
-                  // A large total shrinks to fit a phone card instead of
-                  // running past its edge.
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: Text(
-                        _formatBirr(purchase.totalMinorUnits),
-                        style: TextStyle(
-                          color: AppDesign.primary,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          fontFamily: AppDesign.fontBody,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            const SizedBox(height: 4),
+            Text(
+              'Purchase records will appear here',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
             ),
           ],
         ),
@@ -789,56 +642,6 @@ class PurchasedScreenState extends State<PurchasedScreen> {
 
   /// `Birr 4,868,000.80` — grouped, two decimals, per the reference cards.
   String _formatBirr(int minorUnits) => _birrAmount(minorUnits, period: false);
-
-  /// Compact unit price for summary rows, e.g. `Birr. 6,438.41`.
-  String _formatPriceCompact(int minorUnits) =>
-      _birrAmount(minorUnits, period: true, trimFraction: true);
-
-  Widget _buildStatusBadge(PurchaseStatus status) {
-    Color bgColor;
-    Color textColor;
-    String label;
-
-    switch (status) {
-      case PurchaseStatus.completed:
-        bgColor = AppDesign.success.withValues(alpha: 0.15);
-        textColor = AppDesign.success;
-        label = 'Completed';
-        break;
-      case PurchaseStatus.pending:
-        bgColor = AppDesign.warning.withValues(alpha: 0.15);
-        textColor = AppDesign.warning;
-        label = 'Pending';
-        break;
-      case PurchaseStatus.partial:
-        bgColor = AppDesign.accent.withValues(alpha: 0.15);
-        textColor = AppDesign.accent;
-        label = 'Partial';
-        break;
-      case PurchaseStatus.cancelled:
-        bgColor = AppDesign.danger.withValues(alpha: 0.15);
-        textColor = AppDesign.danger;
-        label = 'Cancelled';
-        break;
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: textColor,
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-          fontFamily: AppDesign.fontBody,
-        ),
-      ),
-    );
-  }
 
   /// Opens the details as a full page with a Material scaffold, so text and
   /// the items table render crisply (no blurred popup barrier, no missing
@@ -885,6 +688,17 @@ String _birrAmount(
 /// Purchase status
 enum PurchaseStatus { completed, pending, partial, cancelled }
 
+/// Date filter options for purchase history
+enum DateFilter {
+  today('Today'),
+  thisWeek('This Week'),
+  thisMonth('This Month'),
+  custom('Custom');
+
+  const DateFilter(this.label);
+  final String label;
+}
+
 /// One direct purchase as the Purchased screen shows it.
 class PurchaseRecord {
   final String id;
@@ -927,6 +741,63 @@ class PurchaseItem {
     required this.unitPriceMinorUnits,
     required this.lineTotalMinorUnits,
   });
+}
+
+/// Custom date picker sheet
+class _CupertinoDatePickerSheet extends StatefulWidget {
+  final DateTime initialDate;
+  final String title;
+
+  const _CupertinoDatePickerSheet({
+    required this.initialDate,
+    required this.title,
+  });
+
+  @override
+  State<_CupertinoDatePickerSheet> createState() =>
+      _CupertinoDatePickerSheetState();
+}
+
+class _CupertinoDatePickerSheetState extends State<_CupertinoDatePickerSheet> {
+  late DateTime _selectedDate;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedDate = widget.initialDate;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CupertinoActionSheet(
+      title: Text(widget.title, style: TextStyle(color: AppDesign.textHi)),
+      message: SizedBox(
+        height: 200,
+        child: CupertinoDatePicker(
+          mode: CupertinoDatePickerMode.date,
+          initialDateTime: _selectedDate,
+          maximumDate: DateTime.now(),
+          onDateTimeChanged: (date) => setState(() => _selectedDate = date),
+        ),
+      ),
+      actions: [
+        CupertinoActionSheetAction(
+          onPressed: () => Navigator.pop(context, _selectedDate),
+          child: Text(
+            'Done',
+            style: TextStyle(
+              color: AppDesign.accent,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+      cancelButton: CupertinoActionSheetAction(
+        onPressed: () => Navigator.pop(context),
+        child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
+      ),
+    );
+  }
 }
 
 /// Purchase Preview Modal with Details/Items/Journal tabs

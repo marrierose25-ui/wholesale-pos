@@ -4,7 +4,6 @@ import 'package:sqflite/sqflite.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart';
-import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
 import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
@@ -141,17 +140,7 @@ void main() {
       // Day card counts both sales but its money figure is the cash takings
       // only (Br 100.00), never the loan-inflated Br 150.00.
       expect(find.text('Today · 2 sales'), findsOneWidget);
-      final todayHeader = find.ancestor(
-        of: find.text('Today · 2 sales'),
-        matching: find.byType(DataDayHeader),
-      );
-      expect(
-        find.descendant(
-          of: todayHeader,
-          matching: find.text('100.00 Br'),
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('100.00 Br'), findsOneWidget);
       expect(find.text('150.00 Br'), findsNothing);
 
       // Drill into the day -> the loan row is present, header stays collected.

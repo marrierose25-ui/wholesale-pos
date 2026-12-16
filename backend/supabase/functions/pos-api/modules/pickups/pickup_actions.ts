@@ -73,6 +73,39 @@ export async function recordPickup(db: any, ctx: Ctx, body: any) {
   return json({ ok: true, rows: res.rows ?? rows.length });
 }
 
+export async function listWarehouseStores(db: any, ctx: Ctx, _body: any) {
+  const { data, error } = await db.from("stores")
+    .select("id, name")
+    .eq("customer_id", ctx.customerId).is("deleted_at", null)
+    .eq("pos_direct_deduction", true).eq("auto_picklist", true)
+    .order("name", { ascending: true });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true, stores: data ?? [] });
+}
+
+export async function sendPickupToWarehouse(
+  db: any,
+  ctx: Ctx,
+  body: any,
+) {
+  const saleId = str(body?.sale_id);
+  const storeId = str(body?.warehouse_store_id);
+  const rows = lines(body);
+  if (!saleId || !storeId || rows.length === 0) {
+    return json({ ok: false, error: "Incomplete warehouse send." }, 400);
+  }
+  const { data, error } = await db.rpc("pos_send_pickup_to_warehouse", {
+    p_customer: ctx.customerId,
+    p_user: ctx.userId,
+    p_sale_id: saleId,
+    p_lines: rows,
+    p_warehouse_store: storeId,
+  });
+  if (error) return rpcFailure(error.message);
+  const res = rpcJson(data);
+  return json({ ok: true, picklist_id: res.picklist_id ?? null });
+}
+
 export async function cancelPickupRemainder(db: any, ctx: Ctx, body: any) {
   const saleId = str(body?.sale_id);
   const method = str(body?.refund_method).toUpperCase();

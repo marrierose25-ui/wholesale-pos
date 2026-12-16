@@ -38,6 +38,7 @@ class CloudPickupRepository implements PickupRepository {
                 collectedMilliunits: _int(line['collected_milliunits']),
                 cancelledMilliunits: _int(line['cancelled_milliunits']),
                 waitingMilliunits: _int(line['waiting_milliunits']),
+                atWarehouseMilliunits: _int(line['at_warehouse_milliunits']),
                 unitFactorMilliunits: line['unit_factor_milliunits'] == null
                     ? null
                     : _int(line['unit_factor_milliunits']),
@@ -124,6 +125,37 @@ class CloudPickupRepository implements PickupRepository {
       newSaleId: json['new_sale_id'] as String,
       newReceiptNumber: json['new_receipt_number'] as String,
     );
+  }
+
+  @override
+  Future<List<PickupWarehouseStore>> listWarehouseStores() async {
+    final json = await _api.call('list_warehouse_stores', const {});
+    final stores = json['stores'];
+    if (stores is! List) return const [];
+    return [
+      for (final store in stores)
+        PickupWarehouseStore(
+          id: store['id'] as String,
+          name: store['name'] as String,
+        ),
+    ];
+  }
+
+  @override
+  Future<void> sendToWarehouse({
+    required String saleId,
+    required Map<String, int> quantitiesMilliunits,
+    required String warehouseStoreId,
+    required String userId,
+  }) async {
+    await _api.call('send_pickup_to_warehouse', {
+      'sale_id': saleId,
+      'warehouse_store_id': warehouseStoreId,
+      'lines': [
+        for (final entry in quantitiesMilliunits.entries)
+          {'sale_item_id': entry.key, 'quantity_milliunits': entry.value},
+      ],
+    });
   }
 
   @override

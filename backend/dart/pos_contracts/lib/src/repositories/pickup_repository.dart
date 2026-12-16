@@ -8,7 +8,14 @@ class WaitingPickupLine {
   final int collectedMilliunits;
   final int cancelledMilliunits;
   final int waitingMilliunits;
+  final int atWarehouseMilliunits;
   final int? unitFactorMilliunits;
+
+  /// Quantity still free to hand over or send (`waiting - at warehouse`).
+  int get freeMilliunits {
+    final free = waitingMilliunits - atWarehouseMilliunits;
+    return free > 0 ? free : 0;
+  }
 
   /// The line's revenue after its header-discount share — the base the
   /// D-REFUND cancelled-quantity share is computed from, so a confirm
@@ -23,6 +30,7 @@ class WaitingPickupLine {
     required this.collectedMilliunits,
     required this.cancelledMilliunits,
     required this.waitingMilliunits,
+    this.atWarehouseMilliunits = 0,
     this.unitFactorMilliunits,
     this.revenueMinorUnits = 0,
   });
@@ -50,6 +58,15 @@ class WaitingPickupOrder {
     required this.lines,
     required this.waitingItemCount,
   });
+}
+
+/// A warehouse (auto-picklist) store the owner can send collect-later goods
+/// to from the Pickups screen.
+class PickupWarehouseStore {
+  final String id;
+  final String name;
+
+  const PickupWarehouseStore({required this.id, required this.name});
 }
 
 /// Append-only pickup/cancel history for one sale.
@@ -130,4 +147,17 @@ abstract class PickupRepository {
 
   /// Append-only history shown on the pickup detail screen.
   Future<List<PickupHistoryRow>> listHistory({required String saleId});
+
+  /// Warehouse stores (auto-picklist) available for "Send to warehouse".
+  Future<List<PickupWarehouseStore>> listWarehouseStores();
+
+  /// Sends free waiting quantity to a warehouse picklist linked to its sale
+  /// line. Quantities are smallest-unit milliunits. The line counts as
+  /// collected only when the warehouse ticks it taken.
+  Future<void> sendToWarehouse({
+    required String saleId,
+    required Map<String, int> quantitiesMilliunits,
+    required String warehouseStoreId,
+    required String userId,
+  });
 }

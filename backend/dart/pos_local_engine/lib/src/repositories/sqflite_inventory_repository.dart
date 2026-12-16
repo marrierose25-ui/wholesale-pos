@@ -392,10 +392,10 @@ class SqfliteInventoryRepository
     int limit = 20,
     String? cursor,
   }) async {
-    // Page by the compound SKU/id order. The id tie-breaker also handles
-    // legacy duplicate SKUs. Cursors are opaque hex-encoded JSON tuples.
+    // Page by the compound lower-case name/id order. The id tie-breaker also
+    // handles duplicate names. Cursors are opaque hex-encoded JSON tuples.
     final boundedLimit = limit.clamp(1, 200);
-    String? cursorCode;
+    String? cursorName;
     String? cursorId;
     if (cursor != null) {
       try {
@@ -405,7 +405,7 @@ class SqfliteInventoryRepository
             (decoded[0] as String).isEmpty || (decoded[1] as String).isEmpty) {
           throw const FormatException('Invalid inventory cursor.');
         }
-        cursorCode = decoded[0] as String;
+        cursorName = decoded[0] as String;
         cursorId = decoded[1] as String;
       } catch (_) {
         throw ArgumentError('Inventory page cursor is invalid.');
@@ -424,24 +424,25 @@ class SqfliteInventoryRepository
       whereParts.add('EXISTS (SELECT 1 FROM store_inventory si WHERE si.product_id = p.id AND si.store_id = ? AND si.deleted_at IS NULL)');
       whereArgs.add(storeId);
     }
-    if (cursorCode != null && cursorId != null) {
+    if (cursorName != null && cursorId != null) {
       whereParts.add(
-        '(COALESCE(p.code, p.id) COLLATE BINARY < ? OR '
-        '(COALESCE(p.code, p.id) COLLATE BINARY = ? AND p.id COLLATE BINARY < ?))',
+        '(LOWER(p.name) COLLATE BINARY > ? OR '
+        '(LOWER(p.name) COLLATE BINARY = ? AND p.id COLLATE BINARY > ?))',
       );
-      whereArgs.addAll([cursorCode, cursorCode, cursorId]);
+      whereArgs.addAll([cursorName, cursorName, cursorId]);
     }
-    final productMaps = await _db.query(
+    final productMaps = List<Map<String, Object?>>.from(await _db.query(
       'products p',
       columns: ['id', 'name', 'code', 'category', 'unit', 'pack_units_json',
                 'selling_price_minor_units', 'bought_price_minor_units',
+                'avg_cost_mm',
                 'weight_text', 'description_text', 'is_active',
                 'created_at', 'updated_at'],
       where: whereParts.join(' AND '),
       whereArgs: whereArgs.isEmpty ? null : whereArgs,
-      orderBy: 'COALESCE(p.code, p.id) COLLATE BINARY DESC, p.id COLLATE BINARY DESC',
+      orderBy: 'LOWER(p.name) COLLATE BINARY ASC, p.id COLLATE BINARY ASC',
       limit: boundedLimit + 1,
-    );
+    ));
     if (productMaps.isEmpty) return (const <InventoryItem>[], null);
     final hasMore = productMaps.length > boundedLimit;
     if (hasMore) productMaps.removeLast();
@@ -518,7 +519,7 @@ class SqfliteInventoryRepository
     final last = productMaps.last;
     final nextCursor = hasMore
         ? _encodeHexCursor(jsonEncode([
-            (last['code'] as String?) ?? (last['id'] as String),
+            (last['name'] as String).toLowerCase(),
             last['id'] as String,
           ]))
         : null;
@@ -565,6 +566,7 @@ class SqfliteInventoryRepository
     packUnits: p.packUnits,
     sellingPriceMinorUnits: p.sellingPriceMinorUnits,
     boughtPriceMinorUnits: p.boughtPriceMinorUnits,
+    avgCostMm: p.avgCostMm,
     imageData: imageData,
     imageId: p.imageId,
     isActive: p.isActive,

@@ -1,5 +1,5 @@
 {
-  "user_version": 46,
+  "user_version": 47,
   "tables": {
     "audit_logs": {
       "sql": "CREATE TABLE audit_logs (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)",
@@ -1161,7 +1161,7 @@
       "unique_constraints": []
     },
     "picklist_items": {
-      "sql": "CREATE TABLE picklist_items (id TEXT PRIMARY KEY, picklist_id TEXT NOT NULL, product_name TEXT NOT NULL, requested_qty INTEGER NOT NULL, taken_qty INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, unit TEXT, unit_price_minor_units INTEGER NOT NULL DEFAULT 0, line_total_minor_units INTEGER NOT NULL DEFAULT 0, deleted_at TEXT, sale_item_id TEXT, FOREIGN KEY(picklist_id) REFERENCES picklists(id) ON DELETE CASCADE)",
+      "sql": "CREATE TABLE picklist_items (id TEXT PRIMARY KEY, picklist_id TEXT NOT NULL, product_name TEXT NOT NULL, requested_qty INTEGER NOT NULL, taken_qty INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, unit TEXT, unit_price_minor_units INTEGER NOT NULL DEFAULT 0, line_total_minor_units INTEGER NOT NULL DEFAULT 0, deleted_at TEXT, sale_item_id TEXT, pickup_milliunits INTEGER, pickup_store_id TEXT, FOREIGN KEY(picklist_id) REFERENCES picklists(id) ON DELETE CASCADE)",
       "columns": [
         {
           "name": "id",
@@ -1235,6 +1235,20 @@
         },
         {
           "name": "sale_item_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "pickup_milliunits",
+          "type": "INTEGER",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "pickup_store_id",
           "type": "TEXT",
           "not_null": 0,
           "default": null,
@@ -1341,7 +1355,7 @@
       "unique_constraints": []
     },
     "pos_customers": {
-      "sql": "CREATE TABLE pos_customers (id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT, deleted_at TEXT)",
+      "sql": "CREATE TABLE pos_customers (id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT, customer_no INTEGER, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT, deleted_at TEXT)",
       "columns": [
         {
           "name": "id",
@@ -1360,6 +1374,13 @@
         {
           "name": "phone",
           "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "customer_no",
+          "type": "INTEGER",
           "not_null": 0,
           "default": null,
           "primary_key": 0

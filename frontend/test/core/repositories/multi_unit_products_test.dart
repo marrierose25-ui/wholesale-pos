@@ -105,6 +105,15 @@ void main() {
       final (page, _) = await inventory.getInventoryPage(storeId: storeId);
       expect(page.single.product.packUnits, hasLength(1));
 
+      await db.update(
+        'products',
+        {'avg_cost_mm': 1500000},
+        where: 'id = ?',
+        whereArgs: ['prod-pack'],
+      );
+      final (costPage, _) = await inventory.getInventoryPage(storeId: storeId);
+      expect(costPage.single.product.avgCostMm, 1500000);
+
       // POS search hydration — the defect that hid the unit selector.
       final matches = await inventory.searchProducts(
         storeId: storeId,

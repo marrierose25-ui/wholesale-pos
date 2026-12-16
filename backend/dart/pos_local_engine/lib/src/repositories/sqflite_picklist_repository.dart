@@ -2,12 +2,14 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+import 'stock_posting.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/sales.dart';
 import 'package:pos_core/warehouse.dart';
 
 class SqflitePicklistRepository implements PicklistRepository {
   final Database _db;
+  final StockPosting _posting = StockPosting();
 
   SqflitePicklistRepository(this._db);
 
@@ -442,27 +444,29 @@ class SqflitePicklistRepository implements PicklistRepository {
             'This line was already collected; record a cancellation instead.',
           );
         }
-        if (isTaken && existing.isEmpty) {
-          // TASK-4.3: taking the line records a PICKUP for the sale line's
-          // WAITING quantity — ordered minus what earlier PICKUP/CANCEL rows
-          // already settled — in the line's smallest unit, the same figure
-          // the Pickups screen shows.
-          final lineRows = await txn.query(
-            'sale_items',
-            columns: [
-              'sale_id',
-              'billing_quantity_milliunits',
-              'unit_factor_milliunits',
-            ],
-            where: 'id = ?',
-            whereArgs: [saleItemId],
-            limit: 1,
-          );
+        if (isTaken) {
+          final item = itemRows.first;
+          final exactPickup = (item['pickup_milliunits'] as num?)?.toInt();
+          final pickupStoreId = item['pickup_store_id'] as String?;
           final header = await txn.query(
             'picklists',
             columns: ['created_by'],
             where: 'id = ?',
             whereArgs: [picklistId],
+            limit: 1,
+          );
+          final lineRows = await txn.query(
+            'sale_items',
+            columns: [
+              'sale_id',
+              'product_id',
+              'stock_store_id',
+              'billing_quantity_milliunits',
+              'unit_factor_milliunits',
+              'unit_cost_mm',
+            ],
+            where: 'id = ?',
+            whereArgs: [saleItemId],
             limit: 1,
           );
           if (lineRows.isNotEmpty && header.isNotEmpty) {
@@ -484,14 +488,19 @@ class SqflitePicklistRepository implements PicklistRepository {
               collectedMilliunits: used,
               cancelledMilliunits: 0,
             );
-            if (waiting > 0) {
+            final exact = exactPickup != null && exactPickup > 0;
+            final pickupQty = exact ? exactPickup : waiting;
+            if (exact && pickupQty > waiting) {
+              throw Exception('Pickup exceeds the waiting quantity.');
+            }
+            if ((exact || existing.isEmpty) && pickupQty > 0) {
               final pickupId = const Uuid().v4();
               await txn.insert('sale_pickups', {
                 'id': pickupId,
                 'sale_id': line['sale_id'],
                 'sale_item_id': saleItemId,
                 'kind': 'PICKUP',
-                'quantity_milliunits': waiting,
+                'quantity_milliunits': pickupQty,
                 'created_by': header.first['created_by'],
                 'created_at': DateTime.now().toIso8601String(),
               });
@@ -507,6 +516,79 @@ class SqflitePicklistRepository implements PicklistRepository {
                 entityId: pickupId,
                 row: pickupRow.first,
               );
+            }
+            // Counter-store sale sent to the warehouse: when the warehouse
+            // ticks it taken, transfer that quantity from the warehouse store
+            // back to the sale counter store in the same transaction.
+            final stockStoreId = line['stock_store_id'] as String?;
+            if (exact &&
+                pickupStoreId != null &&
+                pickupStoreId.isNotEmpty &&
+                stockStoreId != null &&
+                stockStoreId.isNotEmpty &&
+                pickupStoreId != stockStoreId) {
+              final productId = line['product_id'] as String;
+              final now = DateTime.now();
+              final operationId = const Uuid().v4();
+              final source = await _posting.stockRowOrCreate(
+                txn,
+                pickupStoreId,
+                productId,
+              );
+              final dest = await _posting.stockRowOrCreate(
+                txn,
+                stockStoreId,
+                productId,
+              );
+              await txn.insert('stock_operations', {
+                'id': operationId,
+                'kind': 'TRANSFER',
+                'status': 'POSTED',
+                'store_id': pickupStoreId,
+                'to_store_id': stockStoreId,
+                'notes': 'PICKUP_TO_WAREHOUSE',
+                'created_by': header.first['created_by'],
+                'created_at': now.toIso8601String(),
+                'posted_at': now.toIso8601String(),
+                'source_kind': 'PICKUP_TO_WAREHOUSE',
+                'source_id': itemId,
+              });
+              await _posting.applyBalanceDelta(
+                txn,
+                stock: source,
+                deltaMilliunits: -pickupQty,
+                kind: 'TRANSFER_OUT',
+                quantityMilliunits: pickupQty,
+                operationId: operationId,
+                seq: 0,
+                userId: header.first['created_by'] as String,
+                occurredAt: now,
+                saleId: line['sale_id'] as String,
+                saleItemId: saleItemId,
+              );
+              await _posting.applyBalanceDelta(
+                txn,
+                stock: dest,
+                deltaMilliunits: pickupQty,
+                kind: 'TRANSFER_IN',
+                quantityMilliunits: pickupQty,
+                operationId: operationId,
+                seq: 1,
+                userId: header.first['created_by'] as String,
+                occurredAt: now,
+                saleId: line['sale_id'] as String,
+                saleItemId: saleItemId,
+              );
+              final lineCost = (line['unit_cost_mm'] as num?)?.toInt();
+              if (lineCost != null) {
+                await txn.update(
+                  'stock_movements',
+                  {'unit_cost_mm': lineCost},
+                  where: 'operation_id = ?',
+                  whereArgs: [operationId],
+                );
+              }
+              await _posting.enqueueOperation(txn, operationId);
             }
           }
         }

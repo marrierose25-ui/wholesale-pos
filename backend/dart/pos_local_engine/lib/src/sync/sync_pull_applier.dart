@@ -1273,6 +1273,7 @@ class SyncPullApplier {
         'name': name,
         'phone': _str(row['phone']),
         'notes': _str(row['notes']),
+        'customer_no': (row['customer_no'] as num?)?.toInt(),
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
         'deleted_at': _localIso(row['deleted_at']),
@@ -1855,6 +1856,10 @@ class SyncPullApplier {
         'unit': _str(row['unit']),
         'unit_price_minor_units': _int(row['unit_price_minor_units']),
         'line_total_minor_units': _int(row['line_total_minor_units']),
+        'pickup_milliunits': row['pickup_milliunits'] == null
+            ? null
+            : _int(row['pickup_milliunits']),
+        'pickup_store_id': _str(row['pickup_store_id']),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
         // Tombstone for a line deleted on another device.
         'deleted_at': _localIso(row['deleted_at']),

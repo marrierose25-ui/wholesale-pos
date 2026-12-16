@@ -156,6 +156,21 @@ class SqfliteSaleRepository implements SaleRepository {
         // much the customer took at the counter; the rest waits in the F1
         // ledger and is written by the Pickups screens.
         for (final item in sale.items) {
+          // Warehouse (auto-picklist) lines never write a PICKUP at sale:
+          // the take-now portion becomes a warehouse list line and is
+          // collected when the warehouse ticks it taken.
+          final storeId = item.stockStoreId;
+          if (storeId != null) {
+            final autoRows = await txn.query(
+              'stores',
+              columns: ['id'],
+              where: 'id = ? AND deleted_at IS NULL '
+                  'AND pos_direct_deduction = 1 AND auto_picklist = 1',
+              whereArgs: [storeId],
+              limit: 1,
+            );
+            if (autoRows.isNotEmpty) continue;
+          }
           final lineQty = item.billingQuantityMilliunits ?? 0;
           final takeNow = item.takeNowBillingMilliunits ?? lineQty;
           final quantityMilliunits = CollectLaterMath.takeNowMilliunits(
@@ -224,15 +239,43 @@ class SqfliteSaleRepository implements SaleRepository {
 
     // PK-01: build every qualifying line first, in the unit the cashier sold
     // (assumption A5), so a sale with nothing to pick writes no empty header.
-    final lines = <({SaleItem item, int qty, String? unit})>[];
+    final lines = <
+      ({
+        SaleItem item,
+        int qty,
+        String? unit,
+        int? pickupMilliunits,
+        String? pickupStoreId,
+      })
+    >[];
     for (final item in sale.items) {
       final storeId = item.stockStoreId;
       if (storeId == null || !autoStoreIds.contains(storeId)) continue;
-      final billed = item.billingQuantityMilliunits;
-      if (billed == null || billed <= 0) continue;
+      final int billed;
+      int? pickupMilliunits;
+      if (sale.collectLater) {
+        // Only the take-now quantity is sent to the warehouse; the rest
+        // waits on the Pickups desk.
+        billed = item.takeNowBillingMilliunits ?? 0;
+        if (billed <= 0) continue;
+        pickupMilliunits = CollectLaterMath.takeNowMilliunits(
+          takeNowBillingMilliunits: billed,
+          unitFactorMilliunits: item.unitFactorMilliunits,
+        );
+        if (pickupMilliunits <= 0) continue;
+      } else {
+        billed = item.billingQuantityMilliunits ?? 0;
+        if (billed <= 0) continue;
+      }
       final pick = await _pickQuantityFor(txn, item, billed);
       if (pick.qty <= 0) continue;
-      lines.add((item: item, qty: pick.qty, unit: pick.unit));
+      lines.add((
+        item: item,
+        qty: pick.qty,
+        unit: pick.unit,
+        pickupMilliunits: pickupMilliunits,
+        pickupStoreId: pickupMilliunits == null ? null : storeId,
+      ));
     }
     if (lines.isEmpty) return;
 
@@ -277,6 +320,8 @@ class SqfliteSaleRepository implements SaleRepository {
         'unit': line.unit,
         'unit_price_minor_units': item.unitPriceSnapshotMinorUnits,
         'line_total_minor_units': item.lineTotalMinorUnits,
+        'pickup_milliunits': line.pickupMilliunits,
+        'pickup_store_id': line.pickupStoreId,
         'updated_at': nowText,
         'deleted_at': null,
       });
