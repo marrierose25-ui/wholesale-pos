@@ -13,6 +13,8 @@ import 'package:pos_cloud_engine/pos_cloud_engine.dart'
 import '../../core/theme/app_design.dart';
 import '../credit/customer_picker.dart';
 import '../purchasing/purchasing_common.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// New Sale — the single-screen checkout form behind the POS "+" button.
 ///
@@ -338,7 +340,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _loadError = '$e';
+        _loadError = friendlyError(e);
         _loading = false;
       });
     }
@@ -737,7 +739,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = '$e';
+          _error = friendlyError(e);
         });
       }
     }
@@ -775,55 +777,18 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   }
 
   Widget _header() {
-    return Container(
-      height: 53,
-      decoration: BoxDecoration(
-        color: AppDesign.card,
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        children: [
-          Pressable(
-            onTap: _busy
-                ? null
-                : () {
-                    if (_step == 1) {
-                      setState(() => _step = 0);
-                    } else {
-                      Navigator.of(context).maybePop();
-                    }
-                  },
-            child: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: AppDesign.cardSoft,
-                border: Border.all(color: AppDesign.stroke),
-              ),
-              child: Icon(
-                CupertinoIcons.back,
-                size: 18,
-                color: AppDesign.textLo,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              _step == 0 ? 'New Sale' : 'Payment',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: AppDesign.textHi,
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-                height: 1.2,
-              ),
-            ),
-          ),
-        ],
+    return SizedBox(
+      width: double.infinity,
+      child: AppTopBar(
+        title: _step == 0 ? 'New Sale' : 'Payment',
+        onBack: () {
+          if (_busy) return;
+          if (_step == 1) {
+            setState(() => _step = 0);
+          } else {
+            Navigator.of(context).maybePop();
+          }
+        },
       ),
     );
   }

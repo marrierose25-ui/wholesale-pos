@@ -6,6 +6,8 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../../core/theme/app_design.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Stock operations hub: adjustments, transfers, stocktakes and the movement
 /// ledger. Every write goes through [StockOperationsRepository] — the UI
@@ -103,7 +105,7 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -114,47 +116,14 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
+      appBar: const AppTopBar(
+        title: 'Stock operations',
+        backTooltip: 'Back to Inventory',
+      ),
       body: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 16, 20, 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Back to Inventory',
-                    icon: const Icon(CupertinoIcons.back),
-                    color: AppDesign.textHi,
-                    onPressed: () => Navigator.of(context).maybePop(),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Stock operations',
-                          style: TextStyle(
-                            color: AppDesign.textHi,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.4,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Adjustments, transfers, counts and history',
-                          style: TextStyle(
-                            color: AppDesign.textLo,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
             // Scrolls sideways on a narrow phone instead of running past
             // the screen edge.
             SingleChildScrollView(
@@ -1142,7 +1111,7 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = '$e');
+        setState(() => _error = friendlyError(e));
       }
     }
   }
@@ -1162,7 +1131,7 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = '$e');
+        setState(() => _error = friendlyError(e));
       }
     }
   }
@@ -1177,7 +1146,7 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       await _loadDrafts();
       if (mounted && _draft?.id == op.id) setState(() => _draft = null);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = friendlyError(e));
     }
   }
 
@@ -1629,7 +1598,7 @@ class _HistoryTabState extends State<_HistoryTab> {
       if (mounted) {
         setState(() => _loadingMore = false);
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
       }
     }
   }
@@ -1676,7 +1645,7 @@ class _HistoryTabState extends State<_HistoryTab> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
       }
     }
   }

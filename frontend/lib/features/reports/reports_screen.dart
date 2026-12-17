@@ -13,6 +13,8 @@ import '../../core/printing/save_pdf.dart';
 import '../../core/printing/templates/monthly_report_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Reports (Task 3.3): pill tabs over the reporting contract — Sales,
 /// Purchases, Inventory, Profit & Loss (cost_profit only) and Credit.
@@ -190,7 +192,7 @@ class ReportsScreenState extends State<ReportsScreen> {
       if (!mounted || generation != _generation) return;
       setState(() {
         _loading.remove(tab);
-        _errors[tab] = e.toString().replaceAll('Exception: ', '');
+        _errors[tab] = friendlyError(e);
       });
     }
   }
@@ -999,7 +1001,7 @@ class ReportsScreenState extends State<ReportsScreen> {
       }
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+        SnackBar(content: Text(friendlyError(e))),
       );
     }
   }
@@ -1079,18 +1081,17 @@ class ReportsScreenState extends State<ReportsScreen> {
     final index = _selectedIndex.clamp(0, tabs.length - 1);
     final selected = tabs[index];
     final tabPrintModel = buildCurrentTabPrintModel();
+    final phone = MediaQuery.sizeOf(context).width < 600;
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: AppDesign.bg,
-        foregroundColor: AppDesign.textHi,
-        title: const Text('Reports'),
+      appBar: AppTopBar(
+        title: 'Reports',
         actions: [
-          if (_canSeeCosts)
-            IconButton(
-              icon: const Icon(CupertinoIcons.printer),
+          if (_canSeeCosts && !phone)
+            RoundIconButton(
+              icon: CupertinoIcons.printer,
               tooltip: 'Monthly report',
-              onPressed: _openMonthlyReport,
+              onTap: _openMonthlyReport,
             ),
           PeriodButton(controller: _periodController),
           if (tabPrintModel != null)
@@ -1105,10 +1106,12 @@ class ReportsScreenState extends State<ReportsScreen> {
                 header: await loadPrintHeader(),
               ),
             ),
-          IconButton(
-            icon: const Icon(CupertinoIcons.arrow_clockwise),
-            tooltip: 'Refresh',
-            onPressed: loadReports,
+          MoreMenu(
+            items: [
+              if (_canSeeCosts)
+                MoreMenuItem(label: 'Monthly report', onTap: _openMonthlyReport),
+              MoreMenuItem(label: 'Refresh', onTap: loadReports),
+            ],
           ),
         ],
       ),
@@ -1116,10 +1119,11 @@ class ReportsScreenState extends State<ReportsScreen> {
         child: Column(
           children: [
             const SizedBox(height: 8),
-            PillTabBar(
-              tabs: [for (final tab in tabs) _tabLabel(tab)],
+            AppPillBar(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              items: [for (final tab in tabs) AppPillItem(_tabLabel(tab))],
               selectedIndex: index,
-              onSelected: (i) {
+              onSelect: (i) {
                 setState(() => _selectedIndex = i);
                 _loadTab(tabs[i]);
               },

@@ -7,6 +7,8 @@ import 'package:pos_core/pos_core.dart';
 
 import '../../core/theme/app_design.dart';
 import '../purchasing/purchasing_common.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Customers — the POS customer directory. Every sale is booked against a
 /// record from this list (the checkout picker reads the same repository),
@@ -64,7 +66,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '$e';
+        _error = friendlyError(e);
       });
     }
   }
@@ -78,18 +80,13 @@ class _CustomersScreenState extends State<CustomersScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: AppDesign.bg,
-        foregroundColor: AppDesign.textHi,
-        title: const Text(
-          'Customers',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-        ),
+      appBar: AppTopBar(
+        title: 'Customers',
         actions: [
-          IconButton(
-            icon: const Icon(CupertinoIcons.refresh),
+          RoundIconButton(
+            icon: CupertinoIcons.refresh,
             tooltip: 'Refresh',
-            onPressed: _load,
+            onTap: _load,
           ),
         ],
       ),
@@ -358,7 +355,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       widget.onDataChanged?.call();
       if (warning != null) _showMessage(warning);
     } catch (e) {
-      _showMessage('$e');
+      _showMessage(friendlyError(e));
     }
   }
 
@@ -392,7 +389,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       await _load();
       widget.onDataChanged?.call();
     } catch (e) {
-      _showMessage('$e');
+      _showMessage(friendlyError(e));
     }
   }
 }

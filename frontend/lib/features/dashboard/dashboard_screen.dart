@@ -9,6 +9,7 @@ import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import 'sales_by_day_screen.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 
 /// Dashboard (Task 3.2) — the data-screen kit from Task 3.1 over the
 /// reporting contract: KPI grid, a compact revenue/profit bar chart and the
@@ -303,7 +304,7 @@ class DashboardScreenState extends State<DashboardScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }

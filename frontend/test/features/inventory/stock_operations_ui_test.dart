@@ -521,7 +521,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.textContaining('repository failure'), findsOneWidget);
+    expect(find.textContaining('Something went wrong'), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.text('Stock adjusted.'), findsNothing);
   });
@@ -708,7 +708,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
-    expect(find.textContaining('insufficient stock'), findsOneWidget);
+    expect(find.textContaining('Something went wrong'), findsOneWidget);
     await tester.pumpAndSettle();
   });
 

@@ -13,6 +13,7 @@ import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import 'product_wizard_v2.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Inventory Item Detail screen per the reference UI spec.
 ///
@@ -261,36 +262,6 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     }
   }
 
-  void _showOverflowMenu(BuildContext anchorContext) {
-    showAnchoredPanel<String>(
-      context: anchorContext,
-      panelBuilder: (panelContext, close) => AnchoredOptionsPanel<String>(
-        options: [
-          const AnchoredOption(value: 'date', title: 'Filter By Date'),
-          const AnchoredOption(value: 'edit', title: 'Edit'),
-          AnchoredOption(
-            value: 'toggle',
-            title: _product.isActive ? 'Delete' : 'Restore',
-          ),
-          const AnchoredOption(value: 'print', title: 'Print'),
-        ],
-        close: close,
-      ),
-    ).then((choice) {
-      if (!mounted || choice == null) return;
-      switch (choice) {
-        case 'date':
-          _showFilterByDate(context);
-        case 'edit':
-          _openEditWizard();
-        case 'toggle':
-          _confirmToggleActive();
-        case 'print':
-          break;
-      }
-    });
-  }
-
   /// "Filter By Date" on the Sold Items ledger: presets plus a custom
   /// start/end range, applied through the repository's day-bounded
   /// `occurred_at` filter.
@@ -494,33 +465,23 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
 
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: AppDesign.appBar,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text(
-          'Inventory',
-          style: TextStyle(
-            color: AppDesign.textHi,
-            fontSize: 16.5,
-            fontWeight: FontWeight.w600,
-            fontFamily: AppDesign.fontBody,
-          ),
-        ),
-        centerTitle: true,
+      appBar: AppTopBar(
+        title: 'Inventory',
         actions: [
-          Builder(
-            builder: (anchorContext) => IconButton(
-              icon: Icon(
-                CupertinoIcons.ellipsis,
-                color: AppDesign.textLo,
-                size: 22,
+          MoreMenu(
+            items: [
+              MoreMenuItem(
+                label: 'Filter By Date',
+                onTap: () => _showFilterByDate(context),
               ),
-              onPressed: () => _showOverflowMenu(anchorContext),
-            ),
+              MoreMenuItem(label: 'Edit', onTap: _openEditWizard),
+              MoreMenuItem(
+                label: _product.isActive ? 'Delete' : 'Restore',
+                onTap: _confirmToggleActive,
+                danger: _product.isActive,
+              ),
+              MoreMenuItem(label: 'Print', onTap: () {}),
+            ],
           ),
         ],
       ),

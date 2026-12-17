@@ -525,6 +525,11 @@ void main() {
               isNull,
               reason: '${entry.key} overflowed or threw at $label ($mode)',
             );
+            expect(
+              find.textContaining('Exception'),
+              findsNothing,
+              reason: '${entry.key} showed raw error text at $label ($mode)',
+            );
           });
         }
       });

@@ -5,6 +5,7 @@ import 'package:pos_cloud_engine/pos_cloud_engine.dart'
 
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Buyer-facing screen for device management under the shop's activation
 /// code(s).
@@ -285,12 +286,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
-      appBar: AppBar(
-        title: const Text('My devices'),
+      appBar: AppTopBar(
+        title: 'My devices',
         actions: [
-          IconButton(
-            onPressed: _loading ? null : _load,
-            icon: const Icon(CupertinoIcons.arrow_clockwise),
+          RoundIconButton(
+            onTap: _loading ? null : _load,
+            icon: CupertinoIcons.arrow_clockwise,
             tooltip: 'Refresh',
           ),
         ],

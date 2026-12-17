@@ -8,6 +8,8 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/app_theme.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// The dedicated page for one person in the owner's private money area.
 /// Pending and taken entries share one list in date order; the status chip on
@@ -85,7 +87,7 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }
@@ -98,7 +100,7 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
   void _showError(Object e) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(e.toString().replaceAll('Exception: ', '')),
+        content: Text(friendlyError(e)),
         behavior: SnackBarBehavior.floating,
         margin: const EdgeInsets.all(16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -222,7 +224,7 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(title: Text(widget.personName)),
+      appBar: AppTopBar(title: widget.personName),
       body: AppBackground(
         // A single scroll view: with the on-screen keyboard open the viewport
         // shrinks to a phone's top half, so the summary/search header must be
@@ -645,22 +647,14 @@ class _EntryDialogState extends State<_EntryDialog> {
           ),
         ),
         const SizedBox(height: 16),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final option in const <(String, String)>[
-              ('CASH', 'Cash'),
-              ('BANK', 'Bank Transfer'),
-            ])
-              ChoiceChip(
-                label: Text(option.$2),
-                selected: _paymentMethod == option.$1,
-                onSelected: (_) => setState(() {
-                  _paymentMethod = option.$1;
-                }),
-              ),
-          ],
+        AppPillBar(
+          items: const [AppPillItem('Cash'), AppPillItem('Bank Transfer')],
+          selectedIndex: _paymentMethod == 'CASH'
+              ? 0
+              : (_paymentMethod == 'BANK' ? 1 : -1),
+          onSelect: (i) => setState(() {
+            _paymentMethod = i == 0 ? 'CASH' : 'BANK';
+          }),
         ),
         const SizedBox(height: 16),
         if (_paymentMethod == 'CASH')

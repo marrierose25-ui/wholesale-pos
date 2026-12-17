@@ -9,6 +9,7 @@ import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_formatter.dart';
 import 'void_refund_flow.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 
 /// Opens the rich "Sale Details" popup for [sale] in a dialog — the single
 /// source of truth for inspecting a sale, shared by Sales History's day
@@ -137,7 +138,7 @@ class _SaleDetailsDialogState extends State<_SaleDetailsDialog> {
       if (mounted) {
         setState(() => _busy = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+          SnackBar(content: Text(friendlyError(e))),
         );
       }
     }
@@ -162,7 +163,7 @@ class _SaleDetailsDialogState extends State<_SaleDetailsDialog> {
       if (mounted) {
         setState(() => _busy = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+          SnackBar(content: Text(friendlyError(e))),
         );
       }
     }

@@ -5,6 +5,8 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../../core/theme/app_design.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Store management: the locations that hold inventory stock. Deliberately
 /// simple — a name is the only field; a store can only be deleted while it
@@ -82,7 +84,7 @@ class StoresScreenState extends State<StoresScreen> {
       refresh();
       _snack('Store created.');
     } catch (e) {
-      _snack('$e', isError: true);
+      _snack(friendlyError(e), isError: true);
     }
   }
 
@@ -111,7 +113,7 @@ class StoresScreenState extends State<StoresScreen> {
             : 'Auto picklist disabled for ${store.name}.',
       );
     } catch (error) {
-      _snack('$error', isError: true);
+      _snack(friendlyError(error), isError: true);
     }
   }
 
@@ -136,7 +138,7 @@ class StoresScreenState extends State<StoresScreen> {
             : 'POS stock deduction disabled for ${store.name}.',
       );
     } catch (error) {
-      _snack('$error', isError: true);
+      _snack(friendlyError(error), isError: true);
     }
   }
 
@@ -211,7 +213,7 @@ class StoresScreenState extends State<StoresScreen> {
       refresh();
       _snack('Store deleted.');
     } catch (e) {
-      _snack('$e', isError: true);
+      _snack(friendlyError(e), isError: true);
     }
   }
 
@@ -242,63 +244,21 @@ class StoresScreenState extends State<StoresScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
+      appBar: AppTopBar(
+        title: 'Stores',
+        backTooltip: 'Back to Inventory',
+        actions: [
+          RoundIconButton(
+            icon: CupertinoIcons.add,
+            tooltip: 'New store',
+            onTap: _createStore,
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 16, 20, 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Back to Inventory',
-                    icon: const Icon(CupertinoIcons.back),
-                    color: AppDesign.textHi,
-                    onPressed: () => Navigator.of(context).maybePop(),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Stores',
-                          style: TextStyle(
-                            color: AppDesign.textHi,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.4,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Locations that hold your stock',
-                          style: TextStyle(
-                            color: AppDesign.textLo,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Pressable(
-                    onTap: _createStore,
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: AppDesign.buttonGradient,
-                      ),
-                      child: const Icon(
-                        CupertinoIcons.add,
-                        color: AppDesign.onBlue,
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
             Expanded(
               child: FutureBuilder<_StoresData>(
                 future: _future,

@@ -8,6 +8,8 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/theme/app_design.dart';
 import 'purchasing_common.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// New Purchase — the single-screen direct-purchase form behind the
 /// Purchased tab's "+" button.
@@ -146,7 +148,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _loadError = '$e';
+        _loadError = friendlyError(e);
         _loading = false;
       });
     }
@@ -412,7 +414,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = '$e';
+          _error = friendlyError(e);
         });
       }
     }
@@ -440,47 +442,14 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
   }
 
   Widget _header() {
-    return Container(
-      height: 53,
-      decoration: BoxDecoration(
-        color: AppDesign.card,
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16)),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        children: [
-          Pressable(
-            onTap: _busy ? null : () => Navigator.of(context).maybePop(),
-            child: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: AppDesign.cardSoft,
-                border: Border.all(color: AppDesign.stroke),
-              ),
-              child: Icon(
-                CupertinoIcons.back,
-                size: 18,
-                color: AppDesign.textLo,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              'New Purchase',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: AppDesign.textHi,
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-                height: 1.2,
-              ),
-            ),
-          ),
-        ],
+    return SizedBox(
+      width: double.infinity,
+      child: AppTopBar(
+        title: 'New Purchase',
+        onBack: () {
+          if (_busy) return;
+          Navigator.of(context).maybePop();
+        },
       ),
     );
   }

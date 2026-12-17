@@ -8,6 +8,8 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import '../../core/theme/app_design.dart';
 
 import 'warehouse_shared.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// The warehouse worker's screen for one list: a tick box per product. Ticking
 /// calls [PicklistRepository.toggleItemTaken], which sets the line's taken qty
@@ -80,7 +82,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }
@@ -128,7 +130,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
         _savingIds.remove(item.id);
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+        SnackBar(content: Text(friendlyError(e))),
       );
     }
   }
@@ -210,7 +212,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
 
   void _showError(Object e) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+      SnackBar(content: Text(friendlyError(e))),
     );
   }
 
@@ -218,15 +220,11 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        // Popping with `true` when anything was toggled tells the directory to
-        // refresh (and nudge the sync engine); otherwise back is a no-op.
-        leading: IconButton(
-          icon: const Icon(CupertinoIcons.chevron_left),
-          onPressed: () => Navigator.of(context).pop(_changed ? true : null),
-          tooltip: 'Back',
-        ),
-        title: const Text('Fill List'),
+      appBar: AppTopBar(
+        title: 'Fill List',
+        // Popping with `true` when anything was toggled tells the directory
+        // to refresh (and nudge the sync engine); otherwise back is a no-op.
+        onBack: () => Navigator.of(context).pop(_changed ? true : null),
       ),
       body: AppBackground(
         child: ListView(

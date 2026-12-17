@@ -50,9 +50,10 @@ class DataBarChart extends StatelessWidget {
             onTapUp: (details) {
               if (bars.isEmpty || onBarTap == null) return;
               final slot = constraints.maxWidth / bars.length;
-              final index = (details.localPosition.dx / slot)
-                  .floor()
-                  .clamp(0, bars.length - 1);
+              final index = (details.localPosition.dx / slot).floor().clamp(
+                0,
+                bars.length - 1,
+              );
               onBarTap!(bars[index].day);
             },
             child: CustomPaint(
@@ -81,8 +82,7 @@ class DataBarChart extends StatelessWidget {
               const SizedBox(width: 4),
               Text(barLabel!, style: DataTypography.caption),
             ],
-            if (barLabel != null && showOverlayLabel)
-              const SizedBox(width: 12),
+            if (barLabel != null && showOverlayLabel) const SizedBox(width: 12),
             if (showOverlayLabel) ...[
               Container(width: 12, height: 2, color: AppDesign.blue),
               const SizedBox(width: 4),

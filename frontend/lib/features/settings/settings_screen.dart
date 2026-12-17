@@ -15,6 +15,7 @@ import '../../core/sync/sync_service.dart';
 import '../../core/sync/sync_status.dart';
 import 'devices_screen.dart';
 import 'shop_details_section.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 
 class SettingsScreen extends StatefulWidget {
   final User currentUser;
@@ -223,7 +224,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+          SnackBar(content: Text(friendlyError(e))),
         );
       }
     } finally {
@@ -281,7 +282,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+          SnackBar(content: Text(friendlyError(e))),
         );
       }
     } finally {
@@ -905,7 +906,7 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }

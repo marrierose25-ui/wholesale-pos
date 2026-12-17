@@ -6,13 +6,12 @@ import 'period.dart';
 
 /// Picker invoked for [DataPeriodPreset.custom]. Injectable so tests can
 /// drive the custom-range path without tapping a calendar dialog.
-typedef CustomRangePicker =
-    Future<DateTimeRange?> Function(
-      BuildContext context,
-      DateTimeRange initialRange,
-      DateTime firstDate,
-      DateTime lastDate,
-    );
+typedef CustomRangePicker = Future<DateTimeRange?> Function(
+  BuildContext context,
+  DateTimeRange initialRange,
+  DateTime firstDate,
+  DateTime lastDate,
+);
 
 /// Compact calendar-icon button for the app bar's right side (Task 3.1).
 ///
@@ -31,13 +30,14 @@ class PeriodButton extends StatelessWidget {
   Future<void> _open(BuildContext context) async {
     final picked = await showAnchoredPanel<DataPeriodPreset>(
       context: context,
-      panelBuilder: (panelContext, close) => AnchoredOptionsPanel<DataPeriodPreset>(
-        options: [
-          for (final preset in DataPeriodPreset.values)
-            AnchoredOption(value: preset, title: preset.label),
-        ],
-        close: close,
-      ),
+      panelBuilder: (panelContext, close) =>
+          AnchoredOptionsPanel<DataPeriodPreset>(
+            options: [
+              for (final preset in DataPeriodPreset.values)
+                AnchoredOption(value: preset, title: preset.label),
+            ],
+            close: close,
+          ),
     );
     if (picked == null) return;
     if (picked != DataPeriodPreset.custom) {
@@ -49,11 +49,7 @@ class PeriodButton extends StatelessWidget {
     final current = controller.range;
     final initial = DateTimeRange(
       start: current.start,
-      end: DateTime(
-        current.end.year,
-        current.end.month,
-        current.end.day - 1,
-      ),
+      end: DateTime(current.end.year, current.end.month, current.end.day - 1),
     );
     final range = await (pickCustomRange ?? _defaultPicker)(
       context,
@@ -87,43 +83,44 @@ class PeriodButton extends StatelessWidget {
         child: Material(
           color: Colors.transparent,
           child: InkWell(
-            borderRadius: BorderRadius.circular(AppDesign.radiusPill),
+            borderRadius: BorderRadius.circular(AppDesign.pillRadius),
             onTap: () => _open(context),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              height: AppDesign.pillHeight,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               decoration: BoxDecoration(
                 color: AppDesign.card,
-                borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-                border: Border.all(color: AppDesign.stroke),
+                borderRadius: BorderRadius.circular(AppDesign.pillRadius),
+                border: Border.all(color: AppDesign.fieldBorder),
+                boxShadow: AppDesign.pillShadow,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
                     CupertinoIcons.calendar,
-                    size: 14,
-                    color: AppDesign.textLo,
+                    size: 15,
+                    color: AppDesign.accent,
                   ),
-                  const SizedBox(width: 5),
+                  const SizedBox(width: 6),
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 110),
+                    constraints: const BoxConstraints(maxWidth: 130),
                     child: Text(
                       controller.label,
                       maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: AppDesign.textHi,
-                        fontSize: 12,
+                        color: AppDesign.textStrong,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                         fontFamily: AppDesign.fontBody,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 2),
+                  const SizedBox(width: 4),
                   Icon(
                     CupertinoIcons.chevron_down,
                     size: 12,
-                    color: AppDesign.textLo,
+                    color: AppDesign.textMuted,
                   ),
                 ],
               ),

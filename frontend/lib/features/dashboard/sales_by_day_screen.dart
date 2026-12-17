@@ -9,6 +9,8 @@ import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../sales/sale_details.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// The single Sales History view: every sale grouped by day, newest first.
 ///
@@ -135,7 +137,7 @@ class SalesByDayScreenState extends State<SalesByDayScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }
@@ -485,7 +487,7 @@ class DaySalesScreen extends StatelessWidget {
         .fold(0, (sum, s) => sum + s.totalMinorUnits);
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(title: Text(SalesByDayScreen.formatDay(day))),
+      appBar: AppTopBar(title: SalesByDayScreen.formatDay(day)),
       body: AppBackground(
         child: Column(
           children: [

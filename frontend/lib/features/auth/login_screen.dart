@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
 import '../../core/theme/app_design.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 
 class LoginScreen extends StatefulWidget {
   final UserRepository userRepository;
@@ -86,7 +87,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       setState(() {
         _checkingFirstRun = false;
-        _errorMessage = e.toString().replaceAll('Exception: ', '');
+        _errorMessage = friendlyError(e);
       });
     }
   }
@@ -171,7 +172,7 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(
-        () => _errorMessage = e.toString().replaceAll('Exception: ', ''),
+        () => _errorMessage = friendlyError(e),
       );
     } finally {
       if (mounted) {

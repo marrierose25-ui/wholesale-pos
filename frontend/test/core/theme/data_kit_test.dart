@@ -392,8 +392,8 @@ void main() {
         ),
       );
       final value = tester.widget<Text>(find.text('12.00 Br'));
-      expect(value.style?.fontSize, inInclusiveRange(18, 20));
-      expect(value.style?.fontWeight, FontWeight.w600);
+      expect(value.style?.fontSize, inInclusiveRange(21, 23));
+      expect(value.style?.fontWeight, FontWeight.w700);
       expect(
         value.style?.fontFeatures,
         contains(const FontFeature.tabularFigures()),

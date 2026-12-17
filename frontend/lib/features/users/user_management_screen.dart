@@ -4,6 +4,8 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend, kDefaultStaff
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 class UserManagementScreen extends StatefulWidget {
   final UserRepository userRepository;
@@ -46,7 +48,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }
@@ -156,7 +158,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       _showMessage(activating ? 'User activated.' : 'User deactivated.');
     } catch (e) {
       if (mounted) {
-        _showMessage(e.toString().replaceAll('Exception: ', ''));
+        _showMessage(friendlyError(e));
       }
     }
   }
@@ -196,7 +198,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       _showMessage('Account deleted.');
     } catch (e) {
       if (mounted) {
-        _showMessage(e.toString().replaceAll('Exception: ', ''));
+        _showMessage(friendlyError(e));
       }
     }
   }
@@ -219,10 +221,14 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
 
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: const Text('User Management'),
+      appBar: AppTopBar(
+        title: 'User Management',
         actions: [
-          IconButton(icon: const Icon(CupertinoIcons.arrow_clockwise), onPressed: _loadUsers),
+          RoundIconButton(
+            icon: CupertinoIcons.arrow_clockwise,
+            tooltip: 'Refresh',
+            onTap: _loadUsers,
+          ),
         ],
       ),
       body: AppBackground(
@@ -406,7 +412,7 @@ class _AddUserDialogState extends State<_AddUserDialog> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -603,7 +609,7 @@ class _EditPermissionsDialogState extends State<_EditPermissionsDialog> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -716,7 +722,7 @@ class _ResetPasswordDialogState extends State<_ResetPasswordDialog> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -831,7 +837,7 @@ class _EditPhoneDialogState extends State<_EditPhoneDialog> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }

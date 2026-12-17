@@ -38,7 +38,8 @@ class HistoryTable extends StatelessWidget {
     this.printTitle = 'History',
   });
 
-  double _widthFor(int index) => columnWidths != null && index < columnWidths!.length
+  double _widthFor(int index) =>
+      columnWidths != null && index < columnWidths!.length
       ? columnWidths![index]
       : columnWidth;
 
@@ -47,10 +48,8 @@ class HistoryTable extends StatelessWidget {
     final hasTrailing = rows.any((row) => row.trailing != null);
     final trailingWidth = hasTrailing ? 44.0 : 0.0;
     final totalWidth =
-        [for (var i = 0; i < columns.length; i++) _widthFor(i)].fold<double>(
-          0,
-          (sum, width) => sum + width,
-        ) +
+        [for (var i = 0; i < columns.length; i++) _widthFor(i)]
+            .fold<double>(0, (sum, width) => sum + width) +
         trailingWidth +
         // Room for the header's PrintActions button.
         48;

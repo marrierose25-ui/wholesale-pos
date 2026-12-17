@@ -96,7 +96,7 @@ class AppTheme {
 
     return ThemeData(
       useMaterial3: true,
-      
+
       colorScheme: scheme,
       scaffoldBackgroundColor: scaffoldBg,
       // InkSparkle is Material 3's fluid highlight — the ripple hugs the
@@ -145,7 +145,6 @@ class AppTheme {
             fontWeight: FontWeight.w700,
             fontSize: 14.5,
             letterSpacing: 0.1,
-            
           ),
         ),
       ),
@@ -163,7 +162,6 @@ class AppTheme {
             fontWeight: FontWeight.w700,
             fontSize: 14.5,
             letterSpacing: 0.1,
-            
           ),
         ),
       ),
@@ -176,21 +174,14 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppDesign.radiusButton),
           ),
-          textStyle: const TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 14,
-            
-          ),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
         ),
       ),
 
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: isDark ? AppDesign.blueBright : AppDesign.blue,
-          textStyle: const TextStyle(
-            fontWeight: FontWeight.w600,
-            
-          ),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600),
         ),
       ),
 
@@ -239,12 +230,10 @@ class AppTheme {
           color: scheme.onSurface,
           fontSize: 15.5,
           fontWeight: FontWeight.w600,
-          
         ),
         subtitleTextStyle: TextStyle(
           color: scheme.onSurfaceVariant,
           fontSize: 13,
-          
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
@@ -267,7 +256,6 @@ class AppTheme {
           color: scheme.onSurface,
           fontSize: 18,
           fontWeight: FontWeight.w700,
-          
         ),
       ),
 
@@ -337,10 +325,7 @@ class AppTheme {
         labelColor: scheme.onSurface,
         unselectedLabelColor: scheme.onSurfaceVariant,
         dividerColor: Colors.transparent,
-        labelStyle: const TextStyle(
-          fontWeight: FontWeight.w700,
-          
-        ),
+        labelStyle: const TextStyle(fontWeight: FontWeight.w700),
       ),
     );
   }

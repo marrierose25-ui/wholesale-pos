@@ -14,10 +14,7 @@ import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
 // date -> customer -> taken history drill-down. Renders at a real phone width
 // and a desktop width and fails on any RenderFlex overflow.
 class _FakeRepo implements PicklistRepository {
-  _FakeRepo({
-    this.picklists = const [],
-    this.items = const [],
-  });
+  _FakeRepo({this.picklists = const [], this.items = const []});
 
   final List<Picklist> picklists;
   List<PicklistItem> items;
@@ -248,7 +245,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Could not load picklist items.'), findsOneWidget);
+    expect(find.textContaining('Something went wrong'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
     expect(find.text('Open Order'), findsNothing);
     expect(tester.takeException(), isNull);

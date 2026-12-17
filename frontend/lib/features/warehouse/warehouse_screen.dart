@@ -6,14 +6,17 @@ import 'package:flutter/services.dart';
 
 import '../../core/auth/features.dart';
 
-
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
+
 import '../../core/theme/app_design.dart';
 import 'picklist_detail_screen.dart';
 import 'warehouse_alerts.dart';
 import 'warehouse_history_screen.dart';
 import 'warehouse_shared.dart';
+
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// The Warehouse tab. Picklists are created automatically when a sale posts
 /// against a store flagged for it, so this screen has exactly one job: the
@@ -233,7 +236,7 @@ class WarehouseScreenState extends State<WarehouseScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.toString().replaceAll('Exception: ', '')),
+          content: Text(friendlyError(e)),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -256,29 +259,13 @@ class WarehouseScreenState extends State<WarehouseScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: const Text('Warehouse'),
+      appBar: AppTopBar(
+        title: 'Warehouse',
         actions: [
-          PopupMenuButton<String>(
+          MoreMenu(
             tooltip: 'Warehouse options',
-            icon: const Icon(CupertinoIcons.ellipsis),
-            onSelected: (value) {
-              if (value == 'history') _openHistory();
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem<String>(
-                value: 'history',
-                child: Row(
-                  children: [
-                    Icon(CupertinoIcons.time, size: 18),
-                    SizedBox(width: 8),
-                    Text('History'),
-                  ],
-                ),
-              ),
-            ],
+            items: [MoreMenuItem(label: 'History', onTap: _openHistory)],
           ),
-          const SizedBox(width: 6),
         ],
       ),
       body: AppBackground(child: _buildFillBody()),
@@ -293,10 +280,7 @@ class WarehouseScreenState extends State<WarehouseScreen> {
           return const Center(child: CircularProgressIndicator());
         }
         if (snapshot.hasError) {
-          final message = (snapshot.error?.toString() ?? '').replaceAll(
-            'Exception: ',
-            '',
-          );
+          final message = friendlyError(snapshot.error ?? '');
           return Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -358,11 +342,7 @@ class WarehouseScreenState extends State<WarehouseScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 26),
       child: Column(
         children: [
-          Icon(
-            CupertinoIcons.cube_box,
-            size: 30,
-            color: AppDesign.textFaint,
-          ),
+          Icon(CupertinoIcons.cube_box, size: 30, color: AppDesign.textFaint),
           const SizedBox(height: 8),
           Text(
             'No lists to fill.',

@@ -12,6 +12,8 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../credit/customer_picker.dart';
 import '../purchasing/purchasing_common.dart';
 import '../warehouse/warehouse_shared.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// F2 bulk order editor/detail. Excel layout: customer + store on top, then
 /// Qty | Item | Unit price | Total | Workers' price | ✓ rows, then the
@@ -144,7 +146,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         _store = _stores.isEmpty ? null : _stores.first;
       }
     } catch (e) {
-      _error = '$e';
+      _error = friendlyError(e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -299,7 +301,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      final msg = '$e';
+      final msg = friendlyError(e);
       if (refundMethod == null && msg.contains('Refund needed')) {
         setState(() => _busy = false);
         await _askRefundMethod(msg);
@@ -358,7 +360,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       await action();
       await _reload();
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -857,10 +859,8 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final editable = _canEdit && order?.isOpen != false;
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: Text(order == null ? 'New bulk order' : order.numberLabel),
-        backgroundColor: AppDesign.bg,
-        foregroundColor: AppDesign.textHi,
+      appBar: AppTopBar(
+        title: order == null ? 'New bulk order' : order.numberLabel,
         actions: [
           if (order != null)
             PrintActions(

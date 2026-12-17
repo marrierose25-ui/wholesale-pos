@@ -13,9 +13,9 @@ import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
 import 'package:wholesale_pos_app/features/reports/reports_screen.dart';
 import 'package:wholesale_pos_app/features/sales/sale_details.dart';
 
-import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
-
 import '../../helpers/sale_fixtures.dart';
+
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 const _longName = 'Super Sugar 1kg (bulk carton pack, imported, premium)';
 
@@ -257,10 +257,7 @@ void main() {
     await db.close();
   });
 
-  Widget app(Widget home) => MaterialApp(
-    theme: AppTheme.light(),
-    home: home,
-  );
+  Widget app(Widget home) => MaterialApp(theme: AppTheme.light(), home: home);
 
   testWidgets('PrintActions appears on the bulk order detail', (tester) async {
     tester.view.physicalSize = const Size(1280, 1600);
@@ -344,58 +341,59 @@ void main() {
   });
 
   testWidgets(
-      'Reports tab print model has no profit columns without canSeeCosts',
-      (tester) async {
-    tester.view.physicalSize = const Size(1280, 1600);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-    final reporting = SqfliteReportingRepository(db);
-    Widget reports(User user) => app(
-      ReportsScreen(
-        saleRepository: SqfliteSaleRepository(db),
-        reporting: reporting,
-        directPurchases: SqfliteDirectPurchaseRepository(db),
-        purchaseReceipts: SqflitePurchaseReceiptRepository(db),
-        inventory: SqfliteInventoryRepository(db),
-        stockOperations: SqfliteStockOperationsRepository(db),
-        credit: SqfliteCreditRepository(db),
-        products: SqfliteProductRepository(db),
-        bulkOrders: SqfliteBulkOrderRepository(db),
-        shiftRepository: SqfliteShiftRepository(db),
-        currentUser: user,
-      ),
-    );
+    'Reports tab print model has no profit columns without canSeeCosts',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final reporting = SqfliteReportingRepository(db);
+      Widget reports(User user) => app(
+        ReportsScreen(
+          saleRepository: SqfliteSaleRepository(db),
+          reporting: reporting,
+          directPurchases: SqfliteDirectPurchaseRepository(db),
+          purchaseReceipts: SqflitePurchaseReceiptRepository(db),
+          inventory: SqfliteInventoryRepository(db),
+          stockOperations: SqfliteStockOperationsRepository(db),
+          credit: SqfliteCreditRepository(db),
+          products: SqfliteProductRepository(db),
+          bulkOrders: SqfliteBulkOrderRepository(db),
+          shiftRepository: SqfliteShiftRepository(db),
+          currentUser: user,
+        ),
+      );
 
-    await tester.pumpWidget(reports(owner));
-    await settle(tester);
-    expect(find.byTooltip('Monthly report'), findsOneWidget);
-    expect(find.byType(PrintActions), findsOneWidget);
-    final ownerState = tester.state<ReportsScreenState>(
-      find.byType(ReportsScreen),
-    );
-    final ownerModel = ownerState.buildCurrentTabPrintModel()!;
-    expect(ownerModel.tiles, isNotEmpty);
-    expect(ownerModel.sections, isNotEmpty);
+      await tester.pumpWidget(reports(owner));
+      await settle(tester);
+      expect(find.byTooltip('Monthly report'), findsOneWidget);
+      expect(find.byType(PrintActions), findsOneWidget);
+      final ownerState = tester.state<ReportsScreenState>(
+        find.byType(ReportsScreen),
+      );
+      final ownerModel = ownerState.buildCurrentTabPrintModel()!;
+      expect(ownerModel.tiles, isNotEmpty);
+      expect(ownerModel.sections, isNotEmpty);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpWidget(reports(cashierNoCosts));
-    await settle(tester);
-    expect(find.byTooltip('Monthly report'), findsNothing);
-    await tester.tap(
-      find.descendant(
-        of: find.byType(PillTabBar),
-        matching: find.text('Inventory'),
-      ),
-    );
-    await settle(tester);
-    final cashierState = tester.state<ReportsScreenState>(
-      find.byType(ReportsScreen),
-    );
-    final model = cashierState.buildCurrentTabPrintModel()!;
-    expect(model.allColumns, isNot(contains('Avg cost')));
-    expect(model.allColumns, isNot(contains('Value')));
-    expect(model.allColumns, isNot(contains('Cost')));
-    expect(model.allColumns, isNot(contains('Profit')));
-    expect(model.allColumns, isNot(contains('Net profit')));
-  });
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(reports(cashierNoCosts));
+      await settle(tester);
+      expect(find.byTooltip('Monthly report'), findsNothing);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AppPillBar),
+          matching: find.text('Inventory'),
+        ),
+      );
+      await settle(tester);
+      final cashierState = tester.state<ReportsScreenState>(
+        find.byType(ReportsScreen),
+      );
+      final model = cashierState.buildCurrentTabPrintModel()!;
+      expect(model.allColumns, isNot(contains('Avg cost')));
+      expect(model.allColumns, isNot(contains('Value')));
+      expect(model.allColumns, isNot(contains('Cost')));
+      expect(model.allColumns, isNot(contains('Profit')));
+      expect(model.allColumns, isNot(contains('Net profit')));
+    },
+  );
 }

@@ -5,6 +5,8 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Lists people moved to the recycle bin with Restore / Delete forever. Only
 /// reachable by the owner (the repository enforces owner-only at the data
@@ -53,14 +55,14 @@ class _FinanceRecycleBinScreenState extends State<FinanceRecycleBinScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }
 
   void _showError(Object e) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+      SnackBar(content: Text(friendlyError(e))),
     );
   }
 
@@ -114,7 +116,7 @@ class _FinanceRecycleBinScreenState extends State<FinanceRecycleBinScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(title: const Text('Recycle Bin')),
+      appBar: const AppTopBar(title: 'Recycle Bin'),
       body: AppBackground(
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())

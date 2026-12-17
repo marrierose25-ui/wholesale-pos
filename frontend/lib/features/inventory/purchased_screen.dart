@@ -13,6 +13,7 @@ import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../purchasing/new_purchase_screen.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Purchased tab (Purchase History) per the reference UI spec.
 ///
@@ -312,28 +313,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       backgroundColor: AppDesign.bg,
       appBar: widget.embedded
           ? null
-          : AppBar(
-              backgroundColor: AppDesign.appBar,
-              elevation: 0,
-              leading: IconButton(
-                icon: Icon(
-                  CupertinoIcons.back,
-                  color: AppDesign.textHi,
-                  size: 24,
-                ),
-                onPressed: () => Navigator.pop(context),
-              ),
-              title: Text(
-                'Purchased',
-                style: TextStyle(
-                  color: AppDesign.textHi,
-                  fontSize: 16.5,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: AppDesign.fontBody,
-                ),
-              ),
-              centerTitle: true,
-            ),
+          : const AppTopBar(title: 'Purchased'),
       body: SafeArea(
         child: Column(
           children: [
@@ -824,24 +804,8 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
     // unblurred background.
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: AppDesign.appBar,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        leading: IconButton(
-          icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text(
-          'Purchase Details',
-          style: TextStyle(
-            color: AppDesign.textHi,
-            fontSize: 16.5,
-            fontWeight: FontWeight.w600,
-            fontFamily: AppDesign.fontBody,
-          ),
-        ),
-        centerTitle: true,
+      appBar: AppTopBar(
+        title: 'Purchase Details',
         actions: [
           PrintActions(
             tooltip: 'Print purchase',

@@ -8,6 +8,8 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
 
 import 'warehouse_shared.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Read-only Warehouse History, following the Sales History drill-down:
 /// a list of days, then the customers served that day, then a compact ledger
@@ -63,7 +65,7 @@ class _WarehouseHistoryScreenState extends State<WarehouseHistoryScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }
@@ -72,15 +74,14 @@ class _WarehouseHistoryScreenState extends State<WarehouseHistoryScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: const Text('History'),
+      appBar: AppTopBar(
+        title: 'History',
         actions: [
-          IconButton(
-            icon: const Icon(CupertinoIcons.arrow_clockwise),
+          RoundIconButton(
+            icon: CupertinoIcons.arrow_clockwise,
             tooltip: 'Refresh',
-            onPressed: _load,
+            onTap: _load,
           ),
-          const SizedBox(width: 6),
         ],
       ),
       body: AppBackground(child: _buildBody()),
@@ -285,7 +286,7 @@ class _PicklistDayScreenState extends State<PicklistDayScreen> {
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(title: Text(formatPicklistDay(widget.day))),
+      appBar: AppTopBar(title: formatPicklistDay(widget.day)),
       body: AppBackground(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
@@ -378,7 +379,7 @@ class _PicklistTakenScreenState extends State<PicklistTakenScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }
@@ -387,7 +388,7 @@ class _PicklistTakenScreenState extends State<PicklistTakenScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(title: const Text('What Was Taken')),
+      appBar: const AppTopBar(title: 'What Was Taken'),
       body: AppBackground(
         child: Column(
           children: [

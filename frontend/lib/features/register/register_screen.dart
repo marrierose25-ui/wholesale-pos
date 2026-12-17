@@ -9,6 +9,8 @@ import '../../core/utils/date_formatter.dart';
 import '../../core/utils/proof_photo.dart';
 import 'register_history_screen.dart';
 import '../sales/void_refund_flow.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// The register ("Money in the drawer"). The redesign drops the open/close
 /// shift ritual in favour of a persistent balance: the hero card shows the
@@ -91,7 +93,7 @@ class RegisterScreenState extends State<RegisterScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _loadError = e.toString().replaceAll('Exception: ', '');
+        _loadError = friendlyError(e);
       });
     }
   }
@@ -124,7 +126,7 @@ class RegisterScreenState extends State<RegisterScreen> {
       await loadData();
     } catch (e) {
       if (mounted) {
-        _showMessage(e.toString().replaceAll('Exception: ', ''));
+        _showMessage(friendlyError(e));
       }
     } finally {
       if (mounted) setState(() => _isProcessing = false);
@@ -171,7 +173,7 @@ class RegisterScreenState extends State<RegisterScreen> {
       widget.onShiftUpdated();
       await loadData();
     } catch (e) {
-      if (mounted) _showMessage(e.toString().replaceAll('Exception: ', ''));
+      if (mounted) _showMessage(friendlyError(e));
     }
   }
 
@@ -183,7 +185,7 @@ class RegisterScreenState extends State<RegisterScreen> {
       );
       await loadData();
     } catch (e) {
-      if (mounted) _showMessage(e.toString().replaceAll('Exception: ', ''));
+      if (mounted) _showMessage(friendlyError(e));
     }
   }
 
@@ -205,14 +207,14 @@ class RegisterScreenState extends State<RegisterScreen> {
 
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: const Text('Cash Register'),
+      appBar: AppTopBar(
+        title: 'Cash Register',
         actions: [
-          IconButton(
-            icon: const Icon(CupertinoIcons.arrow_clockwise),
-            onPressed: loadData,
+          RoundIconButton(
+            icon: CupertinoIcons.arrow_clockwise,
+            tooltip: 'Refresh',
+            onTap: loadData,
           ),
-          const SizedBox(width: 16),
         ],
       ),
       body: AppBackground(

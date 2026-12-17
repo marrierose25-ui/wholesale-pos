@@ -201,6 +201,26 @@ only (no list price, discount or cost); cost/profit columns and the monthly
 report entry appear only for users who can see costs (`canSeeCosts`: owner or
 `cost_profit`). The pickup slip never names who recorded the pickup.
 
+## UI kit + history engine + feedback (Round 3, phase A)
+
+- `frontend/lib/core/theme/app_design.dart` owns the Round 3 tokens (surfaces,
+  text, status-chip pairs, money tones, card/field/pill metrics) for both
+  palettes; Outfit remains the single font family.
+- `frontend/lib/core/theme/ui_kit/` is the one import for shared screen
+  furniture: `AppTopBar`, `RoundIconButton`, `MoreMenu`, `AppPillBar`,
+  `AppSegmented`, `StatusChip`, `BusyButton`, `FieldBox`, `SearchBox` and the
+  period/KPI restyling. Every inner screen under `frontend/lib/features/**`
+  uses `AppTopBar`; extra secondary actions live in `MoreMenu`.
+- `frontend/lib/core/feedback/` owns `showResult` (green ✓ auto-close / red ✗
+  with OK), `friendlyError` (plain-language error mapping) and `runAction`
+  (one-call action + result). No raw exception text, SQL or stack traces are
+  shown to users.
+- `frontend/lib/core/history/` owns the pure-Dart history model/source and
+  the shared `HistoryScreen`, `HistoryCard` and `HistoryPreviewScaffold`;
+  later phases plug their sale/bulk-order/pickup screens into this seam
+  instead of rebuilding grids and previews. `data_kit/history_table.dart`
+  stays the table widget inside previews.
+
 ## Settings Keys Per Feature
 
 | Key | Retained in Export/Import | Feature(s) Using | Write Permission | Read Permission |

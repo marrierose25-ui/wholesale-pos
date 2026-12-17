@@ -12,6 +12,8 @@ import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../bulk_orders/bulk_order_editor_screen.dart';
 import '../purchasing/purchasing_common.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Credit — the receivables desk. Lists every credit customer with their
 /// outstanding balance (loan tenders on completed sales minus recorded
@@ -87,7 +89,7 @@ class _CreditScreenState extends State<CreditScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '$e';
+        _error = friendlyError(e);
       });
     }
   }
@@ -102,22 +104,14 @@ class _CreditScreenState extends State<CreditScreen> {
     final selected = _selected;
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: AppDesign.bg,
-        foregroundColor: AppDesign.textHi,
-        title: Text(
-          selected == null
-              ? 'Credit'
-              : '${selected.customer.numberLabel} ${selected.customer.name}',
-          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-        ),
+      appBar: AppTopBar(
+        title: selected == null
+            ? 'Credit'
+            : '${selected.customer.numberLabel} ${selected.customer.name}',
+        onBack: selected != null
+            ? () => setState(() => _selected = null)
+            : null,
         actions: [
-          if (selected != null)
-            IconButton(
-              icon: const Icon(CupertinoIcons.chevron_left),
-              tooltip: 'Back to customers',
-              onPressed: () => setState(() => _selected = null),
-            ),
           if (selected != null)
             PrintActions(
               tooltip: 'Print statement',
@@ -143,10 +137,10 @@ class _CreditScreenState extends State<CreditScreen> {
                 );
               },
             ),
-          IconButton(
-            icon: const Icon(CupertinoIcons.refresh),
+          RoundIconButton(
+            icon: CupertinoIcons.refresh,
             tooltip: 'Refresh',
-            onPressed: _load,
+            onTap: _load,
           ),
         ],
       ),
@@ -661,7 +655,7 @@ class _CreditScreenState extends State<CreditScreen> {
       await _load();
       widget.onDataChanged?.call();
     } catch (e) {
-      _showMessage('$e');
+      _showMessage(friendlyError(e));
     } finally {
       if (mounted) setState(() => _recording = false);
     }
@@ -715,7 +709,7 @@ class _CreditScreenState extends State<CreditScreen> {
       await _load();
       widget.onDataChanged?.call();
     } catch (e) {
-      _showMessage('$e');
+      _showMessage(friendlyError(e));
     }
   }
 }

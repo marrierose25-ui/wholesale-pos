@@ -7,6 +7,8 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/app_theme.dart';
 import 'finance_person_screen.dart';
 import 'finance_recycle_bin_screen.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Owner-only overview of people tracked in the private money area. Cashier
 /// access is blocked in [FinanceRepository] at the data layer, not just here.
@@ -57,7 +59,7 @@ class FinanceOverviewScreenState extends State<FinanceOverviewScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }
@@ -102,7 +104,7 @@ class FinanceOverviewScreenState extends State<FinanceOverviewScreen> {
 
   void _showError(Object e) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+      SnackBar(content: Text(friendlyError(e))),
     );
   }
 
@@ -176,19 +178,19 @@ class FinanceOverviewScreenState extends State<FinanceOverviewScreen> {
 
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: const Text('Money Tracking'),
+      appBar: AppTopBar(
+        title: 'Money Tracking',
         actions: [
-          IconButton(
-            icon: const Icon(CupertinoIcons.trash),
+          RoundIconButton(
+            icon: CupertinoIcons.trash,
             tooltip: 'Recycle Bin',
-            onPressed: _openRecycleBin,
+            onTap: _openRecycleBin,
           ),
-          IconButton(
-            icon: const Icon(CupertinoIcons.arrow_clockwise),
-            onPressed: load,
+          RoundIconButton(
+            icon: CupertinoIcons.arrow_clockwise,
+            tooltip: 'Refresh',
+            onTap: load,
           ),
-          const SizedBox(width: 16),
         ],
       ),
       body: AppBackground(

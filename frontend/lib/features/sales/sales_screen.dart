@@ -7,6 +7,7 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import 'new_sale_screen.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// The POS screen. The redesign trims it to a single action: tapping "New
 /// Sale" opens [NewSaleScreen], the single-page checkout that picks the
@@ -146,14 +147,14 @@ class SalesScreenState extends State<SalesScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: const Text('Point of Sale'),
+      appBar: AppTopBar(
+        title: 'Point of Sale',
         actions: [
-          IconButton(
-            icon: const Icon(CupertinoIcons.arrow_clockwise),
-            onPressed: refresh,
+          RoundIconButton(
+            icon: CupertinoIcons.arrow_clockwise,
+            tooltip: 'Refresh',
+            onTap: refresh,
           ),
-          const SizedBox(width: 16),
         ],
       ),
       body: AppBackground(

@@ -8,6 +8,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/reports/reports_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
@@ -116,7 +117,7 @@ class _SpyCredit extends SqfliteCreditRepository {
 }
 
 Finder tabFinder(String label) => find.descendant(
-  of: find.byType(PillTabBar),
+  of: find.byType(AppPillBar),
   matching: find.text(label),
 );
 
@@ -372,7 +373,7 @@ void main() {
     tester,
   ) async {
     await pumpReports(tester, owner);
-    expect(find.byType(PillTabBar), findsOneWidget);
+    expect(find.byType(AppPillBar), findsOneWidget);
     for (final tab in const [
       'Sales',
       'Purchases',

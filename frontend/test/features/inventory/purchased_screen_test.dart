@@ -523,7 +523,7 @@ void main() {
     );
 
     // Close preview
-    await tester.tap(find.byIcon(CupertinoIcons.back).last);
+    await tester.tap(find.byTooltip('Back').last);
     await tester.pumpAndSettle();
 
     expect(find.text('Purchase Details'), findsNothing);

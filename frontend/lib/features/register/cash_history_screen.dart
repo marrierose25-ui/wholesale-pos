@@ -14,6 +14,8 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../dashboard/sales_by_day_screen.dart';
 import '../sales/sale_details.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 String _hhmm(DateTime date) => formatAddisTime(date);
 
@@ -125,7 +127,7 @@ class _RegisterDayScreenState extends State<RegisterDayScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }
@@ -262,8 +264,8 @@ class _RegisterDayScreenState extends State<RegisterDayScreen> {
 
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: Text(SalesByDayScreen.formatDay(widget.day)),
+      appBar: AppTopBar(
+        title: SalesByDayScreen.formatDay(widget.day),
         actions: [
           if (widget.shift != null)
             PrintActions(

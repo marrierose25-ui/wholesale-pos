@@ -5,6 +5,8 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'app_backend.dart';
 import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// The web/PWA Settings screen.
 ///
@@ -80,7 +82,7 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: const AppTopBar(title: 'Settings'),
       body: AppBackground(
         child: ListView(
           padding: const EdgeInsets.all(24),
@@ -242,7 +244,7 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }

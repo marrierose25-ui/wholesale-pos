@@ -3,13 +3,16 @@ import 'package:material_ui/material_ui.dart';
 import '../app_design.dart';
 import 'typography.dart';
 
-/// Small rounded KPI tile (Task 3.1): tinted icon circle + label, a tabular
-/// value, and an optional muted caption (e.g. change vs the previous period).
+/// Rounded KPI tile (Task 3.1, restyled in Round 3 to mockups 16/29): tinted
+/// rounded-square icon, label, bold tabular value, and an optional caption
+/// (e.g. "▲ 12% vs last week" in green/red). [captionWidget] overrides the
+/// plain caption when a caller needs custom styling.
 class KpiTile extends StatelessWidget {
   final IconData icon;
   final String label;
   final String value;
   final String? caption;
+  final Widget? captionWidget;
   final Color? accent;
   final VoidCallback? onTap;
 
@@ -19,6 +22,7 @@ class KpiTile extends StatelessWidget {
     required this.label,
     required this.value,
     this.caption,
+    this.captionWidget,
     this.accent,
     this.onTap,
   });
@@ -27,11 +31,12 @@ class KpiTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final tint = accent ?? AppDesign.primary;
     final tile = Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppDesign.card,
-        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-        border: Border.all(color: AppDesign.stroke),
+        borderRadius: BorderRadius.circular(AppDesign.cardRadius),
+        border: Border.all(color: AppDesign.cardBorder),
+        boxShadow: AppDesign.softCardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -40,21 +45,27 @@ class KpiTile extends StatelessWidget {
           Row(
             children: [
               Container(
-                width: 32,
-                height: 32,
+                width: 28,
+                height: 28,
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
+                  borderRadius: BorderRadius.circular(8),
                   color: tint.withValues(alpha: AppDesign.isDark ? 0.22 : 0.12),
                 ),
-                child: Icon(icon, size: 16, color: tint),
+                child: Icon(icon, size: 15, color: tint),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: DataTypography.label,
+                  maxLines: 2,
+                  softWrap: true,
+                  style: TextStyle(
+                    color: AppDesign.textMuted,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    fontFamily: AppDesign.fontBody,
+                    height: 1.2,
+                  ),
                 ),
               ),
             ],
@@ -66,18 +77,22 @@ class KpiTile extends StatelessWidget {
             child: Text(
               value,
               maxLines: 1,
-              style: DataTypography.kpiValue,
+              style: DataTypography.kpiValue.copyWith(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                color: AppDesign.textStrong,
+              ),
             ),
           ),
-          if (caption != null)
+          if (captionWidget != null)
             Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                caption!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: DataTypography.caption,
-              ),
+              padding: const EdgeInsets.only(top: 5),
+              child: captionWidget!,
+            )
+          else if (caption != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: _KpiCaption(caption!),
             ),
         ],
       ),
@@ -86,6 +101,33 @@ class KpiTile extends StatelessWidget {
     return Semantics(
       button: true,
       child: Pressable(onTap: onTap, child: tile),
+    );
+  }
+}
+
+/// Plain caption line. A leading "▲"/"▼" (or "+"/"-" percent) is coloured
+/// green for up and red for down.
+class _KpiCaption extends StatelessWidget {
+  final String text;
+  const _KpiCaption(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = text.trimLeft();
+    Color? tone;
+    if (trimmed.startsWith('▲') || trimmed.startsWith('+')) {
+      tone = AppDesign.amountGreen;
+    } else if (trimmed.startsWith('▼') || trimmed.startsWith('-')) {
+      tone = AppDesign.amountRed;
+    }
+    return Text(
+      text,
+      maxLines: 2,
+      softWrap: true,
+      style: DataTypography.caption.copyWith(
+        color: tone ?? AppDesign.textMuted,
+        fontWeight: tone != null ? FontWeight.w600 : FontWeight.w400,
+      ),
     );
   }
 }
@@ -132,10 +174,7 @@ class KpiGrid extends StatelessWidget {
           }
           if (rows.isNotEmpty) rows.add(SizedBox(height: runSpacing));
           rows.add(
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: cells,
-            ),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: cells),
           );
         }
         return Column(

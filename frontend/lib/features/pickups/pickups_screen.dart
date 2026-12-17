@@ -9,6 +9,8 @@ import '../../core/printing/print_document.dart';
 import '../../core/printing/templates/pickup_slip_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Launches the swap checkout for [order]: the owner confirms the refund on
 /// the pickups screen, then this callback opens the sale form in swap mode
@@ -76,7 +78,7 @@ class _PickupsScreenState extends State<PickupsScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = '$e';
+        _error = friendlyError(e);
       });
     }
   }
@@ -85,14 +87,7 @@ class _PickupsScreenState extends State<PickupsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: AppDesign.bg,
-        foregroundColor: AppDesign.textHi,
-        title: const Text(
-          'Pickups',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-        ),
-      ),
+      appBar: const AppTopBar(title: 'Pickups'),
       body: Column(
         children: [
           Padding(
@@ -249,7 +244,7 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = '$e';
+          _error = friendlyError(e);
         });
       }
     }
@@ -373,7 +368,7 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = '$e';
+          _error = friendlyError(e);
         });
       }
     }
@@ -464,7 +459,7 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = '$e';
+          _error = friendlyError(e);
         });
       }
     }
@@ -520,13 +515,8 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
         owner && widget.swapLauncher != null && widget.order.customerId != null;
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: AppDesign.bg,
-        foregroundColor: AppDesign.textHi,
-        title: Text(
-          widget.order.receiptNumber,
-          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-        ),
+      appBar: AppTopBar(
+        title: widget.order.receiptNumber,
         actions: [
           PrintActions(
             tooltip: 'Print slip',

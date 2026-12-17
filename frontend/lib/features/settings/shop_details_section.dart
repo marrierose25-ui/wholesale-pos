@@ -6,6 +6,7 @@ import 'package:pos_core/pos_core.dart' show ShopProfile;
 import '../../core/backend/app_backend.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/utils/shop_logo_picker.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 
 /// Owner-only "Shop details" section: optional header printed on documents.
 class ShopDetailsSection extends StatefulWidget {
@@ -75,7 +76,7 @@ class _ShopDetailsSectionState extends State<ShopDetailsSection> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+        SnackBar(content: Text(friendlyError(e))),
       );
     }
   }
@@ -104,7 +105,7 @@ class _ShopDetailsSectionState extends State<ShopDetailsSection> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+        SnackBar(content: Text(friendlyError(e))),
       );
     } finally {
       if (mounted) setState(() => _saving = false);

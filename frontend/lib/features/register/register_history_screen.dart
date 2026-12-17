@@ -10,6 +10,7 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../dashboard/sales_by_day_screen.dart';
 import 'cash_history_screen.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 
 /// The single Register History view, opened from the Register screen's one
 /// "Register History" button: every cash movement grouped by day, newest
@@ -119,7 +120,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _error = e.toString().replaceAll('Exception: ', '');
+        _error = friendlyError(e);
       });
     }
   }

@@ -5,6 +5,8 @@ import 'package:pos_core/inventory.dart';
 
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Owner-only view for cloud-rejected inventory movements. Acknowledging a
 /// conflict records an operator decision; it never changes stock.
@@ -120,7 +122,7 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          _error = error.toString();
+          _error = friendlyError(error);
           _loading = false;
         });
       }
@@ -243,7 +245,7 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
       final remaining = await widget.repository.listConflicts();
       if (mounted) setState(() => _conflicts = remaining);
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = friendlyError(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -253,12 +255,13 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: const Text('Inventory sync conflicts'),
+      appBar: AppTopBar(
+        title: 'Inventory sync conflicts',
         actions: [
-          IconButton(
-            onPressed: _busy || _loading ? null : _load,
-            icon: const Icon(CupertinoIcons.refresh),
+          RoundIconButton(
+            onTap: _busy || _loading ? null : _load,
+            icon: CupertinoIcons.refresh,
+            tooltip: 'Refresh',
           ),
         ],
       ),

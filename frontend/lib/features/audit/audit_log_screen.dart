@@ -8,6 +8,7 @@ import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../dashboard/sales_by_day_screen.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Audit history grouped by day, newest first — the same two-level drill-down
 /// the Sales and Register histories use. Level 1 lists the days; tapping one
@@ -265,10 +266,11 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
               ),
               const SliverToBoxAdapter(child: SizedBox(height: 6)),
               SliverToBoxAdapter(
-                child: PillTabBar(
-                  tabs: _categoryLabels,
+                child: AppPillBar(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  items: [for (final label in _categoryLabels) AppPillItem(label)],
                   selectedIndex: _category,
-                  onSelected: (i) => setState(() {
+                  onSelect: (i) => setState(() {
                     _category = i;
                     _rebuildDays();
                   }),
@@ -395,7 +397,7 @@ class AuditDayScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(title: Text(SalesByDayScreen.formatDay(day))),
+      appBar: AppTopBar(title: SalesByDayScreen.formatDay(day)),
       body: AppBackground(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),

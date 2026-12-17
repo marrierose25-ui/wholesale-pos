@@ -59,6 +59,36 @@ class AppDesign {
   static Color get chipText => _p.chipText;
   static Color get selectedFill => _p.selectedFill;
 
+  // ---- Round 3 tokens (shared UI kit look) -----------------------------
+  static Color get screenBg => _p.screenBg;
+  static Color get cardBorder => _p.cardBorder;
+  static Color get fieldBorder => _p.fieldBorder;
+  static Color get fieldFill => _p.fieldFill;
+  static Color get hairline => _p.hairline;
+  static Color get headerTint => _p.headerTint;
+  static Color get textStrong => _p.textStrong;
+  static Color get textMuted => _p.textMuted;
+  static Color get textSecondary => _p.textSecondary;
+
+  // Status chip pairs (fill / text).
+  static Color get chipGreenFill => _p.chipGreenFill;
+  static Color get chipGreenText => _p.chipGreenText;
+  static Color get chipBlueFill => _p.chipBlueFill;
+  static Color get chipBlueText => _p.chipBlueText;
+  static Color get chipAmberFill => _p.chipAmberFill;
+  static Color get chipAmberText => _p.chipAmberText;
+  static Color get chipRedFill => _p.chipRedFill;
+  static Color get chipRedText => _p.chipRedText;
+  static Color get chipGreyFill => _p.chipGreyFill;
+  static Color get chipGreyText => _p.chipGreyText;
+  static Color get chipPurpleFill => _p.chipPurpleFill;
+  static Color get chipPurpleText => _p.chipPurpleText;
+
+  // Money tones.
+  static Color get amountGreen => _p.amountGreen;
+  static Color get amountAmber => _p.amountAmber;
+  static Color get amountRed => _p.amountRed;
+
   // ---- Brand accent + semantic colours ---------------------------------
   // Primary action green (FAB, Finish/Next, totals, add-actions) — the
   // inventory look's action colour, per owner decision D1.
@@ -104,6 +134,32 @@ class AppDesign {
   static const double radiusCardSm = 8;
   static const double radiusPill = 999;
   static const double radiusButton = 100;
+
+  // Round 3 metrics.
+  static const double cardRadius = 14;
+  static const double fieldHeight = 46;
+  static const double fieldRadius = 12;
+  static const double pillHeight = 38;
+  static const double pillRadius = 19;
+  static const double roundIconButtonSize = 40;
+
+  /// Round 3 card elevation: `0 1 3 rgba(16,24,40,.06)`.
+  static List<BoxShadow> get softCardShadow => [
+    BoxShadow(
+      color: const Color(0xFF101828).withValues(alpha: isDark ? 0.30 : 0.06),
+      blurRadius: 3,
+      offset: const Offset(0, 1),
+    ),
+  ];
+
+  /// Soft elevation used by pills and round icon buttons.
+  static List<BoxShadow> get pillShadow => [
+    BoxShadow(
+      color: const Color(0xFF101828).withValues(alpha: isDark ? 0.30 : 0.08),
+      blurRadius: 4,
+      offset: const Offset(0, 1),
+    ),
+  ];
 
   /// iOS inset-grouped list corner radius (~10pt continuous).
   static const double radiusGrouped = 10;
@@ -297,6 +353,30 @@ class AppPalette {
   final Color chipEdge;
   final Color chipText;
   final Color selectedFill;
+  final Color screenBg;
+  final Color cardBorder;
+  final Color fieldBorder;
+  final Color fieldFill;
+  final Color hairline;
+  final Color headerTint;
+  final Color textStrong;
+  final Color textMuted;
+  final Color textSecondary;
+  final Color chipGreenFill;
+  final Color chipGreenText;
+  final Color chipBlueFill;
+  final Color chipBlueText;
+  final Color chipAmberFill;
+  final Color chipAmberText;
+  final Color chipRedFill;
+  final Color chipRedText;
+  final Color chipGreyFill;
+  final Color chipGreyText;
+  final Color chipPurpleFill;
+  final Color chipPurpleText;
+  final Color amountGreen;
+  final Color amountAmber;
+  final Color amountRed;
   final List<Color> aurora;
 
   const AppPalette({
@@ -323,6 +403,30 @@ class AppPalette {
     required this.chipEdge,
     required this.chipText,
     required this.selectedFill,
+    required this.screenBg,
+    required this.cardBorder,
+    required this.fieldBorder,
+    required this.fieldFill,
+    required this.hairline,
+    required this.headerTint,
+    required this.textStrong,
+    required this.textMuted,
+    required this.textSecondary,
+    required this.chipGreenFill,
+    required this.chipGreenText,
+    required this.chipBlueFill,
+    required this.chipBlueText,
+    required this.chipAmberFill,
+    required this.chipAmberText,
+    required this.chipRedFill,
+    required this.chipRedText,
+    required this.chipGreyFill,
+    required this.chipGreyText,
+    required this.chipPurpleFill,
+    required this.chipPurpleText,
+    required this.amountGreen,
+    required this.amountAmber,
+    required this.amountRed,
     required this.aurora,
   });
 }
@@ -353,6 +457,30 @@ const AppPalette _darkPalette = AppPalette(
   chipEdge: Color(0xFF2E6B47),
   chipText: Color(0xFF5BD694),
   selectedFill: Color(0xFF1E3A2C),
+  screenBg: Color(0xFF000000),
+  cardBorder: Color(0x1FFFFFFF),
+  fieldBorder: Color(0x29FFFFFF),
+  fieldFill: Color(0xFF1C1C1E),
+  hairline: Color(0x14FFFFFF),
+  headerTint: Color(0xFF1A2230),
+  textStrong: Color(0xFFFFFFFF),
+  textMuted: Color(0x99EBEBF5),
+  textSecondary: Color(0xFFB4BCC8),
+  chipGreenFill: Color(0xFF1E4630),
+  chipGreenText: Color(0xFF5BD694),
+  chipBlueFill: Color(0xFF1E3A5F),
+  chipBlueText: Color(0xFF8AB8FF),
+  chipAmberFill: Color(0xFF4A3410),
+  chipAmberText: Color(0xFFF5C26B),
+  chipRedFill: Color(0xFF4A1F1C),
+  chipRedText: Color(0xFFF97066),
+  chipGreyFill: Color(0xFF2C2C2E),
+  chipGreyText: Color(0xFFD0D5DD),
+  chipPurpleFill: Color(0xFF33265E),
+  chipPurpleText: Color(0xFFB692F6),
+  amountGreen: Color(0xFF1E9E5A),
+  amountAmber: Color(0xFFF79009),
+  amountRed: Color(0xFFF04438),
   aurora: [Color(0xFF000000), Color(0xFF000000), Color(0xFF000000)],
 );
 
@@ -380,6 +508,30 @@ const AppPalette _lightPalette = AppPalette(
   chipEdge: Color(0xFFB7E4C7),
   chipText: Color(0xFF1E7A46),
   selectedFill: Color(0xFFE3F3E8), // selected category row
+  screenBg: Color(0xFFF4F6F8),
+  cardBorder: Color(0xFFE6E9EE),
+  fieldBorder: Color(0xFFE2E6EB),
+  fieldFill: Color(0xFFF9FAFB),
+  hairline: Color(0xFFF2F4F7),
+  headerTint: Color(0xFFF3F7FD),
+  textStrong: Color(0xFF101828),
+  textMuted: Color(0xFF667085),
+  textSecondary: Color(0xFF475467),
+  chipGreenFill: Color(0xFFE7F6EE),
+  chipGreenText: Color(0xFF0F7A43),
+  chipBlueFill: Color(0xFFE8F0FC),
+  chipBlueText: Color(0xFF1A56A8),
+  chipAmberFill: Color(0xFFFEF0C7),
+  chipAmberText: Color(0xFF93370D),
+  chipRedFill: Color(0xFFFEE4E2),
+  chipRedText: Color(0xFFB42318),
+  chipGreyFill: Color(0xFFEEF0F3),
+  chipGreyText: Color(0xFF344054),
+  chipPurpleFill: Color(0xFFF0EBFF),
+  chipPurpleText: Color(0xFF5925DC),
+  amountGreen: Color(0xFF1E9E5A),
+  amountAmber: Color(0xFFB54708),
+  amountRed: Color(0xFFB42318),
   aurora: [Color(0xFFFAFAFA), Color(0xFFFAFAFA), Color(0xFFFAFAFA)],
 );
 
@@ -1454,7 +1606,8 @@ class _AnchoredOptionsPanelState<T> extends State<AnchoredOptionsPanel<T>> {
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                             color:
-                                                option.color ?? AppDesign.textHi,
+                                                option.color ??
+                                                AppDesign.textHi,
                                             fontSize: 13,
                                             fontWeight: FontWeight.w600,
                                           ),

@@ -6,6 +6,8 @@ import 'package:pos_core/pos_core.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import 'bulk_order_editor_screen.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// F2 Bulk orders desk. Lists every order under five views — Open, To take,
 /// Unpaid, Done, Cancelled — with search by customer, phone or order number.
@@ -89,7 +91,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        _error = friendlyError(e);
         _loading = false;
       });
     }
@@ -177,11 +179,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen> {
     final orders = _visible;
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: const Text('Bulk orders'),
-        backgroundColor: AppDesign.bg,
-        foregroundColor: AppDesign.textHi,
-      ),
+      appBar: const AppTopBar(title: 'Bulk orders'),
       floatingActionButton: _canEnter
           ? FloatingActionButton.extended(
               onPressed: () => _openEditor(),
@@ -206,10 +204,10 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-            child: PillTabBar(
-              tabs: _tabs,
+            child: AppPillBar(
+              items: [for (final tab in _tabs) AppPillItem(tab)],
               selectedIndex: _tab,
-              onSelected: (i) => setState(() => _tab = i),
+              onSelect: (i) => setState(() => _tab = i),
             ),
           ),
           if (_error != null)

@@ -13,6 +13,8 @@ import 'package:pos_core/inventory.dart';
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/utils/proof_photo_codec.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Two-step product creation wizard per the reference UI spec.
 ///
@@ -686,7 +688,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError(e))));
     }
   }
 
@@ -838,7 +840,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       setState(() {
         _saving = false;
         _step2Error = _createdProductId == null
-            ? '$error'
+            ? friendlyError(error)
             : 'Product and opening stock are saved. Photo upload failed: $error. Press Done again to retry photos without creating a duplicate.';
       });
     }
@@ -868,23 +870,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       },
       child: Scaffold(
         backgroundColor: AppDesign.bg,
-        appBar: AppBar(
-          backgroundColor: AppDesign.bgElevated,
-          elevation: 0,
-          leading: IconButton(
-            icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
-            onPressed: _handleBack,
-          ),
-          title: Text(
-            _titles[_step],
-            style: TextStyle(
-              color: AppDesign.textHi,
-              fontSize: 16.5,
-              fontWeight: FontWeight.w600,
-              fontFamily: AppDesign.fontBody,
-            ),
-          ),
-          centerTitle: true,
+        appBar: AppTopBar(
+          title: _titles[_step],
+          onBack: _handleBack,
         ),
         body: SafeArea(
           child: Column(

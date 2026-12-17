@@ -1,0 +1,110 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:pos_contracts/pos_contracts.dart';
+
+import '../theme/ui_kit/status_chip.dart';
+
+/// How the total on a [HistoryCard] is coloured.
+enum HistoryTotalTone { green, amber, red, greyStruck }
+
+/// One item line shown inside a history card.
+class HistoryLine {
+  final String label;
+  final String qtyText;
+  final int? amountMinor;
+
+  const HistoryLine({
+    required this.label,
+    required this.qtyText,
+    this.amountMinor,
+  });
+}
+
+/// Pure data for one history entry (sale, bulk order, pickup, shift…).
+class HistoryEntry {
+  final String id;
+  final String partyName;
+  final String partyInitial;
+  final String partySub;
+  final String docNo;
+  final DateTime time;
+  final List<HistoryLine> lines;
+  final List<StatusChipData> chips;
+  final int? totalMinor;
+  final HistoryTotalTone totalTone;
+
+  /// Red line under the footer (e.g. "Voided by owner: wrong item").
+  final String? voidNote;
+
+  /// Optional header tint override; defaults to `AppDesign.headerTint`.
+  final Color? headerTint;
+
+  /// Lower-cased party + phone + docNo + items for local search.
+  final String searchText;
+
+  /// Keys matched by the filter pills.
+  final Set<String> filterKeys;
+
+  /// Addis calendar day used for grouping.
+  final DateTime day;
+
+  const HistoryEntry({
+    required this.id,
+    required this.partyName,
+    required this.partyInitial,
+    required this.partySub,
+    required this.docNo,
+    required this.time,
+    this.lines = const [],
+    this.chips = const [],
+    this.totalMinor,
+    this.totalTone = HistoryTotalTone.green,
+    this.voidNote,
+    this.headerTint,
+    required this.searchText,
+    this.filterKeys = const {},
+    required this.day,
+  });
+
+  bool get isVoided =>
+      totalTone == HistoryTotalTone.greyStruck || voidNote != null;
+}
+
+enum HistorySummaryTone { normal, green, amber, red }
+
+class HistorySummaryItem {
+  final String label;
+  final String valueText;
+  final HistorySummaryTone tone;
+
+  const HistorySummaryItem(
+    this.label,
+    this.valueText, {
+    this.tone = HistorySummaryTone.normal,
+  });
+}
+
+/// The summary line under the search box.
+class HistorySummary {
+  final List<HistorySummaryItem> items;
+
+  const HistorySummary(this.items);
+}
+
+/// One filter pill in a history screen.
+class HistoryFilter {
+  final String key;
+  final String label;
+
+  const HistoryFilter(this.key, this.label);
+}
+
+/// Data + preview seam each history screen implements.
+abstract class HistorySource {
+  Future<List<HistoryEntry>> load(DateRange range);
+
+  List<HistoryFilter> get filters;
+
+  HistorySummary summarize(List<HistoryEntry> visible);
+
+  Future<void> open(BuildContext context, HistoryEntry entry);
+}
