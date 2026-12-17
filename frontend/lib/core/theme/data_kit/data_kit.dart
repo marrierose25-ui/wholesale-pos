@@ -17,6 +17,5 @@ export 'history_table.dart';
 export 'kpi_tile.dart';
 export 'period.dart';
 export 'period_button.dart';
-export 'pill_tab_bar.dart';
 export 'section_card.dart';
 export 'typography.dart';

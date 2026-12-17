@@ -1,6 +1,54 @@
 /// Translates any thrown error into a short, plain sentence a cashier can
 /// read. Raw exception types, stack text, SQL and HTTP noise never reach the
 /// screen.
+const _networkMarkers = <String>[
+  'SocketException',
+  'TimeoutException',
+  'ClientException',
+  'HttpException',
+  'HandshakeException',
+  'Failed host lookup',
+  'Connection refused',
+  'Connection reset',
+  'timed out',
+  'Network is unreachable',
+  'XMLHttpRequest error',
+];
+
+const _serverMarkers = <String>[
+  'PostgrestException',
+  'PostgREST',
+  'CloudApiException',
+  'statusCode',
+  'status code',
+  'HTTP 4',
+  'HTTP 5',
+];
+
+const _databaseMarkers = <String>[
+  'Sqflite',
+  'DatabaseException',
+  'sqlite',
+  'SQLITE',
+  'SQL',
+];
+
+const _plainTextBlockedMarkers = <String>[
+  ..._networkMarkers,
+  ..._serverMarkers,
+  ..._databaseMarkers,
+  'Error:',
+  'Exception:',
+  'Instance of',
+  '#0',
+  'at ',
+  '{',
+  '}',
+  '(',
+  ')',
+  'null',
+];
+
 String friendlyError(Object error) {
   final raw = error.toString().trim();
   final type = error.runtimeType.toString();
@@ -35,49 +83,40 @@ String friendlyError(Object error) {
     return 'Something went wrong. Nothing was saved.';
   }
 
-  // 7. Anything technical or unknown never leaks its text.
+  // 7. Plain sentences are safe to show; technical text is not.
+  if (_isPlainSentence(message)) return message;
   return 'Something went wrong. Nothing was saved.';
 }
 
+bool _isPlainSentence(String message) {
+  if (message.isEmpty || message.length > 160) return false;
+  if (message.contains('\n') || message.contains('\r')) return false;
+  final first = message.codeUnitAt(0);
+  if (first < 65 || first > 90) return false;
+
+  final lowered = message.toLowerCase();
+  for (final marker in _plainTextBlockedMarkers) {
+    if (lowered.contains(marker.toLowerCase())) return false;
+  }
+  return true;
+}
+
 bool _isNetworkError(String type, String message) {
-  const markers = [
-    'SocketException',
-    'TimeoutException',
-    'ClientException',
-    'HttpException',
-    'HandshakeException',
-    'Failed host lookup',
-    'Connection refused',
-    'Connection reset',
-    'timed out',
-    'Network is unreachable',
-    'XMLHttpRequest error',
-  ];
-  for (final marker in markers) {
+  for (final marker in _networkMarkers) {
     if (type.contains(marker) || message.contains(marker)) return true;
   }
   return false;
 }
 
 bool _isServerError(String type, String message) {
-  const markers = [
-    'PostgrestException',
-    'PostgREST',
-    'CloudApiException',
-    'statusCode',
-    'status code',
-    'HTTP 4',
-    'HTTP 5',
-  ];
-  for (final marker in markers) {
+  for (final marker in _serverMarkers) {
     if (type.contains(marker) || message.contains(marker)) return true;
   }
   return false;
 }
 
 bool _isDatabaseError(String type, String message) {
-  const markers = ['Sqflite', 'DatabaseException', 'sqlite', 'SQLITE', 'SQL'];
-  for (final marker in markers) {
+  for (final marker in _databaseMarkers) {
     if (type.contains(marker) || message.contains(marker)) return true;
   }
   return false;
@@ -96,9 +135,11 @@ String? _matchDynamic(String message) {
   if (message.startsWith('Unknown unit for product')) {
     return 'That unit is not available for one of the products.';
   }
-  // "Not enough stock in <store>."
+  // "Not enough stock in <store>." Keep the store name.
   if (message.startsWith('Not enough stock in ')) {
-    return 'There is not enough stock in that store.';
+    return _isPlainSentence(message)
+        ? message
+        : 'There is not enough stock in that store.';
   }
   // "Repayment exceeds the outstanding balance of <amount>."
   if (message.startsWith('Repayment exceeds the outstanding balance of ')) {

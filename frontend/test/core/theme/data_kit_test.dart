@@ -1,11 +1,11 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 void main() {
   tearDown(() => AppDesign.setMode(Brightness.dark));
@@ -22,10 +22,7 @@ void main() {
       DateTime? customStart,
       DateTime? customEnd,
     }) {
-      final controller = PeriodController(
-        preset: preset,
-        clock: () => now,
-      );
+      final controller = PeriodController(preset: preset, clock: () => now);
       if (customStart != null && customEnd != null) {
         controller.selectCustom(customStart, customEnd);
       }
@@ -73,10 +70,7 @@ void main() {
     });
 
     test('last month crosses a year edge', () {
-      final month = rangeFor(
-        DataPeriodPreset.lastMonth,
-        DateTime(2026, 1, 15),
-      );
+      final month = rangeFor(DataPeriodPreset.lastMonth, DateTime(2026, 1, 15));
       expect(month.start, DateTime(2025, 12, 1));
       expect(month.end, DateTime(2026, 1, 1));
     });
@@ -89,10 +83,7 @@ void main() {
       expect(normal.start, DateTime(2026, 2, 1));
       expect(normal.end, DateTime(2026, 3, 1));
 
-      final leap = rangeFor(
-        DataPeriodPreset.lastMonth,
-        DateTime(2028, 3, 31),
-      );
+      final leap = rangeFor(DataPeriodPreset.lastMonth, DateTime(2028, 3, 31));
       expect(leap.start, DateTime(2028, 2, 1));
       expect(leap.end, DateTime(2028, 3, 1));
     });
@@ -120,9 +111,7 @@ void main() {
     });
 
     test('selecting a period notifies listeners and updates the label', () {
-      final controller = PeriodController(
-        clock: () => DateTime(2026, 3, 1),
-      );
+      final controller = PeriodController(clock: () => DateTime(2026, 3, 1));
       addTearDown(controller.dispose);
       var notifications = 0;
       controller.addListener(() => notifications += 1);
@@ -147,11 +136,7 @@ void main() {
       addTearDown(controller.dispose);
 
       await tester.pumpWidget(
-        host(
-          Center(
-            child: PeriodButton(controller: controller),
-          ),
-        ),
+        host(Center(child: PeriodButton(controller: controller))),
       );
       await tester.tap(find.byType(PeriodButton));
       await tester.pumpAndSettle();
@@ -197,138 +182,6 @@ void main() {
       expect(controller.isCustom, isTrue);
       expect(controller.range.start, DateTime(2026, 1, 30));
       expect(controller.range.end, DateTime(2026, 2, 3));
-    });
-  });
-
-  group('PillTabBar', () {
-    testWidgets('selected pill uses the primary fill and taps report', (
-      tester,
-    ) async {
-      var selected = 0;
-      await tester.pumpWidget(
-        host(
-          StatefulBuilder(
-            builder: (context, setState) => PillTabBar(
-              tabs: const ['Sales', 'Purchases', 'Inventory'],
-              selectedIndex: selected,
-              onSelected: (i) => setState(() => selected = i),
-            ),
-          ),
-        ),
-      );
-
-      Container pill(int index) => tester.widget<Container>(
-        find.byKey(ValueKey('data-kit-pill-$index')),
-      );
-      final first = pill(0).decoration! as BoxDecoration;
-      final second = pill(1).decoration! as BoxDecoration;
-      expect(first.color, AppDesign.primary);
-      expect(second.color, isNot(AppDesign.primary));
-
-      await tester.tap(find.text('Purchases'));
-      await tester.pumpAndSettle();
-      expect(selected, 1);
-      expect((pill(1).decoration! as BoxDecoration).color, AppDesign.primary);
-      expect((pill(0).decoration! as BoxDecoration).color, isNot(AppDesign.primary));
-    });
-
-    testWidgets('exposes button + selected semantics', (tester) async {
-      final handle = tester.ensureSemantics();
-      await tester.pumpWidget(
-        host(
-          PillTabBar(
-            tabs: const ['Sales', 'Purchases'],
-            selectedIndex: 0,
-            onSelected: (_) {},
-          ),
-        ),
-      );
-      expect(
-        tester.getSemantics(find.byKey(const ValueKey('data-kit-pill-sem-0'))),
-        isSemantics(
-          label: 'Sales',
-          isButton: true,
-          isSelected: true,
-          hasTapAction: true,
-        ),
-      );
-      expect(
-        tester.getSemantics(find.byKey(const ValueKey('data-kit-pill-sem-1'))),
-        isSemantics(
-          label: 'Purchases',
-          isButton: true,
-          isSelected: false,
-          hasTapAction: true,
-        ),
-      );
-      handle.dispose();
-    });
-
-    testWidgets('keeps its horizontal scroll position across rebuilds', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(360, 640);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.reset);
-
-      var selected = 0;
-      late StateSetter rebuild;
-      await tester.pumpWidget(
-        host(
-          StatefulBuilder(
-            builder: (context, setState) {
-              rebuild = setState;
-              return PillTabBar(
-                tabs: const [
-                  'Sales',
-                  'Purchases',
-                  'Inventory',
-                  'Profit & Loss',
-                  'Credit',
-                  'Bulk orders',
-                  'Stock losses',
-                ],
-                selectedIndex: selected,
-                onSelected: (i) => setState(() => selected = i),
-              );
-            },
-          ),
-        ),
-      );
-
-      final scrollable = find.descendant(
-        of: find.byType(PillTabBar),
-        matching: find.byType(Scrollable),
-      );
-      await tester.drag(scrollable, const Offset(-220, 0));
-      await tester.pumpAndSettle();
-      final before = tester.state<ScrollableState>(scrollable).position.pixels;
-      expect(before, greaterThan(0));
-
-      rebuild(() => selected = 2);
-      await tester.pump();
-      final after = tester.state<ScrollableState>(scrollable).position.pixels;
-      expect(after, before);
-    });
-
-    testWidgets('keyboard activation selects a focused pill', (tester) async {
-      var selected = -1;
-      await tester.pumpWidget(
-        host(
-          StatefulBuilder(
-            builder: (context, setState) => PillTabBar(
-              tabs: const ['Sales', 'Purchases'],
-              selectedIndex: selected,
-              onSelected: (i) => setState(() => selected = i),
-            ),
-          ),
-        ),
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(selected, 0);
     });
   });
 
@@ -456,10 +309,7 @@ void main() {
                 columns: const ['Value'],
                 rows: [
                   for (var i = 0; i < 40; i++)
-                    DataListRow(
-                      primary: 'Row $i',
-                      values: ['$i'],
-                    ),
+                    DataListRow(primary: 'Row $i', values: ['$i']),
                 ],
               ),
             ),
@@ -478,9 +328,7 @@ void main() {
       );
       expect(find.text('Row 39'), findsOneWidget);
 
-      await tester.pumpWidget(
-        host(const EmptyState('No sales yet')),
-      );
+      await tester.pumpWidget(host(const EmptyState('No sales yet')));
       expect(find.text('No sales yet'), findsOneWidget);
       expect(find.byType(Icon), findsNothing);
     });
@@ -489,14 +337,7 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(
-        host(
-          const Column(
-            children: [
-              AmountText(123456),
-              AmountText(-500),
-            ],
-          ),
-        ),
+        host(const Column(children: [AmountText(123456), AmountText(-500)])),
       );
       final positive = tester.widget<Text>(find.text('1,234.56 Br'));
       expect(positive.style?.color, isNot(AppDesign.danger));
@@ -512,12 +353,7 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(
-        host(
-          const SectionCard(
-            title: 'Top items',
-            child: Text('Body'),
-          ),
-        ),
+        host(const SectionCard(title: 'Top items', child: Text('Body'))),
       );
       expect(find.text('Top items'), findsOneWidget);
       expect(find.text('Body'), findsOneWidget);
@@ -558,16 +394,16 @@ void main() {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      PillTabBar(
-                        tabs: const [
-                          'Sales',
-                          'Purchases',
-                          'Inventory',
-                          'Profit & Loss',
-                          'Credit',
+                      AppPillBar(
+                        items: const [
+                          AppPillItem('Sales'),
+                          AppPillItem('Purchases'),
+                          AppPillItem('Inventory'),
+                          AppPillItem('Profit & Loss'),
+                          AppPillItem('Credit'),
                         ],
                         selectedIndex: 0,
-                        onSelected: (_) {},
+                        onSelect: (_) {},
                       ),
                       const SizedBox(height: 12),
                       KpiGrid(

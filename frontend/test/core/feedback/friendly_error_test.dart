@@ -18,6 +18,12 @@ class _FakePostgrestException implements Exception {
       'PostgrestException(message: permission denied, code: 42501)';
 }
 
+class _FakeTechnicalException implements Exception {
+  @override
+  String toString() =>
+      'SqfliteException(SELECT * FROM sales; SQL error; Instance of _TypeError)';
+}
+
 void main() {
   test('strips the Exception prefix and maps known messages', () {
     const cases = <String, String>{
@@ -45,10 +51,28 @@ void main() {
     expect(result, 'That is more than what is still waiting.');
   });
 
-  test('never shows "Exception: X" for unknown errors', () {
-    final result = friendlyError(Exception('X'));
+  test('never shows technical text for unknown errors', () {
+    final result = friendlyError(Exception('Error: X'));
     expect(result, isNot(contains('Exception')));
     expect(result, 'Something went wrong. Nothing was saved.');
+  });
+
+  test('plain sentences pass through with the reason intact', () {
+    expect(
+      friendlyError(Exception('Enter a valid amount.')),
+      'Enter a valid amount.',
+    );
+    expect(
+      friendlyError(Exception('Not enough stock in megazen.')),
+      'Not enough stock in megazen.',
+    );
+  });
+
+  test('SQL text with a type marker still gets the generic fallback', () {
+    expect(
+      friendlyError(_FakeTechnicalException()),
+      'Something went wrong. Nothing was saved.',
+    );
   });
 
   test('database, socket, type and server errors use plain fallbacks', () {
