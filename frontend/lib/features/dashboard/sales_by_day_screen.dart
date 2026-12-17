@@ -25,6 +25,7 @@ class SalesByDayScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User currentUser;
   final PickupRepository? pickupRepository;
+  final CreditRepository? creditRepository;
 
   /// Fires after a sale is voided so the shell can refresh its other screens.
   final VoidCallback? onSaleVoided;
@@ -34,6 +35,7 @@ class SalesByDayScreen extends StatefulWidget {
     required this.saleRepository,
     required this.currentUser,
     this.pickupRepository,
+    this.creditRepository,
     this.onSaleVoided,
   });
 
@@ -316,6 +318,7 @@ class SalesByDayScreenState extends State<SalesByDayScreen> {
           saleRepository: widget.saleRepository,
           currentUser: widget.currentUser,
           pickupRepository: widget.pickupRepository,
+          creditRepository: widget.creditRepository,
           day: group.day,
           sales: group.sales,
           onVoided: () {
@@ -453,6 +456,7 @@ class DaySalesScreen extends StatelessWidget {
   final SaleRepository saleRepository;
   final User currentUser;
   final PickupRepository? pickupRepository;
+  final CreditRepository? creditRepository;
   final DateTime day;
   final List<Sale> sales;
   final VoidCallback? onVoided;
@@ -462,6 +466,7 @@ class DaySalesScreen extends StatelessWidget {
     required this.saleRepository,
     required this.currentUser,
     this.pickupRepository,
+    this.creditRepository,
     required this.day,
     required this.sales,
     this.onVoided,
@@ -513,6 +518,7 @@ class DaySalesScreen extends StatelessWidget {
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
                 child: HistoryTable(
+                  printTitle: 'Sales by day',
                   columns: const [
                     'No.',
                     'Receipt',
@@ -539,17 +545,13 @@ class DaySalesScreen extends StatelessWidget {
                               ? '—'
                               : '${ordered[i].items.first.productNameSnapshot}'
                                     '${ordered[i].items.length > 1 ? ' +${ordered[i].items.length - 1}' : ''}',
-                          SaleTender.describe(
-                            ordered[i].paymentMethod,
-                            [
-                              for (final p in ordered[i].payments)
-                                (
-                                  method: p.method,
-                                  amountMinorUnits: p.amountMinorUnits,
-                                ),
-                            ],
-                            short: true,
-                          ),
+                          SaleTender.describe(ordered[i].paymentMethod, [
+                            for (final p in ordered[i].payments)
+                              (
+                                method: p.method,
+                                amountMinorUnits: p.amountMinorUnits,
+                              ),
+                          ], short: true),
                           MoneyUtils.formatBr(ordered[i].totalMinorUnits),
                         ],
                         onTap: () => showSaleDetails(
@@ -558,6 +560,7 @@ class DaySalesScreen extends StatelessWidget {
                           repository: saleRepository,
                           currentUser: currentUser,
                           pickups: pickupRepository,
+                          creditRepository: creditRepository,
                           onChanged: onVoided,
                         ),
                       ),
@@ -642,14 +645,10 @@ class SaleLedgerRow extends StatelessWidget {
   /// CR-13: a MIXED sale is not "Cash" — it collects part of the bill in the
   /// drawer, part into the bank, and leaves the rest on credit. Name each
   /// tender with its amount so the row agrees with the drawer total.
-  String get _methodLabel => SaleTender.describe(
-    sale.paymentMethod,
-    [
-      for (final p in sale.payments)
-        (method: p.method, amountMinorUnits: p.amountMinorUnits),
-    ],
-    short: true,
-  );
+  String get _methodLabel => SaleTender.describe(sale.paymentMethod, [
+    for (final p in sale.payments)
+      (method: p.method, amountMinorUnits: p.amountMinorUnits),
+  ], short: true);
 
   @override
   Widget build(BuildContext context) {

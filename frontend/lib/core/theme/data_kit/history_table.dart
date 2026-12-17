@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../printing/print_actions.dart';
+import '../../printing/print_document.dart';
+import '../../printing/print_table.dart';
 import '../app_design.dart';
 
 class HistoryTableRow {
@@ -23,12 +26,16 @@ class HistoryTable extends StatelessWidget {
   /// Optional per-column widths. Missing entries fall back to [columnWidth].
   final List<double>? columnWidths;
 
+  /// Title used when this table is printed.
+  final String printTitle;
+
   const HistoryTable({
     super.key,
     required this.columns,
     required this.rows,
     this.columnWidth = 110,
     this.columnWidths,
+    this.printTitle = 'History',
   });
 
   double _widthFor(int index) => columnWidths != null && index < columnWidths!.length
@@ -44,7 +51,9 @@ class HistoryTable extends StatelessWidget {
           0,
           (sum, width) => sum + width,
         ) +
-        trailingWidth;
+        trailingWidth +
+        // Room for the header's PrintActions button.
+        48;
 
     Widget buildCells(List<String> cells, {bool header = false}) => Row(
       children: [
@@ -71,7 +80,21 @@ class HistoryTable extends StatelessWidget {
         color: AppDesign.panel,
         border: Border(bottom: BorderSide(color: AppDesign.stroke)),
       ),
-      child: buildCells(columns, header: true),
+      child: Row(
+        children: [
+          buildCells(columns, header: true),
+          PrintActions(
+            tooltip: 'Print',
+            fileName: printFileName(printTitle, 'table'),
+            buildDocument: () async => buildTablePrint(
+              title: printTitle,
+              header: await loadPrintHeader(),
+              headers: columns,
+              rows: [for (final row in rows) row.cells],
+            ),
+          ),
+        ],
+      ),
     );
 
     return SingleChildScrollView(

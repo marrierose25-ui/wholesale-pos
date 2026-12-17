@@ -420,3 +420,12 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/bulk_orders/bulk_orders_test.sql
+      # Phase 6 F3: shop profile get/save RPCs, owner-only save, sync apply
+      # owner gate (OWNER_AUTH_REQUIRED) and newest-wins.
+      - name: Shop profile SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/shop_profile/shop_profile_test.sql

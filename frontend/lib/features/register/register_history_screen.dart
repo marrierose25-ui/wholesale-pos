@@ -21,6 +21,7 @@ class RegisterHistoryScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User currentUser;
   final PickupRepository? pickupRepository;
+  final CreditRepository? creditRepository;
 
   const RegisterHistoryScreen({
     super.key,
@@ -28,6 +29,7 @@ class RegisterHistoryScreen extends StatefulWidget {
     required this.saleRepository,
     required this.currentUser,
     this.pickupRepository,
+    this.creditRepository,
   });
 
   @override
@@ -265,6 +267,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
         sliver: SliverToBoxAdapter(
           child: HistoryTable(
+            printTitle: 'Register history',
             columns: const [
               'No.',
               'Date',
@@ -278,32 +281,29 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
             columnWidths: const [44, 110, 120, 70, 70, 100, 100, 100],
             rows: [
               for (var i = 0; i < _shifts.length; i++)
-                HistoryTableRow(
-                  [
-                    '${i + 1}',
-                    SalesByDayScreen.formatDay(_shifts[i].openedAt),
-                    _shifts[i].cashierName ?? _shifts[i].cashierId,
-                    formatAddisTime(_shifts[i].openedAt),
-                    _shifts[i].closedAt == null
-                        ? '—'
-                        : formatAddisTime(_shifts[i].closedAt!),
-                    _shifts[i].expectedCashMinorUnits == null
-                        ? '—'
-                        : MoneyUtils.formatBr(
-                            _shifts[i].expectedCashMinorUnits!,
-                          ),
-                    _shifts[i].closingCashMinorUnits == null
-                        ? '—'
-                        : MoneyUtils.formatBr(
-                            _shifts[i].closingCashMinorUnits!,
-                          ),
-                    _shifts[i].discrepancy == null
-                        ? '—'
-                        : '${_shifts[i].discrepancy! > 0 ? '+' : _shifts[i].discrepancy! < 0 ? '-' : ''}'
-                              '${MoneyUtils.formatBr(_shifts[i].discrepancy!.abs())}',
-                  ],
-                  onTap: () => _openShift(_shifts[i]),
-                ),
+                HistoryTableRow([
+                  '${i + 1}',
+                  SalesByDayScreen.formatDay(_shifts[i].openedAt),
+                  _shifts[i].cashierName ?? _shifts[i].cashierId,
+                  formatAddisTime(_shifts[i].openedAt),
+                  _shifts[i].closedAt == null
+                      ? '—'
+                      : formatAddisTime(_shifts[i].closedAt!),
+                  _shifts[i].expectedCashMinorUnits == null
+                      ? '—'
+                      : MoneyUtils.formatBr(_shifts[i].expectedCashMinorUnits!),
+                  _shifts[i].closingCashMinorUnits == null
+                      ? '—'
+                      : MoneyUtils.formatBr(_shifts[i].closingCashMinorUnits!),
+                  _shifts[i].discrepancy == null
+                      ? '—'
+                      : '${_shifts[i].discrepancy! > 0
+                                ? '+'
+                                : _shifts[i].discrepancy! < 0
+                                ? '-'
+                                : ''}'
+                            '${MoneyUtils.formatBr(_shifts[i].discrepancy!.abs())}',
+                ], onTap: () => _openShift(_shifts[i])),
             ],
           ),
         ),
@@ -311,24 +311,36 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
     ];
   }
 
-  void _openShift(Shift shift) {
+  Future<void> _openShift(Shift shift) async {
     final t = shift.openedAt;
     final day = DateTime(t.year, t.month, t.day);
     final dayMovements = _all.where((m) {
       final mt = m.createdAt;
       return mt.year == day.year && mt.month == day.month && mt.day == day.day;
     }).toList();
+    Map<String, int> summary = const {};
+    try {
+      summary = await widget.shiftRepository.getShiftSummary(
+        shift,
+        userId: widget.currentUser.id,
+      );
+    } catch (_) {
+      summary = const {};
+    }
+    if (!mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => RegisterDayScreen(
           saleRepository: widget.saleRepository,
           pickupRepository: widget.pickupRepository,
+          creditRepository: widget.creditRepository,
           currentUser: widget.currentUser,
           day: day,
           movements: dayMovements,
+          shift: shift,
+          shiftSummary: summary,
         ),
       ),
     );
   }
 }
-

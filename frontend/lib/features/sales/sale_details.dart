@@ -2,6 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/templates/sale_receipt_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/date_formatter.dart';
@@ -20,6 +23,7 @@ Future<void> showSaleDetails({
   required SaleRepository repository,
   required User currentUser,
   PickupRepository? pickups,
+  CreditRepository? creditRepository,
   VoidCallback? onChanged,
 }) async {
   await showDialog<void>(
@@ -29,6 +33,7 @@ Future<void> showSaleDetails({
       repository: repository,
       currentUser: currentUser,
       pickups: pickups,
+      creditRepository: creditRepository,
       onChanged: onChanged,
     ),
   );
@@ -42,6 +47,7 @@ class _SaleDetailsDialog extends StatefulWidget {
   /// Collect-later ledger. When present and the sale is collect-later, each
   /// line shows its collected / waiting / cancelled quantities.
   final PickupRepository? pickups;
+  final CreditRepository? creditRepository;
   final VoidCallback? onChanged;
 
   const _SaleDetailsDialog({
@@ -49,6 +55,7 @@ class _SaleDetailsDialog extends StatefulWidget {
     required this.repository,
     required this.currentUser,
     this.pickups,
+    this.creditRepository,
     this.onChanged,
   });
 
@@ -289,6 +296,30 @@ class _SaleDetailsDialogState extends State<_SaleDetailsDialog> {
         ),
       ),
       actions: [
+        PrintActions(
+          fileName: printFileName('Sale', sale.receiptNumber, date: sale.createdAt),
+          buildDocument: () async {
+            final customerId = sale.customerId;
+            final credit = widget.creditRepository;
+            int? creditBalance;
+            if (customerId != null && credit != null) {
+              try {
+                creditBalance = await credit.customerOutstandingMinorUnits(
+                  customerId,
+                );
+              } catch (_) {
+                creditBalance = null;
+              }
+            }
+            return buildSaleReceiptPrint(
+              model: SaleReceiptModel.fromSale(
+                sale,
+                creditBalanceMinorUnits: creditBalance,
+              ),
+              header: await loadPrintHeader(),
+            );
+          },
+        ),
         if (_busy)
           const Padding(
             padding: EdgeInsets.only(right: 8),

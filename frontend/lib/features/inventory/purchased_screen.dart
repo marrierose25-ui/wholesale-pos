@@ -6,6 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/templates/purchase_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
@@ -361,6 +364,7 @@ class PurchasedScreenState extends State<PurchasedScreen> {
                         )
                       else
                         HistoryTable(
+                          printTitle: 'Purchased',
                           columns: const [
                             'No.',
                             'Date',
@@ -838,6 +842,34 @@ class _PurchasePreviewModalState extends State<_PurchasePreviewModal> {
           ),
         ),
         centerTitle: true,
+        actions: [
+          PrintActions(
+            tooltip: 'Print purchase',
+            fileName: printFileName(
+              'Purchase',
+              widget.purchase.reference,
+              date: widget.purchase.date,
+            ),
+            buildDocument: () async => buildPurchasePrint(
+              model: PurchasePrintModel(
+                number: widget.purchase.reference,
+                date: widget.purchase.date,
+                storeName: widget.purchase.storeId,
+                lines: [
+                  for (final item in widget.purchase.items)
+                    PurchasePrintLine(
+                      item: item.productName,
+                      qty: '${item.qty} ${item.unit}',
+                      unitCost: MoneyUtils.formatBr(item.unitPriceMinorUnits),
+                      total: MoneyUtils.formatBr(item.lineTotalMinorUnits),
+                    ),
+                ],
+                total: MoneyUtils.formatBr(widget.purchase.totalMinorUnits),
+              ),
+              header: await loadPrintHeader(),
+            ),
+          ),
+        ],
       ),
       body: SafeArea(
         child: Column(

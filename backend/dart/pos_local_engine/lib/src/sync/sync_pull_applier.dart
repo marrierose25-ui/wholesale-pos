@@ -105,6 +105,7 @@ class SyncApplyReport {
   /// newest-wins, takes and payments appended. Pulled takes never move
   /// local stock — that arrives through stock_movements.
   final int bulkOrders;
+  final int shopProfile;
   final int skipped;
 
   /// Set when a child row's parent has not landed: the page committed only
@@ -142,6 +143,7 @@ class SyncApplyReport {
     this.posCustomers = 0,
     this.creditRepayments = 0,
     this.bulkOrders = 0,
+    this.shopProfile = 0,
     this.skipped = 0,
     this.orphanStop,
   });
@@ -178,7 +180,8 @@ class SyncApplyReport {
       productCategories +
       posCustomers +
       creditRepayments +
-      bulkOrders;
+      bulkOrders +
+      shopProfile;
 
   SyncApplyReport operator +(SyncApplyReport other) => SyncApplyReport(
     sales: sales + other.sales,
@@ -212,6 +215,7 @@ class SyncApplyReport {
     posCustomers: posCustomers + other.posCustomers,
     creditRepayments: creditRepayments + other.creditRepayments,
     bulkOrders: bulkOrders + other.bulkOrders,
+    shopProfile: shopProfile + other.shopProfile,
     skipped: skipped + other.skipped,
   );
 
@@ -343,6 +347,7 @@ class SyncPullApplier {
         posCustomers = 0,
         creditRepayments = 0,
         bulkOrders = 0,
+        shopProfile = 0,
         skipped = 0;
 
     await db.transaction((txn) async {
@@ -460,6 +465,11 @@ class SyncPullApplier {
       );
       bulkOrders += payments.$1;
       skipped += payments.$2;
+      // F3 shop profile: one mutable row, newest-wins like bulk orders.
+      shopProfile += await _applyShopProfile(
+        txn,
+        page.changes['shop_profile'] ?? const [],
+      );
       // Stock operations land before their movements: a movement's
       // operation_id foreign-keys stock_operations, and a POSTED echo is
       // what tells this device its own queued op reached the cloud.
@@ -563,6 +573,7 @@ class SyncPullApplier {
       posCustomers: posCustomers,
       creditRepayments: creditRepayments,
       bulkOrders: bulkOrders,
+      shopProfile: shopProfile,
       productCategories: productCategories,
       skipped: skipped,
       orphanStop: _orphanStop,
@@ -1280,6 +1291,58 @@ class SyncPullApplier {
       });
     }
     return (created, skipped);
+  }
+
+  /// F3 shop profile: one mutable row, newest-wins, gated by pending outbox
+  /// so an un-acked local edit is never clobbered.
+  Future<int> _applyShopProfile(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return 0;
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'shop_profile'",
+    );
+    if (tables.isEmpty) return 0;
+    var count = 0;
+    for (final row in rows) {
+      final values = <String, Object?>{
+        'id': 'shop',
+        'name': _str(row['name']),
+        'phone': _str(row['phone']),
+        'address': _str(row['address']),
+        'tin': _str(row['tin']),
+        'footer_note': _str(row['footer_note']),
+        'logo_base64': _str(row['logo_base64']),
+        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
+        'updated_by': _str(row['updated_by']),
+      };
+      if (!await _exists(txn, 'shop_profile', 'shop')) {
+        count += await _insert(txn, 'shop_profile', values);
+        continue;
+      }
+      if (await _hasPending(txn, 'shop_profile', 'shop')) continue;
+      final local = await txn.query(
+        'shop_profile',
+        columns: const ['updated_at'],
+        where: "id = 'shop'",
+        limit: 1,
+      );
+      if (local.isEmpty ||
+          !_outdated(local.first['updated_at'], values['updated_at'])) {
+        continue;
+      }
+      await _safely(txn, () async {
+        await txn.update(
+          'shop_profile',
+          values,
+          where: "id = 'shop'",
+        );
+      });
+      count++;
+    }
+    return count;
   }
 
   /// F2 bulk orders are mutable master data: the server row wins when it is
@@ -3879,6 +3942,7 @@ class CloudSyncPuller {
     'void_requests',
     'finance_categories',
     'finance_entries',
+    'shop_profile',
   ];
 
   /// Prefix of the settings key holding one table's last committed cursor.

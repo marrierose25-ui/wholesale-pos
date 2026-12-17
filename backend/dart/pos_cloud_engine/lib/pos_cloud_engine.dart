@@ -6,6 +6,7 @@ export 'src/sync/sync_gateway_backend.dart';
 // Sales
 export 'src/repositories/sales/cloud_sale_repository.dart';
 export 'src/repositories/pickups/cloud_pickup_repository.dart';
+export 'src/repositories/shop/cloud_shop_profile_repository.dart';
 export 'src/repositories/bulk_orders/cloud_bulk_order_repository.dart';
 
 // Register (shifts)

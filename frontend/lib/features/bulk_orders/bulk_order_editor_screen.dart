@@ -4,6 +4,9 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/templates/bulk_order_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../credit/customer_picker.dart';
@@ -858,6 +861,20 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         title: Text(order == null ? 'New bulk order' : order.numberLabel),
         backgroundColor: AppDesign.bg,
         foregroundColor: AppDesign.textHi,
+        actions: [
+          if (order != null)
+            PrintActions(
+              fileName: printFileName(
+                'BulkOrder',
+                order.numberLabel,
+                date: order.createdAt,
+              ),
+              buildDocument: () async => buildBulkOrderPrint(
+                model: BulkOrderPrintModel.fromOrder(order),
+                header: await loadPrintHeader(),
+              ),
+            ),
+        ],
       ),
       body: Column(
         children: [

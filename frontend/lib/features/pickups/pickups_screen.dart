@@ -1,8 +1,12 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:printing/printing.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/templates/pickup_slip_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 
@@ -240,7 +244,7 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
         quantitiesMilliunits: {line.saleItemId: qty},
         userId: widget.currentUser.id,
       );
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) await _offerPickupSlip(line, qty);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -249,6 +253,60 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
         });
       }
     }
+  }
+
+  Future<void> _offerPickupSlip(WaitingPickupLine line, int qty) async {
+    final model = PickupSlipModel(
+      receiptNumber: widget.order.receiptNumber,
+      customerName: widget.order.customerName,
+      date: widget.order.saleDate,
+      collected: [
+        PickupSlipLine(item: line.productName, qty: _qty(qty)),
+      ],
+      waiting: [
+        for (final l in widget.order.lines)
+          if (l.waitingMilliunits - (l.saleItemId == line.saleItemId ? qty : 0) > 0)
+            PickupSlipLine(
+              item: l.productName,
+              qty: _qty(
+                l.waitingMilliunits - (l.saleItemId == line.saleItemId ? qty : 0),
+              ),
+            ),
+      ],
+    );
+    final printNow = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Pickup recorded'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Done'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Print slip'),
+          ),
+        ],
+      ),
+    );
+    if (printNow == true) {
+      try {
+        await Printing.layoutPdf(
+          onLayout: (format) async {
+            final doc = await buildPickupSlipPrint(
+              model: model,
+              header: await loadPrintHeader(),
+            );
+            return doc.save();
+          },
+          name: printFileName('PickupSlip', widget.order.receiptNumber),
+        );
+      } catch (_) {
+        // A cancelled or failed print never blocks the pickup.
+      }
+    }
+    if (mounted) Navigator.of(context).pop();
   }
 
   Future<void> _sendLine(WaitingPickupLine line) async {
@@ -469,6 +527,16 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
           widget.order.receiptNumber,
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
         ),
+        actions: [
+          PrintActions(
+            tooltip: 'Print slip',
+            fileName: printFileName('PickupSlip', widget.order.receiptNumber),
+            buildDocument: () async => buildPickupSlipPrint(
+              model: PickupSlipModel.fromOrder(widget.order),
+              header: await loadPrintHeader(),
+            ),
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),

@@ -1127,3 +1127,25 @@ counter with TTL). This is a real decision for scale, not a bug.
   `sale_pickups`, before `stock_movements` — so a pulled take's
   `stock_operation_id` resolves. Takes/payments whose order, line or
   author has not landed stop the page at the cursor like other orphans.
+
+### Phase 6 — printing shop profile (migration 20270119000000_shop_profile)
+
+* **One table, one mutable payload.** `shop_profile` (single row `id = 'shop'`
+  per tenant) carries the optional printed-document header: `name`, `phone`,
+  `address`, `tin`, `footer_note`, `logo_base64` (resized PNG), `updated_at`,
+  `updated_by`.
+* **Readable by any signed-in user, writable by the owner only.** The table
+  has RLS allowing tenant reads; `pos_save_shop_profile` and the
+  `pos_sync_apply_inventory_base` branch reject non-owner writes
+  (`OWNER_AUTH_REQUIRED`), and pos-api keeps `save_shop_profile` in
+  `OWNER_ONLY` while `get_shop_profile` has an empty feature list (any
+  signed-in user).
+* **Sync wiring:** `shop_profile` is in `PULL_TABLES`, `ENTITY_ALIAS`
+  (`shopProfile`), the mutable entity list, `SyncEntities`, local outbox
+  `_ledgerOwners`, `SyncPullApplier` handler + `tableOrder`, and
+  `DataExporter`/`DataImporter`.
+* **Client:** `ShopProfileRepository` (`SqfliteShopProfileRepository` /
+  `CloudShopProfileRepository`) exposed as `AppBackend.shopProfile`; Settings
+  shows the owner-only "Shop details" section with logo picker (512 px PNG,
+  ≤ 200 KB). Printing is entirely frontend (`frontend/lib/core/printing/`) —
+  no server round-trip beyond reading the profile.

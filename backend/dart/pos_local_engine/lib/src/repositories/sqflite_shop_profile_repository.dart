@@ -1,0 +1,70 @@
+import 'package:sqflite/sqflite.dart';
+
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/pos_core.dart';
+
+import '../sync/sync_outbox.dart';
+
+/// SQLite implementation of the owner-only shop profile (schema v49).
+class SqfliteShopProfileRepository implements ShopProfileRepository {
+  final Database _db;
+
+  SqfliteShopProfileRepository(this._db);
+
+  @override
+  Future<ShopProfile?> get() async {
+    final rows = await _db.query(
+      'shop_profile',
+      where: "id = 'shop'",
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return ShopProfile.fromMap(Map<String, dynamic>.from(rows.first));
+  }
+
+  static String? _clean(String? value) {
+    final trimmed = value?.trim();
+    return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+  }
+
+  @override
+  Future<void> save(ShopProfile profile, {required String userId}) async {
+    await _db.transaction((txn) async {
+      final users = await txn.query(
+        'users',
+        columns: ['role', 'is_active'],
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [userId],
+        limit: 1,
+      );
+      if (users.isEmpty ||
+          users.first['role'] != 'OWNER' ||
+          users.first['is_active'] != 1) {
+        throw Exception('Only an active owner can change shop details.');
+      }
+      final now = DateTime.now().toIso8601String();
+      final row = <String, Object?>{
+        'id': 'shop',
+        'name': _clean(profile.name),
+        'phone': _clean(profile.phone),
+        'address': _clean(profile.address),
+        'tin': _clean(profile.tin),
+        'footer_note': _clean(profile.footerNote),
+        'logo_base64': _clean(profile.logoBase64),
+        'updated_at': now,
+        'updated_by': userId,
+      };
+      await txn.insert(
+        'shop_profile',
+        row,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await SyncOutbox.upsertRow(
+        txn,
+        entityType: SyncEntities.shopProfile,
+        entityId: 'shop',
+        row: row,
+      );
+    });
+  }
+}

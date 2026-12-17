@@ -30,7 +30,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 
 ---
 
-## Table Ownership Map (SQLite) — As of Schema v48
+## Table Ownership Map (SQLite) — As of Schema v49
 
 | Table(s) | Owning Repository | Cross-Module Access | Sync Applicable | Export/Import Status |
 | --- | --- | --- | --- | --- |
@@ -42,6 +42,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 | `pos_customers`, `credit_repayments` (v36) | `CreditRepository` (`SqfliteCreditRepository`) — receivables directory + append-only repayment ledger; balances derived, never stored | `sale_repository` (writes `sales.customer_id` link), `pickup_repository` (LOAN CANCEL rows net the debt), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `sale_pickups` (v46), `sales.collect_later`, `picklist_items.sale_item_id` | `PickupRepository` (`SqflitePickupRepository`; web: `CloudPickupRepository` over the pos-api pickup RPCs) — append-only PICKUP/CANCEL ledger for collect-later sales; `SqfliteSaleRepository` writes initial take-now PICKUP rows inside `saveSale`, `SqflitePicklistRepository.toggleItemTaken` appends a PICKUP for linked auto-picklist lines | `sale_repository` (initial pickups, void netting), `shift_repository` (CASH refund netting), `credit_repository`/`reporting_repository` (cancel-aware balances/reports), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments` (v48) | `BulkOrderRepository` (`SqfliteBulkOrderRepository` in `pos_local_engine`; web: `CloudBulkOrderRepository` over the pos-api bulk-order actions) — a big sale paid later: owner check → release lifecycle, lines carry list/unit/workers prices, append-only TAKE/RETURN take ledger posts `BULK_ORDER_*` stock operations through `stock_posting`, append-only PAYMENT/REFUND ledger split items/workers parts | `credit_repository` (unpaid items balance joins receivables), `shift_repository` (drawer nets CASH payments/refunds), `reporting_repository` (checked-order revenue + dashboard stats), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `shop_profile` (v49) | `ShopProfileRepository` (`SqfliteShopProfileRepository` in `pos_local_engine`; web: `CloudShopProfileRepository` over `get_shop_profile` / `save_shop_profile`) — single owner-saved printed-document header (name, phone, address, TIN, footer note, logo PNG); local save is owner-only and enqueues the `shop_profile` outbox entry in the same transaction | `sync_pull_applier`, `data_exporter/importer`, printing (`printHeaderLoader` reads it) | ✅ Yes | ✅ Exported/Imported |
 | `shifts`, `cash_movements`, `cash_movement_photos` | `ShiftRepository` (`SqfliteShiftRepository`) | `sale_repository` (summary), `finance_repository` (reads), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `finance_categories`, `finance_entries` | `FinanceRepository` (`SqfliteFinanceRepository`) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `picklists`, `picklist_items`, `picklist_customers` | `PicklistRepository` (`SqflitePicklistRepository`) | `sync_pull_applier` | ✅ Yes | ✅ Exported/Imported |
@@ -54,7 +55,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 | `settings` | `SettingsSessionStore` (wraps `LocalDatabase` KV helpers) | All features (read), owner only (write) | ❌ No | ✅ Exported/Imported (excluding 5 stripped keys) |
 | `sync_outbox` | `SyncOutbox` (enqueue from all repos) | `SyncOutboxRepository`, `SyncPullApplier` | ✅ Yes | ❌ Not in export (plumbing table) |
 
-**Business Tables:** users, products, product_categories, product_images, sales, sale_items, sale_payments, sale_pickups, bulk_orders, bulk_order_lines, bulk_order_takes, bulk_order_payments, pos_customers, credit_repayments, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, suppliers, purchase_orders, purchase_order_lines, purchase_receipts, purchase_receipt_lines, direct_purchases, direct_purchase_lines, devices, audit_logs, counters
+**Business Tables:** users, products, shop_profile, product_categories, product_images, sales, sale_items, sale_payments, sale_pickups, bulk_orders, bulk_order_lines, bulk_order_takes, bulk_order_payments, pos_customers, credit_repayments, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, suppliers, purchase_orders, purchase_order_lines, purchase_receipts, purchase_receipt_lines, direct_purchases, direct_purchase_lines, devices, audit_logs, counters
 
 **Infrastructure Tables:** settings, sync_outbox
 
@@ -138,6 +139,8 @@ Contrary to earlier documentation, there is **ONE shared shell** with **TWO entr
 | `check_bulk_order`, `uncheck_bulk_order`, `release_bulk_order`, `unrelease_bulk_order`, `untake_bulk_order_line`, `pay_bulk_order`, `cancel_bulk_order_lines` | **OWNER_ONLY** | Bulk order lifecycle/money actions (F2) | pos-api + SQL |
 | `list_users` | `users` | Staff management | pos-api |
 | `list_audit` | `audit` | Audit log | pos-api |
+| `get_shop_profile` | any signed-in user (empty feature list) | Printed shop header read (F3) | pos-api |
+| `save_shop_profile` | **OWNER_ONLY** | Printed shop header save (F3) | pos-api + SQL |
 | `shift_history`, `list_cash_movements` | `register_history` | Shift history / Cash movements | pos-api |
 
 The five `pos_report_*` functions are the one place where a single tick is not
@@ -181,8 +184,22 @@ Actions that reject any non-owner role with HTTP 403:
 | `void_sale`, `approve_void`, `reject_void`, `list_void_requests` | Void sales and hydrated void-review data | pos-api middleware |
 | `list_inventory_conflicts`, `resolve_inventory_conflict` | Inventory reconciliation | pos-api middleware |
 | `list_devices`, `deactivate_device` | Device/license administration | pos-api middleware |
+| `save_shop_profile` | Shop printed-header profile (printing, F3) | pos-api middleware + SQL owner check |
 
 ---
+
+## Printing (F3)
+
+Printing is a frontend-only feature (`frontend/lib/core/printing/`): A4 PDF
+templates (`bulk_order`, `sale_receipt`, `pickup_slip`, `purchase`,
+`shift_close`, `credit_statement`, `monthly_report`) plus the generic
+`print_table` used by every `HistoryTable` and Reports tab, with Print and
+Save PDF actions. It owns no business table other than `shop_profile`, which
+is owner-only for writes (owner check in `SqfliteShopProfileRepository`,
+pos-api `OWNER_ONLY`, and the SQL RPC/sync branch). Prints show final prices
+only (no list price, discount or cost); cost/profit columns and the monthly
+report entry appear only for users who can see costs (`canSeeCosts`: owner or
+`cost_profit`). The pickup slip never names who recorded the pickup.
 
 ## Settings Keys Per Feature
 

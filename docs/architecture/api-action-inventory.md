@@ -23,14 +23,15 @@ production entry point; see "Production request path" below.
 | Warehouse / Picklists | 10 | modules/warehouse |
 | Pickups / Collect later (F1) | 7 | modules/pickups |
 | Bulk Orders (F2) | 12 | modules/bulk_orders |
+| Settings / Shop profile (F3) | 2 | modules/settings |
 | Reporting | 9 | modules/reporting |
 | Users | 7 | modules/users |
 | Devices / Licensing | 3 | modules/licensing |
 | Procurement (suppliers, purchase orders, receipts, direct purchases) | 15 | modules/procurement |
-| **Total** | **137** | |
+| **Total** | **139** | |
 
 > Counts match the `ACTIONS` dispatch table and `PUBLIC_ACTIONS` in
-> `index.ts`: 4 public + 106 feature/self-service + 27 owner-only = 137.
+> `index.ts`: 4 public + 107 feature/self-service + 28 owner-only = 139.
 > `docs/api/pos-api.md` carries the same totals and the per-module action
 > tables.
 
@@ -262,6 +263,17 @@ and EXECUTE is revoked from PUBLIC/anon/authenticated.
 | `cancel_bulk_order_lines` | `(db, ctx, body) → Response` | OWNER_ONLY: cancel selected lines and refund the paid portion. |
 | `bulk_orders_report` | `(db, ctx, body) → Response` | Requires `reports`: bulk-order revenue lines for a date range. |
 
+### settings — Shop profile (F3 printing)
+
+Thin wrappers over `pos_get_shop_profile` / `pos_save_shop_profile` in
+migration `20270119000000_shop_profile.sql`; `get_shop_profile` is readable
+by any signed-in user (empty feature list), `save_shop_profile` is OWNER_ONLY.
+
+| Action | Signature | Description |
+| -------- | ----------- | ------------- |
+| `get_shop_profile` | `(db, ctx, body) → Response` | Read the tenant's optional printed shop header (single `shop_profile` row). |
+| `save_shop_profile` | `(db, ctx, body) → Response` | OWNER_ONLY: save the shop header (name, phone, address, TIN, footer note, logo PNG). |
+
 ### reporting — Dashboards & Audit
 
 | Action | Signature | Description |
@@ -316,6 +328,7 @@ and EXECUTE is revoked from PUBLIC/anon/authenticated.
 | `save_bulk_order` | `bulk_orders` |
 | `take_bulk_order_line` | `bulk_orders_take` |
 | `bulk_orders_report` | `reports` |
+| `get_shop_profile` | none (empty list: any signed-in user) |
 | Procurement reads (`list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase`, `last_purchase_cost`) | `inventory`, `purchased` |
 | Procurement writes (`save_supplier`, `set_supplier_archived`, `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order`, `post_purchase_receipt`, `create_direct_purchase`) | `inventory` |
 | `list_users` | `users` |
@@ -324,7 +337,7 @@ and EXECUTE is revoked from PUBLIC/anon/authenticated.
 
 ### Owner-Only Actions (`OWNER_ONLY`)
 
-These 27 actions reject any non-owner role with HTTP 403 regardless of feature permissions:
+These 28 actions reject any non-owner role with HTTP 403 regardless of feature permissions:
 
 - `void_sale`, `approve_void`, `reject_void`, `list_void_requests`
 - `list_inventory_conflicts`, `resolve_inventory_conflict`, `set_store_pos_deduction`, `set_store_auto_picklist`
@@ -333,6 +346,7 @@ These 27 actions reject any non-owner role with HTTP 403 regardless of feature p
 - `list_devices`, `deactivate_device`, `reactivate_device`
 - `cancel_pickup_remainder`, `swap_collect_later`
 - `check_bulk_order`, `uncheck_bulk_order`, `release_bulk_order`, `unrelease_bulk_order`, `untake_bulk_order_line`, `pay_bulk_order`, `cancel_bulk_order_lines`
+- `save_shop_profile`
 
 ---
 

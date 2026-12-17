@@ -449,6 +449,10 @@ class DataImporter {
     final bulkOrderPayments = data['bulk_order_payments'] is List
         ? data['bulk_order_payments'] as List
         : <dynamic>[];
+    // v49 shop print header. Optional in pre-v49 backups.
+    final shopProfile = data['shop_profile'] is List
+        ? data['shop_profile'] as List
+        : <dynamic>[];
     // v36 customer credit tables. Optional: backups taken before the credit
     // domain existed restore with an empty directory and ledger.
     final posCustomers = data['pos_customers'] is List
@@ -561,6 +565,7 @@ class DataImporter {
       // order headers they reference.
       await txn.delete('bulk_order_takes');
       await txn.delete('bulk_order_payments');
+      await txn.delete('shop_profile');
       await txn.delete('bulk_order_lines');
       await txn.delete('bulk_orders');
       await txn.delete('sale_items');
@@ -770,6 +775,12 @@ class DataImporter {
       for (var row in salePickups) {
         await txn.insert(
           'sale_pickups',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in shopProfile) {
+        await txn.insert(
+          'shop_profile',
           Map<String, dynamic>.from(row as Map),
         );
       }

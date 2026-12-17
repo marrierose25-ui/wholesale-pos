@@ -5,6 +5,9 @@ import 'package:uuid/uuid.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/templates/credit_statement_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../bulk_orders/bulk_order_editor_screen.dart';
@@ -69,9 +72,7 @@ class _CreditScreenState extends State<CreditScreen> {
       setState(() {
         _credits = results[0] as List<CustomerCredit>;
         _repayments = results[1] as List<CreditRepayment>;
-        _bulkOrders = bulk == null
-            ? const []
-            : results[2] as List<BulkOrder>;
+        _bulkOrders = bulk == null ? const [] : results[2] as List<BulkOrder>;
         _loading = false;
         _error = null;
         // Keep the open detail pointing at the refreshed record.
@@ -117,6 +118,31 @@ class _CreditScreenState extends State<CreditScreen> {
               tooltip: 'Back to customers',
               onPressed: () => setState(() => _selected = null),
             ),
+          if (selected != null)
+            PrintActions(
+              tooltip: 'Print statement',
+              fileName: printFileName(
+                'CreditStatement',
+                selected.customer.numberLabel,
+              ),
+              buildDocument: () async {
+                final current = _selected ?? selected;
+                return buildCreditStatementPrint(
+                  model: CreditStatementModel.fromCustomer(
+                    credit: current,
+                    repayments: [
+                      for (final r in _repayments)
+                        if (r.customerId == current.customer.id) r,
+                    ],
+                    bulkOrders: [
+                      for (final o in _bulkOrders)
+                        if (o.customerId == current.customer.id) o,
+                    ],
+                  ),
+                  header: await loadPrintHeader(),
+                );
+              },
+            ),
           IconButton(
             icon: const Icon(CupertinoIcons.refresh),
             tooltip: 'Refresh',
@@ -127,27 +153,23 @@ class _CreditScreenState extends State<CreditScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      _error!,
-                      style: TextStyle(color: AppDesign.danger),
-                    ),
-                  ),
-                )
-              : selected == null
-                  ? _customerList()
-                  : _customerDetail(selected),
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(_error!, style: TextStyle(color: AppDesign.danger)),
+              ),
+            )
+          : selected == null
+          ? _customerList()
+          : _customerDetail(selected),
     );
   }
 
   /// Only customers who still owe money belong on the receivables desk.
   /// A fully repaid (or overpaid/voided-away) balance drops off the list;
   /// the repayment rows themselves are append-only and preserved.
-  List<CustomerCredit> get _owingCredits => _credits
-      .where((c) => c.outstandingMinorUnits > 0)
-      .toList();
+  List<CustomerCredit> get _owingCredits =>
+      _credits.where((c) => c.outstandingMinorUnits > 0).toList();
 
   // -- Customer list ------------------------------------------------------
 
@@ -191,10 +213,7 @@ class _CreditScreenState extends State<CreditScreen> {
           ),
           child: Text(
             '${owing.length} customer${owing.length == 1 ? '' : 's'} owe '
-            '${MoneyUtils.formatBr(owing.fold<int>(
-              0,
-              (sum, c) => sum + c.outstandingMinorUnits,
-            ))}.',
+            '${MoneyUtils.formatBr(owing.fold<int>(0, (sum, c) => sum + c.outstandingMinorUnits))}.',
             style: TextStyle(color: AppDesign.textLo, fontSize: 12),
           ),
         ),
@@ -256,9 +275,7 @@ class _CreditScreenState extends State<CreditScreen> {
                               : AppDesign.textLo,
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
-                          fontFeatures: const [
-                            FontFeature.tabularFigures(),
-                          ],
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                       const SizedBox(width: 4),
@@ -305,6 +322,7 @@ class _CreditScreenState extends State<CreditScreen> {
           )
         else
           HistoryTable(
+            printTitle: '${customer.name} — Credit history',
             columns: const [
               'No.',
               'Date',
@@ -376,10 +394,7 @@ class _CreditScreenState extends State<CreditScreen> {
             borderRadius: BorderRadius.circular(AppDesign.radiusCard),
             onTap: () => _openBulkOrder(o),
             child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 10,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
                 color: AppDesign.cardSoft,
                 borderRadius: BorderRadius.circular(AppDesign.radiusCard),
@@ -582,9 +597,7 @@ class _CreditScreenState extends State<CreditScreen> {
               child: Text(
                 _recording
                     ? 'Recording…'
-                    : 'Collect ${MoneyUtils.formatBr(
-                        _repaymentTotal(credit),
-                      )}',
+                    : 'Collect ${MoneyUtils.formatBr(_repaymentTotal(credit))}',
               ),
             ),
           ),
@@ -607,12 +620,8 @@ class _CreditScreenState extends State<CreditScreen> {
   Future<void> _recordRepayment(CustomerCredit credit) async {
     final cashText = _cashController.text.trim();
     final bankText = _bankController.text.trim();
-    final cash = cashText.isEmpty
-        ? 0
-        : MoneyUtils.stringToMinorUnits(cashText);
-    final bank = bankText.isEmpty
-        ? 0
-        : MoneyUtils.stringToMinorUnits(bankText);
+    final cash = cashText.isEmpty ? 0 : MoneyUtils.stringToMinorUnits(cashText);
+    final bank = bankText.isEmpty ? 0 : MoneyUtils.stringToMinorUnits(bankText);
     if (cash == null || bank == null || cash + bank <= 0) {
       _showMessage('Enter a repayment amount greater than zero.');
       return;

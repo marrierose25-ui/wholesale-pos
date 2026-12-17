@@ -70,6 +70,8 @@ const OWNER_ONLY = new Set([
   "untake_bulk_order_line",
   "pay_bulk_order",
   "cancel_bulk_order_lines",
+  // F3: the shop print header is an owner setting.
+  "save_shop_profile",
 ]);
 
 // The cost_profit reports need BOTH ticks, which no OTHER entry can express:
@@ -116,6 +118,9 @@ const ACTION_FEATURES: Record<string, string[]> = {
   save_bulk_order: ["bulk_orders"],
   take_bulk_order_line: ["bulk_orders_take"],
   bulk_orders_report: ["reports"],
+  // F3 shop profile: readable by any signed-in user (printed on documents);
+  // an empty feature list means "no feature tick needed". Saving is OWNER_ONLY.
+  get_shop_profile: [],
   // Customer credit: the directory and the repayment ledger ride the same
   // till permission as the loan sales that create the debt.
   list_credit_customers: ["pos"],
@@ -248,7 +253,7 @@ async function checkAuthorization(
   }
   const gated = ACTION_FEATURES[action];
   if (
-    gated && actor.role !== OWNER &&
+    gated && gated.length > 0 && actor.role !== OWNER &&
     !gated.some((f) => actor.permissions.includes(f))
   ) {
     return { error: "Not permitted for this account.", status: 403 };

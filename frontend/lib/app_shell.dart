@@ -574,6 +574,7 @@ class _MainScaffoldState extends State<MainScaffold>
       shiftRepository: backend.shifts,
       saleRepository: backend.sales,
       pickupRepository: backend.pickups,
+      creditRepository: backend.credit,
     );
     final settingsScreen = backend.settingsScreen(
       currentUser: user,
@@ -784,6 +785,7 @@ class _MainScaffoldState extends State<MainScaffold>
         credit: backend.credit,
         products: backend.products,
         bulkOrders: backend.bulkOrders,
+        shiftRepository: backend.shifts,
         currentUser: user,
       ),
     );

@@ -57,6 +57,7 @@ class SyncOutbox {
     SyncEntities.bulkOrderPayment: _LedgerOwner('bulk_order_payments', [
       'created_by',
     ]),
+    SyncEntities.shopProfile: _LedgerOwner('shop_profile', ['updated_by']),
   };
 
   /// True when this row was written by an account flagged `is_demo`.

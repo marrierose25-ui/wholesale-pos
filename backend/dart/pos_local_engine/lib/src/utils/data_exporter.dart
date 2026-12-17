@@ -92,6 +92,14 @@ class DataExporter {
     final bulkOrderPayments = bulkTableNames.contains('bulk_order_payments')
         ? await db.query('bulk_order_payments')
         : const <Map<String, dynamic>>[];
+    // v49 shop print header. Optional in pre-v49 backups.
+    final shopProfileTable = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'shop_profile'",
+    );
+    final shopProfile = shopProfileTable.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : await db.query('shop_profile');
     final voidRequests = await db.query('void_requests');
     final shifts = await db.query('shifts');
     final cashMovements = await db.query('cash_movements');
@@ -240,6 +248,7 @@ class DataExporter {
       'bulk_order_lines': bulkOrderLines,
       'bulk_order_takes': bulkOrderTakes,
       'bulk_order_payments': bulkOrderPayments,
+      'shop_profile': shopProfile,
       'void_requests': voidRequests,
       'shifts': shifts,
       'cash_movements': cashMovementsWithPhotos,

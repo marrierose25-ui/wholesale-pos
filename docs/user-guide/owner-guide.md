@@ -75,3 +75,17 @@ Expired licenses show a warning banner. Contact support before expiry to avoid s
 | Missing products after restore | Export was older than current catalog | Re-export from source system, re-import |
 
 For deeper help, see [Troubleshooting](troubleshooting.md).
+
+## Printing and monthly reports
+
+- A4 documents print from Windows and Android/browser, and can be saved as PDF:
+  bulk orders, sale receipts, pickup slips, purchases, register close
+  summaries, customer credit statements, every history/report table, and a
+  monthly report (Reports screen, owner or cost-permitted users).
+- Set the optional shop header (name, phone, address, TIN, logo) once in
+  Settings → Shop details. Only the owner can change it.
+- Prints show final prices only: no list price, discount line or cost. Cost and
+  profit columns appear in report prints only for users allowed to see costs.
+- Profit starts on the date cost tracking began (the ship date of this
+  feature); sales before that carry no profit figure. Workers' price on bulk
+  orders is collected outside the app and is never part of profit.

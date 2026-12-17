@@ -1149,6 +1149,7 @@ class _MainLayoutState extends State<MainLayout> {
       shiftRepository: widget.shiftRepository,
       saleRepository: widget.saleRepository,
       pickupRepository: nativeBackend.pickups,
+      creditRepository: _creditRepository,
     );
     final settingsScreen = SettingsScreen(
       currentUser: user,
@@ -1367,6 +1368,7 @@ class _MainLayoutState extends State<MainLayout> {
         credit: _creditRepository,
         products: nativeBackend.products,
         bulkOrders: nativeBackend.bulkOrders,
+        shiftRepository: widget.shiftRepository,
         currentUser: user,
       ),
     );

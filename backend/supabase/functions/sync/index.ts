@@ -155,6 +155,8 @@ export const PULL_TABLES: Record<
   bulk_order_lines: { from: "bulk_order_lines", select: "*" },
   bulk_order_takes: { from: "bulk_order_takes", select: "*" },
   bulk_order_payments: { from: "bulk_order_payments", select: "*" },
+  // F3 shop print header: one mutable row per tenant.
+  shop_profile: { from: "shop_profile", select: "*" },
   // Applied movements are the authoritative cross-device stock feed. Rejected
   // deductions stay in the owner conflict queue and never move a balance.
   stock_movements: {
@@ -285,6 +287,8 @@ const ENTITY_ALIAS: Record<string, string> = {
   bulk_order_payments: "bulk_order_payment",
   bulk_order_payment: "bulk_order_payment",
   bulkOrderPayments: "bulk_order_payment",
+  shop_profile: "shop_profile",
+  shopProfile: "shop_profile",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is
@@ -336,6 +340,8 @@ const MUTABLE_ENTITIES = new Set([
   // creation, so a later payload must replace the mirror copy. Takes and
   // payments stay immutable ledger rows.
   "bulk_order",
+  // F3: the owner edits the shop header in place.
+  "shop_profile",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).

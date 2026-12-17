@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/templates/shift_close_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/data_kit/data_kit.dart';
@@ -62,16 +65,22 @@ class RegisterDayScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User? currentUser;
   final PickupRepository? pickupRepository;
+  final CreditRepository? creditRepository;
   final DateTime day;
   final List<CashMovement> movements;
+  final Shift? shift;
+  final Map<String, int> shiftSummary;
 
   const RegisterDayScreen({
     super.key,
     required this.saleRepository,
     this.currentUser,
     this.pickupRepository,
+    this.creditRepository,
     required this.day,
     required this.movements,
+    this.shift,
+    this.shiftSummary = const {},
   });
 
   @override
@@ -145,6 +154,7 @@ class _RegisterDayScreenState extends State<RegisterDayScreen> {
 
   Widget _movementTable(List<CashMovement> movements) {
     return HistoryTable(
+      printTitle: 'Cash history',
       columns: const ['No.', 'Time', 'Type', 'Reason', 'User', 'Amount'],
       columnWidths: const [44, 70, 90, 170, 110, 110],
       rows: [
@@ -227,12 +237,13 @@ class _RegisterDayScreenState extends State<RegisterDayScreen> {
         sale: s,
         onTap: widget.currentUser == null
             ? null
-            :               () => showSaleDetails(
+            : () => showSaleDetails(
                 context: context,
                 sale: s,
                 repository: widget.saleRepository,
                 currentUser: widget.currentUser!,
                 pickups: widget.pickupRepository,
+                creditRepository: widget.creditRepository,
                 onChanged: _load,
               ),
       ),
@@ -251,7 +262,27 @@ class _RegisterDayScreenState extends State<RegisterDayScreen> {
 
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: AppBar(title: Text(SalesByDayScreen.formatDay(widget.day))),
+      appBar: AppBar(
+        title: Text(SalesByDayScreen.formatDay(widget.day)),
+        actions: [
+          if (widget.shift != null)
+            PrintActions(
+              tooltip: 'Print register close',
+              fileName: printFileName(
+                'RegisterClose',
+                SalesByDayScreen.formatDay(widget.shift!.openedAt),
+                date: widget.shift!.openedAt,
+              ),
+              buildDocument: () async => buildShiftClosePrint(
+                model: ShiftCloseModel.fromShift(
+                  widget.shift!,
+                  widget.shiftSummary,
+                ),
+                header: await loadPrintHeader(),
+              ),
+            ),
+        ],
+      ),
       body: AppBackground(
         child: _isLoading && _sales.isEmpty && _error == null
             ? const Center(child: CircularProgressIndicator())

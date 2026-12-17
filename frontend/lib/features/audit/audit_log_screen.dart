@@ -183,8 +183,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
     final result = <Map<String, dynamic>>[];
     for (final log in _logs) {
       final action = log['action'] as String? ?? '';
-      if (category != _AuditCategory.all &&
-          _categoryFor(action) != category) {
+      if (category != _AuditCategory.all && _categoryFor(action) != category) {
         continue;
       }
       final details = log['details'] as String? ?? '';
@@ -401,13 +400,16 @@ class AuditDayScreen extends StatelessWidget {
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
           child: HistoryTable(
+            printTitle: 'Audit log',
             columns: const ['No.', 'Time', 'User', 'Action', 'Details'],
             columnWidths: const [44, 70, 110, 170, 200],
             rows: [
               for (var i = 0; i < logs.length; i++)
                 HistoryTableRow([
                   '${i + 1}',
-                  formatAddisTime(DateTime.parse(logs[i]['created_at'] as String)),
+                  formatAddisTime(
+                    DateTime.parse(logs[i]['created_at'] as String),
+                  ),
                   logs[i]['username'] as String? ?? 'System',
                   _plainAction(logs[i]['action'] as String? ?? '', ''),
                   (logs[i]['details'] as String? ?? '').trim().isEmpty

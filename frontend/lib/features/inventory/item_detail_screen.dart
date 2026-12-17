@@ -86,8 +86,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   bool get _canSeeCosts => canSeeCosts(widget.currentUser);
   int _costUnitIndex = 0;
   int? _lastPurchaseCostMm;
-  final TextEditingController _targetMarginController =
-      TextEditingController();
+  final TextEditingController _targetMarginController = TextEditingController();
   final PeriodController _profitPeriod = PeriodController();
   ProfitSummary? _profitSummary;
   List<DailyProfit> _profitDays = const [];
@@ -269,7 +268,10 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         options: [
           const AnchoredOption(value: 'date', title: 'Filter By Date'),
           const AnchoredOption(value: 'edit', title: 'Edit'),
-          AnchoredOption(value: 'toggle', title: _product.isActive ? 'Delete' : 'Restore'),
+          AnchoredOption(
+            value: 'toggle',
+            title: _product.isActive ? 'Delete' : 'Restore',
+          ),
           const AnchoredOption(value: 'print', title: 'Print'),
         ],
         close: close,
@@ -277,10 +279,14 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     ).then((choice) {
       if (!mounted || choice == null) return;
       switch (choice) {
-        case 'date': _showFilterByDate(context);
-        case 'edit': _openEditWizard();
-        case 'toggle': _confirmToggleActive();
-        case 'print': break;
+        case 'date':
+          _showFilterByDate(context);
+        case 'edit':
+          _openEditWizard();
+        case 'toggle':
+          _confirmToggleActive();
+        case 'print':
+          break;
       }
     });
   }
@@ -769,10 +775,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                 decoration: InputDecoration(
                   isDense: true,
                   suffixText: '%',
-                  suffixStyle: TextStyle(
-                    color: AppDesign.textLo,
-                    fontSize: 11,
-                  ),
+                  suffixStyle: TextStyle(color: AppDesign.textLo, fontSize: 11),
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 8,
                     vertical: 6,
@@ -894,36 +897,92 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   }
 
   Widget _buildProfitAndLossTab() {
-    if (!_canSeeCosts || widget.reporting == null) return const SizedBox.shrink();
+    if (!_canSeeCosts || widget.reporting == null) {
+      return const SizedBox.shrink();
+    }
     if (_profitSummary == null && !_profitLoading) _loadProfit();
     final summary = _profitSummary;
     final dash = '—';
-    String money(int? value) => value == null ? dash : MoneyUtils.formatBr(value);
+    String money(int? value) =>
+        value == null ? dash : MoneyUtils.formatBr(value);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
       children: [
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Text('Profit And Loss', style: TextStyle(color: AppDesign.textHi, fontSize: 15, fontWeight: FontWeight.w600)),
-          PeriodButton(controller: _profitPeriod),
-        ]),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Profit And Loss',
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            PeriodButton(controller: _profitPeriod),
+          ],
+        ),
         const SizedBox(height: 12),
         if (_profitLoading) const LinearProgressIndicator(),
-        KpiGrid(children: [
-          KpiTile(label: 'Revenue', value: money(summary?.revenueMinor), icon: CupertinoIcons.money_dollar_circle),
-          KpiTile(label: 'Cost', value: money(summary?.costMinor), icon: CupertinoIcons.arrow_down_circle),
-          KpiTile(label: 'Net profit', value: money(summary?.netProfitMinor), icon: CupertinoIcons.chart_bar),
-          KpiTile(label: 'Margin %', value: summary?.marginBasisPoints == null ? dash : '${(summary!.marginBasisPoints! / 100).toStringAsFixed(1)}%', icon: CupertinoIcons.percent),
-          KpiTile(label: 'Qty sold', value: _itemProfit == null ? dash : MoneyUtils.milliunitsToString(_itemProfit!.qtyMilliunits), icon: CupertinoIcons.cube_box),
-        ]),
+        KpiGrid(
+          children: [
+            KpiTile(
+              label: 'Revenue',
+              value: money(summary?.revenueMinor),
+              icon: CupertinoIcons.money_dollar_circle,
+            ),
+            KpiTile(
+              label: 'Cost',
+              value: money(summary?.costMinor),
+              icon: CupertinoIcons.arrow_down_circle,
+            ),
+            KpiTile(
+              label: 'Net profit',
+              value: money(summary?.netProfitMinor),
+              icon: CupertinoIcons.chart_bar,
+            ),
+            KpiTile(
+              label: 'Margin %',
+              value: summary?.marginBasisPoints == null
+                  ? dash
+                  : '${(summary!.marginBasisPoints! / 100).toStringAsFixed(1)}%',
+              icon: CupertinoIcons.percent,
+            ),
+            KpiTile(
+              label: 'Qty sold',
+              value: _itemProfit == null
+                  ? dash
+                  : MoneyUtils.milliunitsToString(_itemProfit!.qtyMilliunits),
+              icon: CupertinoIcons.cube_box,
+            ),
+          ],
+        ),
         const SizedBox(height: 14),
-        SectionCard(title: 'Per day', child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: DataTable(
-          columns: const [DataColumn(label: Text('Date')), DataColumn(label: Text('Revenue')), DataColumn(label: Text('Profit'))],
-          rows: [for (final day in _profitDays) DataRow(cells: [
-            DataCell(Text('${day.day.day}/${day.day.month}/${day.day.year}')),
-            DataCell(Text(MoneyUtils.formatBr(day.revenueMinor))),
-            DataCell(Text(money(day.netProfitMinor))),
-          ])],
-        )))
+        SectionCard(
+          title: 'Per day',
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: DataTable(
+              columns: const [
+                DataColumn(label: Text('Date')),
+                DataColumn(label: Text('Revenue')),
+                DataColumn(label: Text('Profit')),
+              ],
+              rows: [
+                for (final day in _profitDays)
+                  DataRow(
+                    cells: [
+                      DataCell(
+                        Text('${day.day.day}/${day.day.month}/${day.day.year}'),
+                      ),
+                      DataCell(Text(MoneyUtils.formatBr(day.revenueMinor))),
+                      DataCell(Text(money(day.netProfitMinor))),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -935,16 +994,33 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     final range = _profitPeriod.range;
     try {
       final results = await Future.wait([
-        repo.profitSummary(from: range.start, to: range.end, productId: _product.id, userId: widget.currentUser?.id),
-        repo.profitByDay(from: range.start, to: range.end, userId: widget.currentUser?.id),
-        repo.itemProfit(from: range.start, to: range.end, limit: 1, sort: ItemProfitSort.profit, userId: widget.currentUser?.id),
+        repo.profitSummary(
+          from: range.start,
+          to: range.end,
+          productId: _product.id,
+          userId: widget.currentUser?.id,
+        ),
+        repo.profitByDay(
+          from: range.start,
+          to: range.end,
+          userId: widget.currentUser?.id,
+        ),
+        repo.itemProfit(
+          from: range.start,
+          to: range.end,
+          limit: 1,
+          sort: ItemProfitSort.profit,
+          userId: widget.currentUser?.id,
+        ),
       ]);
       if (!mounted) return;
       setState(() {
         _profitSummary = results[0] as ProfitSummary;
         _profitDays = results[1] as List<DailyProfit>;
         final rows = results[2] as List<ItemProfit>;
-        _itemProfit = rows.where((row) => row.productId == _product.id).firstOrNull;
+        _itemProfit = rows
+            .where((row) => row.productId == _product.id)
+            .firstOrNull;
         _profitLoading = false;
       });
     } catch (_) {
@@ -1085,31 +1161,41 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   }
 
   Widget _buildLedgerTable() => HistoryTable(
-        columns: const [
-          'No.', 'Partner', 'Type', 'Date', 'Before', 'Qty', 'After', 'Price', 'Total',
-        ],
-        rows: [
-          for (var i = 0; i < _ledger.length; i++)
-            HistoryTableRow([
-              '${i + 1}',
-              _ledger[i].partnerName ?? (_ledger[i].saleId != null
+    printTitle: '${_product.name} — Sold items',
+    columns: const [
+      'No.',
+      'Partner',
+      'Type',
+      'Date',
+      'Before',
+      'Qty',
+      'After',
+      'Price',
+      'Total',
+    ],
+    rows: [
+      for (var i = 0; i < _ledger.length; i++)
+        HistoryTableRow([
+          '${i + 1}',
+          _ledger[i].partnerName ??
+              (_ledger[i].saleId != null
                   ? 'Walk-in customer'
                   : (_storeNames[_ledger[i].storeId] ?? _ledger[i].storeId)),
-              _kindLabel(_ledger[i].kind),
-              _ledger[i].occurredAt.toIso8601String().split('T').first,
-              _product.formatStockBreakdown(_beforeBalance(i)),
-              _ledger[i].quantityText ??
-                  _product.formatStockBreakdown(_ledger[i].signedDeltaMilliunits),
-              _product.formatStockBreakdown(_afterBalance(i)),
-              _ledger[i].unitPriceMinorUnits == null
-                  ? '—'
-                  : _formatPrice(_ledger[i].unitPriceMinorUnits!),
-              _ledger[i].lineTotalMinorUnits == null
-                  ? '—'
-                  : _formatPrice(_ledger[i].lineTotalMinorUnits!),
-            ]),
-        ],
-      );
+          _kindLabel(_ledger[i].kind),
+          _ledger[i].occurredAt.toIso8601String().split('T').first,
+          _product.formatStockBreakdown(_beforeBalance(i)),
+          _ledger[i].quantityText ??
+              _product.formatStockBreakdown(_ledger[i].signedDeltaMilliunits),
+          _product.formatStockBreakdown(_afterBalance(i)),
+          _ledger[i].unitPriceMinorUnits == null
+              ? '—'
+              : _formatPrice(_ledger[i].unitPriceMinorUnits!),
+          _ledger[i].lineTotalMinorUnits == null
+              ? '—'
+              : _formatPrice(_ledger[i].lineTotalMinorUnits!),
+        ]),
+    ],
+  );
 
   String _formatPrice(int minorUnits) {
     return 'Birr ${MoneyUtils.minorUnitsToString(minorUnits)}';
@@ -1256,7 +1342,8 @@ class _LabelValueRow extends StatelessWidget {
                   horizontal: 16,
                   vertical: 8,
                 ),
-                child: valueWidget ??
+                child:
+                    valueWidget ??
                     Text(
                       value!,
                       style: TextStyle(

@@ -14,6 +14,7 @@ import '../../core/sync/sync_runtime.dart';
 import '../../core/sync/sync_service.dart';
 import '../../core/sync/sync_status.dart';
 import 'devices_screen.dart';
+import 'shop_details_section.dart';
 
 class SettingsScreen extends StatefulWidget {
   final User currentUser;
@@ -624,6 +625,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ValueListenableBuilder<SyncStatus>(
                       valueListenable: widget.syncRuntime!.service.status,
                       builder: (context, status, _) => _syncCard(status),
+                    ),
+                  ],
+                  if (_isOwner && widget.backend.shopProfile != null) ...[
+                    const SizedBox(height: 24),
+                    Text(
+                      'Shop details',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                        color: AppDesign.textLo,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ShopDetailsSection(
+                      backend: widget.backend,
+                      userId: widget.currentUser.id,
                     ),
                   ],
                   if (_isOwner) ...[

@@ -11,6 +11,7 @@ import '../sync/owner_action_reconciler.dart';
 import '../sync/native_inventory_conflict_repository.dart';
 import 'app_backend.dart';
 import '../../features/settings/settings_screen.dart';
+import '../printing/print_document.dart';
 
 /// The native [AppBackend]: wraps the existing SQLite repositories and
 /// services so the shared shell ([PosRoot]) can drive both platforms through
@@ -25,6 +26,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   late final SaleRepository _sales;
   late final PickupRepository _pickups;
   late final BulkOrderRepository _bulkOrders;
+  late final ShopProfileRepository _shopProfile;
   late final ReportingRepository _reporting;
   late final UserRepository _users;
   late final ShiftRepository _shifts;
@@ -155,6 +157,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
     SaleRepository? sales,
     PickupRepository? pickups,
     BulkOrderRepository? bulkOrders,
+    ShopProfileRepository? shopProfile,
     ReportingRepository? reporting,
     UserRepository? users,
     ShiftRepository? shifts,
@@ -174,6 +177,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
        _sales = sales ?? SqfliteSaleRepository(db),
        _pickups = pickups ?? SqflitePickupRepository(db),
        _bulkOrders = bulkOrders ?? SqfliteBulkOrderRepository(db),
+       _shopProfile = shopProfile ?? SqfliteShopProfileRepository(db),
        _reporting = reporting ?? SqfliteReportingRepository(db),
        _users = users ?? SqfliteUserRepository(db),
        _shifts = shifts ?? SqfliteShiftRepository(db),
@@ -190,7 +194,9 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
            directPurchases ?? SqfliteDirectPurchaseRepository(db),
        _credit = credit ?? SqfliteCreditRepository(db),
        _session = session ?? SettingsSessionStore(db),
-       _localDataOps = SqliteLocalDataOps(db);
+       _localDataOps = SqliteLocalDataOps(db) {
+    _registerPrintHeaderLoader();
+  }
 
   @override
   ProductRepository get products => _products;
@@ -202,6 +208,13 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   PickupRepository get pickups => _pickups;
   @override
   BulkOrderRepository get bulkOrders => _bulkOrders;
+  @override
+  ShopProfileRepository get shopProfile => _shopProfile;
+
+  void _registerPrintHeaderLoader() {
+    printHeaderLoader = () async =>
+        PrintHeader.fromProfile(await _shopProfile.get());
+  }
   @override
   ReportingRepository get reporting => _reporting;
   @override

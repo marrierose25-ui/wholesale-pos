@@ -266,6 +266,7 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
                 padding: const EdgeInsets.all(16),
                 sliver: SliverToBoxAdapter(
                   child: HistoryTable(
+                    printTitle: '${widget.personName} — Entries',
                     columns: const [
                       'No.',
                       'Date',
@@ -288,9 +289,7 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
                                 : _entries[i].paymentMethod == 'BANK'
                                 ? 'Bank'
                                 : '—',
-                            MoneyUtils.formatBr(
-                              _entries[i].amountMinorUnits,
-                            ),
+                            MoneyUtils.formatBr(_entries[i].amountMinorUnits),
                           ],
                           trailing: PopupMenuButton<String>(
                             onSelected: (value) {
@@ -425,7 +424,6 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
       ),
     );
   }
-
 }
 
 class _EntryDialog extends StatefulWidget {

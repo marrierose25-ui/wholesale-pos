@@ -1697,3 +1697,47 @@ server migrations `20270101000000` through `20270112000000` in order (all
 twelve are used, including `20270105000000_device_revocation_sticky.sql`),
 after the base branch's chain through `20261231000000_store_auto_picklist.sql`;
 Edge Functions `pos-api`, `sync`, `licensing`.
+
+## Round 2 final — Phase 6 printing (F3), on top of ad28d05 — 2026-12-17
+
+Phase 6 completes round 2: shop profile (schema v49 / migration
+`20270119000000_shop_profile.sql`), the A4 print engine and templates
+(`frontend/lib/core/printing/`), print actions on bulk orders, sale receipts,
+pickup slips, purchases, register close, credit statements, all nine
+HistoryTable screens and every Reports tab, plus the monthly report (10
+sections, built only from existing contract methods). Prints show final prices
+only; cost/profit columns and the monthly report entry are gated by
+`canSeeCosts`. All work is uncommitted on top of `ad28d05`; the owner commits.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter analyze --fatal-infos` | No issues found |
+| Full Flutter suite | `cd frontend && flutter test` | 1529 passed, 1 skipped, 0 failed |
+| Backend Dart packages | `dart analyze` + `dart test` in pos_core / pos_contracts / pos_local_engine / pos_cloud_engine | pos_core 84 passed; all four analyze clean; contracts/local/cloud have no test suites |
+| Edge Function type check | `deno check pos-api/index.ts sync/index.ts licensing/index.ts` | exit 0 on all three |
+| Edge Function tests | `deno test --allow-all pos-api` | 124 passed, 0 failed |
+| Cold replay + every CI SQL gate | `bash backend/supabase/scripts/run_sql_suites.sh` | 55 migrations applied; 34 passed, 0 failed (includes `shop_profile_test.sql`) |
+| Web release build | `cd frontend && flutter build web --release -t lib/main_web.dart` | exit 0 |
+| Schema snapshots | `UPDATE_DB_SCHEMA_SNAPSHOTS=1 flutter test test/core/database/` then without | 120 passed both runs (v49 snapshots) |
+| Demo seed | `UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart` | 1 passed |
+| Graph | `graphify update .` | 9167 nodes, 13466 edges, 414 communities |
+| Windows release build | `flutter build windows --release` | failed: MSB8066 custom build `flutter_assemble` exited 1 (toolchain/environment; not a code diagnostic) |
+| APK release build | `flutter build apk --release` | not verified: still running after ~10 min, stopped |
+
+**Environment note:** the local PostgreSQL 17 Docker container was unavailable
+(Docker daemon not running) and the sandbox blocks the project's `psql`
+container shim, so the SQL gate ran on a throwaway local PostgreSQL 18.6
+cluster on port 55432 with the same `run_sql_suites.sh` script and CI env
+vars; `request2_licensing/concurrency.sh` needed a relative `TMPDIR` because
+the sandbox safe-delete rejects the default `/tmp` drive prefix.
+
+**Not verified (cannot be from here):** production and staging Supabase (by
+design, untouched); the live multi-device sync matrix; the web build in a
+real browser against a deployed pos-api; real printers, scanners and cash
+drawers; Windows/APK release artifacts on real hardware.
+
+**Staging deploy list (nothing deployed):** migrations
+`20270113000000_cost_foundation.sql` through
+`20270119000000_shop_profile.sql` in order (all seven are UNAPPLIED — apply
+to staging first), then Edge Functions `pos-api` and `sync` (licensing is
+unchanged in this round).

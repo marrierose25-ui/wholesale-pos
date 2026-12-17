@@ -20,6 +20,7 @@ export 'src/modules/inventory/domain/entities/store.dart';
 export 'src/modules/inventory/domain/entities/store_inventory.dart';
 export 'src/modules/register/domain/entities/cash_movement.dart';
 export 'src/modules/register/domain/entities/shift.dart';
+export 'src/modules/shop/domain/entities/shop_profile.dart';
 export 'src/modules/sales/domain/collect_later_math.dart';
 export 'src/modules/sales/domain/entities/sale.dart';
 export 'src/modules/sales/domain/entities/sale_item.dart';

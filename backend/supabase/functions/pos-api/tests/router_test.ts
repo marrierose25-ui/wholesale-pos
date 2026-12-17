@@ -777,6 +777,20 @@ Deno.test("bulk order feature gates", async () => {
   assertEquals(saveRes.status, 403);
 });
 
+Deno.test("save_shop_profile is owner-only; get_shop_profile allows any signed-in user", async () => {
+  const db = await cashierDb(["pos"]);
+  const saveRes = await cashierCall(db, "save_shop_profile", {
+    shop_profile: { name: "Nope" },
+  });
+  assertEquals(saveRes.status, 403);
+  assertEquals(saveRes.json.error, "Owner access required.");
+  const getRes = await cashierCall(db, "get_shop_profile", {});
+  assert(
+    getRes.status !== 403,
+    "get_shop_profile must reach the handler for a cashier",
+  );
+});
+
 Deno.test("delete_credit_customer is owner-only", async () => {
   const db = creditDb(0);
   const r = await cashierCall(db, "delete_credit_customer", { id: "c1" });
@@ -998,6 +1012,9 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "pay_bulk_order",
   "cancel_bulk_order_lines",
   "bulk_orders_report",
+  // F3 shop profile
+  "get_shop_profile",
+  "save_shop_profile",
 ];
 
 Deno.test(

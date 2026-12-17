@@ -1,4 +1,4 @@
-# Database Schema (SQLite, schema version 48)
+# Database Schema (SQLite, schema version 49)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
 > timestamped migrations under `backend/supabase/migrations/`. SQLite schema v43
@@ -335,6 +335,15 @@ Append-only payment/refund ledger for a bulk order. Each row splits the amount i
 
 `SqfliteBulkOrderRepository` guards the lifecycle: only the creator (or owner) edits an open order, only the owner checks/releases/unchecks/cancels, takes require a released open order and remaining untaken quantity, and payments require remaining balance. Cashiers with the `bulk_orders_take` tick may tick released rows but cannot edit, check, release, pay or cancel.
 
+### `shop_profile` (v49)
+
+One optional row per shop holding the printed-document header. Every field is optional and nullable; only the owner may save it.
+
+- `id` TEXT PK CHECK (`id = 'shop'`)
+- `name`, `phone`, `address`, `tin`, `footer_note`, `logo_base64` TEXT NULL (logo is a resized PNG data URL, ≤ 200 KB)
+- `updated_at` TEXT NOT NULL, `updated_by` TEXT
+- Synced through the `shop_profile` outbox key (mutable entity, one row); `SqfliteShopProfileRepository` refuses saves from non-owners and enqueues the outbox entry in the same transaction.
+
 ### `pos_customers` (v36)
 
 The till-side receivables directory — distinct from the tenant `customers` table and from `picklist_customers`.
@@ -436,7 +445,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `48`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `49`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -488,6 +497,8 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v46: collect later (F1) — `sales.collect_later`, the append-only `sale_pickups` ledger (`PICKUP`/`CANCEL` rows in smallest-unit milliunits with refund amount/method, guarded by no-update/no-delete triggers), `picklist_items.sale_item_id` linking auto-picklist lines to their sale line, and a relaxed `stock_movements_restore_requires_deduction` trigger that accepts a void restoration net of earlier CANCEL quantities. Take-now quantity is not a column: it is written as the sale's initial `PICKUP` rows inside `saveSale`'s transaction. Mirrored server-side by migration `20270116000000_collect_later.sql`.
 - v47: owner review fixes — `picklist_items.pickup_milliunits` preserves the exact smallest-unit quantity represented by a warehouse list item; `picklist_items.pickup_store_id` remembers the chosen warehouse store for tick-time transfer; `pos_customers.customer_no` stores the server-assigned customer number (nullable offline, shown as "New"); inventory pages use case-insensitive product-name/id keyset ordering. Mirrored server-side by `20270117000000_review_fixes.sql`.
 - v48: bulk orders (F2) — `bulk_orders` headers with owner check/release/cancel lifecycle stamps, `bulk_order_lines` with list/unit/workers price snapshots and `unit_cost_mm`, and the append-only `bulk_order_takes` (TAKE/RETURN, posts `BULK_ORDER_TAKE`/`BULK_ORDER_RETURN` stock operations) and `bulk_order_payments` (PAYMENT/REFUND split into items/workers parts) ledgers, all guarded by no-update/no-delete triggers. Mirrored server-side by migration `20270118000000_bulk_orders.sql`.
+- v49: shop profile (F3 printing) — additive `shop_profile` table (single row `id = 'shop'`) with the optional printed header fields (name, phone, address, TIN, footer note, logo PNG); owner-only local save, outbox key `shop_profile`, sync pull handler, export/import. Mirrored server-side by migration `20270119000000_shop_profile.sql`.
+- v45–v49 summary: v45 average-cost foundation (`avg_cost_mm`, `unit_cost_mm`, `profit_tracking_started_at`), v46 collect-later pickups, v47 owner review fixes (`pickup_milliunits`, `pickup_store_id`, `customer_no`), v48 bulk orders, v49 shop profile. All additive; fresh installs and upgrades build the same shape.
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -528,7 +539,7 @@ were removed on 2026-12-13.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (48) are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (49) are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
 Schema v25 added the inventory foundation; v26 added photo update timestamps;

@@ -44,7 +44,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 48;
+  static const int schemaVersion = 49;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -1174,6 +1174,10 @@ class LocalDatabase {
       // Schema v48 (F2 bulk orders): orders, lines, append-only takes and
       // payments.
       await _applyBulkOrders(db);
+    }
+    if (oldVersion < 49) {
+      // Schema v49 (F3 printing): owner-set shop header for printed documents.
+      await _applyShopProfile(db);
     }
     if (pause != null) await pause('late');
   }
@@ -2356,6 +2360,7 @@ class LocalDatabase {
     await _applyCostFoundation(db);
     await _applyCollectLater(db);
     await _applyBulkOrders(db);
+    await _applyShopProfile(db);
   }
 
   /// Schema v46 (F1): collect-later header flag, append-only pickup ledger and
@@ -2493,6 +2498,24 @@ class LocalDatabase {
         'ALTER TABLE pos_customers ADD COLUMN customer_no INTEGER',
       );
     }
+  }
+
+  /// Schema v49 (F3 printing): the owner's optional shop header. One row at
+  /// most (`id = 'shop'`). Shared by fresh installs and the v48 upgrade.
+  static Future<void> _applyShopProfile(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS shop_profile (
+        id TEXT PRIMARY KEY CHECK (id = 'shop'),
+        name TEXT,
+        phone TEXT,
+        address TEXT,
+        tin TEXT,
+        footer_note TEXT,
+        logo_base64 TEXT,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT
+      )
+    ''');
   }
 
   /// Schema v48 (F2 bulk orders): a big sale paid later. Orders and lines

@@ -1,9 +1,16 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:printing/printing.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/auth/features.dart';
+import '../../core/printing/monthly_report_loader.dart';
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/print_table.dart';
+import '../../core/printing/save_pdf.dart';
+import '../../core/printing/templates/monthly_report_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 
@@ -28,6 +35,9 @@ class ReportsScreen extends StatefulWidget {
   /// Phase 5: bulk-orders report tab; visible when the backend exposes it.
   final BulkOrderRepository? bulkOrders;
 
+  /// Register shifts for the monthly report.
+  final ShiftRepository? shiftRepository;
+
   const ReportsScreen({
     super.key,
     required this.saleRepository,
@@ -40,6 +50,7 @@ class ReportsScreen extends StatefulWidget {
     this.credit,
     this.products,
     this.bulkOrders,
+    this.shiftRepository,
   });
 
   @override
@@ -865,6 +876,134 @@ class ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
+  static const _monthNames = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+
+  static String _monthLabel(DateTime month) =>
+      '${_monthNames[month.month - 1]} ${month.year}';
+
+  /// Print model for the currently visible tab (null while it is loading).
+  ReportTabPrintModel? buildCurrentTabPrintModel() {
+    final tabs = _visibleTabs;
+    if (tabs.isEmpty) return null;
+    final tab = tabs[_selectedIndex.clamp(0, tabs.length - 1)];
+    final data = _cache[tab];
+    if (data == null) return null;
+    final range = _periodController.range;
+    return ReportTabPrintModel(
+      title: 'Reports — ${_tabLabel(tab)}',
+      subtitle: '${_shortDate(range.start)} – ${_shortDate(range.end)}',
+      tiles: [for (final kpi in data.kpis) MapEntry(kpi.label, kpi.value)],
+      sections: [
+        for (final section in data.sections)
+          ReportPrintSection(
+            title: section.title,
+            columns: ['', ...section.columns],
+            rows: [
+              for (final row in section.rows) [row.primary, ...row.values],
+            ],
+          ),
+      ],
+    );
+  }
+
+  Future<void> _openMonthlyReport() async {
+    final now = DateTime.now();
+    final months = [
+      for (var i = 1; i <= 24; i++) DateTime(now.year, now.month - i, 1),
+    ];
+    var selected = months.first;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Monthly report'),
+          content: DropdownButtonFormField<DateTime>(
+            initialValue: selected,
+            decoration: const InputDecoration(labelText: 'Month'),
+            items: [
+              for (final month in months)
+                DropdownMenuItem(
+                  value: month,
+                  child: Text(_monthLabel(month)),
+                ),
+            ],
+            onChanged: (value) {
+              if (value != null) setDialogState(() => selected = value);
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop('save'),
+              child: const Text('Save PDF'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop('print'),
+              child: const Text('Print'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final model = await loadMonthlyReport(
+        month: selected,
+        currentUser: widget.currentUser,
+        reporting: widget.reporting,
+        saleRepository: widget.saleRepository,
+        credit: widget.credit,
+        directPurchases: widget.directPurchases,
+        inventory: widget.inventory,
+        stockOperations: widget.stockOperations,
+        bulkOrders: widget.bulkOrders,
+        shiftRepository: widget.shiftRepository,
+      );
+      final header = await loadPrintHeader();
+      final fileName = printFileName(
+        'MonthlyReport',
+        '${selected.year}-${selected.month.toString().padLeft(2, '0')}',
+        date: selected,
+      );
+      if (action == 'save') {
+        final doc = await buildMonthlyReportPrint(model: model, header: header);
+        await savePdfFile(await doc.save(), fileName);
+      } else {
+        await Printing.layoutPdf(
+          onLayout: (format) async {
+            final doc = await buildMonthlyReportPrint(
+              model: model,
+              header: header,
+            );
+            return doc.save();
+          },
+          name: fileName,
+        );
+      }
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+      );
+    }
+  }
+
   Widget _buildTab(_ReportTab tab) {
     final data = _cache[tab];
     if (data == null) {
@@ -939,6 +1078,7 @@ class ReportsScreenState extends State<ReportsScreen> {
     final tabs = _visibleTabs;
     final index = _selectedIndex.clamp(0, tabs.length - 1);
     final selected = tabs[index];
+    final tabPrintModel = buildCurrentTabPrintModel();
     return Scaffold(
       backgroundColor: AppDesign.bg,
       appBar: AppBar(
@@ -946,7 +1086,25 @@ class ReportsScreenState extends State<ReportsScreen> {
         foregroundColor: AppDesign.textHi,
         title: const Text('Reports'),
         actions: [
+          if (_canSeeCosts)
+            IconButton(
+              icon: const Icon(CupertinoIcons.printer),
+              tooltip: 'Monthly report',
+              onPressed: _openMonthlyReport,
+            ),
           PeriodButton(controller: _periodController),
+          if (tabPrintModel != null)
+            PrintActions(
+              tooltip: 'Print tab',
+              fileName: printFileName(
+                'Report_${_tabLabel(selected)}',
+                'tab',
+              ),
+              buildDocument: () async => buildReportTabPrint(
+                model: tabPrintModel,
+                header: await loadPrintHeader(),
+              ),
+            ),
           IconButton(
             icon: const Icon(CupertinoIcons.arrow_clockwise),
             tooltip: 'Refresh',

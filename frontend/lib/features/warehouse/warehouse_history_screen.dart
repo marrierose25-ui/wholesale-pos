@@ -3,9 +3,6 @@ import 'package:pos_core/pos_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
-
-
-
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
@@ -293,6 +290,7 @@ class _PicklistDayScreenState extends State<PicklistDayScreen> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
           child: HistoryTable(
+            printTitle: 'Warehouse history',
             columns: [
               'No.',
               'Date',
@@ -301,14 +299,7 @@ class _PicklistDayScreenState extends State<PicklistDayScreen> {
               if (widget.showMoney) 'Value',
               'Status',
             ],
-            columnWidths: [
-              44,
-              110,
-              150,
-              70,
-              if (widget.showMoney) 110,
-              100,
-            ],
+            columnWidths: [44, 110, 150, 70, if (widget.showMoney) 110, 100],
             rows: [
               for (var i = 0; i < ordered.length; i++)
                 HistoryTableRow(

@@ -6,6 +6,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:uuid/uuid.dart';
 
+import '../printing/print_document.dart';
 import 'app_backend.dart';
 import 'web_local_storage.dart';
 import 'web_activation_gate.dart';
@@ -35,6 +36,8 @@ class CloudBackend extends AppBackend {
   late final CloudPickupRepository _pickups = CloudPickupRepository(_api);
   late final CloudBulkOrderRepository _bulkOrders =
       CloudBulkOrderRepository(_api);
+  late final CloudShopProfileRepository _shopProfile =
+      CloudShopProfileRepository(_api);
   late final CloudShiftRepository _shifts = CloudShiftRepository(_api);
   late final CloudFinanceRepository _finance = CloudFinanceRepository(_api);
   late final CloudPicklistRepository _picklists = CloudPicklistRepository(_api);
@@ -66,6 +69,8 @@ class CloudBackend extends AppBackend {
     // per device under a shared, live-synced tenant (audit D1).
     _api.deviceId = _deviceId;
     _api.onSessionInvalid = () => _sessionInvalidated.value++;
+    printHeaderLoader = () async =>
+        PrintHeader.fromProfile(await _shopProfile.get());
   }
 
   final ValueNotifier<int> _sessionInvalidated = ValueNotifier<int>(0);
@@ -91,6 +96,8 @@ class CloudBackend extends AppBackend {
   PickupRepository get pickups => _pickups;
   @override
   BulkOrderRepository get bulkOrders => _bulkOrders;
+  @override
+  ShopProfileRepository get shopProfile => _shopProfile;
   @override
   ReportingRepository get reporting => _reporting;
   @override

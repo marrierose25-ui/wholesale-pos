@@ -13,6 +13,7 @@ import '../repositories/purchase_receipt_repository.dart';
 import '../repositories/supplier_repository.dart';
 import '../repositories/reporting_repository.dart';
 import '../repositories/sale_repository.dart';
+import '../repositories/shop_profile_repository.dart';
 import '../repositories/pickup_repository.dart';
 import '../repositories/bulk_order_repository.dart';
 import '../repositories/stock_operations_repository.dart';
@@ -45,6 +46,9 @@ abstract class AppBackend {
   /// not expose them; the navigation entry is gated on the backend and the
   /// `bulk_orders`/`bulk_orders_take` ticks.
   BulkOrderRepository? get bulkOrders => null;
+
+  /// Owner-set shop print header (schema v49). Null when the backend has none.
+  ShopProfileRepository? get shopProfile => null;
 
   /// Read-only reporting capability (dashboard stats, revenue trend, audit
   /// log, product summary, cashier performance). Separated from

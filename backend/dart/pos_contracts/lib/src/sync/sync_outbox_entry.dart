@@ -110,6 +110,9 @@ abstract final class SyncEntities {
   static const String bulkOrderTake = 'bulk_order_take';
   static const String bulkOrderPayment = 'bulk_order_payment';
 
+  /// F3 shop print header (schema v49). One mutable row, id `shop`.
+  static const String shopProfile = 'shop_profile';
+
   /// Master data: the newest payload wins, so a later edit of the same id must
   /// replace what is already staged rather than be dropped as a duplicate.
   static const Set<String> mutable = {
@@ -144,6 +147,8 @@ abstract final class SyncEntities {
     // A bulk order's lines, prices and check/release/cancel stamps change
     // in place; the newest payload wins.
     bulkOrder,
+    // The owner edits the shop header in place; newest payload wins.
+    shopProfile,
   };
 
   /// Payload key each entity type is filed under, so the gateway and the
@@ -174,6 +179,7 @@ abstract final class SyncEntities {
     bulkOrder: 'bulk_order',
     bulkOrderTake: 'bulk_order_take',
     bulkOrderPayment: 'bulk_order_payment',
+    shopProfile: 'shop_profile',
   };
 }
 

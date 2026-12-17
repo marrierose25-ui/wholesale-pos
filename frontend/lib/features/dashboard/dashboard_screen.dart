@@ -317,6 +317,7 @@ class DashboardScreenState extends State<DashboardScreen> {
           saleRepository: widget.saleRepository,
           currentUser: widget.currentUser,
           pickupRepository: widget.pickupRepository,
+          creditRepository: widget.creditRepository,
           onSaleVoided: () => loadDashboard(silent: true),
         ),
       ),
@@ -340,6 +341,7 @@ class DashboardScreenState extends State<DashboardScreen> {
           builder: (_) => DaySalesScreen(
             saleRepository: widget.saleRepository,
             currentUser: widget.currentUser,
+            creditRepository: widget.creditRepository,
             day: day,
             sales: sales,
             onVoided: () => loadDashboard(silent: true),

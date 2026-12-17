@@ -65,12 +65,14 @@ in `supabase_migrations.schema_migrations`.
 | `20270116000000_collect_later.sql` | Collect later (Phase 4, F1) — `sales.collect_later`, append-only `sale_pickups` (PICKUP/CANCEL ledger, tenant-scoped composite keys, `sale_pickup` sync payload key), take-now PICKUP rows via `pos_create_sale`'s `p_initial_pickups`, and the SECURITY DEFINER RPCs `pos_list_waiting_pickups`, `pos_record_pickup`, `pos_cancel_pickup_remainder` (shared `pos_pickup_cancel_core`), `pos_swap_collect_later`, `pos_pickup_history`; D-LOAN balances, D-VOID refund/stock netting, D-REPORT revenue lines, and drawer functions that net CASH pickup refunds |
 
 | `20270117000000_review_fixes.sql` | Phase 4B review fixes — exact `picklist_items.pickup_milliunits`/`pickup_store_id`, pickup send-to-warehouse and tick RPCs, `pos_customers.customer_no` trigger/backfill, and name/id inventory keyset paging. |
-| `20270118000000_bulk_orders.sql` | Bulk orders (Phase 5, F2) — **UNAPPLIED** (not yet applied to production; apply to staging first): `bulk_orders`, `bulk_order_lines`, append-only `bulk_order_takes` / `bulk_order_payments`, RLS, grants, triggers and the SECURITY DEFINER RPCs `pos_bulk_order_save`, `pos_bulk_order_check`, `pos_bulk_order_release`, `pos_bulk_order_take`, `pos_bulk_order_untake`, `pos_bulk_order_pay`, `pos_bulk_order_cancel_lines`, `pos_list_bulk_orders`, `pos_bulk_order_json`, `pos_bulk_orders_report`. |
+| `20270118000000_bulk_orders.sql` | Bulk orders (Phase 5, F2) — **UNAPPLIED** (not yet applied to production; apply to staging first): `bulk_orders`, `bulk_order_lines`, append-only `bulk_order_takes` / `bulk_order_payments`, RLS, grants, triggers and the SECURITY DEFINER RPCs `pos_bulk_order_save_core`, `pos_bulk_order_check`, `pos_bulk_order_uncheck`, `pos_bulk_order_release`, `pos_bulk_order_unrelease`, `pos_bulk_order_take_core`, `pos_bulk_order_pay_core`, `pos_bulk_order_cancel_lines`, `pos_list_bulk_orders`, `pos_get_bulk_order`, `pos_report_bulk_orders`. |
+| `20270119000000_shop_profile.sql` | Shop profile (Phase 6, F3 printing) — **UNAPPLIED** (not yet applied to production; apply to staging first): `shop_profile` table, RLS, grants, `pos_get_shop_profile` / `pos_save_shop_profile`, and `pos_sync_apply_inventory_base` with the priority-2 OWNER-only `shop_profile` branch. |
 
-The latest active migration is `20270118000000_bulk_orders.sql`. It is
-**UNAPPLIED** to production: apply it to staging first, verify it there, and
-apply it to production only after explicit owner approval and a fresh
-`supabase migration list --linked` reconciliation.
+All migrations `20270113` through `20270119` are **UNAPPLIED** to
+production: apply them to staging first, verify there, and apply to
+production only after explicit owner approval and a fresh
+`supabase migration list --linked` reconciliation. The latest active
+migration is `20270119000000_shop_profile.sql`.
 
 ## Deployment and ordering safeguards
 

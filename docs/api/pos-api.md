@@ -192,6 +192,17 @@ as well as at the gateway. Items/workers paid and balances are derived from
 the append-only `bulk_order_payments` ledger via `BulkOrderMath` (Dart) or
 `pos_bulk_order_json` (SQL); nothing stores a running total.
 
+## Settings Module (F3 shop profile)
+
+| Action | Method | Requires Auth | Summary |
+| -------- | -------- | -------------- | --------- |
+| `get_shop_profile` | POST | any signed-in user (empty feature list) | Read the optional printed shop header (name, phone, address, TIN, footer note, logo) |
+| `save_shop_profile` | POST | OWNER_ONLY | Save the shop header; non-owner sync pushes are rejected (`OWNER_AUTH_REQUIRED`) |
+
+Backed by `pos_get_shop_profile` / `pos_save_shop_profile` and the
+`shop_profile` branch of `pos_sync_apply_inventory_base` in migration
+`20270119000000_shop_profile.sql`.
+
 ## Register Module
 
 | Action | Method | Requires Auth | Summary |
@@ -291,10 +302,11 @@ the append-only `bulk_order_payments` ledger via `BulkOrderMath` (Dart) or
 | credit | 0 | 6 | 1 | 7 |
 | pickups | 0 | 5 | 2 | 7 |
 | bulk_orders | 0 | 5 | 7 | 12 |
+| settings | 0 | 1 | 1 | 2 |
 | reporting | 0 | 9 | 0 | 9 |
 | users | 0 | 1 | 6 | 7 |
 | licensing | 0 | 0 | 3 | 3 |
-| **Total** | **4** | **106** | **27** | **137** |
+| **Total** | **4** | **107** | **28** | **139** |
 
 OWNER_ONLY actions reject non-owner roles with HTTP 403 `"Owner access required."`.
 POS, INVENTORY, and the other uppercase labels denote feature gates rather than
