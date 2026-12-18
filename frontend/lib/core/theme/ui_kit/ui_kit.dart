@@ -12,3 +12,4 @@ export 'round_icon_button.dart';
 export 'search_box.dart';
 export 'segmented.dart';
 export 'status_chip.dart';
+export 'lines_table.dart';

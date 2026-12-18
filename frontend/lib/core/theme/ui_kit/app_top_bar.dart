@@ -73,10 +73,24 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                         ),
                       ),
                     ),
-                    for (final chip in chips) ...[
-                      const SizedBox(width: 8),
-                      chip,
-                    ],
+                    if (chips.isNotEmpty)
+                      Flexible(
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (var i = 0; i < chips.length; i++) ...[
+                                  if (i > 0) const SizedBox(width: 6),
+                                  chips[i],
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),

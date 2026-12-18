@@ -11,6 +11,8 @@ import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/features/audit/audit_log_screen.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
+import 'package:wholesale_pos_app/features/bulk_orders/to_take_screen.dart';
+import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
 import 'package:wholesale_pos_app/features/credit/credit_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
 import 'package:wholesale_pos_app/features/finance/finance_overview_screen.dart';
@@ -465,6 +467,21 @@ void main() {
       creditRepository: SqfliteCreditRepository(db),
       posInventory: SqfliteInventoryRepository(db),
       order: bulkOrder,
+    ),
+    'To take': () => ToTakeScreen(
+      repository: SqfliteBulkOrderRepository(db),
+      currentUser: owner,
+      posInventory: SqfliteInventoryRepository(db),
+    ),
+    'Warehouse': () => WarehouseScreen(
+      repository: SqflitePicklistRepository(db),
+      currentUser: owner,
+    ),
+    'New bulk order': () => BulkOrderEditorScreen(
+      repository: SqfliteBulkOrderRepository(db),
+      currentUser: owner,
+      creditRepository: SqfliteCreditRepository(db),
+      posInventory: SqfliteInventoryRepository(db),
     ),
     'Picklist detail': () => PicklistDetailScreen(
       repository: SqflitePicklistRepository(db),

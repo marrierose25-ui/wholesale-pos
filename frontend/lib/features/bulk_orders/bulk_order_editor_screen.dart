@@ -1,25 +1,26 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/feedback/feedback.dart';
+import '../../core/pickers/pickers.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
 import '../../core/printing/templates/bulk_order_print.dart';
+import '../../core/take/take_widgets.dart';
 import '../../core/theme/app_design.dart';
-import '../../core/theme/data_kit/data_kit.dart';
-import '../credit/customer_picker.dart';
-import '../purchasing/purchasing_common.dart';
-import '../warehouse/warehouse_shared.dart';
+import '../../core/theme/ui_kit/ui_kit.dart';
+import '../../core/utils/date_formatter.dart';
 
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
-import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
-
-/// F2 bulk order editor/detail. Excel layout: customer + store on top, then
-/// Qty | Item | Unit price | Total | Workers' price | ✓ rows, then the
-/// totals footer. Owners get the Check / Release / Paid / Cancel bar;
-/// `bulk_orders_take` staff tick released rows; everyone else reads.
+/// Bulk order editor / detail (Round 3, D2, mockup 03).
+///
+/// Item-first table picked like POS (no workers' price column, no tick
+/// column), a required saved customer and a required store the owner picks,
+/// the totals card with the workers' price breakdown, and the "Order steps"
+/// stepper: Created → Check → Paid → Release → Workers take → Finished.
 class BulkOrderEditorScreen extends StatefulWidget {
   final BulkOrderRepository repository;
   final CreditRepository? creditRepository;
@@ -46,34 +47,52 @@ class _LineEdit {
   BulkOrderLine? original;
   Product? product;
   int billedUnitIndex = 0;
+  int? onHandMilli;
+  bool priceIsAuto = false;
+
+  /// Workers' price per billed unit, from the product (scaled for the
+  /// unit). Stored on the line, never shown as a column.
+  int workersMinor = 0;
   final TextEditingController qty = TextEditingController();
   final TextEditingController price = TextEditingController();
-  final TextEditingController workers = TextEditingController();
-
-  _LineEdit();
+  final FocusNode qtyFocus = FocusNode();
 
   void dispose() {
     qty.dispose();
     price.dispose();
-    workers.dispose();
+    qtyFocus.dispose();
   }
 
+  String get productId => product?.id ?? original?.productId ?? '';
+
+  String get name => product?.name ?? original?.productNameSnapshot ?? '';
+
   int get unitFactorMilliunits =>
-      product?.unitFactorMilliunitsAt(billedUnitIndex) ?? 1000;
+      product?.unitFactorMilliunitsAt(billedUnitIndex) ??
+      original?.unitFactorMilliunits ??
+      1000;
 
   String get unitLabel =>
-      product == null ? '' : product!.unitLabelAt(billedUnitIndex);
+      product?.unitLabelAt(billedUnitIndex) ?? original?.unitLabel ?? '';
 
-  int get quantityMilli => MoneyUtils.stringToMilliunits(qty.text) ?? 0;
+  int get quantityMilli => MoneyUtils.stringToMilliunits(qty.text.trim()) ?? 0;
 
-  int get unitPriceMinor => MoneyUtils.stringToMinorUnits(price.text) ?? 0;
+  int get unitPriceMinor =>
+      MoneyUtils.stringToMinorUnits(price.text.trim()) ?? 0;
 
-  int get workersPriceMinor => MoneyUtils.stringToMinorUnits(workers.text) ?? 0;
-
+  /// Row total = qty × unit price. Works for rows loaded from a saved
+  /// order even before (or without) their product resolving — the round-2
+  /// editor returned 0 here when `product` was null.
   int get lineTotalMinor {
     final milli = quantityMilli;
-    if (milli <= 0 || product == null) return 0;
+    if (milli <= 0) return 0;
     return MoneyUtils.tryLineTotalMinorUnits(unitPriceMinor, milli) ?? 0;
+  }
+
+  int get workersTotalMinor {
+    final milli = quantityMilli;
+    if (milli <= 0) return 0;
+    return MoneyUtils.tryLineTotalMinorUnits(workersMinor, milli) ?? 0;
   }
 }
 
@@ -82,16 +101,16 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
 
   BulkOrder? _order;
   final List<_LineEdit> _lines = [];
+  final FocusNode _searchFocus = FocusNode();
   PosCustomer? _customer;
   PosSellableStore? _store;
   List<PosCustomer> _customers = const [];
   List<PosSellableStore> _stores = const [];
   bool _loading = true;
-  bool _busy = false;
-  String? _error;
+  String? _loadError;
 
   bool get _isOwner => widget.currentUser.role == 'OWNER';
-  bool get _canEnter => widget.currentUser.can('bulk_orders');
+  bool get _canEnter => _isOwner || widget.currentUser.can('bulk_orders');
   bool get _canTake => _isOwner || widget.currentUser.can('bulk_orders_take');
 
   bool get _anythingTaken {
@@ -105,7 +124,8 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   /// Creator edits while unchecked; after CHECK only the owner edits.
   bool get _canEdit {
     final o = _order;
-    if (o == null) return _canEnter; // new order
+    if (o == null) return _canEnter;
+    if (!o.isOpen) return false;
     if (_isOwner) return true;
     if (o.createdBy != widget.currentUser.id) return false;
     return !o.isChecked;
@@ -118,11 +138,22 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     _initAsync();
   }
 
+  @override
+  void dispose() {
+    for (final e in _lines) {
+      e.dispose();
+    }
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
   Future<void> _initAsync() async {
     try {
       final credit = widget.creditRepository;
       if (credit != null) {
-        _customers = await credit.listCustomers();
+        _customers = (await credit.listCustomers())
+            .where((c) => c.name != 'Walk-in Customer')
+            .toList();
       }
       final inv = widget.posInventory;
       if (inv != null) {
@@ -130,32 +161,24 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       }
       final existing = widget.order;
       if (existing != null) {
-        _order = await widget.repository.get(existing.id);
-        _hydrateLines(_order!);
+        final fresh = await widget.repository.get(existing.id);
+        _order = fresh;
         _customer = _customers
-            .where((c) => c.id == _order!.customerId)
+            .where((c) => c.id == fresh.customerId)
             .firstOrNull;
-        _store = _stores.where((s) => s.id == _order!.storeId).firstOrNull;
-      } else {
-        _lines.add(_LineEdit());
-        _customer = _preferredCustomer();
-        _store = _stores.isEmpty ? null : _stores.first;
+        _store = _stores.where((s) => s.id == fresh.storeId).firstOrNull;
+        await _hydrateLines(fresh);
       }
     } catch (e) {
-      _error = friendlyError(e);
+      _loadError = friendlyError(e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  PosCustomer? _preferredCustomer() {
-    for (final c in _customers) {
-      if (c.name == 'Walk-in Customer') return c;
-    }
-    return _customers.isEmpty ? null : _customers.first;
-  }
-
-  void _hydrateLines(BulkOrder order) {
+  /// Rebuilds the editable rows from [order] and resolves each row's
+  /// product (unit chain, stock) from the order's store.
+  Future<void> _hydrateLines(BulkOrder order) async {
     for (final e in _lines) {
       e.dispose();
     }
@@ -164,17 +187,43 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       ..sort((a, b) => a.lineNo.compareTo(b.lineNo));
     for (final line in sorted) {
       if (line.isDeleted) continue;
-      final e = _LineEdit()..original = line;
+      final e = _LineEdit()
+        ..original = line
+        ..workersMinor = line.workersPriceMinorUnits;
       e.qty.text = MoneyUtils.milliunitsToString(
         line.quantityMilliunits - line.cancelledMilliunits,
       );
       e.price.text = MoneyUtils.minorUnitsToString(line.unitPriceMinorUnits);
-      e.workers.text = MoneyUtils.minorUnitsToString(
-        line.workersPriceMinorUnits,
-      );
       _lines.add(e);
     }
-    if (_lines.isEmpty) _lines.add(_LineEdit());
+    final inv = widget.posInventory;
+    if (inv == null) return;
+    for (final e in _lines) {
+      final line = e.original!;
+      try {
+        final matches = await inv.searchProducts(
+          storeId: order.storeId,
+          query: line.productNameSnapshot,
+          limit: 10,
+        );
+        for (final m in matches) {
+          if (m.product.id != line.productId) continue;
+          e.product = m.product;
+          e.onHandMilli = m.onHandMilliunits;
+          for (var i = 0; i < m.product.unitOptionCount; i++) {
+            if (m.product.unitFactorMilliunitsAt(i) ==
+                line.unitFactorMilliunits) {
+              e.billedUnitIndex = i;
+              break;
+            }
+          }
+          break;
+        }
+      } catch (_) {
+        // The stored snapshot (name, unit, factor, prices) still renders
+        // the row and its total.
+      }
+    }
   }
 
   // ------------------------------------------------------------ totals --
@@ -193,10 +242,13 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       updatedAt: now,
       checkedAt: base?.checkedAt,
       checkedBy: base?.checkedBy,
+      paidStepAt: base?.paidStepAt,
+      paidStepBy: base?.paidStepBy,
       releasedAt: base?.releasedAt,
       releasedBy: base?.releasedBy,
       cancelledAt: base?.cancelledAt,
       cancelledBy: base?.cancelledBy,
+      customerName: _customer?.name ?? base?.customerName,
       lines: _draftLines(),
       takes: base?.takes ?? const [],
       payments: base?.payments ?? const [],
@@ -209,10 +261,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final out = <BulkOrderLine>[];
     var no = 0;
     for (final e in _lines) {
-      final product = e.product;
       final original = e.original;
+      if (e.product == null && original == null) continue;
       final qtyMilli = e.quantityMilli;
-      if (product == null && original == null) continue;
       if (qtyMilli <= 0) continue;
       no++;
       out.add(
@@ -220,17 +271,19 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           id: original?.id ?? _uuid.v4(),
           orderId: orderId,
           lineNo: no,
-          productId: product?.id ?? original!.productId,
-          productNameSnapshot: product?.name ?? original!.productNameSnapshot,
+          productId: e.productId,
+          productNameSnapshot: e.name,
           unitLabel: e.unitLabel.isEmpty ? null : e.unitLabel,
           unitFactorMilliunits: e.unitFactorMilliunits,
-          quantityMilliunits: qtyMilli,
+          // The stored quantity includes what was cancelled; the editor
+          // shows only the live part.
+          quantityMilliunits: qtyMilli + (original?.cancelledMilliunits ?? 0),
           listPriceMinorUnits:
               original?.listPriceMinorUnits ??
-              product?.priceForUnitIndex(e.billedUnitIndex) ??
+              e.product?.priceForUnitIndex(e.billedUnitIndex) ??
               0,
           unitPriceMinorUnits: e.unitPriceMinor,
-          workersPriceMinorUnits: e.workersPriceMinor,
+          workersPriceMinorUnits: e.workersMinor,
           unitCostMm: original?.unitCostMm,
           cancelledMilliunits: original?.cancelledMilliunits ?? 0,
           createdAt: original?.createdAt ?? now,
@@ -239,7 +292,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         ),
       );
     }
-    // Soft-delete live lines the editor dropped, with their tombstones.
+    // Soft-delete live lines the editor dropped.
     final kept = {for (final l in out) l.id};
     for (final line in _order?.lines ?? const <BulkOrderLine>[]) {
       if (!line.isDeleted && !kept.contains(line.id)) {
@@ -268,212 +321,339 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     return out;
   }
 
-  BulkOrderTotals get _totals => BulkOrderMath.totals(_draftOrder());
+  int get _itemsTotal => _lines.fold<int>(0, (s, e) => s + e.lineTotalMinor);
+
+  int get _workersTotal =>
+      _lines.fold<int>(0, (s, e) => s + e.workersTotalMinor);
+
+  /// "duket 20 × 60 · sugar 10 × 60"
+  String get _workersBreakdown => [
+    for (final e in _lines)
+      if (e.workersMinor > 0 && e.quantityMilli > 0)
+        '${e.name} ${MoneyUtils.milliunitsToString(e.quantityMilli)} × '
+            '${formatMoney(e.workersMinor)}',
+  ].join(' · ');
+
+  bool get _dirty {
+    final o = _order;
+    if (o == null) return _lines.isNotEmpty;
+    final live = o.lines.where((l) => !l.isDeleted).toList();
+    if (live.length != _lines.length) return true;
+    if (_customer?.id != o.customerId || _store?.id != o.storeId) return true;
+    for (final e in _lines) {
+      final line = e.original;
+      if (line == null) return true;
+      if (e.quantityMilli !=
+              line.quantityMilliunits - line.cancelledMilliunits ||
+          e.unitPriceMinor != line.unitPriceMinorUnits ||
+          e.unitFactorMilliunits != line.unitFactorMilliunits) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  String? get _saveProblem {
+    if (_customer == null) return 'Pick a saved customer.';
+    if (_store == null) return 'Pick the store the goods leave from.';
+    final live = _lines.where((e) => e.product != null || e.original != null);
+    if (live.isEmpty) return 'Add at least one item.';
+    for (final e in live) {
+      if (e.quantityMilli <= 0) return 'Every item needs a quantity above 0.';
+      if (MoneyUtils.stringToMinorUnits(e.price.text.trim()) == null) {
+        return 'Enter a price for ${e.name}.';
+      }
+      final original = e.original;
+      if (original != null && _order != null) {
+        final taken = BulkOrderMath.taken(original, _order!.takes);
+        if (e.quantityMilli < taken) {
+          return '${e.name}: ${MoneyUtils.milliunitsToString(taken)} '
+              'already taken.';
+        }
+      }
+    }
+    return null;
+  }
 
   // ------------------------------------------------------------ save -----
   Future<void> _save({String? refundMethod}) async {
     final order = _draftOrder();
-    if (_customer == null || _store == null) {
-      setState(() => _error = 'Pick a customer and a store.');
-      return;
-    }
-    if (order.lines.where((l) => !l.isDeleted).isEmpty) {
-      setState(() => _error = 'Add at least one line.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
+    final isNew = _order == null;
     try {
       await widget.repository.save(
         order: order,
         userId: widget.currentUser.id,
         refundMethod: refundMethod,
       );
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
       final msg = friendlyError(e);
       if (refundMethod == null && msg.contains('Refund needed')) {
-        setState(() => _busy = false);
-        await _askRefundMethod(msg);
+        final method = await _askRefundMethod(msg);
+        if (method != null && mounted) await _save(refundMethod: method);
         return;
       }
-      setState(() {
-        _busy = false;
-        _error = msg;
-      });
-    }
-  }
-
-  Future<void> _askRefundMethod(String message) async {
-    final method = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Refund needed'),
-        content: Text('$message\n\nPay the refund from:'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop('BANK'),
-            child: const Text('Bank'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop('CASH'),
-            child: const Text('Cash'),
-          ),
-        ],
-      ),
-    );
-    if (method == null || !mounted) return;
-    await _save(refundMethod: method);
-  }
-
-  // ------------------------------------------------------- owner actions --
-  Future<void> _reload() async {
-    final id = _order?.id;
-    if (id == null) return;
-    final fresh = await widget.repository.get(id);
-    setState(() {
-      _order = fresh;
-      _hydrateLines(fresh);
-    });
-  }
-
-  Future<void> _run(Future<void> Function() action) async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await action();
-      await _reload();
-    } catch (e) {
-      if (mounted) setState(() => _error = friendlyError(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _check() => _run(
-    () => widget.repository.check(_order!.id, userId: widget.currentUser.id),
-  );
-
-  Future<void> _uncheck() => _run(
-    () => widget.repository.uncheck(_order!.id, userId: widget.currentUser.id),
-  );
-
-  Future<void> _toggleRelease() {
-    final released = _order!.isReleased;
-    return _run(
-      () => released
-          ? widget.repository.unrelease(
-              _order!.id,
-              userId: widget.currentUser.id,
-            )
-          : widget.repository.release(
-              _order!.id,
-              userId: widget.currentUser.id,
-            ),
-    );
-  }
-
-  Future<void> _pay() async {
-    final order = _order!;
-    final cash = TextEditingController();
-    final bank = TextEditingController();
-    final totals = order.totals;
-    final paid = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Record payment'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Balance ${MoneyUtils.formatBr(totals.itemsBalance + totals.workersBalance)}',
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: cash,
-              keyboardType: TextInputType.number,
-              decoration: purchasingInputDecoration('Cash'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: bank,
-              keyboardType: TextInputType.number,
-              decoration: purchasingInputDecoration('Bank'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    final cashMinor = MoneyUtils.stringToMinorUnits(cash.text) ?? 0;
-    final bankMinor = MoneyUtils.stringToMinorUnits(bank.text) ?? 0;
-    cash.dispose();
-    bank.dispose();
-    if (paid != true || !mounted) return;
-    if (cashMinor + bankMinor <= 0) {
-      // Zero cash now: the whole order stays on credit, but the Paid step
-      // is still confirmed so Release can proceed.
-      await _run(
-        () => widget.repository.markPaidStep(
-          order.id,
-          userId: widget.currentUser.id,
-        ),
+      await showResult(
+        context,
+        ok: false,
+        title: isNew ? 'Bulk order not saved' : 'Changes not saved',
+        detail: msg,
       );
       return;
     }
-
-    // Warn — never block — when untaken goods exceed the store's shelf.
-    final short = await _stockShortfalls(order);
-    if (short.isNotEmpty && mounted) {
-      final continueAnyway = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Stock is short'),
-          content: Text(
-            'Untaken quantity exceeds what is on hand:\n\n'
-            '${short.join('\n')}\n\nRecord the payment anyway?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Continue'),
-            ),
-          ],
-        ),
-      );
-      if (continueAnyway != true || !mounted) return;
+    if (!mounted) return;
+    await showResult(
+      context,
+      ok: true,
+      title: isNew ? 'Bulk order saved' : 'Changes saved',
+      detail:
+          '${_customer?.name ?? ''} · '
+          '${MoneyUtils.formatBr(_itemsTotal + _workersTotal)}',
+    );
+    if (!mounted) return;
+    if (isNew) {
+      Navigator.of(context).pop(true);
+    } else {
+      await _reload();
     }
-    await _run(
-      () => widget.repository.pay(
-        orderId: order.id,
-        cashMinorUnits: cashMinor,
-        bankMinorUnits: bankMinor,
-        userId: widget.currentUser.id,
+  }
+
+  Future<String?> _askRefundMethod(String message) {
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => KitDialog(
+        title: 'Refund needed',
+        body: [
+          Text(
+            message,
+            style: TextStyle(
+              color: AppDesign.textSecondary,
+              fontSize: 13.5,
+              fontFamily: AppDesign.fontBody,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const KitLabel('Pay the refund from'),
+        ],
+        actions: [
+          BusyButton(
+            label: 'Back',
+            style: BusyButtonStyle.outline,
+            onPressed: () async => Navigator.of(ctx).pop(),
+          ),
+          BusyButton(
+            label: 'Bank',
+            style: BusyButtonStyle.blue,
+            onPressed: () async => Navigator.of(ctx).pop('BANK'),
+          ),
+          BusyButton(
+            label: 'Cash',
+            onPressed: () async => Navigator.of(ctx).pop('CASH'),
+          ),
+        ],
       ),
     );
+  }
+
+  // ------------------------------------------------------- order actions --
+  Future<void> _reload() async {
+    final id = _order?.id;
+    if (id == null) return;
+    try {
+      final fresh = await widget.repository.get(id);
+      await _hydrateLines(fresh);
+      if (!mounted) return;
+      setState(() => _order = fresh);
+    } catch (e) {
+      if (!mounted) return;
+      await showResult(
+        context,
+        ok: false,
+        title: 'Could not refresh',
+        detail: friendlyError(e),
+      );
+    }
+  }
+
+  Future<void> _step(
+    Future<void> Function() action, {
+    required String success,
+    required String fail,
+  }) async {
+    final ok = await runAction<bool>(
+      context,
+      action: () async {
+        await action();
+        return true;
+      },
+      successTitle: success,
+      successDetail: (_) => _order?.numberLabelOrBlank ?? '',
+      failTitle: fail,
+    );
+    if (ok == true && mounted) await _reload();
+  }
+
+  Future<void> _check() => _step(
+    () => widget.repository.check(_order!.id, userId: widget.currentUser.id),
+    success: 'Order checked',
+    fail: 'Order not checked',
+  );
+
+  Future<void> _uncheck() => _step(
+    () => widget.repository.uncheck(_order!.id, userId: widget.currentUser.id),
+    success: 'Check removed',
+    fail: 'Check not removed',
+  );
+
+  Future<void> _release() => _step(
+    () => widget.repository.release(_order!.id, userId: widget.currentUser.id),
+    success: 'Released to workers',
+    fail: 'Not released',
+  );
+
+  Future<void> _unrelease() => _step(
+    () =>
+        widget.repository.unrelease(_order!.id, userId: widget.currentUser.id),
+    success: 'Release removed',
+    fail: 'Release not removed',
+  );
+
+  /// "Mark paid…" (owner, sets the Paid step) and "Record payment" (later
+  /// extra payments). Cash and bank may both be 0 when the whole balance
+  /// stays on the customer's credit.
+  Future<void> _pay({required bool setsStep}) async {
+    final order = _order!;
+    final balance = order.balance;
+    final cash = TextEditingController();
+    final bank = TextEditingController();
+    final done = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final c = cash.text.trim().isEmpty
+              ? 0
+              : MoneyUtils.stringToMinorUnits(cash.text.trim()) ?? -1;
+          final b = bank.text.trim().isEmpty
+              ? 0
+              : MoneyUtils.stringToMinorUnits(bank.text.trim()) ?? -1;
+          final credit = balance - c - b;
+          String? problem;
+          if (c < 0 || b < 0) {
+            problem = 'Enter amounts like 1500 or 1500.50.';
+          } else if (credit < 0) {
+            problem = 'Cash + bank can not be more than the balance.';
+          } else if (!setsStep && c + b == 0) {
+            problem = 'Enter the cash or bank amount received.';
+          }
+          return KitDialog(
+            title: setsStep ? 'Mark paid' : 'Record payment',
+            badge: StatusChip(order.numberLabelOrBlank, tone: StatusTone.blue),
+            body: [
+              SummaryRow('Balance', formatMoney(balance), bold: true),
+              const SizedBox(height: 8),
+              const KitLabel('Cash'),
+              KitTextField(
+                fieldKey: const Key('bulk_pay_cash'),
+                controller: cash,
+                numeric: true,
+                hint: '0.00',
+                onChanged: (_) => setLocal(() {}),
+              ),
+              const SizedBox(height: 10),
+              const KitLabel('Bank transfer'),
+              KitTextField(
+                fieldKey: const Key('bulk_pay_bank'),
+                controller: bank,
+                numeric: true,
+                hint: '0.00',
+                onChanged: (_) => setLocal(() {}),
+              ),
+              const SizedBox(height: 8),
+              SummaryRow(
+                'Left on credit',
+                credit < 0 ? '—' : formatMoney(credit),
+                bold: true,
+                tone: credit > 0 ? SummaryTone.amber : SummaryTone.normal,
+              ),
+              if (problem != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  problem,
+                  style: TextStyle(
+                    color: AppDesign.amountAmber,
+                    fontSize: 12,
+                    fontFamily: AppDesign.fontBody,
+                  ),
+                ),
+              ],
+            ],
+            actions: [
+              BusyButton(
+                label: 'Cancel',
+                style: BusyButtonStyle.outline,
+                onPressed: () async => Navigator.of(ctx).pop(false),
+              ),
+              BusyButton(
+                key: const Key('bulk_pay_save'),
+                label: setsStep ? 'Mark paid' : 'Save payment',
+                onPressed: problem != null
+                    ? null
+                    : () async {
+                        if (c + b > 0) {
+                          final short = await _stockShortfalls(order);
+                          if (short.isNotEmpty && ctx.mounted) {
+                            final go = await confirmAction(
+                              ctx,
+                              title: 'Stock is short',
+                              message: short.join('\n'),
+                              confirmLabel: 'Save anyway',
+                            );
+                            if (!go) return;
+                          }
+                        }
+                        if (!ctx.mounted) return;
+                        final ok = await runAction<bool>(
+                          ctx,
+                          action: () async {
+                            if (c + b > 0) {
+                              await widget.repository.pay(
+                                orderId: order.id,
+                                cashMinorUnits: c,
+                                bankMinorUnits: b,
+                                userId: widget.currentUser.id,
+                              );
+                            }
+                            if (setsStep && !order.isPaidStep) {
+                              await widget.repository.markPaidStep(
+                                order.id,
+                                userId: widget.currentUser.id,
+                              );
+                            }
+                            return true;
+                          },
+                          successTitle: setsStep
+                              ? 'Marked paid'
+                              : 'Payment saved',
+                          successDetail: (_) => credit > 0
+                              ? '${formatMoney(credit)} left on credit'
+                              : MoneyUtils.formatBr(c + b),
+                          failTitle: 'Payment not saved',
+                        );
+                        if (ok == true && ctx.mounted) {
+                          Navigator.of(ctx).pop(true);
+                        }
+                      },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      cash.dispose();
+      bank.dispose();
+    });
+    if (done == true && mounted) await _reload();
   }
 
   Future<List<String>> _stockShortfalls(BulkOrder order) async {
@@ -491,85 +671,54 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           query: line.productNameSnapshot,
           limit: 5,
         );
-        PosInventoryProductMatch? match;
         for (final m in matches) {
-          if (m.product.id == line.productId) {
-            match = m;
-            break;
+          if (m.product.id != line.productId) continue;
+          if (m.onHandMilliunits < smallest) {
+            out.add(
+              '${line.productNameSnapshot}: needs '
+              '${m.product.formatStockBreakdown(smallest)}, has '
+              '${m.product.formatStockBreakdown(m.onHandMilliunits)}',
+            );
           }
-        }
-        if (match != null && match.onHandMilliunits < smallest) {
-          out.add(
-            '${line.productNameSnapshot}: needs '
-            '${MoneyUtils.milliunitsToString(smallest)} '
-            '${match.product.stockUnit}, has '
-            '${MoneyUtils.milliunitsToString(match.onHandMilliunits)}',
-          );
+          break;
         }
       } catch (_) {
-        // A failed stock lookup never blocks the payment warning.
+        // A failed stock lookup never blocks the payment.
       }
     }
     return out;
   }
 
+  Future<String?> _refundMethodIfNeeded(BulkOrder order) async {
+    final needed = BulkOrderMath.refundNeeded(order.totals);
+    if (needed.itemsRefund + needed.workersRefund <= 0) return '';
+    return _askRefundMethod(
+      'A refund of '
+      '${MoneyUtils.formatBr(needed.itemsRefund + needed.workersRefund)} '
+      'is owed to the customer.',
+    );
+  }
+
   Future<void> _cancelOrder() async {
     final order = _order!;
-    final needed = BulkOrderMath.refundNeeded(order.totals);
-    final refund = needed.itemsRefund + needed.workersRefund;
-    String? method;
-    if (refund > 0) {
-      method = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Cancel bulk order'),
-          content: Text(
-            'A refund of ${MoneyUtils.formatBr(refund)} is owed. '
-            'Pay it from:',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Back'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop('BANK'),
-              child: const Text('Bank'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop('CASH'),
-              child: const Text('Cash'),
-            ),
-          ],
-        ),
-      );
-      if (method == null || !mounted) return;
-    } else {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Cancel bulk order'),
-          content: const Text('Cancel every untaken line?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Back'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Cancel order'),
-            ),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) return;
-    }
-    await _run(
+    final ok = await confirmAction(
+      context,
+      title: 'Cancel this bulk order?',
+      message: 'Every item not taken yet is cancelled.',
+      confirmLabel: 'Cancel order',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    final method = await _refundMethodIfNeeded(order);
+    if (method == null || !mounted) return;
+    await _step(
       () => widget.repository.cancelLines(
         orderId: order.id,
-        refundMethod: method,
+        refundMethod: method.isEmpty ? null : method,
         userId: widget.currentUser.id,
       ),
+      success: 'Order cancelled',
+      fail: 'Order not cancelled',
     );
   }
 
@@ -577,520 +726,412 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final order = _order!;
     final untaken = BulkOrderMath.untaken(line, order.takes);
     if (untaken <= 0) return;
-    final qty = TextEditingController(
-      text: MoneyUtils.milliunitsToString(untaken),
+    await showTakeQuantitySheet(
+      context,
+      title: 'Cancel ${line.productNameSnapshot}',
+      unitLabel: line.unitLabel ?? '',
+      maxMilli: untaken,
+      caption:
+          'Up to ${MoneyUtils.milliunitsToString(untaken)} '
+          '${line.unitLabel ?? ''} not taken yet',
+      confirmLabel: 'Cancel quantity',
+      onConfirm: (milli) async {
+        final method = await _refundMethodIfNeeded(order);
+        if (method == null || !mounted) return false;
+        final ok = await runAction<bool>(
+          context,
+          action: () async {
+            await widget.repository.cancelLines(
+              orderId: order.id,
+              quantitiesMilliunits: {line.id: milli},
+              refundMethod: method.isEmpty ? null : method,
+              userId: widget.currentUser.id,
+            );
+            return true;
+          },
+          successTitle: 'Quantity cancelled',
+          successDetail: (_) =>
+              '${line.productNameSnapshot} '
+              '${MoneyUtils.milliunitsToString(milli)} ${line.unitLabel ?? ''}',
+          failTitle: 'Not cancelled',
+        );
+        return ok == true;
+      },
     );
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Cancel ${line.productNameSnapshot}'),
-        content: TextField(
-          controller: qty,
-          keyboardType: TextInputType.number,
-          decoration: purchasingInputDecoration('Quantity'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Back'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Cancel line'),
-          ),
-        ],
-      ),
-    );
-    final milli = MoneyUtils.stringToMilliunits(qty.text) ?? 0;
-    // The dialog's TextField still listens during the pop animation; defer
-    // the dispose past the next frame.
-    WidgetsBinding.instance.addPostFrameCallback((_) => qty.dispose());
-    if (ok != true || milli <= 0 || !mounted) return;
-    final needed = BulkOrderMath.refundNeeded(order.totals);
-    var method = '';
-    if (needed.itemsRefund + needed.workersRefund > 0) {
-      method =
-          await showDialog<String>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              title: const Text('Refund needed'),
-              content: const Text('Pay the refund from:'),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('Back'),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop('BANK'),
-                  child: const Text('Bank'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.of(ctx).pop('CASH'),
-                  child: const Text('Cash'),
-                ),
-              ],
-            ),
-          ) ??
-          '';
-      if (method.isEmpty || !mounted) return;
-    }
-    await _run(
-      () => widget.repository.cancelLines(
-        orderId: order.id,
-        quantitiesMilliunits: {line.id: milli},
-        refundMethod: method.isEmpty ? null : method,
-        userId: widget.currentUser.id,
-      ),
-    );
+    if (mounted) await _reload();
   }
 
-  Future<void> _takeOrUntake(BulkOrderLine line, {required bool untake}) async {
+  Future<void> _takeOrReturn(BulkOrderLine line, {required bool back}) async {
     final order = _order!;
-    final available = untake
+    final available = back
         ? BulkOrderMath.taken(line, order.takes)
         : BulkOrderMath.untaken(line, order.takes);
     if (available <= 0) return;
-    final qty = TextEditingController(
-      text: MoneyUtils.milliunitsToString(available),
+    final unit = line.unitLabel ?? '';
+    await showTakeQuantitySheet(
+      context,
+      title: '${back ? 'Return' : 'Take'} ${line.productNameSnapshot}',
+      unitLabel: unit,
+      maxMilli: available,
+      confirmLabel: back ? 'Confirm return' : 'Confirm take',
+      onConfirm: (milli) async {
+        final ok = await runAction<bool>(
+          context,
+          action: () async {
+            if (back) {
+              await widget.repository.untake(
+                lineId: line.id,
+                quantityMilliunits: milli,
+                userId: widget.currentUser.id,
+              );
+            } else {
+              await widget.repository.take(
+                lineId: line.id,
+                quantityMilliunits: milli,
+                userId: widget.currentUser.id,
+              );
+            }
+            return true;
+          },
+          successTitle: back ? 'Returned' : 'Taken',
+          successDetail: (_) =>
+              '${line.productNameSnapshot} '
+              '${MoneyUtils.milliunitsToString(milli)} $unit',
+          failTitle: back ? 'Not returned' : 'Not taken',
+        );
+        return ok == true;
+      },
     );
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          '${untake ? 'Return' : 'Take'} ${line.productNameSnapshot}',
-        ),
-        content: TextField(
-          controller: qty,
-          keyboardType: TextInputType.number,
-          decoration: purchasingInputDecoration('Quantity'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Back'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(untake ? 'Return' : 'Take'),
-          ),
-        ],
-      ),
-    );
-    final milli = MoneyUtils.stringToMilliunits(qty.text) ?? 0;
-    // The dialog's TextField still listens during the pop animation; defer
-    // the dispose past the next frame.
-    WidgetsBinding.instance.addPostFrameCallback((_) => qty.dispose());
-    if (ok != true || milli <= 0 || !mounted) return;
-    await _run(
-      () => untake
-          ? widget.repository.untake(
-              lineId: line.id,
-              quantityMilliunits: milli,
-              userId: widget.currentUser.id,
-            )
-          : widget.repository.take(
-              lineId: line.id,
-              quantityMilliunits: milli,
-              userId: widget.currentUser.id,
-            ),
-    );
+    if (mounted) await _reload();
   }
 
-  // ------------------------------------------------------------- pickers --
-  Future<void> _pickCustomer(BuildContext anchor) async {
-    final credit = widget.creditRepository;
-    if (credit == null) return;
-    final picked = await pickPosCustomer(
-      anchor,
-      credit: credit,
-      customers: _customers,
-      selected: _customer,
+  // ------------------------------------------------------------- items --
+  Future<List<ItemSearchResult<PosInventoryProductMatch>>> _searchItems(
+    String query,
+  ) async {
+    final store = _store;
+    final inv = widget.posInventory;
+    if (store == null || inv == null) return const [];
+    final matches = await inv.searchProducts(
+      storeId: store.id,
+      query: query,
+      limit: 30,
     );
-    if (picked == null || !mounted) return;
+    return [
+      for (final m in matches)
+        ItemSearchResult(
+          value: m,
+          title: m.product.name,
+          subtitle:
+              '${m.product.code} · '
+              '${m.product.formatStockBreakdown(m.onHandMilliunits)} '
+              'in ${store.name}',
+          trailing: formatMoney(m.product.priceForUnitIndex(0)),
+        ),
+    ];
+  }
+
+  void _addProduct(PosInventoryProductMatch match) {
+    for (final e in _lines) {
+      if (e.productId == match.product.id &&
+          e.billedUnitIndex == 0 &&
+          e.original == null) {
+        e.qty.text = MoneyUtils.milliunitsToString(e.quantityMilli + 1000);
+        setState(() {});
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) e.qtyFocus.requestFocus();
+        });
+        return;
+      }
+    }
+    final e = _LineEdit()
+      ..product = match.product
+      ..onHandMilli = match.onHandMilliunits
+      ..billedUnitIndex = 0
+      ..priceIsAuto = true
+      ..workersMinor = match.product.workersPriceForUnitIndex(0);
+    e.qty.text = '1';
+    e.price.text = MoneyUtils.minorUnitsToString(
+      match.product.priceForUnitIndex(0),
+    );
+    setState(() => _lines.add(e));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) e.qtyFocus.requestFocus();
+    });
+  }
+
+  void _setUnit(_LineEdit e, int index) {
+    final product = e.product;
+    if (product == null) return;
     setState(() {
-      _customer = picked;
-      if (!_customers.any((c) => c.id == picked.id)) {
-        _customers = [..._customers, picked];
+      e.billedUnitIndex = index;
+      e.workersMinor = product.workersPriceForUnitIndex(index);
+      if (e.priceIsAuto || e.original != null) {
+        e.price.text = MoneyUtils.minorUnitsToString(
+          product.priceForUnitIndex(index),
+        );
       }
     });
   }
 
-  Future<void> _pickStore() async {
-    final store = await showAnchoredPanel<PosSellableStore>(
-      context: context,
-      panelBuilder: (ctx, close) => AnchoredOptionsPanel<PosSellableStore>(
-        options: [
-          for (final s in _stores)
-            AnchoredOption(
-              value: s,
-              title: s.name,
-              selected: _store?.id == s.id,
-            ),
-        ],
-        close: close,
-      ),
-    );
-    if (store == null || !mounted) return;
-    setState(() => _store = store);
+  void _removeLine(_LineEdit e) {
+    setState(() => _lines.remove(e));
+    WidgetsBinding.instance.addPostFrameCallback((_) => e.dispose());
   }
 
-  Future<void> _pickProduct(_LineEdit row, BuildContext anchor) async {
-    final inv = widget.posInventory;
-    final store = _store;
-    if (inv == null || store == null) return;
-    final query = TextEditingController();
-    List<PosInventoryProductMatch> matches = const [];
-    final picked = await showDialog<PosInventoryProductMatch>(
-      context: anchor,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Item'),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: query,
-                  autofocus: true,
-                  decoration: purchasingInputDecoration('Search item'),
-                  onChanged: (q) async {
-                    final found = await inv.searchProducts(
-                      storeId: store.id,
-                      query: q,
-                      limit: 20,
-                    );
-                    if (ctx.mounted) {
-                      setDialogState(() => matches = found);
-                    }
-                  },
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 280,
-                  child: ListView(
-                    children: [
-                      for (final m in matches)
-                        ListTile(
-                          dense: true,
-                          title: Text(m.product.name),
-                          subtitle: Text(
-                            '${m.product.stockUnit} · '
-                            '${MoneyUtils.formatBr(m.product.sellingPriceMinorUnits)}',
-                          ),
-                          onTap: () => Navigator.of(ctx).pop(m),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-          ],
-        ),
-      ),
-    );
-    query.dispose();
-    if (picked == null || !mounted) return;
+  Future<void> _changeStore(String id) async {
+    if (id == _store?.id) return;
+    if (_lines.isNotEmpty) {
+      final ok = await confirmAction(
+        context,
+        title: 'Change the store?',
+        message: 'The items in this order will be removed.',
+        confirmLabel: 'Change store',
+      );
+      if (!ok || !mounted) return;
+    }
     setState(() {
-      row.product = picked.product;
-      row.billedUnitIndex = 0;
-      row.price.text = MoneyUtils.minorUnitsToString(
-        picked.product.priceForUnitIndex(0),
-      );
-      row.workers.text = MoneyUtils.minorUnitsToString(
-        picked.product.workersPriceForUnitIndex(0),
-      );
-    });
-  }
-
-  Future<void> _pickUnit(_LineEdit row, BuildContext anchor) async {
-    final product = row.product;
-    if (product == null || product.unitOptionCount <= 1) return;
-    final selected = await showAnchoredPanel<int>(
-      context: anchor,
-      width: 240,
-      panelBuilder: (ctx, close) => AnchoredOptionsPanel<int>(
-        options: [
-          for (var i = 0; i < product.unitOptionCount; i++)
-            AnchoredOption(
-              value: i,
-              title: product.unitLabelAt(i),
-              subtitle: MoneyUtils.formatBr(product.priceForUnitIndex(i)),
-              selected: row.billedUnitIndex == i,
-            ),
-        ],
-        close: close,
-      ),
-    );
-    if (selected == null || !mounted) return;
-    setState(() {
-      row.billedUnitIndex = selected;
-      row.price.text = MoneyUtils.minorUnitsToString(
-        product.priceForUnitIndex(selected),
-      );
-      row.workers.text = MoneyUtils.minorUnitsToString(
-        product.workersPriceForUnitIndex(selected),
-      );
+      for (final e in _lines) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => e.dispose());
+      }
+      _lines.clear();
+      _store = _stores.firstWhere((s) => s.id == id);
     });
   }
 
   // -------------------------------------------------------------- build --
   @override
-  void dispose() {
-    for (final e in _lines) {
-      e.dispose();
-    }
-    super.dispose();
+  Widget build(BuildContext context) {
+    final order = _order;
+    final title = order == null
+        ? 'New bulk order'
+        : order.orderNo == null
+        ? 'Bulk order'
+        : 'Bulk order ${order.numberLabel}';
+    return Scaffold(
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: title,
+        chips: [
+          if (order != null) _stepChip(order),
+          if (order != null && order.orderNo == null)
+            const StatusChip('Not synced yet'),
+        ],
+        actions: [if (order != null) ..._orderActions(order)],
+      ),
+      body: AppBackground(child: _body()),
+    );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (_loading) {
-      return const Scaffold(body: Center(child: CupertinoActivityIndicator()));
+  List<Widget> _orderActions(BulkOrder order) {
+    final fileName = printFileName(
+      'BulkOrder',
+      order.numberLabel,
+      date: order.createdAt,
+    );
+    Future<pw.Document> build() async => buildBulkOrderPrint(
+      model: BulkOrderPrintModel.fromOrder(order),
+      header: await loadPrintHeader(),
+    );
+    final untaken = order.lines.any(
+      (l) => !l.isDeleted && BulkOrderMath.untaken(l, order.takes) > 0,
+    );
+    final paidAny = order.itemsPaid + order.workersPaid > 0;
+    return [
+      RoundIconButton(
+        icon: CupertinoIcons.printer,
+        tooltip: 'Print',
+        onTap: () => printDocument(context, build, fileName),
+      ),
+      MoreMenu(
+        items: [
+          MoreMenuItem(
+            label: 'Print',
+            onTap: () => printDocument(context, build, fileName),
+          ),
+          MoreMenuItem(
+            label: 'Save as PDF',
+            onTap: () => savePdfDocument(context, build, fileName),
+          ),
+          if (order.isOpen && order.isPaidStep && order.balance > 0)
+            MoreMenuItem(
+              label: 'Record payment',
+              onTap: () => _pay(setsStep: false),
+            ),
+          if (_isOwner && order.isOpen && order.isChecked && !paidAny)
+            MoreMenuItem(
+              label: 'Remove check',
+              enabled: !order.isReleased,
+              onTap: _uncheck,
+            ),
+          if (_isOwner && order.isOpen && order.isReleased)
+            MoreMenuItem(label: 'Remove release', onTap: _unrelease),
+          if (_isOwner && order.isOpen && untaken)
+            MoreMenuItem(
+              label: 'Cancel order',
+              danger: true,
+              onTap: _cancelOrder,
+            ),
+        ],
+      ),
+    ];
+  }
+
+  Widget _stepChip(BulkOrder order) {
+    final (text, tone) = switch (order.step) {
+      BulkOrderStep.created => ('Not checked', StatusTone.amber),
+      BulkOrderStep.checked => ('Checked', StatusTone.blue),
+      BulkOrderStep.paid => ('Paid', StatusTone.blue),
+      BulkOrderStep.released => ('Released', StatusTone.purple),
+      BulkOrderStep.finished => ('Finished', StatusTone.green),
+      BulkOrderStep.cancelled => ('Cancelled', StatusTone.red),
+    };
+    return StatusChip(text, tone: tone);
+  }
+
+  Widget _body() {
+    if (_loading) return const Center(child: CupertinoActivityIndicator());
+    if (_loadError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            _loadError!,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppDesign.textSecondary,
+              fontSize: 14,
+              fontFamily: AppDesign.fontBody,
+            ),
+          ),
+        ),
+      );
     }
     final order = _order;
-    final totals = _totals;
-    final editable = _canEdit && order?.isOpen != false;
-    return Scaffold(
-      backgroundColor: AppDesign.bg,
-      appBar: AppTopBar(
-        title: order == null ? 'New bulk order' : order.numberLabel,
-        actions: [
-          if (order != null)
-            PrintActions(
-              fileName: printFileName(
-                'BulkOrder',
-                order.numberLabel,
-                date: order.createdAt,
-              ),
-              buildDocument: () async => buildBulkOrderPrint(
-                model: BulkOrderPrintModel.fromOrder(order),
-                header: await loadPrintHeader(),
-              ),
-            ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                _header(order),
-                const SizedBox(height: 12),
-                if (_isOwner && order != null) _ownerBar(order),
-                const SizedBox(height: 12),
-                _linesTable(order, editable),
-                const SizedBox(height: 12),
-                _totalsCard(totals, order),
-                if (order != null) ...[
-                  const SizedBox(height: 12),
-                  _paymentsCard(order),
-                ],
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      _error!,
-                      style: const TextStyle(color: AppDesign.danger),
-                    ),
-                  ),
-              ],
+    final editable = _canEdit;
+    final problem = _saveProblem;
+    final canSave = editable && problem == null && (order == null || _dirty);
+    final saveLabel = order == null ? 'Save bulk order' : 'Save changes';
+    final grand = _itemsTotal + _workersTotal;
+    return EditorLayout(
+      main: [_topCard(editable), _itemsTable(editable)],
+      side: [
+        _totalsCard(order),
+        if (editable && (order == null || _dirty))
+          BusyButton(
+            key: const Key('bulk_save'),
+            label: saveLabel,
+            big: true,
+            onPressed: canSave ? () => _save() : null,
+          ),
+        if (editable && problem != null && _lines.isNotEmpty)
+          Text(
+            problem,
+            style: TextStyle(
+              color: AppDesign.amountAmber,
+              fontSize: 12,
+              fontFamily: AppDesign.fontBody,
             ),
           ),
-          if (editable || order == null)
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: FilledButton(
-                  onPressed: _busy ? null : _save,
-                  child: Text(order == null ? 'Create bulk order' : 'Save'),
-                ),
+        if (order != null) _stepsCard(order),
+        if (order != null && order.payments.isNotEmpty) _paymentsCard(order),
+      ],
+      bottomBar: editable && (order == null || _dirty)
+          ? EditorBottomBar(
+              caption: 'Grand total',
+              value: MoneyUtils.formatBr(grand),
+              button: BusyButton(
+                label: saveLabel,
+                onPressed: canSave ? () => _save() : null,
               ),
-            ),
-        ],
-      ),
+            )
+          : null,
     );
   }
 
-  Widget _header(BulkOrder? order) {
-    return SectionCard(
-      title: 'Order',
-      child: Column(
-        children: [
-          Builder(
-            builder: (anchor) => CustomerPickerField(
-              customer: _customer,
-              hint: _customers.isEmpty
-                  ? 'Customer directory unavailable'
-                  : 'Select customer',
-              onTap: _canEdit || order == null
-                  ? () => _pickCustomer(anchor)
-                  : null,
-            ),
-          ),
-          const SizedBox(height: 10),
-          InkWell(
-            onTap:
-                (_canEdit || order == null) &&
-                    !_anythingTaken &&
-                    _stores.isNotEmpty
-                ? _pickStore
-                : null,
-            borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: AppDesign.cardSoft,
-                borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-                border: Border.all(color: AppDesign.stroke),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    CupertinoIcons.cube_box,
-                    size: 18,
-                    color: AppDesign.textLo,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      _store?.name ?? 'Select store',
-                      style: TextStyle(
-                        color: _store == null
-                            ? AppDesign.warning
-                            : AppDesign.textHi,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    CupertinoIcons.chevron_down,
-                    size: 16,
-                    color: AppDesign.textLo,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (order != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${order.numberLabel} · '
-                      '${formatPicklistDate(order.createdAt)}',
-                      style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-                    ),
-                  ),
-                  if (order.isChecked)
-                    Flexible(
-                      child: Text(
-                        'Checked ${formatPicklistDate(order.checkedAt!)}'
-                        '${order.checkedBy != null ? ', ${order.checkedBy}' : ''}',
-                        textAlign: TextAlign.right,
-                        style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-        ],
+  Widget _topCard(bool editable) {
+    final order = _order;
+    final customerField = CustomerTypeAhead(
+      credit: widget.creditRepository,
+      customers: _customers,
+      selected: _customer,
+      locked: !editable || widget.creditRepository == null,
+      onChanged: (c) => setState(() => _customer = c),
+      onCreated: (c) => setState(() {
+        if (!_customers.any((x) => x.id == c.id)) {
+          _customers = [..._customers, c];
+        }
+      }),
+    );
+    final storeField = KitSelect<String>(
+      key: const Key('bulk_store_select'),
+      value: _store?.id,
+      hint: 'Pick a store',
+      height: 46,
+      options: [for (final s in _stores) KitOption(s.id, s.name)],
+      onChanged: !editable || _anythingTaken ? null : _changeStore,
+    );
+    final date = Text(
+      formatAddisDateTime(order?.createdAt ?? DateTime.now()),
+      style: TextStyle(
+        color: AppDesign.textStrong,
+        fontSize: 14,
+        fontFamily: AppDesign.fontBody,
       ),
     );
-  }
-
-  Widget _ownerBar(BulkOrder order) {
-    return SectionCard(
-      title: 'Owner',
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          _ownerButton(
-            order.isChecked ? 'Uncheck' : 'Check',
-            order.isChecked ? _uncheck : _check,
-            enabled: order.isChecked
-                ? order.itemsPaid + order.workersPaid == 0
-                : true,
-          ),
-          _ownerButton(
-            order.isReleased ? 'Unrelease' : 'Release',
-            _toggleRelease,
-          ),
-          _ownerButton('Paid', _pay, enabled: order.balance > 0),
-          _ownerButton('Cancel order', _cancelOrder),
-        ],
-      ),
-    );
-  }
-
-  Widget _ownerButton(String label, VoidCallback onTap, {bool enabled = true}) {
-    return OutlinedButton(
-      onPressed: _busy || !enabled ? null : onTap,
-      child: Text(label),
-    );
-  }
-
-  Widget _linesTable(BulkOrder? order, bool editable) {
-    final released = order?.isReleased ?? false;
-    final canTick = _canTake && released && order?.isOpen == true;
-    return SectionCard(
-      title: 'Items',
+    return KitCard(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final narrow = constraints.maxWidth < 600;
-          if (narrow) {
+          if (constraints.maxWidth < 560) {
             return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final e in _lines) _lineCard(e, order, editable, canTick),
-                if (editable)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () => setState(() => _lines.add(_LineEdit())),
-                      icon: const Icon(CupertinoIcons.add, size: 16),
-                      label: const Text('Add row'),
-                    ),
-                  ),
+                const KitLabel('Customer'),
+                customerField,
+                const SizedBox(height: 12),
+                const KitLabel('From store'),
+                storeField,
+                const SizedBox(height: 12),
+                const KitLabel('Date'),
+                date,
               ],
             );
           }
-          return Column(
+          return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: DataTable(
-                  columnSpacing: 12,
-                  columns: const [
-                    DataColumn(label: Text('Qty')),
-                    DataColumn(label: Text('Item')),
-                    DataColumn(label: Text('Unit price')),
-                    DataColumn(label: Text('Total')),
-                    DataColumn(label: Text("Workers'")),
-                    DataColumn(label: Text('✓')),
-                  ],
-                  rows: [
-                    for (final e in _lines)
-                      _lineRow(e, order, editable, canTick),
+              Expanded(
+                flex: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [const KitLabel('Customer'), customerField],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                flex: 2,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [const KitLabel('From store'), storeField],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                flex: 2,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const KitLabel('Date'),
+                    SizedBox(
+                      height: 46,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: date,
+                      ),
+                    ),
                   ],
                 ),
               ),
-              if (editable)
-                TextButton.icon(
-                  onPressed: () => setState(() => _lines.add(_LineEdit())),
-                  icon: const Icon(CupertinoIcons.add, size: 16),
-                  label: const Text('Add row'),
-                ),
             ],
           );
         },
@@ -1098,338 +1139,457 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     );
   }
 
-  DataRow _lineRow(_LineEdit e, BulkOrder? order, bool editable, bool canTick) {
-    final line = e.original;
+  String _itemSub(_LineEdit e) {
+    final order = _order;
+    final original = e.original;
+    final parts = <String>[];
+    if (order != null && original != null && order.isReleased) {
+      final taken = BulkOrderMath.taken(original, order.takes);
+      final live = BulkOrderMath.activeQty(original);
+      parts.add(
+        taken >= live && live > 0
+            ? 'Taken ✓'
+            : '${MoneyUtils.milliunitsToString(taken)} of '
+                  '${MoneyUtils.milliunitsToString(live)} taken',
+      );
+    }
     final product = e.product;
-    final untaken = line == null || order == null
-        ? 0
-        : BulkOrderMath.untaken(line, order.takes);
-    final taken = line == null || order == null
-        ? 0
-        : BulkOrderMath.taken(line, order.takes);
-    final listPrice =
-        line?.listPriceMinorUnits ??
-        (product == null ? 0 : product.priceForUnitIndex(e.billedUnitIndex));
-    final discounted = e.unitPriceMinor < listPrice && listPrice > 0;
-    return DataRow(
-      cells: [
-        DataCell(SizedBox(width: 90, child: _qtyField(e, editable))),
-        DataCell(
-          Builder(
-            builder: (anchor) => InkWell(
-              onTap: editable ? () => _pickProduct(e, anchor) : null,
-              child: SizedBox(
-                width: 160,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      product?.name ?? line?.productNameSnapshot ?? 'Pick item',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: product == null && line == null
-                            ? AppDesign.warning
-                            : AppDesign.textHi,
-                        fontSize: 13,
-                      ),
-                    ),
-                    if (product != null && product.unitOptionCount > 1)
-                      InkWell(
-                        onTap: editable ? () => _pickUnit(e, anchor) : null,
-                        child: Text(
-                          e.unitLabel.isEmpty ? product.unit : e.unitLabel,
-                          style: TextStyle(
-                            color: AppDesign.accent,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+    if (product != null && e.onHandMilli != null) {
+      parts.add(
+        '${product.formatStockBreakdown(e.onHandMilli!)} '
+        'in ${_store?.name ?? ''}',
+      );
+    }
+    if (original != null && original.cancelledMilliunits > 0) {
+      parts.add(
+        '${MoneyUtils.milliunitsToString(original.cancelledMilliunits)} '
+        'cancelled',
+      );
+    }
+    return parts.join(' · ');
+  }
+
+  bool _lineLocked(_LineEdit e) {
+    final order = _order;
+    final original = e.original;
+    if (order == null || original == null) return false;
+    return BulkOrderMath.taken(original, order.takes) > 0;
+  }
+
+  Widget _unitCell(_LineEdit e, bool editable) {
+    final product = e.product;
+    if (product == null || !editable || _lineLocked(e)) {
+      return LineTextCell(e.unitLabel);
+    }
+    return KitSelect<int>(
+      value: e.billedUnitIndex,
+      options: [
+        for (var i = 0; i < product.unitOptionCount; i++)
+          KitOption(
+            i,
+            product.unitLabelAt(i),
+            sub: formatMoney(product.priceForUnitIndex(i)),
           ),
-        ),
-        DataCell(
-          SizedBox(width: 110, child: _moneyField(e.price, editable, 'Price')),
-        ),
-        DataCell(
-          SizedBox(
-            width: 90,
-            child: Column(
+      ],
+      onChanged: product.unitOptionCount <= 1 ? null : (i) => _setUnit(e, i),
+    );
+  }
+
+  Widget _qtyCell(_LineEdit e, bool editable, int index) => KitTextField(
+    fieldKey: ValueKey('bulk_qty_$index'),
+    controller: e.qty,
+    focusNode: e.qtyFocus,
+    numeric: true,
+    alignRight: true,
+    enabled: editable,
+    onChanged: (_) => setState(() {}),
+    onSubmitted: (_) => _searchFocus.requestFocus(),
+  );
+
+  Widget _priceCell(_LineEdit e, bool editable, int index) => KitTextField(
+    fieldKey: ValueKey('bulk_price_$index'),
+    controller: e.price,
+    numeric: true,
+    alignRight: true,
+    enabled: editable,
+    onChanged: (_) => setState(() => e.priceIsAuto = false),
+    onSubmitted: (_) => _searchFocus.requestFocus(),
+  );
+
+  Widget _rowAction(_LineEdit e, bool editable) {
+    final order = _order;
+    final original = e.original;
+    if (order != null && original != null) {
+      final taken = BulkOrderMath.taken(original, order.takes);
+      final untaken = BulkOrderMath.untaken(original, order.takes);
+      final items = <MoreMenuItem>[
+        if (_canTake && order.isOpen && order.isReleased && untaken > 0)
+          MoreMenuItem(
+            label: 'Take…',
+            onTap: () => _takeOrReturn(original, back: false),
+          ),
+        if (_isOwner && taken > 0)
+          MoreMenuItem(
+            label: 'Return taken…',
+            onTap: () => _takeOrReturn(original, back: true),
+          ),
+        if (_isOwner && order.isOpen && untaken > 0)
+          MoreMenuItem(
+            label: 'Cancel quantity…',
+            danger: true,
+            onTap: () => _cancelLine(original),
+          ),
+        if (editable && taken == 0)
+          MoreMenuItem(
+            label: 'Remove item',
+            danger: true,
+            onTap: () => _removeLine(e),
+          ),
+      ];
+      if (items.isEmpty) return const SizedBox(width: 34);
+      return MoreMenu(items: items);
+    }
+    return RemoveRowButton(
+      tooltip: 'Remove ${e.name}',
+      onTap: editable ? () => _removeLine(e) : null,
+    );
+  }
+
+  Widget _itemsTable(bool editable) {
+    final search = editable
+        ? ItemSearchRow<PosInventoryProductMatch>(
+            key: ValueKey('bulk_search_${_store?.id}'),
+            focusNode: _searchFocus,
+            enabled: _store != null && widget.posInventory != null,
+            disabledHint: 'Pick the store first',
+            search: _searchItems,
+            onPicked: _addProduct,
+          )
+        : null;
+    return LinesTable(
+      rowCount: _lines.length,
+      emptyText: editable ? '' : 'No items',
+      lastRow: search,
+      columns: const [
+        LinesTableColumn('Item', flex: 5),
+        LinesTableColumn('Unit', width: 118),
+        LinesTableColumn('Qty', width: 90, align: TextAlign.right),
+        LinesTableColumn('Unit price', width: 120, align: TextAlign.right),
+        LinesTableColumn('Total', flex: 3, align: TextAlign.right),
+        LinesTableColumn('', width: 36),
+      ],
+      cells: (i) {
+        final e = _lines[i];
+        final rowEditable = editable;
+        return [
+          LineItemCell(e.name, sub: _itemSub(e)),
+          _unitCell(e, rowEditable),
+          _qtyCell(e, rowEditable, i),
+          _priceCell(e, rowEditable, i),
+          LineAmountCell(
+            formatMoney(e.lineTotalMinor),
+            key: ValueKey('bulk_row_total_$i'),
+          ),
+          _rowAction(e, editable),
+        ];
+      },
+      phoneRow: (i) {
+        final e = _lines[i];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                AmountText(e.lineTotalMinor),
-                if (discounted)
-                  Text(
-                    MoneyUtils.formatBr(listPrice),
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 10,
-                      height: 1.0,
-                      decoration: TextDecoration.lineThrough,
-                    ),
-                  ),
+                Expanded(
+                  child: LineItemCell('${i + 1}. ${e.name}', sub: _itemSub(e)),
+                ),
+                LineAmountCell(
+                  formatMoney(e.lineTotalMinor),
+                  key: ValueKey('bulk_row_total_$i'),
+                ),
+                const SizedBox(width: 6),
+                _rowAction(e, editable),
               ],
             ),
-          ),
-        ),
-        DataCell(
-          SizedBox(
-            width: 90,
-            child: _moneyField(e.workers, editable, "Workers'"),
-          ),
-        ),
-        DataCell(_tickCell(e, order, canTick, untaken, taken, editable)),
-      ],
-    );
-  }
-
-  Widget _tickCell(
-    _LineEdit e,
-    BulkOrder? order,
-    bool canTick,
-    int untaken,
-    int taken,
-    bool editable,
-  ) {
-    final line = e.original;
-    if (line == null || order == null) return const SizedBox.shrink();
-    final menu = _isOwner
-        ? PopupMenuButton<String>(
-            icon: Icon(
-              CupertinoIcons.ellipsis,
-              size: 16,
-              color: AppDesign.textLo,
-            ),
-            onSelected: (v) {
-              if (v == 'untake') _takeOrUntake(line, untake: true);
-              if (v == 'cancel') _cancelLine(line);
-            },
-            itemBuilder: (_) => [
-              if (taken > 0)
-                const PopupMenuItem(value: 'untake', child: Text('Untake')),
-              if (untaken > 0)
-                const PopupMenuItem(value: 'cancel', child: Text('Cancel row')),
-            ],
-          )
-        : const SizedBox.shrink();
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton(
-          icon: Icon(
-            CupertinoIcons.check_mark,
-            size: 18,
-            color: canTick && untaken > 0
-                ? AppDesign.primary
-                : AppDesign.textLo.withValues(alpha: 0.35),
-          ),
-          tooltip: untaken > 0 ? 'Take $untaken' : 'Nothing left to take',
-          onPressed: canTick && untaken > 0
-              ? () => _takeOrUntake(line, untake: false)
-              : null,
-        ),
-        menu,
-      ],
-    );
-  }
-
-  Widget _lineCard(_LineEdit e, BulkOrder? order, bool editable, bool canTick) {
-    final line = e.original;
-    final product = e.product;
-    final untaken = line == null || order == null
-        ? 0
-        : BulkOrderMath.untaken(line, order.takes);
-    final taken = line == null || order == null
-        ? 0
-        : BulkOrderMath.taken(line, order.takes);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: AppDesign.card,
-        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-        border: Border.all(color: AppDesign.stroke),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Builder(
-            builder: (anchor) => InkWell(
-              onTap: editable ? () => _pickProduct(e, anchor) : null,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      product?.name ?? line?.productNameSnapshot ?? 'Pick item',
-                      style: TextStyle(
-                        color: AppDesign.textHi,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (editable)
+                  QtyStepper(
+                    controller: e.qty,
+                    max: 1 << 40,
+                    onChanged: (_) => setState(() {}),
+                  )
+                else
+                  LineTextCell(
+                    '${MoneyUtils.milliunitsToString(e.quantityMilli)} '
+                    '${e.unitLabel}',
                   ),
-                  if (product != null && product.unitOptionCount > 1)
-                    TextButton(
-                      onPressed: editable ? () => _pickUnit(e, anchor) : null,
-                      child: Text(
-                        e.unitLabel.isEmpty ? product.unit : e.unitLabel,
-                      ),
-                    ),
-                ],
+                SizedBox(width: 110, child: _unitCell(e, editable)),
+                SizedBox(width: 120, child: _priceCell(e, editable, i)),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _totalsCard(BulkOrder? order) {
+    final items = _itemsTotal;
+    final workers = _workersTotal;
+    final grand = items + workers;
+    final breakdown = _workersBreakdown;
+    final paid = order == null ? 0 : order.itemsPaid + order.workersPaid;
+    final balance = grand - paid;
+    return KitCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SummaryRow('Items total', formatMoney(items)),
+          SummaryRow("Workers' price", formatMoney(workers)),
+          if (breakdown.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                breakdown,
+                style: TextStyle(
+                  color: AppDesign.textMuted,
+                  fontSize: 11.5,
+                  fontFamily: AppDesign.fontBody,
+                ),
               ),
             ),
+          const KitDivider(),
+          SummaryRow(
+            'Grand total',
+            MoneyUtils.formatBr(grand),
+            big: true,
+            tone: SummaryTone.green,
           ),
-          Row(
-            children: [
-              Expanded(child: _qtyField(e, editable)),
-              const SizedBox(width: 8),
-              Expanded(child: _moneyField(e.price, editable, 'Unit price')),
-              const SizedBox(width: 8),
-              Expanded(child: _moneyField(e.workers, editable, "Workers'")),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              AmountText(e.lineTotalMinor),
-              const Spacer(),
-              if (line != null)
-                IconButton(
-                  icon: Icon(
-                    CupertinoIcons.check_mark,
-                    size: 20,
-                    color: canTick && untaken > 0
-                        ? AppDesign.primary
-                        : AppDesign.textLo.withValues(alpha: 0.35),
-                  ),
-                  onPressed: canTick && untaken > 0
-                      ? () => _takeOrUntake(line, untake: false)
-                      : null,
-                ),
-              if (_isOwner && line != null)
-                PopupMenuButton<String>(
-                  icon: Icon(
-                    CupertinoIcons.ellipsis,
-                    size: 18,
-                    color: AppDesign.textLo,
-                  ),
-                  onSelected: (v) {
-                    if (v == 'untake') _takeOrUntake(line, untake: true);
-                    if (v == 'cancel') _cancelLine(line);
-                  },
-                  itemBuilder: (_) => [
-                    if (taken > 0)
-                      const PopupMenuItem(
-                        value: 'untake',
-                        child: Text('Untake'),
-                      ),
-                    if (untaken > 0)
-                      const PopupMenuItem(
-                        value: 'cancel',
-                        child: Text('Cancel row'),
-                      ),
-                  ],
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _qtyField(_LineEdit e, bool editable) {
-    return TextField(
-      controller: e.qty,
-      enabled: editable,
-      keyboardType: TextInputType.numberWithOptions(decimal: true),
-      decoration: purchasingInputDecoration('Qty'),
-      onChanged: (_) => setState(() {}),
-    );
-  }
-
-  Widget _moneyField(
-    TextEditingController controller,
-    bool editable,
-    String hint,
-  ) {
-    return TextField(
-      controller: controller,
-      enabled: editable,
-      keyboardType: TextInputType.number,
-      decoration: purchasingInputDecoration(hint),
-      onChanged: (_) => setState(() {}),
-    );
-  }
-
-  Widget _totalsCard(BulkOrderTotals totals, BulkOrder? order) {
-    return SectionCard(
-      title: 'Totals',
-      child: Column(
-        children: [
-          _totalRow('Items total', totals.itemsTotal),
-          _totalRow("Workers' price total", totals.workersTotal),
-          _totalRow('Grand total', totals.grandTotal, bold: true),
           if (order != null) ...[
-            const Divider(height: 16),
-            _totalRow('Paid', totals.itemsPaid + totals.workersPaid),
-            _totalRow('Balance', totals.itemsBalance + totals.workersBalance),
+            SummaryRow('Paid', formatMoney(paid)),
+            SummaryRow(
+              'Balance',
+              formatMoney(balance < 0 ? 0 : balance),
+              bold: true,
+              tone: balance > 0 ? SummaryTone.amber : SummaryTone.normal,
+            ),
           ],
         ],
       ),
     );
   }
 
-  Widget _totalRow(String label, int minor, {bool bold = false}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
+  Widget _stepsCard(BulkOrder order) {
+    final live = order.lines.where((l) => !l.isDeleted).toList();
+    final takenCount = live
+        .where(
+          (l) =>
+              BulkOrderMath.activeQty(l) > 0 &&
+              BulkOrderMath.untaken(l, order.takes) <= 0,
+        )
+        .length;
+    final finished = order.step == BulkOrderStep.finished;
+    String when(DateTime? t) => t == null ? '' : formatAddisDateTime(t);
+    final steps = <_Step>[
+      _Step('Created', done: true, note: when(order.createdAt)),
+      _Step('Check', done: order.isChecked, note: when(order.checkedAt)),
+      _Step(
+        'Paid',
+        done: order.isPaidStep,
+        note: order.isPaidStep
+            ? when(order.paidStepAt)
+            : (order.itemsPaid + order.workersPaid > 0
+                  ? '${formatMoney(order.itemsPaid + order.workersPaid)} received'
+                  : ''),
+      ),
+      _Step('Release', done: order.isReleased, note: when(order.releasedAt)),
+      _Step(
+        'Workers take',
+        done: finished,
+        note: order.isReleased
+            ? '$takenCount of ${live.length} items taken'
+            : '',
+      ),
+      _Step('Finished', done: finished),
+    ];
+    final next = steps.indexWhere((s) => !s.done);
+    Widget? action;
+    if (order.isOpen && _isOwner) {
+      if (!order.isChecked) {
+        action = BusyButton(
+          key: const Key('bulk_step_check'),
+          label: 'Check order',
+          onPressed: _dirty ? null : _check,
+        );
+      } else if (!order.isPaidStep) {
+        action = BusyButton(
+          key: const Key('bulk_step_paid'),
+          label: 'Mark paid…',
+          onPressed: _dirty ? null : () => _pay(setsStep: true),
+        );
+      } else if (!order.isReleased) {
+        action = BusyButton(
+          key: const Key('bulk_step_release'),
+          label: 'Release to workers',
+          style: BusyButtonStyle.blue,
+          onPressed: _dirty ? null : _release,
+        );
+      }
+    }
+    return KitCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                color: AppDesign.textLo,
-                fontSize: 13,
-                fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
-              ),
+          const KitCardTitle('Order steps'),
+          const SizedBox(height: 6),
+          if (order.isCancelled)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: StatusChip('Cancelled', tone: StatusTone.red),
             ),
-          ),
-          AmountText(minor),
+          for (var i = 0; i < steps.length; i++)
+            _StepRow(
+              step: steps[i],
+              current: !order.isCancelled && i == next,
+              last: i == steps.length - 1,
+            ),
+          if (action != null) ...[const SizedBox(height: 10), action],
         ],
       ),
     );
   }
 
   Widget _paymentsCard(BulkOrder order) {
-    if (order.payments.isEmpty) return const SizedBox.shrink();
-    return SectionCard(
-      title: 'Payments',
+    return KitCard(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const KitCardTitle('Payments'),
+          const SizedBox(height: 4),
           for (final p in order.payments)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${formatPicklistDate(p.createdAt)} · '
-                      '${p.isRefund ? 'Refund' : 'Payment'} · '
-                      '${p.method == 'CASH' ? 'Cash' : 'Bank'}',
-                      style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-                    ),
-                  ),
-                  AmountText(
-                    p.isRefund ? -p.amountMinorUnits : p.amountMinorUnits,
-                  ),
-                ],
-              ),
+            SummaryRow(
+              '${formatAddisDateTime(p.createdAt)} · '
+                  '${p.isRefund ? 'Refund' : 'Payment'} · '
+                  '${p.method == 'CASH' ? 'Cash' : 'Bank'}',
+              '${p.isRefund ? '−' : ''}${formatMoney(p.amountMinorUnits)}',
+              tone: p.isRefund ? SummaryTone.red : SummaryTone.normal,
             ),
         ],
       ),
     );
   }
+}
+
+class _Step {
+  final String label;
+  final bool done;
+  final String note;
+
+  const _Step(this.label, {required this.done, this.note = ''});
+}
+
+class _StepRow extends StatelessWidget {
+  final _Step step;
+  final bool current;
+  final bool last;
+
+  const _StepRow({
+    required this.step,
+    required this.current,
+    required this.last,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = step.done
+        ? AppDesign.amountGreen
+        : current
+        ? AppDesign.blue
+        : AppDesign.textMuted;
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 26,
+            child: Column(
+              children: [
+                Container(
+                  width: 22,
+                  height: 22,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: step.done ? color : Colors.transparent,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: color, width: 2),
+                  ),
+                  child: step.done
+                      ? const Icon(
+                          CupertinoIcons.checkmark,
+                          size: 13,
+                          color: Colors.white,
+                        )
+                      : null,
+                ),
+                if (!last)
+                  Expanded(
+                    child: Container(
+                      width: 2,
+                      margin: const EdgeInsets.symmetric(vertical: 2),
+                      color: step.done
+                          ? AppDesign.amountGreen.withValues(alpha: 0.5)
+                          : AppDesign.hairline,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: last ? 0 : 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    step.label,
+                    style: TextStyle(
+                      color: step.done || current
+                          ? AppDesign.textStrong
+                          : AppDesign.textMuted,
+                      fontSize: 13.5,
+                      fontWeight: current || step.done
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      fontFamily: AppDesign.fontBody,
+                    ),
+                  ),
+                  if (step.note.isNotEmpty)
+                    Text(
+                      step.note,
+                      style: TextStyle(
+                        color: AppDesign.textMuted,
+                        fontSize: 11.5,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+extension on BulkOrder {
+  /// The order number for messages, never the provisional id label.
+  String get numberLabelOrBlank => orderNo == null ? '' : numberLabel;
 }

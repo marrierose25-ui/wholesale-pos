@@ -27,6 +27,7 @@ import 'features/users/user_management_screen.dart';
 import 'features/audit/audit_log_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
 import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
+import 'features/bulk_orders/to_take_screen.dart';
 import 'features/pickups/pickups_screen.dart' as pickups_ui;
 
 /// The adaptive, storage-agnostic application shell shared by the native and
@@ -795,6 +796,22 @@ class _MainScaffoldState extends State<MainScaffold>
             posInventory: backend.posInventory,
             onDataChanged: _refreshDataScreens,
             tabRequest: _bulkOrdersTabRequest,
+          ),
+        ),
+      );
+    }
+    if (bulkOrders != null &&
+        (user.role == 'OWNER' || user.can('bulk_orders_take'))) {
+      entries.add(
+        _ShellDestination(
+          'to_take',
+          'To take',
+          CupertinoIcons.checkmark_square,
+          ToTakeScreen(
+            repository: bulkOrders,
+            currentUser: user,
+            posInventory: backend.posInventory,
+            onDataChanged: _refreshDataScreens,
           ),
         ),
       );

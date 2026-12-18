@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
@@ -24,6 +25,13 @@ class HistoryScreen extends StatefulWidget {
   final String emptyText;
   final String searchHint;
 
+  /// Selects a filter pill by key from outside (dashboard tiles).
+  final ValueListenable<String?>? filterRequest;
+  final String? initialFilterKey;
+
+  /// Fires a reload when it notifies (shell data refresh).
+  final Listenable? reloadSignal;
+
   const HistoryScreen({
     super.key,
     required this.title,
@@ -35,6 +43,9 @@ class HistoryScreen extends StatefulWidget {
     this.showBack = true,
     this.emptyText = 'Nothing here yet',
     this.searchHint = 'Search customer, phone, item or receipt',
+    this.filterRequest,
+    this.initialFilterKey,
+    this.reloadSignal,
   });
 
   @override
@@ -63,11 +74,26 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ? PeriodController(preset: widget.initialPeriod!)
             : PeriodController.allTime());
     _period.addListener(_load);
+    _selectFilterKey(widget.initialFilterKey ?? widget.filterRequest?.value);
+    widget.filterRequest?.addListener(_onFilterRequest);
+    widget.reloadSignal?.addListener(_load);
     _load();
+  }
+
+  void _selectFilterKey(String? key) {
+    if (key == null) return;
+    final i = widget.source.filters.indexWhere((f) => f.key == key);
+    if (i >= 0) _selectedFilter = i + 1;
+  }
+
+  void _onFilterRequest() {
+    setState(() => _selectFilterKey(widget.filterRequest?.value));
   }
 
   @override
   void dispose() {
+    widget.filterRequest?.removeListener(_onFilterRequest);
+    widget.reloadSignal?.removeListener(_load);
     _period.removeListener(_load);
     if (_ownsPeriod) _period.dispose();
     _search.dispose();

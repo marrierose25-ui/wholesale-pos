@@ -185,6 +185,32 @@ class HistoryCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                if (entry.progress != null) ...[
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: entry.progress!.clamp(0, 1),
+                      minHeight: 6,
+                      backgroundColor: AppDesign.hairline,
+                      color: entry.progress! >= 1
+                          ? AppDesign.amountGreen
+                          : AppDesign.blue,
+                    ),
+                  ),
+                  if (entry.progressLabel != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        entry.progressLabel!,
+                        style: TextStyle(
+                          color: AppDesign.textMuted,
+                          fontSize: 11.5,
+                          fontFamily: AppDesign.fontBody,
+                        ),
+                      ),
+                    ),
+                ],
                 const SizedBox(height: 10),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -200,7 +226,9 @@ class HistoryCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    _TotalText(entry: entry, color: _totalColor),
+                    Flexible(
+                      child: _TotalText(entry: entry, color: _totalColor),
+                    ),
                   ],
                 ),
                 if (entry.voidNote != null)
@@ -316,8 +344,7 @@ class _TotalText extends StatelessWidget {
     final struck = entry.totalTone == HistoryTotalTone.greyStruck;
     return Text(
       MoneyUtils.formatBr(entry.totalMinor!),
-      maxLines: 1,
-      softWrap: false,
+      textAlign: TextAlign.right,
       style: AppDesign.data(
         fontSize: 16,
         weight: FontWeight.w700,

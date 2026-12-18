@@ -47,6 +47,10 @@ class HistoryEntry {
   /// Addis calendar day used for grouping.
   final DateTime day;
 
+  /// Optional progress bar under the lines (bulk orders "2 of 3 taken").
+  final double? progress;
+  final String? progressLabel;
+
   const HistoryEntry({
     required this.id,
     required this.partyName,
@@ -63,6 +67,8 @@ class HistoryEntry {
     required this.searchText,
     this.filterKeys = const {},
     required this.day,
+    this.progress,
+    this.progressLabel,
   });
 
   bool get isVoided =>
