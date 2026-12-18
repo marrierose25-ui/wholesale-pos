@@ -3,31 +3,30 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
+import '../../core/feedback/feedback.dart';
 import '../../core/theme/app_design.dart';
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
-import '../../core/utils/proof_photo.dart';
+import '../sales/history/sale_edit_flows.dart';
+import '../sales/history/sale_history_source.dart';
 import 'register_history_screen.dart';
-import '../sales/void_refund_flow.dart';
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
-import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'register_kit.dart';
 
-/// The register ("Money in the drawer"). The redesign drops the open/close
-/// shift ritual in favour of a persistent balance: the hero card shows the
-/// all-time cash in the drawer, while a "Today" row of counters resets each
-/// calendar day. Credits (deposits) and debits (withdrawals) are added by
-/// tapping their cards. The full ledger lives behind a single "Register
-/// History" button that opens [RegisterHistoryScreen].
+/// The register (Round 3, C6, mockup 16). There is no closing: the day
+/// resets at midnight and the drawer cash carries over. KPI row, today's
+/// credits/debits, the "Drawer today" breakdown and, for the owner, the
+/// "Waiting for you" approvals (sale voids and credit/debit voids).
 class RegisterScreen extends StatefulWidget {
   final User currentUser;
   final ShiftRepository shiftRepository;
   final SaleRepository saleRepository;
-
-  /// Collect-later ledger — lets a collect-later receipt show its
-  /// collected / waiting / cancelled quantities per line.
   final PickupRepository? pickupRepository;
   final CreditRepository? creditRepository;
+  final PosInventoryRepository? inventoryRepository;
   final VoidCallback onShiftUpdated;
+
+  /// Opens the day report print (R3-E). The ⋮ item is hidden when null.
+  final void Function(BuildContext context, DateTime day)? onPrintDayReport;
 
   const RegisterScreen({
     super.key,
@@ -36,7 +35,9 @@ class RegisterScreen extends StatefulWidget {
     required this.saleRepository,
     this.pickupRepository,
     this.creditRepository,
+    this.inventoryRepository,
     required this.onShiftUpdated,
+    this.onPrintDayReport,
   });
 
   @override
@@ -45,11 +46,30 @@ class RegisterScreen extends StatefulWidget {
 
 class RegisterScreenState extends State<RegisterScreen> {
   Shift? _shift;
+  RegisterDay? _day;
   Map<String, int> _snapshot = const {};
-  List<VoidRequest> _pendingRequests = [];
+  List<CashMovement> _movements = const [];
+  List<VoidRequest> _saleVoids = const [];
+  List<CashMovement> _cashVoids = const [];
   bool _isLoading = true;
-  bool _isProcessing = false;
   String? _loadError;
+  int _filter = 0;
+
+  bool get _isOwner => widget.currentUser.role == 'OWNER';
+
+  DateTime get _today {
+    final now = toAddisAbabaTime(DateTime.now());
+    return DateTime(now.year, now.month, now.day);
+  }
+
+  SaleScreensDeps get _saleDeps => SaleScreensDeps(
+    sales: widget.saleRepository,
+    currentUser: widget.currentUser,
+    pickups: widget.pickupRepository,
+    credit: widget.creditRepository,
+    inventory: widget.inventoryRepository,
+    onChanged: widget.onShiftUpdated,
+  );
 
   @override
   void initState() {
@@ -64,29 +84,53 @@ class RegisterScreenState extends State<RegisterScreen> {
         _loadError = null;
       });
     }
-
     try {
-      // A shift always exists: create the perpetual one on first visit.
+      final userId = widget.currentUser.id;
       final shift = await widget.shiftRepository.ensureActiveShift(
-        widget.currentUser.id,
-        userId: widget.currentUser.id,
+        userId,
+        userId: userId,
       );
+      final todayRange = DateRange.today();
       final snapshot = await widget.shiftRepository.getRegisterSnapshot(
-        DateRange.today(),
-        userId: widget.currentUser.id,
+        todayRange,
+        userId: userId,
       );
-      final isOwner = widget.currentUser.role == 'OWNER';
-      final pending = isOwner
-          ? await widget.saleRepository.getPendingVoidRequests(
-              userId: widget.currentUser.id,
-            )
-          : <VoidRequest>[];
-
+      RegisterDay? day;
+      List<CashMovement> movements = const [];
+      try {
+        day = await widget.shiftRepository.getRegisterDay(
+          _today,
+          userId: userId,
+        );
+        movements = await widget.shiftRepository.getCashMovements(
+          userId: userId,
+          period: todayRange,
+        );
+      } catch (_) {
+        // Older servers gate these behind register history: the KPI row
+        // still shows from the snapshot.
+      }
+      var saleVoids = const <VoidRequest>[];
+      var cashVoids = const <CashMovement>[];
+      if (_isOwner) {
+        saleVoids = await widget.saleRepository.getPendingVoidRequests(
+          userId: userId,
+        );
+        try {
+          cashVoids = await widget.shiftRepository.getPendingCashMovementVoids(
+            userId: userId,
+          );
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
         _shift = shift;
         _snapshot = snapshot;
-        _pendingRequests = pending;
+        _day = day;
+        _movements = [...movements]
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        _saleVoids = saleVoids;
+        _cashVoids = cashVoids;
         _isLoading = false;
       });
     } catch (e) {
@@ -98,634 +142,612 @@ class RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
-  }
+  int get _drawerNow => _day?.drawerEnd ?? (_snapshot['balance'] ?? 0);
 
-  Future<void> _showCashMovement(String presetType) async {
+  Future<void> _newMovement(bool deposit) async {
     final shift = _shift;
-    if (shift == null || _isProcessing) return;
-    final result = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (context) => _CashMovementDialog(initialType: presetType),
-    );
-    if (result == null || !mounted) return;
-
-    setState(() => _isProcessing = true);
-    try {
-      await widget.shiftRepository.addCashMovement(
+    if (shift == null) return;
+    final saved = await showNewMovementDialog(
+      context,
+      deposit: deposit,
+      drawerNow: _drawerNow,
+      save: (amount, reason, photo) => widget.shiftRepository.addCashMovement(
         shift.id,
-        result['type'] as String,
-        result['amount'] as int,
-        result['reason'] as String,
+        deposit ? 'DEPOSIT' : 'WITHDRAWAL',
+        amount,
+        reason,
         userId: widget.currentUser.id,
-        photo: result['photo'] as String?,
-      );
-      widget.onShiftUpdated();
-      await loadData();
-    } catch (e) {
-      if (mounted) {
-        _showMessage(friendlyError(e));
-      }
-    } finally {
-      if (mounted) setState(() => _isProcessing = false);
-    }
-  }
-
-  Future<void> _approveVoidRequest(VoidRequest request) async {
-    final amount = request.sale == null
-        ? ''
-        : ' of ${MoneyUtils.formatBr(request.sale!.totalMinorUnits)}';
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Approve void?'),
-        content: Text(
-          'This will void the sale$amount and remove it from revenue. '
-          'The cashier${request.requesterName == null ? '' : ' (${request.requesterName})'} '
-          'asked because: ${request.reason}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppTheme.danger),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Approve void'),
-          ),
-        ],
+        photo: photo,
       ),
     );
-    if (confirmed != true || !mounted) return;
-    try {
-      final done = await runVoidWithRefundConfirmation(
-        context,
-        (refundConfirmed) => widget.saleRepository.approveVoidRequest(
-          request.id,
-          widget.currentUser.id,
-          refundConfirmed: refundConfirmed,
+    if (!saved) return;
+    widget.onShiftUpdated();
+    await loadData(silent: true);
+  }
+
+  Future<void> _openMovement(CashMovement m) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CashMovementPreviewScreen(
+          movement: m,
+          shifts: widget.shiftRepository,
+          currentUser: widget.currentUser,
+          onChanged: widget.onShiftUpdated,
         ),
-      );
-      if (!done) return;
-      widget.onShiftUpdated();
-      await loadData();
-    } catch (e) {
-      if (mounted) _showMessage(friendlyError(e));
+      ),
+    );
+    if (mounted) await loadData(silent: true);
+  }
+
+  void _openHistory() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RegisterHistoryScreen(
+          shiftRepository: widget.shiftRepository,
+          saleRepository: widget.saleRepository,
+          currentUser: widget.currentUser,
+          pickupRepository: widget.pickupRepository,
+          creditRepository: widget.creditRepository,
+          inventoryRepository: widget.inventoryRepository,
+          onChanged: widget.onShiftUpdated,
+          onPrintDayReport: widget.onPrintDayReport,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _approveSaleVoid(VoidRequest r) async {
+    if (await approveSaleVoid(
+      context,
+      deps: _saleDeps,
+      requestId: r.id,
+      receiptNumber: r.sale?.receiptNumber ?? '',
+    )) {
+      await loadData(silent: true);
     }
   }
 
-  Future<void> _rejectVoidRequest(VoidRequest request) async {
-    try {
-      await widget.saleRepository.rejectVoidRequest(
-        request.id,
-        widget.currentUser.id,
-      );
-      await loadData();
-    } catch (e) {
-      if (mounted) _showMessage(friendlyError(e));
+  Future<void> _rejectSaleVoid(VoidRequest r) async {
+    final ok = await runAction<bool>(
+      context,
+      action: () async {
+        await widget.saleRepository.rejectVoidRequest(
+          r.id,
+          widget.currentUser.id,
+        );
+        return true;
+      },
+      successTitle: 'Void rejected',
+      successDetail: (_) => r.sale?.receiptNumber ?? '',
+      failTitle: 'Void not rejected',
+    );
+    if (ok == true) await loadData(silent: true);
+  }
+
+  Future<void> _decideCashVoid(CashMovement m, bool approve) async {
+    final ok = await runAction<bool>(
+      context,
+      action: () async {
+        if (approve) {
+          await widget.shiftRepository.approveCashMovementVoid(
+            m.id,
+            userId: widget.currentUser.id,
+          );
+        } else {
+          await widget.shiftRepository.rejectCashMovementVoid(
+            m.id,
+            userId: widget.currentUser.id,
+          );
+        }
+        return true;
+      },
+      successTitle: approve ? '${movementKind(m)} voided' : 'Void rejected',
+      successDetail: (_) => MoneyUtils.formatBr(m.amountMinorUnits),
+      failTitle: approve ? 'Void not approved' : 'Void not rejected',
+    );
+    if (ok == true) {
+      widget.onShiftUpdated();
+      await loadData(silent: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) return const Center(child: CircularProgressIndicator());
+    final canHistory = widget.currentUser.can('register_history');
+    return Scaffold(
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: 'Register',
+        showBack: false,
+        actions: [
+          const TopBarPill(icon: CupertinoIcons.calendar, label: 'Today'),
+          _ActionPill(
+            label: '+ Credit',
+            color: AppDesign.amountGreen,
+            onTap: _shift == null ? null : () => _newMovement(true),
+          ),
+          _ActionPill(
+            label: '− Debit',
+            color: AppDesign.amountRed,
+            onTap: _shift == null ? null : () => _newMovement(false),
+          ),
+          MoreMenu(
+            items: [
+              if (canHistory)
+                MoreMenuItem(label: 'Register history', onTap: _openHistory),
+              if (widget.onPrintDayReport != null)
+                MoreMenuItem(
+                  label: 'Print day report',
+                  onTap: () => widget.onPrintDayReport!(context, _today),
+                ),
+              MoreMenuItem(
+                label: 'Refresh',
+                onTap: () => loadData(silent: true),
+              ),
+            ],
+          ),
+        ],
+      ),
+      body: AppBackground(child: _body()),
+    );
+  }
+
+  Widget _body() {
+    if (_isLoading) return const Center(child: CupertinoActivityIndicator());
     if (_loadError != null) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(_loadError!),
+            Text(
+              _loadError!,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppDesign.amountRed, fontSize: 13.5),
+            ),
             const SizedBox(height: 8),
             TextButton(onPressed: loadData, child: const Text('Retry')),
           ],
         ),
       );
     }
-
-    return Scaffold(
-      backgroundColor: AppDesign.bg,
-      appBar: AppTopBar(
-        title: 'Cash Register',
-        actions: [
-          RoundIconButton(
-            icon: CupertinoIcons.arrow_clockwise,
-            tooltip: 'Refresh',
-            onTap: loadData,
-          ),
-        ],
-      ),
-      body: AppBackground(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: _buildRegister(),
-        ),
+    return RefreshIndicator(
+      onRefresh: () => loadData(silent: true),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          final wide = width >= 900;
+          final pad = width < 600 ? 12.0 : 24.0;
+          final left = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [_movementsHeader(), const SizedBox(height: 12), _list()],
+          );
+          final right = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _drawerCard(),
+              if (_isOwner &&
+                  (_saleVoids.isNotEmpty || _cashVoids.isNotEmpty)) ...[
+                const SizedBox(height: 14),
+                _waitingCard(),
+              ],
+            ],
+          );
+          return ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(pad, 20, pad, 28),
+            children: [
+              _kpis(width - pad * 2),
+              const SizedBox(height: 18),
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: left),
+                    const SizedBox(width: 20),
+                    SizedBox(width: 340, child: right),
+                  ],
+                )
+              else ...[
+                right,
+                const SizedBox(height: 18),
+                left,
+              ],
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildRegister() {
-    final balance = _snapshot['balance'] ?? 0;
-    final cashSales = _snapshot['today_cash_sales'] ?? 0;
-    final bankSales = _snapshot['today_bank_sales'] ?? 0;
-    final deposits = _snapshot['today_deposits'] ?? 0;
-    final withdrawals = _snapshot['today_withdrawals'] ?? 0;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _kpis(double width) {
+    final day = _day;
+    final cashSales = day?.cashSales ?? (_snapshot['today_cash_sales'] ?? 0);
+    final bankSales = day?.bankSales ?? (_snapshot['today_bank_sales'] ?? 0);
+    final credits = day?.creditsIn ?? (_snapshot['today_deposits'] ?? 0);
+    final debits = day?.debitsOut ?? (_snapshot['today_withdrawals'] ?? 0);
+    final tiles = <Widget>[
+      _DrawerTile(
+        value: MoneyUtils.formatBr(_drawerNow),
+        caption: day == null
+            ? null
+            : '${formatMoney(day.drawerStart)} carried from yesterday',
+      ),
+      _SmallKpi(
+        letter: 'C',
+        label: 'Cash sales',
+        value: formatMoney(cashSales),
+        caption: day == null ? null : '${day.salesCount} sales',
+      ),
+      _SmallKpi(
+        letter: 'B',
+        label: 'Bank sales',
+        value: formatMoney(bankSales),
+      ),
+      _SmallKpi(
+        letter: '+',
+        label: 'Credits in',
+        value: '+${formatMoney(credits)}',
+        caption: day == null ? null : '${day.creditsCount} today',
+        tone: StatusTone.green,
+      ),
+      _SmallKpi(
+        letter: '−',
+        label: 'Debits out',
+        value: '−${formatMoney(debits)}',
+        caption: day == null ? null : '${day.debitsCount} today',
+        tone: StatusTone.red,
+      ),
+    ];
+    final columns = width >= 1100
+        ? 5
+        : width >= 700
+        ? 3
+        : 2;
+    const gap = 12.0;
+    final tileWidth = (width - gap * (columns - 1)) / columns;
+    return Wrap(
+      spacing: gap,
+      runSpacing: gap,
       children: [
-        _buildBalanceHero(balance),
-        const SizedBox(height: 20),
-        const SectionHeader(title: 'Today'),
-        const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final columns = constraints.maxWidth >= 560 ? 2 : 2;
-            const spacing = 12.0;
-            final itemWidth =
-                (constraints.maxWidth - spacing * (columns - 1)) / columns;
-            final stats = <_RegStat>[
-              _RegStat(
-                'Today Cash Sales',
-                cashSales,
-                CupertinoIcons.creditcard,
-                AppDesign.success,
-              ),
-              _RegStat(
-                'Today Bank Sales',
-                bankSales,
-                CupertinoIcons.building_2_fill,
-                AppDesign.accent,
-              ),
-              _RegStat(
-                'Today Credits',
-                deposits,
-                CupertinoIcons.arrow_down_left,
-                AppDesign.blue,
-                onTap: () => _showCashMovement('DEPOSIT'),
-              ),
-              _RegStat(
-                'Today Debits',
-                withdrawals,
-                CupertinoIcons.arrow_up_right,
-                AppDesign.warning,
-                onTap: () => _showCashMovement('WITHDRAWAL'),
-              ),
-            ];
-            return Wrap(
-              spacing: spacing,
-              runSpacing: spacing,
-              children: [
-                for (final s in stats)
-                  SizedBox(width: itemWidth, child: _buildStatCard(s)),
-              ],
-            );
-          },
+        for (var i = 0; i < tiles.length; i++)
+          SizedBox(
+            width: i == 0 && columns == 2 ? width : tileWidth,
+            child: tiles[i],
+          ),
+      ],
+    );
+  }
+
+  Widget _movementsHeader() {
+    final credits = _movements.where((m) => m.isDeposit).length;
+    final debits = _movements.length - credits;
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      runSpacing: 10,
+      spacing: 12,
+      children: [
+        Text(
+          "Today's money in and out",
+          style: TextStyle(
+            color: AppDesign.textStrong,
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            fontFamily: AppDesign.fontBody,
+          ),
         ),
-        const SizedBox(height: 24),
-        // The register_history tick gates this button (owners always pass);
-        // the full ledger lives behind it on RegisterHistoryScreen.
-        if (widget.currentUser.can('register_history'))
-          _buildRegisterHistoryButton(),
-        if (_pendingRequests.isNotEmpty) ...[
-          const SizedBox(height: 24),
-          _buildPendingRequestsCard(),
+        AppPillBar(
+          items: [
+            AppPillItem('All', count: _movements.length),
+            AppPillItem('Credits', count: credits),
+            AppPillItem('Debits', count: debits),
+          ],
+          selectedIndex: _filter,
+          onSelect: (i) => setState(() => _filter = i),
+          padding: EdgeInsets.zero,
+        ),
+      ],
+    );
+  }
+
+  Widget _list() {
+    final visible = [
+      for (final m in _movements)
+        if (_filter == 0 ||
+            (_filter == 1 && m.isDeposit) ||
+            (_filter == 2 && !m.isDeposit))
+          m,
+    ];
+    if (visible.isEmpty) {
+      return KitCard(
+        child: Text(
+          'No credits or debits today',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: AppDesign.textMuted,
+            fontSize: 13,
+            fontFamily: AppDesign.fontBody,
+          ),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final m in visible) ...[
+          CashMovementCard(movement: m, onTap: () => _openMovement(m)),
+          const SizedBox(height: 10),
         ],
       ],
     );
   }
 
-  Widget _buildRegisterHistoryButton() {
-    return GlassCard(
-      radius: AppDesign.radiusCardSm,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => RegisterHistoryScreen(
-            shiftRepository: widget.shiftRepository,
-            saleRepository: widget.saleRepository,
-            pickupRepository: widget.pickupRepository,
-            creditRepository: widget.creditRepository,
-            currentUser: widget.currentUser,
-          ),
-        ),
-      ),
-      child: Row(
-        children: [
-          const IconChip(
-            icon: CupertinoIcons.time,
-            size: 30,
-            color: AppDesign.blue,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              'Register History',
-              style: TextStyle(
-                color: AppDesign.textHi,
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          Icon(
-            CupertinoIcons.chevron_right,
-            color: AppDesign.textFaint,
-            size: 20,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBalanceHero(int balance) {
-    return GlassCard(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
-      gradient: AppDesign.buttonGradient,
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Register Balance',
-                  style: TextStyle(
-                    color: Colors.white70,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.4,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    MoneyUtils.formatBr(balance),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 34,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -1,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Icon(
-            CupertinoIcons.money_dollar_circle,
-            color: Colors.white,
-            size: 34,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStatCard(_RegStat stat) {
-    final card = GlassCard(
-      padding: const EdgeInsets.all(14),
-      radius: AppDesign.radiusCardSm,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          IconChip(icon: stat.icon, size: 30, color: stat.color),
-          const SizedBox(height: 10),
-          Text(
-            stat.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: AppDesign.textLo,
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              MoneyUtils.formatBr(stat.value),
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                color: AppDesign.textHi,
-                letterSpacing: -0.3,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (stat.onTap == null) return card;
-    return Pressable(onTap: _isProcessing ? null : stat.onTap, child: card);
-  }
-
-  Widget _buildPendingRequestsCard() {
-    return GlassCard(
-      padding: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(24),
+  Widget _drawerCard() {
+    final day = _day;
+    if (day == null) {
+      return KitCard(
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                const Icon(
-                  CupertinoIcons.clock,
-                  color: AppTheme.warning,
-                  size: 20,
-                ),
-                const SizedBox(width: 8),
-                const Text(
-                  'Pending Void Requests',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                ),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.warning,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    '${_pendingRequests.length}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            const KitCardTitle('Drawer today'),
             const SizedBox(height: 8),
-            const Divider(height: 24),
-            ..._pendingRequests.map(
-              (request) => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppDesign.cardSoft,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        request.sale == null
-                            ? 'Sale ${request.saleId}'
-                            : '${MoneyUtils.formatBr(request.sale!.totalMinorUnits)}'
-                                  ' • ${request.sale!.paymentMethod}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 14,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Requested by ${request.requesterName ?? 'unknown'}'
-                        ' • ${_formatTime(request.createdAt)}',
-                        style: TextStyle(fontSize: 12, color: AppTheme.muted),
-                      ),
-                      Text(
-                        'Reason: ${request.reason}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          TextButton(
-                            onPressed: () => _rejectVoidRequest(request),
-                            child: const Text('Reject'),
-                          ),
-                          const SizedBox(width: 8),
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppTheme.danger,
-                            ),
-                            onPressed: () => _approveVoidRequest(request),
-                            child: const Text('Approve void'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+            SummaryRow(
+              'In drawer',
+              formatMoney(_drawerNow),
+              bold: true,
+              tone: SummaryTone.green,
             ),
           ],
         ),
+      );
+    }
+    String signed(int v, {bool negative = false}) =>
+        '${negative ? '−' : '+'}${formatMoney(v.abs())}';
+    return KitCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const KitCardTitle('Drawer today'),
+          const SizedBox(height: 8),
+          SummaryRow('From yesterday', formatMoney(day.drawerStart)),
+          SummaryRow('Cash sales', signed(day.cashSales)),
+          SummaryRow(
+            'Credit repayments (cash)',
+            signed(day.creditRepaymentsCash),
+          ),
+          SummaryRow('Credits', signed(day.creditsIn)),
+          SummaryRow('Debits', signed(day.debitsOut, negative: true)),
+          SummaryRow('Cash refunds', signed(day.cashRefunds, negative: true)),
+          if (day.cashPaymentChanges != 0)
+            SummaryRow(
+              'Cash changes from edits',
+              signed(
+                day.cashPaymentChanges,
+                negative: day.cashPaymentChanges < 0,
+              ),
+            ),
+          const KitDivider(),
+          SummaryRow(
+            'In drawer',
+            formatMoney(day.drawerEnd),
+            bold: true,
+            tone: SummaryTone.green,
+          ),
+        ],
       ),
     );
   }
 
-  String _formatTime(DateTime time) => formatAddisTime(time);
+  Widget _waitingCard() {
+    final count = _saleVoids.length + _cashVoids.length;
+    Widget item(
+      String title,
+      String sub,
+      Future<void> Function() reject,
+      Future<void> Function() approve,
+    ) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              title,
+              softWrap: true,
+              style: TextStyle(
+                color: AppDesign.textStrong,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
+            Text(
+              sub,
+              softWrap: true,
+              style: TextStyle(
+                color: AppDesign.textMuted,
+                fontSize: 11.5,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: BusyButton(
+                    label: 'Reject',
+                    style: BusyButtonStyle.outline,
+                    onPressed: reject,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: BusyButton(label: 'Approve', onPressed: approve),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    final rows = <Widget>[
+      for (final r in _saleVoids)
+        item(
+          'Void sale ${r.sale?.receiptNumber ?? ''}'
+              '${r.sale == null ? '' : ' · ${formatMoney(r.sale!.totalMinorUnits)}'}',
+          '${r.requesterName ?? ''} · "${r.reason}"',
+          () => _rejectSaleVoid(r),
+          () => _approveSaleVoid(r),
+        ),
+      for (final m in _cashVoids)
+        item(
+          'Void ${movementKind(m).toLowerCase()} '
+              '${formatMoney(m.amountMinorUnits)}',
+          '${m.userName ?? ''} · "${m.voidReason ?? ''}"',
+          () => _decideCashVoid(m, false),
+          () => _decideCashVoid(m, true),
+        ),
+    ];
+    return KitCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          KitCardTitle(
+            'Waiting for you',
+            trailing: StatusChip('$count', tone: StatusTone.amber),
+          ),
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) Divider(height: 1, color: AppDesign.hairline),
+            rows[i],
+          ],
+        ],
+      ),
+    );
+  }
 }
 
-class _RegStat {
-  final String title;
-  final int value;
-  final IconData icon;
+/// Outline pill with coloured text ("+ Credit" green, "− Debit" red).
+class _ActionPill extends StatelessWidget {
+  final String label;
   final Color color;
   final VoidCallback? onTap;
-  const _RegStat(this.title, this.value, this.icon, this.color, {this.onTap});
-}
 
-class _CashMovementDialog extends StatefulWidget {
-  final String initialType;
-
-  const _CashMovementDialog({this.initialType = 'WITHDRAWAL'});
-
-  @override
-  State<_CashMovementDialog> createState() => _CashMovementDialogState();
-}
-
-class _CashMovementDialogState extends State<_CashMovementDialog> {
-  final _amountController = TextEditingController();
-  final _reasonController = TextEditingController();
-  late final String _type = widget.initialType;
-  String? _error;
-
-  /// Optional proof photo (base64) — usually attached on a debit as evidence
-  /// the cash actually left the drawer. Stays null until the user picks one.
-  String? _photo;
-  bool _picking = false;
-
-  @override
-  void dispose() {
-    _amountController.dispose();
-    _reasonController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _pickPhoto() async {
-    if (_picking) return;
-    setState(() => _picking = true);
-    String? picked;
-    try {
-      picked = await pickProofPhoto(context);
-    } catch (_) {
-      // A denied camera permission or a plugin failure must never block the
-      // movement itself — the photo is optional by design.
-      if (mounted) setState(() => _picking = false);
-      return;
-    }
-    if (!mounted) return;
-    setState(() {
-      _picking = false;
-      if (picked != null) _photo = picked;
-    });
-  }
-
-  void _submit() {
-    final amount = MoneyUtils.stringToMinorUnits(_amountController.text);
-    final reason = _reasonController.text.trim();
-    if (amount == null || amount <= 0) {
-      setState(() => _error = 'Enter a valid amount.');
-      return;
-    }
-    if (reason.isEmpty) {
-      setState(() => _error = 'A reason or reference is required.');
-      return;
-    }
-    Navigator.of(
-      context,
-    ).pop({'type': _type, 'amount': amount, 'reason': reason, 'photo': _photo});
-  }
+  const _ActionPill({required this.label, required this.color, this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    // Cap the body to the space above the keyboard so the proof row and error
-    // text scroll inside the dialog instead of overflowing a small phone.
-    final media = MediaQuery.of(context);
-    final keyboard = media.viewInsets.bottom;
-    final maxBodyHeight = (media.size.height - keyboard - 200).clamp(
-      120.0,
-      420.0,
-    );
-    return AlertDialog(
-      title: Text(
-        _type == 'DEPOSIT' ? 'Credit (Deposit)' : 'Debit (Withdrawal)',
-      ),
-      content: MediaQuery(
-        data: media.copyWith(viewInsets: EdgeInsets.zero),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: 360, maxHeight: maxBodyHeight),
-          child: SingleChildScrollView(
-            clipBehavior: Clip.none,
-            padding: const EdgeInsets.only(top: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: _amountController,
-                  autofocus: true,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  decoration: const InputDecoration(labelText: 'Amount (Br)'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _reasonController,
-                  decoration: const InputDecoration(
-                    labelText: 'Reason / Reference',
-                  ),
-                  onSubmitted: (_) => _submit(),
-                ),
-                const SizedBox(height: 4),
-                // Optional proof photo. Shown for both directions, but aimed at
-                // debits: "upload proof the cash left the drawer". The whole row is
-                // tappable (not just the icon) so it is easy to hit on a tablet.
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: _picking ? null : _pickPhoto,
-                    borderRadius: BorderRadius.circular(8),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 44,
-                            height: 44,
-                            child: Center(
-                              child: _picking
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : Icon(
-                                      _photo == null
-                                          ? CupertinoIcons.photo_on_rectangle
-                                          : CupertinoIcons.camera,
-                                    ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              _photo == null
-                                  ? 'Add photo (optional)'
-                                  : 'Photo attached',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (_photo != null)
-                            // Tap to remove the attached proof.
-                            IconButton(
-                              onPressed: () => setState(() => _photo = null),
-                              icon: const Icon(CupertinoIcons.xmark),
-                              iconSize: 18,
-                              tooltip: 'Remove photo',
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: const TextStyle(
-                      color: AppTheme.danger,
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
-              ],
+    return Semantics(
+      button: true,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppDesign.pillRadius),
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: AppDesign.card,
+            borderRadius: BorderRadius.circular(AppDesign.pillRadius),
+            border: Border.all(color: color.withValues(alpha: 0.55)),
+            boxShadow: AppDesign.pillShadow,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              fontFamily: AppDesign.fontBody,
             ),
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(onPressed: _submit, child: const Text('Save')),
-      ],
+    );
+  }
+}
+
+/// Solid green "Cash in drawer now" tile.
+class _DrawerTile extends StatelessWidget {
+  final String value;
+  final String? caption;
+
+  const _DrawerTile({required this.value, this.caption});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(minHeight: 112),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppDesign.primary,
+        borderRadius: BorderRadius.circular(AppDesign.cardRadius),
+        boxShadow: AppDesign.softCardShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            'Cash in drawer now',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.9),
+              fontSize: 12.5,
+              fontFamily: AppDesign.fontBody,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            key: const Key('register_drawer_now'),
+            style: AppDesign.data(
+              fontSize: 26,
+              weight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+          if (caption != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              caption!,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.85),
+                fontSize: 11.5,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// White KPI tile with a letter badge (mockups 16/17).
+class _SmallKpi extends StatelessWidget {
+  final String letter;
+  final String label;
+  final String value;
+  final String? caption;
+  final StatusTone tone;
+
+  const _SmallKpi({
+    required this.letter,
+    required this.label,
+    required this.value,
+    this.caption,
+    this.tone = StatusTone.blue,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return KpiLetterTile(
+      letter: letter,
+      label: label,
+      value: value,
+      caption: caption,
+      tone: tone,
     );
   }
 }

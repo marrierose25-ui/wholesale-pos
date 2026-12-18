@@ -31,6 +31,8 @@ import 'core/utils/app_logger_io.dart';
 import 'features/audit/audit_log_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/dashboard/dashboard_screen.dart';
+import 'features/dashboard/sales_by_day_screen.dart';
+import 'core/theme/data_kit/period.dart';
 import 'features/finance/finance_overview_screen.dart';
 import 'features/inventory/inventory_screen_new.dart' as inventory;
 import 'features/inventory/purchased_screen.dart';
@@ -1030,8 +1032,9 @@ class _MainLayoutState extends State<MainLayout> {
       : null;
 
   /// Customer credit directory for loan sales and the Credit tab.
-  late final CreditRepository _creditRepository =
-      SqfliteCreditRepository(widget.db);
+  late final CreditRepository _creditRepository = SqfliteCreditRepository(
+    widget.db,
+  );
 
   /// Silent background refreshes so every data screen shows the latest
   /// figures. Each loader is guarded by its GlobalKey, so a screen the account
@@ -1111,15 +1114,19 @@ class _MainLayoutState extends State<MainLayout> {
   Widget build(BuildContext context) {
     final user = widget.currentUser;
 
-    // Completing a sale refreshes every data screen and lands the shell on the
-    // Register tab when this account has it. The index is resolved through the
-    // live feature mapping at call time, so it stays correct however the
-    // visible tabs are ticked out for the signed-in account.
+    // Completing a sale refreshes every data screen; the POS tab itself
+    // resets its cart for the next customer (Round 3: no jump to Register).
     void onSaleCompleted() {
       _wakeSync();
       _refreshDataScreens();
-      final registerIndex = _navFeatureKeys.indexOf('register');
-      if (registerIndex >= 0) setState(() => _selectedIndex = registerIndex);
+    }
+
+    VoidCallback? openTab(String key) {
+      if (!_navFeatureKeys.contains(key)) return null;
+      return () {
+        final index = _navFeatureKeys.indexOf(key);
+        if (index >= 0) setState(() => _selectedIndex = index);
+      };
     }
 
     final salesScreen = SalesScreen(
@@ -1131,6 +1138,25 @@ class _MainLayoutState extends State<MainLayout> {
       deviceId: widget.deviceId,
       currentUser: user,
       onSaleCompleted: onSaleCompleted,
+      onOpenSalesHistory: user.can('history')
+          ? () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SalesByDayScreen(
+                  saleRepository: widget.saleRepository,
+                  currentUser: user,
+                  pickupRepository: NativeBackend(
+                    db: widget.db,
+                    deviceId: widget.deviceId,
+                  ).pickups,
+                  creditRepository: _creditRepository,
+                  inventoryRepository: _posInventory,
+                  onSaleVoided: _refreshDataScreens,
+                  initialPeriod: DataPeriodPreset.today,
+                ),
+              ),
+            )
+          : null,
+      onOpenPickups: openTab('pickups'),
     );
     final nativeBackend = NativeBackend(
       db: widget.db,
@@ -1150,6 +1176,7 @@ class _MainLayoutState extends State<MainLayout> {
       saleRepository: widget.saleRepository,
       pickupRepository: nativeBackend.pickups,
       creditRepository: _creditRepository,
+      inventoryRepository: _posInventory,
     );
     final settingsScreen = SettingsScreen(
       currentUser: user,
@@ -1180,6 +1207,7 @@ class _MainLayoutState extends State<MainLayout> {
         stockOperationsRepository: nativeBackend.stockOperations,
         pickupRepository: nativeBackend.pickups,
         bulkOrderRepository: nativeBackend.bulkOrders,
+        posInventoryRepository: _posInventory,
         currentUser: user,
         onOpenInventory: () {
           final idx = _navFeatureKeys.indexOf('inventory');
@@ -1298,41 +1326,47 @@ class _MainLayoutState extends State<MainLayout> {
             repository: nativeBackend.pickups,
             currentUser: user,
             onDataChanged: _wakeSync,
-            swapLauncher: (ctx,
-                {required order,
-                required cancelMilliunits,
-                required refundMinor}) async {
-              final inventory = _posInventory;
-              if (inventory == null) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(
-                    content: Text('Swap checkout is unavailable on this device.'),
-                  ),
-                );
-                return;
-              }
-              final result = await Navigator.of(ctx).push<(String, String?)>(
-                MaterialPageRoute<(String, String?)>(
-                  builder: (_) => NewSaleScreen(
-                    saleRepository: widget.saleRepository,
-                    shiftRepository: widget.shiftRepository,
-                    inventoryRepository: inventory,
-                    creditRepository: _creditRepository,
-                    deviceId: widget.deviceId,
-                    currentUser: user,
-                    swap: SaleSwapRequest(
-                      saleId: order.saleId,
-                      cancelMilliunits: cancelMilliunits,
-                      refundMinor: refundMinor,
-                      customerId: order.customerId ?? '',
-                      customerName: order.customerName,
-                      pickups: nativeBackend.pickups,
-                    ),
-                  ),
-                ),
-              );
-              if (result != null) _wakeSync();
-            },
+            swapLauncher:
+                (
+                  ctx, {
+                  required order,
+                  required cancelMilliunits,
+                  required refundMinor,
+                }) async {
+                  final inventory = _posInventory;
+                  if (inventory == null) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Swap checkout is unavailable on this device.',
+                        ),
+                      ),
+                    );
+                    return;
+                  }
+                  final result = await Navigator.of(ctx)
+                      .push<(String, String?)>(
+                        MaterialPageRoute<(String, String?)>(
+                          builder: (_) => NewSaleScreen(
+                            saleRepository: widget.saleRepository,
+                            shiftRepository: widget.shiftRepository,
+                            inventoryRepository: inventory,
+                            creditRepository: _creditRepository,
+                            deviceId: widget.deviceId,
+                            currentUser: user,
+                            swap: SaleSwapRequest(
+                              saleId: order.saleId,
+                              cancelMilliunits: cancelMilliunits,
+                              refundMinor: refundMinor,
+                              customerId: order.customerId ?? '',
+                              customerName: order.customerName,
+                              pickups: nativeBackend.pickups,
+                            ),
+                          ),
+                        ),
+                      );
+                  if (result != null) _wakeSync();
+                },
           ),
         ),
       );

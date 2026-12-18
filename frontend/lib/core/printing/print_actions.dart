@@ -32,49 +32,16 @@ class PrintActions extends StatefulWidget {
 class _PrintActionsState extends State<PrintActions> {
   bool _busy = false;
 
-  Future<void> _print() async {
+  Future<void> _run(
+    Future<void> Function(BuildContext, PrintDocumentBuilder, String) job,
+  ) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await Printing.layoutPdf(
-        onLayout: (format) async {
-          final doc = await widget.buildDocument();
-          return doc.save();
-        },
-        name: widget.fileName,
-      );
-    } catch (e) {
-      _showError('Could not print', e);
+      await job(context, widget.buildDocument, widget.fileName);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  Future<void> _savePdf() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final doc = await widget.buildDocument();
-      final bytes = await doc.save();
-      await savePdfFile(bytes, widget.fileName);
-      if (mounted) {
-        await showResult(
-          context,
-          ok: true,
-          title: 'PDF saved',
-          detail: widget.fileName,
-        );
-      }
-    } catch (e) {
-      _showError('Could not save PDF', e);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _showError(String title, Object error) {
-    if (!mounted) return;
-    showResult(context, ok: false, title: title, detail: friendlyError(error));
   }
 
   @override
@@ -85,10 +52,65 @@ class _PrintActionsState extends State<PrintActions> {
       onTap: _busy
           ? null
           : () => showMoreMenu(context, [
-              MoreMenuItem(label: 'Print', onTap: _print),
-              MoreMenuItem(label: 'Save PDF', onTap: _savePdf),
+              MoreMenuItem(label: 'Print', onTap: () => _run(printDocument)),
+              MoreMenuItem(
+                label: 'Save as PDF',
+                onTap: () => _run(savePdfDocument),
+              ),
             ]),
     );
+  }
+}
+
+/// Sends the document to the system print dialog (Windows / Android /
+/// browser). A failure shows the ✗ card with the plain reason.
+Future<void> printDocument(
+  BuildContext context,
+  PrintDocumentBuilder buildDocument,
+  String fileName,
+) async {
+  try {
+    await Printing.layoutPdf(
+      onLayout: (format) async {
+        final doc = await buildDocument();
+        return doc.save();
+      },
+      name: fileName,
+    );
+  } catch (e) {
+    if (context.mounted) {
+      await showResult(
+        context,
+        ok: false,
+        title: 'Could not print',
+        detail: friendlyError(e),
+      );
+    }
+  }
+}
+
+/// Saves the document as a PDF file, then shows ✓ "PDF saved" or ✗.
+Future<void> savePdfDocument(
+  BuildContext context,
+  PrintDocumentBuilder buildDocument,
+  String fileName,
+) async {
+  try {
+    final doc = await buildDocument();
+    final bytes = await doc.save();
+    await savePdfFile(bytes, fileName);
+    if (context.mounted) {
+      await showResult(context, ok: true, title: 'PDF saved', detail: fileName);
+    }
+  } catch (e) {
+    if (context.mounted) {
+      await showResult(
+        context,
+        ok: false,
+        title: 'Could not save PDF',
+        detail: friendlyError(e),
+      );
+    }
   }
 }
 

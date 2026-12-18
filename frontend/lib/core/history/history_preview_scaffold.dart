@@ -257,12 +257,15 @@ class HistoryItemsTable extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 16),
-          Text(
-            totalMinor == null ? '—' : MoneyUtils.formatBr(totalMinor!),
-            style: AppDesign.data(
-              fontSize: phone ? 15 : 17,
-              weight: FontWeight.w700,
-              color: AppDesign.amountGreen,
+          Flexible(
+            child: Text(
+              totalMinor == null ? '—' : MoneyUtils.formatBr(totalMinor!),
+              textAlign: TextAlign.right,
+              style: AppDesign.data(
+                fontSize: phone ? 15 : 17,
+                weight: FontWeight.w700,
+                color: AppDesign.amountGreen,
+              ),
             ),
           ),
         ],

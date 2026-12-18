@@ -358,3 +358,50 @@ class _SummaryLine extends StatelessWidget {
     );
   }
 }
+
+/// History cards for an already-loaded list, embedded in another screen's
+/// scroll (register day tabs, customer credit). 2 columns at ≥ 900 px, else
+/// 1 (U10). Not scrollable itself.
+class HistoryEntryGrid extends StatelessWidget {
+  final List<HistoryEntry> entries;
+  final ValueChanged<HistoryEntry>? onOpen;
+  final String emptyText;
+
+  const HistoryEntryGrid({
+    super.key,
+    required this.entries,
+    this.onOpen,
+    this.emptyText = 'Nothing here yet',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (entries.isEmpty) {
+      return SizedBox(height: 160, child: EmptyState(emptyText));
+    }
+    final ordered = [...entries]..sort((a, b) => b.time.compareTo(a.time));
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 16.0;
+        final columns = constraints.maxWidth >= 760 ? 2 : 1;
+        final width = columns == 2
+            ? (constraints.maxWidth - gap) / 2
+            : constraints.maxWidth;
+        return Wrap(
+          spacing: gap,
+          runSpacing: 12,
+          children: [
+            for (final entry in ordered)
+              SizedBox(
+                width: width,
+                child: HistoryCard(
+                  entry: entry,
+                  onTap: onOpen == null ? null : () => onOpen!(entry),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}

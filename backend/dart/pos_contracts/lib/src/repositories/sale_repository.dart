@@ -41,6 +41,9 @@ abstract class SaleRepository {
   /// number and appending an immutable revision plus signed payment deltas.
   Future<void> editSale(SaleEdit edit, {String? userId});
 
+  /// R3: the sale's edits, oldest first (empty when never edited).
+  Future<List<SaleRevision>> getSaleRevisions(String saleId, {String? userId});
+
   Future<String> nextReceiptNumber({String? userId});
 
   /// Voids a sale. When the customer already repaid more than the debt that

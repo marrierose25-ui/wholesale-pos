@@ -15,7 +15,9 @@ import 'package:wholesale_pos_app/features/credit/credit_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
 import 'package:wholesale_pos_app/features/finance/finance_overview_screen.dart';
 import 'package:wholesale_pos_app/features/finance/finance_person_screen.dart';
-import 'package:wholesale_pos_app/features/register/cash_history_screen.dart';
+import 'package:wholesale_pos_app/features/register/register_screen.dart';
+import 'package:wholesale_pos_app/features/sales/history/sale_history_source.dart';
+import 'package:wholesale_pos_app/features/sales/history/sale_preview_screen.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_history_screen.dart';
 import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
@@ -57,6 +59,8 @@ void main() {
   late List<Store> stores;
   late WaitingPickupOrder pickupOrder;
   late BulkOrder bulkOrder;
+  late RegisterDay registerDay;
+  late Sale sale1;
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
@@ -301,6 +305,31 @@ void main() {
     await bulk.markPaidStep('bo-1', userId: 'u-owner');
     await bulk.release('bo-1', userId: 'u-owner');
     bulkOrder = await bulk.get('bo-1');
+    // R3: a credit with a photo and a debit so the register screens show
+    // populated movement cards.
+    final shifts = SqfliteShiftRepository(db);
+    await shifts.addCashMovement(
+      'shift-1',
+      'DEPOSIT',
+      1250000,
+      'Owner topped up the drawer for change in the morning',
+      userId: 'u-owner',
+      photo: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    );
+    await shifts.addCashMovement(
+      'shift-1',
+      'WITHDRAWAL',
+      300000,
+      'Lunch and transport for the loading workers',
+      userId: 'u-owner',
+    );
+    final today = DateTime.now();
+    registerDay = await shifts.getRegisterDay(
+      DateTime(today.year, today.month, today.day),
+      userId: 'u-owner',
+    );
+    sale1 = (await SqfliteSaleRepository(db).getSales(userId: 'u-owner'))
+        .firstWhere((s) => s.id == 'sale-1');
     picklist = Picklist.fromMap(
       (await db.query(
         'picklists',
@@ -396,6 +425,8 @@ void main() {
       shiftRepository: SqfliteShiftRepository(db),
       saleRepository: SqfliteSaleRepository(db),
       currentUser: owner,
+      creditRepository: SqfliteCreditRepository(db),
+      onPrintDayReport: (_, _) {},
     ),
     'Finance recycle bin': () => FinanceRecycleBinScreen(
       financeRepository: SqfliteFinanceRepository(db),
@@ -455,10 +486,30 @@ void main() {
       onSaleCompleted: () {},
     ),
     'Register day': () => RegisterDayScreen(
+      day: registerDay,
+      shiftRepository: SqfliteShiftRepository(db),
       saleRepository: SqfliteSaleRepository(db),
       currentUser: owner,
-      day: DateTime.now(),
-      movements: const [],
+      creditRepository: SqfliteCreditRepository(db),
+    ),
+    'Register': () => RegisterScreen(
+      currentUser: owner,
+      shiftRepository: SqfliteShiftRepository(db),
+      saleRepository: SqfliteSaleRepository(db),
+      creditRepository: SqfliteCreditRepository(db),
+      inventoryRepository: SqfliteInventoryRepository(db),
+      onShiftUpdated: () {},
+      onPrintDayReport: (_, _) {},
+    ),
+    'Sale preview': () => SalePreviewScreen(
+      sale: sale1,
+      deps: SaleScreensDeps(
+        sales: SqfliteSaleRepository(db),
+        currentUser: owner,
+        credit: SqfliteCreditRepository(db),
+        pickups: SqflitePickupRepository(db),
+        inventory: SqfliteInventoryRepository(db),
+      ),
     ),
     'Warehouse history': () => WarehouseHistoryScreen(
       repository: SqflitePicklistRepository(db),

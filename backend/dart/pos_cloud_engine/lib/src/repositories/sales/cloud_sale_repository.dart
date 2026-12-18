@@ -141,6 +141,22 @@ class CloudSaleRepository implements SaleRepository {
     return json['receipt_number'] as String;
   }
 
+  /// R3: needs the pos-api `get_sale_revisions` action (tenant-scoped read
+  /// of `sale_revisions` joined to `users.username AS edited_by_name`).
+  @override
+  Future<List<SaleRevision>> getSaleRevisions(
+    String saleId, {
+    String? userId,
+  }) async {
+    final json = await _api.call('get_sale_revisions', {'sale_id': saleId});
+    final rows = json['revisions'];
+    if (rows is! List) return const [];
+    return rows
+        .whereType<Map<String, dynamic>>()
+        .map(SaleRevision.fromMap)
+        .toList();
+  }
+
   @override
   Future<void> voidSale(
     String saleId,
@@ -340,6 +356,10 @@ class CloudSaleRepository implements SaleRepository {
           : DateTime.parse(row['synced_at'] as String),
       cashierName: row['cashier_name'] as String?,
       hasPendingVoidRequest: row['has_pending_void_request'] == true,
+      editCount: _asInt(row['edit_count']),
+      editedAt: row['edited_at'] == null
+          ? null
+          : DateTime.tryParse(row['edited_at'] as String),
       items: items is List
           ? items
                 .whereType<Map<String, dynamic>>()

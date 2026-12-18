@@ -6,6 +6,7 @@ export 'app_pill.dart';
 export 'app_top_bar.dart';
 export 'busy_button.dart';
 export 'field_box.dart';
+export 'form_kit.dart';
 export 'more_menu.dart';
 export 'round_icon_button.dart';
 export 'search_box.dart';

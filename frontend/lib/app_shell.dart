@@ -11,6 +11,8 @@ import 'core/backend/app_backend.dart';
 import 'core/theme/app_design.dart';
 import 'core/theme/app_theme.dart';
 import 'features/dashboard/dashboard_screen.dart';
+import 'features/dashboard/sales_by_day_screen.dart';
+import 'core/theme/data_kit/period.dart';
 import 'features/finance/finance_overview_screen.dart';
 import 'features/inventory/inventory_screen_new.dart' as inventory_ui;
 import 'features/inventory/purchased_screen.dart' as purchased_ui;
@@ -484,7 +486,12 @@ class _MainScaffoldState extends State<MainScaffold>
     AppBackend backend,
     User user,
   ) {
-    return (ctx, {required order, required cancelMilliunits, required refundMinor}) async {
+    return (
+      ctx, {
+      required order,
+      required cancelMilliunits,
+      required refundMinor,
+    }) async {
       final inventory = backend.posInventory;
       final credit = backend.credit;
       final pickups = backend.pickups;
@@ -547,14 +554,16 @@ class _MainScaffoldState extends State<MainScaffold>
     final backend = widget.backend;
     final user = widget.currentUser;
 
-    // Completing a sale refreshes every data screen and lands the shell on the
-    // Register tab when this account has it. The index is resolved through the
-    // live feature mapping at call time, so it stays correct however the
-    // visible tabs are ticked out for the signed-in account.
-    void onSaleCompleted() {
-      _refreshDataScreens();
-      final registerIndex = _navFeatureKeys.indexOf('register');
-      if (registerIndex >= 0) _selectTab(registerIndex);
+    // Completing a sale refreshes every data screen; the POS tab itself
+    // resets its cart for the next customer (Round 3: no jump to Register).
+    void onSaleCompleted() => _refreshDataScreens();
+
+    VoidCallback? openTab(String key) {
+      if (!_navFeatureKeys.contains(key)) return null;
+      return () {
+        final index = _navFeatureKeys.indexOf(key);
+        if (index >= 0) _selectTab(index);
+      };
     }
 
     final salesScreen = SalesScreen(
@@ -566,6 +575,22 @@ class _MainScaffoldState extends State<MainScaffold>
       deviceId: backend.deviceId,
       currentUser: user,
       onSaleCompleted: onSaleCompleted,
+      onOpenSalesHistory: user.can('history')
+          ? () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SalesByDayScreen(
+                  saleRepository: backend.sales,
+                  currentUser: user,
+                  pickupRepository: backend.pickups,
+                  creditRepository: backend.credit,
+                  inventoryRepository: backend.posInventory,
+                  onSaleVoided: _refreshDataScreens,
+                  initialPeriod: DataPeriodPreset.today,
+                ),
+              ),
+            )
+          : null,
+      onOpenPickups: openTab('pickups'),
     );
     final registerScreen = RegisterScreen(
       key: _registerKey,
@@ -575,6 +600,7 @@ class _MainScaffoldState extends State<MainScaffold>
       saleRepository: backend.sales,
       pickupRepository: backend.pickups,
       creditRepository: backend.credit,
+      inventoryRepository: backend.posInventory,
     );
     final settingsScreen = backend.settingsScreen(
       currentUser: user,
@@ -603,6 +629,7 @@ class _MainScaffoldState extends State<MainScaffold>
         stockOperationsRepository: backend.stockOperations,
         pickupRepository: backend.pickups,
         bulkOrderRepository: backend.bulkOrders,
+        posInventoryRepository: backend.posInventory,
         currentUser: user,
         onOpenInventory: () {
           final idx = _navFeatureKeys.indexOf('inventory');

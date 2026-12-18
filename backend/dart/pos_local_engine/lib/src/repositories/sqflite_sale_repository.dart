@@ -1459,6 +1459,26 @@ class SqfliteSaleRepository implements SaleRepository {
   /// restarted with a bumped counter. Allocation therefore starts above the
   /// highest receipt present locally for the day.
   @override
+  Future<List<SaleRevision>> getSaleRevisions(
+    String saleId, {
+    String? userId,
+  }) async {
+    await requireFeature(
+      _db,
+      userId,
+      feature: 'history',
+      aliases: const ['register_history', 'pos'],
+    );
+    final rows = await _db.rawQuery(
+      'SELECT r.*, u.username AS edited_by_name FROM sale_revisions r '
+      'LEFT JOIN users u ON u.id = r.edited_by '
+      'WHERE r.sale_id = ? ORDER BY r.revision_no ASC',
+      [saleId],
+    );
+    return rows.map(SaleRevision.fromMap).toList();
+  }
+
+  @override
   Future<String> nextReceiptNumber({String? userId}) async {
     await requireFeature(_db, userId, feature: 'pos');
     final now = DateTime.now();
@@ -2199,6 +2219,10 @@ class SqfliteSaleRepository implements SaleRepository {
         warehouseFulfilledAt: map['warehouse_fulfilled_at'] == null
             ? null
             : DateTime.parse(map['warehouse_fulfilled_at'] as String),
+        editCount: (map['edit_count'] as num?)?.toInt() ?? 0,
+        editedAt: map['edited_at'] == null
+            ? null
+            : DateTime.tryParse(map['edited_at'] as String),
         items: itemsBySale[saleId] ?? const [],
         payments: paymentsBySale[saleId] ?? const [],
       );

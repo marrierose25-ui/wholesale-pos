@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,9 +10,9 @@ import 'package:pos_cloud_engine/pos_cloud_engine.dart'
     show CloudInventoryConflictException;
 
 import '../../core/theme/app_design.dart';
-import '../credit/customer_picker.dart';
-import '../purchasing/purchasing_common.dart';
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
+import 'package:wholesale_pos_app/core/pickers/pickers.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// New Sale — the single-screen checkout form behind the POS "+" button.
@@ -55,6 +54,17 @@ class NewSaleScreen extends StatefulWidget {
   /// [SaleRepository.saveSale].
   final SaleSwapRequest? swap;
 
+  /// Round 3: true when the screen IS the POS tab (no back button; after a
+  /// sale the cart resets instead of popping).
+  final bool embedded;
+
+  /// ⋮ menu shortcuts (hidden when null).
+  final VoidCallback? onOpenSalesHistory;
+  final VoidCallback? onOpenPickups;
+
+  /// Fired after every completed sale with its receipt number.
+  final ValueChanged<String>? onSaleCompleted;
+
   const NewSaleScreen({
     super.key,
     required this.saleRepository,
@@ -65,6 +75,10 @@ class NewSaleScreen extends StatefulWidget {
     required this.currentUser,
     this.onDataChanged,
     this.swap,
+    this.embedded = false,
+    this.onOpenSalesHistory,
+    this.onOpenPickups,
+    this.onSaleCompleted,
   });
 
   @override
@@ -82,6 +96,7 @@ class _SaleLine {
   int billedUnitIndex = 0;
   final TextEditingController quantity = TextEditingController();
   final TextEditingController price = TextEditingController();
+  final FocusNode qtyFocus = FocusNode();
 
   /// True while [price] still holds the auto-filled catalogue price, so a
   /// unit switch can re-derive the per-unit price without clobbering a
@@ -130,6 +145,7 @@ class _SaleLine {
   void dispose() {
     quantity.dispose();
     price.dispose();
+    qtyFocus.dispose();
   }
 }
 
@@ -181,7 +197,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   static const _uuid = Uuid();
 
   /// The id this draft is posted under, kept across retries (WEB-01).
-  late final String _draftSaleId = _uuid.v4();
+  String _draftSaleId = _uuid.v4();
 
   /// The receipt number fetched for this draft's first post attempt.
   String? _draftReceiptNumber;
@@ -193,11 +209,11 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// The store every line sells from. Required before any sale can post.
   PosSellableStore? _store;
 
-  /// Browse list for the selected store (first page of the catalogue).
-  List<PosInventoryProductMatch> _storeProducts = const [];
-  bool _productsLoading = false;
+  final List<_SaleLine> _lines = [];
+  final FocusNode _searchFocus = FocusNode();
 
-  final List<_SaleLine> _lines = [_SaleLine()];
+  /// Display-only mirror of the computed "On credit" amount.
+  final TextEditingController _creditDisplay = TextEditingController();
   final _reasonController = TextEditingController();
   final _cashController = TextEditingController();
   final _bankController = TextEditingController();
@@ -211,12 +227,10 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// every sale — walk-in sales use the seeded [walkInCustomerId] record.
   PosCustomer? _creditCustomer;
   List<PosCustomer> _creditCustomers = const [];
-  bool _creditCustomersLoaded = false;
 
   /// Checkout step: 0 = store + items + customer, 1 = payment.
   int _step = 0;
   bool _busy = false;
-  String? _error;
 
   @override
   void initState() {
@@ -260,7 +274,6 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       if (!mounted) return;
       setState(() {
         _creditCustomers = customers;
-        _creditCustomersLoaded = true;
         final swap = widget.swap;
         if (swap != null) {
           // A swap keeps the original sale's customer — locked, not picked.
@@ -291,28 +304,6 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     return customers.isEmpty ? null : customers.first;
   }
 
-  /// Opens the shared credit-customer picker (directory entries plus a
-  /// "new customer" row that collects name/phone inline).
-  Future<void> _pickCreditCustomer(BuildContext anchorContext) async {
-    final credit = widget.creditRepository;
-    if (credit == null) return;
-    if (!_creditCustomersLoaded) await _loadCreditCustomers();
-    if (!mounted || !anchorContext.mounted) return;
-    final picked = await pickPosCustomer(
-      anchorContext,
-      credit: credit,
-      customers: _creditCustomers,
-      selected: _creditCustomer,
-    );
-    if (picked == null || !mounted) return;
-    setState(() {
-      _creditCustomer = picked;
-      if (!_creditCustomers.any((c) => c.id == picked.id)) {
-        _creditCustomers = [..._creditCustomers, picked];
-      }
-    });
-  }
-
   static final DateTime _epochDate = DateTime.utc(1970);
 
   @override
@@ -321,6 +312,8 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       line.dispose();
     }
     _reasonController.dispose();
+    _searchFocus.dispose();
+    _creditDisplay.dispose();
     _cashController.dispose();
     _bankController.dispose();
     for (final controller in _takeNowControllers) {
@@ -336,6 +329,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       setState(() {
         _stores = stores;
         _loading = false;
+        if (_store == null && stores.length == 1) _store = stores.first;
       });
     } catch (e) {
       if (!mounted) return;
@@ -346,47 +340,43 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     }
   }
 
-  /// Loads the selected store's sellable catalogue (name-ordered first
-  /// page). The picker sheet searches deeper on demand; this list backs the
-  /// empty-query browse and the per-line stock figures.
-  Future<void> _loadStoreProducts(PosSellableStore store) async {
-    setState(() => _productsLoading = true);
-    try {
-      final products = await widget.inventoryRepository.searchProducts(
-        storeId: store.id,
-        query: '',
-        limit: 50,
-      );
-      if (!mounted || _store?.id != store.id) return;
-      setState(() {
-        _storeProducts = products;
-        _productsLoading = false;
-      });
-    } catch (_) {
-      if (!mounted || _store?.id != store.id) return;
-      setState(() {
-        _storeProducts = const [];
-        _productsLoading = false;
-      });
-    }
-  }
-
   /// A different store means different stock AND possibly different
   /// catalogue availability: every picked line is dropped back to empty so
   /// no line can silently sell another store's product or quantity.
   void _onStorePicked(PosSellableStore store) {
+    final dropped = List<_SaleLine>.of(_lines);
     setState(() {
       _store = store;
-      _error = null;
-      for (final line in _lines) {
-        line.match = null;
-        line.billedUnitIndex = 0;
-        line.quantity.clear();
-        line.price.clear();
-        line.priceIsAuto = false;
-      }
+      _lines.clear();
     });
-    _loadStoreProducts(store);
+    for (final line in dropped) {
+      line.dispose();
+    }
+  }
+
+  /// Empties the cart for the next sale: new draft id and receipt, Walk-in
+  /// customer, cleared tenders and note, back to step one.
+  void _resetDraft() {
+    final dropped = List<_SaleLine>.of(_lines);
+    setState(() {
+      _lines.clear();
+      _step = 0;
+      _busy = false;
+      _collectLater = false;
+      _draftSaleId = _uuid.v4();
+      _draftReceiptNumber = null;
+      _reasonController.clear();
+      _cashController.clear();
+      _bankController.clear();
+      _creditCustomer = _preferredCustomer(_creditCustomers);
+    });
+    for (final line in dropped) {
+      line.dispose();
+    }
+    for (final c in _takeNowControllers) {
+      c.dispose();
+    }
+    _takeNowControllers.clear();
   }
 
   // ------------------------------------------------------------------
@@ -496,14 +486,12 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     final bank = _bankTender;
     if (cash == null || bank == null) return null;
     final loan = _grandTotal - cash - bank;
-    if (loan < 0) return widget.swap == null ? null : 0;
-    return loan;
+    return loan < 0 ? 0 : loan;
   }
 
   /// Swap give-back: tendered cash+bank beyond the replacement total, in
   /// minor units. Always 0 outside swap mode.
-  int get _swapGiveBack {
-    if (widget.swap == null) return 0;
+  int get _giveBack {
     final collected = (_cashTender ?? 0) + (_bankTender ?? 0);
     final diff = collected - _grandTotal;
     return diff > 0 ? diff : 0;
@@ -523,11 +511,23 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   }
 
   /// Take-now is entered in the line's billing unit, 0..line quantity.
+  /// An empty field means nothing is taken now (round-3 bug fix: it used
+  /// to mean the full line).
   int? _takeNowMilliunits(int index) {
-    if (index >= _review.lines.length) return null;
+    if (index >= _review.lines.length || index >= _takeNowControllers.length) {
+      return 0;
+    }
     final text = _takeNowControllers[index].text.trim();
-    if (text.isEmpty) return _review.lines[index].quantityMilliunits;
+    if (text.isEmpty) return 0;
     return MoneyUtils.stringToMilliunits(text);
+  }
+
+  /// A credit remainder must land on a saved customer, never Walk-in.
+  bool get _loanNeedsCustomer {
+    final loan = _loanRemainder ?? 0;
+    if (loan <= 0 || widget.swap != null) return false;
+    final customer = _creditCustomer;
+    return customer == null || customer.id == walkInCustomerId;
   }
 
   bool get _takeNowValid {
@@ -543,12 +543,15 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// Take-now starts at 0 for a swap replacement (the customer is trading
   /// the waiting remainder, not collecting it now) and for an auto-picklist
   /// store (the warehouse has not picked yet); otherwise the full line.
-  int _takeNowDefault(int index) {
-    if (widget.swap != null || _collectLater) return 0;
-    return _review.lines[index].quantityMilliunits;
-  }
+  /// Take-now always starts at 0 (owner's rule: never prefilled).
+  int _takeNowDefault(int index) => 0;
 
-  void _syncTakeNowControllers() {
+  void _syncTakeNowControllers({bool reset = false}) {
+    if (reset) {
+      for (final c in _takeNowControllers) {
+        c.text = '0';
+      }
+    }
     while (_takeNowControllers.length < _review.lines.length) {
       final index = _takeNowControllers.length;
       _takeNowControllers.add(
@@ -571,18 +574,25 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
 
   void _enterPaymentStep() {
     _syncTakeNowControllers();
+    if (widget.swap == null &&
+        _cashController.text.trim().isEmpty &&
+        _bankController.text.trim().isEmpty) {
+      // Most sales are paid in cash: start with the whole total in Cash;
+      // the cashier moves money to Bank / leaves it on credit as needed.
+      _cashController.text = MoneyUtils.minorUnitsToString(_grandTotal);
+    }
     setState(() => _step = 1);
   }
 
+  /// The note is optional (round-3 rule): it never blocks the sale.
   bool get _canPost {
-    final reason = _reasonController.text.trim();
     return _canNext &&
         _loanRemainder != null &&
-        reason.isNotEmpty &&
+        !_loanNeedsCustomer &&
         _takeNowValid &&
-        // A swap give-back is cash coming out of the refund; the bank
-        // tender alone can never exceed the replacement total.
-        (_swapGiveBack == 0 || (_bankTender ?? 0) <= _grandTotal);
+        // Give-back is cash; the bank tender alone can never exceed the
+        // total.
+        (_bankTender ?? 0) <= _grandTotal;
   }
 
   Future<void> _post() async {
@@ -595,7 +605,6 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     final reason = _reasonController.text.trim();
     setState(() {
       _busy = true;
-      _error = null;
     });
     try {
       final shift = await widget.shiftRepository.ensureActiveShift(
@@ -615,9 +624,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
             final line = review.lines[i];
             final match = line.row.match!;
             final quantityMilliunits = line.quantityMilliunits;
-            final takeNow = _collectLater
-                ? _takeNowMilliunits(i)
-                : null;
+            final takeNow = _collectLater ? _takeNowMilliunits(i) : null;
             final billingUnit = line.row.billingUnit;
             final quantityText = billingUnit.isEmpty
                 ? MoneyUtils.milliunitsToString(quantityMilliunits)
@@ -639,12 +646,12 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
               // The reason/reference rides on the first line's notes — the
               // same audit channel the old single-line flow used — so it
               // syncs end to end without a schema change.
-              notes: i == 0 ? reason : null,
+              notes: i == 0 && reason.isNotEmpty ? reason : null,
             );
           }(),
       ];
       final total = _grandTotal;
-      final giveBack = _swapGiveBack;
+      final giveBack = _giveBack;
       // Payment rows always allocate exactly the total. A swap give-back
       // tenders more than the replacement costs, so the cash allocation is
       // capped at what the total still needs and the header records the
@@ -721,75 +728,135 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         await widget.saleRepository.saveSale(sale);
       }
       widget.onDataChanged?.call();
-      if (mounted) {
-        Navigator.of(context).pop((receiptNumber, null));
-      }
+      widget.onSaleCompleted?.call(receiptNumber);
+      await _finish(
+        receiptNumber,
+        title: swapReq != null ? 'Items swapped' : 'Sale completed',
+        detail: '$receiptNumber · ${MoneyUtils.formatBr(total)}',
+      );
     } on CloudInventoryConflictException {
       // The sale committed but its deduction needs owner review — same
       // contract the old flow had: refresh data, do not offer a retry.
       widget.onDataChanged?.call();
-      if (mounted) {
-        Navigator.of(context).pop((
-          'recorded',
-          'The sale was recorded, but its stock deduction needs owner '
-              'review. Do not enter this sale again.',
-        ));
-      }
+      widget.onSaleCompleted?.call('recorded');
+      await _finish(
+        'recorded',
+        title: 'Sale recorded',
+        detail:
+            'The stock deduction needs owner review. Do not enter this sale '
+            'again.',
+        notice:
+            'The sale was recorded, but its stock deduction needs owner '
+            'review. Do not enter this sale again.',
+      );
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = friendlyError(e);
-        });
+        setState(() => _busy = false);
+        await showResult(
+          context,
+          ok: false,
+          title: 'Sale not completed',
+          detail: friendlyError(e),
+        );
       }
     }
   }
 
+  /// ✓ card, then reset the cart (POS tab) or pop with the receipt.
+  Future<void> _finish(
+    String receiptNumber, {
+    required String title,
+    required String detail,
+    String? notice,
+  }) async {
+    if (!mounted) return;
+    await showResult(context, ok: true, title: title, detail: detail);
+    if (!mounted) return;
+    if (widget.embedded) {
+      _resetDraft();
+    } else {
+      Navigator.of(context).pop((receiptNumber, notice));
+    }
+  }
+
   // ------------------------------------------------------------------
-  // Build — mirrors NewPurchaseScreen's single-page layout.
+  // Build — Round 3 (mockups 09, 10, 06): items table like the bulk order
+  // editor (no steps), right-hand summary, phone bottom bar.
   // ------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
     return PopScope(
       // Step two is a sub-step of the same screen; system back must return
-      // to step one rather than popping the route and losing the cart —
-      // the same contract the picklist flow keeps. Posting is exempt so
-      // the success pop still lands.
-      canPop: _step == 0 || _busy,
+      // to step one rather than popping the route and losing the cart.
+      canPop: (_step == 0 && !widget.embedded) || _busy,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        setState(() => _step = 0);
+        if (_step == 1) setState(() => _step = 0);
       },
       child: Scaffold(
-        backgroundColor: AppDesign.bg,
-        body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _header(),
-              Expanded(child: _body()),
-            ],
-          ),
-        ),
+        backgroundColor: AppDesign.screenBg,
+        appBar: _topBar(),
+        body: AppBackground(child: _body()),
       ),
     );
   }
 
-  Widget _header() {
-    return SizedBox(
-      width: double.infinity,
-      child: AppTopBar(
-        title: _step == 0 ? 'New Sale' : 'Payment',
+  PreferredSizeWidget _topBar() {
+    if (_step == 1) {
+      final store = _store;
+      final customer = widget.swap?.customerName ?? _creditCustomer?.name;
+      return AppTopBar(
+        title: 'Payment',
         onBack: () {
           if (_busy) return;
-          if (_step == 1) {
-            setState(() => _step = 0);
-          } else {
-            Navigator.of(context).maybePop();
-          }
+          setState(() => _step = 0);
         },
-      ),
+        actions: [
+          if (customer != null || store != null)
+            Text(
+              [?customer, if (store != null) 'from ${store.name}'].join(' · '),
+              style: TextStyle(
+                color: AppDesign.textMuted,
+                fontSize: 12.5,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
+        ],
+      );
+    }
+    return AppTopBar(
+      title: widget.swap != null ? 'Swap items' : 'New sale',
+      showBack: !widget.embedded,
+      onBack: widget.embedded
+          ? null
+          : () {
+              if (_busy) return;
+              Navigator.of(context).maybePop();
+            },
+      actions: [
+        TopBarPill(
+          icon: CupertinoIcons.calendar,
+          label: formatDayShort(DateTime.now()),
+        ),
+        MoreMenu(
+          items: [
+            if (widget.onOpenSalesHistory != null)
+              MoreMenuItem(
+                label: 'Sales history',
+                onTap: widget.onOpenSalesHistory,
+              ),
+            if (widget.onOpenPickups != null)
+              MoreMenuItem(label: 'Pickups', onTap: widget.onOpenPickups),
+            MoreMenuItem(
+              label: 'Clear sale',
+              danger: true,
+              enabled: _lines.isNotEmpty && widget.swap == null,
+              onTap: _confirmClear,
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -805,15 +872,12 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Could not load sellable stores.\n$_loadError',
+                _loadError!,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: AppDesign.danger, fontSize: 13),
+                style: TextStyle(color: AppDesign.amountRed, fontSize: 13),
               ),
-              const SizedBox(height: 16),
-              GlowButton(
-                label: 'Retry',
-                height: 44,
-                expanded: false,
+              const SizedBox(height: 12),
+              TextButton(
                 onPressed: () {
                   setState(() {
                     _loading = true;
@@ -821,6 +885,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                   });
                   _loadStores();
                 },
+                child: const Text('Retry'),
               ),
             ],
           ),
@@ -832,265 +897,220 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            'No store is enabled for POS sales yet. An owner must classify a '
-            'store for direct stock deduction in Inventory first.',
+            'No store sells from POS yet',
             textAlign: TextAlign.center,
-            style: TextStyle(color: AppDesign.textLo, fontSize: 14),
+            style: TextStyle(color: AppDesign.textMuted, fontSize: 14),
           ),
         ),
       );
     }
     final review = _review;
-    return Column(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (_step == 0) ...[
-                  _storeSection(),
-                  const SizedBox(height: 16),
-                  _itemsSection(),
-                  const SizedBox(height: 16),
-                  _sectionLabel('Customer'),
-                  _creditCustomerField(),
-                  const SizedBox(height: 16),
-                  _totalBox(review.invalidReason),
-                ] else ...[
-                  _sectionLabel('Payment'),
-                  _paymentSplit(),
-                  const SizedBox(height: 12),
-                  _collectLaterSection(review),
-                  const SizedBox(height: 16),
-                  _sectionLabel('Reason / Reference'),
-                  TextField(
-                    controller: _reasonController,
-                    textInputAction: TextInputAction.done,
-                    style: TextStyle(color: AppDesign.textHi, fontSize: 14),
-                    decoration: purchasingInputDecoration(
-                      'Why is this sale being recorded?',
-                    ),
-                    onChanged: (_) => setState(() {
-                      if (_error != null) _error = null;
-                    }),
-                  ),
-                  const SizedBox(height: 16),
-                  _totalBox(review.invalidReason),
-                ],
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: TextStyle(color: AppDesign.danger, fontSize: 13),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        _postBar(review.invalidReason),
-      ],
-    );
+    return _step == 0 ? _cartStep(review) : _paymentStep(review);
   }
 
-  Widget _sectionLabel(String text) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: Text(
-      text,
-      style: TextStyle(
-        color: AppDesign.textLo,
-        fontSize: 12,
-        fontWeight: FontWeight.w600,
-      ),
-    ),
-  );
+  // -- Step 1: cart ----------------------------------------------------
 
-  // -- Selling store ----------------------------------------------------
-
-  Widget _storeSection() {
-    final store = _store;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _sectionLabel('Selling Store'),
-        Builder(
-          builder: (anchorContext) => Pressable(
-            onTap: _busy ? null : () => _pickStore(anchorContext),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: AppDesign.card,
-                borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-                border: Border.all(
-                  color: store == null ? AppDesign.accent : AppDesign.stroke,
+  Widget _cartStep(({List<_ReviewLine> lines, String? invalidReason}) review) {
+    final count = _lines.where((l) => l.match != null).length;
+    final showReason = _lines.isNotEmpty && review.invalidReason != null
+        ? review.invalidReason
+        : null;
+    return EditorLayout(
+      main: [_topCard(), _itemsCard()],
+      side: [
+        KitCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SummaryRow('Items', '$count'),
+              SummaryRow('Items total', formatMoney(_grandTotal), bold: true),
+              const KitDivider(),
+              SummaryRow(
+                'Total',
+                MoneyUtils.formatBr(_grandTotal),
+                big: true,
+                tone: SummaryTone.green,
+              ),
+              if (showReason != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  showReason,
+                  style: TextStyle(
+                    color: AppDesign.amountAmber,
+                    fontSize: 12,
+                    fontFamily: AppDesign.fontBody,
+                  ),
                 ),
-                boxShadow: AppDesign.cardShadow(),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    CupertinoIcons.house,
-                    size: 18,
-                    color: store == null
-                        ? AppDesign.textFaint
-                        : AppDesign.accent,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      store?.name ?? 'Select Store',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: store == null
-                            ? AppDesign.textFaint
-                            : AppDesign.textHi,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    CupertinoIcons.chevron_down,
-                    size: 14,
-                    color: AppDesign.textLo,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        if (store == null)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              'Stock is deducted from this store only.',
-              style: TextStyle(color: AppDesign.textFaint, fontSize: 12),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Future<void> _pickStore(BuildContext anchorContext) async {
-    final picked = await showAnchoredPanel<PosSellableStore>(
-      context: anchorContext,
-      panelBuilder: (context, close) => AnchoredOptionsPanel<PosSellableStore>(
-        options: [
-          for (final s in _stores)
-            AnchoredOption(
-              value: s,
-              title: s.name,
-              selected: _store?.id == s.id,
-            ),
-        ],
-        close: close,
-      ),
-    );
-    if (picked == null || !mounted) return;
-    if (picked.id != _store?.id) _onStorePicked(picked);
-  }
-
-  // -- Items ------------------------------------------------------------
-
-  Widget _itemsSection() {
-    final store = _store;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _sectionLabel('Items'),
-        if (store == null)
-          PurchasingCard(
-            child: Text(
-              'Select a store first — only its stocked products can be sold.',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-            ),
-          )
-        else if (_productsLoading && _storeProducts.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Center(child: CupertinoActivityIndicator()),
-          )
-        else ...[
-          // The fixed-width columns exceed narrow phones — the row block
-          // scrolls horizontally, same as the purchase form.
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _columnLabels(),
-                const SizedBox(height: 8),
-                for (var i = 0; i < _lines.length; i++) ...[
-                  _lineRow(_lines[i]),
-                  const SizedBox(height: 8),
-                ],
               ],
-            ),
-          ),
-          _addItemButton(),
-        ],
-      ],
-    );
-  }
-
-  Widget _columnLabels() {
-    Widget label(String text, {bool center = false, bool right = false}) {
-      return SizedBox(
-        width: center || right ? null : _itemWidth,
-        child: Text(
-          text,
-          textAlign: center
-              ? TextAlign.center
-              : right
-              ? TextAlign.right
-              : TextAlign.left,
-          style: TextStyle(
-            color: AppDesign.textLo,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
+            ],
           ),
         ),
-      );
-    }
-
-    return SizedBox(
-      height: 32,
-      child: Row(
-        children: [
-          label('Item'),
-          const SizedBox(width: _itemQtyGap),
-          SizedBox(width: _qtyWidth, child: label('Quantity', center: true)),
-          const SizedBox(width: _itemQtyGap),
-          SizedBox(width: _unitWidth, child: label('Unit', center: true)),
-          const SizedBox(width: _qtyPriceGap),
-          SizedBox(width: _priceWidth, child: label('Unit Price', right: true)),
-          const SizedBox(width: _totalGap),
-          SizedBox(width: _totalWidth, child: label('Total', right: true)),
-          const SizedBox(width: _removeGap),
-          const SizedBox(width: _removeWidth),
-        ],
+        BusyButton(
+          key: const Key('pos_next_payment'),
+          label: 'Next: payment',
+          big: true,
+          onPressed: _canNext ? () async => _enterPaymentStep() : null,
+        ),
+        if (widget.swap == null)
+          BusyButton(
+            label: 'Clear sale',
+            style: BusyButtonStyle.outline,
+            onPressed: _lines.isEmpty ? null : _confirmClear,
+          ),
+      ],
+      bottomBar: EditorBottomBar(
+        caption: '$count ${count == 1 ? 'item' : 'items'}',
+        value: MoneyUtils.formatBr(_grandTotal),
+        button: BusyButton(
+          label: 'Next: payment',
+          onPressed: _canNext ? () async => _enterPaymentStep() : null,
+        ),
       ),
     );
   }
 
-  static const double _itemWidth = 190;
-  static const double _qtyWidth = 64;
-  static const double _unitWidth = 64;
-  static const double _priceWidth = 86;
-  static const double _totalWidth = 96;
-  static const double _removeWidth = 32;
-  static const double _fieldHeight = 44;
-  static const double _itemQtyGap = 5;
-  static const double _qtyPriceGap = 8;
-  static const double _totalGap = 22;
-  static const double _removeGap = 8;
-  static const double _addButtonWidth = 316;
-  static const double _addButtonHeight = 36;
-  static const double _inputRadius = 10;
-  static const double _buttonRadius = 18;
+  Future<void> _confirmClear() async {
+    if (_lines.isEmpty) return;
+    final ok = await confirmAction(
+      context,
+      title: 'Clear this sale?',
+      confirmLabel: 'Clear sale',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    _resetDraft();
+  }
+
+  Widget _topCard() {
+    final store = _store;
+    final customerField = CustomerTypeAhead(
+      credit: widget.creditRepository,
+      customers: _creditCustomers,
+      selected: _creditCustomer,
+      locked: widget.swap != null || widget.creditRepository == null,
+      onChanged: (c) => setState(() {
+        _creditCustomer = c;
+      }),
+      onCreated: (c) => setState(() {
+        if (!_creditCustomers.any((x) => x.id == c.id)) {
+          _creditCustomers = [..._creditCustomers, c];
+        }
+      }),
+    );
+    final storeField = KitSelect<String>(
+      key: const Key('pos_store_select'),
+      value: store?.id,
+      hint: 'Pick a store',
+      height: 46,
+      options: [for (final s in _stores) KitOption(s.id, s.name)],
+      onChanged: _busy || widget.swap != null && _lines.isNotEmpty
+          ? null
+          : (id) async {
+              if (id == _store?.id) return;
+              if (_lines.isNotEmpty) {
+                final ok = await confirmAction(
+                  context,
+                  title: 'Change the store?',
+                  message: 'The items in this sale will be removed.',
+                  confirmLabel: 'Change store',
+                );
+                if (!ok || !mounted) return;
+              }
+              _onStorePicked(_stores.firstWhere((s) => s.id == id));
+            },
+    );
+    return KitCard(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < 520) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const KitLabel('Customer'),
+                customerField,
+                const SizedBox(height: 12),
+                const KitLabel('Selling store'),
+                storeField,
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [const KitLabel('Customer'), customerField],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                flex: 2,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [const KitLabel('Selling store'), storeField],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<List<ItemSearchResult<PosInventoryProductMatch>>> _searchItems(
+    String query,
+  ) async {
+    final store = _store;
+    if (store == null) return const [];
+    final matches = await widget.inventoryRepository.searchProducts(
+      storeId: store.id,
+      query: query,
+      limit: 30,
+    );
+    return [
+      for (final m in matches)
+        ItemSearchResult(
+          value: m,
+          title: m.product.name,
+          subtitle:
+              '${m.product.code} · '
+              '${m.product.formatStockBreakdown(m.onHandMilliunits)} '
+              'in ${store.name}',
+          trailing: formatMoney(m.product.priceForUnitIndex(0)),
+        ),
+    ];
+  }
+
+  /// Search pick: a product already in the table gets +1 on its row,
+  /// otherwise a new row with qty 1 and the catalogue price for the
+  /// biggest unit; focus moves to that row's Qty cell.
+  void _addProduct(PosInventoryProductMatch match) {
+    for (final line in _lines) {
+      if (line.productId == match.product.id) {
+        final qty = MoneyUtils.stringToMilliunits(line.quantity.text.trim());
+        line.quantity.text = MoneyUtils.milliunitsToString((qty ?? 0) + 1000);
+        setState(() {});
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) line.qtyFocus.requestFocus();
+        });
+        return;
+      }
+    }
+    final line = _SaleLine()
+      ..match = match
+      ..billedUnitIndex = 0
+      ..priceIsAuto = true;
+    line.quantity.text = '1';
+    line.price.text = MoneyUtils.minorUnitsToString(line.priceForUnit());
+    setState(() {
+      _lines.add(line);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) line.qtyFocus.requestFocus();
+    });
+  }
 
   int? _rowTotal(_SaleLine row) {
     final match = row.match;
@@ -1101,861 +1121,709 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     return MoneyUtils.tryLineTotalMinorUnits(price, qty);
   }
 
-  Widget _lineRow(_SaleLine row) {
-    final total = _rowTotal(row);
-    return SizedBox(
-      height: _fieldHeight,
-      child: Row(
-        children: [
-          _itemField(row),
-          const SizedBox(width: _itemQtyGap),
-          _quantityField(row),
-          const SizedBox(width: _itemQtyGap),
-          _unitChip(row),
-          const SizedBox(width: _qtyPriceGap),
-          _priceField(row),
-          const SizedBox(width: _totalGap),
-          SizedBox(
-            width: _totalWidth,
-            child: total == null
-                ? null
-                : Text(
-                    MoneyUtils.formatBr(total),
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      height: 1.2,
-                    ),
-                  ),
+  void _removeLine(_SaleLine line) {
+    setState(() {
+      _lines.remove(line);
+    });
+    line.dispose();
+  }
+
+  void _setUnit(_SaleLine row, int index) {
+    setState(() {
+      row.billedUnitIndex = index;
+      if (row.priceIsAuto) {
+        row.price.text = MoneyUtils.minorUnitsToString(row.priceForUnit());
+      }
+    });
+  }
+
+  Widget _unitSelect(_SaleLine row) {
+    final product = row.product!;
+    return KitSelect<int>(
+      value: row.billedUnitIndex,
+      options: [
+        for (var i = 0; i < product.unitOptionCount; i++)
+          KitOption(
+            i,
+            product.unitLabelAt(i),
+            sub: formatMoney(product.priceForUnitIndex(i)),
           ),
-          const SizedBox(width: _removeGap),
-          _removeButton(row),
-        ],
-      ),
+      ],
+      onChanged: product.unitOptionCount <= 1 ? null : (i) => _setUnit(row, i),
     );
   }
 
-  Widget _fieldShell({required double width, required Widget child}) {
-    return Container(
-      width: width,
-      height: _fieldHeight,
-      decoration: BoxDecoration(
-        color: AppDesign.cardSoft,
-        borderRadius: BorderRadius.circular(_inputRadius),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      alignment: Alignment.centerLeft,
-      child: child,
-    );
+  String _stockLine(_SaleLine row) {
+    final product = row.product!;
+    return '${product.formatStockBreakdown(row.onHandMilliunits)} '
+        'in ${_store?.name ?? ''}';
   }
 
-  Widget _itemField(_SaleLine row) {
-    final match = row.match;
-    final product = match?.product;
-    return Builder(
-      builder: (anchorContext) => Pressable(
-        onTap: _busy || _store == null
-            ? null
-            : () => _pickProduct(row, anchorContext),
-        child: _fieldShell(
-          width: _itemWidth,
-          child: Row(
+  Widget _itemsCard() {
+    final store = _store;
+    final search = ItemSearchRow<PosInventoryProductMatch>(
+      key: ValueKey('pos_search_${store?.id}'),
+      focusNode: _searchFocus,
+      enabled: store != null,
+      disabledHint: 'Pick the selling store first',
+      search: _searchItems,
+      onPicked: _addProduct,
+    );
+    return KitCard(
+      padding: EdgeInsets.zero,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final phone = constraints.maxWidth < 640;
+          if (phone) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < _lines.length; i++)
+                  _phoneLine(i, _lines[i]),
+                Padding(padding: const EdgeInsets.all(12), child: search),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _productThumb(product?.imageData),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              Container(
+                color: AppDesign.headerTint,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: const Row(
                   children: [
-                    Text(
-                      product?.name ?? 'Select Item',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: product == null
-                            ? AppDesign.textFaint
-                            : AppDesign.textHi,
-                        fontSize: 13,
-                        height: 1.2,
-                      ),
+                    SizedBox(width: 34, child: KitHeadCell('No.')),
+                    Expanded(flex: 5, child: KitHeadCell('Item')),
+                    SizedBox(width: 8),
+                    SizedBox(width: 118, child: KitHeadCell('Unit')),
+                    SizedBox(width: 8),
+                    SizedBox(
+                      width: 90,
+                      child: KitHeadCell('Qty', align: TextAlign.right),
                     ),
-                    if (match != null)
-                      Text(
-                        '${product!.formatStockBreakdown(match.onHandMilliunits)} '
-                        'in stock',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: AppDesign.textFaint,
-                          fontSize: 11,
-                          height: 1.2,
-                        ),
-                      ),
+                    SizedBox(width: 8),
+                    SizedBox(
+                      width: 120,
+                      child: KitHeadCell('Unit price', align: TextAlign.right),
+                    ),
+                    SizedBox(width: 8),
+                    Expanded(
+                      flex: 3,
+                      child: KitHeadCell('Total', align: TextAlign.right),
+                    ),
+                    SizedBox(width: 42),
                   ],
                 ),
               ),
-              const SizedBox(width: 6),
-              Icon(
-                CupertinoIcons.chevron_down,
-                size: 12,
-                color: AppDesign.textFaint,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Small square product photo, or a neutral package glyph when the
-  /// catalogue row has no image.
-  Widget _productThumb(String? imageData) {
-    final bytes = imageData == null ? null : base64Decode(imageData);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: bytes == null
-          ? Container(
-              width: 26,
-              height: 26,
-              color: AppDesign.tileFill,
-              child: Icon(
-                CupertinoIcons.cube_box,
-                size: 15,
-                color: AppDesign.textFaint,
-              ),
-            )
-          : Image.memory(
-              bytes,
-              width: 26,
-              height: 26,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => Container(
-                width: 26,
-                height: 26,
-                color: AppDesign.tileFill,
-                child: Icon(
-                  CupertinoIcons.cube_box,
-                  size: 15,
-                  color: AppDesign.textFaint,
+              for (var i = 0; i < _lines.length; i++) _tableLine(i, _lines[i]),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 34,
+                      child: Text(
+                        '${_lines.length + 1}',
+                        style: TextStyle(
+                          color: AppDesign.textMuted,
+                          fontSize: 13,
+                          fontFamily: AppDesign.fontBody,
+                        ),
+                      ),
+                    ),
+                    Expanded(child: search),
+                  ],
                 ),
               ),
-            ),
-    );
-  }
-
-  Widget _quantityField(_SaleLine row) {
-    return _fieldShell(
-      width: _qtyWidth,
-      child: TextField(
-        controller: row.quantity,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        textAlign: TextAlign.center,
-        textAlignVertical: TextAlignVertical.center,
-        style: TextStyle(color: AppDesign.textHi, fontSize: 13, height: 1.2),
-        decoration: InputDecoration.collapsed(
-          hintText: '0.0',
-          hintStyle: TextStyle(
-            color: AppDesign.textFaint,
-            fontSize: 13,
-            height: 1.2,
-          ),
-        ),
-        onChanged: (_) => setState(() {}),
-      ),
-    );
-  }
-
-  /// Billed-unit chip: shows the biggest unit, or the picked smaller
-  /// unit. Only products with configured sub-units are tappable.
-  Widget _unitChip(_SaleLine row) {
-    final product = row.product;
-    final hasUnits = product != null && product.unitOptionCount > 1;
-    final label = row.billingUnit.isEmpty ? '—' : row.billingUnit;
-    final chip = _fieldShell(
-      width: _unitWidth,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: product == null ? AppDesign.textFaint : AppDesign.textHi,
-                fontSize: 12,
-                height: 1.2,
-              ),
-            ),
-          ),
-          if (hasUnits) ...[
-            const SizedBox(width: 2),
-            Icon(
-              CupertinoIcons.chevron_down,
-              size: 10,
-              color: AppDesign.textFaint,
-            ),
-          ],
-        ],
-      ),
-    );
-    if (!hasUnits) return chip;
-    return Builder(
-      builder: (anchorContext) => Pressable(
-        onTap: _busy ? null : () => _pickUnit(row, anchorContext),
-        child: chip,
-      ),
-    );
-  }
-
-  Widget _priceField(_SaleLine row) {
-    return _fieldShell(
-      width: _priceWidth,
-      child: TextField(
-        controller: row.price,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        textAlign: TextAlign.right,
-        textAlignVertical: TextAlignVertical.center,
-        style: TextStyle(color: AppDesign.textHi, fontSize: 13, height: 1.2),
-        decoration: InputDecoration.collapsed(
-          hintText: 'Price',
-          hintStyle: TextStyle(
-            color: AppDesign.textFaint,
-            fontSize: 13,
-            height: 1.2,
-          ),
-        ),
-        onChanged: (_) {
-          row.priceIsAuto = false;
-          setState(() {});
+            ],
+          );
         },
       ),
     );
   }
 
-  Widget _removeButton(_SaleLine row) {
-    return Pressable(
-      onTap: _busy
-          ? null
-          : () => setState(() {
-              _lines.remove(row);
-              row.dispose();
-              if (_lines.isEmpty) _lines.add(_SaleLine());
-            }),
-      child: Container(
-        width: _removeWidth,
-        height: _removeWidth,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: AppDesign.cardSoft,
-          border: Border.all(color: AppDesign.stroke),
-        ),
-        child: Icon(CupertinoIcons.clear, size: 14, color: AppDesign.textLo),
-      ),
-    );
-  }
+  Widget _qtyField(_SaleLine row) => KitTextField(
+    controller: row.quantity,
+    focusNode: row.qtyFocus,
+    numeric: true,
+    alignRight: true,
+    onChanged: (_) => setState(() {}),
+    onSubmitted: (_) => _searchFocus.requestFocus(),
+  );
 
-  void _addLine() => setState(() => _lines.add(_SaleLine()));
+  Widget _priceField(_SaleLine row) => KitTextField(
+    controller: row.price,
+    numeric: true,
+    alignRight: true,
+    onChanged: (_) => setState(() {
+      row.priceIsAuto = false;
+    }),
+    onSubmitted: (_) => _searchFocus.requestFocus(),
+  );
 
-  Future<void> _pickProduct(_SaleLine row, BuildContext anchorContext) async {
-    final store = _store;
-    if (store == null) return;
-    final match = await showAnchoredPanel<PosInventoryProductMatch>(
-      context: anchorContext,
-      width: 320,
-      panelBuilder: (context, close) => _ProductPickerPanel(
-        inventoryRepository: widget.inventoryRepository,
-        storeId: store.id,
-        storeName: store.name,
-        initialProducts: _storeProducts,
-        close: close,
-      ),
-    );
-    if (match == null || !mounted) return;
-    setState(() {
-      row.match = match;
-      row.billedUnitIndex = 0;
-      row.quantity.clear();
-      row.price.text = MoneyUtils.minorUnitsToString(
-        match.product.sellingPriceMinorUnits,
-      );
-      row.priceIsAuto = true;
-      _error = null;
-    });
-  }
-
-  /// Unit picker: the biggest unit plus every smaller unit in the chain,
-  /// biggest → smallest. Switching the billed unit re-derives an untouched
-  /// price from the catalogue (per-biggest-unit) price; a hand-typed price
-  /// is never overwritten.
-  Future<void> _pickUnit(_SaleLine row, BuildContext anchorContext) async {
-    final product = row.product;
-    if (product == null || product.unitOptionCount <= 1) return;
-    final selected = await showAnchoredPanel<int>(
-      context: anchorContext,
-      width: 230,
-      panelBuilder: (context, close) => AnchoredOptionsPanel<int>(
-        options: [
-          for (var i = 0; i < product.unitOptionCount; i++)
-            AnchoredOption(
-              value: i,
-              title: product.unitLabelAt(i),
-              subtitle: i == 0
-                  ? 'Biggest unit · '
-                        '${MoneyUtils.formatBr(product.priceForUnitIndex(0))}'
-                  : '1 ${product.parentUnitLabelAt(i)} = '
-                        '${MoneyUtils.milliunitsToString(product.packUnits[i - 1].factorMilliunits)} '
-                        '${product.unitLabelAt(i)} · '
-                        '${MoneyUtils.formatBr(product.priceForUnitIndex(i))}',
-              selected: row.billedUnitIndex == i,
-            ),
-        ],
-        close: close,
-      ),
-    );
-    if (selected == null || !mounted) return;
-    setState(() {
-      row.billedUnitIndex = selected;
-      if (row.priceIsAuto) {
-        row.price.text = MoneyUtils.minorUnitsToString(row.priceForUnit());
-      }
-      _error = null;
-    });
-  }
-
-  Widget _addItemButton() {
-    return Pressable(
-      onTap: _busy || _store == null ? null : _addLine,
-      child: Container(
-        width: _addButtonWidth,
-        height: _addButtonHeight,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(_buttonRadius),
-          border: Border.all(color: AppDesign.accent),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(CupertinoIcons.add, size: 14, color: AppDesign.accent),
-            const SizedBox(width: 8),
-            Text(
-              'Add Item',
-              style: TextStyle(
-                color: AppDesign.accent,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // -- Total + post ------------------------------------------------------
-
-  /// The directory-customer selector on step 1. Every sale is booked
-  /// against a customer record — walk-in is preselected — so the picker
-  /// never clears back to "none".
-  Widget _creditCustomerField() {
-    final customer = _creditCustomer;
-    final repo = widget.creditRepository;
-    return Builder(
-      builder: (anchorContext) => CustomerPickerField(
-        customer: customer,
-        hint: repo == null
-            ? 'Customer directory unavailable'
-            : 'Select customer *',
-        onTap: repo == null || widget.swap != null
-            ? null
-            : () => _pickCreditCustomer(anchorContext),
-      ),
-    );
-  }
-
-  Widget _collectLaterSection(
-    ({List<_ReviewLine> lines, String? invalidReason}) review,
-  ) {
-    final locked = widget.swap != null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: _collectLater,
-          title: Text(
-            'Collect later',
-            style: TextStyle(color: AppDesign.textHi, fontSize: 14),
-          ),
-          onChanged: locked
-              ? null
-              : (value) {
-                  setState(() {
-                    _collectLater = value;
-                    if (value) _syncTakeNowControllers();
-                    _error = null;
-                  });
-                },
-        ),
-        if (_collectLater) ...[
-          for (var i = 0; i < review.lines.length; i++) ...[
-            Text(
-              'Take now — ${review.lines[i].row.product?.name ?? 'Line ${i + 1}'} '
-              '(${review.lines[i].row.billingUnit})',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-            ),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _takeNowControllers[i],
-              enabled: true,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              style: TextStyle(color: AppDesign.textHi, fontSize: 14),
-              decoration: purchasingInputDecoration('Take now'),
-              onChanged: (_) => setState(() => _error = null),
-            ),
-            const SizedBox(height: 10),
-          ],
-        ],
-      ],
-    );
-  }
-
-  /// Cash + bank entry with the loan remainder computed live. The cashier
-  /// only types what was actually tendered; whatever is left becomes the
-  /// customer's outstanding credit (LOAN payment row).
-  Widget _paymentSplit() {
-    Widget tenderField(String label, TextEditingController controller) {
-      return TextField(
-        controller: controller,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        style: TextStyle(color: AppDesign.textHi, fontSize: 14),
-        decoration: purchasingInputDecoration(label),
-        onChanged: (_) => setState(() => _error = null),
-      );
-    }
-
-    final loan = _loanRemainder;
-    final collected = (_cashTender ?? 0) + (_bankTender ?? 0);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Expanded(child: tenderField('Cash received', _cashController)),
-            const SizedBox(width: 12),
-            Expanded(child: tenderField('Bank transfer', _bankController)),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: AppDesign.cardSoft,
-            borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-            border: Border.all(color: AppDesign.stroke),
-          ),
-          child: Row(
-            children: [
-              Text(
-                'Collected',
-                style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-              ),
-              const Spacer(),
-              Flexible(
-                child: Text(
-                  MoneyUtils.formatBr(collected),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    color: AppDesign.textHi,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Text(
-                'Loan',
-                style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-              ),
-              const Spacer(),
-              Flexible(
-                child: Text(
-                  loan == null
-                      ? '—'
-                      : loan == 0
-                      ? 'Paid'
-                      : MoneyUtils.formatBr(loan),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    color: loan == null || loan == 0
-                        ? AppDesign.textLo
-                        : AppDesign.warning,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (loan != null && loan > 0)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              'The unpaid balance is added to '
-              '${_creditCustomer?.name ?? 'the customer'}\'s credit.',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 11),
-            ),
-          ),
-        if (widget.swap != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              _swapGiveBack > 0
-                  ? 'The refund exceeds this sale — give back '
-                        '${MoneyUtils.formatBr(_swapGiveBack)}.'
-                  : 'Difference to settle: '
-                        '${MoneyUtils.formatBr(
-                          _grandTotal -
-                              ((_cashTender ?? 0) + (_bankTender ?? 0)),
-                        )}.',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 11),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _totalBox(String? invalidReason) {
+  Widget _tableLine(int index, _SaleLine row) {
+    final total = _rowTotal(row);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: AppDesign.cardSoft,
-        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-        border: Border.all(color: AppDesign.stroke),
+        border: Border(bottom: BorderSide(color: AppDesign.hairline)),
       ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
         children: [
-          Text(
-            'Total',
-            style: TextStyle(
-              color: AppDesign.textHi,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const Spacer(),
-          Flexible(
+          SizedBox(
+            width: 34,
             child: Text(
-              MoneyUtils.formatBr(_grandTotal),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.right,
+              '${index + 1}',
               style: TextStyle(
-                color: AppDesign.success,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _postBar(String? invalidReason) {
-    final onPaymentStep = _step == 1;
-    final enabled = onPaymentStep ? _canPost : _canNext;
-    final reason = _reasonController.text.trim();
-    final hint =
-        invalidReason ??
-        (_store == null
-            ? 'Select a store.'
-            : _creditCustomer == null
-            ? 'Select a customer.'
-            : !onPaymentStep
-            ? null
-            : _loanRemainder == null
-            ? 'Cash + bank cannot exceed the total.'
-            : reason.isEmpty
-            ? 'Enter a reason for this sale.'
-            : null);
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (hint != null && !enabled)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  hint,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-                ),
-              ),
-            SizedBox(
-              width: double.infinity,
-              height: 46,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppDesign.accent,
-                  disabledBackgroundColor: AppDesign.cardSoft,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ),
-                onPressed: enabled
-                    ? (onPaymentStep ? _post : _enterPaymentStep)
-                    : null,
-                child: _busy
-                    ? const CupertinoActivityIndicator()
-                    : Text(
-                        onPaymentStep ? 'Complete Sale' : 'Next',
-                        style: TextStyle(
-                          color: enabled
-                              ? AppDesign.onBlue
-                              : AppDesign.textFaint,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Store picker bottom sheet — same chrome as the purchase store picker.
-/// Store-scoped product picker shown as a compact anchored dropdown.
-/// Shows the product image, name, unit, catalogue selling price and the
-/// stock on hand in the selected store — never the purchase/cost price.
-/// Typing debounces a server-side search so products beyond the first
-/// browse page stay reachable.
-class _ProductPickerPanel extends StatefulWidget {
-  final PosInventoryRepository inventoryRepository;
-  final String storeId;
-  final String storeName;
-  final List<PosInventoryProductMatch> initialProducts;
-  final void Function(PosInventoryProductMatch? match) close;
-
-  const _ProductPickerPanel({
-    required this.inventoryRepository,
-    required this.storeId,
-    required this.storeName,
-    required this.initialProducts,
-    required this.close,
-  });
-
-  @override
-  State<_ProductPickerPanel> createState() => _ProductPickerPanelState();
-}
-
-class _ProductPickerPanelState extends State<_ProductPickerPanel> {
-  final _search = TextEditingController();
-  Timer? _debounce;
-  int _seq = 0;
-  List<PosInventoryProductMatch> _results = const [];
-  bool _searching = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _results = widget.initialProducts;
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _search.dispose();
-    super.dispose();
-  }
-
-  void _onQueryChanged(String value) {
-    _debounce?.cancel();
-    final query = value.trim();
-    final seq = ++_seq;
-    if (query.isEmpty) {
-      setState(() {
-        _results = widget.initialProducts;
-        _searching = false;
-        _error = null;
-      });
-      return;
-    }
-    setState(() => _searching = true);
-    _debounce = Timer(const Duration(milliseconds: 300), () async {
-      try {
-        final matches = await widget.inventoryRepository.searchProducts(
-          storeId: widget.storeId,
-          query: query,
-          limit: 50,
-        );
-        if (!mounted || seq != _seq) return;
-        setState(() {
-          _results = matches;
-          _searching = false;
-          _error = null;
-        });
-      } catch (_) {
-        if (!mounted || seq != _seq) return;
-        setState(() {
-          _results = const [];
-          _searching = false;
-          _error = 'Product search failed. Try again.';
-        });
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 300,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
-            child: Container(
-              height: 32,
-              decoration: BoxDecoration(
-                color: AppDesign.cardSoft,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              alignment: Alignment.centerLeft,
-              child: TextField(
-                key: const Key('product_picker_search'),
-                controller: _search,
-                autofocus: true,
-                style: TextStyle(color: AppDesign.textHi, fontSize: 13),
-                decoration: InputDecoration.collapsed(
-                  hintText: 'Search ${widget.storeName} stock',
-                  hintStyle: TextStyle(
-                    color: AppDesign.textFaint,
-                    fontSize: 13,
-                  ),
-                ),
-                onChanged: _onQueryChanged,
+                color: AppDesign.textStrong,
+                fontSize: 13,
+                fontFamily: AppDesign.fontBody,
               ),
             ),
           ),
           Expanded(
-            child: _searching && _results.isEmpty
-                ? const Center(child: CupertinoActivityIndicator())
-                : _results.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        _error ??
-                            (widget.initialProducts.isEmpty &&
-                                    _search.text.trim().isEmpty
-                                ? 'No products stocked in '
-                                      '${widget.storeName} yet.'
-                                : 'No matching products'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                    itemCount: _results.length,
-                    separatorBuilder: (_, _) =>
-                        Divider(height: 1, color: AppDesign.stroke),
-                    itemBuilder: (context, i) => _matchTile(_results[i]),
+            flex: 5,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  row.product?.name ?? '',
+                  softWrap: true,
+                  style: TextStyle(
+                    color: AppDesign.textStrong,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    fontFamily: AppDesign.fontBody,
                   ),
+                ),
+                Text(
+                  _stockLine(row),
+                  softWrap: true,
+                  style: TextStyle(
+                    color: AppDesign.textMuted,
+                    fontSize: 11.5,
+                    fontFamily: AppDesign.fontBody,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(width: 118, child: _unitSelect(row)),
+          const SizedBox(width: 8),
+          SizedBox(width: 90, child: _qtyField(row)),
+          const SizedBox(width: 8),
+          SizedBox(width: 120, child: _priceField(row)),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 3,
+            child: Text(
+              total == null ? '—' : formatMoney(total),
+              textAlign: TextAlign.right,
+              style: AppDesign.data(
+                fontSize: 13.5,
+                weight: FontWeight.w700,
+                color: AppDesign.textStrong,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          RemoveRowButton(
+            tooltip: 'Remove ${row.product?.name ?? 'item'}',
+            onTap: _busy ? null : () => _removeLine(row),
           ),
         ],
       ),
     );
   }
 
-  Widget _matchTile(PosInventoryProductMatch match) {
-    final product = match.product;
-    final stockLabel =
-        '${product.formatStockBreakdown(match.onHandMilliunits)} in stock';
-    final imageBytes = product.imageData == null
-        ? null
-        : base64Decode(product.imageData!);
-    return InkWell(
-      onTap: () => widget.close(match),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
+  Widget _phoneLine(int index, _SaleLine row) {
+    final total = _rowTotal(row);
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppDesign.hairline)),
+      ),
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${index + 1}. ${row.product?.name ?? ''}',
+                      softWrap: true,
+                      style: TextStyle(
+                        color: AppDesign.textStrong,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                    ),
+                    Text(
+                      _stockLine(row),
+                      softWrap: true,
+                      style: TextStyle(
+                        color: AppDesign.textMuted,
+                        fontSize: 11.5,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                total == null ? '—' : formatMoney(total),
+                style: AppDesign.data(
+                  fontSize: 14,
+                  weight: FontWeight.w700,
+                  color: AppDesign.textStrong,
+                ),
+              ),
+              const SizedBox(width: 8),
+              RemoveRowButton(
+                tooltip: 'Remove ${row.product?.name ?? 'item'}',
+                onTap: _busy ? null : () => _removeLine(row),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              QtyStepper(
+                controller: row.quantity,
+                max: 1 << 40,
+                onChanged: (_) => setState(() {}),
+              ),
+              SizedBox(width: 110, child: _unitSelect(row)),
+              SizedBox(width: 120, child: _priceField(row)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // -- Step 2: payment -------------------------------------------------
+
+  Widget _paymentStep(
+    ({List<_ReviewLine> lines, String? invalidReason}) review,
+  ) {
+    final total = _grandTotal;
+    final loan = _loanRemainder ?? 0;
+    final collected = ((_cashTender ?? 0) + (_bankTender ?? 0)).clamp(0, total);
+    final laterParts = <String>[];
+    if (_collectLater) {
+      for (var i = 0; i < review.lines.length; i++) {
+        final later =
+            review.lines[i].quantityMilliunits - (_takeNowMilliunits(i) ?? 0);
+        if (later > 0) {
+          laterParts.add(
+            '${review.lines[i].row.product?.name ?? ''} '
+            '${MoneyUtils.milliunitsToString(later)}',
+          );
+        }
+      }
+    }
+    final blocker = _postBlocker;
+    final complete = BusyButton(
+      key: const Key('pos_complete_sale'),
+      label: 'Complete sale',
+      big: true,
+      onPressed: _canPost ? _post : null,
+    );
+    return EditorLayout(
+      main: [
+        _paidCard(),
+        _collectLaterCard(review),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: imageBytes == null
-                  ? Container(
-                      width: 36,
-                      height: 36,
-                      color: AppDesign.tileFill,
-                      child: Icon(
-                        CupertinoIcons.cube_box,
-                        size: 18,
-                        color: AppDesign.textFaint,
-                      ),
-                    )
-                  : Image.memory(
-                      imageBytes,
-                      width: 36,
-                      height: 36,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
-                        width: 36,
-                        height: 36,
-                        color: AppDesign.tileFill,
-                      ),
-                    ),
+            const KitLabel('Note (optional)'),
+            KitTextField(
+              fieldKey: const Key('pos_note'),
+              controller: _reasonController,
+              hint: 'Add a note',
+              onChanged: (_) => setState(() {}),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          ],
+        ),
+      ],
+      side: [
+        KitCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final line in review.lines)
+                SummaryRow(
+                  '${line.row.product?.name ?? ''} '
+                  '${MoneyUtils.milliunitsToString(line.quantityMilliunits)} × '
+                  '${formatMoney(line.unitPriceMinorUnits)}',
+                  formatMoney(line.totalMinorUnits),
+                ),
+              const KitDivider(),
+              SummaryRow(
+                'Total',
+                MoneyUtils.formatBr(total),
+                big: true,
+                tone: SummaryTone.green,
+              ),
+              SummaryRow('Paid', formatMoney(collected)),
+              if (loan > 0)
+                SummaryRow(
+                  'Left on credit',
+                  formatMoney(loan),
+                  tone: SummaryTone.amber,
+                ),
+              if (_giveBack > 0)
+                SummaryRow(
+                  'Give back',
+                  formatMoney(_giveBack),
+                  tone: SummaryTone.green,
+                ),
+              if (laterParts.isNotEmpty)
+                SummaryRow(
+                  'To collect later',
+                  laterParts.join(' · '),
+                  tone: SummaryTone.amber,
+                ),
+              if (blocker != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  blocker,
+                  style: TextStyle(
+                    color: AppDesign.amountAmber,
+                    fontSize: 12,
+                    fontFamily: AppDesign.fontBody,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        complete,
+      ],
+      bottomBar: EditorBottomBar(
+        caption: 'Total',
+        value: MoneyUtils.formatBr(total),
+        button: BusyButton(
+          label: 'Complete sale',
+          onPressed: _canPost ? _post : null,
+        ),
+      ),
+    );
+  }
+
+  /// Why Complete sale is disabled, in one plain sentence (null = ready).
+  String? get _postBlocker {
+    if (_canPost) return null;
+    if (_cashTender == null || _bankTender == null) {
+      return 'Enter amounts like 1500 or 1500.50.';
+    }
+    if ((_bankTender ?? 0) > _grandTotal) {
+      return 'Bank can not be more than the total.';
+    }
+    if (_loanNeedsCustomer) {
+      return 'Pick a saved customer to leave money on credit.';
+    }
+    if (!_takeNowValid) return 'Takes now can not be more than bought.';
+    return null;
+  }
+
+  Widget _paidCard() {
+    final loan = _loanRemainder ?? 0;
+    _creditDisplay.text = formatMoney(loan);
+    Widget field(String label, Widget child) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [KitLabel(label), child],
+    );
+    final cash = field(
+      'Cash',
+      KitTextField(
+        fieldKey: const Key('pos_cash'),
+        controller: _cashController,
+        numeric: true,
+        alignRight: true,
+        bold: true,
+        height: 46,
+        onChanged: (_) => setState(() {}),
+      ),
+    );
+    final bank = field(
+      'Bank',
+      KitTextField(
+        fieldKey: const Key('pos_bank'),
+        controller: _bankController,
+        numeric: true,
+        alignRight: true,
+        bold: true,
+        hint: '0.00',
+        height: 46,
+        onChanged: (_) => setState(() {}),
+      ),
+    );
+    final credit = field(
+      'On credit',
+      KitTextField(
+        controller: _creditDisplay,
+        readOnly: true,
+        alignRight: true,
+        bold: true,
+        height: 46,
+      ),
+    );
+    return KitCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const KitCardTitle('How is it paid?'),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 480) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    cash,
+                    const SizedBox(height: 10),
+                    bank,
+                    const SizedBox(height: 10),
+                    credit,
+                  ],
+                );
+              }
+              return Row(
                 children: [
-                  Text(
-                    product.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  Expanded(child: cash),
+                  const SizedBox(width: 12),
+                  Expanded(child: bank),
+                  const SizedBox(width: 12),
+                  Expanded(child: credit),
+                ],
+              );
+            },
+          ),
+          if (_giveBack > 0) ...[
+            const SizedBox(height: 10),
+            SummaryRow(
+              'Give back',
+              formatMoney(_giveBack),
+              tone: SummaryTone.green,
+              bold: true,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _collectLaterCard(
+    ({List<_ReviewLine> lines, String? invalidReason}) review,
+  ) {
+    final locked = widget.swap != null;
+    final goesTo = (_store?.autoPicklist ?? false)
+        ? 'Warehouse list'
+        : 'Pickups';
+    return KitCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 10, 12, 10),
+            child: KitCardTitle(
+              'Customer collects later',
+              trailing: Switch(
+                key: const Key('pos_collect_later'),
+                value: _collectLater,
+                activeTrackColor: AppDesign.primary,
+                onChanged: locked
+                    ? null
+                    : (value) => setState(() {
+                        _collectLater = value;
+                        _syncTakeNowControllers(reset: value);
+                      }),
+              ),
+            ),
+          ),
+          if (_collectLater) ...[
+            Container(
+              color: AppDesign.headerTint,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+              child: const Row(
+                children: [
+                  Expanded(flex: 3, child: KitHeadCell('Item')),
+                  Expanded(
+                    flex: 2,
+                    child: KitHeadCell('Bought', align: TextAlign.right),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'per ${product.unit} · '
-                    '${MoneyUtils.formatBr(product.sellingPriceMinorUnits)} · '
-                    '$stockLabel',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+                  SizedBox(width: 16),
+                  SizedBox(width: 170, child: KitHeadCell('Takes now')),
+                  Expanded(
+                    flex: 2,
+                    child: KitHeadCell('Later', align: TextAlign.right),
                   ),
+                  SizedBox(width: 12),
+                  SizedBox(width: 118, child: KitHeadCell('Goes to')),
+                ],
+              ),
+            ),
+            for (var i = 0; i < review.lines.length; i++)
+              _collectRow(i, review.lines[i], goesTo),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
+              child: Wrap(
+                spacing: 10,
+                children: [
+                  _smallPill('All later', () => _setAllTakeNow(false)),
+                  _smallPill('All now', () => _setAllTakeNow(true)),
                 ],
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _smallPill(String label, VoidCallback onTap) => InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(AppDesign.pillRadius),
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppDesign.card,
+        borderRadius: BorderRadius.circular(AppDesign.pillRadius),
+        border: Border.all(color: AppDesign.fieldBorder),
+        boxShadow: AppDesign.pillShadow,
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: AppDesign.textStrong,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          fontFamily: AppDesign.fontBody,
         ),
+      ),
+    ),
+  );
+
+  void _setAllTakeNow(bool now) {
+    final lines = _review.lines;
+    setState(() {
+      for (var i = 0; i < lines.length && i < _takeNowControllers.length; i++) {
+        _takeNowControllers[i].text = MoneyUtils.milliunitsToString(
+          now ? lines[i].quantityMilliunits : 0,
+        );
+      }
+    });
+  }
+
+  Widget _collectRow(int i, _ReviewLine line, String goesTo) {
+    final unit = line.row.billingUnit;
+    final take = _takeNowMilliunits(i) ?? 0;
+    final later = line.quantityMilliunits - take;
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppDesign.hairline)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final stepper = QtyStepper(
+            fieldKey: Key('pos_take_now_$i'),
+            controller: _takeNowControllers[i],
+            max: line.quantityMilliunits,
+            fieldWidth: 64,
+            onChanged: (_) => setState(() {}),
+          );
+          final laterText = Text(
+            MoneyUtils.milliunitsToString(later < 0 ? 0 : later),
+            textAlign: TextAlign.right,
+            style: AppDesign.data(
+              fontSize: 13.5,
+              weight: FontWeight.w700,
+              color: later > 0 ? AppDesign.amountAmber : AppDesign.textMuted,
+            ),
+          );
+          final chip = later > 0
+              ? StatusChip(goesTo, tone: StatusTone.blue)
+              : const SizedBox.shrink();
+          final name = Text(
+            line.row.product?.name ?? '',
+            softWrap: true,
+            style: TextStyle(
+              color: AppDesign.textStrong,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              fontFamily: AppDesign.fontBody,
+            ),
+          );
+          if (constraints.maxWidth < 560) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: name),
+                    Text(
+                      'Bought ${formatQty(line.quantityMilliunits, unit)}',
+                      style: TextStyle(
+                        color: AppDesign.textSecondary,
+                        fontSize: 12.5,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [stepper, const Text('Later'), laterText, chip],
+                ),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(flex: 3, child: name),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  formatQty(line.quantityMilliunits, unit),
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    color: AppDesign.textStrong,
+                    fontSize: 13,
+                    fontFamily: AppDesign.fontBody,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+              SizedBox(width: 170, child: stepper),
+              Expanded(flex: 2, child: laterText),
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 118,
+                child: Align(alignment: Alignment.centerLeft, child: chip),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

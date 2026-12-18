@@ -13,6 +13,12 @@ class SqfliteShiftRepository implements ShiftRepository {
 
   SqfliteShiftRepository(this._db);
 
+  /// True when [start] is today's local midnight or later.
+  static bool _startsToday(DateTime start) {
+    final now = DateTime.now();
+    return !start.isBefore(DateTime(now.year, now.month, now.day));
+  }
+
   /// Owner always passes; staff must hold [feature] (or one of [aliases]).
   static Future<void> _requireFeature(
     DatabaseExecutor executor,
@@ -224,7 +230,16 @@ class SqfliteShiftRepository implements ShiftRepository {
     String? shiftId,
     DateRange? period,
   }) async {
-    await _requireFeature(_db, userId, feature: 'register_history');
+    // R3: the Register tab lists TODAY's credits/debits, so 'register' is
+    // enough for a period that starts today; older days need history.
+    await _requireFeature(
+      _db,
+      userId,
+      feature: 'register_history',
+      aliases: period != null && _startsToday(period.start)
+          ? const ['register']
+          : const [],
+    );
     final clauses = <String>[notDemoOperator('cm.user_id')];
     final args = <Object?>[];
     if (shiftId != null) {
@@ -520,7 +535,14 @@ class SqfliteShiftRepository implements ShiftRepository {
     DateRange range, {
     String? userId,
   }) async {
-    await _requireFeature(_db, userId, feature: 'register_history');
+    // R3: today's drawer (Register tab) needs 'register'; older days need
+    // 'register_history'.
+    await _requireFeature(
+      _db,
+      userId,
+      feature: 'register_history',
+      aliases: _startsToday(range.start) ? const ['register'] : const [],
+    );
     final shift = await getActiveShift(userId: userId);
     if (shift == null) return const [];
     final start = range.start.toIso8601String();

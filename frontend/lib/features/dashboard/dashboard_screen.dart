@@ -9,6 +9,7 @@ import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import 'sales_by_day_screen.dart';
+
 import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 
 /// Dashboard (Task 3.2) — the data-screen kit from Task 3.1 over the
@@ -45,6 +46,9 @@ class DashboardScreen extends StatefulWidget {
   /// Phase 5: enables the "Bulk orders unpaid" tile (owners only) when the
   /// backend exposes the bulk-order ledger.
   final BulkOrderRepository? bulkOrderRepository;
+
+  /// Lets the sale preview offer Edit items / Return items.
+  final PosInventoryRepository? posInventoryRepository;
   final VoidCallback? onOpenBulkOrders;
 
   const DashboardScreen({
@@ -58,6 +62,7 @@ class DashboardScreen extends StatefulWidget {
     this.pickupRepository,
     this.onOpenPickups,
     this.bulkOrderRepository,
+    this.posInventoryRepository,
     this.onOpenBulkOrders,
   });
 
@@ -319,6 +324,7 @@ class DashboardScreenState extends State<DashboardScreen> {
           currentUser: widget.currentUser,
           pickupRepository: widget.pickupRepository,
           creditRepository: widget.creditRepository,
+          inventoryRepository: widget.posInventoryRepository,
           onSaleVoided: () => loadDashboard(silent: true),
         ),
       ),
@@ -343,6 +349,8 @@ class DashboardScreenState extends State<DashboardScreen> {
             saleRepository: widget.saleRepository,
             currentUser: widget.currentUser,
             creditRepository: widget.creditRepository,
+            pickupRepository: widget.pickupRepository,
+            inventoryRepository: widget.posInventoryRepository,
             day: day,
             sales: sales,
             onVoided: () => loadDashboard(silent: true),
@@ -409,9 +417,7 @@ class DashboardScreenState extends State<DashboardScreen> {
           future: bulk.list(),
           builder: (context, snapshot) {
             final unpaid = snapshot.data
-                ?.where(
-                  (o) => o.isOpen && o.isChecked && o.balance > 0,
-                )
+                ?.where((o) => o.isOpen && o.isChecked && o.balance > 0)
                 .toList();
             final balance = unpaid?.fold<int>(
               0,

@@ -18,6 +18,21 @@ class AppSegmented extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Scrolls sideways instead of overflowing when the labels (long counts,
+    // large system text) are wider than the space it was given.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final track = _track();
+        if (!constraints.maxWidth.isFinite) return track;
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: track,
+        );
+      },
+    );
+  }
+
+  Widget _track() {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
