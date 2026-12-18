@@ -8,7 +8,8 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/theme/app_design.dart';
 import 'purchasing_common.dart';
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import '../../core/utils/date_formatter.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// New Purchase — the single-screen direct-purchase form behind the
@@ -168,15 +169,14 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     }
     if (!mounted) return;
     if (recovery.committed.isNotEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            recovery.committed.length == 1
-                ? 'An earlier purchase was already recorded.'
-                : '${recovery.committed.length} earlier purchases were '
-                    'already recorded.',
-          ),
-        ),
+      await showResult(
+        context,
+        ok: true,
+        title: 'Already recorded',
+        detail: recovery.committed.length == 1
+            ? 'An earlier purchase was already recorded.'
+            : '${recovery.committed.length} earlier purchases were '
+                  'already recorded.',
       );
       for (final purchase in recovery.committed) {
         try {
@@ -222,14 +222,15 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
           );
           await widget.repository.discardPendingPurchase(intent.purchaseId);
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Purchase posted.')),
-            );
+            await showResult(context, ok: true, title: 'Purchase saved');
           }
         } catch (e) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Purchase failed: $e')),
+            await showResult(
+              context,
+              ok: false,
+              title: 'Purchase not saved',
+              detail: friendlyError(e),
             );
           }
         }
@@ -404,6 +405,16 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       widget.onDataChanged?.call();
       // Deliver the success result FIRST — only then is the purchase
       // acknowledged and safe to drop the durable intent.
+      if (mounted) {
+        await showResult(
+          context,
+          ok: true,
+          title: 'Purchase saved',
+          detail: '${review.lines.length} item'
+              '${review.lines.length == 1 ? '' : 's'} · '
+              '${MoneyUtils.formatBr(review.lines.fold<int>(0, (s, l) => s + l.totalMinorUnits))}',
+        );
+      }
       if (mounted) Navigator.of(context).pop(true);
       try {
         await widget.repository.discardPendingPurchase(_purchaseKey);
@@ -489,42 +500,120 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       );
     }
     final review = _review;
-    return Column(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _storeSection(),
-                const SizedBox(height: 16),
-                _itemsSection(),
-                const SizedBox(height: 16),
-                _sectionLabel('Notes (optional)'),
-                TextField(
-                  controller: _notesController,
-                  maxLines: 2,
-                  style: TextStyle(color: AppDesign.textHi, fontSize: 14),
-                  decoration: purchasingInputDecoration('e.g. invoice ref'),
-                ),
-                const SizedBox(height: 16),
-                _totalBox(review.invalidReason),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: TextStyle(color: AppDesign.danger, fontSize: 13),
+    final hint = review.invalidReason ??
+        (_store == null ? 'Select a receiving store.' : null);
+    final count = review.lines.length;
+    return EditorLayout(
+      main: [
+        KitCard(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: LayoutBuilder(
+            builder: (context, c) {
+              final notes = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sectionLabel('Notes (optional)'),
+                  TextField(
+                    key: const ValueKey('purchase_notes'),
+                    controller: _notesController,
+                    maxLines: 1,
+                    style: TextStyle(color: AppDesign.textHi, fontSize: 14),
+                    decoration: purchasingInputDecoration('e.g. invoice ref'),
                   ),
                 ],
-              ],
-            ),
+              );
+              final date = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sectionLabel('Date'),
+                  Container(
+                    height: 46,
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: AppDesign.cardSoft,
+                      borderRadius: BorderRadius.circular(AppDesign.radiusCard),
+                    ),
+                    child: Text(
+                      formatAddisDate(DateTime.now()),
+                      style: TextStyle(color: AppDesign.textHi, fontSize: 14),
+                    ),
+                  ),
+                ],
+              );
+              if (c.maxWidth < 640) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _storeSection(),
+                    const SizedBox(height: 12),
+                    notes,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 3, child: _storeSection()),
+                  const SizedBox(width: 12),
+                  Expanded(flex: 2, child: date),
+                  const SizedBox(width: 12),
+                  Expanded(flex: 3, child: notes),
+                ],
+              );
+            },
           ),
         ),
-        _postBar(review.invalidReason),
+        KitCard(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: _itemsSection(),
+        ),
+        if (_error != null)
+          Text(
+            _error!,
+            style: TextStyle(color: AppDesign.danger, fontSize: 13),
+          ),
       ],
+      side: [
+        KitCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SummaryRow('Items', '$count'),
+              const SizedBox(height: 10),
+              SummaryRow(
+                'Total',
+                MoneyUtils.formatBr(_grandTotal),
+                tone: SummaryTone.green,
+                big: true,
+              ),
+              if (hint != null && !_canPost) ...[
+                const SizedBox(height: 10),
+                Text(
+                  hint,
+                  style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+                ),
+              ],
+              const SizedBox(height: 14),
+              _postButton(),
+            ],
+          ),
+        ),
+      ],
+      bottomBar: EditorBottomBar(
+        caption: '$count item${count == 1 ? '' : 's'}',
+        value: MoneyUtils.formatBr(_grandTotal),
+        button: _postButton(),
+      ),
     );
   }
+
+  Widget _postButton() => BusyButton(
+    key: const ValueKey('purchase_post'),
+    label: 'Post purchase',
+    big: true,
+    onPressed: _canPost ? _post : null,
+  );
 
   Widget _sectionLabel(String text) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
@@ -1047,89 +1136,6 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
                 color: AppDesign.accent,
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // -- Total + post ------------------------------------------------------
-
-  Widget _totalBox(String? invalidReason) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: AppDesign.cardSoft,
-        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-        border: Border.all(color: AppDesign.stroke),
-      ),
-      child: Row(
-        children: [
-          Text(
-            'Total',
-            style: TextStyle(
-              color: AppDesign.textHi,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const Spacer(),
-          Text(
-            MoneyUtils.formatBr(_grandTotal),
-            style: TextStyle(
-              color: AppDesign.success,
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _postBar(String? invalidReason) {
-    final enabled = _canPost;
-    final hint = invalidReason ??
-        (_store == null ? 'Select a receiving store.' : null);
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (hint != null && !enabled)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  hint,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-                ),
-              ),
-            SizedBox(
-              width: double.infinity,
-              height: 46,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppDesign.accent,
-                  disabledBackgroundColor: AppDesign.cardSoft,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ),
-                onPressed: enabled ? _post : null,
-                child: _busy
-                    ? const CupertinoActivityIndicator()
-                    : Text(
-                        'Post Purchase',
-                        style: TextStyle(
-                          color: enabled ? AppDesign.onBlue : AppDesign.textFaint,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
               ),
             ),
           ],

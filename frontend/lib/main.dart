@@ -1314,6 +1314,7 @@ class _MainLayoutState extends State<MainLayout> {
         purchaseOrderRepository: nativeBackend.purchaseOrders,
         directPurchaseRepository: nativeBackend.directPurchases,
         onDataChanged: _onInventoryDataChanged,
+        onOpenPurchased: openTab('purchased'),
       ),
     );
     if (user.can('pickups')) {

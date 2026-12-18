@@ -6,7 +6,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../../core/theme/app_design.dart';
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Stock operations hub: adjustments, transfers, stocktakes and the movement
@@ -36,8 +36,10 @@ class StockOperationsScreen extends StatefulWidget {
 
 enum _Tab { adjust, transfer, stocktake, history }
 
+const _kTabOrder = [_Tab.transfer, _Tab.adjust, _Tab.stocktake, _Tab.history];
+
 class _StockOperationsScreenState extends State<StockOperationsScreen> {
-  _Tab _tab = _Tab.adjust;
+  _Tab _tab = _Tab.transfer;
   late Future<_OpsData> _future;
   bool _busy = false;
 
@@ -98,14 +100,15 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
       await action();
       widget.onDataChanged?.call();
       _refresh();
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(success)));
-      }
+      if (mounted) await showResult(context, ok: true, title: success);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
+        await showResult(
+          context,
+          ok: false,
+          title: 'Not posted',
+          detail: friendlyError(e),
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -124,21 +127,17 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Scrolls sideways on a narrow phone instead of running past
-            // the screen edge.
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            AppPillBar(
+              key: const ValueKey('stock_ops_tabs'),
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: [
-                  for (final (tab, label) in const [
-                    (_Tab.adjust, 'Adjust'),
-                    (_Tab.transfer, 'Transfer'),
-                    (_Tab.stocktake, 'Stocktake'),
-                    (_Tab.history, 'History'),
-                  ]) ...[_tabChip(tab, label), const SizedBox(width: 8)],
-                ],
-              ),
+              items: const [
+                AppPillItem('Transfer'),
+                AppPillItem('Adjust'),
+                AppPillItem('Stocktake'),
+                AppPillItem('History'),
+              ],
+              selectedIndex: _kTabOrder.indexOf(_tab),
+              onSelect: (i) => setState(() => _tab = _kTabOrder[i]),
             ),
             const SizedBox(height: 12),
             Expanded(
@@ -153,7 +152,7 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
                       child: Padding(
                         padding: const EdgeInsets.all(24),
                         child: Text(
-                          '${snapshot.error}',
+                          friendlyError(snapshot.error!),
                           textAlign: TextAlign.center,
                           style: TextStyle(color: AppDesign.danger),
                         ),
@@ -231,33 +230,6 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _tabChip(_Tab tab, String label) {
-    final selected = _tab == tab;
-    return Pressable(
-      onTap: () => setState(() => _tab = tab),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-          color: selected
-              ? AppDesign.accent.withValues(alpha: 0.15)
-              : AppDesign.cardSoft,
-          border: Border.all(
-            color: selected ? AppDesign.accent : AppDesign.stroke,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? AppDesign.accent : AppDesign.textLo,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
         ),
       ),
     );
@@ -1106,8 +1078,7 @@ class _StocktakeTabState extends State<_StocktakeTab> {
           _draft = op;
           _counts.clear();
         });
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Stocktake started.')));
+        await showResult(context, ok: true, title: 'Stocktake started');
       }
     } catch (e) {
       if (mounted) {
@@ -1126,8 +1097,7 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       await _loadDrafts();
       if (mounted) {
         setState(() => _draft = null);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Stocktake posted.')));
+        await showResult(context, ok: true, title: 'Stocktake posted');
       }
     } catch (e) {
       if (mounted) {
@@ -1597,8 +1567,12 @@ class _HistoryTabState extends State<_HistoryTab> {
     } catch (e) {
       if (mounted) {
         setState(() => _loadingMore = false);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
+        await showResult(
+          context,
+          ok: false,
+          title: 'Something went wrong',
+          detail: friendlyError(e),
+        );
       }
     }
   }
@@ -1644,8 +1618,12 @@ class _HistoryTabState extends State<_HistoryTab> {
       _reload();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
+        await showResult(
+          context,
+          ok: false,
+          title: 'Something went wrong',
+          detail: friendlyError(e),
+        );
       }
     }
   }

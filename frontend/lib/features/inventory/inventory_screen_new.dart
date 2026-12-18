@@ -8,18 +8,18 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_core/catalog.dart';
 
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
+import '../../core/theme/ui_kit/ui_kit.dart';
 import 'product_wizard_v2.dart';
 import 'item_detail_screen.dart';
 import 'stores_screen.dart';
 import 'inventory_conflicts_screen.dart';
 import 'stock_operations_screen.dart';
 
-/// The Inventory tab per the reference UI spec:
-/// - Letter-tile avatars (44x44) with status dots (green healthy, red low/out)
-/// - Infinite scroll (20/page) + pull-to-refresh
-/// - Overflow menu (⋮) with Search, Categories dialog, Active/Inactive toggle
-/// - + FAB opens two-step Add Item wizard
-/// - Tap row opens Item Detail (General / Sold Items / Profit And Loss tabs)
+/// Inventory (Round 3, D7, mockup 19): search + store select, category
+/// pills, numbered table No. | Item (SKU · category) | In stock (per store,
+/// amber when low) | Price at the far right edge. Infinite scroll (20 per
+/// page); "+ New item" and a ⋮ menu in the top bar.
 class InventoryScreen extends StatefulWidget {
   final InventoryRepository repository;
   final User? currentUser;
@@ -39,6 +39,9 @@ class InventoryScreen extends StatefulWidget {
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
 
+  /// Opens the Purchased screen (⋮ item hidden when null).
+  final VoidCallback? onOpenPurchased;
+
   const InventoryScreen({
     super.key,
     required this.repository,
@@ -51,6 +54,7 @@ class InventoryScreen extends StatefulWidget {
     this.directPurchaseRepository,
     this.reporting,
     this.onDataChanged,
+    this.onOpenPurchased,
   });
 
   @override
@@ -80,16 +84,22 @@ class InventoryScreenState extends State<InventoryScreen> {
   String _searchQuery = '';
   String? _selectedCategory;
   bool _showInactive = false;
+  List<String> _categories = const [];
+  final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
     _loadInitial();
+    _loadCategories();
     _scrollController.addListener(_onScroll);
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -238,9 +248,8 @@ class InventoryScreenState extends State<InventoryScreen> {
     widget.onDataChanged?.call();
     await _refresh();
     if (changed == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Inventory updated!')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Inventory updated!')));
     }
   }
 
@@ -292,72 +301,6 @@ class InventoryScreenState extends State<InventoryScreen> {
     await _refresh();
   }
 
-  void _showSearchDialog() {
-    final controller = TextEditingController(text: _searchQuery);
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppDesign.card,
-        title: Text('Search', style: TextStyle(color: AppDesign.textHi)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          style: TextStyle(color: AppDesign.textHi),
-          decoration: InputDecoration(
-            hintText: 'Product name, code, or SKU',
-            hintStyle: TextStyle(color: AppDesign.textFaint),
-          ),
-          onSubmitted: (v) {
-            Navigator.pop(context);
-            setState(() {
-              _searchQuery = v.trim();
-              _nextCursor = null;
-              _allItems.clear();
-              _hasMore = true;
-              _loadInitial();
-            });
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: TextStyle(color: AppDesign.textLo)),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              setState(() {
-                _searchQuery = controller.text.trim();
-                _nextCursor = null;
-                _allItems.clear();
-                _hasMore = true;
-                _loadInitial();
-              });
-            },
-            child: Text('Search', style: TextStyle(color: AppDesign.accent)),
-          ),
-          if (_searchQuery.isNotEmpty)
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context);
-                setState(() {
-                  _searchQuery = '';
-                  _nextCursor = null;
-                  _allItems.clear();
-                  _hasMore = true;
-                  _loadInitial();
-                });
-              },
-              child: Text('Clear', style: TextStyle(color: AppDesign.danger)),
-            ),
-        ],
-      ),
-    );
-  }
-
-  /// Spec "Select Category" dialog: All + every category in the catalogue
-  /// (not just the loaded page), selected row highlighted, per-category
-  /// delete via the trash icon.
   Future<void> _showCategoriesDialog() async {
     // Resolve the full catalogue so categories on unloaded pages appear.
     var products = <Product>[];
@@ -459,8 +402,9 @@ class InventoryScreenState extends State<InventoryScreen> {
               if (!dialogContext.mounted) return;
               Navigator.pop(dialogContext);
               setState(() {
-                _selectedCategory =
-                    _selectedCategory == category ? null : _selectedCategory;
+                _selectedCategory = _selectedCategory == category
+                    ? null
+                    : _selectedCategory;
                 _nextCursor = null;
                 _allItems.clear();
                 _hasMore = true;
@@ -490,14 +434,10 @@ class InventoryScreenState extends State<InventoryScreen> {
                   vertical: 11,
                 ),
                 decoration: BoxDecoration(
-                  color: selected
-                      ? AppDesign.selectedFill
-                      : Colors.transparent,
+                  color: selected ? AppDesign.selectedFill : Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: selected
-                        ? AppDesign.price
-                        : Colors.transparent,
+                    color: selected ? AppDesign.price : Colors.transparent,
                   ),
                 ),
                 child: Row(
@@ -595,368 +535,233 @@ class InventoryScreenState extends State<InventoryScreen> {
     });
   }
 
-  /// Spec overflow order: Search, Inactive/Active toggle, Categories.
-  /// (Print and Bulk Upload appear in the reference but were never shown
-  /// working, so no dead menu items are added.)
-  Widget _buildAppBarActions() {
-    final actions = <Widget>[];
+  void _setSearch(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted || value.trim() == _searchQuery) return;
+      setState(() => _searchQuery = value.trim());
+      _refresh();
+    });
+  }
 
-    if (widget.currentUser?.role == 'OWNER' &&
-        widget.conflictRepository != null) {
-      actions.add(
-        Padding(
-          padding: const EdgeInsets.only(right: 4),
-          child: IconButton(
-            tooltip: 'Inventory Conflicts',
-            icon: Icon(
-              CupertinoIcons.exclamationmark_triangle,
-              color: AppDesign.warning,
-              size: 22,
-            ),
-            onPressed: _openConflicts,
-          ),
-        ),
-      );
+  void _setCategory(String? category) {
+    if (category == _selectedCategory) return;
+    setState(() => _selectedCategory = category);
+    _refresh();
+  }
+
+  Future<void> _loadCategories() async {
+    final repo = widget.productRepository;
+    var products = <Product>[];
+    if (repo != null) {
+      try {
+        products = await repo.getAllActive();
+      } catch (_) {
+        products = const [];
+      }
     }
+    if (products.isEmpty) products = [for (final i in _allItems) i.product];
+    final categories = <String>{
+      for (final p in products)
+        if (p.category?.isNotEmpty ?? false) p.category!,
+    }.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (mounted) setState(() => _categories = categories);
+  }
 
-    // Overflow menu: navigation destinations first, then view filters.
-    actions.add(
-      PopupMenuButton<String>(
-        icon: Icon(CupertinoIcons.ellipsis, color: AppDesign.textLo, size: 22),
-        onSelected: (value) {
-          switch (value) {
-            case 'stock_operations':
-              _openStockOperations();
-              break;
-            case 'stores':
-              _openStores();
-              break;
-            case 'search':
-              _showSearchDialog();
-              break;
-            case 'categories':
-              _showCategoriesDialog();
-              break;
-            case 'toggle_inactive':
-              _toggleShowInactive();
-              break;
-          }
-        },
-        itemBuilder: (_) => [
-          if (widget.stockOperationsRepository != null &&
-              widget.currentUser != null)
-            PopupMenuItem(
-              value: 'stock_operations',
-              child: Row(
-                children: [
-                  Icon(
-                    CupertinoIcons.arrow_branch,
-                    size: 18,
-                    color: AppDesign.textLo,
-                  ),
-                  SizedBox(width: 12),
-                  Text('Stock operations'),
-                ],
-              ),
-            ),
-          PopupMenuItem(
-            value: 'stores',
-            child: Row(
-              children: [
-                Icon(CupertinoIcons.bag, size: 18, color: AppDesign.textLo),
-                SizedBox(width: 12),
-                Text('Manage stores'),
-              ],
-            ),
-          ),
-          const PopupMenuDivider(),
-          PopupMenuItem(
-            value: 'search',
-            child: Row(
-              children: [
-                Icon(CupertinoIcons.search, size: 18, color: AppDesign.link),
-                SizedBox(width: 12),
-                Text('Search'),
-              ],
-            ),
-          ),
-          PopupMenuItem(
-            value: 'toggle_inactive',
-            child: Row(
-              children: [
-                Icon(
-                  _showInactive
-                      ? CupertinoIcons.checkmark_circle_fill
-                      : CupertinoIcons.nosign,
-                  size: 18,
-                  color: _showInactive
-                      ? AppDesign.price
-                      : AppDesign.danger,
-                ),
-                const SizedBox(width: 12),
-                Text(_showInactive ? 'Active' : 'Inactive'),
-              ],
-            ),
-          ),
-          const PopupMenuItem(
-            value: 'categories',
-            child: Row(
-              children: [
-                Icon(CupertinoIcons.tag, size: 18, color: Color(0xFF2A9D8F)),
-                SizedBox(width: 12),
-                Text('Categories'),
-              ],
-            ),
-          ),
-        ],
+  List<MoreMenuItem> _menuItems() {
+    final isOwner = widget.currentUser?.role == 'OWNER';
+    return [
+      if (widget.stockOperationsRepository != null &&
+          widget.currentUser != null)
+        MoreMenuItem(label: 'Stock operations', onTap: _openStockOperations),
+      MoreMenuItem(label: 'Stores', onTap: _openStores),
+      if (widget.onOpenPurchased != null)
+        MoreMenuItem(label: 'Purchased', onTap: widget.onOpenPurchased!),
+      if (isOwner && widget.conflictRepository != null)
+        MoreMenuItem(label: 'Inventory conflicts', onTap: _openConflicts),
+      MoreMenuItem(label: 'Manage categories', onTap: _showCategoriesDialog),
+      MoreMenuItem(
+        label: _showInactive ? 'Show active items' : 'Show inactive items',
+        onTap: _toggleShowInactive,
       ),
-    );
-
-    return Row(children: actions);
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppDesign.bg,
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Header with title and actions
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Inventory',
-                          style: TextStyle(
-                            color: AppDesign.textHi,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.4,
-                          ),
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: 'Inventory',
+        showBack: Navigator.of(context).canPop(),
+        chips: [
+          if (_showInactive)
+            const StatusChip('Inactive items', tone: StatusTone.amber),
+        ],
+        actions: [
+          TopBarPill(
+            key: const Key('inventory_new_item'),
+            icon: CupertinoIcons.add,
+            label: 'New item',
+            onTap: _openWizard,
+          ),
+          MoreMenu(items: _menuItems()),
+        ],
+      ),
+      body: AppBackground(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final phone = constraints.maxWidth < 640;
+            final side = phone ? 12.0 : 24.0;
+            final storeSelect = KitSelect<String>(
+              key: const Key('inventory_store_select'),
+              value: _storeFilter ?? '',
+              height: 44,
+              options: [
+                const KitOption('', 'All stores'),
+                for (final s in _stores) KitOption(s.id, s.name),
+              ],
+              onChanged: (v) {
+                final next = v.isEmpty ? null : v;
+                if (next == _storeFilter) return;
+                setState(() => _storeFilter = next);
+                _refresh();
+              },
+            );
+            final search = SearchBox(
+              controller: _searchController,
+              hint: 'Search item name or SKU',
+              onChanged: _setSearch,
+              onClear: () {
+                _searchController.clear();
+                _setSearch('');
+              },
+            );
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(side, 12, side, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (phone) ...[
+                        search,
+                        const SizedBox(height: 8),
+                        storeSelect,
+                      ] else
+                        Row(
+                          children: [
+                            Expanded(child: search),
+                            const SizedBox(width: 12),
+                            SizedBox(width: 240, child: storeSelect),
+                          ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Stock on hand by store',
-                          style: TextStyle(
-                            color: AppDesign.textLo,
-                            fontSize: 13,
-                          ),
+                      if (_categories.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        AppPillBar(
+                          items: [
+                            AppPillItem(
+                              'All',
+                              count: _selectedCategory == null && !_hasMore
+                                  ? _allItems.length
+                                  : null,
+                            ),
+                            for (final c in _categories) AppPillItem(c),
+                          ],
+                          selectedIndex: _selectedCategory == null
+                              ? 0
+                              : _categories.indexOf(_selectedCategory!) + 1,
+                          onSelect: (i) =>
+                              _setCategory(i == 0 ? null : _categories[i - 1]),
+                          padding: EdgeInsets.zero,
                         ),
                       ],
-                    ),
+                    ],
                   ),
-                  _buildAppBarActions(),
-                ],
-              ),
-            ),
-            // Compact store selector: one field instead of a chip strip, so
-            // the header stays slim no matter how many stores exist.
-            if (_stores.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-                child: AppDropdownField<String?>(
-                  value: _storeFilter,
-                  hint: 'All stores',
-                  dense: true,
-                  prefixIcon: CupertinoIcons.bag,
-                  options: [
-                    const AnchoredOption(value: null, title: 'All stores'),
-                    for (final store in _stores)
-                      AnchoredOption(value: store.id, title: store.name),
-                  ],
-                  onChanged: (v) {
-                    if (v == _storeFilter) return;
-                    setState(() => _storeFilter = v);
-                    _refresh();
-                  },
                 ),
-              ),
-            // Active filter indicator
-            if (_showInactive ||
-                _selectedCategory != null ||
-                _searchQuery.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    if (_showInactive)
-                      _buildActiveFilterChip(
-                        'Showing Inactive',
-                        () => _toggleShowInactive(),
-                      ),
-                    if (_selectedCategory != null)
-                      _buildActiveFilterChip(
-                        'Category: $_selectedCategory',
-                        () => setState(() {
-                          _selectedCategory = null;
-                          _nextCursor = null;
-                          _allItems.clear();
-                          _hasMore = true;
-                          _loadInitial();
-                        }),
-                      ),
-                    if (_searchQuery.isNotEmpty)
-                      _buildActiveFilterChip(
-                        'Search: "$_searchQuery"',
-                        () => setState(() {
-                          _searchQuery = '';
-                          _nextCursor = null;
-                          _allItems.clear();
-                          _hasMore = true;
-                          _loadInitial();
-                        }),
-                      ),
-                  ],
-                ),
-              ),
-            if ((_showInactive ||
-                _selectedCategory != null ||
-                _searchQuery.isNotEmpty))
-              const SizedBox(height: 8),
-            // List
-            Expanded(
-              child: _isLoading
-                  ? const Center(child: CupertinoActivityIndicator())
-                  : RefreshIndicator(
-                      onRefresh: _refresh,
-                      child: _allItems.isEmpty
-                          ? _buildEmptyState()
-                          : ListView.separated(
-                              controller: _scrollController,
-                              padding: const EdgeInsets.fromLTRB(
-                                20,
-                                8,
-                                20,
-                                100,
-                              ),
-                              itemCount: _allItems.length + (_hasMore ? 1 : 0),
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 10),
-                              itemBuilder: (context, i) {
-                                if (i == _allItems.length) {
-                                  return const Padding(
-                                    padding: EdgeInsets.all(16),
-                                    child: Center(
-                                      child: CupertinoActivityIndicator(),
+                Expanded(
+                  child: _isLoading
+                      ? const Center(child: CupertinoActivityIndicator())
+                      : RefreshIndicator(
+                          onRefresh: _refresh,
+                          child: _allItems.isEmpty
+                              ? ListView(
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  children: [
+                                    const SizedBox(height: 100),
+                                    EmptyState(
+                                      _searchQuery.isNotEmpty ||
+                                              _selectedCategory != null
+                                          ? 'No items match'
+                                          : _showInactive
+                                          ? 'No inactive items'
+                                          : 'No items yet',
                                     ),
-                                  );
-                                }
-                                return _buildProductCard(
-                                  context,
-                                  _allItems[i],
-                                  i + 1,
-                                );
-                              },
-                            ),
-                    ),
-            ),
-          ],
+                                  ],
+                                )
+                              : _table(side, phone),
+                        ),
+                ),
+              ],
+            );
+          },
         ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        // Unique hero tag: the shell keeps every tab alive in one route, so
-        // two default FAB tags crash hero transitions.
-        heroTag: 'inventory-add-fab',
-        onPressed: _openWizard,
-        backgroundColor: AppDesign.primary,
-        foregroundColor: AppDesign.onPrimary,
-        child: const Icon(CupertinoIcons.add, size: 24),
       ),
     );
   }
 
-  Widget _buildActiveFilterChip(String label, VoidCallback onClear) {
+  Widget _table(double side, bool phone) {
+    final rows = _allItems.length + (_hasMore ? 1 : 0);
+    return ListView.builder(
+      controller: _scrollController,
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.fromLTRB(side, 4, side, 28),
+      itemCount: rows + 1,
+      itemBuilder: (context, i) {
+        if (i == 0) {
+          return phone ? const SizedBox.shrink() : _headerRow();
+        }
+        final index = i - 1;
+        if (index == _allItems.length) {
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(child: CupertinoActivityIndicator()),
+          );
+        }
+        return _row(_allItems[index], index + 1, phone, index == 0 && phone);
+      },
+    );
+  }
+
+  Widget _headerRow() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: AppDesign.accent.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-        border: Border.all(color: AppDesign.accent.withValues(alpha: 0.3)),
+        color: AppDesign.headerTint,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(AppDesign.cardRadius),
+        ),
+        border: Border.all(color: AppDesign.cardBorder),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: const Row(
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              color: AppDesign.accent,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(width: 6),
-          InkWell(
-            onTap: onClear,
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.all(2),
-              child: Icon(
-                CupertinoIcons.xmark_circle_fill,
-                size: 14,
-                color: AppDesign.accent,
-              ),
-            ),
+          SizedBox(width: 40, child: KitHeadCell('No.')),
+          Expanded(flex: 5, child: KitHeadCell('Item')),
+          SizedBox(width: 12),
+          Expanded(flex: 4, child: KitHeadCell('In stock')),
+          SizedBox(width: 12),
+          SizedBox(
+            width: 150,
+            child: KitHeadCell('Price', align: TextAlign.right),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildEmptyState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconChip(icon: CupertinoIcons.cube_box, size: 56),
-            const SizedBox(height: 12),
-            Text(
-              _stores.isEmpty ? 'Create a store first' : 'No Inventory Found',
-              style: TextStyle(
-                color: AppDesign.textHi,
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                fontFamily: AppDesign.fontBody,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              _stores.isEmpty
-                  ? 'Inventory lives in stores — add one, then create your first product.'
-                  : 'Tap + to add a product and its opening stock.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-            ),
-            if (_stores.isEmpty) ...[
-              const SizedBox(height: 14),
-              GlowButton(
-                label: 'Manage stores',
-                height: 44,
-                expanded: false,
-                onPressed: _openStores,
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildProductCard(
-    BuildContext context,
-    InventoryItem item,
-    int number,
-  ) {
+  Widget _row(InventoryItem item, int number, bool phone, bool firstOnPhone) {
     final product = item.product;
     final stock = _storeFilter == null ? null : item.stockFor(_storeFilter!);
     final onHand = _storeFilter == null
@@ -965,145 +770,132 @@ class InventoryScreenState extends State<InventoryScreen> {
     final status = _storeFilter == null
         ? item.aggregateStatus
         : (stock?.status ?? StockStatus.healthy);
-
-    final isHealthy = status == StockStatus.healthy;
-    // Spec: green dot = healthy stock; red = out of stock or at/below the
-    // reorder quantity. Both `low` and `reorder` read as red on the card.
-    final statusColor = isHealthy ? AppDesign.success : AppDesign.danger;
-    final qtyColor = isHealthy ? AppDesign.textLo : AppDesign.danger;
-
-    // Letter tile avatar - first character of product name (spec: pale
-    // blue-grey tile, bold centered letter).
-    final firstLetter = product.name.isNotEmpty
-        ? product.name[0].toUpperCase()
-        : '?';
-
-    return Pressable(
-      onTap: () => _openItemDetail(product),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 104),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: AppDesign.card,
-          borderRadius: BorderRadius.circular(13), // 12-14px per spec
-          border: Border.all(color: AppDesign.stroke),
-          boxShadow: AppDesign.cardShadow(),
+    final low = status != StockStatus.healthy;
+    final stockColor = low ? AppDesign.amountAmber : AppDesign.textStrong;
+    final perStore = _storeFilter == null && item.stocks.length > 1
+        ? [
+            for (final s in item.stocks)
+              '${s.storeName} ${MoneyUtils.milliunitsToString(s.onHandMilliunits)}',
+          ].join(' · ')
+        : null;
+    final sub = [
+      if (product.code.isNotEmpty) product.code,
+      if (product.category?.isNotEmpty ?? false) product.category!,
+    ].join(' · ');
+    final price = Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          formatMoney(product.sellingPriceMinorUnits),
+          key: ValueKey('inventory_price_${product.id}'),
+          textAlign: TextAlign.right,
+          style: AppDesign.data(
+            fontSize: 14,
+            weight: FontWeight.w700,
+            color: AppDesign.amountGreen,
+          ),
         ),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 26,
-              child: Text(
-                '$number.',
-                style: TextStyle(
-                  color: AppDesign.textLo,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: AppDesign.fontBody,
-                ),
-              ),
+        Text(
+          'per ${product.unitLabelAt(0)}',
+          textAlign: TextAlign.right,
+          style: TextStyle(
+            color: AppDesign.textMuted,
+            fontSize: 11,
+            fontFamily: AppDesign.fontBody,
+          ),
+        ),
+      ],
+    );
+    final stockCell = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          product.formatStockBreakdown(onHand),
+          softWrap: true,
+          style: TextStyle(
+            color: stockColor,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            fontFamily: AppDesign.fontBody,
+          ),
+        ),
+        if (perStore != null)
+          Text(
+            perStore,
+            softWrap: true,
+            style: TextStyle(
+              color: AppDesign.textMuted,
+              fontSize: 11.5,
+              fontFamily: AppDesign.fontBody,
             ),
-            // Letter tile avatar (44x44) with status dot
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AppDesign.tileFill,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Center(
-                    child: Text(
-                      firstLetter,
-                      style: TextStyle(
-                        color: AppDesign.textHi,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        fontFamily: AppDesign.fontBody,
+          ),
+      ],
+    );
+    final number_ = Text(
+      '$number',
+      style: TextStyle(
+        color: AppDesign.textMuted,
+        fontSize: 13,
+        fontFamily: AppDesign.fontBody,
+      ),
+    );
+    final name = LineItemCell(product.name, sub: sub);
+    final radius = firstOnPhone
+        ? const BorderRadius.vertical(
+            top: Radius.circular(AppDesign.cardRadius),
+          )
+        : BorderRadius.zero;
+    return Material(
+      color: AppDesign.card,
+      borderRadius: radius,
+      child: InkWell(
+        key: ValueKey('inventory_row_${product.id}'),
+        onTap: () => _openItemDetail(product),
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(color: AppDesign.cardBorder),
+              right: BorderSide(color: AppDesign.cardBorder),
+              bottom: BorderSide(color: AppDesign.hairline),
+              top: firstOnPhone
+                  ? BorderSide(color: AppDesign.cardBorder)
+                  : BorderSide.none,
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: phone
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: 30, child: number_),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [name, const SizedBox(height: 4), stockCell],
                       ),
                     ),
-                  ),
-                ),
-                Positioned(
-                  right: -2,
-                  bottom: -2,
-                  child: Container(
-                    width: 14,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: statusColor,
-                      border: Border.all(color: AppDesign.card, width: 2),
+                    const SizedBox(width: 10),
+                    price,
+                  ],
+                )
+              : Row(
+                  children: [
+                    SizedBox(width: 40, child: number_),
+                    Expanded(flex: 5, child: name),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 4, child: stockCell),
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: 150,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: price,
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
-            ),
-            const SizedBox(width: 14),
-            // Product info: name, qty + unit, SKU in blue (spec layout)
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    product.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: AppDesign.fontBody,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(product.formatStockBreakdown(onHand),
-                    style: TextStyle(color: qtyColor, fontSize: 11.5,
-                      fontWeight: FontWeight.w500, fontFamily: AppDesign.fontBody)),
-                  if (product.code.isNotEmpty)
-                    Text(product.code,
-                      style: TextStyle(color: AppDesign.link, fontSize: 11,
-                        fontWeight: FontWeight.w500, fontFamily: AppDesign.fontBody)),
-                ],
-              ),
-            ),
-            // Selling price, green semibold (spec: right-aligned). A long
-            // price shrinks to fit a phone row instead of pushing past it.
-            const SizedBox(width: 8),
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Text(
-                  _formatListPrice(product.sellingPriceMinorUnits),
-                  style: TextStyle(
-                    color: AppDesign.price,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-              ),
-            ),
-            // Store count badge (multi-store capability, kept subtle)
-            if (_storeFilter == null && item.stocks.length > 1) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: AppDesign.cardSoft,
-                  borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-                ),
-                child: Text(
-                  '${item.stocks.length}',
-                  style: TextStyle(color: AppDesign.textLo, fontSize: 11),
-                ),
-              ),
-            ],
-          ],
         ),
       ),
     );
@@ -1128,21 +920,5 @@ class InventoryScreenState extends State<InventoryScreen> {
     );
     widget.onDataChanged?.call();
     await _refresh();
-  }
-
-  /// List price per spec: `Birr. 5800` — period after "Birr", thousands
-  /// separators, decimals only when the amount has a fraction.
-  String _formatListPrice(int minorUnits) {
-    final major = minorUnits / 100;
-    final isWhole = major == major.roundToDouble();
-    final digits = isWhole
-        ? major.round().toString()
-        : major.toStringAsFixed(2);
-    final parts = digits.split('.');
-    final grouped = parts[0].replaceAllMapped(
-      RegExp(r'\B(?=(\d{3})+(?!\d))'),
-      (_) => ',',
-    );
-    return 'Birr. $grouped${parts.length > 1 ? '.${parts[1]}' : ''}';
   }
 }

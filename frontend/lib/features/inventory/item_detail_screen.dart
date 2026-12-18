@@ -12,7 +12,9 @@ import 'package:pos_core/reporting.dart';
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
+import '../../core/feedback/feedback.dart';
 import 'product_wizard_v2.dart';
+import 'stock_operations_screen.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Inventory Item Detail screen per the reference UI spec.
@@ -356,8 +358,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     final wizardContext = context;
     final productRepository = widget.productRepository;
     if (productRepository == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Product editing is unavailable.')),
+      await showResult(
+        context,
+        ok: false,
+        title: 'Cannot edit item',
+        detail: 'Product editing is unavailable.',
       );
       return;
     }
@@ -384,103 +389,107 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       widget.onDataChanged?.call();
       if (mounted) {
         // Spec: finish returns to the detail page with a confirmation.
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Inventory updated!')));
+        await showResult(context, ok: true, title: 'Item saved');
       }
     }
   }
 
-  void _confirmToggleActive() {
+  Future<void> _confirmToggleActive() async {
     final repository = widget.productRepository;
     if (repository == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Product management is unavailable.')),
+      await showResult(
+        context,
+        ok: false,
+        title: 'Not available',
+        detail: 'Product management is unavailable on this device.',
       );
       return;
     }
     final wasActive = _product.isActive;
-    final action = wasActive ? 'Delete' : 'Restore';
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('$action Item'),
-        content: Text(
-          wasActive
-              ? 'Delete "${_product.name}"? The item is hidden from inventory '
-                    'and sales; existing sales and stock history are preserved.'
-              : 'Restore "${_product.name}"?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(dialogContext);
-              try {
-                if (wasActive) {
-                  await repository.deactivate(_product.id);
-                } else {
-                  await repository.reactivate(_product.id);
-                }
-                final refreshed = await repository.getById(_product.id);
-                if (!mounted) return;
-                if (refreshed != null) setState(() => _product = refreshed);
-                widget.onDataChanged?.call();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      wasActive
-                          ? 'Item deleted successfully.'
-                          : 'Item restored successfully.',
-                    ),
-                  ),
-                );
-              } catch (error) {
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Could not $action item: $error')),
-                );
-              }
-            },
-            child: Text(
-              action,
-              style: TextStyle(
-                color: wasActive ? AppDesign.danger : AppDesign.success,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
+    final ok = await confirmAction(
+      context,
+      title: wasActive ? 'Delete this item?' : 'Restore this item?',
+      message: wasActive
+          ? '"${_product.name}" is hidden from inventory and sales. Sales '
+                'and stock history stay.'
+          : '"${_product.name}" comes back to inventory and sales.',
+      confirmLabel: wasActive ? 'Delete item' : 'Restore item',
+      danger: wasActive,
     );
+    if (!ok || !mounted) return;
+    final done = await runAction<bool>(
+      context,
+      action: () async {
+        if (wasActive) {
+          await repository.deactivate(_product.id);
+        } else {
+          await repository.reactivate(_product.id);
+        }
+        return true;
+      },
+      successTitle: wasActive ? 'Item deleted' : 'Item restored',
+      successDetail: (_) => _product.name,
+      failTitle: wasActive ? 'Item not deleted' : 'Item not restored',
+    );
+    if (done != true) return;
+    final refreshed = await repository.getById(_product.id);
+    if (!mounted) return;
+    if (refreshed != null) setState(() => _product = refreshed);
+    widget.onDataChanged?.call();
+  }
+
+  void _openStockOperations() {
+    final repo = widget.stockOperationsRepository;
+    final user = widget.currentUser;
+    if (repo == null || user == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => StockOperationsScreen(
+          repository: repo,
+          inventoryRepository: widget.repository,
+          currentUser: user,
+          onDataChanged: widget.onDataChanged,
+        ),
+      ),
+    ).then((_) {
+      if (mounted) _refreshAfterEdit();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final tabs = _canSeeCosts
-        ? ['General', 'Profit And Loss', 'Sold Items']
-        : ['General', 'Sold Items'];
+        ? ['General', 'Profit & loss', 'Sold items']
+        : ['General', 'Sold items'];
 
     return Scaffold(
-      backgroundColor: AppDesign.bg,
+      backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
-        title: 'Inventory',
+        title: _product.name,
+        chips: [
+          _product.isActive
+              ? const StatusChip('Active', tone: StatusTone.green)
+              : const StatusChip('Inactive', tone: StatusTone.grey),
+        ],
         actions: [
           MoreMenu(
             items: [
+              MoreMenuItem(label: 'Edit item', onTap: _openEditWizard),
+              if (widget.stockOperationsRepository != null &&
+                  widget.currentUser != null)
+                MoreMenuItem(
+                  label: 'Stock operations',
+                  onTap: _openStockOperations,
+                ),
               MoreMenuItem(
-                label: 'Filter By Date',
+                label: 'Filter by date',
                 onTap: () => _showFilterByDate(context),
               ),
-              MoreMenuItem(label: 'Edit', onTap: _openEditWizard),
               MoreMenuItem(
-                label: _product.isActive ? 'Delete' : 'Restore',
+                label: _product.isActive ? 'Delete item' : 'Restore item',
                 onTap: _confirmToggleActive,
                 danger: _product.isActive,
               ),
-              MoreMenuItem(label: 'Print', onTap: () {}),
             ],
           ),
         ],
@@ -491,10 +500,13 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             // Segmented tab control (full-width pill)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: _SegmentedPillTabs(
-                tabs: tabs,
-                selectedIndex: _selectedTab,
-                onChanged: (i) => setState(() => _selectedTab = i),
+              child: Center(
+                child: AppSegmented(
+                  key: const Key('item_detail_tabs'),
+                  tabs: tabs,
+                  selectedIndex: _selectedTab,
+                  onSelect: (i) => setState(() => _selectedTab = i),
+                ),
               ),
             ),
             // Tab content
@@ -598,6 +610,12 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             ].join(', '),
           ),
         if (_canSeeCosts) ..._buildCostRows(),
+        _LabelValueRow(
+          label: "Workers' price",
+          value: _product.workersPriceMinorUnits > 0
+              ? '${_formatPrice(_product.workersPriceMinorUnits)} per ${_product.unit}'
+              : '—',
+        ),
         _LabelValueRow(
           label: 'Selling Price',
           value: _formatPrice(_product.sellingPriceMinorUnits),
@@ -1164,58 +1182,6 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
 }
 
 // Supporting widgets
-
-class _SegmentedPillTabs extends StatelessWidget {
-  final List<String> tabs;
-  final int selectedIndex;
-  final ValueChanged<int> onChanged;
-
-  const _SegmentedPillTabs({
-    required this.tabs,
-    required this.selectedIndex,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 40,
-      decoration: BoxDecoration(
-        color: AppDesign.tabTrack, // Pale track
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        children: List.generate(tabs.length, (i) {
-          final selected = i == selectedIndex;
-          return Expanded(
-            child: GestureDetector(
-              onTap: () => onChanged(i),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                curve: Curves.easeOut,
-                margin: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: selected ? AppDesign.accent : Colors.transparent,
-                  borderRadius: BorderRadius.circular(17),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  tabs[i],
-                  style: TextStyle(
-                    color: selected ? Colors.white : AppDesign.textHi,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-              ),
-            ),
-          );
-        }),
-      ),
-    );
-  }
-}
 
 class _SectionCard extends StatelessWidget {
   final String title;

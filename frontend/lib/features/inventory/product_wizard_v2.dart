@@ -1074,93 +1074,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         ),
         const SizedBox(height: 16),
 
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_canSeeCosts) ...[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _fieldLabel('Bought Price *'),
-                    _textField(
-                      controller: _boughtController,
-                      hint: 'Enter bought price',
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                      ],
-                      onChanged: (_) => setState(() {}),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-            ],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _fieldLabel('Selling Price *'),
-                  _textField(
-                    controller: _sellingController,
-                    hint: 'Enter selling price',
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                    ],
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _fieldLabel("Workers' Price (optional)"),
-                  _textField(
-                    controller: _workersController,
-                    hint: "Enter workers' price per biggest unit",
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                    ],
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+        _buildPricesCard(),
         const SizedBox(height: 16),
         _fieldLabel('Smaller Units (optional)'),
-        Text(
-          'The unit above is the biggest one — the Selling Price is per '
-          'that unit and stock is counted in the smallest unit listed here. '
-          'Each row is a smaller unit, how many fit inside the unit above '
-          '(e.g. 1 Carton = 12 Pieces), and an optional price per unit — '
-          'leave the price empty to charge a proportional share of the '
-          'biggest-unit price. Selling any unit deducts the right amount '
-          'of stock.',
-          style: TextStyle(
-            color: AppDesign.textFaint,
-            fontSize: 12,
-            height: 1.35,
-          ),
-        ),
         const SizedBox(height: 8),
         for (var i = 0; i < _packRows.length; i++) _buildPackRow(i),
         Align(
@@ -1204,6 +1120,138 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   /// One sub-unit row: unit label, how many of it fit inside the unit
   /// above, and a remove button. "Contains" is stored as per-parent
   /// milliunits — the same number the sale line's deduction factor uses.
+  Widget _priceField(
+    String label,
+    TextEditingController controller,
+    String hint,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _fieldLabel(label),
+        _textField(
+          controller: controller,
+          hint: hint,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+          ],
+          onChanged: (_) => setState(() {}),
+        ),
+      ],
+    );
+  }
+
+  /// "Prices for 1 {biggest unit}" card: bought (cost permission only),
+  /// selling and workers' price side by side, plus a scaled line for the
+  /// smallest unit so the owner sees what one piece sells for.
+  Widget _buildPricesCard() {
+    final unit = _unitController.text.trim().isEmpty
+        ? 'unit'
+        : _unitController.text.trim();
+    final fields = <Widget>[
+      if (_canSeeCosts)
+        _priceField('Bought Price *', _boughtController, 'Bought price'),
+      _priceField('Selling Price *', _sellingController, 'Selling price'),
+      _priceField("Workers' Price", _workersController, "Workers' price"),
+    ];
+    final preview = _scaledPreview();
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      decoration: BoxDecoration(
+        color: AppDesign.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppDesign.stroke),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Prices for 1 $unit',
+            key: const ValueKey('wizard_prices_title'),
+            style: TextStyle(
+              color: AppDesign.textHi,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 420) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < fields.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      fields[i],
+                    ],
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < fields.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 12),
+                    Expanded(child: fields[i]),
+                  ],
+                ],
+              );
+            },
+          ),
+          if (preview != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              preview,
+              key: const ValueKey('wizard_scaled_preview'),
+              style: TextStyle(
+                color: AppDesign.textLo,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// One line for the smallest unit: what it sells for, its share of the
+  /// workers' price and (cost permission only) its margin. Null while the
+  /// prices or the smaller units are not filled in yet.
+  String? _scaledPreview() {
+    final sell = MoneyUtils.stringToMinorUnits(_sellingController.text);
+    if (sell == null) return null;
+    var factor = 1.0;
+    String? smallest;
+    int? ownPrice;
+    for (final row in _packRows) {
+      final name = row.unitController.text.trim();
+      final contains = double.tryParse(row.containsController.text.trim());
+      if (name.isEmpty || contains == null || contains <= 0) break;
+      factor *= contains;
+      smallest = name;
+      ownPrice = MoneyUtils.stringToMinorUnits(row.priceController.text);
+    }
+    if (smallest == null || factor <= 1) return null;
+    final unitSell = ownPrice ?? (sell / factor).round();
+    final parts = <String>['1 $smallest sells ${MoneyUtils.formatBr(unitSell)}'];
+    final workers = MoneyUtils.stringToMinorUnits(_workersController.text);
+    if (workers != null && workers > 0) {
+      parts.add(
+        "Workers' price ${MoneyUtils.formatBr((workers / factor).round())}",
+      );
+    }
+    final bought = MoneyUtils.stringToMinorUnits(_boughtController.text);
+    if (_canSeeCosts && bought != null) {
+      parts.add(
+        'Margin ${MoneyUtils.formatBr(unitSell - (bought / factor).round())}',
+      );
+    }
+    return parts.join('  ·  ');
+  }
+
   Widget _buildPackRow(int index) {
     final row = _packRows[index];
     // The parent is the unit directly above: the product's main unit for
