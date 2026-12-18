@@ -1242,6 +1242,7 @@ class _MainLayoutState extends State<MainLayout> {
             currentUser: user,
             onDataChanged: _wakeSync,
             bulkOrders: nativeBackend.bulkOrders,
+            saleRepository: widget.saleRepository,
           ),
         ),
       );
@@ -1256,6 +1257,9 @@ class _MainLayoutState extends State<MainLayout> {
             creditRepository: _creditRepository,
             currentUser: user,
             onDataChanged: _wakeSync,
+            shiftRepository: widget.shiftRepository,
+            bulkOrders: nativeBackend.bulkOrders,
+            saleRepository: widget.saleRepository,
           ),
         ),
       );

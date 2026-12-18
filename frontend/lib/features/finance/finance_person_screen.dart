@@ -5,20 +5,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
+import '../../core/feedback/feedback.dart';
 import '../../core/theme/app_design.dart';
-import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/app_theme.dart';
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
-/// The dedicated page for one person in the owner's private money area.
-/// Pending and taken entries share one list in date order; the status chip on
-/// each row says which it is, and a taken entry stays visible for good.
-class FinancePersonScreen extends StatefulWidget {
+/// One person's money-tracking entries as a pushed page (phone).
+class FinancePersonScreen extends StatelessWidget {
   final FinanceRepository financeRepository;
   final User currentUser;
   final String categoryId;
   final String personName;
+  final VoidCallback? onRename;
+  final VoidCallback? onMoveToBin;
+  final VoidCallback? onOpenRecycleBin;
 
   const FinancePersonScreen({
     super.key,
@@ -26,17 +26,69 @@ class FinancePersonScreen extends StatefulWidget {
     required this.currentUser,
     required this.categoryId,
     required this.personName,
+    this.onRename,
+    this.onMoveToBin,
+    this.onOpenRecycleBin,
   });
 
   @override
-  State<FinancePersonScreen> createState() => _FinancePersonScreenState();
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(title: personName),
+      body: FinancePersonPanel(
+        financeRepository: financeRepository,
+        currentUser: currentUser,
+        categoryId: categoryId,
+        personName: personName,
+        showHeader: false,
+        onRename: onRename,
+        onMoveToBin: onMoveToBin,
+        onOpenRecycleBin: onOpenRecycleBin,
+      ),
+    );
+  }
 }
 
-class _FinancePersonScreenState extends State<FinancePersonScreen> {
+/// Money tracking person detail (Round 3, E3, mockup 28): header with
+/// "+ Add entry" and ⋮, KPI tiles Pending / Taken, SearchBox + pills
+/// All / Pending / Taken, and the entries table with a ⋮ per row.
+class FinancePersonPanel extends StatefulWidget {
+  final FinanceRepository financeRepository;
+  final User currentUser;
+  final String categoryId;
+  final String personName;
+  final bool showHeader;
+  final VoidCallback? onRename;
+  final VoidCallback? onMoveToBin;
+  final VoidCallback? onOpenRecycleBin;
+
+  /// Fired after any change so the people list refreshes its totals.
+  final VoidCallback? onChanged;
+
+  const FinancePersonPanel({
+    super.key,
+    required this.financeRepository,
+    required this.currentUser,
+    required this.categoryId,
+    required this.personName,
+    this.showHeader = true,
+    this.onRename,
+    this.onMoveToBin,
+    this.onOpenRecycleBin,
+    this.onChanged,
+  });
+
+  @override
+  State<FinancePersonPanel> createState() => _FinancePersonPanelState();
+}
+
+class _FinancePersonPanelState extends State<FinancePersonPanel> {
   List<FinanceEntry> _entries = [];
   Map<String, int> _totals = {'pending_total': 0, 'completed_total': 0};
   bool _isLoading = true;
   String? _error;
+  int _pill = 0;
 
   final _searchController = TextEditingController();
   Timer? _searchDebounce;
@@ -45,6 +97,12 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant FinancePersonPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.categoryId != widget.categoryId) _load();
   }
 
   @override
@@ -73,9 +131,6 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
         widget.categoryId,
       );
       if (!mounted) return;
-      // One list in time order, newest first, whatever the status. The repo
-      // already orders by entry date; re-sorting here keeps a locally inserted
-      // row from jumping to the end.
       final ordered = [...entries]
         ..sort((a, b) => b.entryDate.compareTo(a.entryDate));
       setState(() {
@@ -92,20 +147,14 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
     }
   }
 
+  void _changed() {
+    widget.onChanged?.call();
+    _load();
+  }
+
   void _onSearchChanged(String value) {
     _searchDebounce?.cancel();
     _searchDebounce = Timer(const Duration(milliseconds: 350), _load);
-  }
-
-  void _showError(Object e) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(friendlyError(e)),
-        behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.all(16),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      ),
-    );
   }
 
   Future<void> _showAddEntryDialog({FinanceEntry? editing}) async {
@@ -113,316 +162,342 @@ class _FinancePersonScreenState extends State<FinancePersonScreen> {
       context: context,
       builder: (context) => _EntryDialog(initial: editing),
     );
-    if (result == null) return;
-
-    try {
-      if (editing == null) {
-        await widget.financeRepository.addEntry(
-          ownerId: widget.currentUser.id,
-          categoryId: widget.categoryId,
-          source: result['source'] as String,
-          amountMinorUnits: result['amount'] as int,
-          description: result['description'] as String?,
-          entryDate: result['date'] as DateTime,
-          paymentMethod: result['paymentMethod'] as String?,
-        );
-      } else {
-        await widget.financeRepository.updateEntry(
-          ownerId: widget.currentUser.id,
-          entryId: editing.id,
-          source: result['source'] as String,
-          amountMinorUnits: result['amount'] as int,
-          description: result['description'] as String?,
-          entryDate: result['date'] as DateTime,
-          paymentMethod: result['paymentMethod'] as String?,
-        );
-      }
-      await _load();
-    } catch (e) {
-      if (mounted) _showError(e);
-    }
+    if (result == null || !mounted) return;
+    final ok = await runAction<bool>(
+      context,
+      action: () async {
+        if (editing == null) {
+          await widget.financeRepository.addEntry(
+            ownerId: widget.currentUser.id,
+            categoryId: widget.categoryId,
+            source: result['source'] as String,
+            amountMinorUnits: result['amount'] as int,
+            description: result['description'] as String?,
+            entryDate: result['date'] as DateTime,
+            paymentMethod: result['paymentMethod'] as String?,
+          );
+        } else {
+          await widget.financeRepository.updateEntry(
+            ownerId: widget.currentUser.id,
+            entryId: editing.id,
+            source: result['source'] as String,
+            amountMinorUnits: result['amount'] as int,
+            description: result['description'] as String?,
+            entryDate: result['date'] as DateTime,
+            paymentMethod: result['paymentMethod'] as String?,
+          );
+        }
+        return true;
+      },
+      successTitle: editing == null ? 'Entry added' : 'Entry saved',
+      successDetail: (_) =>
+          MoneyUtils.formatBr(result['amount'] as int),
+      failTitle: 'Entry not saved',
+    );
+    if (ok == true) _changed();
   }
 
   Future<void> _markCompleted(FinanceEntry entry) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Mark as Taken?'),
-        content: Text(
-          'Mark ${entry.source} (${MoneyUtils.formatBr(entry.amountMinorUnits)}) as taken? It stays in the list, marked as taken.'
-          '${entry.isCash ? ' As a cash collection, the amount is also added to the register balance.' : ''}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Mark Taken'),
-          ),
-        ],
-      ),
+    final confirmed = await confirmAction(
+      context,
+      title: 'Mark as taken?',
+      message:
+          '${entry.source} · ${MoneyUtils.formatBr(entry.amountMinorUnits)}'
+          '${entry.isCash ? '\nThe cash is added to the register.' : ''}',
+      confirmLabel: 'Mark taken',
     );
-    if (confirmed != true) return;
-
-    try {
-      await widget.financeRepository.markCompleted(
-        ownerId: widget.currentUser.id,
-        entryId: entry.id,
-      );
-      await _load();
-    } catch (e) {
-      if (mounted) _showError(e);
-    }
+    if (!confirmed || !mounted) return;
+    final ok = await runAction<bool>(
+      context,
+      action: () async {
+        await widget.financeRepository.markCompleted(
+          ownerId: widget.currentUser.id,
+          entryId: entry.id,
+        );
+        return true;
+      },
+      successTitle: 'Marked as taken',
+      failTitle: 'Not saved',
+    );
+    if (ok == true) _changed();
   }
 
   Future<void> _deleteEntry(FinanceEntry entry) async {
     final reversesCash = entry.isCompleted && entry.isCash;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Entry?'),
-        content: Text(
-          'Delete ${entry.source} (${MoneyUtils.formatBr(entry.amountMinorUnits)})? '
+    final confirmed = await confirmAction(
+      context,
+      title: 'Delete entry?',
+      message:
+          '${entry.source} · ${MoneyUtils.formatBr(entry.amountMinorUnits)}. '
           'This cannot be undone.'
-          '${reversesCash ? ' The cash amount was added to the register when this collection was marked taken, so it will be taken back out of the register too.' : ''}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppTheme.danger),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+          '${reversesCash ? '\nThe cash is taken back out of the register.' : ''}',
+      confirmLabel: 'Delete',
+      danger: true,
     );
-    if (confirmed != true) return;
-
-    try {
-      await widget.financeRepository.deleteEntry(
-        ownerId: widget.currentUser.id,
-        entryId: entry.id,
-      );
-      await _load();
-    } catch (e) {
-      if (mounted) _showError(e);
-    }
+    if (!confirmed || !mounted) return;
+    final ok = await runAction<bool>(
+      context,
+      action: () async {
+        await widget.financeRepository.deleteEntry(
+          ownerId: widget.currentUser.id,
+          entryId: entry.id,
+        );
+        return true;
+      },
+      successTitle: 'Entry deleted',
+      failTitle: 'Not deleted',
+    );
+    if (ok == true) _changed();
   }
 
-  String _formatDate(DateTime date) {
-    return '${date.year.toString().padLeft(4, '0')}-'
-        '${date.month.toString().padLeft(2, '0')}-'
-        '${date.day.toString().padLeft(2, '0')}';
-  }
+  String _formatDate(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}/'
+      '${date.month.toString().padLeft(2, '0')}/${date.year}';
+
+  String _method(FinanceEntry e) => switch (e.paymentMethod) {
+    'CASH' => 'Cash',
+    'BANK' => 'Bank',
+    _ => '—',
+  };
+
+  List<FinanceEntry> get _visible => [
+    for (final e in _entries)
+      if (_pill == 0 ||
+          (_pill == 1 && !e.isCompleted) ||
+          (_pill == 2 && e.isCompleted))
+        e,
+  ];
+
+  List<MoreMenuItem> _rowMenu(FinanceEntry e) => [
+    if (!e.isCompleted) ...[
+      MoreMenuItem(label: 'Mark as taken', onTap: () => _markCompleted(e)),
+      MoreMenuItem(
+        label: 'Edit',
+        onTap: () => _showAddEntryDialog(editing: e),
+      ),
+    ],
+    MoreMenuItem(label: 'Delete', danger: true, onTap: () => _deleteEntry(e)),
+  ];
+
+  Widget _status(FinanceEntry e) => StatusChip(
+    e.isCompleted ? 'Taken' : 'Pending',
+    tone: e.isCompleted ? StatusTone.green : StatusTone.amber,
+  );
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppDesign.bg,
-      appBar: AppTopBar(title: widget.personName),
-      body: AppBackground(
-        // A single scroll view: with the on-screen keyboard open the viewport
-        // shrinks to a phone's top half, so the summary/search header must be
-        // able to scroll away instead of overflowing a fixed Column.
-        child: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(child: _buildSummary()),
-            SliverToBoxAdapter(child: _buildSearch()),
-            const SliverToBoxAdapter(child: Divider(height: 1)),
-            if (_isLoading)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (_error != null)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(_error!),
-                      const SizedBox(height: 8),
-                      TextButton(onPressed: _load, child: const Text('Retry')),
-                    ],
-                  ),
-                ),
-              )
-            else if (_entries.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(
-                  child: Text(
-                    'No entries yet.',
-                    style: TextStyle(color: AppDesign.textLo),
-                  ),
-                ),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.all(16),
-                sliver: SliverToBoxAdapter(
-                  child: HistoryTable(
-                    printTitle: '${widget.personName} — Entries',
-                    columns: const [
-                      'No.',
-                      'Date',
-                      'Category',
-                      'Description',
-                      'Method',
-                      'Amount',
-                    ],
-                    columnWidths: const [44, 100, 130, 170, 80, 110],
-                    rows: [
-                      for (var i = 0; i < _entries.length; i++)
-                        HistoryTableRow(
-                          [
-                            '${i + 1}',
-                            _formatDate(_entries[i].entryDate),
-                            _entries[i].source,
-                            _entries[i].description ?? '—',
-                            _entries[i].paymentMethod == 'CASH'
-                                ? 'Cash'
-                                : _entries[i].paymentMethod == 'BANK'
-                                ? 'Bank'
-                                : '—',
-                            MoneyUtils.formatBr(_entries[i].amountMinorUnits),
-                          ],
-                          trailing: PopupMenuButton<String>(
-                            onSelected: (value) {
-                              if (value == 'complete') {
-                                _markCompleted(_entries[i]);
-                              }
-                              if (value == 'edit') {
-                                _showAddEntryDialog(editing: _entries[i]);
-                              }
-                              if (value == 'delete') {
-                                _deleteEntry(_entries[i]);
-                              }
-                            },
-                            itemBuilder: (context) => [
-                              if (!_entries[i].isCompleted) ...[
-                                const PopupMenuItem(
-                                  value: 'complete',
-                                  child: Text('Mark as Taken'),
-                                ),
-                                const PopupMenuItem(
-                                  value: 'edit',
-                                  child: Text('Edit'),
-                                ),
-                              ],
-                              const PopupMenuItem(
-                                value: 'delete',
-                                child: Text('Delete'),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'fab-add-finance-entry',
-        onPressed: () => _showAddEntryDialog(),
-        icon: const Icon(CupertinoIcons.plus),
-        label: const Text('Add Entry'),
-        shape: const StadiumBorder(),
-      ),
-    );
-  }
-
-  Widget _buildSummary() {
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Row(
+    final pendingCount = _entries.where((e) => !e.isCompleted).length;
+    final visible = _visible;
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
         children: [
-          Expanded(
-            child: GlassCard(
-              padding: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Pending',
-                      style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+          Row(
+            children: [
+              if (widget.showHeader)
+                Expanded(
+                  child: Text(
+                    widget.personName,
+                    style: TextStyle(
+                      color: AppDesign.textStrong,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
                     ),
-                    const SizedBox(height: 8),
+                  ),
+                )
+              else
+                const Spacer(),
+              TopBarPill(
+                key: const ValueKey('finance_add_entry'),
+                icon: CupertinoIcons.add,
+                label: 'Add entry',
+                onTap: () => _showAddEntryDialog(),
+              ),
+              MoreMenu(
+                items: [
+                  if (widget.onRename != null)
+                    MoreMenuItem(label: 'Rename', onTap: widget.onRename!),
+                  if (widget.onMoveToBin != null)
+                    MoreMenuItem(
+                      label: 'Move to recycle bin',
+                      danger: true,
+                      onTap: widget.onMoveToBin!,
+                    ),
+                  if (widget.onOpenRecycleBin != null)
+                    MoreMenuItem(
+                      label: 'Recycle bin',
+                      onTap: widget.onOpenRecycleBin!,
+                    ),
+                  MoreMenuItem(label: 'Refresh', onTap: _load),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, c) {
+              final w = c.maxWidth >= 520 ? (c.maxWidth - 12) / 2 : c.maxWidth;
+              return Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  SizedBox(
+                    width: w,
+                    child: KpiLetterTile(
+                      letter: 'P',
+                      label: 'Pending',
+                      value: MoneyUtils.formatBr(_totals['pending_total'] ?? 0),
+                      tone: StatusTone.amber,
+                    ),
+                  ),
+                  SizedBox(
+                    width: w,
+                    child: KpiLetterTile(
+                      letter: 'T',
+                      label: 'Taken',
+                      value: MoneyUtils.formatBr(
+                        _totals['completed_total'] ?? 0,
+                      ),
+                      tone: StatusTone.green,
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, c) {
+              final search = SearchBox(
+                controller: _searchController,
+                hint: 'Search source or description',
+                onChanged: _onSearchChanged,
+                onClear: () {
+                  _searchController.clear();
+                  _load();
+                },
+              );
+              final pills = AppPillBar(
+                items: [
+                  AppPillItem('All', count: _entries.length),
+                  AppPillItem('Pending', count: pendingCount),
+                  AppPillItem(
+                    'Taken',
+                    count: _entries.length - pendingCount,
+                  ),
+                ],
+                selectedIndex: _pill,
+                onSelect: (i) => setState(() => _pill = i),
+              );
+              if (c.maxWidth < 640) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [search, const SizedBox(height: 10), pills],
+                );
+              }
+              return Row(
+                children: [
+                  SizedBox(width: 300, child: search),
+                  const SizedBox(width: 14),
+                  Expanded(child: pills),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 14),
+          if (_isLoading)
+            const Padding(
+              padding: EdgeInsets.all(40),
+              child: Center(child: CupertinoActivityIndicator()),
+            )
+          else if (_error != null)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppDesign.danger),
+              ),
+            )
+          else
+            LinesTable(
+              key: const ValueKey('finance_entries_table'),
+              columns: const [
+                LinesTableColumn('Date', width: 92),
+                LinesTableColumn('Source', flex: 2),
+                LinesTableColumn('Description', flex: 3),
+                LinesTableColumn('Method', width: 62),
+                LinesTableColumn('Amount', width: 120, align: TextAlign.right),
+                LinesTableColumn('Status', width: 80),
+                LinesTableColumn('', width: 40),
+              ],
+              rowCount: visible.length,
+              emptyText: 'No entries',
+              cells: (i) {
+                final e = visible[i];
+                return [
+                  LineTextCell(_formatDate(e.entryDate)),
+                  LineTextCell(e.source),
+                  LineTextCell(e.description ?? '—'),
+                  LineTextCell(_method(e)),
+                  LineAmountCell(
+                    MoneyUtils.formatBr(e.amountMinorUnits),
+                    bold: true,
+                  ),
+                  Align(alignment: Alignment.centerLeft, child: _status(e)),
+                  MoreMenu(items: _rowMenu(e)),
+                ];
+              },
+              phoneRow: (i) {
+                final e = visible[i];
+                return Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            e.source,
+                            style: TextStyle(
+                              color: AppDesign.textStrong,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            [
+                              _formatDate(e.entryDate),
+                              _method(e),
+                              if ((e.description ?? '').isNotEmpty)
+                                e.description!,
+                            ].join(' · '),
+                            style: TextStyle(
+                              color: AppDesign.textMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          _status(e),
+                        ],
+                      ),
+                    ),
                     Text(
-                      MoneyUtils.formatBr(_totals['pending_total'] ?? 0),
+                      MoneyUtils.formatBr(e.amountMinorUnits),
                       style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: AppDesign.blue,
+                        color: AppDesign.textStrong,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
+                    MoreMenu(items: _rowMenu(e)),
                   ],
-                ),
-              ),
+                );
+              },
             ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: GlassCard(
-              padding: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Taken (Completed)',
-                      style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      MoneyUtils.formatBr(_totals['completed_total'] ?? 0),
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildSearch() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-      child: TextField(
-        controller: _searchController,
-        decoration: InputDecoration(
-          hintText: 'Search source or description...',
-          prefixIcon: const Icon(CupertinoIcons.search),
-          isDense: true,
-          suffixIcon: _searchController.text.isEmpty
-              ? null
-              : IconButton(
-                  icon: const Icon(CupertinoIcons.xmark),
-                  onPressed: () {
-                    _searchController.clear();
-                    _load();
-                  },
-                ),
-        ),
-        onChanged: _onSearchChanged,
-        onSubmitted: (_) => _load(),
       ),
     );
   }

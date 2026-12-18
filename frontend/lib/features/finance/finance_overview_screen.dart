@@ -7,7 +7,7 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/app_theme.dart';
 import 'finance_person_screen.dart';
 import 'finance_recycle_bin_screen.dart';
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Owner-only overview of people tracked in the private money area. Cashier
@@ -103,9 +103,7 @@ class FinanceOverviewScreenState extends State<FinanceOverviewScreen> {
   }
 
   void _showError(Object e) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(friendlyError(e))),
-    );
+    showResult(context, ok: false, title: 'Not saved', detail: friendlyError(e));
   }
 
   Future<void> _confirmDelete(Map<String, dynamic> summary) async {
@@ -169,138 +167,223 @@ class FinanceOverviewScreenState extends State<FinanceOverviewScreen> {
     load();
   }
 
+  String? _selectedId;
+
+  Map<String, dynamic>? get _selected {
+    for (final s in _summaries) {
+      if (s['id'] == _selectedId) return s;
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final totalPending = _summaries.fold<int>(
       0,
       (sum, row) => sum + (row['pending_total'] as int? ?? 0),
     );
-
     return Scaffold(
-      backgroundColor: AppDesign.bg,
+      backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
-        title: 'Money Tracking',
+        title: 'Money tracking',
+        showBack: false,
         actions: [
-          RoundIconButton(
-            icon: CupertinoIcons.trash,
-            tooltip: 'Recycle Bin',
-            onTap: _openRecycleBin,
+          TopBarPill(
+            key: const ValueKey('finance_add_person'),
+            icon: CupertinoIcons.person_badge_plus,
+            label: 'Add person',
+            onTap: _showAddPersonDialog,
           ),
-          RoundIconButton(
-            icon: CupertinoIcons.arrow_clockwise,
-            tooltip: 'Refresh',
-            onTap: load,
+          MoreMenu(
+            items: [
+              MoreMenuItem(label: 'Recycle bin', onTap: _openRecycleBin),
+              MoreMenuItem(label: 'Refresh', onTap: load),
+            ],
           ),
         ],
       ),
-      body: AppBackground(
-        child: _isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-            ? Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_error!),
-                    const SizedBox(height: 8),
-                    TextButton(onPressed: load, child: const Text('Retry')),
-                  ],
-                ),
-              )
-            : ListView(
-                padding: const EdgeInsets.all(16),
+      body: _isLoading
+          ? const Center(child: CupertinoActivityIndicator())
+          : _error != null
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  KpiGrid(
-                    children: [
-                      KpiTile(
-                        icon: CupertinoIcons.money_dollar_circle,
-                        label: 'Pending across everyone',
-                        value: MoneyUtils.formatBr(totalPending),
-                        accent: AppDesign.blue,
-                      ),
-                      KpiTile(
-                        icon: CupertinoIcons.person_2,
-                        label: 'People',
-                        value: '${_summaries.length}',
-                        accent: AppDesign.primary,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  if (_summaries.isEmpty)
-                    const EmptyState('No people yet')
-                  else
-                    ..._summaries.map(_buildPersonTile),
+                  Text(_error!, style: TextStyle(color: AppDesign.danger)),
+                  const SizedBox(height: 8),
+                  TextButton(onPressed: load, child: const Text('Retry')),
                 ],
               ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'fab-add-finance-person',
-        onPressed: _showAddPersonDialog,
-        icon: const Icon(CupertinoIcons.person_badge_plus),
-        label: const Text('Add Person'),
-        shape: const StadiumBorder(),
+            )
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 900;
+                final list = _peopleList(totalPending, wide: wide);
+                if (!wide) return list;
+                final selected =
+                    _selected ?? (_summaries.isEmpty ? null : _summaries.first);
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: 320, child: list),
+                    VerticalDivider(width: 1, color: AppDesign.hairline),
+                    Expanded(
+                      child: selected == null
+                          ? const EmptyState('No people yet')
+                          : FinancePersonPanel(
+                              key: ValueKey('finance_panel_${selected['id']}'),
+                              financeRepository: widget.financeRepository,
+                              currentUser: widget.currentUser,
+                              categoryId: selected['id'] as String,
+                              personName: selected['name'] as String,
+                              onRename: () => _showRenameDialog(selected),
+                              onMoveToBin: () => _confirmDelete(selected),
+                              onOpenRecycleBin: _openRecycleBin,
+                              onChanged: () => load(silent: true),
+                            ),
+                    ),
+                  ],
+                );
+              },
+            ),
+    );
+  }
+
+  Widget _peopleList(int totalPending, {required bool wide}) {
+    final selectedId =
+        _selectedId ??
+        (wide && _summaries.isNotEmpty ? _summaries.first['id'] : null);
+    return RefreshIndicator(
+      onRefresh: load,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
+        children: [
+          KpiLetterTile(
+            key: const ValueKey('finance_pending_total'),
+            letter: 'P',
+            label: 'Pending across everyone',
+            value: MoneyUtils.formatBr(totalPending),
+            caption:
+                '${_summaries.length} ${_summaries.length == 1 ? 'person' : 'people'}',
+            tone: StatusTone.amber,
+          ),
+          const SizedBox(height: 14),
+          if (_summaries.isEmpty)
+            const SizedBox(height: 160, child: EmptyState('No people yet'))
+          else
+            for (final s in _summaries)
+              _personCard(s, selected: wide && s['id'] == selectedId),
+        ],
       ),
     );
   }
 
-  Widget _buildPersonTile(Map<String, dynamic> summary) {
+  Widget _personCard(Map<String, dynamic> summary, {required bool selected}) {
     final name = summary['name'] as String;
     final pendingCount = summary['pending_count'] as int? ?? 0;
     final pendingTotal = summary['pending_total'] as int? ?? 0;
-
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: GlassCard(
-        padding: EdgeInsets.zero,
-        child: ListTile(
-          leading: Container(
-            width: 40,
-            height: 40,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: AppDesign.buttonGradient,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: ValueKey('finance_person_${summary['id']}'),
+          borderRadius: BorderRadius.circular(AppDesign.cardRadius),
+          onTap: () => _onPersonTap(summary),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+            decoration: BoxDecoration(
+              color: AppDesign.card,
+              borderRadius: BorderRadius.circular(AppDesign.cardRadius),
+              border: Border.all(
+                color: selected ? AppDesign.accent : AppDesign.cardBorder,
+                width: selected ? 1.5 : 1,
+              ),
+              boxShadow: AppDesign.softCardShadow,
             ),
-            child: Center(
-              child: Text(
-                name.isEmpty ? '?' : name[0].toUpperCase(),
-                style: const TextStyle(
-                  color: AppDesign.onBlue,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 14,
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppDesign.accent.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    name.isEmpty ? '?' : name[0].toUpperCase(),
+                    style: TextStyle(
+                      color: AppDesign.accent,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        style: TextStyle(
+                          color: AppDesign.textStrong,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        pendingCount == 0
+                            ? 'Nothing pending'
+                            : '$pendingCount pending',
+                        style: TextStyle(
+                          color: AppDesign.textMuted,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (pendingTotal > 0)
+                  Text(
+                    MoneyUtils.formatBr(pendingTotal),
+                    style: TextStyle(
+                      color: AppDesign.amountAmber,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
+                  ),
+                MoreMenu(
+                  items: [
+                    MoreMenuItem(
+                      label: 'Rename',
+                      onTap: () => _showRenameDialog(summary),
+                    ),
+                    MoreMenuItem(
+                      label: 'Move to recycle bin',
+                      danger: true,
+                      onTap: () => _confirmDelete(summary),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-          title: Text(
-            name,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          subtitle: Text(
-            pendingCount == 0
-                ? 'No pending entries'
-                : '$pendingCount pending • ${MoneyUtils.formatBr(pendingTotal)}',
-          ),
-          trailing: PopupMenuButton<String>(
-            onSelected: (value) {
-              if (value == 'rename') {
-                _showRenameDialog(summary);
-              } else if (value == 'delete') {
-                _confirmDelete(summary);
-              }
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem(value: 'rename', child: Text('Rename')),
-              PopupMenuItem(
-                value: 'delete',
-                child: Text('Move to recycle bin'),
-              ),
-            ],
-          ),
-          onTap: () => _openPerson(summary),
         ),
       ),
     );
+  }
+
+  void _onPersonTap(Map<String, dynamic> summary) {
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    if (wide) {
+      setState(() => _selectedId = summary['id'] as String);
+    } else {
+      _openPerson(summary);
+    }
   }
 }
 

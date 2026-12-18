@@ -1,30 +1,44 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:uuid/uuid.dart';
 
-import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
-import '../../core/theme/app_design.dart';
-import '../purchasing/purchasing_common.dart';
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
-import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import '../../core/feedback/feedback.dart';
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/print_table.dart';
+import 'package:pdf/widgets.dart' as pw;
 
-/// Customers — the POS customer directory. Every sale is booked against a
-/// record from this list (the checkout picker reads the same repository),
-/// so names, phones and notes are maintained here once instead of being
-/// re-typed at the till. Outstanding balances come from [CreditRepository]
-/// so the directory and the Credit desk can never disagree.
+import '../../core/theme/app_design.dart';
+import '../../core/theme/ui_kit/ui_kit.dart';
+import '../credit/customer_credit_screen.dart';
+
+/// Customers (Round 3, E1, mockup 26): the POS customer directory. Every
+/// sale is booked against a record from this list, so names and phones are
+/// kept here once. Balances come from [CreditRepository], so this list and
+/// the customer credit page can never disagree. Tap a row → the customer's
+/// credit page.
 class CustomersScreen extends StatefulWidget {
   final CreditRepository creditRepository;
   final User currentUser;
   final VoidCallback? onDataChanged;
+  final ShiftRepository? shiftRepository;
+  final BulkOrderRepository? bulkOrders;
+  final SaleRepository? saleRepository;
+
+  /// Credit desk mode: title "Credit" and the "Owes money" pill selected.
+  final bool owesOnly;
 
   const CustomersScreen({
     super.key,
     required this.creditRepository,
     required this.currentUser,
     this.onDataChanged,
+    this.shiftRepository,
+    this.bulkOrders,
+    this.saleRepository,
+    this.owesOnly = false,
   });
 
   @override
@@ -32,18 +46,32 @@ class CustomersScreen extends StatefulWidget {
 }
 
 class _CustomersScreenState extends State<CustomersScreen> {
-  static const _uuid = Uuid();
-
   List<PosCustomer> _customers = const [];
   Map<String, int> _outstanding = const {};
   bool _loading = true;
-  String _search = '';
   String? _error;
+  final TextEditingController _search = TextEditingController();
+  late int _pill = widget.owesOnly ? 1 : 0;
+
+  late final CustomerScreensDeps _deps = CustomerScreensDeps(
+    credit: widget.creditRepository,
+    currentUser: widget.currentUser,
+    shifts: widget.shiftRepository,
+    bulkOrders: widget.bulkOrders,
+    sales: widget.saleRepository,
+    onChanged: widget.onDataChanged,
+  );
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -71,325 +99,309 @@ class _CustomersScreenState extends State<CustomersScreen> {
     }
   }
 
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+  int _owes(PosCustomer c) => _outstanding[c.id] ?? 0;
+
+  List<PosCustomer> get _visible {
+    final q = _search.text.trim().toLowerCase();
+    final list = [
+      for (final c in _customers)
+        if ((_pill == 0 || _owes(c) > 0) &&
+            (q.isEmpty ||
+                c.name.toLowerCase().contains(q) ||
+                (c.phone ?? '').toLowerCase().contains(q) ||
+                c.matchesNumberQuery(q)))
+          c,
+    ];
+    list.sort((a, b) {
+      final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      return byName == 0 ? a.id.compareTo(b.id) : byName;
+    });
+    return list;
+  }
+
+  Future<void> _newCustomer() async {
+    final saved = await showCustomerEditor(
+      context,
+      credit: widget.creditRepository,
+      others: _customers,
+    );
+    if (saved) {
+      widget.onDataChanged?.call();
+      await _load();
+    }
+  }
+
+  Future<void> _open(PosCustomer c) async {
+    await openCustomerCredit(context, customer: c, deps: _deps);
+    if (mounted) await _load();
+  }
+
+  static String _date(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}/'
+      '${d.month.toString().padLeft(2, '0')}/${d.year}';
+
+  Future<pw.Document> _printList() async {
+    final rows = _visible;
+    return buildTablePrint(
+      title: widget.owesOnly ? 'Credit customers' : 'Customers',
+      header: await loadPrintHeader(),
+      headers: const ['No.', 'Customer', 'Phone', 'Number', 'Owes'],
+      rightAligned: const {4},
+      rows: [
+        for (var i = 0; i < rows.length; i++)
+          [
+            '${i + 1}',
+            rows[i].name,
+            rows[i].phone ?? '',
+            rows[i].numberLabel,
+            formatMoney(_owes(rows[i])),
+          ],
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppDesign.bg,
-      appBar: AppTopBar(
-        title: 'Customers',
-        actions: [
-          RoundIconButton(
-            icon: CupertinoIcons.refresh,
-            tooltip: 'Refresh',
-            onTap: _load,
-          ),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(_error!, style: TextStyle(color: AppDesign.danger)),
-              ),
-            )
-          : _customerList(),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _editCustomer,
-        icon: const Icon(CupertinoIcons.person_badge_plus),
-        label: const Text('Customer'),
-        // The theme forces CircleBorder for small FABs; extended FABs need
-        // the stadium shape or the label is clipped into a green circle.
-        shape: const StadiumBorder(),
-      ),
+    final visible = _loading ? const <PosCustomer>[] : _visible;
+    final owedTotal = visible.fold<int>(
+      0,
+      (s, c) => s + (_owes(c) > 0 ? _owes(c) : 0),
     );
-  }
-
-  Widget _customerList() {
-    if (_customers.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(CupertinoIcons.person_2, size: 44, color: AppDesign.textLo),
-              const SizedBox(height: 12),
-              Text(
-                'No customers yet. Add the people who buy from you — the '
-                'POS checkout picks from this list.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+    final owingCount = _customers.where((c) => _owes(c) > 0).length;
+    return Scaffold(
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: widget.owesOnly ? 'Credit' : 'Customers',
+        showBack: false,
+        actions: [
+          TopBarPill(
+            key: const ValueKey('customers_new'),
+            icon: CupertinoIcons.add,
+            label: 'New customer',
+            onTap: _newCustomer,
+          ),
+          MoreMenu(
+            items: [
+              MoreMenuItem(
+                label: 'Print list',
+                onTap: () => printDocument(
+                  context,
+                  _printList,
+                  printFileName(widget.owesOnly ? 'Credit' : 'Customers', ''),
+                ),
               ),
+              MoreMenuItem(label: 'Refresh', onTap: _load),
             ],
           ),
-        ),
-      );
-    }
-    final query = _search.trim().toLowerCase();
-    final sorted =
-        [
-          for (final c in _customers)
-            if (query.isEmpty ||
-                c.name.toLowerCase().contains(query) ||
-                (c.phone ?? '').toLowerCase().contains(query) ||
-                c.matchesNumberQuery(query))
-              c,
-        ]..sort((a, b) {
-          final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
-          return byName == 0 ? a.id.compareTo(b.id) : byName;
-        });
-    const minWidth = 620.0;
-    TextStyle headerStyle = TextStyle(
-      color: AppDesign.textLo,
-      fontSize: 11,
-      fontWeight: FontWeight.w700,
-    );
-    Widget cell(String text, {double? width, TextStyle? style}) => SizedBox(
-      width: width,
-      child: Text(
-        text,
-        style: style ?? TextStyle(color: AppDesign.textHi, fontSize: 13),
+        ],
       ),
-    );
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
-      scrollDirection: Axis.vertical,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: TextField(
-              onChanged: (value) => setState(() => _search = value),
-              decoration: purchasingInputDecoration(
-                'Search by number, name or phone',
-              ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+          children: [
+            LayoutBuilder(
+              builder: (context, c) {
+                final search = SearchBox(
+                  controller: _search,
+                  hint: 'Search by number, name or phone',
+                  onChanged: (_) => setState(() {}),
+                  onClear: () => setState(_search.clear),
+                );
+                final pills = AppPillBar(
+                  key: const ValueKey('customers_pills'),
+                  items: [
+                    AppPillItem('All', count: _customers.length),
+                    AppPillItem('Owes money', count: owingCount),
+                  ],
+                  selectedIndex: _pill,
+                  onSelect: (i) => setState(() => _pill = i),
+                );
+                if (c.maxWidth < 640) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [search, const SizedBox(height: 10), pills],
+                  );
+                }
+                return Row(
+                  children: [
+                    SizedBox(width: 340, child: search),
+                    const SizedBox(width: 14),
+                    Expanded(child: pills),
+                  ],
+                );
+              },
             ),
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: minWidth,
-              child: Column(
+            const SizedBox(height: 10),
+            Text.rich(
+              TextSpan(
                 children: [
-                  Container(
-                    color: AppDesign.cardSoft,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        cell('No.', width: 55, style: headerStyle),
-                        cell('Name and phone', width: 270, style: headerStyle),
-                        cell('Date added', width: 150, style: headerStyle),
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: Text('Owes', style: headerStyle),
-                          ),
-                        ),
-                      ],
+                  TextSpan(
+                    text:
+                        '${visible.length} customer'
+                        '${visible.length == 1 ? '' : 's'}',
+                  ),
+                  const TextSpan(text: '   ·   Owed to you  '),
+                  TextSpan(
+                    text: formatMoney(owedTotal),
+                    style: TextStyle(
+                      color: owedTotal > 0
+                          ? AppDesign.amountRed
+                          : AppDesign.textMuted,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  for (var i = 0; i < sorted.length; i++)
-                    InkWell(
-                      onTap: () => _editCustomer(sorted[i]),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: i.isEven ? AppDesign.card : AppDesign.bg,
-                          border: Border(
-                            bottom: BorderSide(color: AppDesign.stroke),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            cell(sorted[i].numberLabel, width: 55),
-                            SizedBox(
-                              width: 270,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    sorted[i].name,
-                                    style: TextStyle(
-                                      color: AppDesign.primary,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  if (sorted[i].phone != null)
-                                    Text(
-                                      sorted[i].phone!,
-                                      style: TextStyle(
-                                        color: AppDesign.textHi,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            cell(
-                              '${sorted[i].createdAt.day.toString().padLeft(2, '0')}/${sorted[i].createdAt.month.toString().padLeft(2, '0')}/${sorted[i].createdAt.year}',
-                              width: 150,
-                            ),
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.centerRight,
-                                child: (_outstanding[sorted[i].id] ?? 0) > 0
-                                    ? Text(
-                                        MoneyUtils.formatBr(
-                                          _outstanding[sorted[i].id]!,
-                                        ),
-                                        style: TextStyle(
-                                          color: AppDesign.danger,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      )
-                                    : const SizedBox.shrink(),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                 ],
               ),
+              key: const ValueKey('customers_summary'),
+              style: TextStyle(color: AppDesign.textMuted, fontSize: 13),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Add or edit a customer. [existing] null opens the create dialog.
-  Future<void> _editCustomer([PosCustomer? existing]) async {
-    final nameController = TextEditingController(text: existing?.name ?? '');
-    final phoneController = TextEditingController(text: existing?.phone ?? '');
-    final notesController = TextEditingController(text: existing?.notes ?? '');
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(existing == null ? 'New customer' : 'Edit customer'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              autofocus: existing == null,
-              decoration: purchasingInputDecoration('Name'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: phoneController,
-              decoration: purchasingInputDecoration('Phone (optional)'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: notesController,
-              decoration: purchasingInputDecoration('Notes (optional)'),
-            ),
+            const SizedBox(height: 12),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.all(40),
+                child: Center(child: CupertinoActivityIndicator()),
+              )
+            else if (_error != null)
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppDesign.danger),
+                ),
+              )
+            else
+              _table(visible),
           ],
         ),
-        actions: [
-          if (existing != null && widget.currentUser.role == 'OWNER')
-            TextButton(
-              onPressed: () {
-                Navigator.of(dialogContext).pop(false);
-                _deleteCustomer(existing);
-              },
-              child: Text('Remove', style: TextStyle(color: AppDesign.danger)),
-            ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
-    final name = nameController.text.trim();
-    final phone = phoneController.text.trim();
-    final notes = notesController.text.trim();
-    nameController.dispose();
-    phoneController.dispose();
-    notesController.dispose();
-    if (saved != true || !mounted) return;
-    if (name.isEmpty) {
-      _showMessage('A customer needs a name.');
-      return;
-    }
-    final duplicate = phone.isEmpty
-        ? null
-        : _customers.where((c) => c.id != existing?.id && c.phone == phone);
-    final warning = duplicate == null || duplicate.isEmpty
-        ? null
-        : 'Phone already belongs to customer '
-              '${duplicate.first.numberLabel} (${duplicate.first.name}).';
-    try {
-      await widget.creditRepository.saveCustomer(
-        PosCustomer(
-          id: existing?.id ?? _uuid.v4(),
-          name: name,
-          phone: phone.isEmpty ? null : phone,
-          notes: notes.isEmpty ? null : notes,
-          createdAt: existing?.createdAt ?? DateTime.now(),
-          updatedAt: DateTime.now(),
-        ),
-      );
-      await _load();
-      widget.onDataChanged?.call();
-      if (warning != null) _showMessage(warning);
-    } catch (e) {
-      _showMessage(friendlyError(e));
-    }
   }
 
-  Future<void> _deleteCustomer(PosCustomer customer) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Remove ${customer.name}?'),
-        content: const Text(
-          'The customer is hidden from the directory and the POS picker. '
-          'Their sales and repayments are preserved.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Remove'),
-          ),
-        ],
+  Widget _avatar(PosCustomer c) => Container(
+    width: 32,
+    height: 32,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      color: AppDesign.accent.withValues(alpha: 0.12),
+      shape: BoxShape.circle,
+    ),
+    child: Text(
+      c.name.trim().isEmpty ? '?' : c.name.trim()[0].toUpperCase(),
+      style: TextStyle(
+        color: AppDesign.accent,
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+  );
+
+  Widget _owesText(PosCustomer c) {
+    final owes = _owes(c);
+    return Text(
+      formatMoney(owes > 0 ? owes : 0),
+      textAlign: TextAlign.right,
+      style: TextStyle(
+        color: owes > 0 ? AppDesign.amountRed : AppDesign.textMuted,
+        fontSize: 13,
+        fontWeight: owes > 0 ? FontWeight.w700 : FontWeight.w500,
+        fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
-    if (confirmed != true || !mounted) return;
-    try {
-      await widget.creditRepository.deleteCustomer(
-        customer.id,
-        actorUserId: widget.currentUser.id,
-      );
-      await _load();
-      widget.onDataChanged?.call();
-    } catch (e) {
-      _showMessage(friendlyError(e));
-    }
+  }
+
+  Widget _numberText(PosCustomer c) => Text(
+    c.numberLabel,
+    style: TextStyle(
+      color: AppDesign.blue,
+      fontSize: 13,
+      fontWeight: FontWeight.w600,
+    ),
+  );
+
+  Widget _table(List<PosCustomer> rows) {
+    return LinesTable(
+      key: const ValueKey('customers_table'),
+      columns: const [
+        LinesTableColumn('Customer', flex: 4),
+        LinesTableColumn('Number', width: 90),
+        LinesTableColumn('Owes', width: 140, align: TextAlign.right),
+        LinesTableColumn('Date added', width: 110, align: TextAlign.right),
+      ],
+      rowCount: rows.length,
+      emptyText: _pill == 1 ? 'Nobody owes money' : 'No customers yet',
+      cells: (i) {
+        final c = rows[i];
+        return [
+          InkWell(
+            key: ValueKey('customer_row_${c.id}'),
+            onTap: () => _open(c),
+            child: Row(
+              children: [
+                _avatar(c),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: LineItemCell(c.name, sub: c.phone ?? ''),
+                ),
+              ],
+            ),
+          ),
+          _numberText(c),
+          _owesText(c),
+          Text(
+            _date(c.createdAt),
+            textAlign: TextAlign.right,
+            style: TextStyle(color: AppDesign.textMuted, fontSize: 12),
+          ),
+        ];
+      },
+      phoneRow: (i) {
+        final c = rows[i];
+        return InkWell(
+          key: ValueKey('customer_row_${c.id}'),
+          onTap: () => _open(c),
+          child: Row(
+            children: [
+              _avatar(c),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      c.name,
+                      style: TextStyle(
+                        color: AppDesign.textStrong,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        _numberText(c),
+                        if ((c.phone ?? '').isNotEmpty)
+                          Text(
+                            c.phone!,
+                            style: TextStyle(
+                              color: AppDesign.textMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              _owesText(c),
+            ],
+          ),
+        );
+      },
+    );
   }
 }

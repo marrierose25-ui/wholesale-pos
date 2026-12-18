@@ -1,0 +1,867 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:uuid/uuid.dart';
+
+import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
+import 'package:pos_core/pos_core.dart';
+
+import '../../core/feedback/feedback.dart';
+import '../../core/history/history.dart';
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/templates/credit_statement_print.dart';
+import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
+import '../../core/theme/ui_kit/ui_kit.dart';
+import '../../core/utils/date_formatter.dart';
+import '../bulk_orders/bulk_order_editor_screen.dart';
+import '../bulk_orders/bulk_orders_screen.dart';
+import '../sales/history/sale_history_source.dart';
+import '../sales/history/sale_preview_screen.dart';
+
+/// Everything the customer pages need, built once by the shell.
+class CustomerScreensDeps {
+  final CreditRepository credit;
+  final User currentUser;
+  final ShiftRepository? shifts;
+  final BulkOrderRepository? bulkOrders;
+  final SaleRepository? sales;
+  final VoidCallback? onChanged;
+
+  const CustomerScreensDeps({
+    required this.credit,
+    required this.currentUser,
+    this.shifts,
+    this.bulkOrders,
+    this.sales,
+    this.onChanged,
+  });
+
+  bool get isOwner => currentUser.role == 'OWNER';
+}
+
+/// Opens one customer's credit page.
+Future<void> openCustomerCredit(
+  BuildContext context, {
+  required PosCustomer customer,
+  required CustomerScreensDeps deps,
+}) {
+  return Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => CustomerCreditScreen(customer: customer, deps: deps),
+    ),
+  );
+}
+
+/// Customer credit page (Round 3, E2, mockup 27): the customer's name and
+/// number on top, Print statement, Record repayment, ⋮ Edit / Remove; KPI
+/// tiles Loaned / Repaid / Still owes; then history cards for credit sales,
+/// bulk orders and repayments under one segmented control and a period.
+class CustomerCreditScreen extends StatefulWidget {
+  final PosCustomer customer;
+  final CustomerScreensDeps deps;
+
+  const CustomerCreditScreen({
+    super.key,
+    required this.customer,
+    required this.deps,
+  });
+
+  @override
+  State<CustomerCreditScreen> createState() => _CustomerCreditScreenState();
+}
+
+class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
+  static const _uuid = Uuid();
+
+  final PeriodController _period = PeriodController.allTime();
+  late PosCustomer _customer = widget.customer;
+  int _outstanding = 0;
+  int _repaidAll = 0;
+  List<CreditRepayment> _repayments = const [];
+  List<BulkOrder> _bulk = const [];
+  List<Sale> _sales = const [];
+  int _tab = 0;
+  bool _loading = true;
+  String? _error;
+
+  CustomerScreensDeps get _deps => widget.deps;
+
+  late final SaleScreensDeps? _saleDeps = _deps.sales == null
+      ? null
+      : SaleScreensDeps(
+          sales: _deps.sales!,
+          currentUser: _deps.currentUser,
+          credit: _deps.credit,
+          onChanged: _deps.onChanged,
+        );
+
+  @override
+  void initState() {
+    super.initState();
+    _period.addListener(_load);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _period.removeListener(_load);
+    _period.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final id = _customer.id;
+    try {
+      final credits = await _deps.credit.listCustomerCredits();
+      final repayments = await _deps.credit.listRepayments(customerId: id);
+      final bulkRepo = _deps.bulkOrders;
+      final bulk = bulkRepo == null
+          ? const <BulkOrder>[]
+          : [
+              for (final o in await bulkRepo.list())
+                if (o.customerId == id && o.isChecked && !o.isCancelled) o,
+            ];
+      final salesRepo = _deps.sales;
+      final sales = salesRepo == null
+          ? const <Sale>[]
+          : [
+              for (final s in await salesRepo.getSales(
+                userId: _deps.currentUser.id,
+                period: _period.range,
+              ))
+                if (s.customerId == id && s.loanMinorUnits > 0) s,
+            ];
+      if (!mounted) return;
+      final credit = credits.where((c) => c.customer.id == id).firstOrNull;
+      setState(() {
+        if (credit != null) _customer = credit.customer;
+        _outstanding = credit?.outstandingMinorUnits ?? 0;
+        _repaidAll = repayments.fold<int>(0, (s, r) => s + r.totalMinorUnits);
+        _repayments = repayments;
+        _bulk = bulk;
+        _sales = sales;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = friendlyError(e);
+      });
+    }
+  }
+
+  bool _inPeriod(DateTime t) {
+    final r = _period.range;
+    return !t.isBefore(r.start) && t.isBefore(r.end);
+  }
+
+  // -- Cards ---------------------------------------------------------------
+
+  static const Color _debtTint = Color(0xFFFFF4E0);
+  static const Color _repayTint = Color(0xFFE8F6EE);
+
+  HistoryEntry _saleEntry(Sale s) {
+    final base = SaleHistorySource.entryFor(s, _customer);
+    return HistoryEntry(
+      id: 'sale:${s.id}',
+      partyName: base.partyName,
+      partyInitial: base.partyInitial,
+      partySub: base.partySub,
+      docNo: base.docNo,
+      time: base.time,
+      lines: base.lines,
+      chips: [
+        StatusChipData(
+          'Left on credit ${formatMoney(s.loanMinorUnits)}',
+          tone: StatusTone.amber,
+        ),
+        ...base.chips.where((c) => c.tone != StatusTone.green),
+      ],
+      totalMinor: base.totalMinor,
+      totalTone: base.totalTone,
+      voidNote: base.voidNote,
+      headerTint: _debtTint,
+      searchText: base.searchText,
+      day: base.day,
+    );
+  }
+
+  HistoryEntry _bulkEntry(BulkOrder o) {
+    final base = BulkOrderHistorySource.entryFor(o, _customer);
+    final unpaid = o.itemsBalance;
+    return HistoryEntry(
+      id: 'bulk:${o.id}',
+      partyName: base.partyName,
+      partyInitial: base.partyInitial,
+      partySub: base.partySub,
+      docNo: base.docNo,
+      time: base.time,
+      lines: base.lines,
+      chips: [
+        if (unpaid > 0)
+          StatusChipData(
+            'Unpaid ${formatMoney(unpaid)}',
+            tone: StatusTone.amber,
+          )
+        else
+          const StatusChipData('Paid', tone: StatusTone.green),
+      ],
+      totalMinor: base.totalMinor,
+      totalTone: unpaid > 0 ? HistoryTotalTone.amber : HistoryTotalTone.green,
+      headerTint: _debtTint,
+      searchText: base.searchText,
+      day: base.day,
+      progress: base.progress,
+      progressLabel: base.progressLabel,
+    );
+  }
+
+  HistoryEntry _repaymentEntry(CreditRepayment r) {
+    final time = toAddisAbabaTime(r.createdAt);
+    final methods = [
+      if (r.cashMinorUnits > 0) 'Cash',
+      if (r.bankMinorUnits > 0) 'Bank',
+    ];
+    return HistoryEntry(
+      id: 'repay:${r.id}',
+      partyName: 'Repayment',
+      partyInitial: 'R',
+      partySub: (r.note ?? '').trim(),
+      docNo: 'R-${r.id.substring(0, r.id.length < 6 ? r.id.length : 6).toUpperCase()}',
+      time: time,
+      lines: [
+        if (r.cashMinorUnits > 0)
+          HistoryLine(label: 'Cash', qtyText: '', amountMinor: r.cashMinorUnits),
+        if (r.bankMinorUnits > 0)
+          HistoryLine(label: 'Bank', qtyText: '', amountMinor: r.bankMinorUnits),
+      ],
+      chips: [
+        StatusChipData(
+          methods.isEmpty ? 'Cash' : methods.join(' + '),
+          tone: StatusTone.green,
+        ),
+      ],
+      totalMinor: r.totalMinorUnits,
+      headerTint: _repayTint,
+      searchText: ['repayment', r.note ?? '', ...methods].join(' ').toLowerCase(),
+      day: DateTime(time.year, time.month, time.day),
+    );
+  }
+
+  List<HistoryEntry> _entries() {
+    final sales = [for (final s in _sales) _saleEntry(s)];
+    final bulk = [
+      for (final o in _bulk)
+        if (_inPeriod(o.checkedAt ?? o.createdAt)) _bulkEntry(o),
+    ];
+    final repay = [
+      for (final r in _repayments)
+        if (_inPeriod(r.createdAt)) _repaymentEntry(r),
+    ];
+    final list = switch (_tab) {
+      1 => sales,
+      2 => bulk,
+      3 => repay,
+      _ => [...sales, ...bulk, ...repay],
+    };
+    list.sort((a, b) => b.time.compareTo(a.time));
+    return list;
+  }
+
+  Future<void> _open(HistoryEntry e) async {
+    final colon = e.id.indexOf(':');
+    final kind = e.id.substring(0, colon);
+    final id = e.id.substring(colon + 1);
+    if (kind == 'sale' && _saleDeps != null) {
+      final sale = _sales.where((s) => s.id == id).firstOrNull;
+      if (sale == null) return;
+      await openSalePreview(context, sale: sale, deps: _saleDeps);
+    } else if (kind == 'bulk' && _deps.bulkOrders != null) {
+      final order = _bulk.where((o) => o.id == id).firstOrNull;
+      if (order == null) return;
+      final changed = await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
+          builder: (_) => BulkOrderEditorScreen(
+            repository: _deps.bulkOrders!,
+            creditRepository: _deps.credit,
+            currentUser: _deps.currentUser,
+            order: order,
+          ),
+        ),
+      );
+      if (changed == true) _deps.onChanged?.call();
+    } else {
+      return;
+    }
+    if (mounted) await _load();
+  }
+
+  // -- Actions -------------------------------------------------------------
+
+  Future<void> _recordRepayment() async {
+    if (_outstanding <= 0) {
+      await showResult(
+        context,
+        ok: false,
+        title: 'Nothing to collect',
+        detail: '${_customer.name} does not owe anything.',
+      );
+      return;
+    }
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _RepaymentDialog(
+        customer: _customer,
+        outstanding: _outstanding,
+        onSave: (cash, bank, note) async {
+          String? shiftId;
+          final shifts = _deps.shifts;
+          if (shifts != null) {
+            final shift = await shifts.getActiveShift(
+              userId: _deps.currentUser.id,
+            );
+            shiftId = shift?.id;
+          }
+          await _deps.credit.recordRepayment(
+            id: _uuid.v4(),
+            customerId: _customer.id,
+            cashMinorUnits: cash,
+            bankMinorUnits: bank,
+            note: note.isEmpty ? null : note,
+            shiftId: shiftId,
+            createdBy: _deps.currentUser.id,
+            createdAt: DateTime.now(),
+          );
+        },
+      ),
+    );
+    if (saved == true) {
+      _deps.onChanged?.call();
+      await _load();
+    }
+  }
+
+  Future<void> _editCustomer() async {
+    final saved = await showCustomerEditor(
+      context,
+      credit: _deps.credit,
+      existing: _customer,
+    );
+    if (saved) {
+      _deps.onChanged?.call();
+      await _load();
+    }
+  }
+
+  Future<void> _removeCustomer() async {
+    if (_outstanding > 0) {
+      await showResult(
+        context,
+        ok: false,
+        title: 'Cannot remove',
+        detail:
+            '${_customer.name} still owes ${formatMoney(_outstanding)}. '
+            'Collect the balance first.',
+      );
+      return;
+    }
+    final ok = await confirmAction(
+      context,
+      title: 'Remove ${_customer.name}?',
+      message:
+          'The customer is hidden from the list and the POS picker. '
+          'Their sales and repayments are kept.',
+      confirmLabel: 'Remove',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    final done = await runAction<bool>(
+      context,
+      action: () async {
+        await _deps.credit.deleteCustomer(
+          _customer.id,
+          actorUserId: _deps.currentUser.id,
+        );
+        return true;
+      },
+      successTitle: 'Customer removed',
+      failTitle: 'Not removed',
+    );
+    if (done != true) return;
+    _deps.onChanged?.call();
+    if (mounted) Navigator.of(context).maybePop();
+  }
+
+  Future<pw.Document> _statement() async {
+    final bulkAll = _deps.bulkOrders == null
+        ? const <BulkOrder>[]
+        : [
+            for (final o in await _deps.bulkOrders!.list())
+              if (o.customerId == _customer.id) o,
+          ];
+    return buildCreditStatementPrint(
+      model: CreditStatementModel.fromCustomer(
+        credit: CustomerCredit(
+          customer: _customer,
+          outstandingMinorUnits: _outstanding,
+        ),
+        repayments: _repayments,
+        bulkOrders: bulkAll,
+      ),
+      header: await loadPrintHeader(),
+    );
+  }
+
+  // -- Build ---------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    final phone = (_customer.phone ?? '').trim();
+    return Scaffold(
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: _customer.name,
+        chips: [
+          StatusChip(_customer.numberLabel, tone: StatusTone.blue),
+          if (phone.isNotEmpty) StatusChip(phone),
+        ],
+        actions: [
+          PrintActions(
+            tooltip: 'Print statement',
+            fileName: printFileName('CreditStatement', _customer.numberLabel),
+            buildDocument: _statement,
+          ),
+          BusyButton(
+            key: const ValueKey('credit_record_repayment'),
+            label: 'Record repayment',
+            onPressed: _recordRepayment,
+          ),
+          MoreMenu(
+            items: [
+              MoreMenuItem(label: 'Edit customer', onTap: _editCustomer),
+              if (_deps.isOwner)
+                MoreMenuItem(
+                  label: 'Remove customer',
+                  danger: true,
+                  onTap: _removeCustomer,
+                ),
+            ],
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
+          children: [
+            _kpis(),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                AppSegmented(
+                  key: const ValueKey('customer_credit_tabs'),
+                  tabs: const ['All', 'Credit sales', 'Bulk orders', 'Repayments'],
+                  selectedIndex: _tab,
+                  onSelect: (i) => setState(() => _tab = i),
+                ),
+                PeriodButton(controller: _period),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.all(40),
+                child: Center(child: CupertinoActivityIndicator()),
+              )
+            else if (_error != null)
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppDesign.danger),
+                ),
+              )
+            else
+              HistoryEntryGrid(
+                entries: _entries(),
+                onOpen: _open,
+                emptyText: 'Nothing in this period',
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _kpis() {
+    final tiles = [
+      KpiLetterTile(
+        letter: 'L',
+        label: 'Loaned',
+        value: formatMoney(_outstanding + _repaidAll),
+        tone: StatusTone.amber,
+      ),
+      KpiLetterTile(
+        letter: 'R',
+        label: 'Repaid',
+        value: formatMoney(_repaidAll),
+        tone: StatusTone.green,
+        valueColor: AppDesign.amountGreen,
+      ),
+      DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppDesign.cardRadius + 2),
+          border: Border.all(
+            color: _outstanding > 0
+                ? AppDesign.amountRed.withValues(alpha: 0.55)
+                : Colors.transparent,
+            width: 1.5,
+          ),
+        ),
+        child: KpiLetterTile(
+          key: const ValueKey('customer_still_owes'),
+          letter: 'O',
+          label: 'Still owes',
+          value: formatMoney(_outstanding),
+          tone: _outstanding > 0 ? StatusTone.red : StatusTone.grey,
+          valueColor: _outstanding > 0 ? AppDesign.amountRed : null,
+        ),
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, c) {
+        final columns = c.maxWidth >= 640 ? 3 : 1;
+        const gap = 12.0;
+        final w = (c.maxWidth - gap * (columns - 1)) / columns;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [for (final t in tiles) SizedBox(width: w, child: t)],
+        );
+      },
+    );
+  }
+}
+
+/// Cash + bank repayment dialog. Never lets the total pass the balance.
+class _RepaymentDialog extends StatefulWidget {
+  final PosCustomer customer;
+  final int outstanding;
+  final Future<void> Function(int cash, int bank, String note) onSave;
+
+  const _RepaymentDialog({
+    required this.customer,
+    required this.outstanding,
+    required this.onSave,
+  });
+
+  @override
+  State<_RepaymentDialog> createState() => _RepaymentDialogState();
+}
+
+class _RepaymentDialogState extends State<_RepaymentDialog> {
+  final _cash = TextEditingController();
+  final _bank = TextEditingController();
+  final _note = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _cash.dispose();
+    _bank.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  int? _amount(TextEditingController c) {
+    final t = c.text.trim();
+    if (t.isEmpty) return 0;
+    return MoneyUtils.stringToMinorUnits(t);
+  }
+
+  Future<void> _trySave() async {
+    final cash = _amount(_cash);
+    final bank = _amount(_bank);
+    if (cash == null || bank == null || cash < 0 || bank < 0) {
+      setState(() => _error = 'Enter a valid amount.');
+      return;
+    }
+    if (cash + bank <= 0) {
+      setState(() => _error = 'Enter a repayment amount greater than zero.');
+      return;
+    }
+    if (cash + bank > widget.outstanding) {
+      setState(
+        () => _error =
+            'The balance is only ${formatMoney(widget.outstanding)}.',
+      );
+      return;
+    }
+    final navigator = Navigator.of(context);
+    try {
+      await widget.onSave(cash, bank, _note.text.trim());
+    } catch (e) {
+      if (mounted) {
+        await showResult(
+          context,
+          ok: false,
+          title: 'Repayment not saved',
+          detail: friendlyError(e),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    await showResult(
+      context,
+      ok: true,
+      title: 'Repayment saved',
+      detail: '${widget.customer.name} · ${formatMoney(cash + bank)}',
+    );
+    navigator.pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return KitDialog(
+      title: 'Record repayment',
+      badge: StatusChip(
+        'Owes ${formatMoney(widget.outstanding)}',
+        tone: StatusTone.red,
+      ),
+      body: [
+        Text(
+          widget.customer.name,
+          style: TextStyle(
+            color: AppDesign.textStrong,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const KitLabel('Cash'),
+                  KitTextField(
+                    fieldKey: const ValueKey('repay_cash'),
+                    controller: _cash,
+                    hint: '0.00',
+                    numeric: true,
+                    onChanged: (_) => setState(() => _error = null),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const KitLabel('Bank'),
+                  KitTextField(
+                    fieldKey: const ValueKey('repay_bank'),
+                    controller: _bank,
+                    hint: '0.00',
+                    numeric: true,
+                    onChanged: (_) => setState(() => _error = null),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        const KitLabel('Note (optional)'),
+        KitTextField(controller: _note, hint: 'Note'),
+        if (_error != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            _error!,
+            style: TextStyle(color: AppDesign.amountRed, fontSize: 12),
+          ),
+        ],
+      ],
+      actions: [
+        BusyButton(
+          label: 'Cancel',
+          style: BusyButtonStyle.outline,
+          onPressed: () async => Navigator.of(context).pop(false),
+        ),
+        BusyButton(
+          key: const ValueKey('repay_save'),
+          label: 'Save repayment',
+          onPressed: _trySave,
+        ),
+      ],
+    );
+  }
+}
+
+/// Add or edit a customer (name, phone, notes) with the duplicate-phone
+/// warning. Returns true when something was saved.
+Future<bool> showCustomerEditor(
+  BuildContext context, {
+  required CreditRepository credit,
+  PosCustomer? existing,
+  List<PosCustomer> others = const [],
+}) async {
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (_) => _CustomerEditorDialog(
+      credit: credit,
+      existing: existing,
+      others: others,
+    ),
+  );
+  return saved == true;
+}
+
+class _CustomerEditorDialog extends StatefulWidget {
+  final CreditRepository credit;
+  final PosCustomer? existing;
+  final List<PosCustomer> others;
+
+  const _CustomerEditorDialog({
+    required this.credit,
+    required this.existing,
+    required this.others,
+  });
+
+  @override
+  State<_CustomerEditorDialog> createState() => _CustomerEditorDialogState();
+}
+
+class _CustomerEditorDialogState extends State<_CustomerEditorDialog> {
+  static const _uuid = Uuid();
+  late final _name = TextEditingController(text: widget.existing?.name ?? '');
+  late final _phone = TextEditingController(
+    text: widget.existing?.phone ?? '',
+  );
+  late final _notes = TextEditingController(
+    text: widget.existing?.notes ?? '',
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _phone.dispose();
+    _notes.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final name = _name.text.trim();
+    final phone = _phone.text.trim();
+    final notes = _notes.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'A customer needs a name.');
+      return;
+    }
+    final existing = widget.existing;
+    final duplicate = phone.isEmpty
+        ? null
+        : widget.others
+              .where((c) => c.id != existing?.id && c.phone == phone)
+              .firstOrNull;
+    final navigator = Navigator.of(context);
+    try {
+      await widget.credit.saveCustomer(
+        PosCustomer(
+          id: existing?.id ?? _uuid.v4(),
+          name: name,
+          phone: phone.isEmpty ? null : phone,
+          notes: notes.isEmpty ? null : notes,
+          customerNo: existing?.customerNo,
+          createdAt: existing?.createdAt ?? DateTime.now(),
+          updatedAt: DateTime.now(),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        await showResult(
+          context,
+          ok: false,
+          title: 'Customer not saved',
+          detail: friendlyError(e),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    await showResult(
+      context,
+      ok: true,
+      title: existing == null ? 'Customer added' : 'Customer saved',
+      detail: duplicate == null
+          ? name
+          : 'Phone also belongs to ${duplicate.numberLabel} '
+                '(${duplicate.name}).',
+    );
+    navigator.pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return KitDialog(
+      title: widget.existing == null ? 'New customer' : 'Edit customer',
+      badge: widget.existing == null
+          ? null
+          : StatusChip(widget.existing!.numberLabel, tone: StatusTone.blue),
+      body: [
+        const KitLabel('Name'),
+        KitTextField(
+          fieldKey: const ValueKey('customer_name'),
+          controller: _name,
+          hint: 'Customer name',
+          onChanged: (_) => setState(() => _error = null),
+        ),
+        const SizedBox(height: 10),
+        const KitLabel('Phone (optional)'),
+        KitTextField(
+          fieldKey: const ValueKey('customer_phone'),
+          controller: _phone,
+          hint: '09…',
+        ),
+        const SizedBox(height: 10),
+        const KitLabel('Notes (optional)'),
+        KitTextField(controller: _notes, hint: 'Notes'),
+        if (_error != null) ...[
+          const SizedBox(height: 10),
+          Text(
+            _error!,
+            style: TextStyle(color: AppDesign.amountRed, fontSize: 12),
+          ),
+        ],
+      ],
+      actions: [
+        BusyButton(
+          label: 'Cancel',
+          style: BusyButtonStyle.outline,
+          onPressed: () async => Navigator.of(context).pop(false),
+        ),
+        BusyButton(
+          key: const ValueKey('customer_save'),
+          label: 'Save',
+          onPressed: _save,
+        ),
+      ],
+    );
+  }
+}

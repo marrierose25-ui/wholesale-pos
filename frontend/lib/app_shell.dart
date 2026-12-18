@@ -666,6 +666,7 @@ class _MainScaffoldState extends State<MainScaffold>
             currentUser: user,
             onDataChanged: _refreshDataScreens,
             bulkOrders: backend.bulkOrders,
+            saleRepository: backend.sales,
           ),
         ),
       );
@@ -680,6 +681,9 @@ class _MainScaffoldState extends State<MainScaffold>
             creditRepository: credit,
             currentUser: user,
             onDataChanged: _refreshDataScreens,
+            shiftRepository: backend.shifts,
+            bulkOrders: backend.bulkOrders,
+            saleRepository: backend.sales,
           ),
         ),
       );

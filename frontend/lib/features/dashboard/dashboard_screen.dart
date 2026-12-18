@@ -11,6 +11,7 @@ import '../../core/theme/data_kit/data_kit.dart';
 import 'sales_by_day_screen.dart';
 
 import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Dashboard (Task 3.2) — the data-screen kit from Task 3.1 over the
 /// reporting contract: KPI grid, a compact revenue/profit bar chart and the
@@ -74,12 +75,13 @@ class DashboardScreenState extends State<DashboardScreen> {
   Map<String, int> _stats = {};
   Map<String, int> _prevStats = {};
   ProfitSummary? _profit;
+  ProfitSummary? _prevProfit;
+  late Future<List<BulkOrder>> _bulkFuture;
   InventoryValue? _inventoryValue;
   late Future<List<WaitingPickupOrder>> _waitingPickupsFuture;
   List<ItemProfit> _topProfit = const [];
   List<Map<String, dynamic>> _topSales = const [];
   List<DataBarPoint> _revenueBars = const [];
-  List<DataBarPoint>? _profitOverlay;
   bool _isLoading = true;
   String? _error;
 
@@ -96,6 +98,7 @@ class DashboardScreenState extends State<DashboardScreen> {
     super.initState();
     _waitingPickupsFuture =
         widget.pickupRepository?.listWaiting() ?? Future.value(const []);
+    _bulkFuture = widget.bulkOrderRepository?.list() ?? Future.value(const []);
     _periodController.addListener(_onPeriodChanged);
     loadDashboard();
     _midnightWatcher = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -232,10 +235,10 @@ class DashboardScreenState extends State<DashboardScreen> {
 
       final canCosts = _canSeeCosts;
       ProfitSummary? profit;
+      ProfitSummary? prevProfit;
       InventoryValue? inventoryValue;
       List<ItemProfit> topProfit = const [];
       List<Map<String, dynamic>> topSales = const [];
-      List<DataBarPoint>? overlay;
 
       if (canCosts) {
         final reporting = widget.reporting!;
@@ -247,6 +250,15 @@ class DashboardScreenState extends State<DashboardScreen> {
           );
         } catch (_) {
           profit = null;
+        }
+        try {
+          prevProfit = await reporting.profitSummary(
+            from: previousRange.start,
+            to: previousRange.end,
+            userId: user.id,
+          );
+        } catch (_) {
+          prevProfit = null;
         }
         try {
           inventoryValue = await reporting.inventoryValue(userId: user.id);
@@ -264,26 +276,6 @@ class DashboardScreenState extends State<DashboardScreen> {
         } catch (_) {
           topProfit = const [];
         }
-        try {
-          final days = await reporting.profitByDay(
-            from: chartRange.start,
-            to: chartRange.end,
-            userId: user.id,
-          );
-          final byDay = {
-            for (final d in days)
-              DateTime(d.day.year, d.day.month, d.day.day): d,
-          };
-          overlay = [
-            for (final bar in bars)
-              DataBarPoint(
-                day: bar.day,
-                valueMinor: byDay[bar.day]?.grossProfitMinor ?? 0,
-              ),
-          ];
-        } catch (_) {
-          overlay = null;
-        }
       } else {
         try {
           topSales = await _productSummaryFor(range);
@@ -297,11 +289,15 @@ class DashboardScreenState extends State<DashboardScreen> {
         _stats = stats;
         _prevStats = prevStats;
         _profit = profit;
+        _prevProfit = prevProfit;
+        _waitingPickupsFuture =
+            widget.pickupRepository?.listWaiting() ?? Future.value(const []);
+        _bulkFuture =
+            widget.bulkOrderRepository?.list() ?? Future.value(const []);
         _inventoryValue = inventoryValue;
         _topProfit = topProfit;
         _topSales = topSales;
         _revenueBars = bars;
-        _profitOverlay = overlay;
         _isLoading = false;
         _error = null;
       });
@@ -362,13 +358,16 @@ class DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  String? _changeCaption(int current, String key) {
-    final previous = _prevStats[key];
+  /// "▲ 12% vs yesterday" / "▼ 4% vs last week"; null without a basis.
+  String? _change(int current, int? previous) {
     if (previous == null || previous <= 0) return null;
     final percent = ((current - previous) / previous * 100).round();
-    final sign = percent > 0 ? '+' : '';
-    return '$sign$percent% $_comparisonSuffix';
+    final arrow = percent >= 0 ? '▲' : '▼';
+    return '$arrow ${percent.abs()}% $_comparisonSuffix';
   }
+
+  String? _changeCaption(int current, String key) =>
+      _change(current, _prevStats[key]);
 
   String get _comparisonSuffix {
     switch (_periodController.preset) {
@@ -388,25 +387,49 @@ class DashboardScreenState extends State<DashboardScreen> {
   }
 
   String _moneyOrDash(int? minorUnits) =>
-      minorUnits == null ? '—' : MoneyUtils.formatBr(minorUnits);
+      minorUnits == null ? '—' : formatMoney(minorUnits);
 
-  String _percentOrDash(int? basisPoints) =>
-      basisPoints == null ? '—' : '${(basisPoints / 100).toStringAsFixed(1)}%';
+  Widget _tile(Widget child) => child;
 
-  /// Phase 4 adds "Waiting pickup"; Phase 5 adds "Bulk orders unpaid".
-  List<Widget> _phase45KpiTiles() {
-    final tiles = <Widget>[];
-    final repo = widget.pickupRepository;
-    if (repo != null && widget.currentUser.can('pickups')) {
-      tiles.add(
-        FutureBuilder<List<WaitingPickupOrder>>(
-          future: _waitingPickupsFuture,
-          builder: (context, snapshot) => KpiTile(
-            icon: CupertinoIcons.cube_box,
-            label: 'Waiting pickup',
-            value: snapshot.hasData ? '${snapshot.data!.length}' : '—',
-            onTap: widget.onOpenPickups,
+  List<Widget> _row1() {
+    final revenue = _stats['revenue'] ?? 0;
+    final tiles = <Widget>[
+      _tile(
+        InkWell(
+          key: const ValueKey('dash_revenue'),
+          borderRadius: BorderRadius.circular(AppDesign.cardRadius),
+          onTap: _openCompletedSalesByDay,
+          child: KpiLetterTile(
+            letter: 'R',
+            label: 'Revenue',
+            value: formatMoney(revenue),
+            caption:
+                _changeCaption(revenue, 'revenue') ??
+                '${_stats['sales_count'] ?? 0} sales',
+            tone: StatusTone.green,
           ),
+        ),
+      ),
+    ];
+    if (_canSeeCosts) {
+      final net = _profit?.netProfitMinor;
+      tiles.add(
+        KpiLetterTile(
+          letter: 'P',
+          label: 'Net profit',
+          value: _moneyOrDash(net),
+          caption: net == null ? null : _change(net, _prevProfit?.netProfitMinor),
+          tone: StatusTone.green,
+          valueColor: (net ?? 0) < 0 ? AppDesign.amountRed : null,
+        ),
+      );
+      tiles.add(
+        KpiLetterTile(
+          letter: 'A',
+          label: 'Total asset',
+          value: _moneyOrDash(_inventoryValue?.totalValueMinor),
+          caption: 'Stock value now',
+          tone: StatusTone.blue,
         ),
       );
     }
@@ -414,23 +437,28 @@ class DashboardScreenState extends State<DashboardScreen> {
     if (bulk != null && widget.currentUser.role == 'OWNER') {
       tiles.add(
         FutureBuilder<List<BulkOrder>>(
-          future: bulk.list(),
+          future: _bulkFuture,
           builder: (context, snapshot) {
             final unpaid = snapshot.data
-                ?.where((o) => o.isOpen && o.isChecked && o.balance > 0)
+                ?.where((o) => o.isOpen && o.isChecked && o.itemsBalance > 0)
                 .toList();
             final balance = unpaid?.fold<int>(
               0,
               (sum, o) => sum + o.itemsBalance,
             );
-            return KpiTile(
-              icon: CupertinoIcons.doc_text,
-              label: 'Bulk orders unpaid',
-              value: unpaid == null
-                  ? '—'
-                  : '${unpaid.length} · '
-                        '${MoneyUtils.formatBr(balance ?? 0)}',
+            return InkWell(
+              borderRadius: BorderRadius.circular(AppDesign.cardRadius),
               onTap: widget.onOpenBulkOrders,
+              child: KpiLetterTile(
+                letter: 'B',
+                label: 'Bulk orders unpaid',
+                value: balance == null ? '—' : formatMoney(balance),
+                caption: unpaid == null
+                    ? null
+                    : '${unpaid.length} order${unpaid.length == 1 ? '' : 's'}',
+                tone: StatusTone.amber,
+                valueColor: (balance ?? 0) > 0 ? AppDesign.amountAmber : null,
+              ),
             );
           },
         ),
@@ -439,179 +467,379 @@ class DashboardScreenState extends State<DashboardScreen> {
     return tiles;
   }
 
-  List<Widget> _buildKpiTiles() {
-    final revenue = _stats['revenue'] ?? 0;
-    final salesCount = _stats['sales_count'] ?? 0;
+  List<Widget> _row2() {
     final cash = _stats['cash_revenue'] ?? 0;
     final bank = _stats['bank_revenue'] ?? 0;
     final tiles = <Widget>[
-      KpiTile(
-        icon: CupertinoIcons.money_dollar_circle,
-        label: 'Revenue',
-        value: MoneyUtils.formatBr(revenue),
-        caption: _changeCaption(revenue, 'revenue'),
-        accent: AppDesign.primary,
-      ),
-      KpiTile(
-        icon: CupertinoIcons.list_bullet,
-        label: 'Sales count',
-        value: '$salesCount',
-        caption: _changeCaption(salesCount, 'sales_count'),
-        accent: AppDesign.blue,
-        onTap: _openCompletedSalesByDay,
-      ),
-      KpiTile(
-        icon: CupertinoIcons.creditcard,
+      KpiLetterTile(
+        letter: 'C',
         label: 'Cash collected',
-        value: MoneyUtils.formatBr(cash),
+        value: formatMoney(cash),
         caption: _changeCaption(cash, 'cash_revenue'),
-        accent: AppDesign.blue,
+        tone: StatusTone.green,
       ),
-      KpiTile(
-        icon: CupertinoIcons.building_2_fill,
+      KpiLetterTile(
+        letter: 'B',
         label: 'Bank collected',
-        value: MoneyUtils.formatBr(bank),
+        value: formatMoney(bank),
         caption: _changeCaption(bank, 'bank_revenue'),
-        accent: AppDesign.blue,
+        tone: StatusTone.blue,
       ),
     ];
-
-    if (_canSeeCosts) {
-      final profit = _profit;
-      tiles.addAll([
-        KpiTile(
-          icon: CupertinoIcons.percent,
-          label: 'Margin %',
-          value: _percentOrDash(profit?.marginBasisPoints),
-          accent: AppDesign.primary,
+    final repo = widget.pickupRepository;
+    if (repo != null && widget.currentUser.can('pickups')) {
+      tiles.add(
+        FutureBuilder<List<WaitingPickupOrder>>(
+          future: _waitingPickupsFuture,
+          builder: (context, snapshot) {
+            final orders = snapshot.data;
+            final customers = orders == null
+                ? null
+                : {
+                    for (final o in orders) o.customerId ?? o.customerName,
+                  }.length;
+            final names = <String>[];
+            for (final o in orders ?? const <WaitingPickupOrder>[]) {
+              for (final l in o.lines) {
+                if (l.waitingMilliunits > 0 && !names.contains(l.productName)) {
+                  names.add(l.productName);
+                }
+              }
+            }
+            final caption = names.isEmpty
+                ? null
+                : names.length <= 2
+                ? names.join(' · ')
+                : '${names.take(2).join(' · ')} +${names.length - 2} more';
+            return InkWell(
+              key: const ValueKey('dash_waiting_pickup'),
+              borderRadius: BorderRadius.circular(AppDesign.cardRadius),
+              onTap: widget.onOpenPickups,
+              child: KpiLetterTile(
+                letter: 'W',
+                label: 'Waiting pickup',
+                value: customers == null
+                    ? '—'
+                    : '$customers customer${customers == 1 ? '' : 's'}',
+                caption: caption,
+                tone: StatusTone.purple,
+              ),
+            );
+          },
         ),
-        KpiTile(
-          icon: CupertinoIcons.money_dollar_circle,
-          label: 'Net profit',
-          value: _moneyOrDash(profit?.netProfitMinor),
-          accent: AppDesign.primary,
-        ),
-        KpiTile(
-          icon: CupertinoIcons.cube_box,
-          label: 'Total asset',
-          value: _moneyOrDash(_inventoryValue?.totalValueMinor),
-          accent: AppDesign.blue,
-        ),
-      ]);
+      );
     }
-
-    tiles.addAll(_phase45KpiTiles());
     return tiles;
   }
 
-  List<DataListRow> _buildTopItemRows() {
-    if (_canSeeCosts) {
+  List<(String, String, int)> _topItems() {
+    if (_canSeeCosts && _topProfit.isNotEmpty) {
       return [
         for (final item in _topProfit.take(5))
-          DataListRow(
-            primary: item.productName,
-            values: [
-              MoneyUtils.formatBr(item.revenueMinor),
-              _moneyOrDash(item.profitMinor),
-            ],
-          ),
+          (item.productName, formatMoney(item.revenueMinor), item.revenueMinor),
       ];
     }
     return [
       for (final row in _topSales.take(5))
-        DataListRow(
-          primary: row['product_name_snapshot']?.toString() ?? '',
-          secondary: (row['unit']?.toString().trim().isEmpty ?? true)
-              ? null
-              : row['unit'].toString(),
-          values: [
-            _qtyLabel(row),
-            MoneyUtils.formatBr((row['total_revenue'] as num?)?.toInt() ?? 0),
-          ],
+        (
+          row['product_name_snapshot']?.toString() ?? '',
+          formatMoney((row['total_revenue'] as num?)?.toInt() ?? 0),
+          (row['total_revenue'] as num?)?.toInt() ?? 0,
         ),
     ];
   }
 
-  static String _qtyLabel(Map<String, dynamic> row) {
-    final milliunits = (row['total_qty_milliunits'] as num?)?.toInt() ?? 0;
-    final lineCount = (row['line_count'] as num?)?.toInt() ?? 0;
-    if (milliunits == 0 && lineCount > 0) return '—';
-    return MoneyUtils.milliunitsToString(milliunits);
+  Widget _tileGrid(List<Widget> tiles, double width) {
+    final columns = width >= 1000
+        ? 4
+        : width >= 640
+        ? 2
+        : 1;
+    const gap = 12.0;
+    final w = (width - gap * (columns - 1)) / columns;
+    return Wrap(
+      spacing: gap,
+      runSpacing: gap,
+      children: [for (final t in tiles) SizedBox(width: w, child: t)],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading && _stats.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_error != null && _stats.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_error!),
-            const SizedBox(height: 8),
-            CupertinoButton(
-              onPressed: loadDashboard,
-              child: const Text('Retry'),
+    return Scaffold(
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: 'Dashboard',
+        showBack: false,
+        actions: [
+          PeriodButton(controller: _periodController),
+          MoreMenu(
+            items: [
+              MoreMenuItem(label: 'Sales history', onTap: _openCompletedSalesByDay),
+              MoreMenuItem(label: 'Refresh', onTap: loadDashboard),
+            ],
+          ),
+        ],
+      ),
+      body: _isLoading && _stats.isEmpty
+          ? const Center(child: CupertinoActivityIndicator())
+          : _error != null && _stats.isEmpty
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(_error!, style: TextStyle(color: AppDesign.danger)),
+                  const SizedBox(height: 8),
+                  CupertinoButton(
+                    onPressed: loadDashboard,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            )
+          : RefreshIndicator(
+              onRefresh: loadDashboard,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final pad = constraints.maxWidth < 600 ? 12.0 : 24.0;
+                  final width = constraints.maxWidth - pad * 2;
+                  final chart = KitCard(
+                    key: const ValueKey('dash_revenue_chart'),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const KitCardTitle('Revenue by day'),
+                        const SizedBox(height: 14),
+                        BestDayBars(bars: _revenueBars, onBarTap: _openDay),
+                      ],
+                    ),
+                  );
+                  final top = KitCard(
+                    key: const ValueKey('dash_top_items'),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const KitCardTitle('Top items'),
+                        const SizedBox(height: 12),
+                        RankedBars(
+                          rows: _topItems(),
+                          emptyText: 'No sales in this period',
+                        ),
+                      ],
+                    ),
+                  );
+                  return ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(pad, 18, pad, 28),
+                    children: [
+                      _tileGrid(_row1(), width),
+                      const SizedBox(height: 12),
+                      _tileGrid(_row2(), width),
+                      const SizedBox(height: 16),
+                      if (width >= 900)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(flex: 3, child: chart),
+                            const SizedBox(width: 16),
+                            Expanded(flex: 2, child: top),
+                          ],
+                        )
+                      else ...[
+                        chart,
+                        const SizedBox(height: 16),
+                        top,
+                      ],
+                    ],
+                  );
+                },
+              ),
             ),
-          ],
-        ),
+    );
+  }
+}
+
+/// Revenue bars: the best day solid green with its value on top, the others
+/// light green; day labels under the bars (every n-th when crowded).
+class BestDayBars extends StatelessWidget {
+  final List<DataBarPoint> bars;
+  final ValueChanged<DateTime>? onBarTap;
+  final double height;
+
+  const BestDayBars({
+    super.key,
+    required this.bars,
+    this.onBarTap,
+    this.height = 170,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (bars.isEmpty || bars.every((b) => b.valueMinor <= 0)) {
+      return SizedBox(
+        height: height,
+        child: const EmptyState('No sales in this period'),
       );
     }
+    var best = 0;
+    for (var i = 1; i < bars.length; i++) {
+      if (bars[i].valueMinor > bars[best].valueMinor) best = i;
+    }
+    final max = bars[best].valueMinor;
+    final labelEvery = bars.length <= 10
+        ? 1
+        : bars.length <= 20
+        ? 3
+        : 5;
+    return SizedBox(
+      height: height + 40,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          for (var i = 0; i < bars.length; i++)
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onBarTap == null ? null : () => onBarTap!(bars[i].day),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (i == best)
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            formatMoney(max),
+                            style: TextStyle(
+                              color: AppDesign.amountGreen,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 4),
+                      Container(
+                        height: max <= 0
+                            ? 2
+                            : (height - 20) * bars[i].valueMinor / max + 2,
+                        decoration: BoxDecoration(
+                          color: i == best
+                              ? AppDesign.accent
+                              : AppDesign.accent.withValues(alpha: 0.28),
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(5),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        height: 14,
+                        child: i % labelEvery == 0 || i == best
+                            ? FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '${bars[i].day.day}/${bars[i].day.month}',
+                                  style: TextStyle(
+                                    color: AppDesign.textMuted,
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              )
+                            : null,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
 
-    return Scaffold(
-      backgroundColor: AppDesign.bg,
-      body: AppBackground(
-        child: CustomScrollView(
-          slivers: [
-            IosLargeTitle.sliver(
-              context,
-              title: 'Dashboard',
-              actions: [
-                PeriodButton(controller: _periodController),
-                IconButton(
-                  icon: const Icon(CupertinoIcons.arrow_clockwise),
-                  tooltip: 'Refresh',
-                  onPressed: loadDashboard,
+/// Ranked list with a proportional bar under each name: (name, value text,
+/// value for the bar length).
+class RankedBars extends StatelessWidget {
+  final List<(String, String, int)> rows;
+  final String emptyText;
+  final Color? color;
+
+  const RankedBars({
+    super.key,
+    required this.rows,
+    this.emptyText = 'Nothing here',
+    this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (rows.isEmpty) {
+      return SizedBox(height: 120, child: EmptyState(emptyText));
+    }
+    final max = rows.fold<int>(0, (m, r) => r.$3 > m ? r.$3 : m);
+    final barColor = color ?? AppDesign.accent;
+    return Column(
+      children: [
+        for (var i = 0; i < rows.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 22,
+                      child: Text(
+                        '${i + 1}',
+                        style: TextStyle(
+                          color: AppDesign.textMuted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        rows[i].$1,
+                        style: TextStyle(
+                          color: AppDesign.textStrong,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      rows[i].$2,
+                      style: TextStyle(
+                        color: AppDesign.textStrong,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Padding(
+                  padding: const EdgeInsets.only(left: 22),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: max <= 0 ? 0 : rows[i].$3 / max,
+                      minHeight: 6,
+                      backgroundColor: barColor.withValues(alpha: 0.12),
+                      color: i == 0 ? barColor : barColor.withValues(alpha: 0.55),
+                    ),
+                  ),
                 ),
               ],
             ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  KpiGrid(children: _buildKpiTiles()),
-                  const SizedBox(height: 14),
-                  SectionCard(
-                    title: 'Revenue by day',
-                    child: DataBarChart(
-                      bars: _revenueBars,
-                      overlay: _profitOverlay,
-                      barLabel: 'Revenue',
-                      overlayLabel: 'Gross profit',
-                      onBarTap: _openDay,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  SectionCard(
-                    title: 'Top items',
-                    child: DataList(
-                      shrinkWrap: true,
-                      padding: EdgeInsets.zero,
-                      columns: _canSeeCosts
-                          ? const ['Revenue', 'Profit']
-                          : const ['Qty', 'Revenue'],
-                      rows: _buildTopItemRows(),
-                      emptyText: 'No sales in this period',
-                    ),
-                  ),
-                ]),
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+      ],
     );
   }
 }

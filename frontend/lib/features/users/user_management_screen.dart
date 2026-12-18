@@ -4,7 +4,7 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend, kDefaultStaff
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 class UserManagementScreen extends StatefulWidget {
@@ -53,9 +53,8 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     }
   }
 
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+  void _showMessage(String message, {bool ok = true}) {
+    showResult(context, ok: ok, title: message);
   }
 
   Future<void> _showAddUserDialog() async {
@@ -71,20 +70,6 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     if (created == true && mounted) {
       await _loadUsers();
       _showMessage('User created.');
-    }
-  }
-
-  Future<void> _showEditPermissionsDialog(User user) async {
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => _EditPermissionsDialog(
-        userRepository: widget.userRepository,
-        user: user,
-      ),
-    );
-    if (saved == true && mounted) {
-      await _loadUsers();
-      _showMessage('Permissions updated for ${user.username}.');
     }
   }
 
@@ -158,7 +143,12 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       _showMessage(activating ? 'User activated.' : 'User deactivated.');
     } catch (e) {
       if (mounted) {
-        _showMessage(friendlyError(e));
+        showResult(
+          context,
+          ok: false,
+          title: 'Not saved',
+          detail: friendlyError(e),
+        );
       }
     }
   }
@@ -198,149 +188,388 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       _showMessage('Account deleted.');
     } catch (e) {
       if (mounted) {
-        _showMessage(friendlyError(e));
+        showResult(
+          context,
+          ok: false,
+          title: 'Not saved',
+          detail: friendlyError(e),
+        );
       }
     }
   }
 
+  String? _selectedId;
+  Set<String>? _draft;
+  String? _draftFor;
+
+  User? get _selected {
+    for (final u in _users) {
+      if (u.id == _selectedId) return u;
+    }
+    return _users.isEmpty ? null : _users.first;
+  }
+
+  Set<String> _draftOf(User u) {
+    if (_draftFor != u.id || _draft == null) {
+      _draftFor = u.id;
+      _draft = {...u.permissions};
+    }
+    return _draft!;
+  }
+
+  Future<void> _savePermissions(User user) async {
+    final draft = _draftOf(user);
+    final ok = await runAction<bool>(
+      context,
+      action: () async {
+        await widget.userRepository.setUserPermissions(
+          user.id,
+          draft.toList(),
+        );
+        return true;
+      },
+      successTitle: 'Permissions saved',
+      successDetail: (_) => user.username,
+      failTitle: 'Permissions not saved',
+    );
+    if (ok == true && mounted) {
+      _draft = null;
+      await _loadUsers();
+    }
+  }
+
+  List<MoreMenuItem> _userMenu(User user) {
+    final isSelf = user.id == widget.currentUser.id;
+    return [
+      MoreMenuItem(label: 'Reset password', onTap: () => _resetPassword(user)),
+      if (!user.isDemo)
+        MoreMenuItem(
+          label: 'Change phone number',
+          onTap: () => _showEditPhoneDialog(user),
+        ),
+      if (!isSelf && !user.isDemo)
+        MoreMenuItem(
+          label: user.isActive ? 'Deactivate' : 'Activate',
+          onTap: () => _toggleActive(user),
+        ),
+      // Only a deactivated account can be deleted: the two steps keep a
+      // mis-tap from removing an active login.
+      if (!isSelf && !user.isDemo && !user.isActive)
+        MoreMenuItem(
+          label: 'Delete account',
+          danger: true,
+          onTap: () => _deleteUser(user),
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_error!),
-            const SizedBox(height: 8),
-            TextButton(onPressed: _loadUsers, child: const Text('Retry')),
-          ],
-        ),
-      );
-    }
-
     return Scaffold(
-      backgroundColor: AppDesign.bg,
+      backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
-        title: 'User Management',
+        title: 'Users',
+        showBack: false,
         actions: [
-          RoundIconButton(
-            icon: CupertinoIcons.arrow_clockwise,
-            tooltip: 'Refresh',
-            onTap: _loadUsers,
+          TopBarPill(
+            key: const ValueKey('users_add'),
+            icon: CupertinoIcons.person_badge_plus,
+            label: 'Add user',
+            onTap: _showAddUserDialog,
+          ),
+          MoreMenu(
+            items: [MoreMenuItem(label: 'Refresh', onTap: _loadUsers)],
           ),
         ],
       ),
-      body: AppBackground(
-        child: ListView.separated(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-          itemCount: _users.length,
-          separatorBuilder: (context, index) => const SizedBox(height: 12),
-          itemBuilder: (context, index) {
-            final user = _users[index];
-            final isSelf = user.id == widget.currentUser.id;
-            return GlassCard(
-              padding: EdgeInsets.zero,
-              child: ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: user.role == 'OWNER'
-                      ? AppDesign.blue
-                      : AppDesign.textFaint,
-                  foregroundColor: Colors.white,
-                  child: const Icon(CupertinoIcons.person_fill),
-                ),
-                title: Text(
-                  user.username,
-                  style: TextStyle(
-                    color: user.isActive ? null : AppTheme.muted,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                subtitle: Text(isSelf ? '${user.role} (you)' : user.role),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
+      body: _isLoading
+          ? const Center(child: CupertinoActivityIndicator())
+          : _error != null
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(_error!, style: TextStyle(color: AppDesign.danger)),
+                  const SizedBox(height: 8),
+                  TextButton(onPressed: _loadUsers, child: const Text('Retry')),
+                ],
+              ),
+            )
+          : LayoutBuilder(
+              builder: (context, c) {
+                final wide = c.maxWidth >= 900;
+                final list = ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
                   children: [
-                    if (user.isDemo)
-                      // The demo password is a per-install secret, so a fresh
-                      // install has none the owner knows yet.
-                      Tooltip(
-                        message:
-                            'Training account. Use Reset Password to set a '
-                            'password before handing it to a trainee.',
-                        child: const Chip(
-                          label: Text('Demo'),
-                          backgroundColor: AppDesign.blue,
-                          labelStyle: TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ),
-                    if (!user.isActive)
-                      const Chip(
-                        label: Text('Disabled'),
-                        backgroundColor: AppTheme.danger,
-                        labelStyle: TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                        ),
-                      ),
-                    PopupMenuButton<String>(
-                      tooltip: 'User actions',
-                      onSelected: (value) {
-                        if (value == 'phone') _showEditPhoneDialog(user);
-                        if (value == 'reset') _resetPassword(user);
-                        if (value == 'perms') _showEditPermissionsDialog(user);
-                        if (value == 'toggle') _toggleActive(user);
-                        if (value == 'delete') _deleteUser(user);
-                      },
-                      itemBuilder: (context) => [
-                        if (!user.isDemo)
-                          const PopupMenuItem(
-                            value: 'phone',
-                            child: Text('Edit phone'),
-                          ),
-                        const PopupMenuItem(
-                          value: 'reset',
-                          child: Text('Reset Password'),
-                        ),
-                        if (user.role != 'OWNER')
-                          const PopupMenuItem(
-                            value: 'perms',
-                            child: Text('Permissions'),
-                          ),
-                        if (!isSelf && !user.isDemo)
-                          PopupMenuItem(
-                            value: 'toggle',
-                            child: Text(
-                              user.isActive ? 'Deactivate' : 'Activate',
-                            ),
-                          ),
-                        // Only a disabled account can be removed, and only once
-                        // it has been deactivated — that two-step keeps a
-                        // mis-tap from destroying an active login.
-                        if (!isSelf && !user.isDemo && !user.isActive)
-                          PopupMenuItem(
-                            value: 'delete',
-                            child: const Text('Delete Account'),
-                          ),
-                      ],
+                    for (final u in _users)
+                      _userCard(u, selected: wide && _selected?.id == u.id),
+                  ],
+                );
+                if (!wide) return list;
+                final sel = _selected;
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: 320, child: list),
+                    VerticalDivider(width: 1, color: AppDesign.hairline),
+                    Expanded(
+                      child: sel == null
+                          ? const SizedBox.shrink()
+                          : _userDetail(sel),
                     ),
                   ],
+                );
+              },
+            ),
+    );
+  }
+
+  Widget _roleChip(User u) => StatusChip(
+    u.role,
+    tone: u.role == 'OWNER' ? StatusTone.purple : StatusTone.grey,
+  );
+
+  Widget _userCard(User u, {required bool selected}) {
+    final isSelf = u.id == widget.currentUser.id;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: ValueKey('user_card_${u.id}'),
+          borderRadius: BorderRadius.circular(AppDesign.cardRadius),
+          onTap: () {
+            if (MediaQuery.sizeOf(context).width >= 900) {
+              setState(() => _selectedId = u.id);
+            } else {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    backgroundColor: AppDesign.screenBg,
+                    appBar: AppTopBar(title: u.username),
+                    body: StatefulBuilder(
+                      builder: (context, _) => _userDetail(u, showHeader: false),
+                    ),
+                  ),
                 ),
-              ),
-            );
+              );
+            }
           },
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+            decoration: BoxDecoration(
+              color: AppDesign.card,
+              borderRadius: BorderRadius.circular(AppDesign.cardRadius),
+              border: Border.all(
+                color: selected ? AppDesign.accent : AppDesign.cardBorder,
+                width: selected ? 1.5 : 1,
+              ),
+              boxShadow: AppDesign.softCardShadow,
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: (u.role == 'OWNER'
+                            ? const Color(0xFF7C3AED)
+                            : AppDesign.accent)
+                        .withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    u.username.isEmpty ? '?' : u.username[0].toUpperCase(),
+                    style: TextStyle(
+                      color: u.role == 'OWNER'
+                          ? const Color(0xFF7C3AED)
+                          : AppDesign.accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isSelf ? '${u.username} (you)' : u.username,
+                        style: TextStyle(
+                          color: u.isActive
+                              ? AppDesign.textStrong
+                              : AppDesign.textMuted,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          _roleChip(u),
+                          if (u.isDemo)
+                            const StatusChip('Demo', tone: StatusTone.blue),
+                          if (!u.isActive)
+                            const StatusChip('Disabled', tone: StatusTone.red),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                MoreMenu(items: _userMenu(u)),
+              ],
+            ),
+          ),
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        // Explicit tag: the shell keeps every tab mounted in one IndexedStack,
-        // so all FABs share a route subtree and the default tag collides.
-        heroTag: 'fab-add-user',
-        onPressed: _showAddUserDialog,
-        icon: const Icon(CupertinoIcons.person_badge_plus),
-        label: const Text('Add User'),
-        shape: const StadiumBorder(),
+    );
+  }
+
+  Widget _userDetail(User user, {bool showHeader = true}) {
+    final owner = user.role == 'OWNER';
+    final draft = owner ? <String>{} : _draftOf(user);
+    final features = kGrantableFeatures;
+    final onCount = owner
+        ? features.length
+        : features.where((f) => draft.contains(f.key)).length;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+      children: [
+        if (showHeader)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  user.username,
+                  style: TextStyle(
+                    color: AppDesign.textStrong,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              _roleChip(user),
+              const SizedBox(width: 4),
+              MoreMenu(items: _userMenu(user)),
+            ],
+          ),
+        if (showHeader) const SizedBox(height: 14),
+        KitCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              KitCardTitle(
+                'What ${user.username} can see',
+                trailing: Text(
+                  owner
+                      ? 'Owner sees everything'
+                      : '$onCount of ${features.length} on',
+                  key: const ValueKey('users_on_count'),
+                  style: TextStyle(color: AppDesign.textMuted, fontSize: 12),
+                ),
+              ),
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, c) {
+                  final columns = c.maxWidth >= 640
+                      ? 3
+                      : c.maxWidth >= 400
+                      ? 2
+                      : 1;
+                  const gap = 10.0;
+                  final w = (c.maxWidth - gap * (columns - 1)) / columns;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      for (final f in features)
+                        SizedBox(
+                          width: w,
+                          child: _FeatureToggle(
+                            key: ValueKey('perm_${f.key}'),
+                            feature: f,
+                            value: owner || draft.contains(f.key),
+                            enabled: !owner,
+                            onChanged: (v) => setState(() {
+                              if (v) {
+                                draft.add(f.key);
+                              } else {
+                                draft.remove(f.key);
+                              }
+                            }),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              if (!owner) ...[
+                const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: BusyButton(
+                    key: const ValueKey('users_save_permissions'),
+                    label: 'Save',
+                    onPressed: () => _savePermissions(user),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One feature tick in the permissions grid.
+class _FeatureToggle extends StatelessWidget {
+  final FeatureDef feature;
+  final bool value;
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+
+  const _FeatureToggle({
+    super.key,
+    required this.feature,
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: enabled ? 1 : 0.6,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+        decoration: BoxDecoration(
+          color: value ? AppDesign.accent.withValues(alpha: 0.06) : AppDesign.card,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: value ? AppDesign.accent.withValues(alpha: 0.4) : AppDesign.cardBorder,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(feature.icon, size: 16, color: AppDesign.textMuted),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                feature.label,
+                style: TextStyle(color: AppDesign.textStrong, fontSize: 13),
+              ),
+            ),
+            Switch(
+              value: value,
+              onChanged: enabled ? onChanged : null,
+              activeThumbColor: AppDesign.accent,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -571,100 +800,6 @@ class _FeaturePicker extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// Edits an existing staff account's feature ticks. Owner rows are never shown
-/// this dialog (the row action is hidden for them).
-class _EditPermissionsDialog extends StatefulWidget {
-  final UserRepository userRepository;
-  final User user;
-
-  const _EditPermissionsDialog({
-    required this.userRepository,
-    required this.user,
-  });
-
-  @override
-  State<_EditPermissionsDialog> createState() => _EditPermissionsDialogState();
-}
-
-class _EditPermissionsDialogState extends State<_EditPermissionsDialog> {
-  late final Set<String> _selected = {...widget.user.permissions};
-  bool _isSaving = false;
-  String? _error;
-
-  Future<void> _submit() async {
-    setState(() {
-      _isSaving = true;
-      _error = null;
-    });
-    try {
-      await widget.userRepository.setUserPermissions(
-        widget.user.id,
-        _selected.toList(),
-      );
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = friendlyError(e));
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text('Permissions for ${widget.user.username}'),
-      content: SizedBox(
-        width: 360,
-        height: 480,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _FeaturePicker(
-                selected: _selected,
-                enabled: !_isSaving,
-                onToggle: (key, value) => setState(() {
-                  if (value) {
-                    _selected.add(key);
-                  } else {
-                    _selected.remove(key);
-                  }
-                }),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  style: const TextStyle(color: AppTheme.danger, fontSize: 13),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _isSaving ? null : _submit,
-          child: _isSaving
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Text('Save'),
-        ),
-      ],
     );
   }
 }
