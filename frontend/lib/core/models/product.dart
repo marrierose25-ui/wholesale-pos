@@ -5,6 +5,7 @@ class Product {
   final String? category;
   final String unit;
   final int sellingPriceMinorUnits;
+  final int workersPriceMinorUnits;
   final bool isActive;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -16,6 +17,7 @@ class Product {
     this.category,
     required this.unit,
     required this.sellingPriceMinorUnits,
+    this.workersPriceMinorUnits = 0,
     this.isActive = true,
     required this.createdAt,
     required this.updatedAt,
@@ -29,6 +31,7 @@ class Product {
       'category': category,
       'unit': unit,
       'selling_price_minor_units': sellingPriceMinorUnits,
+      'workers_price_minor_units': workersPriceMinorUnits,
       'is_active': isActive ? 1 : 0,
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
@@ -47,6 +50,8 @@ class Product {
       unit: map['unit'] as String? ?? '',
       sellingPriceMinorUnits:
           (map['selling_price_minor_units'] as num?)?.toInt() ?? 0,
+      workersPriceMinorUnits:
+          (map['workers_price_minor_units'] as num?)?.toInt() ?? 0,
       isActive: ((map['is_active'] as num?)?.toInt() ?? 1) == 1,
       createdAt: DateTime.parse(map['created_at'] as String),
       updatedAt: DateTime.parse(

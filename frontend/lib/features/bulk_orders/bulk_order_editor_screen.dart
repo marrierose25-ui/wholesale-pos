@@ -12,6 +12,7 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../credit/customer_picker.dart';
 import '../purchasing/purchasing_common.dart';
 import '../warehouse/warehouse_shared.dart';
+
 import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
@@ -65,11 +66,9 @@ class _LineEdit {
 
   int get quantityMilli => MoneyUtils.stringToMilliunits(qty.text) ?? 0;
 
-  int get unitPriceMinor =>
-      MoneyUtils.stringToMinorUnits(price.text) ?? 0;
+  int get unitPriceMinor => MoneyUtils.stringToMinorUnits(price.text) ?? 0;
 
-  int get workersPriceMinor =>
-      MoneyUtils.stringToMinorUnits(workers.text) ?? 0;
+  int get workersPriceMinor => MoneyUtils.stringToMinorUnits(workers.text) ?? 0;
 
   int get lineTotalMinor {
     final milli = quantityMilli;
@@ -93,8 +92,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
 
   bool get _isOwner => widget.currentUser.role == 'OWNER';
   bool get _canEnter => widget.currentUser.can('bulk_orders');
-  bool get _canTake =>
-      _isOwner || widget.currentUser.can('bulk_orders_take');
+  bool get _canTake => _isOwner || widget.currentUser.can('bulk_orders_take');
 
   bool get _anythingTaken {
     final o = _order;
@@ -137,9 +135,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         _customer = _customers
             .where((c) => c.id == _order!.customerId)
             .firstOrNull;
-        _store = _stores
-            .where((s) => s.id == _order!.storeId)
-            .firstOrNull;
+        _store = _stores.where((s) => s.id == _order!.storeId).firstOrNull;
       } else {
         _lines.add(_LineEdit());
         _customer = _preferredCustomer();
@@ -172,9 +168,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       e.qty.text = MoneyUtils.milliunitsToString(
         line.quantityMilliunits - line.cancelledMilliunits,
       );
-      e.price.text = MoneyUtils.minorUnitsToString(
-        line.unitPriceMinorUnits,
-      );
+      e.price.text = MoneyUtils.minorUnitsToString(line.unitPriceMinorUnits);
       e.workers.text = MoneyUtils.minorUnitsToString(
         line.workersPriceMinorUnits,
       );
@@ -227,12 +221,12 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           orderId: orderId,
           lineNo: no,
           productId: product?.id ?? original!.productId,
-          productNameSnapshot:
-              product?.name ?? original!.productNameSnapshot,
+          productNameSnapshot: product?.name ?? original!.productNameSnapshot,
           unitLabel: e.unitLabel.isEmpty ? null : e.unitLabel,
           unitFactorMilliunits: e.unitFactorMilliunits,
           quantityMilliunits: qtyMilli,
-          listPriceMinorUnits: original?.listPriceMinorUnits ??
+          listPriceMinorUnits:
+              original?.listPriceMinorUnits ??
               product?.priceForUnitIndex(e.billedUnitIndex) ??
               0,
           unitPriceMinorUnits: e.unitPriceMinor,
@@ -367,17 +361,11 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   Future<void> _check() => _run(
-    () => widget.repository.check(
-      _order!.id,
-      userId: widget.currentUser.id,
-    ),
+    () => widget.repository.check(_order!.id, userId: widget.currentUser.id),
   );
 
   Future<void> _uncheck() => _run(
-    () => widget.repository.uncheck(
-      _order!.id,
-      userId: widget.currentUser.id,
-    ),
+    () => widget.repository.uncheck(_order!.id, userId: widget.currentUser.id),
   );
 
   Future<void> _toggleRelease() {
@@ -436,13 +424,22 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         ],
       ),
     );
-    final cashMinor =
-        MoneyUtils.stringToMinorUnits(cash.text) ?? 0;
-    final bankMinor =
-        MoneyUtils.stringToMinorUnits(bank.text) ?? 0;
+    final cashMinor = MoneyUtils.stringToMinorUnits(cash.text) ?? 0;
+    final bankMinor = MoneyUtils.stringToMinorUnits(bank.text) ?? 0;
     cash.dispose();
     bank.dispose();
-    if (paid != true || cashMinor + bankMinor <= 0 || !mounted) return;
+    if (paid != true || !mounted) return;
+    if (cashMinor + bankMinor <= 0) {
+      // Zero cash now: the whole order stays on credit, but the Paid step
+      // is still confirmed so Release can proceed.
+      await _run(
+        () => widget.repository.markPaidStep(
+          order.id,
+          userId: widget.currentUser.id,
+        ),
+      );
+      return;
+    }
 
     // Warn — never block — when untaken goods exceed the store's shelf.
     final short = await _stockShortfalls(order);
@@ -612,7 +609,8 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final needed = BulkOrderMath.refundNeeded(order.totals);
     var method = '';
     if (needed.itemsRefund + needed.workersRefund > 0) {
-      method = await showDialog<String>(
+      method =
+          await showDialog<String>(
             context: context,
             builder: (ctx) => AlertDialog(
               title: const Text('Refund needed'),
@@ -805,6 +803,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       row.price.text = MoneyUtils.minorUnitsToString(
         picked.product.priceForUnitIndex(0),
       );
+      row.workers.text = MoneyUtils.minorUnitsToString(
+        picked.product.workersPriceForUnitIndex(0),
+      );
     });
   }
 
@@ -820,9 +821,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             AnchoredOption(
               value: i,
               title: product.unitLabelAt(i),
-              subtitle: MoneyUtils.formatBr(
-                product.priceForUnitIndex(i),
-              ),
+              subtitle: MoneyUtils.formatBr(product.priceForUnitIndex(i)),
               selected: row.billedUnitIndex == i,
             ),
         ],
@@ -834,6 +833,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       row.billedUnitIndex = selected;
       row.price.text = MoneyUtils.minorUnitsToString(
         product.priceForUnitIndex(selected),
+      );
+      row.workers.text = MoneyUtils.minorUnitsToString(
+        product.workersPriceForUnitIndex(selected),
       );
     });
   }
@@ -850,9 +852,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(
-        body: Center(child: CupertinoActivityIndicator()),
-      );
+      return const Scaffold(body: Center(child: CupertinoActivityIndicator()));
     }
     final order = _order;
     final totals = _totals;
@@ -937,17 +937,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           ),
           const SizedBox(height: 10),
           InkWell(
-            onTap: (_canEdit || order == null) &&
+            onTap:
+                (_canEdit || order == null) &&
                     !_anythingTaken &&
                     _stores.isNotEmpty
                 ? _pickStore
                 : null,
             borderRadius: BorderRadius.circular(AppDesign.radiusCard),
             child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
                 color: AppDesign.cardSoft,
                 borderRadius: BorderRadius.circular(AppDesign.radiusCard),
@@ -999,10 +997,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                         'Checked ${formatPicklistDate(order.checkedAt!)}'
                         '${order.checkedBy != null ? ', ${order.checkedBy}' : ''}',
                         textAlign: TextAlign.right,
-                        style: TextStyle(
-                          color: AppDesign.textLo,
-                          fontSize: 12,
-                        ),
+                        style: TextStyle(color: AppDesign.textLo, fontSize: 12),
                       ),
                     ),
                 ],
@@ -1038,11 +1033,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     );
   }
 
-  Widget _ownerButton(
-    String label,
-    VoidCallback onTap, {
-    bool enabled = true,
-  }) {
+  Widget _ownerButton(String label, VoidCallback onTap, {bool enabled = true}) {
     return OutlinedButton(
       onPressed: _busy || !enabled ? null : onTap,
       child: Text(label),
@@ -1107,12 +1098,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     );
   }
 
-  DataRow _lineRow(
-    _LineEdit e,
-    BulkOrder? order,
-    bool editable,
-    bool canTick,
-  ) {
+  DataRow _lineRow(_LineEdit e, BulkOrder? order, bool editable, bool canTick) {
     final line = e.original;
     final product = e.product;
     final untaken = line == null || order == null
@@ -1121,19 +1107,13 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final taken = line == null || order == null
         ? 0
         : BulkOrderMath.taken(line, order.takes);
-    final listPrice = line?.listPriceMinorUnits ??
-        (product == null
-            ? 0
-            : product.priceForUnitIndex(e.billedUnitIndex));
+    final listPrice =
+        line?.listPriceMinorUnits ??
+        (product == null ? 0 : product.priceForUnitIndex(e.billedUnitIndex));
     final discounted = e.unitPriceMinor < listPrice && listPrice > 0;
     return DataRow(
       cells: [
-        DataCell(
-          SizedBox(
-            width: 90,
-            child: _qtyField(e, editable),
-          ),
-        ),
+        DataCell(SizedBox(width: 90, child: _qtyField(e, editable))),
         DataCell(
           Builder(
             builder: (anchor) => InkWell(
@@ -1144,9 +1124,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      product?.name ??
-                          line?.productNameSnapshot ??
-                          'Pick item',
+                      product?.name ?? line?.productNameSnapshot ?? 'Pick item',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1158,9 +1136,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                     ),
                     if (product != null && product.unitOptionCount > 1)
                       InkWell(
-                        onTap: editable
-                            ? () => _pickUnit(e, anchor)
-                            : null,
+                        onTap: editable ? () => _pickUnit(e, anchor) : null,
                         child: Text(
                           e.unitLabel.isEmpty ? product.unit : e.unitLabel,
                           style: TextStyle(
@@ -1176,10 +1152,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           ),
         ),
         DataCell(
-          SizedBox(
-            width: 110,
-            child: _moneyField(e.price, editable, 'Price'),
-          ),
+          SizedBox(width: 110, child: _moneyField(e.price, editable, 'Price')),
         ),
         DataCell(
           SizedBox(
@@ -1238,10 +1211,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
               if (taken > 0)
                 const PopupMenuItem(value: 'untake', child: Text('Untake')),
               if (untaken > 0)
-                const PopupMenuItem(
-                  value: 'cancel',
-                  child: Text('Cancel row'),
-                ),
+                const PopupMenuItem(value: 'cancel', child: Text('Cancel row')),
             ],
           )
         : const SizedBox.shrink();
@@ -1266,12 +1236,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     );
   }
 
-  Widget _lineCard(
-    _LineEdit e,
-    BulkOrder? order,
-    bool editable,
-    bool canTick,
-  ) {
+  Widget _lineCard(_LineEdit e, BulkOrder? order, bool editable, bool canTick) {
     final line = e.original;
     final product = e.product;
     final untaken = line == null || order == null
@@ -1298,9 +1263,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                 children: [
                   Expanded(
                     child: Text(
-                      product?.name ??
-                          line?.productNameSnapshot ??
-                          'Pick item',
+                      product?.name ?? line?.productNameSnapshot ?? 'Pick item',
                       style: TextStyle(
                         color: AppDesign.textHi,
                         fontWeight: FontWeight.w600,
@@ -1309,10 +1272,10 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                   ),
                   if (product != null && product.unitOptionCount > 1)
                     TextButton(
-                      onPressed: editable
-                          ? () => _pickUnit(e, anchor)
-                          : null,
-                      child: Text(e.unitLabel.isEmpty ? product.unit : e.unitLabel),
+                      onPressed: editable ? () => _pickUnit(e, anchor) : null,
+                      child: Text(
+                        e.unitLabel.isEmpty ? product.unit : e.unitLabel,
+                      ),
                     ),
                 ],
               ),

@@ -432,6 +432,13 @@ class DataImporter {
     final salePayments = data['sale_payments'] is List
         ? data['sale_payments'] as List
         : <dynamic>[];
+    // v50 sale-edit ledger. Optional in backups taken before schema v50.
+    final saleRevisions = data['sale_revisions'] is List
+        ? data['sale_revisions'] as List
+        : <dynamic>[];
+    final salePaymentChanges = data['sale_payment_changes'] is List
+        ? data['sale_payment_changes'] as List
+        : <dynamic>[];
     // F1 collect-later ledger. Optional in backups taken before schema v46.
     final salePickups = data['sale_pickups'] is List
         ? data['sale_pickups'] as List
@@ -560,6 +567,8 @@ class DataImporter {
       await txn.delete('stocktake_lines');
       await txn.delete('stock_operations');
       await txn.delete('sale_payments');
+      await txn.delete('sale_payment_changes');
+      await txn.delete('sale_revisions');
       await txn.delete('sale_pickups');
       // v48 bulk orders: children (takes, payments, lines) before the
       // order headers they reference.
@@ -772,17 +781,23 @@ class DataImporter {
           Map<String, dynamic>.from(row as Map),
         );
       }
-      for (var row in salePickups) {
+      for (var row in saleRevisions) {
         await txn.insert(
-          'sale_pickups',
+          'sale_revisions',
           Map<String, dynamic>.from(row as Map),
         );
       }
-      for (var row in shopProfile) {
+      for (var row in salePaymentChanges) {
         await txn.insert(
-          'shop_profile',
+          'sale_payment_changes',
           Map<String, dynamic>.from(row as Map),
         );
+      }
+      for (var row in salePickups) {
+        await txn.insert('sale_pickups', Map<String, dynamic>.from(row as Map));
+      }
+      for (var row in shopProfile) {
+        await txn.insert('shop_profile', Map<String, dynamic>.from(row as Map));
       }
       for (var row in posCustomers) {
         await txn.insert(
@@ -799,10 +814,7 @@ class DataImporter {
       // Bulk orders land after their customers, stores, products, users and
       // shifts — every foreign key they carry is already restored.
       for (var row in bulkOrders) {
-        await txn.insert(
-          'bulk_orders',
-          Map<String, dynamic>.from(row as Map),
-        );
+        await txn.insert('bulk_orders', Map<String, dynamic>.from(row as Map));
       }
       for (var row in bulkOrderLines) {
         await txn.insert(
@@ -899,14 +911,10 @@ class DataImporter {
       if (backupVersion < 45) {
         await LocalDatabase.reseedAverageCosts(txn);
       }
-      await txn.insert(
-        'settings',
-        {
-          'key': 'profit_tracking_started_at',
-          'value': DateTime.now().toUtc().toIso8601String(),
-        },
-        conflictAlgorithm: ConflictAlgorithm.ignore,
-      );
+      await txn.insert('settings', {
+        'key': 'profit_tracking_started_at',
+        'value': DateTime.now().toUtc().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
       // Restoring brings back the backup's sync cursors, which would point the
       // next pull at stale positions and risk missing rows. Drop them so the
       // restored till re-syncs from scratch on the next drain.

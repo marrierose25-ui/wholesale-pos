@@ -44,16 +44,16 @@ class CloudSaleRepository implements SaleRepository {
             ? [
                 for (final item in sale.items)
                   if ((item.takeNowBillingMilliunits ??
-                              item.billingQuantityMilliunits ??
-                              0) >
-                          0)
+                          item.billingQuantityMilliunits ??
+                          0) >
+                      0)
                     {
                       'sale_item_id': item.id,
                       'quantity_milliunits': CollectLaterMath.takeNowMilliunits(
                         takeNowBillingMilliunits:
                             item.takeNowBillingMilliunits ??
-                                item.billingQuantityMilliunits ??
-                                0,
+                            item.billingQuantityMilliunits ??
+                            0,
                         unitFactorMilliunits: item.unitFactorMilliunits,
                       ),
                     },
@@ -94,6 +94,30 @@ class CloudSaleRepository implements SaleRepository {
       );
     }
   }
+
+  @override
+  Future<void> editSale(SaleEdit edit, {String? userId}) => _api
+      .call('edit_sale', {
+        'sale_id': edit.saleId,
+        'expected_revision': edit.expectedRevision,
+        'kind': edit.kind,
+        'note': ?edit.note,
+        'lines': [
+          for (final line in edit.newLines)
+            {
+              'product_id': line.productId,
+              'unit_index': line.unitIndex,
+              'quantity_milliunits': line.quantityMilliunits,
+              'unit_price_minor_units': line.unitPriceMinorUnits,
+            },
+        ],
+        'payments': {
+          'cash': edit.newPayments.cash,
+          'bank': edit.newPayments.bank,
+          'loan': edit.newPayments.loan,
+        },
+      })
+      .then((_) {});
 
   Future<bool> _saleWasRecorded(String saleId) async {
     try {

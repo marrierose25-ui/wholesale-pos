@@ -18,6 +18,44 @@ import { createAutoPicklistForSale } from "./auto_picklist.ts";
 
 export { shopDay } from "../../shared/helpers.ts";
 
+export async function editSale(db: any, ctx: Ctx, body: any) {
+  // The core recomputes every figure from lines + payments and never trusts
+  // client totals, so the envelope only carries what the edit means: the
+  // sale, the revision it was opened at, and the new lines and payments.
+  const payments = Array.isArray(body?.payments)
+    ? body.payments
+    : [
+        {
+          method: "CASH",
+          amount_minor_units: Number(body?.payments?.cash ?? 0),
+        },
+        {
+          method: "BANK",
+          amount_minor_units: Number(body?.payments?.bank ?? 0),
+        },
+        {
+          method: "LOAN",
+          amount_minor_units: Number(body?.payments?.loan ?? 0),
+        },
+      ];
+  const payload = {
+    sale_id: String(body?.sale_id ?? ""),
+    expected_revision: Number(body?.expected_revision ?? 0),
+    kind: String(body?.kind ?? "ITEMS"),
+    note: body?.note ?? null,
+    lines: Array.isArray(body?.lines) ? body.lines : [],
+    payments,
+    actor: ctx.userId,
+  };
+  const { error } = await db.rpc("pos_sale_edit_apply_core", {
+    p_customer: ctx.customerId,
+    p_user: ctx.userId,
+    p_payload: payload,
+  });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true });
+}
+
 export async function insertSale(db: any, ctx: Ctx, body: any) {
   const sale = body.sale ?? {};
   const items = Array.isArray(body.items) ? body.items : [];

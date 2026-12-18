@@ -119,7 +119,7 @@ export const PULL_TABLES: Record<
   products: {
     from: "pos_products",
     select:
-      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, bought_price_minor_units, avg_cost_mm, is_active, created_at, updated_at, received_at",
+      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, bought_price_minor_units, workers_price_minor_units, avg_cost_mm, is_active, created_at, updated_at, received_at",
   },
   // Inventory foundation: stores and per-store stock. Both are mutable
   // master data, read straight through like the picklist tables.
@@ -217,6 +217,10 @@ export const PULL_TABLES: Record<
   // append-only repayment ledger.
   pos_customers: { from: "pos_customers", select: "*" },
   credit_repayments: { from: "credit_repayments", select: "*" },
+  // Round 3 sale-edit ledger: the immutable revisions and the signed
+  // payment deltas, so every till keeps the old sale version viewable.
+  sale_revisions: { from: "sale_revisions", select: "*" },
+  sale_payment_changes: { from: "sale_payment_changes", select: "*" },
 };
 const TABLES = Object.keys(PULL_TABLES);
 
@@ -230,6 +234,9 @@ const ENTITY_ALIAS: Record<string, string> = {
   cash_movements: "cash_movement",
   void_requests: "void_request",
   sale: "sale",
+  sale_edit: "sale_edit",
+  sale_revisions: "sale_edit",
+  sale_payment_changes: "sale_edit",
   shift: "shift",
   cash_movement: "cash_movement",
   void_request: "void_request",

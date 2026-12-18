@@ -13,6 +13,7 @@ import 'package:pos_core/inventory.dart';
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/utils/proof_photo_codec.dart';
+
 import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
@@ -147,6 +148,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   final List<_PackUnitRow> _packRows = [];
   final _boughtController = TextEditingController();
   final _sellingController = TextEditingController();
+  final _workersController = TextEditingController();
   final _descriptionController = TextEditingController();
   bool _isActive = true;
   int _nextSkuNumber = 1;
@@ -209,6 +211,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     _sellingController.text = MoneyUtils.minorUnitsToString(
       existing.sellingPriceMinorUnits,
     );
+    _workersController.text = MoneyUtils.minorUnitsToString(
+      existing.workersPriceMinorUnits,
+    );
     _descriptionController.text = existing.descriptionText ?? '';
     _isActive = existing.isActive;
     for (final pack in existing.packUnits) {
@@ -237,6 +242,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       _unitController,
       _boughtController,
       _sellingController,
+      _workersController,
       _descriptionController,
       _skuController,
       _reorderController,
@@ -493,6 +499,10 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
       return false;
     }
+    if (_workersController.text.trim().isNotEmpty &&
+        MoneyUtils.stringToMinorUnits(_workersController.text) == null) {
+      return false;
+    }
     return _packRowsError == null;
   }
 
@@ -551,6 +561,10 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     }
     if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
       return 'Selling price must be a non-negative amount.';
+    }
+    if (_workersController.text.trim().isNotEmpty &&
+        MoneyUtils.stringToMinorUnits(_workersController.text) == null) {
+      return "Workers' price must be a non-negative amount.";
     }
     return _packRowsError ?? 'Check the highlighted fields.';
   }
@@ -688,7 +702,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError(e))));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(friendlyError(e))));
     }
   }
 
@@ -743,6 +758,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           boughtPriceMinorUnits: _canSeeCosts
               ? MoneyUtils.stringToMinorUnits(_boughtController.text)!
               : existing.boughtPriceMinorUnits,
+          workersPriceMinorUnits: MoneyUtils.stringToMinorUnits(
+            _workersController.text,
+          ) ?? 0,
           imageData: existing.imageData,
           imageId: existing.imageId,
           isActive: _isActive,
@@ -775,6 +793,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         boughtPriceMinorUnits: _canSeeCosts
             ? MoneyUtils.stringToMinorUnits(_boughtController.text)!
             : 0,
+        workersPriceMinorUnits: MoneyUtils.stringToMinorUnits(
+          _workersController.text,
+        ) ?? 0,
         imageData: _images.firstWhere(
           (image) => image != null,
           orElse: () => null,
@@ -870,10 +891,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       },
       child: Scaffold(
         backgroundColor: AppDesign.bg,
-        appBar: AppTopBar(
-          title: _titles[_step],
-          onBack: _handleBack,
-        ),
+        appBar: AppTopBar(title: _titles[_step], onBack: _handleBack),
         body: SafeArea(
           child: Column(
             children: [
@@ -1089,6 +1107,31 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
                   _textField(
                     controller: _sellingController,
                     hint: 'Enter selling price',
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+                    ],
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _fieldLabel("Workers' Price (optional)"),
+                  _textField(
+                    controller: _workersController,
+                    hint: "Enter workers' price per biggest unit",
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),

@@ -575,18 +575,27 @@ void main() {
       final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
       await openWizard(tester, repo);
       await _fillStep1(tester);
-      // Add one smaller-unit row: 1 Kilograms = 1000 Grams.
+      // Add one smaller-unit row: 1 Kilograms = 1000 Grams. The workers'
+      // price row pushes the button below the fold, so scroll to it first.
+      await tester.ensureVisible(find.text('Add smaller unit'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Add smaller unit'));
       await tester.pumpAndSettle();
       var fields = find.byType(TextField);
-      await tester.enterText(fields.at(4), 'Grams');
-      await tester.enterText(fields.at(5), '1000');
+      // Step 1 fields: name, unit, bought, selling, workers, then the pack
+      // rows (unit name + factor).
+      await tester.enterText(fields.at(5), 'Grams');
+      await tester.enterText(fields.at(6), '1000');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Next'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
       // Step 2: reorder quantity + warehouse on-hand, then Finish.
       fields = find.byType(TextField);
       await tester.enterText(fields.at(1), '2');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add Quantity of Warehouse'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Add Quantity of Warehouse'));
       await tester.pumpAndSettle();

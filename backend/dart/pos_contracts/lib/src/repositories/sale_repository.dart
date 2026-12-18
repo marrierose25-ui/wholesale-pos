@@ -37,6 +37,10 @@ abstract class SaleRepository {
   /// tick. This method does NOT re-check the permission — one write, one gate.
   Future<void> saveSale(Sale sale);
 
+  /// Rewrites a completed sale in one transaction, keeping its receipt
+  /// number and appending an immutable revision plus signed payment deltas.
+  Future<void> editSale(SaleEdit edit, {String? userId});
+
   Future<String> nextReceiptNumber({String? userId});
 
   /// Voids a sale. When the customer already repaid more than the debt that

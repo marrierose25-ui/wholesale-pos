@@ -130,3 +130,18 @@ legitimately changes an asserted signature.
 
 CI runs the same replay plus object/security assertions — see
 `.github/workflows/ci.yml` (`supabase-replay` job).
+
+### 20270120000000_round3.sql
+
+Adds schema v50: `workers_price_minor_units` on `pos_products`; `paid_step_at`
+and `paid_step_by` on `bulk_orders`; cash-movement void columns; `edited_at`
+and `edit_count` on `sales`; and the `sale_revisions` /
+`sale_payment_changes` ledgers.
+
+Privileged functions: `pos_bulk_order_mark_paid_step`,
+`pos_cash_movement_void_request`, `pos_cash_movement_void_approve`,
+`pos_cash_movement_void_reject`, `pos_sale_edit_apply_core`,
+`pos_register_day` and `pos_register_days`. The release guard trigger
+`pos_round3_bulk_release_guard` refuses Release before Check + Paid. All new
+functions revoke EXECUTE from `anon` and `authenticated` and grant only
+`service_role`/`postgres`.

@@ -67,6 +67,9 @@ class _FakeBulk implements BulkOrderRepository {
   }) async {}
 
   @override
+  Future<void> markPaidStep(String orderId, {required String userId}) async {}
+
+  @override
   Future<void> cancelLines({
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
@@ -135,7 +138,10 @@ Future<void> _pump(WidgetTester tester, Widget home) async {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
-    MaterialApp(theme: AppTheme.dark(), home: Scaffold(body: home)),
+    MaterialApp(
+      theme: AppTheme.dark(),
+      home: Scaffold(body: home),
+    ),
   );
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
@@ -260,10 +266,7 @@ void main() {
       tester,
       BulkOrderEditorScreen(
         repository: repo,
-        currentUser: _user(
-          role: 'CASHIER',
-          permissions: const ['bulk_orders'],
-        ),
+        currentUser: _user(role: 'CASHIER', permissions: const ['bulk_orders']),
       ),
     );
     await tester.pump(const Duration(milliseconds: 300));

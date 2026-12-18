@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import '../../../../shared/cost_math.dart';
 import 'product_pack_unit.dart';
+
+const Object _sentinel = Object();
 
 class Product {
   final String id;
@@ -23,6 +26,10 @@ class Product {
   /// before the inventory foundation (and for saved-name rows that never
   /// carried a cost).
   final int boughtPriceMinorUnits;
+
+  /// Workers' price per biggest unit in minor units. Stored on the product
+  /// in Inventory and scaled to smaller sellable units by the unit chain.
+  final int workersPriceMinorUnits;
 
   /// Weighted-average cost per smallest unit in milli-minor units
   /// (CostMath cost_mm scale), maintained by the stock posting paths and
@@ -52,6 +59,7 @@ class Product {
     this.packUnits = const [],
     required this.sellingPriceMinorUnits,
     this.boughtPriceMinorUnits = 0,
+    this.workersPriceMinorUnits = 0,
     this.avgCostMm,
     this.imageData,
     this.imageId,
@@ -59,6 +67,50 @@ class Product {
     required this.createdAt,
     required this.updatedAt,
   });
+
+  Product copyWith({
+    String? id,
+    String? name,
+    String? code,
+    Object? category = _sentinel,
+    Object? weightText = _sentinel,
+    Object? descriptionText = _sentinel,
+    String? unit,
+    List<ProductPackUnit>? packUnits,
+    int? sellingPriceMinorUnits,
+    int? boughtPriceMinorUnits,
+    int? workersPriceMinorUnits,
+    Object? avgCostMm = _sentinel,
+    Object? imageData = _sentinel,
+    Object? imageId = _sentinel,
+    bool? isActive,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) => Product(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    code: code ?? this.code,
+    category: category == _sentinel ? this.category : category as String?,
+    weightText: weightText == _sentinel
+        ? this.weightText
+        : weightText as String?,
+    descriptionText: descriptionText == _sentinel
+        ? this.descriptionText
+        : descriptionText as String?,
+    unit: unit ?? this.unit,
+    packUnits: packUnits ?? this.packUnits,
+    sellingPriceMinorUnits:
+        sellingPriceMinorUnits ?? this.sellingPriceMinorUnits,
+    boughtPriceMinorUnits: boughtPriceMinorUnits ?? this.boughtPriceMinorUnits,
+    workersPriceMinorUnits:
+        workersPriceMinorUnits ?? this.workersPriceMinorUnits,
+    avgCostMm: avgCostMm == _sentinel ? this.avgCostMm : avgCostMm as int?,
+    imageData: imageData == _sentinel ? this.imageData : imageData as String?,
+    imageId: imageId == _sentinel ? this.imageId : imageId as String?,
+    isActive: isActive ?? this.isActive,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
 
   Map<String, dynamic> toMap() {
     return {
@@ -74,6 +126,7 @@ class Product {
           : jsonEncode([for (final u in packUnits) u.toMap()]),
       'selling_price_minor_units': sellingPriceMinorUnits,
       'bought_price_minor_units': boughtPriceMinorUnits,
+      'workers_price_minor_units': workersPriceMinorUnits,
       'avg_cost_mm': avgCostMm,
       'is_active': isActive ? 1 : 0,
       'created_at': createdAt.toIso8601String(),
@@ -99,6 +152,8 @@ class Product {
           (map['selling_price_minor_units'] as num?)?.toInt() ?? 0,
       boughtPriceMinorUnits:
           (map['bought_price_minor_units'] as num?)?.toInt() ?? 0,
+      workersPriceMinorUnits:
+          (map['workers_price_minor_units'] as num?)?.toInt() ?? 0,
       avgCostMm: (map['avg_cost_mm'] as num?)?.toInt(),
       imageData: map['image_data'] as String?,
       imageId: map['image_id'] as String?,
@@ -154,8 +209,7 @@ class Product {
     for (var k = count - 1; k > clamped; k--) {
       // MU-06: a tiny factor (0.0001) would round a level to 0 and make
       // every bigger unit worth nothing; clamp each level to at least 1.
-      factor =
-          (factor * packUnits[k - 1].factorMilliunits + 500) ~/ 1000;
+      factor = (factor * packUnits[k - 1].factorMilliunits + 500) ~/ 1000;
       if (factor < 1) factor = 1;
     }
     return factor;
@@ -176,8 +230,23 @@ class Product {
     final perBilled = unitFactorMilliunitsAt(clamped);
     final perBiggest = unitFactorMilliunitsAt(0);
     if (perBiggest == 0) return 0;
-    return (sellingPriceMinorUnits * perBilled + perBiggest ~/ 2) ~/
-        perBiggest;
+    return (sellingPriceMinorUnits * perBilled + perBiggest ~/ 2) ~/ perBiggest;
+  }
+
+  /// Workers' price per sellable unit [index]. Index 0 is the biggest
+  /// unit and carries [workersPriceMinorUnits]; smaller units take their
+  /// proportional share of the same chain with round-half-up.
+  int workersPriceForUnitIndex(int index) {
+    if (unitOptionCount <= 1) return workersPriceMinorUnits;
+    final clamped = index.clamp(0, unitOptionCount - 1);
+    if (clamped == 0) return workersPriceMinorUnits;
+    final perBiggest = unitFactorMilliunitsAt(0);
+    if (perBiggest <= 0) return 0;
+    return CostMath.scaleByRatio(
+      workersPriceMinorUnits,
+      unitFactorMilliunitsAt(clamped),
+      perBiggest,
+    );
   }
 
   /// Parses a `pack_units_json` column value tolerantly — repositories
@@ -190,9 +259,7 @@ class Product {
   /// absorbs the remainder and may be fractional (e.g. 15.5 pieces).
   /// Each entry's `milliunits` is the amount expressed in that unit.
   /// A zero quantity yields a single zero entry in the stock unit.
-  List<({int milliunits, String unit})> decomposeStock(
-    int smallestMilliunits,
-  ) {
+  List<({int milliunits, String unit})> decomposeStock(int smallestMilliunits) {
     final negative = smallestMilliunits < 0;
     var remaining = smallestMilliunits.abs();
     final parts = <({int milliunits, String unit})>[];
@@ -209,10 +276,7 @@ class Product {
       parts.add((milliunits: remaining, unit: stockUnit));
     }
     if (negative) {
-      return [
-        for (final p in parts)
-          (milliunits: -p.milliunits, unit: p.unit),
-      ];
+      return [for (final p in parts) (milliunits: -p.milliunits, unit: p.unit)];
     }
     return parts;
   }

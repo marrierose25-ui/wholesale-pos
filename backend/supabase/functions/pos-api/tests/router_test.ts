@@ -1015,6 +1015,14 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   // F3 shop profile
   "get_shop_profile",
   "save_shop_profile",
+  // R3-B: sale edits, cash voids and register days.
+  "edit_sale",
+  "mark_bulk_order_paid_step",
+  "request_cash_void",
+  "approve_cash_void",
+  "reject_cash_void",
+  "register_day",
+  "register_days",
 ];
 
 Deno.test(

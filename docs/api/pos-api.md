@@ -326,3 +326,16 @@ field: `save_product` drops it and the create RPCs / product sync upsert store
 `cost_profit` — enforced in pos-api and again inside
 `pos_create_inventory_product{,_multi}` / `pos_sync_apply_inventory_base`
 (migration `20270114000000_cost_visibility.sql`).
+
+## Round 3 actions (schema v50)
+
+- `edit_sale` — any actor with the `pos` feature; rewrites a completed sale
+  through `pos_sale_edit_apply_core`. The server recomputes totals from the
+  supplied lines and never trusts client totals.
+- `request_cash_void` — cashier or owner; records a PENDING request, or an
+  immediate APPROVED decision when the caller is the owner.
+- `approve_cash_void` — OWNER_ONLY; backs the Register "Waiting for you" flow.
+- `reject_cash_void` — OWNER_ONLY; keeps the movement in drawer totals.
+
+All four are JWT actions only. Approve/reject are listed in `OWNER_ONLY` and
+their SQL functions revoke EXECUTE from `anon`/`authenticated`.

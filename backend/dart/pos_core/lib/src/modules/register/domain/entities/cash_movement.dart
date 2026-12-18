@@ -17,6 +17,15 @@ class CashMovement {
   /// table for the ledger view only; never persisted on the movement row.
   final String? userName;
 
+  /// Round 3 owner-approved void state. PENDING rows still move cash until
+  /// approved; APPROVED rows are excluded from every balance.
+  final String? voidStatus;
+  final String? voidReason;
+  final String? voidRequestedBy;
+  final DateTime? voidRequestedAt;
+  final String? voidedBy;
+  final DateTime? voidedAt;
+
   const CashMovement({
     required this.id,
     required this.shiftId,
@@ -26,10 +35,19 @@ class CashMovement {
     required this.createdAt,
     this.photo,
     this.userName,
+    this.voidStatus,
+    this.voidReason,
+    this.voidRequestedBy,
+    this.voidRequestedAt,
+    this.voidedBy,
+    this.voidedAt,
   });
 
   /// True when the movement adds cash to the drawer.
   bool get isDeposit => type == 'DEPOSIT';
+
+  bool get isVoidApproved => voidStatus == 'APPROVED';
+  bool get isVoidPending => voidStatus == 'PENDING';
 
   factory CashMovement.fromMap(Map<String, dynamic> map) {
     return CashMovement(
@@ -41,6 +59,16 @@ class CashMovement {
       createdAt: DateTime.parse(map['created_at'] as String),
       photo: map['photo'] as String?,
       userName: map['user_name'] as String?,
+      voidStatus: map['void_status'] as String?,
+      voidReason: map['void_reason'] as String?,
+      voidRequestedBy: map['void_requested_by'] as String?,
+      voidRequestedAt: map['void_requested_at'] == null
+          ? null
+          : DateTime.parse(map['void_requested_at'] as String),
+      voidedBy: map['voided_by'] as String?,
+      voidedAt: map['voided_at'] == null
+          ? null
+          : DateTime.parse(map['voided_at'] as String),
     );
   }
 }

@@ -72,6 +72,9 @@ const OWNER_ONLY = new Set([
   "cancel_bulk_order_lines",
   // F3: the shop print header is an owner setting.
   "save_shop_profile",
+  // R3-B: only the owner decides cash-movement void requests.
+  "approve_cash_void",
+  "reject_cash_void",
 ]);
 
 // The cost_profit reports need BOTH ticks, which no OTHER entry can express:
@@ -103,6 +106,12 @@ const ACTION_FEATURES: Record<string, string[]> = {
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
   get_sale: ["pos"],
+  // R3-B: editing a finished sale is a POS action (no owner approval).
+  edit_sale: ["pos"],
+  mark_bulk_order_paid_step: ["bulk_orders"],
+  request_cash_void: ["register"],
+  register_day: ["register_history"],
+  register_days: ["register_history"],
   // F1 collect-later ledger: cashiers with the Pickups tick may record what
   // a customer collected; cancellation/swap are owner-only above.
   list_waiting_pickups: ["pickups"],

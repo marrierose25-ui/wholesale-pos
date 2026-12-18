@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 
@@ -19,11 +20,7 @@ class SyncOrphanStop {
   final int index;
   final String? rowId;
 
-  const SyncOrphanStop({
-    required this.table,
-    required this.index,
-    this.rowId,
-  });
+  const SyncOrphanStop({required this.table, required this.index, this.rowId});
 }
 
 /// What one page of cloud changes actually did to the local database.
@@ -104,6 +101,9 @@ class SyncApplyReport {
   /// F2 bulk orders applied from the cloud: orders and lines upserted
   /// newest-wins, takes and payments appended. Pulled takes never move
   /// local stock — that arrives through stock_movements.
+  /// Round 3 sale-edit ledger: the immutable revisions and the signed
+  /// payment deltas pulled from the cloud.
+  final int saleRevisions;
   final int bulkOrders;
   final int shopProfile;
   final int skipped;
@@ -143,6 +143,7 @@ class SyncApplyReport {
     this.posCustomers = 0,
     this.creditRepayments = 0,
     this.bulkOrders = 0,
+    this.saleRevisions = 0,
     this.shopProfile = 0,
     this.skipped = 0,
     this.orphanStop,
@@ -181,6 +182,7 @@ class SyncApplyReport {
       posCustomers +
       creditRepayments +
       bulkOrders +
+      saleRevisions +
       shopProfile;
 
   SyncApplyReport operator +(SyncApplyReport other) => SyncApplyReport(
@@ -215,6 +217,7 @@ class SyncApplyReport {
     posCustomers: posCustomers + other.posCustomers,
     creditRepayments: creditRepayments + other.creditRepayments,
     bulkOrders: bulkOrders + other.bulkOrders,
+    saleRevisions: saleRevisions + other.saleRevisions,
     shopProfile: shopProfile + other.shopProfile,
     skipped: skipped + other.skipped,
   );
@@ -347,6 +350,7 @@ class SyncPullApplier {
         posCustomers = 0,
         creditRepayments = 0,
         bulkOrders = 0,
+        saleRevisions = 0,
         shopProfile = 0,
         skipped = 0;
 
@@ -433,6 +437,13 @@ class SyncPullApplier {
       );
       salePayments = tenders.$1;
       skipped += tenders.$2;
+      // Round 3 sale-edit ledger: immutable revisions and the signed payment
+      // deltas land after the sale and its payments.
+      saleRevisions += await _applySaleRevisions(
+        txn,
+        page.changes['sale_revisions'] ?? const [],
+        page.changes['sale_payment_changes'] ?? const [],
+      );
       final collected = await _applySalePickups(
         txn,
         page.changes['sale_pickups'] ?? const [],
@@ -573,6 +584,7 @@ class SyncPullApplier {
       posCustomers: posCustomers,
       creditRepayments: creditRepayments,
       bulkOrders: bulkOrders,
+      saleRevisions: saleRevisions,
       shopProfile: shopProfile,
       productCategories: productCategories,
       skipped: skipped,
@@ -1103,6 +1115,11 @@ class SyncPullApplier {
         'voided_at': _localIso(row['voided_at']),
         'voided_by': _str(row['voided_by']),
         'voided_shift_id': _str(row['voided_shift_id']),
+        // R3-B: finished-sale edit metadata rides with the pulled sale. The
+        // lines, payments and totals themselves land through the pulled
+        // sale_revisions rewrite below.
+        'edited_at': _localIso(row['edited_at']),
+        'edit_count': _int(row['edit_count']) ?? 0,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         // It came from the cloud, so it is by definition already synced.
         'synced_at': _nowIso(),
@@ -1334,11 +1351,7 @@ class SyncPullApplier {
         continue;
       }
       await _safely(txn, () async {
-        await txn.update(
-          'shop_profile',
-          values,
-          where: "id = 'shop'",
-        );
+        await txn.update('shop_profile', values, where: "id = 'shop'");
       });
       count++;
     }
@@ -1387,6 +1400,10 @@ class SyncPullApplier {
         'checked_by': _str(row['checked_by']),
         'released_at': _localIso(row['released_at']),
         'released_by': _str(row['released_by']),
+        // R3-B: the one-way Paid step travels with the order like every
+        // other state stamp.
+        'paid_step_at': _localIso(row['paid_step_at']),
+        'paid_step_by': _str(row['paid_step_by']),
         'cancelled_at': _localIso(row['cancelled_at']),
         'cancelled_by': _str(row['cancelled_by']),
       };
@@ -1437,10 +1454,7 @@ class SyncPullApplier {
       final id = _str(row['id']);
       final orderId = _str(row['order_id']);
       final productId = _str(row['product_id']);
-      if (id == null ||
-          id.isEmpty ||
-          orderId == null ||
-          productId == null) {
+      if (id == null || id.isEmpty || orderId == null || productId == null) {
         continue;
       }
       final values = <String, Object?>{
@@ -1448,8 +1462,7 @@ class SyncPullApplier {
         'order_id': orderId,
         'line_no': (row['line_no'] as num?)?.toInt() ?? 0,
         'product_id': productId,
-        'product_name_snapshot':
-            _str(row['product_name_snapshot']) ?? '',
+        'product_name_snapshot': _str(row['product_name_snapshot']) ?? '',
         'unit_label': _str(row['unit_label']),
         'unit_factor_milliunits':
             (row['unit_factor_milliunits'] as num?)?.toInt() ?? 1000,
@@ -1731,6 +1744,200 @@ class SyncPullApplier {
     return (created, skipped);
   }
 
+  /// Round 3: the immutable sale-edit ledger. Revisions and payment deltas
+  /// are append-only — a row that already exists locally is never rewritten,
+  /// because the local copy may carry an edit the cloud has not seen yet.
+  Future<int> _applySaleRevisions(
+    Transaction txn,
+    List<Map<String, dynamic>> revisionRows,
+    List<Map<String, dynamic>> changeRows,
+  ) async {
+    if (revisionRows.isEmpty && changeRows.isEmpty) return 0;
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND "
+      "name IN ('sale_revisions', 'sale_payment_changes')",
+    );
+    if (tables.isEmpty) return 0;
+    var created = 0;
+    for (final row in revisionRows) {
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      if (await _exists(txn, 'sale_revisions', id)) continue;
+      final saleId = _str(row['sale_id']);
+      if (saleId == null || saleId.isEmpty) continue;
+      final revisionNo = _int(row['revision_no']) ?? 0;
+      final localSale = await txn.query(
+        'sales',
+        columns: const ['edit_count'],
+        where: 'id = ?',
+        whereArgs: [saleId],
+        limit: 1,
+      );
+      if (localSale.isEmpty) continue;
+      // This device made (or already applied) this edit: its ledger row is
+      // authoritative. A pulled revision only rewinds nothing — it must be
+      // newer than the local edit_count to mean anything.
+      final localCount = (localSale.first['edit_count'] as num?)?.toInt() ?? 0;
+      if (revisionNo <= localCount) continue;
+      if (await _hasPending(txn, 'sale', saleId)) continue;
+      created += await _insert(txn, 'sale_revisions', {
+        'id': id,
+        'sale_id': saleId,
+        'revision_no': revisionNo,
+        'edited_by': _str(row['edited_by']) ?? 'cloud',
+        'edited_at': _localIso(row['edited_at']) ?? _nowIso(),
+        'kind': _str(row['kind']) ?? 'ITEMS',
+        // PostgREST hands jsonb over decoded; the SQLite column is TEXT.
+        'before_json': _jsonText(row['before_json']) ?? '{}',
+        'after_json': _jsonText(row['after_json']) ?? '{}',
+        'note': _str(row['note']),
+      });
+      // R3-B: a revision newer than the local edit_count IS the edit. The
+      // lines and payments land from after_json; the stock difference does
+      // not post here — it arrives through the pulled stock movements (the
+      // server posted it once under the revision's stock operation), so
+      // applying it again would double the adjustment.
+      await _safely(txn, () async {
+        await _rewriteSaleFromRevision(
+          txn, saleId, _jsonText(row['after_json']) ?? '{}', revisionNo,
+          _localIso(row['edited_at']) ?? _nowIso(),
+        );
+      });
+    }
+    for (final row in changeRows) {
+      final id = _str(row['id']);
+      if (id == null || id.isEmpty) continue;
+      if (await _exists(txn, 'sale_payment_changes', id)) continue;
+      final saleId = _str(row['sale_id']);
+      final revisionId = _str(row['revision_id']);
+      if (saleId == null || revisionId == null) continue;
+      created += await _insert(txn, 'sale_payment_changes', {
+        'id': id,
+        'sale_id': saleId,
+        'revision_id': revisionId,
+        'method': _str(row['method']) ?? 'CASH',
+        'delta_minor_units': _int(row['delta_minor_units']),
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'user_id': _str(row['user_id']) ?? 'cloud',
+      });
+    }
+    return created;
+  }
+
+  /// Restates a pulled edit on this device: the sale's lines and payments
+  /// are replaced with the revision's after_json, and the header totals and
+  /// edit metadata follow. Money figures come only from the recomputed
+  /// totals object; quantities are kept in base milliunits as pulled.
+  Future<void> _rewriteSaleFromRevision(
+    Transaction txn,
+    String saleId,
+    String afterJson,
+    int revisionNo,
+    String editedAtIso,
+  ) async {
+    Map<String, dynamic> after;
+    try {
+      final decoded = jsonDecode(afterJson);
+      after = decoded is Map<String, dynamic>
+          ? decoded
+          : (decoded as Map).cast<String, dynamic>();
+    } catch (_) {
+      return;
+    }
+    final lines = (after['lines'] as List?) ?? const [];
+    final payments = (after['payments'] as List?) ?? const [];
+    final totals = (after['totals'] as Map<String, dynamic>?) ?? const {};
+
+    await txn.delete(
+      'sale_items',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+    );
+    for (final entry in lines) {
+      if (entry is! Map) continue;
+      final item = Map<String, dynamic>.from(entry);
+      if (_str(item['id']) == null ||
+          (_str(item['id']) ?? '').isEmpty) {
+        continue;
+      }
+      await txn.insert('sale_items', {
+        'id': item['id'],
+        'sale_id': saleId,
+        'product_id': item['product_id'],
+        'stock_store_id': item['stock_store_id'],
+        'product_name_snapshot': item['product_name_snapshot'],
+        'unit_price_snapshot_minor_units':
+            _int(item['unit_price_snapshot_minor_units']) ?? 0,
+        'quantity_text': _str(item['quantity_text']) ?? '0',
+        'billing_quantity_milliunits':
+            _int(item['billing_quantity_milliunits']),
+        'unit_factor_milliunits':
+            _int(item['unit_factor_milliunits']) ?? 1000,
+        'line_discount_minor_units':
+            _int(item['line_discount_minor_units']) ?? 0,
+        'line_total_minor_units': _int(item['line_total_minor_units']) ?? 0,
+        'notes': item['notes'],
+        'unit_cost_mm': _int(item['unit_cost_mm']),
+      });
+    }
+
+    await txn.delete(
+      'sale_payments',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+    );
+    var cash = 0;
+    var bank = 0;
+    var loan = 0;
+    for (final entry in payments) {
+      if (entry is! Map) continue;
+      final payment = Map<String, dynamic>.from(entry);
+      final method = (_str(payment['method']) ?? '').toUpperCase();
+      final amount = _int(payment['amount_minor_units']) ?? 0;
+      if (amount <= 0) continue;
+      if (method == 'CASH') {
+        cash += amount;
+      } else if (method == 'BANK') {
+        bank += amount;
+      } else if (method == 'LOAN') {
+        loan += amount;
+      } else {
+        continue;
+      }
+      await txn.insert('sale_payments', {
+        'id': _str(payment['id']) ?? const Uuid().v4(),
+        'sale_id': saleId,
+        'method': method,
+        'amount_minor_units': amount,
+        'created_at': _localIso(payment['created_at']) ?? _nowIso(),
+      });
+    }
+    final paymentMethod = loan > 0 && cash == 0 && bank == 0
+        ? 'LOAN'
+        : cash > 0 && bank > 0
+        ? 'MIXED'
+        : bank > 0
+        ? 'BANK'
+        : 'CASH';
+
+    final subtotal = _int(totals['subtotal']) ?? 0;
+    final total = _int(totals['total']) ?? (subtotal - (_int(totals['discount']) ?? 0));
+    await txn.update(
+      'sales',
+      {
+        'subtotal_minor_units': subtotal,
+        'total_minor_units': total,
+        'amount_paid_minor_units': total,
+        'change_minor_units': 0,
+        'payment_method': paymentMethod,
+        'edited_at': editedAtIso,
+        'edit_count': revisionNo,
+      },
+      where: 'id = ?',
+      whereArgs: [saleId],
+    );
+  }
+
   Future<int> _applyCashMovements(
     Transaction txn,
     List<Map<String, dynamic>> rows,
@@ -1739,7 +1946,31 @@ class SyncPullApplier {
     for (final row in rows) {
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
-      if (await _exists(txn, 'cash_movements', id)) continue;
+      final voidStatus = _str(row['void_status']);
+      final voidValues = <String, Object?>{
+        'void_status': voidStatus,
+        'void_reason': _str(row['void_reason']),
+        'void_requested_by': _str(row['void_requested_by']),
+        'void_requested_at': _localIso(row['void_requested_at']),
+        'voided_by': _str(row['voided_by']),
+        'voided_at': _localIso(row['voided_at']),
+      };
+      if (await _exists(txn, 'cash_movements', id)) {
+        // An owner decision taken on another device (or on the web) must
+        // land here too: only the void state is refreshed, never the money.
+        if (voidStatus != null &&
+            !(await _hasPending(txn, 'cash_movement', id))) {
+          await _safely(txn, () async {
+            await txn.update(
+              'cash_movements',
+              voidValues,
+              where: 'id = ?',
+              whereArgs: [id],
+            );
+          });
+        }
+        continue;
+      }
       // One collection, one deposit — on this device too. A till that completed
       // the entry itself already wrote the movement under its own id, and the
       // cloud row for the same collection would otherwise land beside it as a
@@ -1771,6 +2002,7 @@ class SyncPullApplier {
         'created_at': createdAt,
         'user_id': userId,
         'source_finance_entry_id': sourceEntry,
+        ...voidValues,
       });
       // A push never carries the photo (it is stripped from the outbox
       // payload), but an older cloud row may still hold the base64 copy. Keep
@@ -1893,6 +2125,7 @@ class SyncPullApplier {
         'unit': _str(row['unit']) ?? '',
         'selling_price_minor_units': _int(row['selling_price_minor_units']),
         'bought_price_minor_units': _int(row['bought_price_minor_units']),
+        'workers_price_minor_units': _int(row['workers_price_minor_units']),
         // Server-authoritative derived cost: written on insert and on
         // every accepted update, and applied alone even when the rest of
         // the row loses the updated_at race (see below).
@@ -2589,7 +2822,8 @@ class SyncPullApplier {
       // for that product so the one-line-per-product key holds.
       await txn.delete(
         'purchase_order_lines',
-        where: 'order_id = ? AND product_id = ? AND id <> ? '
+        where:
+            'order_id = ? AND product_id = ? AND id <> ? '
             'AND received_milliunits = 0',
         whereArgs: [orderId, productId, id],
       );
@@ -3880,6 +4114,14 @@ class SyncPullApplier {
     return text.isEmpty ? null : text;
   }
 
+  /// PostgREST hands jsonb columns over decoded (Map/List); the SQLite
+  /// ledger columns are TEXT, so encode whatever shape arrives.
+  static String? _jsonText(Object? value) {
+    if (value == null) return null;
+    if (value is String) return value.isEmpty ? null : value;
+    return jsonEncode(value);
+  }
+
   static int _int(Object? value) => _nullableInt(value) ?? 0;
 
   static int? _nullableInt(Object? value) {
@@ -3922,6 +4164,10 @@ class CloudSyncPuller {
     // both parents. Payment allocations are sale children too.
     'sale_pickups',
     'sale_payments',
+    // Round 3 sale-edit ledger: revisions and payment deltas come after the
+    // sale and its payments.
+    'sale_revisions',
+    'sale_payment_changes',
     // F2 bulk orders: parents before children, right after the sale
     // children they mirror.
     'bulk_orders',
@@ -4096,9 +4342,7 @@ class CloudSyncPuller {
     final keys = multiKey[table] ?? const ['id'];
     if (keys.length == 1) {
       final id = row[keys[0]];
-      return id == null
-          ? null
-          : {'received_at': '$receivedAt', 'id': '$id'};
+      return id == null ? null : {'received_at': '$receivedAt', 'id': '$id'};
     }
     final k = <String, dynamic>{};
     for (final key in keys) {
@@ -4124,9 +4368,7 @@ class CloudSyncPuller {
     if (rows.isNotEmpty) {
       try {
         final decoded = jsonDecode('${rows.first['value']}');
-        if (decoded is Map &&
-            decoded['id'] == rowId &&
-            decoded['n'] is num) {
+        if (decoded is Map && decoded['id'] == rowId && decoded['n'] is num) {
           count = (decoded['n'] as num).toInt();
         }
       } on FormatException {
@@ -4202,10 +4444,7 @@ class CloudSyncPuller {
     return null;
   }
 
-  Future<void> _writeCursor(
-    String table,
-    Map<String, dynamic> cursor,
-  ) async {
+  Future<void> _writeCursor(String table, Map<String, dynamic> cursor) async {
     await db.insert('settings', {
       'key': cursorKeyFor(table),
       'value': jsonEncode(cursor),

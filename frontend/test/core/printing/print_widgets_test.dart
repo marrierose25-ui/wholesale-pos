@@ -249,6 +249,7 @@ void main() {
       userId: 'u-owner',
     );
     await bulk.check('bo-1', userId: 'u-owner');
+    await bulk.markPaidStep('bo-1', userId: 'u-owner');
     await bulk.release('bo-1', userId: 'u-owner');
     bulkOrder = await bulk.get('bo-1');
   });

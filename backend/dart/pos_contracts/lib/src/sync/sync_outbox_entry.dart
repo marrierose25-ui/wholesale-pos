@@ -103,6 +103,10 @@ abstract final class SyncEntities {
   /// new PICKUP/CANCEL row, not an edit of the old one.
   static const String salePickup = 'sale_pickup';
 
+  /// Round 3: an immutable sale revision with its payment deltas and stock
+  /// operation payload. Never mutable — corrections are new revisions.
+  static const String saleEdit = 'sale_edit';
+
   /// F2 bulk orders. The order itself is mutable (owner edits, check,
   /// release, cancel re-stage newest-wins); takes and payments are
   /// append-only ledger rows like [salePickup].

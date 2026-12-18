@@ -1,5 +1,9 @@
 import '../bulk_order_math.dart';
 
+/// Owner-facing progress of a bulk order. `paid` means the owner pressed
+/// Paid and confirmed the method, even when nothing was paid in cash.
+enum BulkOrderStep { created, checked, paid, released, finished, cancelled }
+
 /// A bulk order: a large sale paid later. The owner checks it (it then
 /// counts as revenue on the check day), releases it (workers may tick rows
 /// taken), and records payments. Workers' price is collected outside the
@@ -20,6 +24,8 @@ class BulkOrder {
   final DateTime updatedAt;
   final DateTime? checkedAt;
   final String? checkedBy;
+  final DateTime? paidStepAt;
+  final String? paidStepBy;
   final DateTime? releasedAt;
   final String? releasedBy;
   final DateTime? cancelledAt;
@@ -45,6 +51,8 @@ class BulkOrder {
     required this.updatedAt,
     this.checkedAt,
     this.checkedBy,
+    this.paidStepAt,
+    this.paidStepBy,
     this.releasedAt,
     this.releasedBy,
     this.cancelledAt,
@@ -58,7 +66,23 @@ class BulkOrder {
   bool get isOpen => status == 'OPEN';
   bool get isChecked => checkedAt != null;
   bool get isReleased => releasedAt != null;
+  bool get isPaidStep => paidStepAt != null;
   bool get isCancelled => status == 'CANCELLED';
+
+  /// Created → Check → Paid → Release → Finished. Cancelled wins over
+  /// every other step; Finished is derived from the take ledger.
+  BulkOrderStep get step {
+    if (isCancelled) return BulkOrderStep.cancelled;
+    if (isReleased &&
+        lines.isNotEmpty &&
+        BulkOrderMath.fulfilment(this) == 'TAKEN') {
+      return BulkOrderStep.finished;
+    }
+    if (isReleased) return BulkOrderStep.released;
+    if (isPaidStep) return BulkOrderStep.paid;
+    if (isChecked) return BulkOrderStep.checked;
+    return BulkOrderStep.created;
+  }
 
   /// `B-00012` once the server number arrives, else a provisional
   /// `B-<first 6 of id>` label that the pull replaces.
@@ -90,6 +114,8 @@ class BulkOrder {
     'updated_at': updatedAt.toIso8601String(),
     'checked_at': checkedAt?.toIso8601String(),
     'checked_by': checkedBy,
+    'paid_step_at': paidStepAt?.toIso8601String(),
+    'paid_step_by': paidStepBy,
     'released_at': releasedAt?.toIso8601String(),
     'released_by': releasedBy,
     'cancelled_at': cancelledAt?.toIso8601String(),
@@ -110,6 +136,10 @@ class BulkOrder {
         ? null
         : DateTime.parse(map['checked_at'] as String),
     checkedBy: map['checked_by'] as String?,
+    paidStepAt: map['paid_step_at'] == null
+        ? null
+        : DateTime.parse(map['paid_step_at'] as String),
+    paidStepBy: map['paid_step_by'] as String?,
     releasedAt: map['released_at'] == null
         ? null
         : DateTime.parse(map['released_at'] as String),

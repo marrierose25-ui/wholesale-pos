@@ -650,3 +650,25 @@ backups through the `settings` export. Cloud counterparts land in
   same shape. `stores.code` is exported and restored; the importer recreates
   the partial unique index on fresh installs. All v34 additions are additive
   ALTERs and new tables — existing rows are untouched.
+
+## Schema v50 (Round 3 data)
+
+- `products.workers_price_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (>= 0)` —
+  owner-set price per biggest unit; smaller units take a proportional share.
+- `bulk_orders.paid_step_at` / `paid_step_by` — one-way Paid confirmation;
+  Release requires both Check and Paid.
+- `cash_movements` void columns: `void_status`, `void_reason`,
+  `void_requested_by`, `void_requested_at`, `voided_by`, `voided_at`.
+  APPROVED voids are excluded from every drawer balance.
+- `sales.edited_at` and `edit_count`; immutable `sale_revisions` and
+  `sale_payment_changes` ledgers record every completed sale edit. Both are
+  tenant-scoped exactly like `sale_payments`: PK `(customer_id, id)`, FKs to
+  the tenant and the sale, `received_at` pull cursor, RLS enabled with the
+  same grant shape. `pos_sale_edit_apply_core` performs the edit on the
+  server (recomputes from lines + payments, posts the stock difference as a
+  `SALE_EDIT` adjustment, is idempotent per revision).
+- `pos_register_day(uuid, date)` / `pos_register_days(uuid, date, date)`
+  return the Addis calendar-day register with the local RegisterDay field
+  set; `drawer_end(d) = drawer_start(d+1)` by construction.
+- `sync_outbox` gains the immutable `sale_edit` entity, carrying the revision,
+  payment deltas and stock operation payload in one non-mutable row.

@@ -222,6 +222,7 @@ class SqfliteShiftRepository implements ShiftRepository {
   Future<List<CashMovement>> getCashMovements({
     String? userId,
     String? shiftId,
+    DateRange? period,
   }) async {
     await _requireFeature(_db, userId, feature: 'register_history');
     final clauses = <String>[notDemoOperator('cm.user_id')];
@@ -229,6 +230,13 @@ class SqfliteShiftRepository implements ShiftRepository {
     if (shiftId != null) {
       clauses.add('cm.shift_id = ?');
       args.add(shiftId);
+    }
+    if (period != null) {
+      clauses.add('cm.created_at >= ? AND cm.created_at < ?');
+      args.addAll([
+        period.start.toIso8601String(),
+        period.end.toIso8601String(),
+      ]);
     }
     final where = clauses.isEmpty ? '' : ' WHERE ${clauses.join(' AND ')}';
     final maps = await _db.rawQuery('''
@@ -250,6 +258,382 @@ class SqfliteShiftRepository implements ShiftRepository {
       }
       return CashMovement.fromMap(map);
     }).toList();
+  }
+
+  Future<void> _requireOwner(DatabaseExecutor executor, String? userId) async {
+    if (userId == null || userId.isEmpty) return;
+    final rows = await executor.query(
+      'users',
+      columns: ['role'],
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (rows.isEmpty || rows.first['role'] != 'OWNER') {
+      throw Exception('Only the owner can do this.');
+    }
+  }
+
+  Future<Map<String, Object?>> _movementRow(
+    DatabaseExecutor executor,
+    String movementId,
+  ) async {
+    final rows = await executor.query(
+      'cash_movements',
+      where: 'id = ?',
+      whereArgs: [movementId],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw Exception('That cash movement could not be found.');
+    return rows.first;
+  }
+
+  @override
+  Future<void> requestCashMovementVoid(
+    String movementId,
+    String reason, {
+    required String userId,
+  }) async {
+    if (reason.trim().isEmpty) throw Exception('A reason is required.');
+    await _requireFeature(_db, userId, feature: 'register');
+    final ownerRows = await _db.query(
+      'users',
+      columns: ['role'],
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    final isOwner = ownerRows.isNotEmpty && ownerRows.first['role'] == 'OWNER';
+    final now = DateTime.now().toIso8601String();
+    await _db.transaction((txn) async {
+      await _movementRow(txn, movementId);
+      await txn.update(
+        'cash_movements',
+        {
+          'void_status': isOwner ? 'APPROVED' : 'PENDING',
+          'void_reason': reason.trim(),
+          'void_requested_by': userId,
+          'void_requested_at': now,
+          if (isOwner) 'voided_by': userId,
+          if (isOwner) 'voided_at': now,
+        },
+        where: 'id = ?',
+        whereArgs: [movementId],
+      );
+      await txn.insert('audit_logs', {
+        'id': const Uuid().v4(),
+        'user_id': userId,
+        'action': 'VOID_CASH_REQUEST',
+        'details': 'Cash movement $movementId: ${reason.trim()}',
+        'created_at': now,
+      });
+      if (isOwner) {
+        await txn.insert('audit_logs', {
+          'id': const Uuid().v4(),
+          'user_id': userId,
+          'action': 'VOID_CASH_APPROVED',
+          'details': 'Approved cash movement void $movementId.',
+          'created_at': now,
+        });
+      }
+      await _enqueueCashMovement(txn, movementId);
+    });
+  }
+
+  @override
+  Future<void> approveCashMovementVoid(
+    String movementId, {
+    required String userId,
+  }) async {
+    await _requireOwner(_db, userId);
+    final row = await _movementRow(_db, movementId);
+    if (row['void_status'] != 'PENDING') {
+      throw Exception('This void request is no longer pending.');
+    }
+    final now = DateTime.now().toIso8601String();
+    await _db.transaction((txn) async {
+      await txn.update(
+        'cash_movements',
+        {'void_status': 'APPROVED', 'voided_by': userId, 'voided_at': now},
+        where: 'id = ?',
+        whereArgs: [movementId],
+      );
+      await txn.insert('audit_logs', {
+        'id': const Uuid().v4(),
+        'user_id': userId,
+        'action': 'VOID_CASH_APPROVED',
+        'details': 'Approved cash movement void $movementId.',
+        'created_at': now,
+      });
+      await _enqueueCashMovement(txn, movementId);
+    });
+  }
+
+  @override
+  Future<void> rejectCashMovementVoid(
+    String movementId, {
+    required String userId,
+  }) async {
+    await _requireOwner(_db, userId);
+    final row = await _movementRow(_db, movementId);
+    if (row['void_status'] != 'PENDING') {
+      throw Exception('This void request is no longer pending.');
+    }
+    final now = DateTime.now().toIso8601String();
+    await _db.transaction((txn) async {
+      await txn.update(
+        'cash_movements',
+        {'void_status': 'REJECTED', 'voided_by': userId, 'voided_at': now},
+        where: 'id = ?',
+        whereArgs: [movementId],
+      );
+      await txn.insert('audit_logs', {
+        'id': const Uuid().v4(),
+        'user_id': userId,
+        'action': 'VOID_CASH_REJECTED',
+        'details': 'Rejected cash movement void $movementId.',
+        'created_at': now,
+      });
+      await _enqueueCashMovement(txn, movementId);
+    });
+  }
+
+  @override
+  Future<List<CashMovement>> getPendingCashMovementVoids({
+    String? userId,
+  }) async {
+    final all = await getCashMovements(userId: userId);
+    return [
+      for (final movement in all)
+        if (movement.isVoidPending) movement,
+    ];
+  }
+
+  Future<int> _scalar(String sql, List<Object?> args) async {
+    final rows = await _db.rawQuery(sql, args);
+    return (rows.first['v'] as num?)?.toInt() ?? 0;
+  }
+
+  String _tenderSql(String method) =>
+      'COALESCE((SELECT SUM(sp.amount_minor_units) FROM sale_payments sp '
+      'WHERE sp.sale_id = sales.id AND sp.method = \'$method\'), '
+      'CASE WHEN sales.payment_method = \'$method\' '
+      'THEN sales.total_minor_units ELSE 0 END)';
+
+  Future<int> _drawerBalanceAt(DateTime at, String shiftId) async {
+    final atIso = at.toIso8601String();
+    final shiftRows = await _db.query(
+      'shifts',
+      columns: ['opening_cash_minor_units'],
+      where: 'id = ?',
+      whereArgs: [shiftId],
+      limit: 1,
+    );
+    if (shiftRows.isEmpty) return 0;
+    final opening =
+        (shiftRows.first['opening_cash_minor_units'] as num?)?.toInt() ?? 0;
+    final cashSales = await _scalar(
+      'SELECT COALESCE(SUM(${_tenderSql('CASH')}), 0) AS v FROM sales '
+      "WHERE status = 'COMPLETED' AND payment_method <> 'LOAN' "
+      'AND ${notDemoOperator('cashier_id')} AND shift_id = ? AND created_at < ?',
+      [shiftId, atIso],
+    );
+    final creditCash = await _scalar(
+      'SELECT COALESCE(SUM(cash_minor_units), 0) AS v FROM credit_repayments '
+      'WHERE shift_id = ? AND created_at < ? AND ${notDemoOperator('created_by')}',
+      [shiftId, atIso],
+    );
+    final bulkCash = await _scalar(
+      "SELECT COALESCE(SUM(CASE WHEN method = 'CASH' AND kind = 'PAYMENT' "
+      "THEN items_part_minor_units WHEN method = 'CASH' "
+      'THEN -items_part_minor_units ELSE 0 END), 0) AS v '
+      'FROM bulk_order_payments WHERE shift_id = ? AND created_at < ?',
+      [shiftId, atIso],
+    );
+    final paymentChanges = await _scalar(
+      "SELECT COALESCE(SUM(delta_minor_units), 0) AS v FROM sale_payment_changes "
+      "WHERE method = 'CASH' AND created_at < ?",
+      [atIso],
+    );
+    final pickupRefunds = await _scalar(
+      "SELECT COALESCE(SUM(pk.refund_minor_units), 0) AS v FROM sale_pickups pk "
+      "JOIN sales cs ON cs.id = pk.sale_id WHERE pk.kind = 'CANCEL' "
+      "AND pk.refund_method = 'CASH' AND pk.shift_id = ? AND pk.created_at < ? "
+      "AND cs.status = 'COMPLETED'",
+      [shiftId, atIso],
+    );
+    final voidRefunds = await _cashRefundsForShift(shiftId, until: atIso);
+    final movements = await _db.rawQuery(
+      'SELECT COALESCE(SUM(CASE WHEN type = \'DEPOSIT\' THEN amount_minor_units '
+      'ELSE 0 END), 0) AS deposits, COALESCE(SUM(CASE WHEN type IN '
+      '(\'WITHDRAWAL\', \'EXPENSE\') THEN amount_minor_units ELSE 0 END), 0) '
+      'AS withdrawals FROM cash_movements WHERE shift_id = ? AND created_at < ? '
+      "AND (void_status IS NULL OR void_status <> 'APPROVED')",
+      [shiftId, atIso],
+    );
+    final deposits = (movements.first['deposits'] as num?)?.toInt() ?? 0;
+    final withdrawals = (movements.first['withdrawals'] as num?)?.toInt() ?? 0;
+    return opening +
+        cashSales +
+        creditCash +
+        bulkCash +
+        paymentChanges -
+        pickupRefunds -
+        voidRefunds +
+        deposits -
+        withdrawals;
+  }
+
+  @override
+  Future<RegisterDay> getRegisterDay(
+    DateTime addisDay, {
+    String? userId,
+  }) async {
+    final day = DateTime(addisDay.year, addisDay.month, addisDay.day);
+    final days = await listRegisterDays(
+      DateRange(start: day, end: day.add(const Duration(days: 1))),
+      userId: userId,
+    );
+    return days.firstWhere(
+      (d) => d.day == day,
+      orElse: () => RegisterDay(
+        day: day,
+        drawerStart: 0,
+        cashSales: 0,
+        bankSales: 0,
+        creditRepaymentsCash: 0,
+        creditsIn: 0,
+        debitsOut: 0,
+        cashRefunds: 0,
+        cashPaymentChanges: 0,
+        drawerEnd: 0,
+        salesCount: 0,
+        creditsCount: 0,
+        debitsCount: 0,
+        voidedCount: 0,
+      ),
+    );
+  }
+
+  @override
+  Future<List<RegisterDay>> listRegisterDays(
+    DateRange range, {
+    String? userId,
+  }) async {
+    await _requireFeature(_db, userId, feature: 'register_history');
+    final shift = await getActiveShift(userId: userId);
+    if (shift == null) return const [];
+    final start = range.start.toIso8601String();
+    final end = range.end.toIso8601String();
+
+    Future<Map<String, Map<String, int>>> grouped(
+      String sql,
+      List<Object?> args,
+    ) async {
+      final rows = await _db.rawQuery(sql, args);
+      return {
+        for (final row in rows)
+          row['day'] as String: {
+            for (final entry in row.entries)
+              if (entry.key != 'day')
+                entry.key: (entry.value as num?)?.toInt() ?? 0,
+          },
+      };
+    }
+
+    final sales = await grouped(
+      'SELECT substr(created_at, 1, 10) AS day, '
+      'COALESCE(SUM(${_tenderSql('CASH')}), 0) AS cash_sales, '
+      'COALESCE(SUM(${_tenderSql('BANK')}), 0) AS bank_sales, '
+      'COUNT(*) AS sales_count FROM sales '
+      "WHERE status = 'COMPLETED' AND payment_method <> 'LOAN' "
+      'AND ${notDemoOperator('cashier_id')} AND shift_id = ? '
+      'AND created_at >= ? AND created_at < ? GROUP BY day',
+      [shift.id, start, end],
+    );
+    final credits = await grouped(
+      'SELECT substr(created_at, 1, 10) AS day, '
+      'COALESCE(SUM(cash_minor_units), 0) AS credit_cash, COUNT(*) AS credit_count '
+      'FROM credit_repayments WHERE shift_id = ? AND created_at >= ? '
+      'AND created_at < ? AND ${notDemoOperator('created_by')} GROUP BY day',
+      [shift.id, start, end],
+    );
+    final movements = await grouped(
+      'SELECT substr(created_at, 1, 10) AS day, '
+      "COALESCE(SUM(CASE WHEN type = 'DEPOSIT' THEN amount_minor_units ELSE 0 END), 0) AS credits_in, "
+      "COALESCE(SUM(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') THEN amount_minor_units ELSE 0 END), 0) AS debits_out, "
+      "SUM(CASE WHEN type = 'DEPOSIT' THEN 1 ELSE 0 END) AS credits_count, "
+      "SUM(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') THEN 1 ELSE 0 END) AS debits_count "
+      'FROM cash_movements WHERE shift_id = ? AND created_at >= ? AND created_at < ? '
+      "AND ${notDemoOperator('user_id')} AND (void_status IS NULL OR void_status <> 'APPROVED') "
+      'GROUP BY day',
+      [shift.id, start, end],
+    );
+    final paymentChanges = await grouped(
+      "SELECT substr(created_at, 1, 10) AS day, "
+      "COALESCE(SUM(delta_minor_units), 0) AS payment_changes "
+      "FROM sale_payment_changes WHERE method = 'CASH' "
+      'AND created_at >= ? AND created_at < ? GROUP BY day',
+      [start, end],
+    );
+    final refunds = await grouped(
+      "SELECT substr(pk.created_at, 1, 10) AS day, "
+      "COALESCE(SUM(pk.refund_minor_units), 0) AS cash_refunds "
+      "FROM sale_pickups pk JOIN sales cs ON cs.id = pk.sale_id "
+      "WHERE pk.kind = 'CANCEL' AND pk.refund_method = 'CASH' AND pk.shift_id = ? "
+      "AND pk.created_at >= ? AND pk.created_at < ? AND cs.status = 'COMPLETED' "
+      'GROUP BY day',
+      [shift.id, start, end],
+    );
+    final voids = await grouped(
+      "SELECT substr(voided_at, 1, 10) AS day, COUNT(*) AS voided_count "
+      "FROM sales WHERE status = 'VOIDED' AND voided_shift_id = ? "
+      'AND voided_at >= ? AND voided_at < ? GROUP BY day',
+      [shift.id, start, end],
+    );
+
+    final keySet = <String>{
+      ...sales.keys,
+      ...credits.keys,
+      ...movements.keys,
+      ...paymentChanges.keys,
+      ...refunds.keys,
+      ...voids.keys,
+    };
+    final keys = keySet.toList()..sort();
+    final out = <RegisterDay>[];
+    for (final key in keys) {
+      final parts = key.split('-');
+      final day = DateTime(
+        int.parse(parts[0]),
+        int.parse(parts[1]),
+        int.parse(parts[2]),
+      );
+      int pick(Map<String, Map<String, int>> source, String field) =>
+          source[key]?[field] ?? 0;
+      out.add(
+        RegisterDay(
+          day: day,
+          drawerStart: await _drawerBalanceAt(day, shift.id),
+          cashSales: pick(sales, 'cash_sales'),
+          bankSales: pick(sales, 'bank_sales'),
+          creditRepaymentsCash: pick(credits, 'credit_cash'),
+          creditsIn: pick(movements, 'credits_in'),
+          debitsOut: pick(movements, 'debits_out'),
+          cashRefunds: pick(refunds, 'cash_refunds'),
+          cashPaymentChanges: pick(paymentChanges, 'payment_changes'),
+          drawerEnd: await _drawerBalanceAt(
+            day.add(const Duration(days: 1)),
+            shift.id,
+          ),
+          salesCount: pick(sales, 'sales_count'),
+          creditsCount: pick(movements, 'credits_count'),
+          debitsCount: pick(movements, 'debits_count'),
+          voidedCount: pick(voids, 'voided_count'),
+        ),
+      );
+    }
+    return out;
   }
 
   @override
@@ -312,6 +696,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         SUM(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') THEN amount_minor_units ELSE 0 END) as withdrawals
       FROM cash_movements
       WHERE $notDemoMovement AND shift_id = ?
+        AND (void_status IS NULL OR void_status <> 'APPROVED')
     ''',
       [shift.id],
     );
@@ -370,11 +755,17 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
+    final cashPaymentChanges = await _db.rawQuery(
+      "SELECT COALESCE(SUM(delta_minor_units), 0) AS total "
+      "FROM sale_payment_changes WHERE method = 'CASH'",
+    );
+
     final cashTotal =
         ((cashSales.first['total'] as int?) ?? 0) +
         ((creditCollections.first['cash_total'] as num?)?.toInt() ?? 0) -
         ((pickupRefunds.first['cash_total'] as num?)?.toInt() ?? 0) +
-        ((bulkPayments.first['cash_total'] as num?)?.toInt() ?? 0);
+        ((bulkPayments.first['cash_total'] as num?)?.toInt() ?? 0) +
+        ((cashPaymentChanges.first['total'] as num?)?.toInt() ?? 0);
     final bankTotal =
         ((bankSales.first['total'] as int?) ?? 0) +
         ((creditCollections.first['bank_total'] as num?)?.toInt() ?? 0) -
@@ -461,6 +852,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       FROM cash_movements
       WHERE ${notDemoOperator('user_id')} AND shift_id = ?
         AND created_at >= ? AND created_at < ?
+        AND (void_status IS NULL OR void_status <> 'APPROVED')
     ''',
       [shift.id, start, end],
     );
@@ -482,13 +874,23 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id, start, end],
     );
 
+    final cashChanges = await _db.rawQuery(
+      "SELECT COALESCE(SUM(delta_minor_units), 0) AS total "
+      "FROM sale_payment_changes WHERE method = 'CASH' "
+      'AND created_at >= ? AND created_at < ?',
+      [start, end],
+    );
+
     int asInt(Object? v) => (v as num?)?.toInt() ?? 0;
     return {
       'balance': summary['expected_cash'] ?? 0,
-      'today_cash_sales': asInt(sales.first['cash_sales']) +
-          asInt(credit.first['cash_total']) -
+      'today_cash_sales':
+          asInt(sales.first['cash_sales']) +
+          asInt(credit.first['cash_total']) +
+          asInt(cashChanges.first['total']) -
           asInt(pickupRefunds.first['cash_total']),
-      'today_bank_sales': asInt(sales.first['bank_sales']) +
+      'today_bank_sales':
+          asInt(sales.first['bank_sales']) +
           asInt(credit.first['bank_total']) -
           asInt(pickupRefunds.first['bank_total']),
       'today_deposits': asInt(movements.first['deposits']),
@@ -501,7 +903,7 @@ class SqfliteShiftRepository implements ShiftRepository {
   /// A sale rung up and voided in the same shift nets to zero (its incoming
   /// cash was never counted in `cash_sales`, so it must not be subtracted
   /// again), which is why `shift_id <> voided_shift_id` is required here.
-  Future<int> _cashRefundsForShift(String shiftId) async {
+  Future<int> _cashRefundsForShift(String shiftId, {String? until}) async {
     // Only the cash tender leaves the drawer; a voided mixed sale refunds
     // its cash portion here while the bank/loan portions were never cash.
     // F1 (D-VOID): a collect-later sale already refunded part of that cash
@@ -524,9 +926,10 @@ class SqfliteShiftRepository implements ShiftRepository {
         WHERE status = 'VOIDED' AND payment_method <> 'LOAN'
           AND ${notDemoOperator('cashier_id')}
           AND voided_shift_id = ? AND shift_id <> ?
+          ${until == null ? '' : 'AND voided_at <= ?'}
       ) x
     ''',
-      [shiftId, shiftId],
+      [shiftId, shiftId, if (until != null) until],
     );
     return rows.first['total'] as int;
   }

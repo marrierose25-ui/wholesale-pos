@@ -191,6 +191,8 @@ export async function listCashMovements(db: any, ctx: Ctx, body: any) {
   if (body.shift_id != null && String(body.shift_id) !== "") {
     q = q.eq("shift_id", String(body.shift_id));
   }
+  if (body.period_start != null) q = q.gte("created_at", String(body.period_start));
+  if (body.period_end != null) q = q.lt("created_at", String(body.period_end));
   q = excludeDemoRows(q, await demoUserIds(db, ctx), "user_id");
   const limit = pageLimit(body);
   const { data, error } = await q.order("created_at", { ascending: false })
@@ -217,4 +219,55 @@ export async function listCashMovements(db: any, ctx: Ctx, body: any) {
     })),
     truncated: rows.length >= limit,
   });
+}
+
+export async function requestCashMovementVoid(db: any, ctx: Ctx, body: any) {
+  const { error } = await db.rpc("pos_cash_movement_void_request", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_movement_id: String(body?.movement_id ?? ""),
+    p_reason: String(body?.reason ?? ""),
+  });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true });
+}
+
+export async function approveCashMovementVoid(db: any, ctx: Ctx, body: any) {
+  const { error } = await db.rpc("pos_cash_movement_void_approve", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_movement_id: String(body?.movement_id ?? ""),
+  });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true });
+}
+
+export async function rejectCashMovementVoid(db: any, ctx: Ctx, body: any) {
+  const { error } = await db.rpc("pos_cash_movement_void_reject", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_movement_id: String(body?.movement_id ?? ""),
+  });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true });
+}
+
+export async function registerDay(db: any, ctx: Ctx, body: any) {
+  const { data, error } = await db.rpc("pos_register_day", {
+    p_customer: ctx.customerId,
+    // The SQL function takes an Addis calendar date, not a timestamp.
+    p_day: String(body?.day ?? "").slice(0, 10),
+  });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true, day: data ?? {} });
+}
+
+export async function registerDays(db: any, ctx: Ctx, body: any) {
+  const { data, error } = await db.rpc("pos_register_days", {
+    p_customer: ctx.customerId,
+    p_start: String(body?.period_start ?? "").slice(0, 10),
+    p_end: String(body?.period_end ?? "").slice(0, 10),
+  });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true, days: data ?? [] });
 }

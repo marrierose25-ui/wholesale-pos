@@ -437,3 +437,15 @@ All write operations emit audit records to `audit_log` table via `audit(db, cust
 - 28 new files under `supabase/functions/pos-api/`
 - Original `index.ts` rewritten (not deleted) to act as router
 - No git history loss — all original code preserved in new locations
+
+## Round 3 additions (schema v50)
+
+| Action | Feature gate | Owner only | SQL core |
+| --- | --- | --- | --- |
+| `edit_sale` | `pos` | no | `pos_sale_edit_apply_core` |
+| `request_cash_void` | `register` | no | `pos_cash_movement_void_request` |
+| `approve_cash_void` | `register` | yes | `pos_cash_movement_void_approve` |
+| `reject_cash_void` | `register` | yes | `pos_cash_movement_void_reject` |
+
+`mark_bulk_order_paid_step` is the zero-cash companion to `pay_bulk_order`;
+it is owner-gated by the shared bulk-order rule and backs the Paid step.

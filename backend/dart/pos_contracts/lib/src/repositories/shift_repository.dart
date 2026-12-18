@@ -5,7 +5,6 @@ import 'package:pos_core/register.dart';
 import 'package:pos_contracts/src/utils/date_range.dart';
 
 abstract class ShiftRepository {
-
   Future<Shift?> getActiveShift({String? userId});
 
   /// Returns the currently open shift, creating a perpetual one (opening cash
@@ -39,7 +38,34 @@ abstract class ShiftRepository {
   Future<List<CashMovement>> getCashMovements({
     String? userId,
     String? shiftId,
+    DateRange? period,
   });
+
+  /// Cashier requests a void (PENDING); an owner request approves it at once.
+  Future<void> requestCashMovementVoid(
+    String movementId,
+    String reason, {
+    required String userId,
+  });
+
+  /// Owner-only decisions on a pending cash-movement void.
+  Future<void> approveCashMovementVoid(
+    String movementId, {
+    required String userId,
+  });
+  Future<void> rejectCashMovementVoid(
+    String movementId, {
+    required String userId,
+  });
+
+  /// Pending requests for the Register "Waiting for you" card.
+  Future<List<CashMovement>> getPendingCashMovementVoids({String? userId});
+
+  /// One Addis calendar day of the perpetual register.
+  Future<RegisterDay> getRegisterDay(DateTime addisDay, {String? userId});
+
+  /// Grouped day list for register history — one query, not N per day.
+  Future<List<RegisterDay>> listRegisterDays(DateRange range, {String? userId});
 
   Future<Map<String, int>> getShiftSummary(Shift shift, {String? userId});
 

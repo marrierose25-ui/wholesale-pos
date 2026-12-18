@@ -32,6 +32,8 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
       updatedAt: order.updatedAt,
       checkedAt: order.checkedAt,
       checkedBy: order.checkedBy,
+      paidStepAt: order.paidStepAt,
+      paidStepBy: order.paidStepBy,
       releasedAt: order.releasedAt,
       releasedBy: order.releasedBy,
       cancelledAt: order.cancelledAt,
@@ -47,9 +49,7 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
       ],
       payments: [
         for (final payment in (payments as List? ?? const []))
-          BulkOrderPayment.fromMap(
-            Map<String, dynamic>.from(payment as Map),
-          ),
+          BulkOrderPayment.fromMap(Map<String, dynamic>.from(payment as Map)),
       ],
     );
   }
@@ -140,6 +140,11 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
       'bank_minor_units': bankMinorUnits,
     });
   }
+
+  @override
+  Future<void> markPaidStep(String orderId, {required String userId}) => _api
+      .call('mark_bulk_order_paid_step', {'order_id': orderId})
+      .then((_) {});
 
   @override
   Future<void> cancelLines({

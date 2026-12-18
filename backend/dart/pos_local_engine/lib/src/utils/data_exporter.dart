@@ -77,9 +77,7 @@ class DataExporter {
       "AND name IN ('bulk_orders', 'bulk_order_lines', "
       "'bulk_order_takes', 'bulk_order_payments')",
     );
-    final bulkTableNames = bulkTables
-        .map((r) => r['name'] as String)
-        .toSet();
+    final bulkTableNames = bulkTables.map((r) => r['name'] as String).toSet();
     final bulkOrders = bulkTableNames.contains('bulk_orders')
         ? await db.query('bulk_orders')
         : const <Map<String, dynamic>>[];
@@ -221,18 +219,34 @@ class DataExporter {
     final purchaseOrders = purchasingTableNames.contains('purchase_orders')
         ? await db.query('purchase_orders')
         : const <Map<String, dynamic>>[];
-    final purchaseOrderLines = purchasingTableNames.contains(
-      'purchase_order_lines',
-    )
+    final purchaseOrderLines =
+        purchasingTableNames.contains('purchase_order_lines')
         ? await db.query('purchase_order_lines')
         : const <Map<String, dynamic>>[];
     final purchaseReceipts = purchasingTableNames.contains('purchase_receipts')
         ? await db.query('purchase_receipts')
         : const <Map<String, dynamic>>[];
-    final purchaseReceiptLines = purchasingTableNames.contains(
-      'purchase_receipt_lines',
-    )
+    final purchaseReceiptLines =
+        purchasingTableNames.contains('purchase_receipt_lines')
         ? await db.query('purchase_receipt_lines')
+        : const <Map<String, dynamic>>[];
+
+    // v50 sale-edit ledger: the immutable revisions and the signed payment
+    // deltas. Optional like the other late tables — a pre-v50 backup has
+    // neither.
+    final saleEditTables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('sale_revisions', 'sale_payment_changes')",
+    );
+    final saleEditTableNames = saleEditTables
+        .map((r) => r['name'] as String)
+        .toSet();
+    final saleRevisions = saleEditTableNames.contains('sale_revisions')
+        ? await db.query('sale_revisions')
+        : const <Map<String, dynamic>>[];
+    final salePaymentChanges =
+        saleEditTableNames.contains('sale_payment_changes')
+        ? await db.query('sale_payment_changes')
         : const <Map<String, dynamic>>[];
 
     final exportData = {
@@ -243,6 +257,8 @@ class DataExporter {
       'sales': sales,
       'sale_items': saleItems,
       'sale_payments': salePayments,
+      'sale_revisions': saleRevisions,
+      'sale_payment_changes': salePaymentChanges,
       'sale_pickups': salePickups,
       'bulk_orders': bulkOrders,
       'bulk_order_lines': bulkOrderLines,

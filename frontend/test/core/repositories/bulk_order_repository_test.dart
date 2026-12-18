@@ -41,7 +41,11 @@ void main() {
     await user('owner-1', 'OWNER');
     await user('worker-1', 'CASHIER', permissions: ['bulk_orders']);
     await user('taker-1', 'CASHIER', permissions: ['bulk_orders_take']);
-    await db.insert('devices', {'id': 'd-1', 'name': 'PC', 'platform': 'Windows'});
+    await db.insert('devices', {
+      'id': 'd-1',
+      'name': 'PC',
+      'platform': 'Windows',
+    });
     await db.insert('shifts', {
       'id': 'shift-1',
       'cashier_id': 'owner-1',
@@ -164,7 +168,10 @@ void main() {
 
     // A different non-owner cannot edit.
     await expectLater(
-      bulk.save(order: order(lines: [line(qty: 4000)]), userId: 'taker-1'),
+      bulk.save(
+        order: order(lines: [line(qty: 4000)]),
+        userId: 'taker-1',
+      ),
       throwsA(isA<Exception>()),
     );
   });
@@ -178,7 +185,10 @@ void main() {
 
     // The creator is locked out once checked.
     await expectLater(
-      bulk.save(order: order(lines: [line(qty: 5000)]), userId: 'worker-1'),
+      bulk.save(
+        order: order(lines: [line(qty: 5000)]),
+        userId: 'worker-1',
+      ),
       throwsA(isA<Exception>()),
     );
     // The owner can still edit.
@@ -221,6 +231,7 @@ void main() {
       throwsA(isA<Exception>()),
     );
 
+    await bulk.markPaidStep('bo-1', userId: 'owner-1');
     await bulk.release('bo-1', userId: 'owner-1');
     // Over untaken (2000 billed): refused.
     await expectLater(
@@ -234,98 +245,126 @@ void main() {
     );
   });
 
-  test('take moves stock once, posts source_kind and one outbox entry',
-      () async {
+  test(
+    'take moves stock once, posts source_kind and one outbox entry',
+    () async {
+      await bulk.save(order: order(), userId: 'worker-1');
+      await bulk.check('bo-1', userId: 'owner-1');
+      await bulk.markPaidStep('bo-1', userId: 'owner-1');
+      await bulk.release('bo-1', userId: 'owner-1');
+      final before = await stockOnHand();
+
+      await bulk.take(
+        lineId: 'line-1',
+        quantityMilliunits: 500,
+        userId: 'taker-1',
+      );
+      expect(await stockOnHand(), before - 500);
+
+      final takes = await db.query('bulk_order_takes');
+      expect(takes, hasLength(1));
+      expect(takes.single['kind'], 'TAKE');
+      final opId = takes.single['stock_operation_id'] as String;
+
+      final operations = await db.query(
+        'stock_operations',
+        where: 'source_kind = ?',
+        whereArgs: ['BULK_ORDER_TAKE'],
+      );
+      expect(operations, hasLength(1));
+      expect(operations.single['id'], opId);
+      expect(operations.single['status'], 'POSTED');
+
+      final movements = await db.query(
+        'stock_movements',
+        where: 'operation_id = ?',
+        whereArgs: [opId],
+      );
+      expect(movements, hasLength(1));
+
+      final outbox = await outboxFor('bulk_order_take');
+      expect(outbox, hasLength(1));
+      final payload = jsonDecode(
+        outbox.single['payload'] as String,
+      ) as Map<String, Object?>;
+      expect(payload.containsKey('bulk_order_take'), isTrue);
+      expect(payload.containsKey('stock_operation'), isTrue);
+      expect(payload.containsKey('stock_movements'), isTrue);
+    },
+  );
+
+  test(
+    'take is refused when the store is short; partial takes on two days',
+    () async {
+      await bulk.save(order: order(), userId: 'worker-1');
+      await bulk.check('bo-1', userId: 'owner-1');
+      await bulk.markPaidStep('bo-1', userId: 'owner-1');
+      await bulk.release('bo-1', userId: 'owner-1');
+
+      // Drain the store below the take size (smallest units).
+      await db.update(
+        'store_inventory',
+        {'on_hand_milliunits': 100},
+        where: 'id = ?',
+        whereArgs: ['stock-1'],
+      );
+      await expectLater(
+        bulk.take(lineId: 'line-1', quantityMilliunits: 500, userId: 'owner-1'),
+        throwsA(isA<Exception>()),
+      );
+      await db.update(
+        'store_inventory',
+        {'on_hand_milliunits': 10000},
+        where: 'id = ?',
+        whereArgs: ['stock-1'],
+      );
+
+      await bulk.take(
+        lineId: 'line-1',
+        quantityMilliunits: 400,
+        userId: 'taker-1',
+      );
+      await bulk.take(
+        lineId: 'line-1',
+        quantityMilliunits: 300,
+        userId: 'taker-1',
+      );
+      final takes = await db.query(
+        'bulk_order_takes',
+        where: 'kind = ?',
+        whereArgs: ['TAKE'],
+      );
+      expect(takes, hasLength(2));
+      // Taken = 700 billed; untaken = 1300.
+      await expectLater(
+        bulk.take(
+          lineId: 'line-1',
+          quantityMilliunits: 1400,
+          userId: 'owner-1',
+        ),
+        throwsA(isA<Exception>()),
+      );
+    },
+  );
+
+  test('untake returns stock as BULK_ORDER_RETURN at line cost', () async {
     await bulk.save(order: order(), userId: 'worker-1');
-    await bulk.check('bo-1', userId: 'owner-1');
+    await bulk.check('bo-1', userId: 'owner-1'); // stamps unit_cost_mm = 4000
+    await bulk.markPaidStep('bo-1', userId: 'owner-1');
     await bulk.release('bo-1', userId: 'owner-1');
     final before = await stockOnHand();
 
     await bulk.take(
       lineId: 'line-1',
-      quantityMilliunits: 500,
+      quantityMilliunits: 800,
       userId: 'taker-1',
     );
-    expect(await stockOnHand(), before - 500);
-
-    final takes = await db.query('bulk_order_takes');
-    expect(takes, hasLength(1));
-    expect(takes.single['kind'], 'TAKE');
-    final opId = takes.single['stock_operation_id'] as String;
-
-    final operations = await db.query(
-      'stock_operations',
-      where: 'source_kind = ?',
-      whereArgs: ['BULK_ORDER_TAKE'],
-    );
-    expect(operations, hasLength(1));
-    expect(operations.single['id'], opId);
-    expect(operations.single['status'], 'POSTED');
-
-    final movements = await db.query(
-      'stock_movements',
-      where: 'operation_id = ?',
-      whereArgs: [opId],
-    );
-    expect(movements, hasLength(1));
-
-    final outbox = await outboxFor('bulk_order_take');
-    expect(outbox, hasLength(1));
-    final payload = jsonDecode(outbox.single['payload'] as String)
-        as Map<String, Object?>;
-    expect(payload.containsKey('bulk_order_take'), isTrue);
-    expect(payload.containsKey('stock_operation'), isTrue);
-    expect(payload.containsKey('stock_movements'), isTrue);
-  });
-
-  test('take is refused when the store is short; partial takes on two days',
-      () async {
-    await bulk.save(order: order(), userId: 'worker-1');
-    await bulk.check('bo-1', userId: 'owner-1');
-    await bulk.release('bo-1', userId: 'owner-1');
-
-    // Drain the store below the take size (smallest units).
-    await db.update(
-      'store_inventory',
-      {'on_hand_milliunits': 100},
-      where: 'id = ?',
-      whereArgs: ['stock-1'],
-    );
-    await expectLater(
-      bulk.take(lineId: 'line-1', quantityMilliunits: 500, userId: 'owner-1'),
-      throwsA(isA<Exception>()),
-    );
-    await db.update(
-      'store_inventory',
-      {'on_hand_milliunits': 10000},
-      where: 'id = ?',
-      whereArgs: ['stock-1'],
-    );
-
-    await bulk.take(lineId: 'line-1', quantityMilliunits: 400, userId: 'taker-1');
-    await bulk.take(lineId: 'line-1', quantityMilliunits: 300, userId: 'taker-1');
-    final takes = await db.query(
-      'bulk_order_takes',
-      where: 'kind = ?',
-      whereArgs: ['TAKE'],
-    );
-    expect(takes, hasLength(2));
-    // Taken = 700 billed; untaken = 1300.
-    await expectLater(
-      bulk.take(lineId: 'line-1', quantityMilliunits: 1400, userId: 'owner-1'),
-      throwsA(isA<Exception>()),
-    );
-  });
-
-  test('untake returns stock as BULK_ORDER_RETURN at line cost', () async {
-    await bulk.save(order: order(), userId: 'worker-1');
-    await bulk.check('bo-1', userId: 'owner-1'); // stamps unit_cost_mm = 4000
-    await bulk.release('bo-1', userId: 'owner-1');
-    final before = await stockOnHand();
-
-    await bulk.take(lineId: 'line-1', quantityMilliunits: 800, userId: 'taker-1');
     expect(await stockOnHand(), before - 800);
-    await bulk.untake(lineId: 'line-1', quantityMilliunits: 300, userId: 'owner-1');
+    await bulk.untake(
+      lineId: 'line-1',
+      quantityMilliunits: 300,
+      userId: 'owner-1',
+    );
     expect(await stockOnHand(), before - 500);
 
     final operations = await db.query(
@@ -410,64 +449,71 @@ void main() {
     );
   });
 
-  test('drawer expected cash counts only the items part of CASH rows',
-      () async {
-    await bulk.save(order: order(), userId: 'worker-1');
-    await bulk.check('bo-1', userId: 'owner-1');
-    // Pay the whole grand total: 20000 items + 1000 workers.
-    await bulk.pay(
-      orderId: 'bo-1',
-      cashMinorUnits: 21000,
-      bankMinorUnits: 0,
-      userId: 'owner-1',
-    );
-    final payments = await db.query('bulk_order_payments');
-    final cash = payments.firstWhere((p) => p['method'] == 'CASH');
-    expect(cash['items_part_minor_units'], 20000);
-    expect(cash['workers_part_minor_units'], 1000);
+  test(
+    'drawer expected cash counts only the items part of CASH rows',
+    () async {
+      await bulk.save(order: order(), userId: 'worker-1');
+      await bulk.check('bo-1', userId: 'owner-1');
+      // Pay the whole grand total: 20000 items + 1000 workers.
+      await bulk.pay(
+        orderId: 'bo-1',
+        cashMinorUnits: 21000,
+        bankMinorUnits: 0,
+        userId: 'owner-1',
+      );
+      final payments = await db.query('bulk_order_payments');
+      final cash = payments.firstWhere((p) => p['method'] == 'CASH');
+      expect(cash['items_part_minor_units'], 20000);
+      expect(cash['workers_part_minor_units'], 1000);
 
-    final shift = Shift.fromMap(
-      (await db.query('shifts', where: 'id = ?', whereArgs: ['shift-1']))
-          .single,
-    );
-    final summary = await shifts.getShiftSummary(shift, userId: 'owner-1');
-    expect(summary['cash_sales'], 20000); // items part only
-    expect(summary['bank_sales'], 0);
-    expect(summary['expected_cash'], 20000);
-  });
+      final shift = Shift.fromMap(
+        (await db.query(
+          'shifts',
+          where: 'id = ?',
+          whereArgs: ['shift-1'],
+        )).single,
+      );
+      final summary = await shifts.getShiftSummary(shift, userId: 'owner-1');
+      expect(summary['cash_sales'], 20000); // items part only
+      expect(summary['bank_sales'], 0);
+      expect(summary['expected_cash'], 20000);
+    },
+  );
 
-  test('customer credit counts checked items balance only; delete guard',
-      () async {
-    // Unchecked order: no debt yet.
-    await bulk.save(order: order(), userId: 'worker-1');
-    var credits = await credit.listCustomerCredits();
-    var c1 = credits.firstWhere((c) => c.customer.id == 'c-1');
-    expect(c1.outstandingMinorUnits, 0);
+  test(
+    'customer credit counts checked items balance only; delete guard',
+    () async {
+      // Unchecked order: no debt yet.
+      await bulk.save(order: order(), userId: 'worker-1');
+      var credits = await credit.listCustomerCredits();
+      var c1 = credits.firstWhere((c) => c.customer.id == 'c-1');
+      expect(c1.outstandingMinorUnits, 0);
 
-    await bulk.check('bo-1', userId: 'owner-1');
-    credits = await credit.listCustomerCredits();
-    c1 = credits.firstWhere((c) => c.customer.id == 'c-1');
-    // itemsBalance 20000 only — workers' 1000 is never debt.
-    expect(c1.outstandingMinorUnits, 20000);
+      await bulk.check('bo-1', userId: 'owner-1');
+      credits = await credit.listCustomerCredits();
+      c1 = credits.firstWhere((c) => c.customer.id == 'c-1');
+      // itemsBalance 20000 only — workers' 1000 is never debt.
+      expect(c1.outstandingMinorUnits, 20000);
 
-    // Partial payment reduces debt by the items part only: the bank 1000
-    // allocates items-first against the remaining 15000 items balance.
-    await bulk.pay(
-      orderId: 'bo-1',
-      cashMinorUnits: 5000,
-      bankMinorUnits: 1000,
-      userId: 'owner-1',
-    );
-    credits = await credit.listCustomerCredits();
-    c1 = credits.firstWhere((c) => c.customer.id == 'c-1');
-    expect(c1.outstandingMinorUnits, 14000);
+      // Partial payment reduces debt by the items part only: the bank 1000
+      // allocates items-first against the remaining 15000 items balance.
+      await bulk.pay(
+        orderId: 'bo-1',
+        cashMinorUnits: 5000,
+        bankMinorUnits: 1000,
+        userId: 'owner-1',
+      );
+      credits = await credit.listCustomerCredits();
+      c1 = credits.firstWhere((c) => c.customer.id == 'c-1');
+      expect(c1.outstandingMinorUnits, 14000);
 
-    // A debtor cannot be deleted.
-    await expectLater(
-      credit.deleteCustomer('c-1', actorUserId: 'owner-1'),
-      throwsA(isA<Exception>()),
-    );
-  });
+      // A debtor cannot be deleted.
+      await expectLater(
+        credit.deleteCustomer('c-1', actorUserId: 'owner-1'),
+        throwsA(isA<Exception>()),
+      );
+    },
+  );
 
   test('cancel after partial payment requires refund rows', () async {
     await bulk.save(order: order(), userId: 'worker-1');
@@ -550,9 +596,18 @@ void main() {
   test('stock loss ignores take/return movements', () async {
     await bulk.save(order: order(), userId: 'worker-1');
     await bulk.check('bo-1', userId: 'owner-1');
+    await bulk.markPaidStep('bo-1', userId: 'owner-1');
     await bulk.release('bo-1', userId: 'owner-1');
-    await bulk.take(lineId: 'line-1', quantityMilliunits: 500, userId: 'taker-1');
-    await bulk.untake(lineId: 'line-1', quantityMilliunits: 200, userId: 'owner-1');
+    await bulk.take(
+      lineId: 'line-1',
+      quantityMilliunits: 500,
+      userId: 'taker-1',
+    );
+    await bulk.untake(
+      lineId: 'line-1',
+      quantityMilliunits: 200,
+      userId: 'owner-1',
+    );
 
     final from = DateTime.now().subtract(const Duration(days: 1));
     final to = DateTime.now().add(const Duration(days: 1));

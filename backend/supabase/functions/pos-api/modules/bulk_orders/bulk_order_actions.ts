@@ -175,6 +175,18 @@ export async function payBulkOrder(db: any, ctx: Ctx, body: any) {
   return json({ ok: true });
 }
 
+export async function markBulkOrderPaidStep(db: any, ctx: Ctx, body: any) {
+  const orderId = str(body?.order_id);
+  if (!orderId) return json({ ok: false, error: "Order id required." }, 400);
+  const { error } = await db.rpc("pos_bulk_order_mark_paid_step", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_order_id: orderId,
+  });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true });
+}
+
 export async function cancelBulkOrderLines(db: any, ctx: Ctx, body: any) {
   const orderId = str(body?.order_id);
   if (!orderId) {

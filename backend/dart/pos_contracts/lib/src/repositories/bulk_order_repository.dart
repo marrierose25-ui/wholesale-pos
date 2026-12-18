@@ -96,6 +96,10 @@ abstract class BulkOrderRepository {
     required String userId,
   });
 
+  /// Owner confirms the Paid step. Allowed with zero cash when the whole
+  /// order is on credit. Never clears a later extra payment.
+  Future<void> markPaidStep(String orderId, {required String userId});
+
   /// Owner: cancels [quantitiesMilliunits] (billed unit, per line id) of
   /// untaken quantity; null/empty cancels every line's untaken part.
   /// [refundMethod] ('CASH' or 'BANK') is required when the cancel leaves

@@ -1149,3 +1149,26 @@ counter with TTL). This is a real decision for scale, not a bug.
   shows the owner-only "Shop details" section with logo picker (512 px PNG,
   ≤ 200 KB). Printing is entirely frontend (`frontend/lib/core/printing/`) —
   no server round-trip beyond reading the profile.
+
+## Round 3 data (schema v50)
+
+* **Workers' price:** `products.workers_price_minor_units` travels with the
+  product in sync pull/push, pos-api create/update/list and cloud mapping.
+  Bulk-order lines snapshot the scaled price when a product/unit is picked.
+* **Paid step:** `bulk_orders.paid_step_at` / `paid_step_by` are one-way.
+  `pay_bulk_order` stamps them; zero-cash confirmation uses
+  `mark_bulk_order_paid_step`. Release is rejected until Check and Paid.
+* **Cash voids:** PENDING requests travel as ordinary movement data.
+  APPROVED/REJECTED decisions go through `request_cash_void`,
+  `approve_cash_void` and `reject_cash_void` JWT actions backed by privileged
+  SQL functions; approved movements are excluded from drawer sums.
+* **`sale_edit`:** immutable outbox entity containing the revision's
+  before/after JSON, signed payment deltas and the stock operation payload.
+  `sale_revisions` and `sale_payment_changes` are pulled after
+  `sale_payments`. The pushed entity applies through `pos_sync_apply`'s
+  `sale_edit` branch: the server recomputes the edit, posts the stock
+  difference once under `source_kind 'SALE_EDIT'`, and a refused edit is a
+  per-entry rejection (the rest of the batch still lands). Device B learns
+  the edit from the pulled revision when its `revision_no` exceeds the
+  local `edit_count`; the stock difference itself arrives through the
+  pulled stock movements, never double-posted.

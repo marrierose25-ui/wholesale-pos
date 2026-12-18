@@ -1,0 +1,70 @@
+/// One Addis calendar day of the perpetual register. Every figure is for
+/// that day only except [drawerStart]/[drawerEnd], which are the all-time
+/// drawer balances at 00:00 and 23:59:59.999 of the day.
+class RegisterDay {
+  final DateTime day;
+  final int drawerStart;
+  final int cashSales;
+  final int bankSales;
+  final int creditRepaymentsCash;
+  final int creditsIn;
+  final int debitsOut;
+  final int cashRefunds;
+  final int cashPaymentChanges;
+  final int drawerEnd;
+  final int salesCount;
+  final int creditsCount;
+  final int debitsCount;
+  final int voidedCount;
+
+  const RegisterDay({
+    required this.day,
+    required this.drawerStart,
+    required this.cashSales,
+    required this.bankSales,
+    required this.creditRepaymentsCash,
+    required this.creditsIn,
+    required this.debitsOut,
+    required this.cashRefunds,
+    required this.cashPaymentChanges,
+    required this.drawerEnd,
+    required this.salesCount,
+    required this.creditsCount,
+    required this.debitsCount,
+    required this.voidedCount,
+  });
+
+  Map<String, dynamic> toMap() => {
+    'day': day.toIso8601String(),
+    'drawer_start': drawerStart,
+    'cash_sales': cashSales,
+    'bank_sales': bankSales,
+    'credit_repayments_cash': creditRepaymentsCash,
+    'credits_in': creditsIn,
+    'debits_out': debitsOut,
+    'cash_refunds': cashRefunds,
+    'cash_payment_changes': cashPaymentChanges,
+    'drawer_end': drawerEnd,
+    'sales_count': salesCount,
+    'credits_count': creditsCount,
+    'debits_count': debitsCount,
+    'voided_count': voidedCount,
+  };
+
+  factory RegisterDay.fromMap(Map<String, dynamic> map) => RegisterDay(
+    day: DateTime.parse(map['day'] as String),
+    drawerStart: (map['drawer_start'] as num?)?.toInt() ?? 0,
+    cashSales: (map['cash_sales'] as num?)?.toInt() ?? 0,
+    bankSales: (map['bank_sales'] as num?)?.toInt() ?? 0,
+    creditRepaymentsCash: (map['credit_repayments_cash'] as num?)?.toInt() ?? 0,
+    creditsIn: (map['credits_in'] as num?)?.toInt() ?? 0,
+    debitsOut: (map['debits_out'] as num?)?.toInt() ?? 0,
+    cashRefunds: (map['cash_refunds'] as num?)?.toInt() ?? 0,
+    cashPaymentChanges: (map['cash_payment_changes'] as num?)?.toInt() ?? 0,
+    drawerEnd: (map['drawer_end'] as num?)?.toInt() ?? 0,
+    salesCount: (map['sales_count'] as num?)?.toInt() ?? 0,
+    creditsCount: (map['credits_count'] as num?)?.toInt() ?? 0,
+    debitsCount: (map['debits_count'] as num?)?.toInt() ?? 0,
+    voidedCount: (map['voided_count'] as num?)?.toInt() ?? 0,
+  );
+}

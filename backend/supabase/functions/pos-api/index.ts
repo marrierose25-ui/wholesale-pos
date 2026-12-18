@@ -115,6 +115,7 @@ export const ACTIONS: Record<string, Handler> = {
   list_void_requests: sales.listVoidRequests,
   approve_void: (db, ctx, body) => sales.decideVoid(db, ctx, body, "APPROVED"),
   reject_void: (db, ctx, body) => sales.decideVoid(db, ctx, body, "REJECTED"),
+  edit_sale: sales.editSale,
 
   // F1 collect-later pickups
   list_waiting_pickups: pickups.listWaitingPickups,
@@ -136,6 +137,7 @@ export const ACTIONS: Record<string, Handler> = {
   take_bulk_order_line: bulkOrders.takeBulkOrderLine,
   untake_bulk_order_line: bulkOrders.untakeBulkOrderLine,
   pay_bulk_order: bulkOrders.payBulkOrder,
+  mark_bulk_order_paid_step: bulkOrders.markBulkOrderPaidStep,
   cancel_bulk_order_lines: bulkOrders.cancelBulkOrderLines,
   bulk_orders_report: bulkOrders.bulkOrdersReport,
 
@@ -162,6 +164,11 @@ export const ACTIONS: Record<string, Handler> = {
   close_shift: register.closeShift,
   add_cash_movement: register.addCashMovement,
   list_cash_movements: register.listCashMovements,
+  request_cash_void: register.requestCashMovementVoid,
+  approve_cash_void: register.approveCashMovementVoid,
+  reject_cash_void: register.rejectCashMovementVoid,
+  register_day: register.registerDay,
+  register_days: register.registerDays,
 
   // Users
   list_users: users.listUsers,

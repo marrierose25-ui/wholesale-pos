@@ -410,6 +410,9 @@ SELECT pg_temp.expect_error('take refused while unreleased',
          'created_at', now())))$q$,
   'not released');
 
+-- R3-B: the Release guard requires the Paid step first.
+SELECT public.pos_bulk_order_mark_paid_step(
+  '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1');
 SELECT public.pos_bulk_order_release(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1');
 
@@ -682,6 +685,11 @@ SELECT pg_temp.expect_true('sync: bulk_order entity applies',
   pg_temp.verdict('bulk_order', 'bo-sync-1'));
 
 -- Takes need a released order; release it the way the owner button does.
+-- R3-B: the Release guard requires Check + Paid first.
+SELECT public.pos_bulk_order_check(
+  '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-sync-1');
+SELECT public.pos_bulk_order_mark_paid_step(
+  '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-sync-1');
 SELECT public.pos_bulk_order_release(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-sync-1');
 

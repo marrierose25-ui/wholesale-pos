@@ -44,7 +44,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 49;
+  static const int schemaVersion = 50;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -1179,6 +1179,11 @@ class LocalDatabase {
       // Schema v49 (F3 printing): owner-set shop header for printed documents.
       await _applyShopProfile(db);
     }
+    if (oldVersion < 50) {
+      // Schema v50 (Round 3 data): workers' price, paid step, cash voids
+      // and sale-edit revisions.
+      await _applyRound3(db);
+    }
     if (pause != null) await pause('late');
   }
 
@@ -2022,6 +2027,8 @@ class LocalDatabase {
         unit TEXT NOT NULL,
         selling_price_minor_units INTEGER NOT NULL,
         bought_price_minor_units INTEGER NOT NULL DEFAULT 0,
+        workers_price_minor_units INTEGER NOT NULL DEFAULT 0
+          CHECK (workers_price_minor_units >= 0),
         weight_text TEXT,
         description_text TEXT,
         image_id TEXT,
@@ -2361,6 +2368,7 @@ class LocalDatabase {
     await _applyCollectLater(db);
     await _applyBulkOrders(db);
     await _applyShopProfile(db);
+    await _applyRound3(db);
   }
 
   /// Schema v46 (F1): collect-later header flag, append-only pickup ledger and
@@ -2514,6 +2522,82 @@ class LocalDatabase {
         logo_base64 TEXT,
         updated_at TEXT NOT NULL,
         updated_by TEXT
+      )
+    ''');
+  }
+
+  /// Schema v50 (Round 3 data). Additive only: new columns are guarded so
+  /// fresh installs (where some are already in the CREATE TABLE) and v49
+  /// upgrades converge on the same schema.
+  static Future<void> _applyRound3(DatabaseExecutor db) async {
+    Future<void> addColumn(String table, String column, String ddl) async {
+      final cols = await db.rawQuery('PRAGMA table_info($table)');
+      // Minimal historical fixtures may not carry every table yet; the
+      // column is added when its table exists.
+      if (cols.isEmpty) return;
+      if (cols.any((c) => c['name'] == column)) return;
+      await db.execute('ALTER TABLE $table ADD COLUMN $ddl');
+    }
+
+    await addColumn(
+      'products',
+      'workers_price_minor_units',
+      'workers_price_minor_units INTEGER NOT NULL DEFAULT 0 '
+          'CHECK (workers_price_minor_units >= 0)',
+    );
+    await addColumn('bulk_orders', 'paid_step_at', 'paid_step_at TEXT');
+    await addColumn('bulk_orders', 'paid_step_by', 'paid_step_by TEXT');
+
+    await addColumn(
+      'cash_movements',
+      'void_status',
+      "void_status TEXT CHECK (void_status IN ('PENDING', 'APPROVED', "
+          "'REJECTED'))",
+    );
+    await addColumn('cash_movements', 'void_reason', 'void_reason TEXT');
+    await addColumn(
+      'cash_movements',
+      'void_requested_by',
+      'void_requested_by TEXT',
+    );
+    await addColumn(
+      'cash_movements',
+      'void_requested_at',
+      'void_requested_at TEXT',
+    );
+    await addColumn('cash_movements', 'voided_by', 'voided_by TEXT');
+    await addColumn('cash_movements', 'voided_at', 'voided_at TEXT');
+
+    await addColumn('sales', 'edited_at', 'edited_at TEXT');
+    await addColumn(
+      'sales',
+      'edit_count',
+      'edit_count INTEGER NOT NULL DEFAULT 0',
+    );
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sale_revisions (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL,
+        revision_no INTEGER NOT NULL,
+        edited_by TEXT NOT NULL,
+        edited_at TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('ITEMS', 'PAYMENTS', 'RETURN')),
+        before_json TEXT NOT NULL,
+        after_json TEXT NOT NULL,
+        note TEXT,
+        UNIQUE (sale_id, revision_no)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sale_payment_changes (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL,
+        revision_id TEXT NOT NULL,
+        method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK', 'LOAN')),
+        delta_minor_units INTEGER NOT NULL CHECK (delta_minor_units <> 0),
+        created_at TEXT NOT NULL,
+        user_id TEXT NOT NULL
       )
     ''');
   }
@@ -2686,11 +2770,7 @@ class LocalDatabase {
       await db.execute('ALTER TABLE $table ADD COLUMN $ddl');
     }
 
-    await addColumnIfMissing(
-      'products',
-      'avg_cost_mm',
-      'avg_cost_mm INTEGER',
-    );
+    await addColumnIfMissing('products', 'avg_cost_mm', 'avg_cost_mm INTEGER');
     await addColumnIfMissing(
       'sale_items',
       'unit_cost_mm',
@@ -2706,11 +2786,7 @@ class LocalDatabase {
       'source_kind',
       'source_kind TEXT',
     );
-    await addColumnIfMissing(
-      'stock_operations',
-      'source_id',
-      'source_id TEXT',
-    );
+    await addColumnIfMissing('stock_operations', 'source_id', 'source_id TEXT');
 
     await _seedAverageCosts(db);
     // Hand-built minimal fixtures (e.g. the stock-operations migration
@@ -2721,14 +2797,10 @@ class LocalDatabase {
       "AND name = 'settings'",
     );
     if (settingsTable.isNotEmpty) {
-      await db.insert(
-        'settings',
-        {
-          'key': 'profit_tracking_started_at',
-          'value': DateTime.now().toUtc().toIso8601String(),
-        },
-        conflictAlgorithm: ConflictAlgorithm.ignore,
-      );
+      await db.insert('settings', {
+        'key': 'profit_tracking_started_at',
+        'value': DateTime.now().toUtc().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
     }
   }
 
@@ -2777,10 +2849,7 @@ class LocalDatabase {
       );
 
       Map<String, Object?>? best;
-      var bestOccurred = DateTime.fromMillisecondsSinceEpoch(
-        0,
-        isUtc: true,
-      );
+      var bestOccurred = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
       var bestCreated = bestOccurred;
       for (final row in [
         if (direct.isNotEmpty) {...direct.first, 'is_direct': true},
@@ -2792,7 +2861,8 @@ class LocalDatabase {
         final created =
             DateTime.tryParse(row['created_at'] as String? ?? '')?.toUtc() ??
             DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-        final newer = best == null ||
+        final newer =
+            best == null ||
             occurred.isAfter(bestOccurred) ||
             (occurred.isAtSameMomentAs(bestOccurred) &&
                 created.isAfter(bestCreated));

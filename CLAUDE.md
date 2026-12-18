@@ -45,7 +45,7 @@ If a spec is ambiguous, stop and ask the architect — do not choose.
   shared packages, never let the web graph reach `sqflite`/`dart:io`.
 - **Contract-first:** depend on `pos_contracts` interfaces; construct concrete
   implementations (`Sqflite*Repository`, cloud repos) only at composition roots.
-- **Database safety:** `schemaVersion = 44` has exactly one definition; schema
+- **Database safety:** `schemaVersion = 50` has exactly one definition; schema
   changes go through `_onUpgrade` migrations only; migrations must be atomic and
   preserve data; never edit applied SQL migrations.
 - **Offline-first:** every business write works without connectivity via the

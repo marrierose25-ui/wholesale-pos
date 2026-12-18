@@ -135,6 +135,10 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
           ? null
           : DateTime.parse(row['checked_at'] as String),
       checkedBy: row['checked_by'] as String?,
+      paidStepAt: row['paid_step_at'] == null
+          ? null
+          : DateTime.parse(row['paid_step_at'] as String),
+      paidStepBy: row['paid_step_by'] as String?,
       releasedAt: row['released_at'] == null
           ? null
           : DateTime.parse(row['released_at'] as String),
@@ -170,10 +174,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
 
   /// The mutable order entity: header row plus every line (including
   /// `deleted_at` tombstones) so the server sees the full desired state.
-  Future<void> _enqueueOrder(
-    DatabaseExecutor txn,
-    String orderId,
-  ) async {
+  Future<void> _enqueueOrder(DatabaseExecutor txn, String orderId) async {
     final row = await _orderRow(txn, orderId);
     final lines = await txn.query(
       'bulk_order_lines',
@@ -187,9 +188,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       entityId: orderId,
       payload: {
         'bulk_order': SyncOutbox.timestampsToUtc(row),
-        'lines': [
-          for (final l in lines) SyncOutbox.timestampsToUtc(l),
-        ],
+        'lines': [for (final l in lines) SyncOutbox.timestampsToUtc(l)],
       },
     );
   }
@@ -219,10 +218,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     );
   }
 
-  Future<void> _enqueuePayment(
-    DatabaseExecutor txn,
-    String paymentId,
-  ) async {
+  Future<void> _enqueuePayment(DatabaseExecutor txn, String paymentId) async {
     final rows = await txn.query(
       'bulk_order_payments',
       where: 'id = ?',
@@ -234,9 +230,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       txn,
       entityType: SyncEntities.bulkOrderPayment,
       entityId: paymentId,
-      payload: {
-        'bulk_order_payment': SyncOutbox.timestampsToUtc(rows.first),
-      },
+      payload: {'bulk_order_payment': SyncOutbox.timestampsToUtc(rows.first)},
     );
   }
 
@@ -356,7 +350,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
           userId,
           'BULK_ORDER_CREATED',
           'Created bulk order ${order.id} '
-          '(${MoneyUtils.formatBr(_previewTotal(order))}).',
+              '(${MoneyUtils.formatBr(_previewTotal(order))}).',
         );
         await _enqueueOrder(txn, order.id);
         return;
@@ -378,7 +372,13 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         if (stored == null) {
           // New line on an existing order; a checked order stamps its cost
           // like CHECK does.
-          final newId = await _insertLine(txn, order.id, line, line.lineNo, now);
+          final newId = await _insertLine(
+            txn,
+            order.id,
+            line,
+            line.lineNo,
+            now,
+          );
           if (wasChecked) {
             final product = await txn.query(
               'products',
@@ -522,8 +522,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     var total = 0;
     for (final l in order.lines) {
       if (l.isDeleted) continue;
-      total += BulkOrderMath.lineItemsTotal(l) +
-          BulkOrderMath.lineWorkersTotal(l);
+      total +=
+          BulkOrderMath.lineItemsTotal(l) + BulkOrderMath.lineWorkersTotal(l);
     }
     return total;
   }
@@ -594,7 +594,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       userId,
       'BULK_ORDER_REFUND',
       'Refunded ${MoneyUtils.formatBr(amount)} by $method '
-      'on bulk order ${order.id}.',
+          'on bulk order ${order.id}.',
     );
   }
 
@@ -668,11 +668,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       }
       await txn.update(
         'bulk_orders',
-        {
-          'checked_at': iso,
-          'checked_by': userId,
-          'updated_at': iso,
-        },
+        {'checked_at': iso, 'checked_by': userId, 'updated_at': iso},
         where: 'id = ?',
         whereArgs: [orderId],
       );
@@ -691,17 +687,16 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     await _db.transaction((txn) async {
       await _requireOwner(txn, userId);
       final order = await _hydrate(txn, await _orderRow(txn, orderId));
+      if (order.isReleased) {
+        throw Exception('Release the order before unchecking.');
+      }
       if (order.itemsPaid != 0 || order.workersPaid != 0) {
         throw Exception('Refund the payments before unchecking.');
       }
       final iso = DateTime.now().toIso8601String();
       await txn.update(
         'bulk_orders',
-        {
-          'checked_at': null,
-          'checked_by': null,
-          'updated_at': iso,
-        },
+        {'checked_at': null, 'checked_by': null, 'updated_at': iso},
         where: 'id = ?',
         whereArgs: [orderId],
       );
@@ -722,26 +717,52 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   }
 
   @override
-  Future<void> release(String orderId, {required String userId}) =>
-      _setStamp(
-        orderId,
-        userId,
-        column: 'released_at',
-        byColumn: 'released_by',
-        set: true,
-        auditAction: 'BULK_ORDER_RELEASED',
-      );
+  Future<void> markPaidStep(String orderId, {required String userId}) async {
+    final row = await _orderRow(_db, orderId);
+    if (row['status'] != 'OPEN') {
+      throw Exception('Only an open order can be paid.');
+    }
+    if (row['checked_at'] == null) {
+      throw Exception('Check the order first.');
+    }
+    if (row['paid_step_at'] != null) return;
+    await _setStamp(
+      orderId,
+      userId,
+      column: 'paid_step_at',
+      byColumn: 'paid_step_by',
+      set: true,
+      auditAction: 'BULK_ORDER_PAID_STEP',
+    );
+  }
 
   @override
-  Future<void> unrelease(String orderId, {required String userId}) =>
-      _setStamp(
-        orderId,
-        userId,
-        column: 'released_at',
-        byColumn: 'released_by',
-        set: false,
-        auditAction: 'BULK_ORDER_UNRELEASED',
-      );
+  Future<void> release(String orderId, {required String userId}) async {
+    await _db.transaction((txn) async {
+      final row = await _orderRow(txn, orderId);
+      if (row['checked_at'] == null || row['paid_step_at'] == null) {
+        throw Exception('Check and mark the order paid first.');
+      }
+    });
+    await _setStamp(
+      orderId,
+      userId,
+      column: 'released_at',
+      byColumn: 'released_by',
+      set: true,
+      auditAction: 'BULK_ORDER_RELEASED',
+    );
+  }
+
+  @override
+  Future<void> unrelease(String orderId, {required String userId}) => _setStamp(
+    orderId,
+    userId,
+    column: 'released_at',
+    byColumn: 'released_by',
+    set: false,
+    auditAction: 'BULK_ORDER_UNRELEASED',
+  );
 
   // -------------------------------------------------------------------
   // Takes / returns — the only path that moves stock
@@ -815,14 +836,19 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     }
 
     final storeName = await _storeName(txn, order.storeId);
-    final stock = await _posting.stockRowOrNull(txn, order.storeId, line.productId);
+    final stock = await _posting.stockRowOrNull(
+      txn,
+      order.storeId,
+      line.productId,
+    );
     if (!isReturn) {
       final onHand = _int(stock?['on_hand_milliunits']);
       if (onHand < smallestQty) {
         throw Exception('Not enough stock in $storeName.');
       }
     }
-    final effectiveStock = stock ??
+    final effectiveStock =
+        stock ??
         await _posting.stockRowOrCreate(txn, order.storeId, line.productId);
 
     await txn.insert('stock_operations', {
@@ -885,32 +911,30 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String lineId,
     required int quantityMilliunits,
     required String userId,
-  }) =>
-      _db.transaction(
-        (txn) => _takeCore(
-          txn,
-          lineId: lineId,
-          quantityMilliunits: quantityMilliunits,
-          userId: userId,
-          isReturn: false,
-        ),
-      );
+  }) => _db.transaction(
+    (txn) => _takeCore(
+      txn,
+      lineId: lineId,
+      quantityMilliunits: quantityMilliunits,
+      userId: userId,
+      isReturn: false,
+    ),
+  );
 
   @override
   Future<void> untake({
     required String lineId,
     required int quantityMilliunits,
     required String userId,
-  }) =>
-      _db.transaction(
-        (txn) => _takeCore(
-          txn,
-          lineId: lineId,
-          quantityMilliunits: quantityMilliunits,
-          userId: userId,
-          isReturn: true,
-        ),
-      );
+  }) => _db.transaction(
+    (txn) => _takeCore(
+      txn,
+      lineId: lineId,
+      quantityMilliunits: quantityMilliunits,
+      userId: userId,
+      isReturn: true,
+    ),
+  );
 
   // -------------------------------------------------------------------
   // Payments
@@ -968,13 +992,21 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         await _enqueuePayment(txn, paymentId);
         order = await _hydrate(txn, await _orderRow(txn, orderId));
       }
+      // The Paid step is a one-way confirmation. Extra payments never
+      // restamp it.
+      await txn.update(
+        'bulk_orders',
+        {'paid_step_at': iso, 'paid_step_by': userId, 'updated_at': iso},
+        where: 'id = ? AND paid_step_at IS NULL',
+        whereArgs: [orderId],
+      );
       await _posting.audit(
         txn,
         userId,
         'BULK_ORDER_PAID',
         'Payment on bulk order $orderId: cash '
-        '${MoneyUtils.formatBr(cashMinorUnits)}, bank '
-        '${MoneyUtils.formatBr(bankMinorUnits)}.',
+            '${MoneyUtils.formatBr(cashMinorUnits)}, bank '
+            '${MoneyUtils.formatBr(bankMinorUnits)}.',
       );
     });
   }
