@@ -116,6 +116,7 @@ export const ACTIONS: Record<string, Handler> = {
   approve_void: (db, ctx, body) => sales.decideVoid(db, ctx, body, "APPROVED"),
   reject_void: (db, ctx, body) => sales.decideVoid(db, ctx, body, "REJECTED"),
   edit_sale: sales.editSale,
+  get_sale_revisions: sales.getSaleRevisions,
 
   // F1 collect-later pickups
   list_waiting_pickups: pickups.listWaitingPickups,
@@ -212,6 +213,7 @@ export const ACTIONS: Record<string, Handler> = {
   list_sellable_stores: inventory.listSellableStores,
   search_pos_products: inventory.searchPosProducts,
   create_store: inventory.createStore,
+  rename_store: inventory.renameStore,
   set_store_pos_deduction: inventory.setStorePosDeduction,
   set_store_auto_picklist: inventory.setStoreAutoPicklist,
   delete_store: inventory.deleteStore,

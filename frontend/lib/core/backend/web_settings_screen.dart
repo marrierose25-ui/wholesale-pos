@@ -5,8 +5,8 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'app_backend.dart';
 import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
 /// The web/PWA Settings screen.
 ///
@@ -72,8 +72,11 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
       ),
     );
     if (changed == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password changed successfully.')),
+      await showResult(
+        context,
+        ok: true,
+        title: 'Password changed',
+        detail: 'Password changed successfully.',
       );
     }
   }

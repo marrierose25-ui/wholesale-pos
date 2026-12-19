@@ -6,7 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/catalog.dart';
+import 'package:pos_core/reporting.dart';
 
+import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
@@ -15,6 +17,7 @@ import 'item_detail_screen.dart';
 import 'stores_screen.dart';
 import 'inventory_conflicts_screen.dart';
 import 'stock_operations_screen.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
 /// Inventory (Round 3, D7, mockup 19): search + store select, category
 /// pills, numbered table No. | Item (SKU · category) | In stock (per store,
@@ -85,6 +88,7 @@ class InventoryScreenState extends State<InventoryScreen> {
   String? _selectedCategory;
   bool _showInactive = false;
   List<String> _categories = const [];
+  InventoryValue? _inventoryValue;
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounce;
 
@@ -128,6 +132,18 @@ class InventoryScreenState extends State<InventoryScreen> {
         if (page.$1.isEmpty) break;
         if (ticket != _loadSeq) return;
       }
+      InventoryValue? value;
+      final reporting = widget.reporting;
+      if (reporting != null && canSeeCosts(widget.currentUser)) {
+        try {
+          value = await reporting.inventoryValue(
+            storeId: _storeFilter,
+            userId: widget.currentUser?.id,
+          );
+        } catch (_) {
+          value = null;
+        }
+      }
       if (!mounted || ticket != _loadSeq) return;
       setState(() {
         _stores = storesResult;
@@ -136,14 +152,18 @@ class InventoryScreenState extends State<InventoryScreen> {
           ..addAll(loaded);
         _nextCursor = cursor;
         _hasMore = hasMore;
+        _inventoryValue = value;
         _isLoading = false;
       });
     } catch (error) {
       if (!mounted || ticket != _loadSeq) return;
       setState(() => _isLoading = false);
       if (!silent) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not load inventory: $error')),
+        showResult(
+          context,
+          ok: false,
+          title: 'Could not load inventory',
+          detail: friendlyError(error),
         );
       }
     }
@@ -184,7 +204,8 @@ class InventoryScreenState extends State<InventoryScreen> {
           .toList();
     }
 
-    // Keep the repository's stable SKU-descending order across pages.
+    // The repository pages alphabetically by name (LOWER(name), id), so the
+    // numbered list stays alphabetical across pages.
     return filtered;
   }
 
@@ -248,8 +269,12 @@ class InventoryScreenState extends State<InventoryScreen> {
     widget.onDataChanged?.call();
     await _refresh();
     if (changed == true && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Inventory updated!')));
+      await showResult(
+        context,
+        ok: true,
+        title: 'Inventory updated',
+        detail: 'Inventory updated!',
+      );
     }
   }
 
@@ -412,8 +437,11 @@ class InventoryScreenState extends State<InventoryScreen> {
               });
             } catch (error) {
               if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Could not delete category: $error')),
+              showResult(
+                context,
+                ok: false,
+                title: 'Could not delete category',
+                detail: friendlyError(error),
               );
             }
           }
@@ -677,6 +705,17 @@ class InventoryScreenState extends State<InventoryScreen> {
                           padding: EdgeInsets.zero,
                         ),
                       ],
+                      const SizedBox(height: 8),
+                      Text(
+                        _summaryLine(),
+                        key: const ValueKey('inventory_summary'),
+                        style: TextStyle(
+                          color: AppDesign.textMuted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          fontFamily: AppDesign.fontBody,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -710,6 +749,16 @@ class InventoryScreenState extends State<InventoryScreen> {
         ),
       ),
     );
+  }
+
+  /// "12 items · Stock value 4,500.00" — the value part only with
+  /// cost_profit, like every other cost surface.
+  String _summaryLine() {
+    final count = _hasMore ? '${_allItems.length}+' : '${_allItems.length}';
+    final items = '$count item${_allItems.length == 1 && !_hasMore ? '' : 's'}';
+    final value = _inventoryValue;
+    if (value == null || !canSeeCosts(widget.currentUser)) return items;
+    return '$items · Stock value ${formatMoney(value.totalValueMinor)}';
   }
 
   Widget _table(double side, bool phone) {

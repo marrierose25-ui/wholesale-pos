@@ -50,6 +50,10 @@ import 'features/warehouse/warehouse_screen.dart';
 import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
 import 'features/bulk_orders/to_take_screen.dart';
 import 'features/pickups/pickups_screen.dart' as pickups_ui;
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
+import 'core/printing/print_actions.dart';
+import 'core/printing/print_document.dart';
+import 'core/printing/templates/day_report_print.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -795,17 +799,21 @@ class _AuthWrapperState extends State<AuthWrapper> {
     passwordController.dispose();
     usernameController.dispose();
     if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
     if (result.error != null) {
-      messenger.showSnackBar(SnackBar(content: Text(result.error!)));
+      await showResult(
+        context,
+        ok: false,
+        title: 'Authorization failed',
+        detail: result.error!,
+      );
     } else if (result.confirmed > 0) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
+      await showResult(
+        context,
+        ok: true,
+        title: 'Owner actions authorized',
+        detail:
             '${result.confirmed} pending void'
             '${result.confirmed == 1 ? '' : 's'} authorized.',
-          ),
-        ),
       );
     }
   }
@@ -902,6 +910,13 @@ class _AuthWrapperState extends State<AuthWrapper> {
         onLoginSuccess: _onLoginSuccess,
         onGrantRequest: _onGrantRequest,
         confirmCloudChecked: _confirmCloudChecked,
+        shopNameLoader: () async {
+          try {
+            return (await SqfliteShopProfileRepository(widget.db).get())?.name;
+          } catch (_) {
+            return null;
+          }
+        },
       );
     }
 
@@ -969,6 +984,43 @@ class _MainLayoutState extends State<MainLayout> {
     super.initState();
     _syncStatus = widget.syncRuntime?.service.status;
     _syncStatus?.addListener(_onSyncStatusChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshToTakeBadge());
+  }
+
+  /// R3-G5: number of released bulk orders that still have untaken quantity,
+  /// shown as the badge on the "To take" nav entry.
+  int _toTakeCount = 0;
+  late final BulkOrderRepository _toTakeRepo = SqfliteBulkOrderRepository(
+    widget.db,
+  );
+
+  Future<void> _refreshToTakeBadge() async {
+    final user = widget.currentUser;
+    if (!(user.role == 'OWNER' || user.can('bulk_orders_take'))) return;
+    try {
+      final list = await _toTakeRepo.list(status: 'OPEN');
+      var count = 0;
+      for (final o in list) {
+        if (!o.isOpen || !o.isReleased) continue;
+        var full = o;
+        if (o.takes.isEmpty) {
+          try {
+            full = await _toTakeRepo.get(o.id);
+          } catch (_) {
+            // Fall back to the list row when the detail read fails.
+          }
+        }
+        final untaken = full.lines.any(
+          (l) => !l.isDeleted && BulkOrderMath.untaken(l, full.takes) > 0,
+        );
+        if (untaken) count += 1;
+      }
+      if (mounted && count != _toTakeCount) {
+        setState(() => _toTakeCount = count);
+      }
+    } catch (_) {
+      // The badge is decoration; a failed read leaves it unchanged.
+    }
   }
 
   @override
@@ -1041,6 +1093,7 @@ class _MainLayoutState extends State<MainLayout> {
   /// figures. Each loader is guarded by its GlobalKey, so a screen the account
   /// can't open (null currentState) is simply skipped.
   void _refreshDataScreens() {
+    unawaited(_refreshToTakeBadge());
     _registerKey.currentState?.loadData(silent: true);
     _dashboardKey.currentState?.loadDashboard(silent: true);
     _reportsKey.currentState?.loadReports();
@@ -1178,6 +1231,17 @@ class _MainLayoutState extends State<MainLayout> {
       pickupRepository: nativeBackend.pickups,
       creditRepository: _creditRepository,
       inventoryRepository: _posInventory,
+      onPrintDayReport: (context, day) => printDocument(
+        context,
+        () async => loadAndBuildDayReport(
+          shifts: widget.shiftRepository,
+          sales: widget.saleRepository,
+          userId: user.id,
+          day: day,
+          header: await loadPrintHeader(),
+        ),
+        printFileName('DayReport', '', date: day),
+      ),
     );
     final settingsScreen = SettingsScreen(
       currentUser: user,
@@ -1341,12 +1405,11 @@ class _MainLayoutState extends State<MainLayout> {
                 }) async {
                   final inventory = _posInventory;
                   if (inventory == null) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Swap checkout is unavailable on this device.',
-                        ),
-                      ),
+                    await showResult(
+                      ctx,
+                      ok: false,
+                      title: 'Swap checkout unavailable',
+                      detail: 'Swap checkout is unavailable on this device.',
                     );
                     return;
                   }
@@ -1423,6 +1486,7 @@ class _MainLayoutState extends State<MainLayout> {
         credit: _creditRepository,
         products: nativeBackend.products,
         bulkOrders: nativeBackend.bulkOrders,
+        pickups: nativeBackend.pickups,
         shiftRepository: widget.shiftRepository,
         currentUser: user,
       ),
@@ -1455,7 +1519,12 @@ class _MainLayoutState extends State<MainLayout> {
 
     final allNavItems = [
       for (var i = 0; i < entries.length; i++)
-        _NavItem(i, entries[i].icon, entries[i].label),
+        _NavItem(
+          i,
+          entries[i].icon,
+          entries[i].label,
+          badge: entries[i].key == 'to_take' ? _toTakeCount : 0,
+        ),
     ];
     // The first [pillCount] destinations lead the bottom pill; the rest live in
     // the hamburger drawer. At most 5, but never more than the visible count.
@@ -1498,7 +1567,10 @@ class _MainLayoutState extends State<MainLayout> {
             children: [
               Container(
                 width: sidebarWidth,
-                decoration: BoxDecoration(color: AppDesign.bgElevated),
+                decoration: BoxDecoration(
+                  color: AppDesign.card,
+                  border: Border(right: BorderSide(color: AppDesign.cardBorder)),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1547,7 +1619,12 @@ class _MainLayoutState extends State<MainLayout> {
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         children: [
                           for (final it in allNavItems)
-                            _buildNavItem(it.index, it.icon, it.label),
+                            _buildNavItem(
+                              it.index,
+                              it.icon,
+                              it.label,
+                              it.badge,
+                            ),
                         ],
                       ),
                     ),
@@ -1673,20 +1750,31 @@ class _MainLayoutState extends State<MainLayout> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: sel
-                  ? AppDesign.accent.withValues(alpha: 0.14)
-                  : Colors.transparent,
-            ),
-            child: Icon(
-              it.icon,
-              size: 22,
-              color: sel ? AppDesign.accent : AppDesign.textLo,
-            ),
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: sel
+                      ? AppDesign.accent.withValues(alpha: 0.14)
+                      : Colors.transparent,
+                ),
+                child: Icon(
+                  it.icon,
+                  size: 22,
+                  color: sel ? AppDesign.accent : AppDesign.textLo,
+                ),
+              ),
+              if (it.badge > 0)
+                Positioned(
+                  right: -4,
+                  top: -2,
+                  child: _NavBadge(count: it.badge),
+                ),
+            ],
           ),
           const SizedBox(height: 2),
           Text(
@@ -1705,49 +1793,18 @@ class _MainLayoutState extends State<MainLayout> {
     );
   }
 
-  Widget _buildNavItem(int index, IconData icon, String label) {
-    final isSelected = _selectedIndex == index;
-    final accent = AppDesign.accent;
+  Widget _buildNavItem(int index, IconData icon, String label, int badge) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
-      child: Pressable(
+      child: _SidebarNavButton(
+        icon: icon,
+        label: label,
+        badge: badge,
+        selected: _selectedIndex == index,
         onTap: () {
           setState(() => _selectedIndex = index);
           _loadScreen(index, silent: true);
         },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            // iOS sidebar selection: neutral tertiarySystemFill pill, accent
-            // icon + label — never a solid color block.
-            color: isSelected ? AppDesign.tertiaryFill : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                icon,
-                size: 19,
-                color: isSelected ? accent : AppDesign.textLo,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                    color: isSelected ? accent : AppDesign.textLo,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -1835,6 +1892,9 @@ class _MainLayoutState extends State<MainLayout> {
                           fontFamily: AppDesign.fontBody,
                         ),
                       ),
+                      trailing: item.badge > 0
+                          ? _NavBadge(count: item.badge)
+                          : null,
                       onTap: () {
                         setState(() => _selectedIndex = item.index);
                         _loadScreen(item.index, silent: true);
@@ -1856,8 +1916,115 @@ class _NavItem {
   final int index;
   final IconData icon;
   final String label;
+  final int badge;
 
-  const _NavItem(this.index, this.icon, this.label);
+  const _NavItem(this.index, this.icon, this.label, {this.badge = 0});
+}
+
+/// Round 3 shell sidebar item: selected item is a green pill with white text,
+/// hover grey, same icons.
+class _SidebarNavButton extends StatefulWidget {
+  final IconData icon;
+  final String label;
+  final int badge;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SidebarNavButton({
+    required this.icon,
+    required this.label,
+    required this.badge,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  State<_SidebarNavButton> createState() => _SidebarNavButtonState();
+}
+
+class _SidebarNavButtonState extends State<_SidebarNavButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    final fg = selected ? Colors.white : AppDesign.textStrong;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: selected
+                ? AppDesign.primary
+                : _hover
+                ? AppDesign.tertiaryFill
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(AppDesign.pillRadius),
+          ),
+          child: Row(
+            children: [
+              Icon(widget.icon, size: 19, color: fg),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: fg,
+                    fontFamily: AppDesign.fontBody,
+                  ),
+                ),
+              ),
+              if (widget.badge > 0) ...[
+                const SizedBox(width: 6),
+                _NavBadge(count: widget.badge, onPill: selected),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Small round count badge on a nav entry.
+class _NavBadge extends StatelessWidget {
+  final int count;
+  final bool onPill;
+
+  const _NavBadge({required this.count, this.onPill = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(minWidth: 18),
+      height: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: onPill ? Colors.white : AppDesign.amountRed,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Text(
+        count > 99 ? '99+' : '$count',
+        style: TextStyle(
+          color: onPill ? AppDesign.amountRed : Colors.white,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          fontFamily: AppDesign.fontBody,
+          height: 1.1,
+        ),
+      ),
+    );
+  }
 }
 
 /// A feature-tab destination built per-account in [MainLayout.build]: the

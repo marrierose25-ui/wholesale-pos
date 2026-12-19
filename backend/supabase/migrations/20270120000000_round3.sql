@@ -292,6 +292,7 @@ DECLARE
   v_total bigint;
   v_factor bigint;
   v_qty bigint;
+  v_unit_label text;
   v_base bigint;
   v_line_total bigint;
   v_store text;
@@ -462,11 +463,26 @@ BEGIN
     END IF;
     v_base := (v_qty * COALESCE(v_factor, 1000) + 500) / 1000;
 
-    SELECT id, name, avg_cost_mm INTO v_product
+    SELECT id, name, unit, pack_units_json, avg_cost_mm INTO v_product
       FROM public.pos_products
      WHERE customer_id = p_customer AND id = v_line->>'product_id';
     IF NOT FOUND THEN
       RAISE EXCEPTION 'A line item is not valid.';
+    END IF;
+
+    -- R3-G3: quantity_text is the billed quantity with its unit ("12
+    -- kuntal"), the same text a normal sale stores. unit_index 0 is the
+    -- product's base unit, 1..n map onto pack_units_json in order.
+    v_unit_label := '';
+    IF COALESCE((v_line->>'unit_index')::int, 0) <= 0 THEN
+      v_unit_label := btrim(COALESCE(v_product.unit, ''));
+    ELSIF NULLIF(btrim(COALESCE(v_product.pack_units_json, '')), '') IS NOT NULL
+          AND jsonb_typeof(v_product.pack_units_json::jsonb) = 'array'
+          AND jsonb_array_length(v_product.pack_units_json::jsonb)
+              >= (v_line->>'unit_index')::int THEN
+      v_unit_label := btrim(COALESCE(
+        v_product.pack_units_json::jsonb
+          -> ((v_line->>'unit_index')::int - 1) ->> 'unit', ''));
     END IF;
 
     -- Keep line identity stable so the original deduction's stock movement
@@ -524,7 +540,9 @@ BEGIN
       'unit_price_snapshot_minor_units', COALESCE(
         NULLIF(v_line->>'unit_price_snapshot_minor_units', '')::bigint,
         NULLIF(v_line->>'unit_price_minor_units', '')::bigint, 0),
-      'quantity_text', (v_qty::numeric / 1000)::text,
+      'quantity_text', trim_scale(v_qty::numeric / 1000)::text
+        || CASE WHEN v_unit_label = '' THEN ''
+                ELSE ' ' || v_unit_label END,
       'billing_quantity_milliunits', v_qty,
       'unit_factor_milliunits', COALESCE(v_factor, 1000),
       'line_discount_minor_units', 0,
@@ -4585,3 +4603,406 @@ REVOKE ALL ON FUNCTION public.pos_register_days(uuid, date, date)
   FROM PUBLIC, "anon", "authenticated";
 GRANT EXECUTE ON FUNCTION public.pos_register_days(uuid, date, date)
   TO "service_role", "postgres";
+
+-- ============================================================================
+-- R3-G4: pos_pickup_cancel_core redefinition. Cancelling (or swapping) may
+-- now use the whole waiting quantity; the part above the free quantity is
+-- taken out of the untaken warehouse picklist line in the same transaction.
+-- Copied verbatim from 20270116000000_collect_later.sql with only that change.
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.pos_pickup_cancel_core(
+  p_customer      uuid,
+  p_user          text,
+  p_sale_id       text,
+  p_lines         jsonb,
+  p_refund_method text,
+  p_note          text
+)
+RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_sale        record;
+  v_method      text := upper(COALESCE(p_refund_method, ''));
+  v_line        jsonb;
+  v_item_id     text;
+  v_qty         bigint;
+  v_ordered     bigint;
+  v_used        bigint;
+  v_waiting     bigint;
+  v_seen        text[] := '{}';
+  v_selected    jsonb := '[]'::jsonb;
+  v_discount    bigint;
+  v_sale_total  bigint;
+  v_discount_shares jsonb;
+  v_shares      jsonb;
+  v_item        record;
+  v_share       bigint;
+  v_total       bigint := 0;
+  v_shift       text;
+  v_credit_customer text;
+  v_sale_loan   bigint;
+  v_earlier     bigint;
+  v_outstanding bigint;
+  v_now         timestamptz := now();
+  v_first_cancel text;
+  v_movements   jsonb := '[]'::jsonb;
+  v_op_store    text;
+  v_op_id       text;
+  v_deduction   record;
+  v_sel         record;
+  v_payload     jsonb;
+  v_count       int := 0;
+  v_at_warehouse bigint;
+  v_free        bigint;
+  v_extra       bigint;
+  v_pi          record;
+  v_take        bigint;
+BEGIN
+  IF v_method NOT IN ('CASH', 'BANK', 'LOAN') THEN
+    RAISE EXCEPTION 'Invalid refund method.';
+  END IF;
+  IF p_sale_id IS NULL OR btrim(p_sale_id) = ''
+     OR p_lines IS NULL OR jsonb_typeof(p_lines) <> 'array'
+     OR jsonb_array_length(p_lines) = 0 THEN
+    RAISE EXCEPTION 'Incomplete cancellation.';
+  END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963));
+
+  SELECT * INTO v_sale FROM public.sales s
+  WHERE s.customer_id = p_customer AND s.id = p_sale_id
+    AND s.collect_later AND s.status = 'COMPLETED'
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Waiting sale not found.';
+  END IF;
+
+  -- Header-discount shares across ALL of the sale's lines, in sale_item_id
+  -- order — the same largest-remainder rule DiscountAllocation.share uses.
+  v_discount := COALESCE(v_sale.discount_minor_units, 0);
+  SELECT COALESCE(SUM(GREATEST(si.line_total_minor_units, 0)), 0)
+    INTO v_sale_total
+  FROM public.sale_items si
+  WHERE si.customer_id = p_customer AND si.sale_id = p_sale_id;
+
+  WITH items AS (
+    SELECT si.id, GREATEST(si.line_total_minor_units, 0) AS lt,
+           row_number() OVER (ORDER BY si.id) AS ord
+    FROM public.sale_items si
+    WHERE si.customer_id = p_customer AND si.sale_id = p_sale_id
+  ),
+  fl AS (
+    SELECT i.ord, i.id,
+           CASE WHEN v_sale_total > 0
+                THEN floor(i.lt::numeric * v_discount / v_sale_total)
+                ELSE 0 END AS base,
+           CASE WHEN v_sale_total > 0
+                THEN (i.lt::numeric * v_discount)
+                     - floor(i.lt::numeric * v_discount / v_sale_total)
+                       * v_sale_total
+                ELSE 0 END AS rem
+    FROM items i
+  ),
+  rk AS (
+    SELECT f.*,
+           row_number() OVER (ORDER BY f.rem DESC, f.id ASC) AS rn,
+           v_discount - COALESCE(SUM(f.base) OVER (), 0) AS leftover
+    FROM fl f
+  )
+  SELECT COALESCE(jsonb_object_agg(id, share), '{}'::jsonb)
+    INTO v_discount_shares
+  FROM (
+    SELECT r.id,
+           CASE
+             WHEN v_discount <= 0 THEN 0
+             WHEN v_sale_total <= 0
+               THEN CASE WHEN r.rn = 1 THEN v_discount ELSE 0 END
+             ELSE r.base + CASE WHEN r.rn <= r.leftover THEN 1 ELSE 0 END
+           END AS share
+    FROM rk r
+  ) s;
+
+  -- Pass 1: validate every requested line and collect its revenue after the
+  -- header-discount share. Nothing is written yet — a refused method or a
+  -- bad line leaves no trace (D-REFUND: share == refunded always).
+  FOR v_line IN SELECT * FROM jsonb_array_elements(p_lines) LOOP
+    v_item_id := NULLIF(btrim(v_line->>'sale_item_id'), '');
+    -- The API speaks the line's smallest unit — the same unit
+    -- sale_pickups stores and pos_list_waiting_pickups reports.
+    v_qty := COALESCE((v_line->>'quantity_milliunits')::bigint, 0);
+    IF v_item_id IS NULL OR v_qty <= 0 THEN
+      RAISE EXCEPTION 'Cancellation line needs a sale line and positive quantity.';
+    END IF;
+    IF v_item_id = ANY(v_seen) THEN
+      RAISE EXCEPTION 'Duplicate cancellation line: %.', v_item_id;
+    END IF;
+    v_seen := array_append(v_seen, v_item_id);
+
+    SELECT * INTO v_item FROM public.sale_items si
+    WHERE si.customer_id = p_customer AND si.sale_id = p_sale_id
+      AND si.id = v_item_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Sale line not found.';
+    END IF;
+    IF v_qty <= 0 THEN
+      RAISE EXCEPTION 'Cancellation quantity must be positive.';
+    END IF;
+    v_ordered := public.pos_billed_to_smallest(
+      v_item.billing_quantity_milliunits, v_item.unit_factor_milliunits);
+    SELECT COALESCE(SUM(pk.quantity_milliunits)
+                    FILTER (WHERE pk.kind = 'PICKUP'), 0)
+         + COALESCE(SUM(pk.quantity_milliunits)
+                    FILTER (WHERE pk.kind = 'CANCEL'), 0)
+      INTO v_used
+    FROM public.sale_pickups pk
+    WHERE pk.customer_id = p_customer AND pk.sale_item_id = v_item_id;
+    v_waiting := GREATEST(v_ordered - v_used, 0);
+    IF v_qty > v_waiting THEN
+      RAISE EXCEPTION 'Cancellation exceeds the waiting quantity.';
+    END IF;
+    -- R3-G4: the whole waiting quantity may be cancelled. The part above
+    -- what is still free here is taken out of the untaken warehouse list.
+    SELECT COALESCE(SUM(pi.pickup_milliunits), 0) INTO v_at_warehouse
+    FROM public.picklist_items pi
+    JOIN public.picklists p ON p.id = pi.picklist_id
+    WHERE pi.customer_id = p_customer AND pi.sale_item_id = v_item_id
+      AND pi.deleted_at IS NULL AND p.deleted_at IS NULL
+      AND pi.taken_qty = 0 AND pi.pickup_milliunits IS NOT NULL;
+    v_free := GREATEST(v_waiting - v_at_warehouse, 0);
+    v_extra := GREATEST(v_qty - v_free, 0);
+
+    v_selected := v_selected || jsonb_build_object(
+      'sale_item_id', v_item_id,
+      'qty', v_qty,
+      'ordered', v_ordered,
+      'revenue', v_item.line_total_minor_units
+                 - COALESCE((v_discount_shares->>v_item_id)::bigint, 0),
+      'product_id', v_item.product_id,
+      'unit_cost_mm', v_item.unit_cost_mm,
+      'from_warehouse', v_extra);
+    v_count := v_count + 1;
+  END LOOP;
+  IF v_count = 0 THEN
+    RETURN 0;
+  END IF;
+
+  -- Pass 2: the cancelled quantity's revenue share per line, split by
+  -- largest remainder over this call's lines (D-REFUND). Exact share of a
+  -- line is revenue * qty / ordered; NUMERIC division is the same rule the
+  -- report's discount shares already use.
+  WITH sel AS (
+    SELECT row_number() OVER (
+             ORDER BY e.value->>'sale_item_id') AS ord,
+           e.value->>'sale_item_id' AS item_id,
+           (e.value->>'qty')::bigint      AS qty,
+           (e.value->>'revenue')::bigint  AS revenue,
+           (e.value->>'ordered')::bigint AS ordered
+    FROM jsonb_array_elements(v_selected) e
+  ),
+  ex AS (
+    SELECT s.*,
+           s.revenue::numeric * s.qty / NULLIF(s.ordered, 0) AS exact_share,
+           floor(s.revenue::numeric * s.qty / NULLIF(s.ordered, 0)) AS fl
+    FROM sel s
+  ),
+  rk AS (
+    SELECT x.*,
+           round(COALESCE(SUM(x.exact_share) OVER (), 0))
+             - COALESCE(SUM(x.fl) OVER (), 0) AS leftover,
+           row_number() OVER (
+             ORDER BY (x.exact_share - x.fl) DESC, x.ord ASC) AS rn
+    FROM ex x
+  )
+  SELECT COALESCE(jsonb_object_agg(item_id, share), '{}'::jsonb)
+    INTO v_shares
+  FROM (
+    SELECT r.item_id,
+           r.fl + CASE WHEN r.rn <= r.leftover THEN 1 ELSE 0 END AS share
+    FROM rk r
+  ) s;
+
+  SELECT COALESCE(SUM((v_shares->>(e->>'sale_item_id'))::bigint), 0)
+    INTO v_total
+  FROM jsonb_array_elements(v_selected) e;
+
+  -- The drawer/bank/debt leg is settled BEFORE any row is written, so a
+  -- refused method leaves nothing behind (the transaction would roll back
+  -- anyway, but failing fast keeps the message precise).
+  IF v_method = 'CASH' THEN
+    -- The shop runs one shared drawer: the tenant's OPEN shift pays out.
+    SELECT s.id INTO v_shift FROM public.shifts s
+    WHERE s.customer_id = p_customer AND s.status = 'OPEN'
+    LIMIT 1 FOR SHARE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION
+        'Open a shift first: the refund comes from the cash drawer.';
+    END IF;
+  ELSIF v_method = 'BANK' THEN
+    -- A bank refund is recorded against the shift that collected the sale's
+    -- bank tender, so the shift's bank takings net out.
+    v_shift := v_sale.shift_id;
+  ELSE
+    -- D-LOAN: a LOAN cancel credits the customer's debt — it pays nothing
+    -- back and writes no credit_repayments row. It is refused when the
+    -- credit would exceed what this sale's loan can still carry or what the
+    -- customer still owes; the owner is told to use CASH or BANK for the
+    -- rest. share == refunded always, so the whole call is refused.
+    v_credit_customer := v_sale.credit_customer_id;
+    IF v_credit_customer IS NULL THEN
+      RAISE EXCEPTION 'A loan refund needs the sale customer.';
+    END IF;
+    SELECT CASE
+             WHEN count(*) > 0
+               THEN COALESCE(SUM(sp.amount_minor_units)
+                             FILTER (WHERE sp.method = 'LOAN'), 0)
+             WHEN v_sale.payment_method = 'LOAN'
+               THEN v_sale.total_minor_units
+             ELSE 0
+           END
+      INTO v_sale_loan
+    FROM public.sale_payments sp
+    WHERE sp.customer_id = p_customer AND sp.sale_id = p_sale_id;
+    SELECT COALESCE(SUM(pk.refund_minor_units), 0) INTO v_earlier
+    FROM public.sale_pickups pk
+    WHERE pk.customer_id = p_customer AND pk.sale_id = p_sale_id
+      AND pk.kind = 'CANCEL' AND pk.refund_method = 'LOAN';
+    IF v_total > v_sale_loan - v_earlier THEN
+      RAISE EXCEPTION
+        'The loan tender on this sale cannot cover the refund. '
+        'Cancel with CASH or BANK instead.';
+    END IF;
+    SELECT COALESCE(b.outstanding_minor_units, 0) INTO v_outstanding
+    FROM public.pos_credit_customer_balances(p_customer) b
+    WHERE b.pos_customer_id = v_credit_customer;
+    IF v_total > v_outstanding THEN
+      RAISE EXCEPTION
+        'The customer owes less than the refund. '
+        'Cancel with CASH or BANK instead.';
+    END IF;
+    v_shift := NULL;
+  END IF;
+
+  -- Pass 3: write the CANCEL rows, then the PICKUP_CANCEL stock return for
+  -- every cancelled line that actually deducted stock (D-STOCK). The first
+  -- row's id doubles as the stock operation's source_id.
+  v_count := 0;
+  v_first_cancel := gen_random_uuid()::text;
+  FOR v_sel IN
+    SELECT e.value, e.ord
+    FROM jsonb_array_elements(v_selected) WITH ORDINALITY AS e(value, ord)
+  LOOP
+    v_item_id := v_sel.value->>'sale_item_id';
+    v_share := COALESCE((v_shares->>v_item_id)::bigint, 0);
+    INSERT INTO public.sale_pickups
+      (customer_id, id, sale_id, sale_item_id, kind, quantity_milliunits,
+       refund_minor_units, refund_method, shift_id, created_by, created_at,
+       note, received_at)
+    VALUES (p_customer,
+            CASE WHEN v_sel.ord = 1
+                 THEN v_first_cancel ELSE gen_random_uuid()::text END,
+            p_sale_id, v_item_id, 'CANCEL',
+            (v_sel.value->>'qty')::bigint, v_share, v_method, v_shift, p_user,
+            v_now, NULLIF(p_note, ''), v_now);
+    v_count := v_count + 1;
+
+    -- R3-G4: reduce the untaken warehouse picklist line(s) for the part of
+    -- the cancellation that came out of what was already sent there, in the
+    -- same transaction. A line that reaches zero is tombstoned.
+    v_extra := COALESCE((v_sel.value->>'from_warehouse')::bigint, 0);
+    IF v_extra > 0 THEN
+      FOR v_pi IN
+        SELECT pi.id, pi.picklist_id, pi.pickup_milliunits
+        FROM public.picklist_items pi
+        JOIN public.picklists p ON p.id = pi.picklist_id
+        WHERE pi.customer_id = p_customer AND pi.sale_item_id = v_item_id
+          AND pi.deleted_at IS NULL AND p.deleted_at IS NULL
+          AND pi.taken_qty = 0 AND pi.pickup_milliunits IS NOT NULL
+          AND pi.pickup_milliunits > 0
+        ORDER BY pi.updated_at ASC, pi.id ASC
+        FOR UPDATE OF pi
+      LOOP
+        EXIT WHEN v_extra <= 0;
+        v_take := LEAST(v_pi.pickup_milliunits, v_extra);
+        UPDATE public.picklist_items
+           SET pickup_milliunits = v_pi.pickup_milliunits - v_take,
+               deleted_at = CASE
+                 WHEN v_pi.pickup_milliunits - v_take = 0
+                   THEN v_now ELSE deleted_at END,
+               updated_at = v_now
+         WHERE customer_id = p_customer AND id = v_pi.id;
+        UPDATE public.picklists
+           SET updated_at = v_now
+         WHERE customer_id = p_customer AND id = v_pi.picklist_id;
+        v_extra := v_extra - v_take;
+      END LOOP;
+      IF v_extra > 0 THEN
+        RAISE EXCEPTION 'Cancellation exceeds the waiting quantity.';
+      END IF;
+    END IF;
+
+    SELECT * INTO v_deduction FROM public.stock_movements m
+    WHERE m.customer_id = p_customer AND m.sale_item_id = v_item_id
+      AND m.kind = 'SALE_DEDUCTION' AND m.status = 'APPLIED'
+    LIMIT 1;
+    IF FOUND THEN
+      v_op_store := COALESCE(v_op_store, v_deduction.store_id);
+      v_movements := v_movements || jsonb_build_object(
+        'id', 'pending',
+        'kind', 'ADJUSTMENT_IN',
+        'store_id', v_deduction.store_id,
+        'product_id', v_deduction.product_id,
+        'quantity_milliunits', (v_sel.value->>'qty')::bigint,
+        'operation_id', 'pending',
+        'unit_cost_mm', v_sel.value->'unit_cost_mm',
+        'occurred_at', v_now,
+        'created_at', v_now);
+    END IF;
+  END LOOP;
+
+  IF jsonb_array_length(v_movements) > 0 THEN
+    v_op_id := 'pickup-cancel-' || gen_random_uuid()::text;
+    -- Movement ids and their operation link are fixed up once the operation
+    -- id exists ({op}:mv:{seq}, the same shape the till writes).
+    SELECT jsonb_agg(
+             jsonb_set(
+               jsonb_set(m.value, '{id}',
+                 to_jsonb(v_op_id || ':mv:' || m.ord)),
+               '{operation_id}', to_jsonb(v_op_id))
+             ORDER BY m.ord)
+      INTO v_movements
+    FROM jsonb_array_elements(v_movements)
+         WITH ORDINALITY AS m(value, ord);
+    v_payload := jsonb_build_object(
+      'stock_operation', jsonb_build_object(
+        'id', v_op_id,
+        'kind', 'ADJUSTMENT',
+        'status', 'POSTED',
+        'store_id', v_op_store,
+        'notes', 'PICKUP_CANCEL',
+        'source_kind', 'PICKUP_CANCEL',
+        'source_id', v_first_cancel,
+        'created_by', p_user,
+        'created_at', v_now,
+        'posted_at', v_now),
+      'stocktake_lines', '[]'::jsonb,
+      'stock_movements', v_movements);
+    PERFORM public.pos_apply_stock_operation(p_customer, v_op_id, v_payload, p_user);
+  END IF;
+
+  INSERT INTO public.pos_audit_logs
+    (id, customer_id, user_id, action, details, created_at)
+  VALUES (gen_random_uuid(), p_customer, p_user, 'PICKUP_CANCEL',
+    'Cancelled ' || v_count || ' collect-later line(s) for sale ' || p_sale_id
+    || ', refund ' || v_total || ' (minor units) by ' || v_method || '.',
+    v_now);
+  RETURN v_total;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.pos_pickup_cancel_core(uuid, text, text, jsonb, text, text)
+  FROM PUBLIC, "anon", "authenticated", "service_role";
+GRANT EXECUTE ON FUNCTION public.pos_pickup_cancel_core(uuid, text, text, jsonb, text, text)
+  TO "postgres";

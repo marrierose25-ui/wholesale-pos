@@ -289,31 +289,38 @@ class _LineRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Text(
-            line.qtyText,
-            style: TextStyle(
-              color: AppDesign.textSecondary,
-              fontSize: 12.5,
-              fontFamily: AppDesign.fontBody,
-              height: 1.25,
+          Flexible(
+            child: Text(
+              line.qtyText,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: AppDesign.textSecondary,
+                fontSize: 12.5,
+                fontFamily: AppDesign.fontBody,
+                height: 1.25,
+              ),
             ),
           ),
           const SizedBox(width: 14),
           SizedBox(
             width: 96,
-            child: Text(
-              line.amountMinor == null
-                  ? '—'
-                  : MoneyUtils.formatBr(line.amountMinor!),
-              textAlign: TextAlign.right,
-              maxLines: 1,
-              softWrap: false,
-              style: AppDesign.data(
-                fontSize: 12.5,
-                weight: FontWeight.w600,
-                color: line.amountMinor == null
-                    ? AppDesign.textMuted
-                    : AppDesign.textStrong,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                line.amountMinor == null
+                    ? '—'
+                    : MoneyUtils.formatBr(line.amountMinor!),
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                softWrap: false,
+                style: AppDesign.data(
+                  fontSize: 12.5,
+                  weight: FontWeight.w600,
+                  color: line.amountMinor == null
+                      ? AppDesign.textMuted
+                      : AppDesign.textStrong,
+                ),
               ),
             ),
           ),

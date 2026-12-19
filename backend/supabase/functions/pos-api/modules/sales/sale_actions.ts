@@ -184,6 +184,40 @@ export async function getSale(db: any, ctx: Ctx, body: any) {
   });
 }
 
+/**
+ * R3: the immutable edit history of one sale for the Changes tab. Only the
+ * owner or the sale's own cashier may read it; the tenant always comes from
+ * the JWT. `edited_by_name` mirrors the local query's join on users.username.
+ */
+export async function getSaleRevisions(db: any, ctx: Ctx, body: any) {
+  const saleId = str(body.sale_id);
+  if (!saleId) return json({ ok: false, error: "Sale id required." }, 400);
+  const { data: saleRows, error: saleErr } = await db.from("sales")
+    .select("id, cashier_id")
+    .eq("customer_id", ctx.customerId)
+    .eq("id", saleId)
+    .limit(1);
+  if (saleErr) return rpcFailure(saleErr.message);
+  const sale = Array.isArray(saleRows) ? saleRows[0] : null;
+  if (!sale) return json({ ok: false, error: "Sale not found." }, 404);
+  if (ctx.role !== "OWNER" && sale.cashier_id !== ctx.userId) {
+    return json({ ok: false, error: "Owner access required." }, 403);
+  }
+  const { data, error } = await db.from("sale_revisions")
+    .select("*")
+    .eq("customer_id", ctx.customerId)
+    .eq("sale_id", saleId)
+    .order("revision_no", { ascending: true });
+  if (error) return rpcFailure(error.message);
+  const rows = strip(data);
+  const names = await usernamesById(db, ctx, rows.map((r: any) => r.edited_by));
+  const revisions = rows.map((r: any) => ({
+    ...r,
+    edited_by_name: names[r.edited_by] ?? null,
+  }));
+  return json({ ok: true, revisions });
+}
+
 export async function searchSales(db: any, ctx: Ctx, body: any) {
   let q = db.from("sales").select("*")
     .eq("customer_id", ctx.customerId).order("created_at", {

@@ -1,3 +1,4 @@
+import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:pos_contracts/pos_contracts.dart';
 
@@ -73,12 +74,12 @@ Future<pw.Document> buildPickupSlipPrint({
   DateTime? generatedAt,
 }) {
   return buildPrintDocument(
-    title: 'Pickup slip ${model.receiptNumber}',
+    title: 'Pickup slip',
+    documentNumber: model.receiptNumber,
     header: header,
-    meta: [
-      MapEntry('Date', formatPrintDate(model.date)),
-      MapEntry('Customer', model.customerName),
-    ],
+    pageFormat: PdfPageFormat.a5,
+    meta: [MapEntry('Date', formatPrintDate(model.date))],
+    parties: [PrintParty('Customer', model.customerName)],
     sections: [
       PrintSection(
         heading: 'Collected this time',

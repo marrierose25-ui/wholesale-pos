@@ -90,7 +90,7 @@ void main() {
             );
             await pumpFrames(tester);
 
-            await tester.tap(find.text('Add User'));
+            await tester.tap(find.byKey(const ValueKey('users_add')));
             await pumpFrames(tester);
             expect(find.text('Add New User'), findsOneWidget);
 

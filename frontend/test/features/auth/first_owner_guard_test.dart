@@ -56,7 +56,7 @@ void main() {
             .evaluate()
             .isNotEmpty,
       );
-      expect(find.text('Create Account'), findsNothing);
+      expect(find.text('Create account'), findsNothing);
       expect(
         find.text('Connect to the internet to finish setting up this till.'),
         findsOneWidget,
@@ -64,9 +64,9 @@ void main() {
 
       online = true;
       await tester.tap(find.text('Retry'));
-      await waitFor(tester, () => find.text('Sign In').evaluate().isNotEmpty);
-      expect(find.text('Sign In'), findsOneWidget);
-      expect(find.text('Create Account'), findsNothing);
+      await waitFor(tester, () => find.text('Sign in').evaluate().isNotEmpty);
+      expect(find.text('Sign in'), findsWidgets);
+      expect(find.text('Create account'), findsNothing);
     });
     expect(attempts, 2);
   });
@@ -86,9 +86,9 @@ void main() {
       );
       await waitFor(
         tester,
-        () => find.text('Create Account').evaluate().isNotEmpty,
+        () => find.text('Create account').evaluate().isNotEmpty,
       );
-      expect(find.text('Create Account'), findsOneWidget);
+      expect(find.text('Create account'), findsOneWidget);
     });
   });
 }

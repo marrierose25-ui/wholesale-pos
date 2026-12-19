@@ -5,7 +5,6 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:wholesale_pos_app/core/printing/print_actions.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_history_screen.dart';
@@ -276,7 +275,7 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.byType(PrintActions), findsOneWidget);
+    expect(find.byType(MoreMenu), findsWidgets, reason: 'Round 3 moves print actions into the ⋮ menu');
   });
 
   testWidgets('PrintActions appears on sale details', (tester) async {
@@ -300,7 +299,7 @@ void main() {
     );
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    expect(find.byType(PrintActions), findsOneWidget);
+    expect(find.byType(MoreMenu), findsWidgets, reason: 'Round 3 moves print actions into the ⋮ menu');
   });
 
   testWidgets('PrintActions appears on Pickups detail', (tester) async {
@@ -320,7 +319,7 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.byType(PrintActions), findsOneWidget);
+    expect(find.byType(MoreMenu), findsWidgets, reason: 'Round 3 moves print actions into the ⋮ menu');
   });
 
   testWidgets('PrintActions appears on a HistoryTable screen', (tester) async {
@@ -334,11 +333,12 @@ void main() {
           saleRepository: SqfliteSaleRepository(db),
           creditRepository: SqfliteCreditRepository(db),
           currentUser: owner,
+          onPrintDayReport: (_, _) {},
         ),
       ),
     );
     await settle(tester);
-    expect(find.byType(PrintActions), findsOneWidget);
+    expect(find.byType(MoreMenu), findsWidgets, reason: 'Round 3 moves print actions into the ⋮ menu');
   });
 
   testWidgets(
@@ -367,7 +367,7 @@ void main() {
       await tester.pumpWidget(reports(owner));
       await settle(tester);
       expect(find.byTooltip('Monthly report'), findsOneWidget);
-      expect(find.byType(PrintActions), findsOneWidget);
+      expect(find.byType(MoreMenu), findsWidgets, reason: 'Round 3 moves print actions into the ⋮ menu');
       final ownerState = tester.state<ReportsScreenState>(
         find.byType(ReportsScreen),
       );

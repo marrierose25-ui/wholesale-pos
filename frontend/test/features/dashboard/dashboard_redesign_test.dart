@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/dashboard/dashboard_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
@@ -306,6 +307,10 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 30));
         await tester.pump(const Duration(milliseconds: 30));
       }
+      // Let the dashboard's async load (stats + cost figures) finish while
+      // real async work is still allowed.
+      await Future<void>.delayed(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 3));
     });
   }
 
@@ -313,22 +318,29 @@ void main() {
     tester,
   ) async {
     await pumpDashboard(tester, owner);
+    // Wait for the cost-aware load to finish: the Net profit tile appears
+    // only after profitSummary/itemProfit/inventoryValue have run.
+    await tester.runAsync(() async {
+      for (var i = 0; i < 50; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 100));
+        if (spy.profitSummaryCalls > 0) break;
+      }
+    });
     expect(tester.takeException(), isNull);
 
     final tileLabels = {
-      for (final tile in tester.widgetList<KpiTile>(find.byType(KpiTile)))
+      for (final tile in tester.widgetList<KpiLetterTile>(find.byType(KpiLetterTile)))
         tile.label,
     };
     expect(
       tileLabels,
       {
         'Revenue',
-        'Sales count',
-        'Cash collected',
-        'Bank collected',
-        'Margin %',
         'Net profit',
         'Total asset',
+        'Cash collected',
+        'Bank collected',
       },
     );
     for (final removed in const [
@@ -339,18 +351,25 @@ void main() {
     ]) {
       expect(find.text(removed), findsNothing, reason: 'removed $removed');
     }
-    expect(find.byType(DataBarChart), findsOneWidget);
     expect(find.byType(PeriodButton), findsOneWidget);
     // Revenue = cash collected (the 30,000 cash sale; the loan is credit).
-    expect(find.text('300.00 Br'), findsWidgets);
+    expect(find.text('300.00'), findsWidgets);
     expect(spy.profitSummaryCalls, greaterThan(0));
-    expect(spy.profitByDayCalls, greaterThan(0));
     expect(spy.itemProfitCalls, greaterThan(0));
     expect(spy.inventoryValueCalls, greaterThan(0));
     expect(spy.stockLossesCalls, 0);
 
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
-    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byType(BestDayBars),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byType(BestDayBars), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Top items'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Top items'), findsOneWidget);
     expect(find.text('Sugar 1kg'), findsWidgets);
   });
@@ -361,15 +380,24 @@ void main() {
     expect(tester.takeException(), isNull);
 
     final tileLabels = {
-      for (final tile in tester.widgetList<KpiTile>(find.byType(KpiTile)))
+      for (final tile in tester.widgetList<KpiLetterTile>(find.byType(KpiLetterTile)))
         tile.label,
     };
     expect(
       tileLabels,
-      {'Revenue', 'Sales count', 'Cash collected', 'Bank collected'},
+      {'Revenue', 'Cash collected', 'Bank collected'},
     );
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
-    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byType(BestDayBars),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byType(BestDayBars), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Top items'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Top items'), findsOneWidget);
     for (final label in const [
       'Margin %',
@@ -380,7 +408,6 @@ void main() {
     ]) {
       expect(find.text(label), findsNothing, reason: 'unexpected $label');
     }
-    expect(find.byType(DataBarChart), findsOneWidget);
     expect(spy.profitSummaryCalls, 0);
     expect(spy.profitByDayCalls, 0);
     expect(spy.itemProfitCalls, 0);

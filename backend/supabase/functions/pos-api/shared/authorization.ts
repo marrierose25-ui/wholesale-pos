@@ -108,10 +108,14 @@ const ACTION_FEATURES: Record<string, string[]> = {
   get_sale: ["pos"],
   // R3-B: editing a finished sale is a POS action (no owner approval).
   edit_sale: ["pos"],
+  // R3: the sale's own cashier or the owner (checked in the handler).
+  get_sale_revisions: ["pos"],
   mark_bulk_order_paid_step: ["bulk_orders"],
   request_cash_void: ["register"],
-  register_day: ["register_history"],
-  register_days: ["register_history"],
+  // R3: the Register screen reads these with the `register` tick, so it is
+  // accepted alongside the dedicated Register History tick.
+  register_day: ["register_history", "register"],
+  register_days: ["register_history", "register"],
   // F1 collect-later ledger: cashiers with the Pickups tick may record what
   // a customer collected; cancellation/swap are owner-only above.
   list_waiting_pickups: ["pickups"],
@@ -201,10 +205,11 @@ const ACTION_FEATURES: Record<string, string[]> = {
   // Audit
   list_audit: ["audit"],
   // Register History (cross-shift ledger browsing)
-  shift_history: ["register_history"],
-  list_cash_movements: ["register_history"],
+  shift_history: ["register_history", "register"],
+  list_cash_movements: ["register_history", "register"],
   list_stores: ["inventory"],
   create_store: ["inventory"],
+  rename_store: ["inventory"],
   delete_store: ["inventory"],
   list_inventory: ["inventory"],
   list_product_images: ["inventory"],

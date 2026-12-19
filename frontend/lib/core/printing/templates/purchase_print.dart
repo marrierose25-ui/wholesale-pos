@@ -99,14 +99,15 @@ Future<pw.Document> buildPurchasePrint({
   DateTime? generatedAt,
 }) {
   return buildPrintDocument(
-    title: 'Purchase ${model.number}',
+    title: 'Purchase',
+    documentNumber: 'DP-${model.number}',
     header: header,
-    meta: [
-      MapEntry('Date', formatPrintDate(model.date)),
+    meta: [MapEntry('Date', formatPrintDate(model.date))],
+    parties: [
       if ((model.supplier ?? '').trim().isNotEmpty)
-        MapEntry('Supplier', model.supplier!.trim()),
+        PrintParty('Supplier', model.supplier!.trim()),
       if ((model.storeName ?? '').trim().isNotEmpty)
-        MapEntry('Store', model.storeName!.trim()),
+        PrintParty('Store', model.storeName!.trim()),
     ],
     sections: [
       PrintSection(
@@ -117,8 +118,9 @@ Future<pw.Document> buildPurchasePrint({
             for (final line in model.lines)
               [line.item, line.qty, line.unitCost, line.total],
           ],
-          totalsRow: ['Total', '', '', model.total],
         ),
+        totals: [MapEntry('TOTAL', model.total)],
+        boldTotals: const {'TOTAL'},
       ),
     ],
     generatedAt: generatedAt ?? DateTime.now(),

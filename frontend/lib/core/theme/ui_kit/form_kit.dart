@@ -123,6 +123,8 @@ class KitTextField extends StatelessWidget {
   final int maxLines;
   final Key? fieldKey;
   final bool autofocus;
+  final bool obscureText;
+  final Widget? suffix;
 
   const KitTextField({
     super.key,
@@ -141,6 +143,8 @@ class KitTextField extends StatelessWidget {
     this.maxLines = 1,
     this.fieldKey,
     this.autofocus = false,
+    this.obscureText = false,
+    this.suffix,
   });
 
   @override
@@ -162,6 +166,7 @@ class KitTextField extends StatelessWidget {
         enabled: enabled,
         readOnly: readOnly,
         autofocus: autofocus,
+        obscureText: obscureText,
         maxLines: maxLines,
         textAlign: alignRight ? TextAlign.right : TextAlign.start,
         keyboardType: numeric
@@ -180,6 +185,7 @@ class KitTextField extends StatelessWidget {
         decoration: InputDecoration(
           isDense: true,
           hintText: hint,
+          suffixIcon: suffix,
           hintStyle: TextStyle(
             color: AppDesign.textMuted,
             fontSize: 13.5,
@@ -859,8 +865,13 @@ class KitDialog extends StatelessWidget {
             Divider(height: 1, color: AppDesign.hairline),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              // Narrow phones: let the action buttons wrap instead of
+              // overflowing the dialog.
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 10,
+                runSpacing: 8,
                 children: [
                   for (var i = 0; i < actions.length; i++) ...[
                     if (i > 0) const SizedBox(width: 10),
@@ -947,22 +958,32 @@ class KpiLetterTile extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 8),
-          Text(
-            value,
-            style: AppDesign.data(
-              fontSize: 20,
-              weight: FontWeight.w700,
-              color: valueColor ?? AppDesign.textStrong,
+          // Long amounts and large system text must shrink, not overflow a
+          // narrow two-column phone grid.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: AppDesign.data(
+                fontSize: 20,
+                weight: FontWeight.w700,
+                color: valueColor ?? AppDesign.textStrong,
+              ),
             ),
           ),
           if (caption != null) ...[
             const SizedBox(height: 3),
-            Text(
-              caption!,
-              style: TextStyle(
-                color: AppDesign.textMuted,
-                fontSize: 11.5,
-                fontFamily: AppDesign.fontBody,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                caption!,
+                style: TextStyle(
+                  color: AppDesign.textMuted,
+                  fontSize: 11.5,
+                  fontFamily: AppDesign.fontBody,
+                ),
               ),
             ),
           ],

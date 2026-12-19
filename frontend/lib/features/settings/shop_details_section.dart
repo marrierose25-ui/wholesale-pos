@@ -6,7 +6,7 @@ import 'package:pos_core/pos_core.dart' show ShopProfile;
 import '../../core/backend/app_backend.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/utils/shop_logo_picker.dart';
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
 /// Owner-only "Shop details" section: optional header printed on documents.
 class ShopDetailsSection extends StatefulWidget {
@@ -75,8 +75,11 @@ class _ShopDetailsSectionState extends State<ShopDetailsSection> {
       setState(() => _logoBase64 = logo);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(friendlyError(e))),
+      showResult(
+        context,
+        ok: false,
+        title: 'Could not load the logo',
+        detail: friendlyError(e),
       );
     }
   }
@@ -99,13 +102,19 @@ class _ShopDetailsSectionState extends State<ShopDetailsSection> {
         userId: widget.userId,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(
+      await showResult(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Shop details saved.')));
+        ok: true,
+        title: 'Shop details saved',
+        detail: 'Shop details saved.',
+      );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(friendlyError(e))),
+      showResult(
+        context,
+        ok: false,
+        title: 'Shop details not saved',
+        detail: friendlyError(e),
       );
     } finally {
       if (mounted) setState(() => _saving = false);

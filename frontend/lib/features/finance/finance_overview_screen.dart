@@ -348,12 +348,18 @@ class FinanceOverviewScreenState extends State<FinanceOverviewScreen> {
                   ),
                 ),
                 if (pendingTotal > 0)
-                  Text(
-                    MoneyUtils.formatBr(pendingTotal),
-                    style: TextStyle(
-                      color: AppDesign.amountAmber,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        MoneyUtils.formatBr(pendingTotal),
+                        style: TextStyle(
+                          color: AppDesign.amountAmber,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
                     ),
                   ),
                 MoreMenu(

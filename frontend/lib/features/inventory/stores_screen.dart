@@ -140,6 +140,29 @@ class StoresScreenState extends State<StoresScreen> {
     }
   }
 
+  Future<void> _renameStore(Store store) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => _NewStoreDialog(
+        title: 'Rename store',
+        initialName: store.name,
+        existingNames: [
+          for (final s in _lastStores)
+            if (s.id != store.id) s.name,
+        ],
+      ),
+    );
+    if (name == null || !mounted) return;
+    try {
+      await widget.repository.renameStore(store.id, name);
+      widget.onDataChanged?.call();
+      refresh();
+      _snack('Store renamed.');
+    } catch (e) {
+      _snack(friendlyError(e), isError: true);
+    }
+  }
+
   Future<void> _deleteStore(Store store) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -361,6 +384,10 @@ class StoresScreenState extends State<StoresScreen> {
           ),
           MoreMenu(
             items: [
+              MoreMenuItem(
+                label: 'Rename',
+                onTap: () => _renameStore(store),
+              ),
               if (widget.canManagePosDeduction) ...[
                 MoreMenuItem(
                   label: store.posDirectDeduction
@@ -463,14 +490,22 @@ class _StoresData {
 /// Validates a non-empty, non-duplicate name before it can be submitted.
 class _NewStoreDialog extends StatefulWidget {
   final List<String> existingNames;
-  const _NewStoreDialog({required this.existingNames});
+  final String title;
+  final String? initialName;
+  const _NewStoreDialog({
+    required this.existingNames,
+    this.title = 'New store',
+    this.initialName,
+  });
 
   @override
   State<_NewStoreDialog> createState() => _NewStoreDialogState();
 }
 
 class _NewStoreDialogState extends State<_NewStoreDialog> {
-  final TextEditingController _controller = TextEditingController();
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialName ?? '',
+  );
   String? _error;
 
   @override
@@ -502,13 +537,14 @@ class _NewStoreDialogState extends State<_NewStoreDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       backgroundColor: AppDesign.card,
-      title: Text('New store', style: TextStyle(color: AppDesign.textHi)),
+      title: Text(widget.title, style: TextStyle(color: AppDesign.textHi)),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
             controller: _controller,
             autofocus: true,
+            key: const ValueKey('store_name_field'),
             textCapitalization: TextCapitalization.words,
             style: TextStyle(color: AppDesign.textHi),
             decoration: InputDecoration(

@@ -484,133 +484,142 @@ class _AdjustTabState extends State<_AdjustTab> {
     final preview = _preview();
     final onHand = _onHandNow;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: [
-        _FieldLabel('Store'),
-        AppDropdownField<String>(
-          value: _storeId,
-          hint: 'Select store',
-          searchable: true,
-          searchHint: 'Search stores…',
-          options: [
-            for (final s in widget.data.stores)
-              AnchoredOption(value: s.id, title: s.name),
-          ],
-          onChanged: (v) => setState(() {
-            _storeId = v;
-            _productId = null;
-            _unitIndex = null;
-          }),
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel('Product'),
-        AppDropdownField<String>(
-          value: _productId,
-          hint: _storeId == null
-              ? 'Select store first'
-              : 'Select product',
-          enabled: _storeId != null,
-          searchable: true,
-          searchHint: 'Search products…',
-          options: [
-            for (final i in _products)
-              AnchoredOption(
-                value: i.product.id,
-                title: i.product.name,
-                subtitle: _storeId == null
-                    ? null
-                    : _onHandSubtitle(_storeId!, i.product.id),
-              ),
-          ],
-          onChanged: (v) => setState(() {
-            _productId = v;
-            _unitIndex = null;
-          }),
-        ),
-        if (onHand != null || preview != null) ...[
-          const SizedBox(height: 10),
-          _stockPreview(onHand, preview),
-        ],
-        const SizedBox(height: 14),
-        _FieldLabel('Direction'),
-        Row(
-          children: [
-            Expanded(
-              child: _directionChip(true, 'Increase', CupertinoIcons.add),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _directionChip(false, 'Decrease', CupertinoIcons.minus),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel(
-          'Quantity${_entryUnitSuffix(_product, _entryUnitIndex(_product, _unitIndex))}',
-        ),
-        TextField(
-          controller: _qty,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: _inputDecoration('e.g. 2.5'),
-        ),
-        _unitPicker(
-          product: _product,
-          unitIndex: _entryUnitIndex(_product, _unitIndex),
-          onSelected: (v) => setState(() => _unitIndex = v),
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel('Reason *'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            for (final preset in _reasonPresets)
-              Pressable(
-                onTap: () => setState(() {
-                  _reason.text = preset == 'Other' ? '' : preset;
+        KitCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const KitLabel('Store'),
+              KitSelect<String>(
+                value: _storeId,
+                hint: 'Select store',
+                options: [
+                  for (final s in widget.data.stores) KitOption(s.id, s.name),
+                ],
+                onChanged: (v) => setState(() {
+                  _storeId = v;
+                  _productId = null;
+                  _unitIndex = null;
                 }),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 7,
+              ),
+              const SizedBox(height: 14),
+              const KitLabel('Product'),
+              KitSelect<String>(
+                value: _productId,
+                hint: _storeId == null
+                    ? 'Select store first'
+                    : 'Select product',
+                options: [
+                  for (final i in _products)
+                    KitOption(
+                      i.product.id,
+                      i.product.name,
+                      sub: _storeId == null
+                          ? null
+                          : _onHandSubtitle(_storeId!, i.product.id),
+                    ),
+                ],
+                onChanged: _storeId == null
+                    ? null
+                    : (v) => setState(() {
+                        _productId = v;
+                        _unitIndex = null;
+                      }),
+              ),
+              if (onHand != null || preview != null) ...[
+                const SizedBox(height: 10),
+                _stockPreview(onHand, preview),
+              ],
+              const SizedBox(height: 14),
+              const KitLabel('Direction'),
+              Row(
+                children: [
+                  Expanded(
+                    child: _directionChip(true, 'Increase', CupertinoIcons.add),
                   ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-                    color: AppDesign.cardSoft,
-                    border: Border.all(color: AppDesign.stroke),
-                  ),
-                  child: Text(
-                    preset,
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _directionChip(
+                      false,
+                      'Decrease',
+                      CupertinoIcons.minus,
                     ),
                   ),
-                ),
+                ],
               ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _reason,
-          decoration: _inputDecoration('Why is stock changing?'),
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel('Notes'),
-        TextField(controller: _notes, decoration: _inputDecoration('Optional')),
-        if (_error != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            _error!,
-            style: TextStyle(color: AppDesign.danger, fontSize: 13),
+              const SizedBox(height: 14),
+              KitLabel(
+                'Quantity${_entryUnitSuffix(_product, _entryUnitIndex(_product, _unitIndex))}',
+              ),
+              KitTextField(
+                controller: _qty,
+                hint: 'e.g. 2.5',
+                numeric: true,
+              ),
+              _unitPicker(
+                product: _product,
+                unitIndex: _entryUnitIndex(_product, _unitIndex),
+                onSelected: (v) => setState(() => _unitIndex = v),
+              ),
+              const SizedBox(height: 14),
+              const KitLabel('Reason *'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final preset in _reasonPresets)
+                    Pressable(
+                      onTap: () => setState(() {
+                        _reason.text = preset == 'Other' ? '' : preset;
+                      }),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                            AppDesign.radiusPill,
+                          ),
+                          color: AppDesign.cardSoft,
+                          border: Border.all(color: AppDesign.stroke),
+                        ),
+                        child: Text(
+                          preset,
+                          style: TextStyle(
+                            color: AppDesign.textLo,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              KitTextField(
+                controller: _reason,
+                hint: 'Why is stock changing?',
+              ),
+              const SizedBox(height: 14),
+              const KitLabel('Notes'),
+              KitTextField(controller: _notes, hint: 'Optional'),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: TextStyle(color: AppDesign.danger, fontSize: 13),
+                ),
+              ],
+              const SizedBox(height: 18),
+              BusyButton(
+                label: 'Post',
+                big: true,
+                onPressed: _submit,
+              ),
+            ],
           ),
-        ],
-        const SizedBox(height: 18),
-        GlowButton(
-          label: 'Post adjustment',
-          height: 46,
-          onPressed: widget.busy ? null : _submit,
         ),
       ],
     );
@@ -790,148 +799,142 @@ class _TransferTabState extends State<_TransferTab> {
         ? null
         : widget.onHand(_from!, _product!);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: [
-        _FieldLabel('From store'),
-        AppDropdownField<String>(
-          value: _from,
-          hint: 'Select source',
-          searchable: true,
-          searchHint: 'Search stores…',
-          options: [
-            for (final s in widget.data.stores)
-              AnchoredOption(value: s.id, title: s.name),
-          ],
-          onChanged: (v) => setState(() {
-            _from = v;
-            _product = null;
-            _unitIndex = null;
-            // A destination equal to the new source is no longer selectable.
-            if (_to == v) _to = null;
-          }),
-        ),
-        const SizedBox(height: 6),
-        Align(
-          alignment: Alignment.centerRight,
-          child: Pressable(
-            onTap: _from != null &&
-                    _to != null &&
-                    widget.data.stores.length > 1
-                ? () => setState(() {
-                    final tmp = _from;
-                    _from = _to;
-                    _to = tmp;
-                    _product = null;
-                    _unitIndex = null;
-                  })
-                : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 8,
-                vertical: 4,
+        KitCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const KitLabel('From store'),
+              KitSelect<String>(
+                value: _from,
+                hint: 'Select source',
+                options: [
+                  for (final s in widget.data.stores) KitOption(s.id, s.name),
+                ],
+                onChanged: (v) => setState(() {
+                  _from = v;
+                  _product = null;
+                  _unitIndex = null;
+                  // A destination equal to the new source is no longer
+                  // selectable.
+                  if (_to == v) _to = null;
+                }),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.swap_horiz,
-                    size: 14,
-                    color: AppDesign.textLo,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    'Swap',
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Pressable(
+                  onTap:
+                      _from != null &&
+                          _to != null &&
+                          widget.data.stores.length > 1
+                      ? () => setState(() {
+                          final tmp = _from;
+                          _from = _to;
+                          _to = tmp;
+                          _product = null;
+                          _unitIndex = null;
+                        })
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.swap_horiz, size: 14, color: AppDesign.textLo),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Swap',
+                          style: TextStyle(
+                            color: AppDesign.textLo,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              const KitLabel('To store'),
+              KitSelect<String>(
+                value: _to,
+                hint: 'Select destination',
+                options: [
+                  // The destination can never equal the source.
+                  for (final s in widget.data.stores)
+                    if (s.id != _from) KitOption(s.id, s.name),
                 ],
+                onChanged: (v) => setState(() => _to = v),
               ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 2),
-        _FieldLabel('To store'),
-        AppDropdownField<String>(
-          value: _to,
-          hint: 'Select destination',
-          searchable: true,
-          searchHint: 'Search stores…',
-          options: [
-            // The destination can never equal the source — offering it
-            // would only produce a guaranteed validation error.
-            for (final s in widget.data.stores)
-              if (s.id != _from)
-                AnchoredOption(value: s.id, title: s.name),
-          ],
-          onChanged: (v) => setState(() => _to = v),
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel('Product'),
-        AppDropdownField<String>(
-          value: _product,
-          hint: _from == null
-              ? 'Select source first'
-              : 'Select product',
-          enabled: _from != null,
-          searchable: true,
-          searchHint: 'Search products…',
-          options: [
-            for (final i in _stockedAtSource)
-              AnchoredOption(
-                value: i.product.id,
-                title: i.product.name,
-                subtitle:
-                    'On hand ${_stockText(widget.data, i.product.id, widget.onHand(_from!, i.product.id) ?? 0)}',
+              const SizedBox(height: 14),
+              const KitLabel('Product'),
+              KitSelect<String>(
+                value: _product,
+                hint: _from == null
+                    ? 'Select source first'
+                    : 'Select product',
+                options: [
+                  for (final i in _stockedAtSource)
+                    KitOption(
+                      i.product.id,
+                      i.product.name,
+                      sub:
+                          'On hand ${_stockText(widget.data, i.product.id, widget.onHand(_from!, i.product.id) ?? 0)}',
+                    ),
+                ],
+                onChanged: _from == null
+                    ? null
+                    : (v) => setState(() {
+                        _product = v;
+                        _unitIndex = null;
+                      }),
               ),
-          ],
-          onChanged: (v) => setState(() {
-            _product = v;
-            _unitIndex = null;
-          }),
-        ),
-        if (available != null) ...[
-          const SizedBox(height: 10),
-          Text(
-            'Available at source: '
-            '${_stockText(widget.data, _product, available)}',
-            style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+              if (available != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Available at source: '
+                  '${_stockText(widget.data, _product, available)}',
+                  style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                ),
+              ],
+              const SizedBox(height: 14),
+              KitLabel(
+                'Quantity${_entryUnitSuffix(_selectedProduct, _entryUnitIndex(_selectedProduct, _unitIndex))}',
+              ),
+              KitTextField(
+                controller: _qty,
+                hint: 'e.g. 2.5',
+                numeric: true,
+              ),
+              _unitPicker(
+                product: _selectedProduct,
+                unitIndex: _entryUnitIndex(_selectedProduct, _unitIndex),
+                onSelected: (v) => setState(() => _unitIndex = v),
+              ),
+              const SizedBox(height: 14),
+              const KitLabel('Reason'),
+              KitTextField(controller: _reason, hint: 'Optional'),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: TextStyle(color: AppDesign.danger, fontSize: 13),
+                ),
+              ],
+              const SizedBox(height: 18),
+              BusyButton(
+                label: 'Post',
+                big: true,
+                onPressed: _submit,
+              ),
+            ],
           ),
-        ],
-        const SizedBox(height: 14),
-        _FieldLabel(
-          'Quantity${_entryUnitSuffix(_selectedProduct, _entryUnitIndex(_selectedProduct, _unitIndex))}',
-        ),
-        TextField(
-          controller: _qty,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: _inputDecoration('e.g. 2.5'),
-        ),
-        _unitPicker(
-          product: _selectedProduct,
-          unitIndex: _entryUnitIndex(_selectedProduct, _unitIndex),
-          onSelected: (v) => setState(() => _unitIndex = v),
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel('Reason'),
-        TextField(
-          controller: _reason,
-          decoration: _inputDecoration('Optional'),
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            _error!,
-            style: TextStyle(color: AppDesign.danger, fontSize: 13),
-          ),
-        ],
-        const SizedBox(height: 18),
-        GlowButton(
-          label: 'Post transfer',
-          height: 46,
-          onPressed: widget.busy ? null : _submit,
         ),
       ],
     );

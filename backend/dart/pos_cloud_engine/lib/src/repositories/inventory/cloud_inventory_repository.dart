@@ -70,6 +70,11 @@ class CloudInventoryRepository
   }
 
   @override
+  Future<void> renameStore(String id, String name) async {
+    await _api.call('rename_store', {'id': id, 'name': name});
+  }
+
+  @override
   Future<void> setStorePosDirectDeduction(String id, bool enabled) async {
     await _api.call('set_store_pos_deduction', {'id': id, 'enabled': enabled});
   }

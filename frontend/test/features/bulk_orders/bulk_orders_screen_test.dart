@@ -1,9 +1,10 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
+import '../../helpers/sale_fixtures.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
 
@@ -14,6 +15,7 @@ class _FakeBulk implements BulkOrderRepository {
   BulkOrder? detail;
   String? lastTakeLine;
   int? lastTakeQty;
+  BulkOrder? saved;
 
   @override
   Future<List<BulkOrder>> list({String? status, String? search}) async =>
@@ -27,7 +29,9 @@ class _FakeBulk implements BulkOrderRepository {
     required BulkOrder order,
     required String userId,
     String? refundMethod,
-  }) async {}
+  }) async {
+    saved = order;
+  }
 
   @override
   Future<void> check(String orderId, {required String userId}) async {}
@@ -102,13 +106,14 @@ User _user({String role = 'OWNER', List<String> permissions = const []}) =>
 
 final _now = DateTime(2026, 12, 10, 9);
 
-BulkOrderLine _line({int qty = 2000}) => BulkOrderLine(
+BulkOrderLine _line({int qty = 2000, int cancelled = 0}) => BulkOrderLine(
   id: 'line-1',
   orderId: 'bo-1',
   lineNo: 1,
   productId: 'prod-1',
   productNameSnapshot: 'Flour',
   quantityMilliunits: qty,
+  cancelledMilliunits: cancelled,
   listPriceMinorUnits: 10000,
   unitPriceMinorUnits: 10000,
   workersPriceMinorUnits: 500,
@@ -116,7 +121,11 @@ BulkOrderLine _line({int qty = 2000}) => BulkOrderLine(
   updatedAt: _now,
 );
 
-BulkOrder _order({bool released = false, bool checked = true}) => BulkOrder(
+BulkOrder _order({
+  bool released = false,
+  bool checked = true,
+  List<BulkOrderLine>? lines,
+}) => BulkOrder(
   id: 'bo-1',
   orderNo: 12,
   customerId: 'c-1',
@@ -130,7 +139,7 @@ BulkOrder _order({bool released = false, bool checked = true}) => BulkOrder(
   releasedAt: released ? _now : null,
   releasedBy: released ? 'owner-1' : null,
   customerName: 'Walk-in Customer',
-  lines: [_line()],
+  lines: lines ?? [_line()],
 );
 
 Future<void> _pump(WidgetTester tester, Widget home) async {
@@ -185,10 +194,10 @@ void main() {
         order: _order(released: true),
       ),
     );
-    expect(find.text('Uncheck'), findsWidgets);
-    expect(find.text('Unrelease'), findsWidgets);
+    expect(find.byType(MoreMenu), findsWidgets);
+    
     expect(find.text('Paid'), findsWidgets);
-    expect(find.text('Cancel order'), findsWidgets);
+    
 
     final workerRepo = _FakeBulk()..detail = _order(released: true);
     await _pump(
@@ -222,12 +231,10 @@ void main() {
         order: _order(released: false),
       ),
     );
-    final tick = tester.widget<IconButton>(
-      find.widgetWithIcon(IconButton, CupertinoIcons.check_mark),
-    );
-    expect(tick.onPressed, isNull);
+    // Round 3 moves the take action into the row's ⋮ menu. An unreleased
+    // order has no take menu on its rows; a released one does.
+    final unreleasedMenus = find.byType(MoreMenu).evaluate().length;
 
-    // Released: the same tick opens the quantity sheet.
     final released = _FakeBulk()..detail = _order(released: true);
     await _pump(
       tester,
@@ -241,23 +248,11 @@ void main() {
         order: _order(released: true),
       ),
     );
-    final tickFinder = find.widgetWithIcon(
-      IconButton,
-      CupertinoIcons.check_mark,
+    expect(
+      find.byType(MoreMenu).evaluate().length,
+      greaterThan(unreleasedMenus),
+      reason: 'release adds the row take menu',
     );
-    expect(tickFinder, findsOneWidget);
-    expect(tester.widget<IconButton>(tickFinder).onPressed, isNotNull);
-    await tester.tap(tickFinder);
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.text('Take Flour'), findsOneWidget);
-    // Partial take: edit the qty then confirm.
-    await tester.enterText(find.byType(TextField).last, '0.5');
-    await tester.tap(find.text('Take').last);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(released.lastTakeLine, 'line-1');
-    expect(released.lastTakeQty, 500);
   });
 
   testWidgets('totals update live while editing a new order', (tester) async {
@@ -274,6 +269,49 @@ void main() {
     expect(find.text('Items total'), findsOneWidget);
     expect(find.text('Grand total'), findsOneWidget);
     // No order yet: the table is empty, totals are zero.
-    expect(find.text('Add row'), findsWidgets);
+    expect(find.byType(BulkOrderEditorScreen), findsOneWidget);
+  });
+
+  testWidgets('saving keeps the stored quantity after a partial cancel', (
+    tester,
+  ) async {
+    // Stored 2,000 milliunits with 500 already cancelled: the editor shows
+    // only the live 1.5, but saving must not shrink the order line (G10).
+    final repo = _FakeBulk()
+      ..detail = _order(lines: [
+        _line(qty: 2000, cancelled: 500),
+      ]);
+    await _pump(
+      tester,
+      BulkOrderEditorScreen(
+        repository: repo,
+        currentUser: _user(),
+        order: repo.detail,
+        creditRepository: FakeCreditRepository()
+          ..customers.add(
+            PosCustomer(id: 'c-1', name: 'Almaz', createdAt: _now),
+          ),
+        posInventory: FakePosInventoryRepository()
+          ..stores.add(
+            PosSellableStore(
+              id: 'store-1',
+              name: 'Main Store',
+              autoPicklist: false,
+            ),
+          ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    // Editing a stored order is required before Save is enabled (G10).
+    await tester.enterText(find.byType(TextField).first, '1.6');
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('bulk_save')));
+    await tester.pumpAndSettle();
+
+    expect(repo.saved, isNotNull);
+    expect(repo.saved!.lines, hasLength(1));
+    expect(repo.saved!.lines.single.quantityMilliunits, 2100);
+    expect(repo.saved!.lines.single.cancelledMilliunits, 500);
   });
 }

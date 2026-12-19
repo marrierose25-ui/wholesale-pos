@@ -1,10 +1,10 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
@@ -100,55 +100,53 @@ void main() {
       // The screen kicks off an async DB load (ensureActiveShift) in initState.
       await pumpFrames();
 
-      // The decluttered POS is a single action: just the glowing + circle,
-      // no title, no description, no button label anywhere.
-      expect(find.byIcon(CupertinoIcons.plus), findsOneWidget);
-      expect(find.text('Ring up a single item'), findsNothing);
-      expect(find.text('Point of Sale'), findsOneWidget);
+      // Round 3: the POS tab IS the single-screen New sale cart directly.
+      expect(find.text('New sale'), findsOneWidget);
       expect(tester.takeException(), isNull); // main screen alone must fit
 
-      // Tap the + circle to open the checkout.
-      await tester.tap(find.byIcon(CupertinoIcons.plus));
-      await pumpFrames();
-      expect(find.text('New Sale'), findsOneWidget);
-
       // Step 1 — the selling store is mandatory.
-      await tester.tap(find.byIcon(CupertinoIcons.house).first);
+      await tester.tap(find.byKey(const Key('pos_store_select')));
       await pumpFrames(10);
       await tester.tap(find.text('Main Store').last);
       await pumpFrames(5);
 
-      // Step 2 — pick the stocked product; the catalogue price prefills.
-      await tester.tap(find.text('Select Item').first);
-      await pumpFrames(10);
-      await tester.tap(find.text('Super Sugar 1kg').last);
-      await pumpFrames(3);
-      expect(find.textContaining('in stock'), findsWidgets);
-
-      // Quantity 2 at the prefilled Br 500.00 -> Br 1,000.00 total.
+      // Step 2 — search and pick the stocked product; the catalogue price prefills.
       await tester.enterText(
-        find.widgetWithText(TextField, '0.0').first,
+        find.descendant(
+          of: find.byKey(const ValueKey('pos_search_store-1')),
+          matching: find.byType(TextField),
+        ),
+        'Sugar',
+      );
+      await pumpFrames(12);
+      await tester.tap(find.text('Super Sugar 1kg').last);
+      await pumpFrames(5);
+      expect(find.textContaining('Main Store'), findsWidgets);
+
+      // Quantity 2 at the prefilled 500.00 Br -> 1,000.00 Br total.
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(QtyStepper),
+          matching: find.byType(TextField),
+        ),
         '2',
       );
       await tester.pump();
       expect(find.text('1,000.00 Br'), findsWidgets);
 
       // Step 1 -> step 2: walk-in customer is preselected, so Next unlocks.
-      await tester.tap(find.text('Next'));
+      await tester.tap(find.text('Next: payment').last);
       await pumpFrames(5);
 
-      // Tender + reason are required before Complete Sale enables.
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Cash received'),
-        '1000',
-      );
+      // Tender + note before Complete sale.
+      await tester.enterText(find.byKey(const Key('pos_cash')), '1000');
       await tester.pump();
       await tester.enterText(
-        find.widgetWithText(TextField, 'Why is this sale being recorded?'),
+        find.byKey(const Key('pos_note')),
         'Walk-in customer',
       );
       await tester.pump();
-      await tester.tap(find.text('Complete Sale'));
+      await tester.tap(find.text('Complete sale').last);
 
       // The save runs as a real-time future on the screen. Poll for its row
       // INSIDE runAsync: awaiting sqflite only resolves on the real event

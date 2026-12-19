@@ -568,6 +568,10 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
           child: _itemsSection(),
         ),
+        // Phone users do not get the side summary card, so the reason the
+        // post button is disabled must live in the main column too.
+        if (hint != null && !_canPost)
+          Text(hint, style: TextStyle(color: AppDesign.textLo, fontSize: 12)),
         if (_error != null)
           Text(
             _error!,

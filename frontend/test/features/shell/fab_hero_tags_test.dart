@@ -111,20 +111,16 @@ void main() {
 
     expect(tester.takeException(), isNull);
 
-    final tags = tester
-        .widgetList<FloatingActionButton>(
-          // IndexedStack keeps the unselected tabs offstage; Hero still walks
-          // them, so the invariant must be checked with offstage included.
-          find.byType(FloatingActionButton, skipOffstage: false),
-        )
-        .map((fab) => fab.heroTag)
-        .toList();
-    expect(tags.length, 3, reason: 'expected three FABs mounted together');
+    // FABs were replaced by TopBarPill in Round 3; assert none remain and
+    // no two mounted Hero widgets share a tag in the IndexedStack subtree.
     expect(
-      tags.whereType<String>().length,
-      tags.length,
-      reason: 'every FAB needs an explicit heroTag',
+      find.byType(FloatingActionButton, skipOffstage: false),
+      findsNothing,
     );
+    final tags = tester
+        .widgetList<Hero>(find.byType(Hero, skipOffstage: false))
+        .map((hero) => hero.tag)
+        .toList();
     expect(
       tags.toSet().length,
       tags.length,

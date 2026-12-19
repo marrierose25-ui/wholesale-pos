@@ -2,6 +2,7 @@ import type { Ctx } from "../../shared/types.ts";
 import {
   audit,
   json,
+  rpcFailure,
   str,
   strip,
   stripCostFields,
@@ -462,6 +463,58 @@ export async function createStore(db: any, ctx: Ctx, body: any) {
     `Store "${name}" created.`,
   );
   return json({ ok: true, id: row.id });
+}
+
+export async function renameStore(db: any, ctx: Ctx, body: any) {
+  const id = str(body.id);
+  const name = str(body.name);
+  if (!id) return json({ ok: false, error: "Missing store id." }, 400);
+  if (!name) {
+    return json({ ok: false, error: "A store name is required." }, 400);
+  }
+  const { data: current, error: curErr } = await db.from("stores")
+    .select("id, name")
+    .eq("customer_id", ctx.customerId)
+    .eq("id", id)
+    .is("deleted_at", null)
+    .limit(1);
+  if (curErr) return rpcFailure(curErr.message);
+  const row = Array.isArray(current) ? current[0] : null;
+  if (!row) return json({ ok: false, error: "Store not found." }, 404);
+  if (String(row.name ?? "").trim() === name) return json({ ok: true });
+  // Escape SQL LIKE wildcards before the case-insensitive duplicate check.
+  const exactPattern = name.replace(/[\\%_]/g, "\\$&");
+  const dup = await db.from("stores").select("id")
+    .eq("customer_id", ctx.customerId).is("deleted_at", null)
+    .ilike("name", exactPattern).neq("id", id).limit(1).maybeSingle();
+  if (dup.error) return rpcFailure(dup.error.message);
+  if (dup.data) {
+    return json(
+      { ok: false, error: `A store named "${name}" already exists.` },
+      409,
+    );
+  }
+  const { error } = await db.from("stores").update({
+    name,
+    updated_at: new Date().toISOString(),
+  }).eq("customer_id", ctx.customerId).eq("id", id).is("deleted_at", null);
+  if (error) {
+    if (/duplicate key|unique/i.test(error.message)) {
+      return json({
+        ok: false,
+        error: `A store named "${name}" already exists.`,
+      }, 409);
+    }
+    return rpcFailure(error.message);
+  }
+  await audit(
+    db,
+    ctx.customerId,
+    ctx.userId,
+    "STORE_RENAMED",
+    `Store ${id} renamed from "${row.name}" to "${name}".`,
+  );
+  return json({ ok: true });
 }
 
 export async function deleteStore(db: any, ctx: Ctx, body: any) {

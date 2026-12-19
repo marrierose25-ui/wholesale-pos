@@ -71,22 +71,21 @@ void main() {
           await tester.pump(const Duration(milliseconds: 40));
         }
 
-        // Persistent balance + the daily "Today" counters replace open/close.
-        expect(find.text('Cash Register'), findsOneWidget);
-        expect(find.text('Register Balance'), findsOneWidget);
-        expect(find.text('Today Debits'), findsOneWidget);
-        // The register history ledger is embedded below the credit/debit cards.
-        expect(find.text('Register History'), findsOneWidget);
+        // Persistent drawer balance + daily counters + movement action pills.
+        expect(find.text('Register'), findsOneWidget);
+        expect(find.text('Cash in drawer now'), findsOneWidget);
+        expect(find.text('Debits out'), findsOneWidget);
+        expect(find.text('Credits in'), findsOneWidget);
 
-        // Tapping the debits card opens the movement dialog preset to it.
-        await tester.tap(find.text('Today Debits'));
+        // Tapping the − Debit pill opens the new debit dialog.
+        await tester.tap(find.text('− Debit'));
         for (var i = 0; i < 6; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 40));
           await tester.pump(const Duration(milliseconds: 40));
         }
-        expect(find.text('Debit (Withdrawal)'), findsOneWidget);
+        expect(find.text('New debit'), findsOneWidget);
         // The debit dialog offers an (optional) proof photo picker.
-        expect(find.text('Add photo (optional)'), findsOneWidget);
+        expect(find.text('Add photo'), findsOneWidget);
 
         // Dismiss it cleanly so no route/ticker is left live at teardown.
         await tester.tap(find.text('Cancel'));

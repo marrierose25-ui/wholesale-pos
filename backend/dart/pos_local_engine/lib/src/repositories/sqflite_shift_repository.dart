@@ -564,7 +564,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     }
 
     final sales = await grouped(
-      'SELECT substr(created_at, 1, 10) AS day, '
+      "SELECT date(datetime(created_at, '+3 hours')) AS day, "
       'COALESCE(SUM(${_tenderSql('CASH')}), 0) AS cash_sales, '
       'COALESCE(SUM(${_tenderSql('BANK')}), 0) AS bank_sales, '
       'COUNT(*) AS sales_count FROM sales '
@@ -574,14 +574,14 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id, start, end],
     );
     final credits = await grouped(
-      'SELECT substr(created_at, 1, 10) AS day, '
+      "SELECT date(datetime(created_at, '+3 hours')) AS day, "
       'COALESCE(SUM(cash_minor_units), 0) AS credit_cash, COUNT(*) AS credit_count '
       'FROM credit_repayments WHERE shift_id = ? AND created_at >= ? '
       'AND created_at < ? AND ${notDemoOperator('created_by')} GROUP BY day',
       [shift.id, start, end],
     );
     final movements = await grouped(
-      'SELECT substr(created_at, 1, 10) AS day, '
+      "SELECT date(datetime(created_at, '+3 hours')) AS day, "
       "COALESCE(SUM(CASE WHEN type = 'DEPOSIT' THEN amount_minor_units ELSE 0 END), 0) AS credits_in, "
       "COALESCE(SUM(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') THEN amount_minor_units ELSE 0 END), 0) AS debits_out, "
       "SUM(CASE WHEN type = 'DEPOSIT' THEN 1 ELSE 0 END) AS credits_count, "
@@ -592,14 +592,14 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id, start, end],
     );
     final paymentChanges = await grouped(
-      "SELECT substr(created_at, 1, 10) AS day, "
+      "SELECT date(datetime(created_at, '+3 hours')) AS day, "
       "COALESCE(SUM(delta_minor_units), 0) AS payment_changes "
       "FROM sale_payment_changes WHERE method = 'CASH' "
       'AND created_at >= ? AND created_at < ? GROUP BY day',
       [start, end],
     );
     final refunds = await grouped(
-      "SELECT substr(pk.created_at, 1, 10) AS day, "
+      "SELECT date(datetime(pk.created_at, '+3 hours')) AS day, "
       "COALESCE(SUM(pk.refund_minor_units), 0) AS cash_refunds "
       "FROM sale_pickups pk JOIN sales cs ON cs.id = pk.sale_id "
       "WHERE pk.kind = 'CANCEL' AND pk.refund_method = 'CASH' AND pk.shift_id = ? "
@@ -608,7 +608,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id, start, end],
     );
     final voids = await grouped(
-      "SELECT substr(voided_at, 1, 10) AS day, COUNT(*) AS voided_count "
+      "SELECT date(datetime(voided_at, '+3 hours')) AS day, COUNT(*) AS voided_count "
       "FROM sales WHERE status = 'VOIDED' AND voided_shift_id = ? "
       'AND voided_at >= ? AND voided_at < ? GROUP BY day',
       [shift.id, start, end],

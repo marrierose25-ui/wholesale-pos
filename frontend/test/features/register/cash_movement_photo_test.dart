@@ -1,20 +1,27 @@
 import 'dart:convert';
 
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
-import 'package:wholesale_pos_app/core/theme/app_design.dart';
-import 'package:wholesale_pos_app/features/register/cash_history_screen.dart';
 import 'package:pos_core/pos_core.dart';
+import 'package:wholesale_pos_app/core/history/history.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/features/register/register_kit.dart';
 
 // Optional proof photos on register cash movements (mainly debits: "upload
 // proof the cash left the drawer"). Covers the storage round-trip through the
-// repository and the ledger UI: a camera badge on rows that carry a proof,
-// tapping it opens the full-screen viewer.
+// repository and the Round 3 history card / preview UI: a Photo chip only on
+// movements that carry a proof, and a Photo tab in the preview.
 void main() {
   late Database db;
+  final owner = User(
+    id: 'u-owner',
+    username: 'owner',
+    passwordHash: 'x',
+    salt: 'y',
+    role: 'OWNER',
+  );
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
@@ -79,26 +86,11 @@ void main() {
     },
   );
 
-  // A valid 1x1 PNG. The badge is driven purely by the photo being non-null,
-  // so the row renders it without ever decoding (only the full-screen viewer,
-  // opened on tap, decodes — and that path isn't pumped here).
+  // A valid 1x1 PNG. The card chip is driven purely by the photo being
+  // non-null and never decodes; only the preview decodes it.
   const photoBase64 =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8'
       'BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-
-  // Tap one of the day screen's Sales/Credits/Debits pills. Scoped to the
-  // PillTabs row because the section header reuses the same words.
-  Future<void> tapTab(WidgetTester tester, String label) async {
-    await tester.tap(
-      find
-          .descendant(of: find.byType(PillTabs), matching: find.text(label))
-          .first,
-    );
-    for (var i = 0; i < 4; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pump();
-    }
-  }
 
   CashMovement mv({
     required String id,
@@ -116,111 +108,100 @@ void main() {
     photo: photo,
   );
 
-  // The day drill-down renders _MovementRow for every passed movement, so it
-  // exercises the photo badge without the repo/outbox/sync path (the pattern
-  // the day-detail test proves is hang-free).
-  Widget dayHost(List<CashMovement> movements) => MaterialApp(
-    home: RegisterDayScreen(
-      saleRepository: SqfliteSaleRepository(db),
-      day: DateTime(2026, 8, 8),
-      movements: movements,
+  Widget cardHost(CashMovement movement) => MaterialApp(
+    home: Scaffold(
+      body: HistoryCard(
+        entry: CashMovementHistorySource.entryFor(movement),
+      ),
     ),
   );
 
-  testWidgets('a camera badge shows only on movements with a proof', (
+  testWidgets('a Photo chip shows only on movements with a proof', (
     tester,
   ) async {
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
-        dayHost([
-          mv(
-            id: 'm1',
-            type: 'WITHDRAWAL',
-            amount: 20000,
-            reason: 'Bank drop',
-            photo: photoBase64,
-          ),
-          mv(id: 'm2', type: 'DEPOSIT', amount: 5000, reason: 'Float top-up'),
-        ]),
-      );
-      for (var i = 0; i < 6; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        await tester.pump();
-      }
+    await tester.pumpWidget(
+      cardHost(
+        mv(
+          id: 'm1',
+          type: 'WITHDRAWAL',
+          amount: 20000,
+          reason: 'Bank drop',
+          photo: photoBase64,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Bank drop'), findsOneWidget);
+    expect(find.text('Photo'), findsOneWidget);
 
-      // Debits tab: only the photo-carrying withdrawal, with its badge.
-      await tapTab(tester, 'Debits');
-      expect(find.text('Bank drop'), findsOneWidget);
-      expect(find.byIcon(CupertinoIcons.camera), findsOneWidget);
-
-      // Credits tab: the deposit row carries no badge.
-      await tapTab(tester, 'Credits');
-      expect(find.text('Float top-up'), findsOneWidget);
-      expect(find.byIcon(CupertinoIcons.camera), findsNothing);
-    });
+    await tester.pumpWidget(
+      cardHost(
+        mv(
+          id: 'm2',
+          type: 'DEPOSIT',
+          amount: 5000,
+          reason: 'Float top-up',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Float top-up'), findsOneWidget);
+    expect(find.text('Photo'), findsNothing);
 
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a proof badge lays out at phone width without overflowing', (
+  testWidgets('a proof chip lays out at phone width without overflowing', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
-        dayHost([
-          mv(
-            id: 'm1',
-            type: 'WITHDRAWAL',
-            amount: 20000,
-            reason: 'Long withdrawal reason that must ellipsize on a narrow phone screen',
-            photo: photoBase64,
-          ),
-        ]),
-      );
-      for (var i = 0; i < 6; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        await tester.pump();
-      }
-      await tapTab(tester, 'Debits');
-      expect(find.byIcon(CupertinoIcons.camera), findsOneWidget);
-    });
+    await tester.pumpWidget(
+      cardHost(
+        mv(
+          id: 'm1',
+          type: 'WITHDRAWAL',
+          amount: 20000,
+          reason: 'Long withdrawal reason that must ellipsize on a narrow phone screen',
+          photo: photoBase64,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Photo'), findsOneWidget);
 
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('touching a movement row with a proof opens the viewer', (
-    tester,
-  ) async {
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
-        dayHost([
-          mv(
+  testWidgets('a proof movement preview offers its photo tab', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CashMovementPreviewScreen(
+          movement: mv(
             id: 'm1',
             type: 'WITHDRAWAL',
             amount: 20000,
             reason: 'Bank drop',
             photo: photoBase64,
           ),
-        ]),
-      );
-      for (var i = 0; i < 6; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        await tester.pump();
-      }
-      await tapTab(tester, 'Debits');
+          shifts: SqfliteShiftRepository(db),
+          currentUser: owner,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      // Tap the transaction itself (not just the tiny badge) to open proof.
-      await tester.tap(find.text('Bank drop'));
-      for (var i = 0; i < 4; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
-      expect(find.byType(Dialog), findsOneWidget);
-    });
+    expect(find.text('Bank drop'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AppSegmented),
+        matching: find.text('Photo'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Image), findsOneWidget);
 
     expect(tester.takeException(), isNull);
   });

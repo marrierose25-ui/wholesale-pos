@@ -672,3 +672,14 @@ backups through the `settings` export. Cloud counterparts land in
   set; `drawer_end(d) = drawer_start(d+1)` by construction.
 - `sync_outbox` gains the immutable `sale_edit` entity, carrying the revision,
   payment deltas and stock operation payload in one non-mutable row.
+
+## Round 3 finish (schema v50 additions, no new tables)
+
+- `pos_sale_edit_apply_core` now writes `quantity_text` with the billed unit
+  using `trim_scale` (e.g. `1 Piece`, `12.5 kuntal`); the local engine writes
+  the same text.
+- `pos_pickup_cancel_core` may consume the whole waiting quantity; the part
+  above what is still free is taken out of untaken `picklist_items` in the
+  same transaction, tombstoning zero lines and touching the picklist header.
+- `get_sale_revisions` (pos-api action) reads the existing `sale_revisions`
+  ledger; no schema change.

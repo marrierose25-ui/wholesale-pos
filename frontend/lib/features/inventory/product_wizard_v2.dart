@@ -14,8 +14,8 @@ import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/utils/proof_photo_codec.dart';
 
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
 /// Two-step product creation wizard per the reference UI spec.
 ///
@@ -584,8 +584,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     } catch (error) {
       _imageLoadFailed = true;
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not load product images: $error')),
+      showResult(
+        context,
+        ok: false,
+        title: 'Could not load product images',
+        detail: friendlyError(error),
       );
     }
   }
@@ -609,8 +612,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       });
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not read that image.')),
+      showResult(
+        context,
+        ok: false,
+        title: 'Could not read that image',
+        detail: 'Could not read that image.',
       );
     }
   }
@@ -702,8 +708,12 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(friendlyError(e))));
+      showResult(
+        context,
+        ok: false,
+        title: 'Not saved',
+        detail: friendlyError(e),
+      );
     }
   }
 

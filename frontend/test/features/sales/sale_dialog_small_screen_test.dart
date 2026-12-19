@@ -1,4 +1,3 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
@@ -6,6 +5,7 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
@@ -120,58 +120,57 @@ void main() {
         );
         await pumpFrames(tester);
 
-        await tester.tap(find.byIcon(CupertinoIcons.plus));
-        await pumpFrames(tester, 8);
-
         // Store + product + quantity so the form is fully populated.
-        await tester.tap(find.byIcon(CupertinoIcons.house).first);
+        await tester.tap(find.byKey(const Key('pos_store_select')));
         await pumpFrames(tester, 10);
         await tester.tap(find.text('Main Store').last);
         await pumpFrames(tester, 5);
-        await tester.ensureVisible(find.text('Select Item').first);
-        await pumpFrames(tester, 3);
-        await tester.tap(find.text('Select Item').first);
-        await pumpFrames(tester, 10);
-        await tester.tap(find.text('Super Sugar 1kg Bulk Carton').last);
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('pos_search_store-1')),
+        );
         await pumpFrames(tester, 3);
         await tester.enterText(
-          find.widgetWithText(TextField, '0.0').first,
+          find.descendant(
+            of: find.byKey(const ValueKey('pos_search_store-1')),
+            matching: find.byType(TextField),
+          ),
+          'Sugar',
+        );
+        await pumpFrames(tester, 12);
+        await tester.tap(find.text('Super Sugar 1kg Bulk Carton').last);
+        await pumpFrames(tester, 5);
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(QtyStepper),
+            matching: find.byType(TextField),
+          ),
           '500',
         );
         await tester.pump();
 
-        // Step 1 -> step 2: payment and reason live on the second screen.
-        await tester.tap(find.text('Next'));
+        // Step 1 -> step 2: payment and note live on the second screen.
+        await tester.tap(find.text('Next: payment').last);
         await pumpFrames(tester, 5);
 
         // The pinned post bar must clear the keyboard.
         expect(
-          tester.getRect(find.text('Complete Sale')).bottom,
+          tester.getRect(find.text('Complete sale').last).bottom,
           lessThanOrEqualTo(keyboardTop),
-          reason: 'Complete Sale is behind the keyboard ($mode)',
+          reason: 'Complete sale is behind the keyboard ($mode)',
         );
 
-        // Scroll to the reason field — the tallest input — and type into it.
-        await tester.ensureVisible(
-          find.widgetWithText(TextField, 'Why is this sale being recorded?'),
-        );
+        // Scroll to the note field and type into it.
+        await tester.ensureVisible(find.byKey(const Key('pos_note')));
         await pumpFrames(tester, 3);
         await tester.enterText(
-          find.widgetWithText(TextField, 'Why is this sale being recorded?'),
+          find.byKey(const Key('pos_note')),
           'Monthly customer account',
         );
         await tester.pump();
         expect(
-          tester
-              .getRect(
-                find.widgetWithText(
-                  TextField,
-                  'Why is this sale being recorded?',
-                ),
-              )
-              .bottom,
+          tester.getRect(find.byKey(const Key('pos_note'))).bottom,
           lessThanOrEqualTo(keyboardTop),
-          reason: 'reason field is behind the keyboard ($mode)',
+          reason: 'note field is behind the keyboard ($mode)',
         );
       });
 

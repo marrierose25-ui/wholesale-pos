@@ -16,8 +16,8 @@ import '../../core/sync/sync_status.dart';
 import 'devices_screen.dart';
 import 'shop_details_section.dart';
 
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
 class SettingsScreen extends StatefulWidget {
   final User currentUser;
@@ -111,12 +111,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final reconciler = await backend.ownerActionReconciler();
     if (!mounted) return;
     if (reconciler == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'This build cannot reach the cloud authorization service.',
-          ),
-        ),
+      await showResult(
+        context,
+        ok: false,
+        title: 'Not available',
+        detail: 'This build cannot reach the cloud authorization service.',
       );
       return;
     }
@@ -167,20 +166,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       passwordController.clear();
       usernameController.clear();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
+      await showResult(
+        context,
+        ok: result.error == null,
+        title: result.error == null
+            ? 'Owner actions authorized'
+            : 'Authorization not completed',
+        detail:
             result.error ??
-                '${result.confirmed} pending void'
-                    '${result.confirmed == 1 ? '' : 's'} authorized.'
-                    '${result.conflicts > 0 ? ' ${result.conflicts} conflict(s) need review.' : ''}',
-          ),
-        ),
+            '${result.confirmed} pending void'
+                '${result.confirmed == 1 ? '' : 's'} authorized.'
+                '${result.conflicts > 0 ? ' ${result.conflicts} conflict(s) need review.' : ''}',
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Authorization failed: $e')));
+        await showResult(
+          context,
+          ok: false,
+          title: 'Authorization failed',
+          detail: friendlyError(e),
+        );
       }
     } finally {
       passwordController.dispose();
@@ -216,17 +221,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final localData = (widget.backend as LocalDataOpsProvider).localDataOps;
       final path = await localData.exportBackup(userId: widget.currentUser.id);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Backup saved to: $path'),
-            duration: const Duration(seconds: 5),
-          ),
+        await showResult(
+          context,
+          ok: true,
+          title: 'Backup saved',
+          detail: 'Backup saved to: $path',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
+        await showResult(
+          context,
+          ok: false,
+          title: 'Backup not saved',
+          detail: friendlyError(e),
+        );
       }
     } finally {
       if (mounted) setState(() => _isExporting = false);
@@ -282,8 +291,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(friendlyError(e))));
+        await showResult(
+          context,
+          ok: false,
+          title: 'Restore not completed',
+          detail: friendlyError(e),
+        );
       }
     } finally {
       if (mounted) setState(() => _isImporting = false);
@@ -319,12 +332,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final result = await runtime.service.syncNow(forcePull: true);
       if (!mounted) return;
       final status = runtime.service.status.value;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.ok ? status.summary : result.error ?? 'Sync failed.',
-          ),
-        ),
+      await showResult(
+        context,
+        ok: result.ok,
+        title: result.ok ? 'Sync complete' : 'Sync failed',
+        detail: result.ok ? status.summary : result.error ?? 'Sync failed.',
       );
     } finally {
       if (mounted) setState(() => _isSyncing = false);
@@ -348,8 +360,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final result = await localData.redeemActivationCode(code);
       if (!mounted) return;
       if (!result.ok) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(result.error ?? 'Activation failed.')),
+        await showResult(
+          context,
+          ok: false,
+          title: 'Activation failed',
+          detail: result.error ?? 'Activation failed.',
         );
         return;
       }
@@ -360,15 +375,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           : await runtime.service.syncNow(forcePull: true);
       if (!mounted) return;
       final applied = sync?.applied ?? 0;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            applied > 0
-                ? 'This device is activated · $applied record(s) downloaded from your other devices.'
-                : 'This device is activated for cloud sync.',
-          ),
-          duration: const Duration(seconds: 5),
-        ),
+      await showResult(
+        context,
+        ok: true,
+        title: 'Device activated',
+        detail: applied > 0
+            ? 'This device is activated · $applied record(s) downloaded from your other devices.'
+            : 'This device is activated for cloud sync.',
       );
     } finally {
       if (mounted) setState(() => _isSyncing = false);
@@ -483,8 +496,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (changed == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password changed successfully.')),
+      await showResult(
+        context,
+        ok: true,
+        title: 'Password changed',
+        detail: 'Password changed successfully.',
       );
     }
   }
@@ -1035,8 +1051,12 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
     } else {
       message = 'The cloud refused it again — see the reason below.';
     }
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    await showResult(
+      context,
+      ok: report.applied > 0 || report.requeued > 0,
+      title: 'Retry finished',
+      detail: message,
+    );
     await _reload();
   }
 

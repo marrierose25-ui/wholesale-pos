@@ -3,6 +3,7 @@ export {
   decideVoid,
   editSale,
   getSale,
+  getSaleRevisions,
   insertSale,
   listVoidRequests,
   requestVoid,

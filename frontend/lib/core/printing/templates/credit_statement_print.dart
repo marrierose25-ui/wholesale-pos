@@ -94,18 +94,22 @@ Future<pw.Document> buildCreditStatementPrint({
   );
   return buildPrintDocument(
     title: 'Credit statement',
+    documentNumber: model.customerNumber,
     header: header,
-    meta: [
-      MapEntry('Customer', model.customerName),
-      MapEntry('Customer number', model.customerNumber),
+    meta: [MapEntry('Date', formatPrintDate(generatedAt ?? DateTime.now()))],
+    parties: [
+      PrintParty('Customer', model.customerName),
       if ((model.phone ?? '').trim().isNotEmpty)
-        MapEntry('Phone', model.phone!.trim()),
+        PrintParty('Phone', model.phone!.trim()),
     ],
     sections: [
       PrintSection(heading: 'Sales on credit', table: table(model.salesOnCredit)),
       PrintSection(heading: 'Repayments', table: table(model.repayments)),
       PrintSection(heading: 'Open bulk orders', table: table(model.openBulkOrders)),
-      PrintSection(totals: [MapEntry('Balance', model.balance)]),
+      PrintSection(
+        totals: [MapEntry('BALANCE', model.balance)],
+        boldTotals: const {'BALANCE'},
+      ),
     ],
     generatedAt: generatedAt ?? DateTime.now(),
   );

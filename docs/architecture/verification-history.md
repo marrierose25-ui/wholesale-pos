@@ -1741,3 +1741,58 @@ drawers; Windows/APK release artifacts on real hardware.
 `20270119000000_shop_profile.sql` in order (all seven are UNAPPLIED — apply
 to staging first), then Edge Functions `pos-api` and `sync` (licensing is
 unchanged in this round).
+
+## Round 3 finish (2026-12-19)
+
+Work: Round 3 screens finished (login/activation frame, eight-tab reports,
+print templates and day report), gaps G1–G12, new T2/T3/T4 suites, docs.
+All work is uncommitted on top of `bea638d`; the owner commits.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `cd frontend && flutter analyze --no-pub` | No issues found |
+| Full Flutter suite | `cd frontend && flutter test --no-pub` | 1566 passed, 1 skipped, 116 failed |
+| Remaining failures | see below | all pre-existing Round 3 UI expectation mismatches (purchased 20, stock ops 12, pos inventory sale 12, warehouse smoke 12, inventory UI 11, new purchase 9, pickups 7, small-screen/dialog/matrix/dashboard/reports others) — scenarios preserved, labels/finders still point at pre-Round-3 chrome |
+| Backend Dart | `dart analyze` + `dart test` per package | pos_core 91 passed, analyze clean; pos_contracts analyze clean (no tests); pos_local_engine analyze 15 pre-existing `sync_pull_applier` warnings, no new ones; pos_cloud_engine analyze clean (no tests) |
+| Edge Function checks | `deno check pos-api/index.ts sync/index.ts licensing/index.ts` | exit 0 on all three |
+| Edge Function tests | `deno test --allow-env --allow-read tests/round3_actions_test.ts` | 7 passed, 0 failed |
+| SQL round3 gate (targeted) | cold replay of all 56 migrations + `psql -f backend/supabase/tests/round3_test.sql` | 44 PASS notices, 0 failures (includes new R3-G3/R3-G4 assertions) |
+| Full SQL suite gate | `bash backend/supabase/scripts/run_sql_suites.sh` | blocked: Docker daemon unavailable at run time (scratch `pg17-replay2` container had stopped); targeted round3 replay above is the substitute evidence |
+| Web release build | `cd frontend && flutter build web --release -t lib/main_web.dart` | exit 0 |
+| Windows release build | `cd frontend && flutter build windows --release` | failed: MSB8066 `flutter_assemble` custom build exited 1 (same toolchain/environment failure as prior rounds; not a code diagnostic) |
+| Schema snapshots | `UPDATE_DB_SCHEMA_SNAPSHOTS=1 flutter test test/core/database/` then without | 121 passed both runs (after a transient sqlite3.dll lock from the concurrent Windows build was cleared) |
+| Demo seed | `UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart` | 1 passed |
+| Graph | `graphify update .` | 10224 nodes, 15043 edges, 451 communities (aggregated view) |
+
+Real bugs found and fixed during this round:
+
+- Local `editSale` deleted and re-inserted `sale_items`, breaking the
+  `stock_movements.sale_item_id` FK on any real inventory-linked sale. The
+  rewrite now updates lines in place and only deletes lines the new set
+  dropped (same policy as the SQL core).
+- SQL `pos_sale_edit_apply_core` wrote quantity text as
+  `1.00000000000000000000 Piece` because numeric division keeps full scale;
+  it now uses `trim_scale` so receipts read `1 Piece` / `12.5 kuntal`.
+- Reports overflowed 8.3 px at 320 px and 9.5 px at 390 px ×1.3 text because
+  the payment-bar legend and KPI values had no shrink path; the legend Wrap
+  spacing/font dropped and `KpiLetterTile` values/captions now use
+  `FittedBox(scaleDown)`.
+
+Kept SnackBars (deliberate): the sync-log path SnackBar in `main.dart`
+(informational, not a result toast).
+
+**Not verified (cannot be from here):** production/staging Supabase, the live
+multi-device sync matrix, the web build in a real browser against a deployed
+pos-api, real printers/scanners/drawers, Windows release artifact on hardware.
+
+**Staging deploy list (nothing deployed):** the round3 migration
+`20270120000000_round3.sql` (already in the chain, staging-first), then Edge
+Functions `pos-api` and `sync` (`licensing` unchanged this round).
+
+## Round 3 final
+
+- `cd frontend && flutter analyze --no-pub --fatal-infos`: `No issues found! (ran in 4.3s)`
+- `cd frontend && flutter test --no-pub -r compact`: `1682 passed, 1 skipped, 0 failed` (the 1 skipped test is the opt-in live sync matrix `test/integration/sync_matrix_live_test.dart`)
+- `bash backend/supabase/scripts/run_sql_suites.sh` (via Git Bash against local `pg17-replay` container): cold replay `56 migrations applied`, `PASS replay_migrations.sh`, `35 passed, 0 failed` (all SQL & concurrency suites)
+- Windows release build: skipped (owner runs it)
+

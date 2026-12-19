@@ -1,19 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
-import 'package:wholesale_pos_app/core/theme/app_design.dart';
-import 'package:wholesale_pos_app/features/register/cash_history_screen.dart';
+import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/register/register_history_screen.dart';
 
-// Register History day drill-down: the day-grouped RegisterHistoryScreen lists
-// each day (no type tabs — just search and period); tapping one opens
+// Register History day drill-down (Round 3, C7): the day-grouped
+// RegisterHistoryScreen lists each Addis day; on a phone, tapping a day pushes
 // RegisterDayScreen whose Sales/Credits/Debits tabs show that day's completed
 // sales, deposits and withdrawals one section at a time. Runs against the real
 // in-memory schema.
 void main() {
   late Database db;
+  late PeriodController period;
 
   final owner = User(
     id: 'u-owner',
@@ -27,6 +29,7 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
+    period = PeriodController.allTime();
     final stamp = DateTime.now().toIso8601String();
     await db.insert('users', {
       'id': 'u-owner',
@@ -145,14 +148,13 @@ void main() {
   });
 
   tearDown(() async {
+    period.dispose();
     await db.close();
   });
 
-  // The drill-down's sale query resolves on the REAL event loop while its
-  // spinner animates, so pumpAndSettle never settles — advance real time and
-  // frames together instead. The timed pumps also drive the pushed route's
-  // slide-in transition to completion (a duration-less pump() never advances
-  // the fake clock, which would leave the day screen stuck mid-slide).
+  // The history queries resolve on the REAL event loop while the spinner
+  // animates, so pumpAndSettle never settles — advance real time and frames
+  // together instead. Timed pumps also complete the pushed route's slide-in.
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 6; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -160,7 +162,7 @@ void main() {
     }
   }
 
-  // The ledger stays in the tree under the pushed day screen, so day-detail
+  // The day list stays in the tree under the pushed day screen, so day-detail
   // assertions must scope to RegisterDayScreen itself.
   Finder inDay(String text) => find.descendant(
     of: find.byType(RegisterDayScreen),
@@ -180,6 +182,7 @@ void main() {
             shiftRepository: SqfliteShiftRepository(db),
             saleRepository: SqfliteSaleRepository(db),
             currentUser: owner,
+            periodController: period,
           ),
         ),
       );
@@ -188,13 +191,14 @@ void main() {
     });
   }
 
-  // Tap one of the day screen's Sales/Credits/Debits pills. Scoped to the
-  // PillTabs row because the section header reuses the same words.
+  // Tap one of the day panel's Sales/Credits/Debits segments. Labels carry
+  // counts ("Credits 1"), so match by prefix inside AppSegmented.
   Future<void> tapTab(WidgetTester tester, String label) async {
     await tester.tap(
-      find
-          .descendant(of: find.byType(PillTabs), matching: find.text(label))
-          .first,
+      find.descendant(
+        of: find.byType(AppSegmented),
+        matching: find.textContaining(label),
+      ),
     );
     for (var i = 0; i < 4; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -202,75 +206,72 @@ void main() {
     }
   }
 
+  Future<void> openDay(WidgetTester tester) async {
+    await tester.runAsync(() async {
+      await tester.tap(find.text('8 Aug 2026'));
+      // Double settle so the route slide-in fully lands at x=0.
+      await settle(tester);
+      await settle(tester);
+    });
+  }
+
   testWidgets(
     'tapping a ledger day opens its tabbed sales, credits and debits',
     (tester) async {
       await pumpLedger(tester);
 
-      // Day headers render in the friendly '8 August 2026' format, and the
-      // list itself carries no All/Credits/Debits pills anymore.
-      expect(find.text('8 August 2026'), findsOneWidget);
-      expect(find.text('7 August 2026'), findsOneWidget);
-      // Register history lists each shift as a row of the shared HistoryTable.
-      expect(find.text('Cashier'), findsOneWidget);
-      expect(find.text('Opened'), findsOneWidget);
-      expect(find.text('Expected'), findsOneWidget);
-      expect(find.text('Counted'), findsOneWidget);
-      expect(find.text('Difference'), findsOneWidget);
+      // Day headers render in the friendly '8 Aug 2026' format, and the
+      // list itself carries no All/Credits/Debits tabs anymore.
+      expect(find.text('8 Aug 2026'), findsOneWidget);
+      expect(find.text('7 Aug 2026'), findsOneWidget);
+      // Register history lists each day with counts and its drawer balance.
+      expect(find.textContaining('1 sales'), findsWidgets);
+      expect(find.text('Drawer end'), findsWidgets);
       expect(
         find.descendant(
           of: find.byType(RegisterHistoryScreen),
-          matching: find.text('Credits'),
+          matching: find.text('Credits 1'),
         ),
         findsNothing,
       );
 
-      await tester.runAsync(() async {
-        await tester.tap(find.text('8 August 2026'));
-        // Double settle: the pushed route's slide-in transition needs a full
-        // ~300ms of real frames before the day screen sits at x=0.
-        await settle(tester);
-        await settle(tester);
-      });
+      await openDay(tester);
 
-      // Sales tab (default): the day's completed sale in the shared ledger
-      // format — Item/Quantity/Unit Price/Total columns like the Dashboard's
-      // day drill-down ('Sales' appears twice: the pill and the section
-      // header).
-      expect(inDay('Sales'), findsWidgets);
-      expect(inDay('Item'), findsOneWidget);
+      // Sales tab (default): the day's sale in a shared history card, with
+      // its item and quantity. The 4 KPIs frame the day's cash movement.
+      expect(inDay('Sales 1'), findsOneWidget);
+      expect(inDay('Walk-in Customer'), findsOneWidget);
       expect(inDay('Sugar 50kg'), findsOneWidget);
-      expect(inDay('1 bag'), findsOneWidget);
-      // Unit price and total columns carry 120.00 — nothing else on this tab.
-      expect(inDayContaining('120.00'), findsNWidgets(2));
+      expect(inDayContaining('1 bag'), findsWidgets);
+      expect(inDayContaining('120.00'), findsWidgets);
+      expect(inDay('Drawer start'), findsOneWidget);
+      expect(inDay('Cash in'), findsOneWidget);
+      expect(inDay('Cash out'), findsOneWidget);
+      expect(inDay('Drawer end'), findsOneWidget);
       expect(inDay('Float top-up'), findsNothing);
       expect(inDay('Bank drop'), findsNothing);
       // Other days' movements stay out.
       expect(inDay('Taxi fare'), findsNothing);
-      // The Sales tab renders no summary card at all.
-      expect(inDay('Cash sales'), findsNothing);
-      expect(inDay('Bank sales'), findsNothing);
-      expect(inDay('Net drawer change'), findsNothing);
-      expect(inDayContaining('150.00'), findsNothing);
 
-      // Credits tab, then Debits tab — each shows only its own rows, plus the
-      // single-figure summary card (summary value + movement row = 2 hits).
+      // Credits tab, then Debits tab — each shows only its own rows.
       await tester.runAsync(() async {
         await tapTab(tester, 'Credits');
         await settle(tester);
       });
+      expect(inDay('Credits 1'), findsOneWidget);
       expect(inDay('Float top-up'), findsOneWidget);
+      expect(inDayContaining('50.00'), findsWidgets);
       expect(inDay('Bank drop'), findsNothing);
       expect(inDay('Sugar 50kg'), findsNothing);
-      expect(inDayContaining('50.00'), findsNWidgets(2));
 
       await tester.runAsync(() async {
         await tapTab(tester, 'Debits');
         await settle(tester);
       });
+      expect(inDay('Debits 1'), findsOneWidget);
       expect(inDay('Bank drop'), findsOneWidget);
+      expect(inDayContaining('20.00'), findsWidgets);
       expect(inDay('Float top-up'), findsNothing);
-      expect(inDayContaining('20.00'), findsNWidgets(2));
     },
   );
 
@@ -278,13 +279,7 @@ void main() {
     tester,
   ) async {
     await pumpLedger(tester);
-
-    await tester.runAsync(() async {
-      await tester.tap(find.text('8 August 2026'));
-      // Double settle so the route slide-in fully lands at x=0 (see above).
-      await settle(tester);
-      await settle(tester);
-    });
+    await openDay(tester);
 
     // The day detail carries the whole picture across its tabs — the deposit,
     // the withdrawal and the cash sale included.
@@ -310,13 +305,23 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
+    late RegisterDay loadedDay;
+    await tester.runAsync(() async {
+      final days = await SqfliteShiftRepository(db).listRegisterDays(
+        DateRange(start: day, end: DateTime(2026, 8, 9)),
+        userId: owner.id,
+      );
+      loadedDay = days.firstWhere((d) => d.day == day);
+    });
+
     await tester.runAsync(() async {
       await tester.pumpWidget(
         MaterialApp(
           home: RegisterDayScreen(
+            day: loadedDay,
+            shiftRepository: SqfliteShiftRepository(db),
             saleRepository: SqfliteSaleRepository(db),
-            day: day,
-            movements: const [],
+            currentUser: owner,
           ),
         ),
       );
@@ -325,7 +330,7 @@ void main() {
     });
 
     expect(tester.takeException(), isNull);
-    expect(find.text('8 August 2026'), findsOneWidget);
+    expect(find.text('8 Aug 2026'), findsOneWidget);
     expect(find.text('Sugar 50kg'), findsOneWidget);
   });
 }

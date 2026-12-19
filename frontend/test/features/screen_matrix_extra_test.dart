@@ -9,6 +9,9 @@ import 'package:wholesale_pos_app/core/backend/native_backend.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/features/audit/audit_log_screen.dart';
+import 'package:wholesale_pos_app/features/auth/login_screen.dart';
+import 'package:wholesale_pos_app/features/licensing/activation_screen.dart';
+import 'package:wholesale_pos_app/features/reports/reports_screen.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/to_take_screen.dart';
@@ -572,6 +575,25 @@ void main() {
     'Audit log': () => AuditLogScreen(
       saleRepository: SqfliteSaleRepository(db),
       currentUser: owner,
+    ),
+    // Round 3 S1/S2: auth frame and the eight-tab reports screen.
+    'Login': () => LoginScreen(
+      userRepository: SqfliteUserRepository(db),
+      onLoginSuccess: (_) {},
+      shopNameLoader: () async => 'Round 3 Shop',
+    ),
+    'Activation': () => ActivationScreen(
+      onActivated: () {},
+      hardwareIdProvider: () async => 'fp-r3-matrix',
+      showCodeEntry: true,
+    ),
+    'Reports': () => ReportsScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+      reporting: SqfliteReportingRepository(db),
+      shiftRepository: SqfliteShiftRepository(db),
+      pickups: SqflitePickupRepository(db),
+      bulkOrders: SqfliteBulkOrderRepository(db),
     ),
   };
 

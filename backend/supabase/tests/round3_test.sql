@@ -152,6 +152,12 @@ DELETE FROM public.sale_pickups
  WHERE customer_id IN ('88888888-8888-8888-8888-888888888888',
                        '77777777-7777-7777-7777-777777777777');
 ALTER TABLE public.sale_pickups ENABLE TRIGGER sale_pickups_no_delete;
+DELETE FROM public.picklist_items
+ WHERE customer_id IN ('88888888-8888-8888-8888-888888888888',
+                       '77777777-7777-7777-7777-777777777777');
+DELETE FROM public.picklists
+ WHERE customer_id IN ('88888888-8888-8888-8888-888888888888',
+                       '77777777-7777-7777-7777-777777777777');
 DELETE FROM public.sale_payment_changes
  WHERE customer_id IN ('88888888-8888-8888-8888-888888888888',
                        '77777777-7777-7777-7777-777777777777');
@@ -535,6 +541,11 @@ SELECT pg_temp.expect_true('lines rewritten from the payload',
     WHERE customer_id = '88888888-8888-8888-8888-888888888888'
       AND sale_id = 'r3-sale-1'
       AND billing_quantity_milliunits = 1000) = 1);
+SELECT pg_temp.expect_true('R3-G3 edited quantity_text carries the billed unit',
+  (SELECT quantity_text FROM public.sale_items
+    WHERE customer_id = '88888888-8888-8888-8888-888888888888'
+      AND sale_id = 'r3-sale-1'
+      AND billing_quantity_milliunits = 1000) = '1 Piece');
 SELECT pg_temp.expect_true('totals recomputed from lines, client totals ignored',
   (SELECT total_minor_units FROM public.sales
     WHERE customer_id = '88888888-8888-8888-8888-888888888888'
@@ -845,6 +856,78 @@ SELECT pg_temp.expect_true('register day carries the day flows',
        AND (x->>'credits_in')::bigint = 4000
        AND (x->>'debits_count')::bigint = 0
        AND (x->>'voided_count')::bigint = 0));
+
+-- ===================================================== R3-G4 CANCEL ======
+-- A collect-later line may already be 1000 milliunits out at the warehouse.
+-- Cancelling all 2000 waiting milliunits must consume that outstanding part
+-- in the same transaction instead of refunding a line nobody can collect.
+SELECT public.pos_create_sale(
+  '88888888-8888-8888-8888-888888888888', 'r3-owner', 'fp-r31', 'r3-shift',
+  'R3-PICKUP',
+  '[{"id":"r3-pickup-line","product_id":"r3-prod",
+     "product_name_snapshot":"R3 Prod","unit_price_snapshot_minor_units":5000,
+     "quantity_text":"2 Piece","billing_quantity_milliunits":2000,
+     "unit_factor_milliunits":1000,"line_discount_minor_units":0,
+     "line_total_minor_units":10000,"stock_store_id":"r3-store"}]'::jsonb,
+  'LOAN', 0, 10000, 'R3 Debtor', 'r3-sale-pickup',
+  NULL, 'r3-debtor', true, NULL);
+
+DO $$
+DECLARE
+  v_item text;
+BEGIN
+  SELECT id INTO v_item FROM public.sale_items
+   WHERE customer_id = '88888888-8888-8888-8888-888888888888'
+     AND sale_id = 'r3-sale-pickup';
+  INSERT INTO public.picklists
+    (id, customer_id, customer_name, created_by)
+  VALUES ('r3-picklist', '88888888-8888-8888-8888-888888888888',
+          'R3 Debtor', 'r3-owner');
+  INSERT INTO public.picklist_items
+    (id, customer_id, picklist_id, product_name, requested_qty, taken_qty,
+     sale_item_id, pickup_milliunits, pickup_store_id)
+  VALUES ('r3-picklist-item', '88888888-8888-8888-8888-888888888888',
+          'r3-picklist', 'R3 Prod', 2, 0, v_item, 1000, 'r3-store');
+END $$;
+
+SELECT pg_temp.expect_true('R3-G4 warehouse line holds 1000 before cancel',
+  EXISTS (
+    SELECT 1 FROM public.picklist_items
+     WHERE customer_id = '88888888-8888-8888-8888-888888888888'
+       AND id = 'r3-picklist-item'
+       AND sale_item_id = 'r3-pickup-line'
+       AND pickup_milliunits = 1000
+       AND deleted_at IS NULL));
+
+SELECT public.pos_pickup_cancel_core(
+  '88888888-8888-8888-8888-888888888888', 'r3-owner', 'r3-sale-pickup',
+  jsonb_build_array(jsonb_build_object(
+    'sale_item_id', 'r3-pickup-line', 'quantity_milliunits', 2000)),
+  'CASH', 'R3-G4 full waiting cancel');
+
+SELECT pg_temp.expect_true('R3-G4 full waiting quantity cancelled',
+  EXISTS (
+    SELECT 1 FROM public.sale_pickups
+     WHERE customer_id = '88888888-8888-8888-8888-888888888888'
+       AND sale_id = 'r3-sale-pickup' AND kind = 'CANCEL'
+       AND sale_item_id = 'r3-pickup-line'
+       AND quantity_milliunits = 2000));
+SELECT pg_temp.expect_true('R3-G4 warehouse line released in-transaction',
+  EXISTS (
+    SELECT 1 FROM public.picklist_items
+     WHERE customer_id = '88888888-8888-8888-8888-888888888888'
+       AND id = 'r3-picklist-item'
+       AND pickup_milliunits = 0
+       AND deleted_at IS NOT NULL));
+SELECT pg_temp.expect_true('R3-G4 nothing left waiting after full cancel',
+  NOT EXISTS (
+    SELECT 1
+      FROM public.pos_list_waiting_pickups(
+             '88888888-8888-8888-8888-888888888888', 'r3-owner', NULL) w,
+           jsonb_array_elements(w->'orders') o,
+           jsonb_array_elements(o->'lines') l
+     WHERE o->>'sale_id' = 'r3-sale-pickup'
+       AND (l->>'waiting_milliunits')::bigint > 0));
 
 ROLLBACK;
 

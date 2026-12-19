@@ -13,6 +13,9 @@ import 'package:wholesale_pos_app/features/inventory/item_detail_screen.dart';
 /// Minimal fakes: `noSuchMethod` satisfies the unused contract members so
 /// each fake only implements what the screen actually calls.
 class _FakeInventory implements InventoryRepository {
+  @override
+  Future<void> renameStore(String id, String name) async {}
+
   _FakeInventory(this.items, this.stores);
 
   final List<InventoryItem> items;
@@ -372,7 +375,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Profit And Loss'));
+    await tester.tap(find.text('Profit & loss'));
     await tester.pumpAndSettle();
 
     expect(find.byType(KpiTile), findsNWidgets(5));
@@ -403,7 +406,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Profit And Loss'), findsNothing);
+    expect(find.text('Profit & loss'), findsNothing);
   });
 }
 

@@ -196,158 +196,188 @@ Future<bool> showNewMovementDialog(
   required int drawerNow,
   required Future<void> Function(int amount, String reason, String? photo) save,
 }) async {
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (_) => _NewMovementDialog(
+      deposit: deposit,
+      drawerNow: drawerNow,
+      save: save,
+    ),
+  );
+  return saved == true;
+}
+
+class _NewMovementDialog extends StatefulWidget {
+  final bool deposit;
+  final int drawerNow;
+  final Future<void> Function(int amount, String reason, String? photo) save;
+
+  const _NewMovementDialog({
+    required this.deposit,
+    required this.drawerNow,
+    required this.save,
+  });
+
+  @override
+  State<_NewMovementDialog> createState() => _NewMovementDialogState();
+}
+
+class _NewMovementDialogState extends State<_NewMovementDialog> {
   final amount = TextEditingController();
   final reason = TextEditingController();
   String? photo;
   var picking = false;
-  final saved = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (dialogContext, setLocal) {
-        final value = MoneyUtils.stringToMinorUnits(amount.text.trim());
-        final after = drawerNow + (deposit ? 1 : -1) * (value ?? 0);
-        final bytes = decodePhoto(photo);
-        Future<void> pick() async {
-          if (picking) return;
-          setLocal(() => picking = true);
-          try {
-            final picked = await pickProofPhoto(dialogContext);
-            if (picked != null) photo = picked;
-          } catch (_) {
-            // The photo is optional: a denied camera never blocks saving.
-          }
-          if (dialogContext.mounted) setLocal(() => picking = false);
-        }
 
-        final ready =
-            value != null && value > 0 && reason.text.trim().isNotEmpty;
-        return KitDialog(
-          title: deposit ? 'New credit' : 'New debit',
-          badge: MovementAvatar(deposit: deposit, size: 30),
-          body: [
-            const KitLabel('Amount (Br)'),
-            KitTextField(
-              fieldKey: const Key('movement_amount'),
-              controller: amount,
-              numeric: true,
-              bold: true,
-              height: 48,
-              autofocus: true,
-              onChanged: (_) => setLocal(() {}),
+  @override
+  void dispose() {
+    amount.dispose();
+    reason.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final deposit = widget.deposit;
+    final drawerNow = widget.drawerNow;
+    final save = widget.save;
+    final value = MoneyUtils.stringToMinorUnits(amount.text.trim());
+    final after = drawerNow + (deposit ? 1 : -1) * (value ?? 0);
+    final bytes = decodePhoto(photo);
+    Future<void> pick() async {
+      if (picking) return;
+      setState(() => picking = true);
+      try {
+        final picked = await pickProofPhoto(context);
+        if (picked != null) photo = picked;
+      } catch (_) {
+        // The photo is optional: a denied camera never blocks saving.
+      }
+      if (mounted) setState(() => picking = false);
+    }
+
+    final ready =
+        value != null && value > 0 && reason.text.trim().isNotEmpty;
+    return KitDialog(
+      title: deposit ? 'New credit' : 'New debit',
+      badge: MovementAvatar(deposit: deposit, size: 30),
+      body: [
+        const KitLabel('Amount (Br)'),
+        KitTextField(
+          fieldKey: const Key('movement_amount'),
+          controller: amount,
+          numeric: true,
+          bold: true,
+          height: 48,
+          autofocus: true,
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 12),
+        const KitLabel('Reason / Reference'),
+        KitTextField(
+          fieldKey: const Key('movement_reason'),
+          controller: reason,
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 12),
+        if (bytes == null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: BusyButton(
+              label: picking ? 'Opening…' : 'Add photo',
+              icon: CupertinoIcons.camera,
+              style: BusyButtonStyle.outline,
+              onPressed: picking ? null : pick,
             ),
-            const SizedBox(height: 12),
-            const KitLabel('Reason / Reference'),
-            KitTextField(
-              fieldKey: const Key('movement_reason'),
-              controller: reason,
-              onChanged: (_) => setLocal(() {}),
-            ),
-            const SizedBox(height: 12),
-            if (bytes == null)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: BusyButton(
-                  label: picking ? 'Opening…' : 'Add photo',
-                  icon: CupertinoIcons.camera,
-                  style: BusyButtonStyle.outline,
-                  onPressed: picking ? null : pick,
+          )
+        else
+          Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.memory(
+                  bytes,
+                  width: 72,
+                  height: 72,
+                  fit: BoxFit.cover,
                 ),
-              )
-            else
-              Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.memory(
-                      bytes,
-                      width: 72,
-                      height: 72,
-                      fit: BoxFit.cover,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Photo attached',
+                      style: TextStyle(
+                        color: AppDesign.textStrong,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: AppDesign.fontBody,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
-                        Text(
-                          'Photo attached',
-                          style: TextStyle(
-                            color: AppDesign.textStrong,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            fontFamily: AppDesign.fontBody,
-                          ),
+                        BusyButton(
+                          label: 'Retake',
+                          style: BusyButtonStyle.outline,
+                          onPressed: pick,
                         ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            BusyButton(
-                              label: 'Retake',
-                              style: BusyButtonStyle.outline,
-                              onPressed: pick,
-                            ),
-                            BusyButton(
-                              label: 'Remove',
-                              style: BusyButtonStyle.outline,
-                              onPressed: () async =>
-                                  setLocal(() => photo = null),
-                            ),
-                          ],
+                        BusyButton(
+                          label: 'Remove',
+                          style: BusyButtonStyle.outline,
+                          onPressed: () async => setState(() => photo = null),
                         ),
                       ],
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            const SizedBox(height: 12),
-            SummaryRow(
-              'Drawer after',
-              formatMoney(after),
-              bold: true,
-              tone: after < 0 ? SummaryTone.amber : SummaryTone.normal,
-            ),
-          ],
-          actions: [
-            BusyButton(
-              label: 'Cancel',
-              style: BusyButtonStyle.outline,
-              onPressed: () async => Navigator.of(dialogContext).pop(false),
-            ),
-            BusyButton(
-              key: const Key('movement_save'),
-              label: deposit ? 'Save credit' : 'Save debit',
-              style: deposit ? BusyButtonStyle.primary : BusyButtonStyle.danger,
-              onPressed: !ready
-                  ? null
-                  : () async {
-                      final ok = await runAction<bool>(
-                        dialogContext,
-                        action: () async {
-                          await save(value, reason.text.trim(), photo);
-                          return true;
-                        },
-                        successTitle: deposit ? 'Credit saved' : 'Debit saved',
-                        successDetail: (_) => MoneyUtils.formatBr(value),
-                        failTitle: deposit
-                            ? 'Credit not saved'
-                            : 'Debit not saved',
-                      );
-                      if (ok == true && dialogContext.mounted) {
-                        Navigator.of(dialogContext).pop(true);
-                      }
+            ],
+          ),
+        const SizedBox(height: 12),
+        SummaryRow(
+          'Drawer after',
+          formatMoney(after),
+          bold: true,
+          tone: after < 0 ? SummaryTone.amber : SummaryTone.normal,
+        ),
+      ],
+      actions: [
+        BusyButton(
+          label: 'Cancel',
+          style: BusyButtonStyle.outline,
+          onPressed: () async => Navigator.of(context).pop(false),
+        ),
+        BusyButton(
+          key: const Key('movement_save'),
+          label: deposit ? 'Save credit' : 'Save debit',
+          style: deposit ? BusyButtonStyle.primary : BusyButtonStyle.danger,
+          onPressed: !ready
+              ? null
+              : () async {
+                  final ok = await runAction<bool>(
+                    context,
+                    action: () async {
+                      await save(value, reason.text.trim(), photo);
+                      return true;
                     },
-            ),
-          ],
-        );
-      },
-    ),
-  );
-  amount.dispose();
-  reason.dispose();
-  return saved == true;
+                    successTitle: deposit ? 'Credit saved' : 'Debit saved',
+                    successDetail: (_) => MoneyUtils.formatBr(value),
+                    failTitle: deposit
+                        ? 'Credit not saved'
+                        : 'Debit not saved',
+                  );
+                  if (ok == true && context.mounted) {
+                    Navigator.of(context).pop(true);
+                  }
+                },
+        ),
+      ],
+    );
+  }
 }
 
 /// Reason dialog for voiding a credit / debit. Cashier → request; owner →

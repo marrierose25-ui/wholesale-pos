@@ -29,6 +29,12 @@ class SaleReceiptModel {
   final Map<String, String> tenders;
   final String? creditBalance;
 
+  /// R3 print: "Edited {date}" under the number for an edited sale.
+  final DateTime? editedAt;
+
+  /// Collect-later reminder lines ("chew 30 kuntal waits at megazen").
+  final List<String> collectLater;
+
   const SaleReceiptModel({
     required this.receiptNumber,
     required this.date,
@@ -39,9 +45,16 @@ class SaleReceiptModel {
     required this.change,
     required this.tenders,
     this.creditBalance,
+    this.editedAt,
+    this.collectLater = const [],
   });
 
-  factory SaleReceiptModel.fromSale(Sale sale, {int? creditBalanceMinorUnits}) {
+  factory SaleReceiptModel.fromSale(
+    Sale sale, {
+    int? creditBalanceMinorUnits,
+    List<String> collectLater = const [],
+    DateTime? editedAt,
+  }) {
     final lines = [
       for (final item in sale.items)
         SaleReceiptLineModel(
@@ -80,6 +93,8 @@ class SaleReceiptModel {
       creditBalance: hasLoan && creditBalanceMinorUnits != null
           ? MoneyUtils.formatBr(creditBalanceMinorUnits)
           : null,
+      editedAt: editedAt ?? sale.editedAt,
+      collectLater: collectLater,
     );
   }
 }
@@ -89,22 +104,36 @@ Future<pw.Document> buildSaleReceiptPrint({
   PrintHeader? header,
   DateTime? generatedAt,
 }) {
+  final customer = (model.customerName ?? '').trim();
   final totals = <MapEntry<String, String>>[
-    MapEntry('Total', model.total),
-    for (final entry in model.tenders.entries) MapEntry(entry.key, entry.value),
-    MapEntry('Paid', model.amountPaid),
-    MapEntry('Change', model.change),
+    MapEntry('TOTAL', model.total),
+    if (model.tenders.containsKey('CASH'))
+      MapEntry('Paid cash', model.tenders['CASH']!),
+    if (model.tenders.containsKey('BANK'))
+      MapEntry('Paid bank', model.tenders['BANK']!),
+    if (model.tenders.containsKey('LOAN'))
+      MapEntry('Left on credit', model.tenders['LOAN']!),
+    if (model.change.isNotEmpty &&
+        model.change != MoneyUtils.formatBr(0) &&
+        model.change != '0.00')
+      MapEntry('Change', model.change),
     if (model.creditBalance != null)
-      MapEntry('Credit balance', model.creditBalance!),
+      MapEntry('Credit balance after sale', model.creditBalance!),
   ];
   return buildPrintDocument(
-    title: 'Sale receipt ${model.receiptNumber}',
+    title: 'Sales receipt',
+    documentNumber: model.receiptNumber,
     header: header,
     meta: [
       MapEntry('Date', formatPrintDateTime(model.date)),
-      MapEntry('Customer', (model.customerName ?? '').trim().isEmpty
-          ? 'Walk-in customer'
-          : model.customerName!.trim()),
+      if (model.editedAt != null)
+        MapEntry('Edited', formatPrintDateTime(model.editedAt!)),
+    ],
+    parties: [
+      PrintParty(
+        'Customer',
+        customer.isEmpty ? 'Walk-in customer' : customer,
+      ),
     ],
     sections: [
       PrintSection(
@@ -117,7 +146,12 @@ Future<pw.Document> buildSaleReceiptPrint({
           ],
         ),
       ),
-      PrintSection(totals: totals),
+      PrintSection(totals: totals, boldTotals: const {'TOTAL'}),
+      if (model.collectLater.isNotEmpty)
+        PrintSection(
+          heading: 'Still to collect',
+          dashedText: model.collectLater.join('\n'),
+        ),
     ],
     generatedAt: generatedAt ?? DateTime.now(),
   );

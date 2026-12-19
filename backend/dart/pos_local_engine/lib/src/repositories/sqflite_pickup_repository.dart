@@ -93,6 +93,90 @@ class SqflitePickupRepository implements PickupRepository {
     return _int(rows.first['qty']);
   }
 
+  /// R3-G4: takes [extra] milliunits out of the untaken warehouse picklist
+  /// lines for [saleItemId] inside the caller's transaction, so cancelling
+  /// (or swapping) quantity already sent to the warehouse reduces that
+  /// picklist line atomically with the CANCEL row. A line that reaches zero
+  /// is tombstoned; both the line and its header are re-enqueued for sync.
+  Future<void> _releaseAtWarehouse(
+    DatabaseExecutor txn,
+    String saleItemId,
+    int extra,
+    DateTime now,
+  ) async {
+    if (extra <= 0) return;
+    final rows = await txn.rawQuery(
+      '''
+      SELECT pi.id, pi.picklist_id, pi.pickup_milliunits
+      FROM picklist_items pi
+      JOIN picklists p ON p.id = pi.picklist_id
+      WHERE pi.sale_item_id = ? AND pi.deleted_at IS NULL
+        AND p.deleted_at IS NULL AND pi.taken_qty = 0
+        AND pi.pickup_milliunits IS NOT NULL AND pi.pickup_milliunits > 0
+      ORDER BY pi.updated_at ASC, pi.id ASC
+      ''',
+      [saleItemId],
+    );
+    var left = extra;
+    final nowText = now.toIso8601String();
+    for (final row in rows) {
+      if (left <= 0) break;
+      final id = row['id'] as String;
+      final picklistId = row['picklist_id'] as String;
+      final have = _int(row['pickup_milliunits']);
+      final take = have < left ? have : left;
+      final remain = have - take;
+      await txn.update(
+        'picklist_items',
+        {
+          'pickup_milliunits': remain,
+          if (remain == 0) 'deleted_at': nowText,
+          'updated_at': nowText,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      final updated = await txn.query(
+        'picklist_items',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (updated.isNotEmpty) {
+        await SyncOutbox.upsertRow(
+          txn,
+          entityType: SyncEntities.picklistItem,
+          entityId: id,
+          row: updated.first,
+        );
+      }
+      await txn.update(
+        'picklists',
+        {'updated_at': nowText},
+        where: 'id = ?',
+        whereArgs: [picklistId],
+      );
+      final header = await txn.query(
+        'picklists',
+        where: 'id = ?',
+        whereArgs: [picklistId],
+        limit: 1,
+      );
+      if (header.isNotEmpty) {
+        await SyncOutbox.upsertRow(
+          txn,
+          entityType: SyncEntities.picklist,
+          entityId: picklistId,
+          row: header.first,
+        );
+      }
+      left -= take;
+    }
+    if (left > 0) {
+      throw Exception('Cancellation exceeds the waiting quantity.');
+    }
+  }
+
   @override
   Future<List<WaitingPickupOrder>> listWaiting({String? search}) async {
     final term = search?.trim().toLowerCase() ?? '';
@@ -388,9 +472,13 @@ class SqflitePickupRepository implements PickupRepository {
       );
       final atWarehouse = await _atWarehouseMilliunits(txn, itemId);
       final free = waiting - atWarehouse;
-      if (qty > (free > 0 ? free : 0)) {
+      // R3-G4: the dialog allows up to the whole waiting quantity. Anything
+      // above the free part is taken out of the untaken warehouse list.
+      if (qty > waiting) {
         throw Exception('Cancellation exceeds the waiting quantity.');
       }
+      final freeQty = free > 0 ? free : 0;
+      final fromWarehouse = qty > freeQty ? qty - freeQty : 0;
       final revenue = _int(item['line_total_minor_units']) - discountShares[i];
       selected.add({
         'item': item,
@@ -398,6 +486,7 @@ class SqflitePickupRepository implements PickupRepository {
         'qty': qty,
         'revenue': revenue,
         'ordered': ordered,
+        'fromWarehouse': fromWarehouse,
       });
     }
     if (selected.isEmpty) return 0;
@@ -510,6 +599,12 @@ class SqflitePickupRepository implements PickupRepository {
         note: note,
       ).toMap());
       await _enqueuePickup(txn, pickupId);
+      await _releaseAtWarehouse(
+        txn,
+        itemId,
+        row['fromWarehouse'] as int,
+        now,
+      );
 
       // D-STOCK: only a CANCEL moves stock — an ADJUSTMENT_IN at the line's
       // frozen cost. PICKUP_CANCEL is never stock loss in the Task 2.1

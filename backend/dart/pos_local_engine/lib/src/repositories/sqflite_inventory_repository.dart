@@ -141,6 +141,44 @@ class SqfliteInventoryRepository
   }
 
   @override
+  Future<void> renameStore(String id, String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw Exception('A store name is required.');
+    }
+    await _db.transaction((txn) async {
+      final rows = await txn.query(
+        'stores',
+        columns: ['id', 'name'],
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw Exception('Store not found.');
+      if (((rows.first['name'] as String?) ?? '').trim() == trimmed) return;
+      final dup = await txn.query(
+        'stores',
+        columns: ['id'],
+        where:
+            'LOWER(TRIM(name)) = LOWER(TRIM(?)) AND deleted_at IS NULL '
+            'AND id <> ?',
+        whereArgs: [trimmed, id],
+        limit: 1,
+      );
+      if (dup.isNotEmpty) {
+        throw Exception('A store named "$trimmed" already exists.');
+      }
+      await txn.update(
+        'stores',
+        {'name': trimmed, 'updated_at': DateTime.now().toIso8601String()},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await _enqueueStore(txn, id);
+    });
+  }
+
+  @override
   Future<void> setStorePosDirectDeduction(String id, bool enabled) async {
     throw Exception(
       'Owner authorization is required to change a store POS setting.',

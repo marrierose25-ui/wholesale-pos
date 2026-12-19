@@ -339,3 +339,40 @@ field: `save_product` drops it and the create RPCs / product sync upsert store
 
 All four are JWT actions only. Approve/reject are listed in `OWNER_ONLY` and
 their SQL functions revoke EXECUTE from `anon`/`authenticated`.
+
+### `get_sale_revisions` (Round 3 finish)
+
+Returns the immutable edit history of one sale, oldest first.
+
+- **Feature:** JWT `pos` action; no `OWNER_ONLY` entry.
+- **Authorization:** the caller must be the shop owner or the cashier who
+  recorded that sale. Both the `sales` lookup and the `sale_revisions` query
+  are scoped to the tenant (`ctx.customerId`) from the JWT, so a cashier from
+  another shop cannot read a revision even with a guessed sale id.
+- **Request:** `{ "sale_id": "..." }` (required, non-empty).
+- **Response:** `{ "ok": true, "revisions": [...] }`. Each revision carries
+  `revision_no`, `kind`, `before_json`, `after_json`, `note`, `edited_at` and
+  `edited_by_name` (the editor's username joined from `pos_users`).
+- **Errors:** `400` when `sale_id` is missing; `404` when the sale does not
+  exist in this tenant; `403` when a cashier asks for another cashier's sale.
+
+### `rename_store` (Round 3 finish)
+
+Renames a live store without touching its stock or history.
+
+- **Feature:** JWT `inventory` action.
+- **Request:** `{ "id": "...", "name": "..." }`; names are trimmed and must
+  be non-empty.
+- **Behaviour:** rejects a duplicate name among live stores of the same
+  tenant (including an escaped `LIKE` check), updates `name` / `updated_at`,
+  writes a `STORE_RENAMED` audit row, and returns the updated store.
+- **Parity:** `SqfliteInventoryRepository.renameStore` (native, outbox
+  enqueued) and `CloudInventoryRepository.renameStore` (web) call the same
+  contract method; the local and server duplicate checks agree.
+
+### Register read aliases
+
+`register_day`, `register_days`, `shift_history` and `list_cash_movements`
+accept either the `register_history` or the shorter `register` feature tick.
+This lets a cashier with only the register tick open the day drill-down; write
+actions and owner decisions keep their original gates.

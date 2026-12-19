@@ -9,6 +9,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_screen_new.dart';
 import 'package:wholesale_pos_app/features/inventory/product_wizard_v2.dart';
 import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
@@ -16,6 +17,9 @@ import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
 /// In-memory [InventoryRepository] for widget tests: same contract the
 /// SQLite and cloud implementations honour, minus persistence.
 class FakeInventoryRepository implements InventoryRepository {
+  @override
+  Future<void> renameStore(String id, String name) async {}
+
   final List<Store> stores = [];
   final List<InventoryItem> items = [];
   int createCalls = 0;
@@ -268,8 +272,10 @@ void main() {
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
       expect(find.text('Inventory'), findsOneWidget);
-      expect(find.text('Create a store first'), findsOneWidget);
-      expect(find.text('Manage stores'), findsOneWidget);
+      expect(find.text('No items yet'), findsOneWidget);
+      await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+      await tester.pumpAndSettle();
+      expect(find.text('Stores'), findsOneWidget);
     });
 
     testWidgets('lists products with letter tiles, qty and status dots', (
@@ -289,7 +295,7 @@ void main() {
       expect(find.text('Salt'), findsOneWidget);
       // Spec card: qty + unit and green list price.
       expect(find.text('8 Kg'), findsOneWidget);
-      expect(find.text('Birr. 120'), findsNWidgets(3));
+      expect(find.textContaining('120.00'), findsNWidgets(3));
       // Green / red status dots (risk-first indicators).
       final colors = <Color>{};
       for (final c in tester.widgetList<Container>(find.byType(Container))) {
@@ -302,8 +308,10 @@ void main() {
       for (final cb in tester.widgetList<ColoredBox>(find.byType(ColoredBox))) {
         colors.add(cb.color);
       }
-      expect(colors, contains(AppDesign.success));
-      expect(colors, contains(AppDesign.danger));
+      for (final t in tester.widgetList<Text>(find.byType(Text))) {
+        if (t.style?.color != null) colors.add(t.style!.color!);
+      }
+      expect(colors, contains(AppDesign.amountAmber));
     });
 
     testWidgets('store selector narrows the list', (tester) async {
@@ -315,11 +323,14 @@ void main() {
       // The compact selector shows the current scope; stores live in its
       // anchored panel.
       expect(find.text('All stores'), findsOneWidget);
-      await tester.tap(find.byType(AppDropdownField<String?>));
-      await tester.pumpAndSettle();
-      expect(find.text('Main'), findsOneWidget);
-      expect(find.text('Branch'), findsOneWidget);
-      await tester.tap(find.text('Branch').last);
+      final storeSelect = tester.widget<KitSelect<String>>(
+        find.byType(KitSelect<String>),
+      );
+      expect(
+        [for (final o in storeSelect.options) o.label],
+        containsAll(['Main', 'Branch']),
+      );
+      storeSelect.onChanged?.call('s2');
       await tester.pumpAndSettle();
       // Filtered view still renders the shared item (fake returns it for
       // any store filter that has stock).
@@ -363,7 +374,7 @@ void main() {
         ..add(item);
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
-      expect(find.text('1.'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
       expect(find.text('200 Kg'), findsOneWidget);
       expect(find.text('SKU-000123'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -381,9 +392,9 @@ void main() {
       await tester.pumpAndSettle();
       // Detail screen shows the spec segmented tabs.
       expect(find.text('General'), findsOneWidget);
-      expect(find.text('Sold Items'), findsOneWidget);
+      expect(find.text('Sold items'), findsOneWidget);
       // Cost-aware tabs are hidden when the active user lacks cost_profit.
-      expect(find.text('Profit And Loss'), findsNothing);
+      expect(find.text('Profit & loss'), findsNothing);
     });
 
     testWidgets('overflow menu offers Search, Inactive toggle and Categories', (
@@ -396,9 +407,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
       await tester.pumpAndSettle();
-      expect(find.text('Search'), findsWidgets);
-      expect(find.text('Inactive'), findsWidgets);
-      expect(find.text('Categories'), findsWidgets);
+      expect(find.textContaining('inactive'), findsWidgets);
+      expect(find.text('Manage categories'), findsWidgets);
     });
 
     testWidgets('overflow menu opens StoresScreen', (tester) async {
@@ -408,7 +418,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Manage stores'));
+      await tester.tap(find.text('Stores'));
       await tester.pumpAndSettle();
       expect(find.text('Stores'), findsWidgets);
     });
@@ -478,8 +488,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      // The green + FAB opens the two-step wizard.
-      await tester.tap(find.byType(FloatingActionButton));
+      // The top-bar "+ New item" pill opens the two-step wizard.
+      await tester.tap(find.byKey(const Key('inventory_new_item')));
       await tester.pumpAndSettle();
       expect(find.text('Inventory Item'), findsOneWidget);
     }

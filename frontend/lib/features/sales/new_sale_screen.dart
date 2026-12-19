@@ -916,7 +916,21 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         ? review.invalidReason
         : null;
     return EditorLayout(
-      main: [_topCard(), _itemsCard()],
+      main: [
+        _topCard(),
+        _itemsCard(),
+        // Phone users do not get the side summary card, so the reason the
+        // cart cannot advance must live in the main column too.
+        if (showReason != null)
+          Text(
+            showReason,
+            style: TextStyle(
+              color: AppDesign.amountAmber,
+              fontSize: 12,
+              fontFamily: AppDesign.fontBody,
+            ),
+          ),
+      ],
       side: [
         KitCard(
           child: Column(

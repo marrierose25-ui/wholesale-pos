@@ -93,7 +93,7 @@ void main() {
         );
         await pumpFrames(tester);
 
-        await tester.tap(find.text('Add Entry'));
+        await tester.tap(find.byKey(const ValueKey('finance_add_entry')));
         await pumpFrames(tester);
         expect(find.text('Add Entry (1/2)'), findsOneWidget);
 
@@ -151,27 +151,26 @@ void main() {
         );
         await pumpFrames(tester);
 
-        // With the keyboard open the body viewport is only the top half of the
-        // screen, so scroll the debits card into view before tapping it.
-        await tester.ensureVisible(find.text('Today Debits'));
+        // Tap the − Debit top-bar pill to open the New debit dialog.
+        await tester.ensureVisible(find.text('− Debit'));
         await pumpFrames(tester, 2);
-        await tester.tap(find.text('Today Debits'));
+        await tester.tap(find.text('− Debit'));
         await pumpFrames(tester);
-        expect(find.text('Debit (Withdrawal)'), findsOneWidget);
+        expect(find.text('New debit'), findsOneWidget);
 
         await tester.enterText(
-          find.widgetWithText(TextField, 'Amount (Br)'),
+          find.byKey(const Key('movement_amount')),
           '200',
         );
         await tester.enterText(
-          find.widgetWithText(TextField, 'Reason / Reference'),
+          find.byKey(const Key('movement_reason')),
           'Shop rent and utilities',
         );
         await tester.pump();
         expect(
-          tester.getRect(find.text('Save')).bottom,
+          tester.getRect(find.text('Save debit')).bottom,
           lessThanOrEqualTo(keyboardTop),
-          reason: 'Save is behind the keyboard ($mode)',
+          reason: 'Save debit is behind the keyboard ($mode)',
         );
       });
 

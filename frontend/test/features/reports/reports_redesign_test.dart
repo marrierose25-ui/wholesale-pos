@@ -378,51 +378,58 @@ void main() {
       'Sales',
       'Purchases',
       'Inventory',
-      'Profit & Loss',
+      'Profit & loss',
       'Credit',
     ]) {
       expect(tabFinder(tab), findsOneWidget, reason: 'missing tab $tab');
     }
 
-    // Sales is the first tab and loads on open; cost methods are untouched.
-    expect(find.text('Total sales amount'), findsOneWidget);
-    expect(find.text('Items sold'), findsOneWidget);
+    // Sales is the first tab and loads on open; profitSummary runs for the
+    // owner Profit KPI card (current + previous period), but profitByDay does
+    // not load until the Profit & loss tab is opened.
+    expect(
+      find.descendant(
+        of: find.byType(KpiLetterTile),
+        matching: find.text('Revenue'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Sales count'), findsOneWidget);
     expect(find.text('Top customer'), findsOneWidget);
     expect(find.text('By product'), findsOneWidget);
     expect(find.text('By cashier'), findsOneWidget);
     // 200.00 cash + 100.00 loan = 300.00 total.
     expect(find.text('300.00 Br'), findsWidgets);
-    expect(reporting.profitSummaryCalls, 0);
+    expect(reporting.profitSummaryCalls, 2);
     expect(reporting.profitByDayCalls, 0);
 
     // Purchases loads on first open.
     await tester.tap(tabFinder('Purchases'));
     await settle(tester);
     expect(find.text('Total purchased'), findsOneWidget);
-    expect(find.text('Most bought'), findsOneWidget);
+    expect(find.text('Average purchase'), findsOneWidget);
     expect(find.text('By product'), findsOneWidget);
 
     // Inventory loads on first open (with cost_profit figures).
     await tester.tap(tabFinder('Inventory'));
     await settle(tester);
-    expect(find.text('Most sold'), findsOneWidget);
-    expect(find.text('Most bought'), findsOneWidget);
     expect(find.text('Stock value'), findsOneWidget);
-    expect(find.text('Highest value item'), findsOneWidget);
-    expect(find.text('Avg cost'), findsOneWidget);
-    expect(find.text('Value'), findsOneWidget);
+    expect(find.text('Items low'), findsOneWidget);
+    expect(find.text('Slow movers'), findsWidgets);
+    expect(find.text('By product'), findsOneWidget);
 
-    // Profit & Loss loads on first open.
-    await tester.tap(tabFinder('Profit & Loss'));
+    // Profit & loss loads on first open (profitSummary was already called
+    // twice for the Sales tab's Profit KPI card; switching adds 2 more).
+    await tester.tap(tabFinder('Profit & loss'));
     await settle(tester);
     expect(find.text('Revenue'), findsWidgets);
-    expect(find.text('Gross profit'), findsOneWidget);
+    expect(find.text('COGS'), findsOneWidget);
+    expect(find.text('Stock loss'), findsOneWidget);
     expect(find.text('Net profit'), findsWidgets);
-    expect(find.text('Margin'), findsOneWidget);
     expect(find.text('By day'), findsOneWidget);
     expect(find.text('By item'), findsOneWidget);
     expect(find.text('Stock losses'), findsOneWidget);
-    expect(reporting.profitSummaryCalls, 1);
+    expect(reporting.profitSummaryCalls, 4);
     expect(reporting.profitByDayCalls, 1);
     expect(reporting.itemProfitCalls, 1);
     expect(reporting.stockLossesCalls, 1);
@@ -432,15 +439,15 @@ void main() {
     await tester.tap(tabFinder('Sales'));
     await settle(tester);
     expect(sales.getSalesCalls, salesCallsBeforeReturn);
-    await tester.tap(tabFinder('Profit & Loss'));
+    await tester.tap(tabFinder('Profit & loss'));
     await settle(tester);
-    expect(reporting.profitSummaryCalls, 1);
+    expect(reporting.profitSummaryCalls, 4);
 
     // Credit loads on first open.
     await tester.tap(tabFinder('Credit'));
     await settle(tester);
-    expect(find.text('Total owed'), findsOneWidget);
-    expect(find.text('Customers owing'), findsOneWidget);
+    expect(find.text('Owed now'), findsOneWidget);
+    expect(find.text('1 customer owing'), findsOneWidget);
     expect(find.text('By customer'), findsOneWidget);
     // 100.00 loan - 50.00 repaid = 50.00 owed.
     expect(find.text('50.00 Br'), findsWidgets);
@@ -449,7 +456,7 @@ void main() {
   testWidgets('Profit & Loss is hidden without cost_profit and profit '
       'methods are never called', (tester) async {
     await pumpReports(tester, cashierNoCosts);
-    expect(find.text('Profit & Loss'), findsNothing);
+    expect(find.text('Profit & loss'), findsNothing);
     for (final tab in const ['Sales', 'Purchases', 'Inventory', 'Credit']) {
       expect(tabFinder(tab), findsOneWidget, reason: 'missing tab $tab');
       await tester.ensureVisible(tabFinder(tab));
@@ -469,24 +476,28 @@ void main() {
 
   testWidgets('a period change reloads only the visible tab', (tester) async {
     await pumpReports(tester, owner);
-    expect(sales.getSalesCalls, 1);
+    // Sales fetches current and previous period for the comparison delta.
+    expect(sales.getSalesCalls, 2);
 
-    // Open Credit once so it has cached data.
+    // Open Credit once so it has cached data (Credit also loads current +
+    // previous period sales to compute loaned totals).
     await tester.tap(tabFinder('Credit'));
     await settle(tester);
     expect(credit.listRepaymentsCalls, 1);
+    final salesAfterCredit = sales.getSalesCalls;
+    expect(salesAfterCredit, 4);
 
     // Back to Sales: cached, no reload.
     await tester.tap(tabFinder('Sales'));
     await settle(tester);
-    expect(sales.getSalesCalls, 1);
+    expect(sales.getSalesCalls, salesAfterCredit);
 
     // Change the period while Sales is visible: Sales reloads, Credit does not.
     await tester.tap(find.byType(PeriodButton));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Yesterday'));
     await settle(tester);
-    expect(sales.getSalesCalls, greaterThan(1));
+    expect(sales.getSalesCalls, greaterThan(salesAfterCredit));
     expect(credit.listRepaymentsCalls, 1);
 
     // Credit reloads when next opened because the period changed.
@@ -500,7 +511,7 @@ void main() {
   ) async {
     await pumpReports(tester, owner, size: const Size(360, 800));
     expect(tester.takeException(), isNull);
-    for (final tab in const ['Purchases', 'Inventory', 'Profit & Loss', 'Credit']) {
+    for (final tab in const ['Purchases', 'Inventory', 'Profit & loss', 'Credit']) {
       await tester.ensureVisible(tabFinder(tab));
       await tester.pumpAndSettle();
       await tester.tap(tabFinder(tab));

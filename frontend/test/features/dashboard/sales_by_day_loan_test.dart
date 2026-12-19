@@ -102,13 +102,6 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    final today = DateTime(
-      DateTime.now().year,
-      DateTime.now().month,
-      DateTime.now().day,
-      12,
-    );
-
     await tester.runAsync(() async {
       await seedSale(
         id: 'cash-1',
@@ -137,18 +130,11 @@ void main() {
         await tester.pump();
       }
 
-      // Day card counts both sales but its money figure is the cash takings
-      // only (Br 100.00), never the loan-inflated Br 150.00.
-      expect(find.text('Today · 2 sales'), findsOneWidget);
-      expect(find.text('100.00 Br'), findsOneWidget);
-      expect(find.text('150.00 Br'), findsNothing);
-
-      // Drill into the day -> the loan row is present, header stays collected.
-      await tester.tap(find.text(SalesByDayScreen.formatDay(today)));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-
-      expect(find.text('2 sales'), findsWidgets);
+      // One history screen: the loan sale is listed with its own Credit
+      // figure, so the cash takings stay 100.00 and the credit stays 50.00.
+      expect(find.text('2 sales'), findsOneWidget);
+      expect(find.text('100.00'), findsOneWidget);
+      expect(find.text('50.00'), findsOneWidget);
       expect(find.text('Flour'), findsOneWidget);
       expect(find.text('Sugar'), findsOneWidget);
     });

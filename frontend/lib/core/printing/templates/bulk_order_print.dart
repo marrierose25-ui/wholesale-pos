@@ -93,31 +93,29 @@ Future<pw.Document> buildBulkOrderPrint({
   PrintHeader? header,
   DateTime? generatedAt,
 }) {
-  final meta = <MapEntry<String, String>>[
-    MapEntry('Date', formatPrintDate(model.date)),
-    MapEntry(
-      'Customer',
-      [
-        model.customer,
-        if ((model.customerNumber ?? '').trim().isNotEmpty)
-          model.customerNumber!.trim(),
-        if ((model.customerPhone ?? '').trim().isNotEmpty)
-          model.customerPhone!.trim(),
-      ].join(' · '),
-    ),
-  ];
+  final customerBits = [
+    if ((model.customerNumber ?? '').trim().isNotEmpty)
+      model.customerNumber!.trim(),
+    if ((model.customerPhone ?? '').trim().isNotEmpty)
+      model.customerPhone!.trim(),
+  ].join(' · ');
   return buildPrintDocument(
-    title: 'Bulk order ${model.number}',
+    title: 'Bulk order',
+    documentNumber: model.number,
     header: header,
-    meta: meta,
+    meta: [MapEntry('Date', formatPrintDate(model.date))],
+    parties: [
+      PrintParty('Customer', model.customer),
+      if (customerBits.isNotEmpty) PrintParty('Number / phone', customerBits),
+    ],
     sections: [
       PrintSection(
         table: PrintTableData(
-          headers: const ['Qty', 'Item', 'Unit price', 'Total'],
+          headers: const ['Qty', 'Item', 'Unit price', 'Total', 'Taken'],
           rightAligned: const {2, 3},
           rows: [
             for (final line in model.lines)
-              [line.qty, line.item, line.unitPrice, line.total],
+              [line.qty, line.item, line.unitPrice, line.total, '[  ]'],
           ],
         ),
       ),
@@ -125,10 +123,12 @@ Future<pw.Document> buildBulkOrderPrint({
         totals: [
           MapEntry('Items total', model.itemsTotal),
           MapEntry("Workers' price", model.workersPrice),
-          MapEntry('Grand total', model.grandTotal),
+          MapEntry('GRAND TOTAL', model.grandTotal),
           MapEntry('Paid', model.paid),
           MapEntry('Balance', model.balance),
         ],
+        boldTotals: const {'GRAND TOTAL'},
+        signatures: const ['Prepared by', 'Checked by (owner)', 'Received by'],
       ),
     ],
     generatedAt: generatedAt ?? DateTime.now(),

@@ -378,6 +378,7 @@ Future<pw.Document> buildMonthlyReportPrint({
 }) {
   return buildPrintDocument(
     title: 'Monthly report',
+    documentNumber: _monthName(model.month),
     header: header,
     meta: [
       MapEntry('Month', _monthName(model.month)),

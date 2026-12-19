@@ -225,7 +225,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('ACTIVATION_GATE'), findsOneWidget);
-    expect(find.text('Welcome back'), findsNothing);
+    expect(find.text('Sign in'), findsNothing);
   });
 
   testWidgets(
@@ -238,7 +238,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('ACTIVATION_GATE'), findsNothing);
-      expect(find.text('Welcome back'), findsOneWidget);
+      expect(find.text('Sign in'), findsWidgets);
     },
   );
 
@@ -266,7 +266,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Resumed straight into the shell — no login screen.
-      expect(find.text('Welcome back'), findsNothing);
+      expect(find.text('Sign in'), findsNothing);
       // Settings survives the feature filter (logout / theme always reachable).
       expect(find.text('Settings'), findsWidgets);
       // Every un-ticked destination is absent from the nav.
@@ -294,12 +294,12 @@ void main() {
 
     await tester.pumpWidget(PosRoot(backend: backend, initialDarkMode: true));
     await tester.pumpAndSettle();
-    expect(find.text('Welcome back'), findsNothing);
+    expect(find.text('Sign in'), findsNothing);
 
     backend.invalidated.value++;
     await tester.pumpAndSettle();
 
-    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.text('Sign in'), findsWidgets);
     expect(await backend.session.load(), isNull);
   });
 }

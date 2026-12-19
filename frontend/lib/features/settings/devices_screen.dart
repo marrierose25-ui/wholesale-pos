@@ -6,6 +6,7 @@ import 'package:pos_cloud_engine/pos_cloud_engine.dart'
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
 /// Buyer-facing screen for device management under the shop's activation
 /// code(s).
@@ -274,11 +275,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }
 
   void _showSnack(String message, {bool danger = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: danger ? AppTheme.danger : null,
-      ),
+    showResult(
+      context,
+      ok: !danger,
+      title: danger ? 'Not done' : 'Done',
+      detail: message,
     );
   }
 

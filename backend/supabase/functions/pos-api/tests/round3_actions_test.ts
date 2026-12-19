@@ -194,3 +194,115 @@ Deno.test("register_days hands over calendar date bounds", async () => {
   assertEquals(params.p_start, "2026-12-16");
   assertEquals(params.p_end, "2026-12-17");
 });
+
+Deno.test("get_sale_revisions returns the sale's revisions with editor names for its cashier", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    sales: [{
+      id: "sale-1",
+      customer_id: CID,
+      cashier_id: CASHIER_ID,
+      receipt_number: "REC-1",
+      status: "COMPLETED",
+    }],
+    sale_revisions: [
+      {
+        id: "rev-2",
+        customer_id: CID,
+        sale_id: "sale-1",
+        revision_no: 2,
+        edited_by: CASHIER_ID,
+        edited_at: "2026-12-17T10:00:00Z",
+        kind: "ITEMS",
+        before_json: { lines: [], payments: [], totals: { total: 0 } },
+        after_json: { lines: [], payments: [], totals: { total: 0 } },
+        note: "qty up",
+      },
+      {
+        id: "rev-1",
+        customer_id: CID,
+        sale_id: "sale-1",
+        revision_no: 1,
+        edited_by: OWNER_ID,
+        edited_at: "2026-12-17T09:00:00Z",
+        kind: "ITEMS",
+        before_json: { lines: [], payments: [], totals: { total: 0 } },
+        after_json: { lines: [], payments: [], totals: { total: 0 } },
+        note: null,
+      },
+      {
+        id: "rev-other",
+        customer_id: "cust-other",
+        sale_id: "sale-1",
+        revision_no: 1,
+        edited_by: OWNER_ID,
+        edited_at: "2026-12-17T09:00:00Z",
+        kind: "ITEMS",
+        before_json: {}, after_json: {}, note: null,
+      },
+    ],
+  });
+  const res = await callAs(db, "get_sale_revisions", { sale_id: "sale-1" }, {
+    id: CASHIER_ID,
+    role: "CASHIER",
+    perms: ["pos", "register"],
+  });
+  assertEquals(res.status, 200);
+  const revisions = res.json.revisions as Record<string, any>[];
+  assertEquals(revisions.map((r) => r.revision_no), [1, 2]);
+  assertEquals(revisions[0].edited_by_name, "0900000000");
+  assertEquals(revisions[1].edited_by_name, "0911111111");
+  // Tenant isolation: the other tenant's revision never leaks in.
+  assertEquals(revisions.some((r) => r.id === "rev-other"), false);
+});
+
+Deno.test("get_sale_revisions refuses another cashier's sale", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_users: [
+      ...baseSeed().pos_users,
+      {
+        id: "user-cashier-2",
+        customer_id: CID,
+        username: "0922222222",
+        role: "CASHIER",
+        active: true,
+        permissions: ["pos"],
+        token_version: 0,
+        pw_salt: "",
+        pw_hash: "",
+        is_demo: false,
+        deleted_at: null,
+        created_at: NOW,
+      },
+    ],
+    sales: [{
+      id: "sale-1",
+      customer_id: CID,
+      cashier_id: CASHIER_ID,
+      receipt_number: "REC-1",
+      status: "COMPLETED",
+    }],
+    sale_revisions: [],
+  });
+  const res = await callAs(db, "get_sale_revisions", { sale_id: "sale-1" }, {
+    id: "user-cashier-2",
+    role: "CASHIER",
+    perms: ["pos"],
+  });
+  assertEquals(res.status, 403);
+  assertEquals(res.json.ok, false);
+});
+
+Deno.test("register reads accept the plain register tick as an alias", async () => {
+  const db = createMockDb(baseSeed(), {
+    pos_register_day: () => ({ day: "2026-12-17" }),
+  });
+  const res = await callAs(db, "register_day", { day: "2026-12-17" }, {
+    id: CASHIER_ID,
+    role: "CASHIER",
+    perms: ["register"],
+  });
+  assertEquals(res.status, 200);
+  assertEquals(res.json.ok, true);
+});

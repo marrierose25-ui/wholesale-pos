@@ -121,13 +121,17 @@ class SqfliteSaleRepository implements SaleRepository {
       int subtotal = 0;
       final newBaseByProduct = <String, int>{};
       final newItemMaps = <Map<String, dynamic>>[];
+      // A stock_movement references the original sale_item id. Reuse the old
+      // line of the same product even when the quantity or price changed, or
+      // deleting it during the rewrite breaks that FK.
+      final consumedOldIds = <String>{};
       for (final line in edit.newLines) {
         if (line.quantityMilliunits <= 0 || line.unitPriceMinorUnits < 0) {
           throw Exception('Sale contains an invalid line item.');
         }
         final productRows = await txn.query(
           'products',
-          columns: ['name', 'pack_units_json', 'avg_cost_mm'],
+          columns: ['name', 'unit', 'pack_units_json', 'avg_cost_mm'],
           where: 'id = ?',
           whereArgs: [line.productId],
           limit: 1,
@@ -172,7 +176,33 @@ class SqfliteSaleRepository implements SaleRepository {
                   '${item['unit_price_snapshot_minor_units']}' ==
               key,
         );
-        final oldId = reused.isEmpty ? null : reused.first['id'] as String;
+        String? oldId;
+        for (final candidate in reused) {
+          final candidateId = candidate['id'] as String;
+          if (!consumedOldIds.contains(candidateId)) {
+            oldId = candidateId;
+            break;
+          }
+        }
+        if (oldId == null) {
+          final sameProduct = oldItemByProduct[line.productId];
+          final candidateId = sameProduct?['id'] as String?;
+          if (candidateId != null && !consumedOldIds.contains(candidateId)) {
+            oldId = candidateId;
+          }
+        }
+        if (oldId != null) consumedOldIds.add(oldId);
+        // R3-G3: quantity_text carries the billed unit, the same
+        // "12 kuntal" text a normal sale stores.
+        final packUnits = Product.packUnitsFromJson(
+          productRow['pack_units_json'],
+        );
+        final unitLabel = line.unitIndex <= 0
+            ? ((productRow['unit'] as String?) ?? '').trim()
+            : (line.unitIndex - 1 < packUnits.length
+                  ? packUnits[line.unitIndex - 1].unit.trim()
+                  : '');
+        final qtyText = MoneyUtils.milliunitsToString(line.quantityMilliunits);
         newItemMaps.add({
           'id': oldId ?? const Uuid().v4(),
           'sale_id': edit.saleId,
@@ -180,7 +210,7 @@ class SqfliteSaleRepository implements SaleRepository {
           'stock_store_id': storeByProduct[line.productId] ?? fallbackStoreId,
           'product_name_snapshot': productRow['name'],
           'unit_price_snapshot_minor_units': line.unitPriceMinorUnits,
-          'quantity_text': '${line.quantityMilliunits / 1000}',
+          'quantity_text': unitLabel.isEmpty ? qtyText : '$qtyText $unitLabel',
           'billing_quantity_milliunits': line.quantityMilliunits,
           'unit_factor_milliunits': factor,
           'line_discount_minor_units': 0,
@@ -333,13 +363,36 @@ class SqfliteSaleRepository implements SaleRepository {
         });
       }
 
-      await txn.delete(
-        'sale_items',
-        where: 'sale_id = ?',
-        whereArgs: [edit.saleId],
-      );
+      // Update in place instead of delete-all: stock_movements and
+      // sale_pickups point at the original sale_item ids, so replacing those
+      // rows would break their foreign keys.
+      final keepIds = <String>{
+        for (final item in newItemMaps) item['id'] as String,
+      };
       for (final item in newItemMaps) {
-        await txn.insert('sale_items', item);
+        final id = item['id'] as String;
+        final existing = await txn.query(
+          'sale_items',
+          columns: ['id'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('sale_items', item);
+        } else {
+          await txn.update(
+            'sale_items',
+            item,
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        }
+      }
+      for (final old in oldItems) {
+        final id = old['id'] as String;
+        if (keepIds.contains(id)) continue;
+        await txn.delete('sale_items', where: 'id = ?', whereArgs: [id]);
       }
       await txn.delete(
         'sale_payments',

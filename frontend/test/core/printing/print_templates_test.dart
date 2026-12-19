@@ -9,7 +9,6 @@ import 'package:wholesale_pos_app/core/printing/templates/pickup_slip_print.dart
 import 'package:wholesale_pos_app/core/printing/templates/purchase_print.dart';
 import 'package:wholesale_pos_app/core/printing/templates/sale_receipt_print.dart';
 import 'package:wholesale_pos_app/core/printing/templates/monthly_report_print.dart';
-import 'package:wholesale_pos_app/core/printing/templates/shift_close_print.dart';
 
 const _amharicShop = 'አበበ ሼጎ';
 const _amharicCustomer = 'ጸሐይ ወርቅ';
@@ -207,32 +206,6 @@ void main() {
       generatedAt: date,
     );
     expect(doc.document.pdfPageList.pages.length, greaterThan(1));
-  });
-
-  test('shift close print builds with Amharic cashier name', () async {
-    final shift = Shift(
-      id: 'sh-1',
-      cashierId: 'u-1',
-      openingCashMinorUnits: 10000,
-      closingCashMinorUnits: 15000,
-      status: 'CLOSED',
-      openedAt: date,
-      closedAt: date,
-      cashierName: _amharicCustomer,
-    );
-    final model = ShiftCloseModel.fromShift(shift, const {
-      'cash_sales': 5000,
-      'bank_sales': 2000,
-      'deposits': 0,
-      'withdrawals': 0,
-      'cash_refunds': 0,
-    });
-    final doc = await buildShiftClosePrint(
-      model: model,
-      header: header,
-      generatedAt: date,
-    );
-    expect(await doc.save(), isNotEmpty);
   });
 
   test('monthly report print builds with Amharic names and 120 rows (3+ pages)',

@@ -9,6 +9,7 @@ Quick-start guides for every role in a wholesale shop.
 | [Cashier Guide](cashier-guide.md) | Cashiers / till operators | Process sales, manage shifts, void requests, quick reference |
 | [Finance Guide](finance-guide.md) | Finance staff | Record income/expenses, manage categories, reconcile entries |
 | [Warehouse Guide](warehouse-guide.md) | Warehouse staff | Receive purchase orders, pick stock, manage customers/suppliers |
+| [Round 3 — redesigned screens](round3-guide.md) | Everyone | New sign-in, reports, register day, edits, pickups, stores and print layout |
 | [Troubleshooting](troubleshooting.md) | Everyone | Common errors, offline mode, data restore, license issues |
 
 ---

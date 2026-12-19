@@ -36,14 +36,14 @@ void main() {
       for (var i = 0; i < 100; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
         await tester.pump(const Duration(milliseconds: 20));
-        if (find.text('Sign In').evaluate().isNotEmpty) break;
+        if (find.text('Sign in').evaluate().isNotEmpty) break;
       }
     });
   }
 
   testWidgets('native login has no Forget this shop button', (tester) async {
     await pumpLogin(tester);
-    expect(find.text('Sign In'), findsOneWidget);
+    expect(find.text('Sign in'), findsWidgets);
     expect(find.text('Forget this shop'), findsNothing);
   });
 

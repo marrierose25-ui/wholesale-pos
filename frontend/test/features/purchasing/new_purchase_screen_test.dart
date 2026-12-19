@@ -196,6 +196,9 @@ class _FakeProducts implements ProductRepository {
 }
 
 class _FakeInventory implements InventoryRepository {
+  @override
+  Future<void> renameStore(String id, String name) async {}
+
   _FakeInventory({required this.stores});
   final List<Store> stores;
 
@@ -311,8 +314,9 @@ void main() {
     await tester.tap(find.text('Flour 25kg'));
     await tester.pumpAndSettle();
     final fields = find.byType(TextField);
-    await tester.enterText(fields.at(0), '2');
-    await tester.enterText(fields.at(1), '10.50');
+    // Notes is the first field on the form; the row qty and price follow.
+    await tester.enterText(fields.at(1), '2');
+    await tester.enterText(fields.at(2), '10.50');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select Store'));
     await tester.pumpAndSettle();
@@ -327,10 +331,10 @@ void main() {
 
     expect(find.text('New Purchase'), findsOneWidget);
     expect(find.text('Receiving Store'), findsOneWidget);
-    expect(find.text('Post Purchase'), findsOneWidget);
+    expect(find.text('Post purchase'), findsOneWidget);
 
     await fillForm(tester);
-    await tester.tap(find.text('Post Purchase'));
+    await tester.tap(find.text('Post purchase'));
     await tester.pumpAndSettle();
 
     expect(repo.calls, hasLength(1));
@@ -359,14 +363,14 @@ void main() {
 
     // Nothing filled: the button is disabled and a hint explains why.
     expect(find.text('Add at least one item.'), findsOneWidget);
-    await tester.tap(find.text('Post Purchase'));
+    await tester.tap(find.text('Post purchase'));
     await tester.pumpAndSettle();
     expect(repo.calls, isEmpty);
 
     await fillForm(tester);
     // Store + items is everything the form asks for now — no payment
     // method step — and every purchase records as CASH.
-    await tester.tap(find.text('Post Purchase'));
+    await tester.tap(find.text('Post purchase'));
     await tester.pumpAndSettle();
     expect(repo.calls, hasLength(1));
     expect(repo.calls.single.paymentMethod, 'CASH');
@@ -385,8 +389,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Flour 25kg'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), '2');
-    await tester.enterText(find.byType(TextField).at(1), '');
+    await tester.enterText(find.byType(TextField).at(1), '2');
+    await tester.enterText(find.byType(TextField).at(2), '');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select Store'));
     await tester.pumpAndSettle();
@@ -394,7 +398,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Enter a valid unit price.'), findsOneWidget);
-    await tester.tap(find.text('Post Purchase'));
+    await tester.tap(find.text('Post purchase'));
     await tester.pumpAndSettle();
     expect(repo.calls, isEmpty);
   });
@@ -408,13 +412,13 @@ void main() {
     await fillForm(tester);
 
     repo.failOnce = true;
-    await tester.tap(find.text('Post Purchase'));
+    await tester.tap(find.text('Post purchase'));
     await tester.pumpAndSettle();
     // The post failed: still on the form with an error, not popped.
     expect(find.byType(NewPurchaseScreen), findsOneWidget);
     expect(repo.calls, hasLength(1));
 
-    await tester.tap(find.text('Post Purchase'));
+    await tester.tap(find.text('Post purchase'));
     await tester.pumpAndSettle();
     expect(repo.calls, hasLength(2));
     expect(repo.calls[0].purchaseId, isNotNull);
@@ -438,7 +442,7 @@ void main() {
     expect(find.textContaining('Could not check for unfinished purchases'),
         findsOneWidget);
     expect(find.byType(NewPurchaseScreen), findsOneWidget);
-    expect(find.text('Post Purchase'), findsNothing);
+    expect(find.text('Post purchase'), findsNothing);
     expect(repo.calls, isEmpty);
 
     // Retry while still failing stays on the error screen.
@@ -510,7 +514,7 @@ void main() {
     expect(call.lines.single.quantityMilliunits, 2000);
     expect(call.lines.single.unitCostMinorUnits, 1050);
     expect(repo.discarded, ['dp-pending-1']);
-    expect(find.text('Purchase posted.'), findsOneWidget);
+    expect(find.text('Purchase saved'), findsOneWidget);
     // The form itself is still usable — the cashier can start a new one.
     expect(find.text('New Purchase'), findsOneWidget);
   });
@@ -573,6 +577,9 @@ void main() {
     expect(repo.calls, isEmpty);
     expect(find.text('New Purchase'), findsOneWidget);
     // The intent is dropped only after the acknowledgment was delivered.
+    // The acknowledgment result card auto-closes, then the intent drops.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
     expect(repo.discarded, ['dp-done']);
   });
 
@@ -594,7 +601,7 @@ void main() {
         );
 
     String priceText(WidgetTester tester) => tester
-        .widget<TextField>(find.byType(TextField).at(1))
+        .widget<TextField>(find.byType(TextField).at(2))
         .controller!
         .text;
 
@@ -653,7 +660,7 @@ void main() {
       await pump(tester, repo, products: [cartonProduct()]);
 
       await pickCarton(tester);
-      await tester.enterText(find.byType(TextField).at(1), '77.77');
+      await tester.enterText(find.byType(TextField).at(2), '77.77');
       await tester.pumpAndSettle();
       await pickUnit(tester, 'Piece');
       expect(priceText(tester), '77.77');
@@ -670,7 +677,7 @@ void main() {
 
       await pickCarton(tester);
       await pickUnit(tester, 'Piece');
-      await tester.enterText(find.byType(TextField).at(1), '88.88');
+      await tester.enterText(find.byType(TextField).at(2), '88.88');
       await tester.pumpAndSettle();
 
       // Re-pick the SAME product through the panel: a no-op — the billed
@@ -699,7 +706,7 @@ void main() {
       );
 
       await pickCarton(tester);
-      await tester.enterText(find.byType(TextField).at(1), '77.77');
+      await tester.enterText(find.byType(TextField).at(2), '77.77');
       await tester.pumpAndSettle();
 
       // Re-pick the same row with a different product: priceEdited resets
