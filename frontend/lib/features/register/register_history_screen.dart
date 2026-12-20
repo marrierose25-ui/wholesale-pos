@@ -597,7 +597,18 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
               );
             },
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 8),
+          Text(
+            'Start ${formatMoney(d.drawerStart)} + In ${formatMoney(d.sumIn)} '
+            '− Out ${formatMoney(d.sumOut)} = ${formatMoney(d.drawerEnd)}'
+            '${d.reconciles ? '' : ' (does not match)'}',
+            style: TextStyle(
+              color: d.reconciles ? AppDesign.textMuted : AppDesign.danger,
+              fontSize: 11.5,
+              fontFamily: AppDesign.fontBody,
+            ),
+          ),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 12,
             runSpacing: 10,
@@ -607,8 +618,8 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                 key: const Key('register_day_tabs'),
                 tabs: [
                   'Sales ${_sales.length}',
-                  'Credits ${_credits.length}',
-                  'Debits ${_debits.length}',
+                  'Cash in ${_credits.length}',
+                  'Cash out ${_debits.length}',
                 ],
                 selectedIndex: _tab,
                 onSelect: (i) => setState(() => _tab = i),

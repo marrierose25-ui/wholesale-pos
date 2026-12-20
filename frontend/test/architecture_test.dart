@@ -73,7 +73,6 @@ void main() {
         'lib/core/database/local_database.dart',
         'lib/core/repositories/sale_repository.dart',
         'lib/core/repositories/user_repository.dart',
-        'lib/core/repositories/finance_repository.dart',
         'lib/core/repositories/shift_repository.dart',
         'lib/core/repositories/product_repository.dart',
         'lib/core/repositories/picklist_repository.dart',
@@ -98,7 +97,6 @@ void main() {
         'lib/core/cloud/cloud_product_repository.dart',
         'lib/core/cloud/cloud_sale_repository.dart',
         'lib/core/cloud/cloud_shift_repository.dart',
-        'lib/core/cloud/cloud_finance_repository.dart',
         'lib/core/cloud/cloud_user_repository.dart',
         'lib/core/cloud/cloud_picklist_repository.dart',
       ];
@@ -404,11 +402,10 @@ void main() {
         'dashboard',
         'pos',
         'register',
-        'finance',
         'warehouse',
         'reports',
-        'users',
-        'audit',
+        // Round 4 E3: Users and Audit log moved into Settings — they are no
+        // longer nav destinations, so only nav tabs are listed here.
       ];
       final shellFile = File('lib/app_shell.dart');
       expect(shellFile.existsSync(), isTrue);
@@ -443,7 +440,6 @@ void main() {
         'reporting',
         'users',
         'shifts',
-        'finance',
         'picklists',
         'inventory',
         'session',

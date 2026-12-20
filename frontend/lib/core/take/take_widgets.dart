@@ -33,10 +33,10 @@ String _qty(int milli, String unit) {
   return unit.isEmpty ? text : '$text $unit';
 }
 
-/// Take card (Round 3, D4/D5, mockups 04 and 15): customer (or store refill)
+/// Give card (Round 3, D4/D5, mockups 04 and 15): customer (or store refill)
 /// on top with the source line and document number, one row per item with
-/// "6 of 10 kuntal left" or "Done ✓" and a green Take button, an optional
-/// footer (warehouse "Finish list") and an optional ⋮ menu.
+/// "6 of 10 kuntal left to give" or "Done ✓" and a green Give button, an
+/// optional footer (warehouse "Finish list") and an optional ⋮ menu.
 class TakeOrderCard extends StatelessWidget {
   final String title;
   final String? subtitle;
@@ -169,7 +169,7 @@ class TakeOrderCard extends StatelessWidget {
                   line.isDone
                       ? 'Done ✓'
                       : '${MoneyUtils.milliunitsToString(line.leftMilli)} of '
-                            '${_qty(line.totalMilli, line.unitLabel)} left',
+                            '${_qty(line.totalMilli, line.unitLabel)} left to give',
                   style: TextStyle(
                     color: line.isDone
                         ? AppDesign.amountGreen
@@ -211,7 +211,7 @@ class _TakeButton extends StatelessWidget {
           width: 92,
           child: Center(
             child: Text(
-              'Take',
+              'Give',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: 15,
@@ -225,8 +225,8 @@ class _TakeButton extends StatelessWidget {
   }
 }
 
-/// Bottom sheet "Take sugar": −/+ stepper (starts at [startMilli], max =
-/// [maxMilli]) and a "Confirm take" button. Returns the chosen quantity, or
+/// Bottom sheet "Give sugar": −/+ stepper (starts at [startMilli], max =
+/// [maxMilli]) and a "Give" button. Returns the chosen quantity, or
 /// null when dismissed. [onConfirm] runs inside the sheet so the button
 /// shows its busy state; return false from it to keep the sheet open.
 Future<int?> showTakeQuantitySheet(
@@ -235,7 +235,7 @@ Future<int?> showTakeQuantitySheet(
   required String unitLabel,
   required int maxMilli,
   int? startMilli,
-  String confirmLabel = 'Confirm take',
+  String confirmLabel = 'Give',
   String? caption,
   bool wholeOnly = false,
   required Future<bool> Function(int milli) onConfirm,
@@ -380,4 +380,38 @@ class TakeLoading extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       const Center(child: CupertinoActivityIndicator());
+}
+
+/// Small green per-row Give button (Item | Ordered | Given | Left | [Give] on
+/// the warehouse detail screens).
+class GiveButton extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const GiveButton({super.key, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppDesign.amountGreen,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: const SizedBox(
+          height: 36,
+          width: 62,
+          child: Center(
+            child: Text(
+              'Give',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

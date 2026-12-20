@@ -212,7 +212,7 @@ class KitTextField extends StatelessWidget {
 /// −/+ quantity stepper around a numeric field. Values are milliunits;
 /// [step] is one whole unit (1000) by default. Typing is allowed and
 /// clamped on every change to [min]..[max].
-class QtyStepper extends StatelessWidget {
+class QtyStepper extends StatefulWidget {
   final TextEditingController controller;
   final int min;
   final int max;
@@ -232,13 +232,47 @@ class QtyStepper extends StatelessWidget {
     this.fieldKey,
   });
 
+  @override
+  State<QtyStepper> createState() => _QtyStepperState();
+}
+
+class _QtyStepperState extends State<QtyStepper> {
+  late final FocusNode _focusNode = FocusNode()..addListener(_onFocus);
+
+  int get min => widget.min;
+  int get max => widget.max;
+  int get step => widget.step;
+  TextEditingController get controller => widget.controller;
+
+  void _onFocus() {
+    if (!mounted) return;
+    if (!_focusNode.hasFocus) return;
+    try {
+      final text = controller.text;
+      controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: text.length,
+      );
+    } catch (_) {
+      // Controller may already be disposed (e.g. row removed); ignore.
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode
+      ..removeListener(_onFocus)
+      ..dispose();
+    super.dispose();
+  }
+
   int get _value =>
       MoneyUtils.stringToMilliunits(controller.text.trim()) ?? min;
 
   void _set(int value) {
     final clamped = value.clamp(min, max < min ? min : max);
     controller.text = MoneyUtils.milliunitsToString(clamped);
-    onChanged(clamped);
+    widget.onChanged(clamped);
   }
 
   @override
@@ -276,21 +310,31 @@ class QtyStepper extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         SizedBox(
-          width: fieldWidth,
+          width: widget.fieldWidth,
           child: KitTextField(
-            fieldKey: fieldKey,
+            fieldKey: widget.fieldKey,
             controller: controller,
+            focusNode: _focusNode,
             numeric: true,
             bold: true,
             alignRight: false,
             onChanged: (text) {
-              final parsed = MoneyUtils.stringToMilliunits(text.trim());
+              var current = text;
+              if (RegExp(r'^0+\d').hasMatch(current)) {
+                current = current.replaceFirst(RegExp(r'^0+'), '');
+                if (current.isEmpty) current = '0';
+                controller.value = TextEditingValue(
+                  text: current,
+                  selection: TextSelection.collapsed(offset: current.length),
+                );
+              }
+              final parsed = MoneyUtils.stringToMilliunits(current.trim());
               if (parsed == null) return;
               if (parsed > max || parsed < min) {
                 _set(parsed);
                 return;
               }
-              onChanged(parsed);
+              widget.onChanged(parsed);
             },
           ),
         ),
@@ -466,14 +510,19 @@ class SummaryRow extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              softWrap: true,
-              style: AppDesign.data(
-                fontSize: big ? 24 : 13.5,
-                weight: big || bold ? FontWeight.w700 : FontWeight.w600,
-                color: color,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                softWrap: false,
+                maxLines: 1,
+                style: AppDesign.data(
+                  fontSize: big ? 24 : 13.5,
+                  weight: big || bold ? FontWeight.w700 : FontWeight.w600,
+                  color: color,
+                ),
               ),
             ),
           ),

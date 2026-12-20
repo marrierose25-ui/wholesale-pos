@@ -2,7 +2,7 @@
 ///
 /// An independent feature: a picklist is created against a customer name and
 /// its line items are ticked up as warehouse workers take stock. It never
-/// touches Sales, Shifts, or Finance — the money and drawer logic are untouched
+/// touches Sales, Shifts, or money — the money and drawer logic are untouched
 /// by design. `status` and the item quantities change over time, so the row is
 /// mutable and carries `updatedAt`, the stamp the sync compares newest-wins.
 class Picklist {

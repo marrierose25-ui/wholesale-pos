@@ -982,6 +982,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         repo.profitByDay(
           from: range.start,
           to: range.end,
+          productId: _product.id,
           userId: widget.currentUser?.id,
         ),
         repo.itemProfit(
@@ -989,6 +990,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           to: range.end,
           limit: 1,
           sort: ItemProfitSort.profit,
+          productId: _product.id,
           userId: widget.currentUser?.id,
         ),
       ]);
@@ -1177,7 +1179,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   );
 
   String _formatPrice(int minorUnits) {
-    return 'Birr ${MoneyUtils.minorUnitsToString(minorUnits)}';
+    return formatMoney(minorUnits);
   }
 }
 

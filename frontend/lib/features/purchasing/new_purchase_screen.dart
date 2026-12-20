@@ -32,6 +32,12 @@ class NewPurchaseScreen extends StatefulWidget {
   /// nudge sync. The screen pops `true` on success regardless.
   final VoidCallback? onDataChanged;
 
+  /// Round 4 G1: when given, the form edits THIS purchase instead of
+  /// posting a new one — title "Edit purchase", save button "Save
+  /// changes", lines prefilled, save through [DirectPurchaseRepository
+  /// .editPurchase] (expectedEditCount rides on [editing.editCount]).
+  final DirectPurchase? editing;
+
   const NewPurchaseScreen({
     super.key,
     required this.productRepository,
@@ -39,6 +45,7 @@ class NewPurchaseScreen extends StatefulWidget {
     required this.repository,
     required this.userId,
     this.onDataChanged,
+    this.editing,
   });
 
   @override
@@ -118,11 +125,15 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
   /// while pending state is unknown.
   bool _recoveryFailed = false;
 
+  bool get _editing => widget.editing != null;
+
   @override
   void initState() {
     super.initState();
     _loadCatalogues();
-    _recoverPending();
+    // An edit rewrites an existing purchase through editPurchase — there is
+    // no new durable intent to recover.
+    if (!_editing) _recoverPending();
   }
 
   @override
@@ -146,6 +157,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
         _stores = results[1] as List<Store>;
         _loading = false;
       });
+      if (_editing) _prefillEditing();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -153,6 +165,46 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
         _loading = false;
       });
     }
+  }
+
+  /// G1 edit mode: prefill the store, notes and item rows from the purchase
+  /// being corrected. Each line's billed unit is resolved back to its
+  /// chain index; a line whose product left the catalogue is dropped (the
+  /// repository refuses the edit for unknown products anyway).
+  void _prefillEditing() {
+    final editing = widget.editing!;
+    final store = _stores.where((s) => s.id == editing.storeId).firstOrNull;
+    final byId = {for (final p in _products) p.id: p};
+    final prefilled = <_PurchaseLine>[];
+    for (final line in editing.lines) {
+      final product = byId[line.productId];
+      if (product == null) continue;
+      final row = _PurchaseLine()
+        ..product = product
+        ..quantity.text = MoneyUtils.milliunitsToString(line.quantityMilliunits)
+        ..price.text = MoneyUtils.minorUnitsToString(line.unitCostMinorUnits)
+        ..priceEdited = true;
+      final factor = line.unitFactorMilliunits;
+      for (var i = 0; i <= product.packUnits.length; i++) {
+        if (factor == null || product.unitFactorMilliunitsAt(i) == factor) {
+          row.billedUnitIndex = i;
+          break;
+        }
+      }
+      prefilled.add(row);
+    }
+    setState(() {
+      _store = store ?? _stores.firstOrNull;
+      _notesController.text = (editing.notes ?? '').trim();
+      if (prefilled.isNotEmpty) {
+        for (final l in _lines) {
+          l.dispose();
+        }
+        _lines
+          ..clear()
+          ..addAll(prefilled);
+      }
+    });
   }
 
   /// Restart-safe recovery, identical to the retired three-step flow: every
@@ -382,6 +434,40 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       _error = null;
     });
     try {
+      if (_editing) {
+        // Round 4 G1: the correction commits in one transaction on the
+        // repository — stock deltas, average cost, replaced lines, the
+        // revision and the workers' pay adjustment.
+        await widget.repository.editPurchase(
+          purchaseId: widget.editing!.id,
+          lines: [
+            for (final l in review.lines)
+              DirectPurchaseLineInput(
+                productId: l.row.productId!,
+                quantityMilliunits: l.quantityMilliunits,
+                unitCostMinorUnits: l.unitCostMinorUnits,
+                unitFactorMilliunits: l.unitFactorMilliunits,
+              ),
+          ],
+          storeId: store.id,
+          notes: notes.isEmpty ? null : notes,
+          expectedEditCount: widget.editing!.editCount,
+          userId: widget.userId,
+        );
+        widget.onDataChanged?.call();
+        if (mounted) {
+          await showResult(
+            context,
+            ok: true,
+            title: 'Purchase updated',
+            detail: '${review.lines.length} item'
+                '${review.lines.length == 1 ? '' : 's'} · '
+                '${MoneyUtils.formatBr(review.lines.fold<int>(0, (s, l) => s + l.totalMinorUnits))}',
+          );
+        }
+        if (mounted) Navigator.of(context).pop(true);
+        return;
+      }
       await widget.repository.createPurchase(
         storeId: store.id,
         paymentMethod: paymentMethod,
@@ -456,7 +542,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     return SizedBox(
       width: double.infinity,
       child: AppTopBar(
-        title: 'New Purchase',
+        title: _editing ? 'Edit purchase' : 'New Purchase',
         onBack: () {
           if (_busy) return;
           Navigator.of(context).maybePop();
@@ -614,7 +700,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
 
   Widget _postButton() => BusyButton(
     key: const ValueKey('purchase_post'),
-    label: 'Post purchase',
+    label: _editing ? 'Save changes' : 'Post purchase',
     big: true,
     onPressed: _canPost ? _post : null,
   );

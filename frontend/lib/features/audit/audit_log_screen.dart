@@ -49,7 +49,7 @@ _AuditCategory _categoryFor(String action) {
   if (action.startsWith('CASH_') ||
       action.startsWith('CREDIT_') ||
       action.startsWith('SHIFT_') ||
-      action.startsWith('FINANCE_')) {
+      action.startsWith('SHIFT_')) {
     return _AuditCategory.money;
   }
   if (action.startsWith('USER_') ||
@@ -62,9 +62,30 @@ _AuditCategory _categoryFor(String action) {
   return _AuditCategory.settings;
 }
 
+/// J1: old rows carry raw ids; show `#` + the first 6 characters upper-case.
+final _auditUuid = RegExp(
+  '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
+  caseSensitive: false,
+);
+
+String _scrubAuditIds(String text) => text.replaceAllMapped(
+  _auditUuid,
+  (m) => '#${m.group(0)!.substring(0, 6).toUpperCase()}',
+);
+
 /// Plain-language description of an existing audit action code plus its
-/// recorded details. No new logging, only a readable presentation.
+/// recorded details. No new logging, only a readable presentation. When the
+/// details already start with a capital-letter sentence, show them only (no
+/// repeated action prefix).
 String _plainAction(String action, String details) {
+  final trimmed = details.trim();
+  if (trimmed.isNotEmpty && RegExp(r'^[A-Z][a-z]').hasMatch(trimmed)) {
+    return _scrubAuditIds(trimmed);
+  }
+  return _scrubAuditIds(_plainActionLegacy(action, trimmed));
+}
+
+String _plainActionLegacy(String action, String details) {
   final suffix = details.trim().isEmpty ? '' : ' ${details.trim()}';
   switch (action) {
     case 'SALE_COMPLETED':
@@ -428,7 +449,7 @@ Widget _actionChip(String action) {
     return debit ? ('DEBIT', StatusTone.red) : ('CREDIT', StatusTone.green);
   }
   if (a.startsWith('CREDIT_')) return ('CREDIT', StatusTone.green);
-  if (a.startsWith('FINANCE_') || a.startsWith('SHIFT_')) {
+  if (a.startsWith('SHIFT_')) {
     return ('MONEY', StatusTone.green);
   }
   if (a.startsWith('STOCK') ||

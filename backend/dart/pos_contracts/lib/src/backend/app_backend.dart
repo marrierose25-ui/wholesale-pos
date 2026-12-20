@@ -1,7 +1,6 @@
 import 'package:pos_core/inventory.dart';
 
 import '../auth/session_store.dart';
-import '../repositories/finance_repository.dart';
 import '../repositories/inventory_repository.dart';
 import '../repositories/picklist_repository.dart';
 import '../repositories/product_repository.dart';
@@ -19,6 +18,7 @@ import '../repositories/bulk_order_repository.dart';
 import '../repositories/stock_operations_repository.dart';
 import '../repositories/shift_repository.dart';
 import '../repositories/user_repository.dart';
+import '../repositories/workers_pay_repository.dart';
 
 /// The storage + platform seam every shell widget talks to instead of a raw
 /// `Database`.
@@ -60,7 +60,6 @@ abstract class AppBackend {
   ReportingRepository? get reporting => null;
   UserRepository get users;
   ShiftRepository get shifts;
-  FinanceRepository get finance;
 
   /// Warehouse Picklists (Digital Fulfillment). Null by default: the browser
   /// build reads everything through `pos-api`, which has no picklist endpoints,
@@ -101,6 +100,10 @@ abstract class AppBackend {
   /// a backend without the feature exposes no credit UI and loan sales
   /// keep their free-text customer name.
   CreditRepository? get credit => null;
+
+  /// Round 4 H1: the workers' pay ledger. Null by default — a backend
+  /// without the feature exposes no workers'-pay pill in Register.
+  WorkersPayRepository? get workersPay => null;
 
   /// Persists the opaque "stay signed in" session.
   SessionStore get session;

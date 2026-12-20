@@ -30,7 +30,6 @@ const FEATURE_KEYS = new Set([
   "dashboard",
   "pos",
   "register",
-  "finance",
   "warehouse",
   "warehouse_fill",
   "history",
@@ -74,20 +73,6 @@ const ACTION_FEATURES: Record<string, string[]> = {
   close_shift: ["register"],
   add_cash_movement: ["register"],
   shift_summary: ["register"],
-  finance_categories: ["finance"],
-  finance_deleted_categories: ["finance"],
-  finance_summaries: ["finance"],
-  finance_create_category: ["finance"],
-  finance_rename_category: ["finance"],
-  finance_delete_category: ["finance"],
-  finance_restore_category: ["finance"],
-  finance_permanently_delete_category: ["finance"],
-  finance_add_entry: ["finance"],
-  finance_update_entry: ["finance"],
-  finance_mark_completed: ["finance"],
-  finance_delete_entry: ["finance"],
-  finance_search_entries: ["finance"],
-  finance_person_totals: ["finance"],
   list_picklists: ["warehouse", "warehouse_fill"],
   get_picklist_items: ["warehouse", "warehouse_fill"],
   create_picklist: ["warehouse"],
@@ -700,7 +685,7 @@ async function login(db: any, body: any): Promise<Response> {
 
 // --- Actor grants (delegated sync credentials) ------------------------------
 // A device licence proves the DEVICE, never the person. The sync gateway
-// therefore refuses to attribute a staged sale/cash/finance row to a payload
+// therefore refuses to attribute a staged sale/cash row to a payload
 // `cashier_id`/`created_by`. Instead the native client signs in with a
 // password and asks for an opaque grant bound to (tenant, user, device); only
 // its SHA-256 digest is stored. This action is the sole mint.

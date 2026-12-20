@@ -70,7 +70,7 @@ class Shift {
 
 /// One line in the cash-register ledger: money physically entering (DEPOSIT)
 /// or leaving (WITHDRAWAL / EXPENSE) the drawer, on top of sales. Read-only —
-/// rows are created by the register screen and the finance "mark taken" flow.
+/// rows are created by the register screen and the money "mark taken" flow.
 class CashMovement {
   final String id;
   final String shiftId;

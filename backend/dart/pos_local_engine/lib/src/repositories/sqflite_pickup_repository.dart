@@ -82,11 +82,9 @@ class SqflitePickupRepository implements PickupRepository {
   ) async {
     final rows = await txn.rawQuery(
       '''
-      SELECT COALESCE(SUM(pi.pickup_milliunits), 0) AS qty
-      FROM picklist_items pi
-      JOIN picklists p ON p.id = pi.picklist_id
-      WHERE pi.sale_item_id = ? AND pi.deleted_at IS NULL
-        AND p.deleted_at IS NULL AND pi.taken_qty = 0
+      SELECT COALESCE(SUM(pi.pickup_milliunits - CASE WHEN pi.taken_qty >= pi.requested_qty THEN pi.pickup_milliunits ELSE pi.pickup_milliunits * pi.taken_qty / pi.requested_qty END), 0) AS qty
+      FROM picklist_items pi JOIN picklists p ON p.id = pi.picklist_id
+      WHERE pi.sale_item_id = ? AND pi.deleted_at IS NULL AND p.deleted_at IS NULL AND pi.pickup_milliunits > 0 AND pi.requested_qty > 0
       ''',
       [saleItemId],
     );
@@ -178,8 +176,23 @@ class SqflitePickupRepository implements PickupRepository {
   }
 
   @override
-  Future<List<WaitingPickupOrder>> listWaiting({String? search}) async {
+  Future<List<WaitingPickupOrder>> listWaiting({String? search}) =>
+      _loadOrders(search: search, done: false);
+
+  @override
+  Future<List<WaitingPickupOrder>> listDone({String? search}) =>
+      _loadOrders(search: search, done: true);
+
+  /// Shared loader behind [listWaiting] and [listDone] (Round 4 F2). Waiting
+  /// keeps only sales with at least one line still waiting; Done keeps the
+  /// fully resolved collect-later sales of the last 30 days and reports every
+  /// line's final split.
+  Future<List<WaitingPickupOrder>> _loadOrders({
+    String? search,
+    required bool done,
+  }) async {
     final term = search?.trim().toLowerCase() ?? '';
+    final cutoff = DateTime.now().subtract(const Duration(days: 30));
     final sales = await _db.query(
       'sales',
       where: "collect_later = 1 AND status = 'COMPLETED'",
@@ -194,6 +207,23 @@ class SqflitePickupRepository implements PickupRepository {
           !(customer ?? '').toLowerCase().contains(term) &&
           !receipt.toLowerCase().contains(term)) {
         continue;
+      }
+      if (done) {
+        final created = DateTime.parse(sale['created_at'] as String);
+        if (created.isBefore(cutoff)) continue;
+      }
+      String? phone;
+      final customerId = sale['customer_id'] as String?;
+      if (customerId != null && customerId.isNotEmpty) {
+        final customerRows = await _db.query(
+          'pos_customers',
+          columns: ['phone'],
+          where: 'id = ? AND deleted_at IS NULL',
+          whereArgs: [customerId],
+          limit: 1,
+        );
+        phone = (customerRows.firstOrNull?['phone'] as String?)?.trim();
+        if (phone != null && phone.isEmpty) phone = null;
       }
       final totals = await _pickupTotals(_db, saleId);
       final items = await _db.query(
@@ -220,6 +250,7 @@ class SqflitePickupRepository implements PickupRepository {
               _int(byId[i]['line_total_minor_units']) - discountShares[i],
       };
       final lines = <WaitingPickupLine>[];
+      var waitingCount = 0;
       for (final item in items) {
         final itemId = item['id'] as String;
         final ordered = CollectLaterMath.lineOutMilliunits(
@@ -233,8 +264,9 @@ class SqflitePickupRepository implements PickupRepository {
           collectedMilliunits: collected,
           cancelledMilliunits: cancelled,
         );
-        if (waiting <= 0) continue;
-        final atWarehouse = await _atWarehouseMilliunits(_db, itemId);
+        if (waiting > 0) waitingCount++;
+        if (done ? waiting > 0 : waiting <= 0) continue;
+        final atWarehouse = waiting <= 0 ? 0 : await _atWarehouseMilliunits(_db, itemId);
         lines.add(WaitingPickupLine(
           saleItemId: itemId,
           productName: item['product_name_snapshot'] as String,
@@ -247,15 +279,40 @@ class SqflitePickupRepository implements PickupRepository {
           revenueMinorUnits: revenueByItemId[itemId] ?? 0,
         ));
       }
-      if (lines.isEmpty) continue;
+      // Waiting needs something still open; Done needs nothing left waiting.
+      if (done ? waitingCount > 0 : lines.isEmpty) continue;
+      // F3: the sale's stock store decides the detail screen's default
+      // action — the first non-null stock store across the sale's items.
+      String? saleStoreId;
+      for (final item in items) {
+        final sid = (item['stock_store_id'] as String?)?.trim();
+        if (sid != null && sid.isNotEmpty) {
+          saleStoreId = sid;
+          break;
+        }
+      }
+      var fromWarehouseStore = false;
+      if (saleStoreId != null) {
+        final storeRows = await _db.query(
+          'stores',
+          columns: ['auto_picklist'],
+          where: 'id = ? AND deleted_at IS NULL',
+          whereArgs: [saleStoreId],
+          limit: 1,
+        );
+        fromWarehouseStore = _int(storeRows.firstOrNull?['auto_picklist']) == 1;
+      }
       result.add(WaitingPickupOrder(
         saleId: saleId,
         receiptNumber: receipt,
         customerName: customer ?? 'Walk-in customer',
-        customerId: sale['customer_id'] as String?,
+        customerId: customerId,
+        customerPhone: phone,
+        saleStoreId: saleStoreId,
+        saleFromWarehouseStore: fromWarehouseStore,
         saleDate: DateTime.parse(sale['created_at'] as String),
         lines: lines,
-        waitingItemCount: lines.length,
+        waitingItemCount: done ? 0 : waitingCount,
       ));
     }
     return result;

@@ -683,3 +683,51 @@ export async function lastPurchaseCost(db: any, ctx: Ctx, body: any) {
     : Number(data);
   return json({ ok: true, cost_mm: costMm });
 }
+
+// --------------------------------------------------------- purchase edit --
+
+// Round 4 G1: correct a mis-entered purchase. The whole request body IS the
+// device-computed payload (revision id generated on the device, the new
+// lines with their new ids, the target store, the revision the device
+// computed) and public.pos_purchase_edit_core owns every check and write —
+// stale-edit guard, idempotent replay, stock deltas, average cost, line
+// replacement, the workers' pay adjustment and the audit row. This handler
+// only forwards the verified tenant and actor.
+export async function editPurchase(db: any, ctx: Ctx, body: any) {
+  const payload = body != null && typeof body === "object" ? body : {};
+  if (!str(payload.revision_id) || !str(payload.purchase_id)) {
+    return json({ ok: false, error: "Incomplete purchase edit." }, 400);
+  }
+  const { data, error } = await db.rpc("pos_purchase_edit_core", {
+    p_customer: ctx.customerId,
+    p_user: ctx.userId,
+    p_payload: payload,
+  });
+  if (error) return failure(error.message);
+  const res = typeof data === "string" ? JSON.parse(data) : (data ?? {});
+  return json({
+    ok: true,
+    revision_id: res.revision_id ?? null,
+    replay: res.replay === true,
+  });
+}
+
+// Round 4 G1 "Changes" tab: the purchase-edit revisions of one purchase,
+// oldest first. Read-only display rows — a plain scoped select, no money
+// or quantity math here.
+export async function listPurchaseRevisions(db: any, ctx: Ctx, body: any) {
+  const purchaseId = str(body.purchase_id);
+  if (!purchaseId) {
+    return json({ ok: false, error: "purchase_id is required." }, 400);
+  }
+  const { data, error } = await db.from("purchase_revisions")
+    .select(
+      "id, purchase_id, revision_no, old_lines_json, new_lines_json, " +
+        "old_store_id, new_store_id, edited_by, created_at",
+    )
+    .eq("customer_id", ctx.customerId)
+    .eq("purchase_id", purchaseId)
+    .order("revision_no", { ascending: true });
+  if (error) throw new Error(error.message);
+  return json({ ok: true, revisions: data ?? [] });
+}

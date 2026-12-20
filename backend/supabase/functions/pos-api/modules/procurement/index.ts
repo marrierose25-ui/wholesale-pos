@@ -1,6 +1,7 @@
 export {
   cancelPurchaseOrder,
   createDirectPurchase,
+  editPurchase,
   getDirectPurchase,
   getPurchaseOrder,
   getSupplier,
@@ -8,6 +9,7 @@ export {
   listDirectPurchases,
   listPurchaseOrders,
   listPurchaseReceipts,
+  listPurchaseRevisions,
   listSuppliers,
   postPurchaseReceipt,
   savePurchaseOrder,

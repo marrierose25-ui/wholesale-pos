@@ -148,6 +148,15 @@ void main() {
         );
         await tester.pump();
 
+        // Pick Walk-in customer (Round 4: no default).
+        await tester.enterText(
+          find.byKey(const Key('customer_search_field')),
+          'Walk-in',
+        );
+        await pumpFrames(tester, 5);
+        await tester.tap(find.text('Walk-in Customer').last);
+        await pumpFrames(tester, 5);
+
         // Step 1 -> step 2: payment and note live on the second screen.
         await tester.tap(find.text('Next: payment').last);
         await pumpFrames(tester, 5);

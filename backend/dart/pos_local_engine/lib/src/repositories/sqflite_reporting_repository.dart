@@ -39,10 +39,9 @@ class SqfliteReportingRepository implements ReportingRepository {
       '''
       SELECT substr(created_at, 1, 10) AS day,
         COUNT(*) AS count,
-        COALESCE(SUM($_collectedSql), 0) AS total
+        COALESCE(SUM(sales.total_minor_units), 0) AS total
       FROM sales
       WHERE status = 'COMPLETED'
-        AND payment_method <> 'LOAN'
         AND ${notDemoOperator('cashier_id')}
         AND created_at >= ? AND created_at < ?
       GROUP BY day
@@ -74,7 +73,7 @@ class SqfliteReportingRepository implements ReportingRepository {
     // fallback for pre-v35 sales).
     final revenueRow = await _db.rawQuery('''
       SELECT COUNT(*) AS count,
-             COALESCE(SUM($_collectedSql), 0) AS total
+             COALESCE(SUM(sales.total_minor_units), 0) AS total
       FROM sales
       WHERE $completed
     ''', rangeArgs);
@@ -321,6 +320,7 @@ class SqfliteReportingRepository implements ReportingRepository {
   Future<List<DailyProfit>> profitByDay({
     required DateTime from,
     required DateTime to,
+    String? productId,
     String? userId,
   }) async {
     await _requireProfitReports(userId);
@@ -328,13 +328,18 @@ class SqfliteReportingRepository implements ReportingRepository {
     final lines = await _revenueLines(
       from: from,
       to: to,
+      productId: productId,
       trackingStartedAt: tracking,
     );
     final dayTotals = <DateTime, _ProfitTotals>{};
     for (final line in lines) {
       (dayTotals[line.day] ??= _ProfitTotals()).add(line);
     }
-    final lossesByDay = await _stockLossByDay(from: from, to: to);
+    final lossesByDay = await _stockLossByDay(
+      from: from,
+      to: to,
+      productId: productId,
+    );
     final days = {...dayTotals.keys, ...lossesByDay.keys}.toList()
       ..sort((a, b) => a.compareTo(b));
     return [
@@ -354,6 +359,7 @@ class SqfliteReportingRepository implements ReportingRepository {
     required DateTime to,
     required int limit,
     required ItemProfitSort sort,
+    String? productId,
     String? userId,
   }) async {
     await _requireProfitReports(userId);
@@ -361,6 +367,7 @@ class SqfliteReportingRepository implements ReportingRepository {
     final lines = await _revenueLines(
       from: from,
       to: to,
+      productId: productId,
       trackingStartedAt: tracking,
     );
     final byProduct = <String, _ItemAccumulator>{};
@@ -708,8 +715,13 @@ class SqfliteReportingRepository implements ReportingRepository {
   Future<Map<DateTime, int>> _stockLossByDay({
     required DateTime from,
     required DateTime to,
+    String? productId,
   }) async {
-    final movements = await _stockLossMovements(from: from, to: to);
+    final movements = await _stockLossMovements(
+      from: from,
+      to: to,
+      productId: productId,
+    );
     final byDay = <DateTime, int>{};
     for (final movement in movements) {
       final day = DateTime(

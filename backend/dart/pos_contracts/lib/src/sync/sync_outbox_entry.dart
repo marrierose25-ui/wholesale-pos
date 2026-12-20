@@ -72,7 +72,7 @@ class SyncOutboxEntry {
 ///     only. The gateway stages each entity once and `pos_sync_apply` replays
 ///     it through the same RPCs the tills call, so a device can never restate
 ///     money it has already booked.
-///   * **Master data** ([user], [product], [financeCategory], [financeEntry])
+///   * **Master data** ([user], [product], [productCategory])
 ///     is mutable: a rename, a re-ticked permission, a collection marked
 ///     taken. These are re-staged on every change and applied newest-wins, so
 ///     the cloud copy tracks the row instead of freezing at creation.
@@ -83,8 +83,6 @@ abstract final class SyncEntities {
   static const String voidRequest = 'void_request';
   static const String user = 'user';
   static const String product = 'product';
-  static const String financeCategory = 'finance_category';
-  static const String financeEntry = 'finance_entry';
   static const String picklist = 'picklist';
   static const String picklistItem = 'picklist_item';
   static const String store = 'store';
@@ -107,6 +105,20 @@ abstract final class SyncEntities {
   /// operation payload. Never mutable — corrections are new revisions.
   static const String saleEdit = 'sale_edit';
 
+  /// Round 4 G1: an immutable purchase revision behind "Edit purchase".
+  /// Never mutable — corrections are new revisions; the device-generated
+  /// revision id is the idempotent-replay key.
+  static const String purchaseEdit = 'purchase_edit';
+
+  /// Round 4 H1: the append-only workers' pay ledger. Earned = positive,
+  /// paid = negative; the balance is the SUM.
+  static const String workersPayEntry = 'workers_pay_entry';
+
+  /// Round 4 I1: the owner's bulk-order customer list and their fixed
+  /// per-product prices. Mutable master data, owner-only writes.
+  static const String bulkCustomer = 'bulk_customer';
+  static const String bulkCustomerPrice = 'bulk_customer_price';
+
   /// F2 bulk orders. The order itself is mutable (owner edits, check,
   /// release, cancel re-stage newest-wins); takes and payments are
   /// append-only ledger rows like [salePickup].
@@ -122,8 +134,6 @@ abstract final class SyncEntities {
   static const Set<String> mutable = {
     user,
     product,
-    financeCategory,
-    financeEntry,
     // A picklist's status and its items' taken quantities change over time as
     // warehouse workers tick stock off, so both are re-staged on every edit.
     picklist,
@@ -151,6 +161,9 @@ abstract final class SyncEntities {
     // A bulk order's lines, prices and check/release/cancel stamps change
     // in place; the newest payload wins.
     bulkOrder,
+    // The bulk-order list and its price list are edited in place.
+    bulkCustomer,
+    bulkCustomerPrice,
     // The owner edits the shop header in place; newest payload wins.
     shopProfile,
   };
@@ -164,8 +177,6 @@ abstract final class SyncEntities {
     voidRequest: 'void_request',
     user: 'user',
     product: 'product',
-    financeCategory: 'finance_category',
-    financeEntry: 'finance_entry',
     picklist: 'picklist',
     picklistItem: 'picklist_item',
     store: 'store',
@@ -184,6 +195,10 @@ abstract final class SyncEntities {
     bulkOrderTake: 'bulk_order_take',
     bulkOrderPayment: 'bulk_order_payment',
     shopProfile: 'shop_profile',
+    purchaseEdit: 'purchase_edit',
+    workersPayEntry: 'workers_pay_entry',
+    bulkCustomer: 'bulk_customer',
+    bulkCustomerPrice: 'bulk_customer_price',
   };
 }
 

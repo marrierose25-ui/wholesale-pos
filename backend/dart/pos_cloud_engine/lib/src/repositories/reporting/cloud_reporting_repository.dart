@@ -130,11 +130,13 @@ class CloudReportingRepository implements ReportingRepository {
   Future<List<DailyProfit>> profitByDay({
     required DateTime from,
     required DateTime to,
+    String? productId,
     String? userId,
   }) async {
     final json = await _api.call('report_profit_by_day', {
       'period_start': isoInstant(from),
       'period_end': isoInstant(to),
+      if (productId != null) 'product_id': productId,
     });
     final days = json['days'];
     if (days is! List) return const [];
@@ -150,6 +152,7 @@ class CloudReportingRepository implements ReportingRepository {
     required DateTime to,
     required int limit,
     required ItemProfitSort sort,
+    String? productId,
     String? userId,
   }) async {
     final json = await _api.call('report_item_profit', {
@@ -157,6 +160,7 @@ class CloudReportingRepository implements ReportingRepository {
       'period_end': isoInstant(to),
       'limit': limit,
       'sort': sort.wireName,
+      if (productId != null) 'product_id': productId,
     });
     final items = json['items'];
     if (items is! List) return const [];

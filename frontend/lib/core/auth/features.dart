@@ -51,7 +51,6 @@ const List<FeatureDef> kFeatures = [
   FeatureDef('register', 'Register', CupertinoIcons.creditcard),
   // Tickable, but deliberately absent from [kDefaultStaffPermissions]: the
   // owner hands out this area one account at a time, never as a default.
-  FeatureDef('finance', 'Money Tracking', CupertinoIcons.money_dollar_circle),
   // Independent fulfillment feature (Warehouse Picklists). Ticked per account
   // like any other staff surface; deliberately not a default, so an upgrade
   // never hands a cashier a tab they did not have before.
@@ -83,7 +82,7 @@ const List<FeatureDef> kFeatures = [
   FeatureDef('bulk_orders', 'Bulk orders', CupertinoIcons.doc_text),
   FeatureDef(
     'bulk_orders_take',
-    'Bulk orders: mark taken',
+    'Give bulk orders',
     CupertinoIcons.checkmark_square,
   ),
 ];

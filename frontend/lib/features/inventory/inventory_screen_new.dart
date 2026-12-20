@@ -9,6 +9,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/reporting.dart';
 
 import '../../core/auth/features.dart';
+import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
@@ -64,7 +65,13 @@ class InventoryScreen extends StatefulWidget {
   State<InventoryScreen> createState() => InventoryScreenState();
 }
 
-class InventoryScreenState extends State<InventoryScreen> {
+class InventoryScreenState extends State<InventoryScreen>
+    with RefreshableTab<InventoryScreen> {
+  @override
+  void refreshTab() {
+    refresh(silent: true);
+  }
+
   /// Null means "All stores".
   String? _storeFilter;
 
@@ -890,7 +897,25 @@ class InventoryScreenState extends State<InventoryScreen> {
         fontFamily: AppDesign.fontBody,
       ),
     );
-    final name = LineItemCell(product.name, sub: sub);
+    final name = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (low)
+          Semantics(
+            label: 'Low stock',
+            child: Container(
+              width: 8,
+              height: 8,
+              margin: const EdgeInsets.only(top: 6, right: 6),
+              decoration: BoxDecoration(
+                color: AppDesign.danger,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+        Expanded(child: LineItemCell(product.name, sub: sub)),
+      ],
+    );
     final radius = firstOnPhone
         ? const BorderRadius.vertical(
             top: Radius.circular(AppDesign.cardRadius),

@@ -328,11 +328,6 @@ const Map<String, String> _exactMessages = {
   'Only a draft stocktake can be cancelled.':
       'Only a draft stocktake can be cancelled.',
 
-  // ---- Finance / money tracking ----------------------------------------
-  'Only an active account can access financial records.':
-      'Your account cannot access Money Tracking.',
-  'This account does not have Money Tracking access.':
-      'Your account does not have access to Money Tracking.',
   'A name is required.': 'Enter a name.',
   'Person not found.': 'That person could not be found.',
   'Person is already in the recycle bin.':

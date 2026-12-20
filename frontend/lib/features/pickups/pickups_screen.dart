@@ -5,6 +5,8 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/feedback/feedback.dart';
+import '../../core/history/history.dart';
+import '../../core/shell/refreshable_tab.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
 import '../../core/printing/templates/pickup_slip_print.dart';
@@ -26,9 +28,12 @@ typedef PickupSwapLauncher = Future<void> Function(
 
 String _q(int milli) => MoneyUtils.milliunitsToString(milli);
 
-/// Pickups (Round 3, D6, mockup 05). Wide screens: customer list on the
-/// left, the selected sale on the right. Phones: the list, then the sale.
-/// Hand over starts at 0 on every row; send / cancel / swap live under ⋮.
+/// Pickups (Round 3, D6; Round 4, F2): a history list. Pills "Waiting (n)" /
+/// "Done" over history-style cards — customer + phone, receipt no on the
+/// right, sale date, the first two "item · qty waiting" lines and an amber
+/// "n items waiting" chip. Tap pushes the detail: the lines with "Hand over
+/// now" steppers starting at 0, the history card and the actions. "Done"
+/// lists sales with nothing waiting in the last 30 days (read-only detail).
 class PickupsScreen extends StatefulWidget {
   final PickupRepository repository;
   final User currentUser;
@@ -49,11 +54,17 @@ class PickupsScreen extends StatefulWidget {
   State<PickupsScreen> createState() => _PickupsScreenState();
 }
 
-class _PickupsScreenState extends State<PickupsScreen> {
+class _PickupsScreenState extends State<PickupsScreen>
+    with RefreshableTab<PickupsScreen> {
+  @override
+  void refreshTab() {
+    _load();
+  }
+
   final _search = TextEditingController();
-  List<WaitingPickupOrder> _orders = const [];
-  String? _selectedId;
-  int _filter = 0;
+  List<WaitingPickupOrder> _waiting = const [];
+  List<WaitingPickupOrder> _done = const [];
+  int _tab = 0;
   bool _loading = true;
   String? _error;
 
@@ -70,18 +81,14 @@ class _PickupsScreenState extends State<PickupsScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = _orders.isEmpty);
+    setState(() => _loading = _waiting.isEmpty && _done.isEmpty);
     try {
       final orders = await widget.repository.listWaiting();
       if (!mounted) return;
       setState(() {
-        _orders = orders;
+        _waiting = orders;
         _loading = false;
         _error = null;
-        if (_selectedId != null &&
-            !orders.any((o) => o.saleId == _selectedId)) {
-          _selectedId = null;
-        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -90,46 +97,53 @@ class _PickupsScreenState extends State<PickupsScreen> {
         _error = friendlyError(e);
       });
     }
+    // The Done list is a convenience on top of the waiting queue; a failure
+    // never blocks the waiting list.
+    try {
+      final done = await widget.repository.listDone();
+      if (!mounted) return;
+      setState(() => _done = done);
+    } catch (_) {
+      // Keep the previous Done list; the next pull corrects it.
+    }
   }
 
-  void _changed() {
-    widget.onDataChanged?.call();
-    _load();
-  }
-
-  bool _hasHere(WaitingPickupOrder o) =>
-      o.lines.any((l) => l.freeMilliunits > 0);
-
-  bool _hasWarehouse(WaitingPickupOrder o) =>
-      o.lines.any((l) => l.atWarehouseMilliunits > 0);
-
-  List<WaitingPickupOrder> get _visible {
+  List<WaitingPickupOrder> _filtered(List<WaitingPickupOrder> orders) {
     final q = _search.text.trim().toLowerCase();
+    if (q.isEmpty) return orders;
     return [
-      for (final o in _orders)
-        if ((q.isEmpty ||
-                o.customerName.toLowerCase().contains(q) ||
-                o.receiptNumber.toLowerCase().contains(q) ||
-                o.lines.any((l) => l.productName.toLowerCase().contains(q))) &&
-            (_filter == 0 ||
-                (_filter == 1 && _hasHere(o)) ||
-                (_filter == 2 && _hasWarehouse(o))))
+      for (final o in orders)
+        if (o.customerName.toLowerCase().contains(q) ||
+            o.customerPhone?.toLowerCase().contains(q) == true ||
+            o.receiptNumber.toLowerCase().contains(q) ||
+            o.lines.any((l) => l.productName.toLowerCase().contains(q)))
           o,
     ];
   }
 
-  Future<void> _openOnPhone(WaitingPickupOrder o) async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => PickupDetailScreen(
-          order: o,
-          repository: widget.repository,
-          currentUser: widget.currentUser,
-          swapLauncher: widget.swapLauncher,
-          onChanged: widget.onDataChanged,
+  Future<void> _open(WaitingPickupOrder o, {required bool readOnly}) async {
+    if (readOnly) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => _DonePickupDetail(
+            order: o,
+            repository: widget.repository,
+          ),
         ),
-      ),
-    );
+      );
+    } else {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => PickupDetailScreen(
+            order: o,
+            repository: widget.repository,
+            currentUser: widget.currentUser,
+            swapLauncher: widget.swapLauncher,
+            onChanged: widget.onDataChanged,
+          ),
+        ),
+      );
+    }
     if (mounted) await _load();
   }
 
@@ -143,120 +157,168 @@ class _PickupsScreenState extends State<PickupsScreen> {
         chips: [
           if (!_loading)
             StatusChip(
-              '${_orders.length} waiting',
-              tone: _orders.isEmpty ? StatusTone.grey : StatusTone.amber,
+              '${_waiting.length} waiting',
+              tone: _waiting.isEmpty ? StatusTone.grey : StatusTone.amber,
             ),
         ],
       ),
-      body: AppBackground(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            if (_loading) {
-              return const Center(child: CupertinoActivityIndicator());
-            }
-            if (_error != null) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppDesign.textSecondary,
-                          fontSize: 14,
-                          fontFamily: AppDesign.fontBody,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      BusyButton(
-                        label: 'Try again',
-                        style: BusyButtonStyle.outline,
-                        onPressed: _load,
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }
-            final wide = constraints.maxWidth >= 900;
-            final visible = _visible;
-            final list = _list(visible, wide);
-            if (!wide) return list;
-            final selected =
-                visible.where((o) => o.saleId == _selectedId).firstOrNull ??
-                visible.firstOrNull;
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(width: 370, child: list),
-                Expanded(
-                  child: selected == null
-                      ? const EmptyState('Pick a customer on the left')
-                      : PickupDetailPanel(
-                          key: ValueKey(_orderKey(selected)),
-                          order: selected,
-                          repository: widget.repository,
-                          currentUser: widget.currentUser,
-                          swapLauncher: widget.swapLauncher,
-                          onChanged: _changed,
-                        ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+      body: AppBackground(child: _body()),
     );
   }
 
-  Widget _list(List<WaitingPickupOrder> visible, bool wide) {
-    final here = _orders.where(_hasHere).length;
-    final warehouse = _orders.where(_hasWarehouse).length;
+  Widget _body() {
+    if (_loading) return const Center(child: CupertinoActivityIndicator());
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppDesign.textSecondary,
+                  fontSize: 14,
+                  fontFamily: AppDesign.fontBody,
+                ),
+              ),
+              const SizedBox(height: 12),
+              BusyButton(
+                label: 'Try again',
+                style: BusyButtonStyle.outline,
+                onPressed: _load,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final orders = _filtered(_tab == 0 ? _waiting : _done);
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(wide ? 20 : 12, 16, wide ? 10 : 12, 28),
+        padding: const EdgeInsets.fromLTRB(12, 16, 12, 28),
         children: [
-          SearchBox(
-            controller: _search,
-            hint: 'Search customer, receipt or item',
-            onChanged: (_) => setState(() {}),
-            onClear: () => setState(_search.clear),
-          ),
-          const SizedBox(height: 10),
-          AppPillBar(
-            items: [
-              AppPillItem('All', count: _orders.length),
-              AppPillItem('Waiting here', count: here),
-              AppPillItem('At warehouse', count: warehouse),
-            ],
-            selectedIndex: _filter,
-            onSelect: (i) => setState(() => _filter = i),
-            padding: EdgeInsets.zero,
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SearchBox(
+                      controller: _search,
+                      hint: 'Search customer, receipt or item',
+                      onChanged: (_) => setState(() {}),
+                      onClear: () => setState(_search.clear),
+                    ),
+                    const SizedBox(height: 10),
+                    AppPillBar(
+                      items: [
+                        AppPillItem('Waiting', count: _waiting.length),
+                        AppPillItem('Done', count: _done.length),
+                      ],
+                      selectedIndex: _tab,
+                      onSelect: (i) => setState(() => _tab = i),
+                      padding: EdgeInsets.zero,
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
           const SizedBox(height: 12),
-          if (visible.isEmpty)
-            const SizedBox(
+          if (orders.isEmpty)
+            SizedBox(
               height: 180,
-              child: EmptyState('No customers waiting to collect'),
+              child: EmptyState(
+                _tab == 0
+                    ? 'No customers waiting to collect'
+                    : 'Nothing collected in the last 30 days',
+              ),
             ),
-          for (final o in visible) ...[
-            _PickupCard(
-              order: o,
-              selected:
-                  wide && o.saleId == (_selectedId ?? visible.first.saleId),
-              onTap: () => wide
-                  ? setState(() => _selectedId = o.saleId)
-                  : _openOnPhone(o),
+          for (final o in orders)
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: HistoryCard(
+                    key: ValueKey('pickup_${o.saleId}'),
+                    entry: _tab == 0 ? _waitingEntry(o) : _doneEntry(o),
+                    onTap: () => _open(o, readOnly: _tab == 1),
+                  ),
+                ),
+              ),
             ),
-            const SizedBox(height: 10),
-          ],
         ],
       ),
+    );
+  }
+
+  HistoryEntry _waitingEntry(WaitingPickupOrder o) {
+    final time = toAddisAbabaTime(o.saleDate);
+    final waitingLines = [
+      for (final l in o.lines) if (l.waitingMilliunits > 0) l,
+    ];
+    return HistoryEntry(
+      id: o.saleId,
+      partyName: o.customerName,
+      partyInitial: o.customerName.characters.first.toUpperCase(),
+      partySub: o.customerPhone ?? '',
+      docNo: o.receiptNumber,
+      time: time,
+      lines: [
+        for (final l in waitingLines)
+          HistoryLine(
+            label: l.productName,
+            qtyText: '${_q(l.waitingMilliunits)} waiting',
+          ),
+      ],
+      chips: [
+        StatusChipData(
+          '${waitingLines.length} items waiting',
+          tone: StatusTone.amber,
+        ),
+      ],
+      searchText: [
+        o.customerName,
+        o.customerPhone ?? '',
+        o.receiptNumber,
+        for (final l in o.lines) l.productName,
+      ].join(' ').toLowerCase(),
+      day: DateTime(time.year, time.month, time.day),
+    );
+  }
+
+  HistoryEntry _doneEntry(WaitingPickupOrder o) {
+    final time = toAddisAbabaTime(o.saleDate);
+    return HistoryEntry(
+      id: o.saleId,
+      partyName: o.customerName,
+      partyInitial: o.customerName.characters.first.toUpperCase(),
+      partySub: o.customerPhone ?? '',
+      docNo: o.receiptNumber,
+      time: time,
+      lines: [
+        for (final l in o.lines)
+          HistoryLine(
+            label: l.productName,
+            qtyText: '${_q(l.collectedMilliunits)} collected',
+          ),
+      ],
+      chips: [const StatusChipData('Done', tone: StatusTone.green)],
+      searchText: [
+        o.customerName,
+        o.customerPhone ?? '',
+        o.receiptNumber,
+        for (final l in o.lines) l.productName,
+      ].join(' ').toLowerCase(),
+      day: DateTime(time.year, time.month, time.day),
     );
   }
 }
@@ -268,106 +330,8 @@ String _orderKey(WaitingPickupOrder o) => [
         '${l.waitingMilliunits}/${l.atWarehouseMilliunits}',
 ].join('|');
 
-class _PickupCard extends StatelessWidget {
-  final WaitingPickupOrder order;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _PickupCard({
-    required this.order,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final chips = <StatusChipData>[
-      for (final l in order.lines) ...[
-        if (l.freeMilliunits > 0)
-          StatusChipData(
-            '${l.productName} ${_q(l.freeMilliunits)} waiting',
-            tone: StatusTone.amber,
-          ),
-        if (l.atWarehouseMilliunits > 0)
-          StatusChipData(
-            '${l.productName} ${_q(l.atWarehouseMilliunits)} at warehouse',
-            tone: StatusTone.blue,
-          ),
-      ],
-    ];
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        key: ValueKey('pickup_${order.saleId}'),
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppDesign.cardRadius),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: AppDesign.card,
-            borderRadius: BorderRadius.circular(AppDesign.cardRadius),
-            border: Border.all(
-              color: selected ? AppDesign.primary : AppDesign.cardBorder,
-              width: selected ? 1.6 : 1,
-            ),
-            boxShadow: AppDesign.softCardShadow,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      order.customerName,
-                      softWrap: true,
-                      style: TextStyle(
-                        color: AppDesign.textStrong,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        fontFamily: AppDesign.fontBody,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    order.receiptNumber,
-                    style: AppDesign.data(
-                      fontSize: 12,
-                      weight: FontWeight.w600,
-                      color: AppDesign.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(
-                formatAddisDateTime(order.saleDate),
-                style: TextStyle(
-                  color: AppDesign.textMuted,
-                  fontSize: 12,
-                  fontFamily: AppDesign.fontBody,
-                ),
-              ),
-              if (chips.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [for (final c in chips) StatusChip.fromData(c)],
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Phone: one sale as its own screen. Reloads the order after each change
-/// and closes when nothing is left waiting.
+/// Phone / pushed detail of one waiting sale. Reloads the order after each
+/// change and closes when nothing is left waiting.
 class PickupDetailScreen extends StatefulWidget {
   final WaitingPickupOrder order;
   final PickupRepository repository;
@@ -428,7 +392,9 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
 }
 
 /// The selected sale: header, items table with "Hand over now" steppers
-/// (start at 0, max = waiting here), Hand over button, history timeline.
+/// (start at 0, max = waiting here), the F3 default bottom button —
+/// "Send to warehouse" for sales from a warehouse store, else "Hand over"
+/// (the other action stays in the 3-dot menu) — and the history timeline.
 class PickupDetailPanel extends StatefulWidget {
   final WaitingPickupOrder order;
   final PickupRepository repository;
@@ -610,7 +576,11 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
       for (final l in lines)
         l.saleItemId: TextEditingController(text: _q(start(l))),
     };
-    String? storeId = _warehouseStores.firstOrNull?.id;
+    // F3: preselect the sale's own warehouse store when the directory
+    // knows it — the primary action opens the dialog for exactly this sale.
+    String? storeId = _warehouseStores.any((s) => s.id == _order.saleStoreId)
+        ? _order.saleStoreId
+        : _warehouseStores.firstOrNull?.id;
     var method = 'CASH';
     final result = await showDialog<bool>(
       context: context,
@@ -818,13 +788,27 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
     final freeAny = _order.lines.any((l) => l.freeMilliunits > 0);
     final waitingAny = _order.lines.any((l) => l.waitingMilliunits > 0);
     final map = _handOverMap;
+    // F3: a sale from a warehouse (auto_picklist) store defaults to sending
+    // its goods to that warehouse — "Send to warehouse" becomes the primary
+    // bottom button and "Hand over now" moves into the 3-dot menu. Sellable
+    // stores keep today's behaviour.
+    final fromWarehouse = _order.saleFromWarehouseStore;
+    final canSend = freeAny && _warehouseStores.isNotEmpty;
+    final handOverReady = map != null && map.isNotEmpty;
     final menu = MoreMenu(
       items: [
-        MoreMenuItem(
-          label: 'Send to warehouse…',
-          enabled: freeAny && _warehouseStores.isNotEmpty,
-          onTap: _send,
-        ),
+        if (!fromWarehouse)
+          MoreMenuItem(
+            label: 'Send to warehouse…',
+            enabled: canSend,
+            onTap: _send,
+          )
+        else
+          MoreMenuItem(
+            label: 'Hand over now…',
+            enabled: handOverReady,
+            onTap: _handOverNow,
+          ),
         if (_isOwner)
           MoreMenuItem(
             label: 'Cancel remainder…',
@@ -969,15 +953,22 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
           child: SizedBox(
             width: 260,
             child: BusyButton(
-              key: const Key('pickup_hand_over'),
-              label: 'Hand over',
+              key: Key(
+                fromWarehouse ? 'pickup_send_primary' : 'pickup_hand_over',
+              ),
+              label: fromWarehouse ? 'Send to warehouse' : 'Hand over',
               big: true,
-              onPressed: map == null || map.isEmpty ? null : _handOverNow,
+              onPressed: fromWarehouse
+                  ? (canSend ? _send : null)
+                  : (handOverReady ? _handOverNow : null),
             ),
           ),
         ),
         const SizedBox(height: 18),
-        _historyCard(),
+        PickupHistoryCard(
+          rows: _history,
+          nameOf: _lineName,
+        ),
       ],
     );
   }
@@ -996,15 +987,152 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
       onChanged: (_) => setState(() {}),
     );
   }
+}
 
-  Widget _historyCard() {
+/// Read-only detail of a fully collected/cancelled sale (Round 4, F2 "Done"):
+/// header card, the final Bought | Collected | Cancelled split and the
+/// pickup history. No steppers, no actions.
+class _DonePickupDetail extends StatefulWidget {
+  final WaitingPickupOrder order;
+  final PickupRepository repository;
+
+  const _DonePickupDetail({required this.order, required this.repository});
+
+  @override
+  State<_DonePickupDetail> createState() => _DonePickupDetailState();
+}
+
+class _DonePickupDetailState extends State<_DonePickupDetail> {
+  WaitingPickupOrder get _order => widget.order;
+  List<PickupHistoryRow> _history = const [];
+
+  String _lineName(String saleItemId) =>
+      _order.lines
+          .where((l) => l.saleItemId == saleItemId)
+          .firstOrNull
+          ?.productName ??
+      'Item';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHistory();
+  }
+
+  Future<void> _loadHistory() async {
+    try {
+      final rows = await widget.repository.listHistory(saleId: _order.saleId);
+      if (mounted) setState(() => _history = rows);
+    } catch (_) {
+      // History is informational; the table still shows the final split.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final o = _order;
+    return Scaffold(
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: o.customerName,
+        chips: [const StatusChip('Done', tone: StatusTone.green)],
+      ),
+      body: AppBackground(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),
+          children: [
+            KitCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SummaryRow('Customer', o.customerName),
+                  SummaryRow('Receipt', o.receiptNumber),
+                  SummaryRow('Date', formatAddisDateTime(o.saleDate)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            LinesTable(
+              rowCount: o.lines.length,
+              phoneBreakpoint: 640,
+              emptyText: 'No items on this sale',
+              columns: const [
+                LinesTableColumn('Item', flex: 5),
+                LinesTableColumn('Bought', width: 90, align: TextAlign.right),
+                LinesTableColumn(
+                  'Collected',
+                  width: 90,
+                  align: TextAlign.right,
+                ),
+                LinesTableColumn(
+                  'Cancelled',
+                  width: 90,
+                  align: TextAlign.right,
+                ),
+              ],
+              cells: (i) {
+                final l = o.lines[i];
+                return [
+                  LineItemCell(l.productName),
+                  LineAmountCell(_q(l.orderedMilliunits), bold: false),
+                  LineAmountCell(_q(l.collectedMilliunits), bold: false),
+                  LineAmountCell(
+                    _q(l.cancelledMilliunits),
+                    bold: false,
+                    color: l.cancelledMilliunits > 0
+                        ? AppDesign.amountRed
+                        : null,
+                  ),
+                ];
+              },
+              phoneRow: (i) {
+                final l = o.lines[i];
+                return LineItemCell(
+                  '${i + 1}. ${l.productName}',
+                  sub:
+                      'Bought ${_q(l.orderedMilliunits)} · '
+                      'Collected ${_q(l.collectedMilliunits)} · '
+                      'Cancelled ${_q(l.cancelledMilliunits)}',
+                );
+              },
+            ),
+            const SizedBox(height: 18),
+            PickupHistoryCard(rows: _history, nameOf: _lineName),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The pickup history timeline shared by the waiting and Done details.
+class PickupHistoryCard extends StatelessWidget {
+  final List<PickupHistoryRow> rows;
+  final String Function(String saleItemId) nameOf;
+
+  const PickupHistoryCard({
+    super.key,
+    required this.rows,
+    required this.nameOf,
+  });
+
+  String _q(int milli) => MoneyUtils.milliunitsToString(milli);
+
+  String _method(String? m) => switch (m) {
+    'BANK' => 'bank',
+    'LOAN' => 'credit',
+    _ => 'cash',
+  };
+
+  @override
+  Widget build(BuildContext context) {
     return KitCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const KitCardTitle('History'),
           const SizedBox(height: 6),
-          if (_history.isEmpty)
+          if (rows.isEmpty)
             Text(
               'Nothing collected yet',
               style: TextStyle(
@@ -1013,7 +1141,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
                 fontFamily: AppDesign.fontBody,
               ),
             ),
-          for (final row in _history.reversed)
+          for (final row in rows.reversed)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(
@@ -1037,7 +1165,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
                       children: [
                         Text(
                           '${row.kind == 'CANCEL' ? 'Cancelled' : 'Handed over'} '
-                          '${_lineName(row.saleItemId)} '
+                          '${nameOf(row.saleItemId)} '
                           '${_q(row.quantityMilliunits)}'
                           '${row.refundMinorUnits > 0 ? ' · refund ${formatMoney(row.refundMinorUnits)} ${_method(row.refundMethod)}' : ''}',
                           style: TextStyle(
@@ -1066,10 +1194,4 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
       ),
     );
   }
-
-  String _method(String? m) => switch (m) {
-    'BANK' => 'bank',
-    'LOAN' => 'credit',
-    _ => 'cash',
-  };
 }

@@ -589,4 +589,25 @@ void main() {
     );
     expect(audit.single['details'], contains('CL-1 -> CL-2'));
   });
+
+  test('waiting order reports its stock store and warehouse flag', () async {
+    // Round 4 F3: the sale's stock store decides the detail's default
+    // action. store-1 is a plain sellable store here, so the order starts
+    // non-warehouse; flipping auto_picklist flips the flag.
+    await saveCollectLaterSale();
+
+    var waiting = await pickups.listWaiting();
+    expect(waiting.single.saleStoreId, 'store-1');
+    expect(waiting.single.saleFromWarehouseStore, isFalse);
+
+    await db.update(
+      'stores',
+      {'auto_picklist': 1},
+      where: 'id = ?',
+      whereArgs: ['store-1'],
+    );
+
+    waiting = await pickups.listWaiting();
+    expect(waiting.single.saleFromWarehouseStore, isTrue);
+  });
 }

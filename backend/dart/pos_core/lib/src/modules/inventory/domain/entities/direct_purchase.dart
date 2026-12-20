@@ -10,7 +10,14 @@
 /// order: the buyer picks the receiving store, pays by a recorded method
 /// (CASH / BANK / LOAN, the same vocabulary sales use) and the stock lands
 /// in one atomic commit.
+///
+/// Round 4 G1: a posted purchase CAN be edited once (an owner correction of
+/// a mis-entered purchase) through `editPurchase` — the correction is a new
+/// [PurchaseRevision] plus an ADJUSTMENT stock operation, never a rewrite
+/// of history.
 library;
+
+import 'dart:convert';
 
 /// One immutable direct-purchase transaction. [storeId] is where the stock
 /// landed; [paymentMethod] records how it was settled; [status] is 'POSTED'
@@ -25,6 +32,12 @@ class DirectPurchase {
   final String purchasedBy;
   final DateTime purchasedAt;
   final DateTime createdAt;
+
+  /// Round 4 G1: when the purchase was last corrected through
+  /// `editPurchase` (null = never edited) and how many edits it has.
+  /// Old rows read as never-edited / 0.
+  final DateTime? editedAt;
+  final int editCount;
   final List<DirectPurchaseLine> lines;
 
   const DirectPurchase({
@@ -36,6 +49,8 @@ class DirectPurchase {
     required this.purchasedBy,
     required this.purchasedAt,
     required this.createdAt,
+    this.editedAt,
+    this.editCount = 0,
     this.lines = const [],
   });
 
@@ -55,6 +70,10 @@ class DirectPurchase {
         purchasedBy: map['purchased_by'] as String,
         purchasedAt: DateTime.parse(map['purchased_at'] as String),
         createdAt: DateTime.parse(map['created_at'] as String),
+        editedAt: map['edited_at'] == null
+            ? null
+            : DateTime.parse(map['edited_at'] as String),
+        editCount: (map['edit_count'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -77,6 +96,10 @@ class DirectPurchaseLine {
   /// always billed in the product's biggest unit.
   final int? unitFactorMilliunits;
 
+  /// Round 4 H1: the workers' price per BILLED unit of this line,
+  /// snapshotted at post/edit time. Null on old rows — treated as 0.
+  final int? workersPriceMinorUnits;
+
   const DirectPurchaseLine({
     required this.id,
     required this.purchaseId,
@@ -87,6 +110,7 @@ class DirectPurchaseLine {
     required this.quantityMilliunits,
     required this.unitCostMinorUnits,
     this.unitFactorMilliunits,
+    this.workersPriceMinorUnits,
   });
 
   /// Line total in minor units: milliunits x minor-units-per-unit / 1000,
@@ -108,6 +132,8 @@ class DirectPurchaseLine {
         unitCostMinorUnits: (map['unit_cost_minor_units'] as num).toInt(),
         unitFactorMilliunits: (map['unit_factor_milliunits'] as num?)
             ?.toInt(),
+        workersPriceMinorUnits: (map['workers_price_minor_units'] as num?)
+            ?.toInt(),
       );
 }
 
@@ -125,11 +151,17 @@ class DirectPurchaseLineInput {
   /// historical default.
   final int? unitFactorMilliunits;
 
+  /// Optional workers' price per billed unit. When null the repository
+  /// snapshots the product's CURRENT workers' price scaled to the billed
+  /// unit at post/edit time (Round 4 H1).
+  final int? workersPriceMinorUnits;
+
   const DirectPurchaseLineInput({
     required this.productId,
     required this.quantityMilliunits,
     required this.unitCostMinorUnits,
     this.unitFactorMilliunits,
+    this.workersPriceMinorUnits,
   });
 
   Map<String, dynamic> toJson() => {
@@ -138,6 +170,8 @@ class DirectPurchaseLineInput {
         'unit_cost_minor_units': unitCostMinorUnits,
         if (unitFactorMilliunits != null)
           'unit_factor_milliunits': unitFactorMilliunits,
+        if (workersPriceMinorUnits != null)
+          'workers_price_minor_units': workersPriceMinorUnits,
       };
 
   static DirectPurchaseLineInput? fromJson(Map<String, dynamic> json) {
@@ -258,4 +292,49 @@ class DirectPurchaseRecovery {
     this.committed = const [],
     this.pending = const [],
   });
+}
+
+/// Round 4 G1: one immutable purchase-edit revision. The old and new line
+/// sets are stored as JSON row maps (the same shape `direct_purchase_lines`
+/// rows serialize to), so the "Changes" tab can render old -> new per line
+/// even after the product has been renamed. [revisionNo] counts edits of
+/// the purchase (1 = first edit).
+class PurchaseRevision {
+  final String id;
+  final String purchaseId;
+  final int revisionNo;
+  final String oldLinesJson;
+  final String newLinesJson;
+  final String? oldStoreId;
+  final String? newStoreId;
+  final String editedBy;
+  final DateTime createdAt;
+
+  const PurchaseRevision({
+    required this.id,
+    required this.purchaseId,
+    required this.revisionNo,
+    required this.oldLinesJson,
+    required this.newLinesJson,
+    this.oldStoreId,
+    this.newStoreId,
+    required this.editedBy,
+    required this.createdAt,
+  });
+
+  /// The stored line row maps, parsed. Unparseable JSON yields an empty
+  /// list rather than throwing — history must still render.
+  List<Map<String, dynamic>> oldLines() => _lines(oldLinesJson);
+  List<Map<String, dynamic>> newLines() => _lines(newLinesJson);
+
+  static List<Map<String, dynamic>> _lines(String json) {
+    try {
+      final decoded = jsonDecode(json);
+      return decoded is List
+          ? [for (final e in decoded) if (e is Map) Map<String, dynamic>.from(e)]
+          : const [];
+    } catch (_) {
+      return const [];
+    }
+  }
 }

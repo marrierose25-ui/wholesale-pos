@@ -9,6 +9,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart'
     show CloudInventoryConflictException;
 
+import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
@@ -285,23 +286,12 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                   createdAt: _epochDate,
                 )
               : matches.first;
-        } else {
-          _creditCustomer ??= _preferredCustomer(customers);
         }
       });
     } catch (_) {
       // The picker shows an empty list; posting stays disabled because
       // no customer can be selected.
     }
-  }
-
-  /// Walk-in is the default customer; fall back to the first directory
-  /// entry when the seed could not be written.
-  static PosCustomer? _preferredCustomer(List<PosCustomer> customers) {
-    for (final c in customers) {
-      if (c.id == walkInCustomerId) return c;
-    }
-    return customers.isEmpty ? null : customers.first;
   }
 
   static final DateTime _epochDate = DateTime.utc(1970);
@@ -329,7 +319,6 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       setState(() {
         _stores = stores;
         _loading = false;
-        if (_store == null && stores.length == 1) _store = stores.first;
       });
     } catch (e) {
       if (!mounted) return;
@@ -368,7 +357,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       _reasonController.clear();
       _cashController.clear();
       _bankController.clear();
-      _creditCustomer = _preferredCustomer(_creditCustomers);
+      _creditCustomer = null;
     });
     for (final line in dropped) {
       line.dispose();
@@ -431,6 +420,9 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     }
     if (lines.isEmpty && invalidReason == null) {
       invalidReason = 'Add at least one item.';
+    }
+    if (invalidReason == null && _creditCustomer == null) {
+      invalidReason = 'Choose a customer.';
     }
     if (invalidReason == null) {
       for (final line in lines) {
@@ -574,13 +566,6 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
 
   void _enterPaymentStep() {
     _syncTakeNowControllers();
-    if (widget.swap == null &&
-        _cashController.text.trim().isEmpty &&
-        _bankController.text.trim().isEmpty) {
-      // Most sales are paid in cash: start with the whole total in Cash;
-      // the cashier moves money to Bank / leaves it on credit as needed.
-      _cashController.text = MoneyUtils.minorUnitsToString(_grandTotal);
-    }
     setState(() => _step = 1);
   }
 
@@ -598,6 +583,32 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   Future<void> _post() async {
     if (!_canPost) return;
     final review = _review;
+    final canCosts = canSeeCosts(widget.currentUser);
+    final belowCost = <String>[];
+    for (final line in review.lines) {
+      final product = line.row.match!.product;
+      final avg = product.avgCostMm;
+      if (avg == null) continue;
+      final cost = CostMath.priceForUnitMinor(
+        avg,
+        line.row.unitFactorMilliunits,
+      );
+      if (line.unitPriceMinorUnits < cost) {
+        belowCost.add(
+          '${product.name}: price ${formatMoney(line.unitPriceMinorUnits)} '
+          'is below cost${canCosts ? ' (${formatMoney(cost)})' : ''}',
+        );
+      }
+    }
+    if (belowCost.isNotEmpty) {
+      final ok = await confirmAction(
+        context,
+        title: 'Price below cost',
+        message: belowCost.join('\n'),
+        confirmLabel: 'Sell anyway',
+      );
+      if (!ok || !mounted) return;
+    }
     final store = _store!;
     final cash = _cashTender!;
     final bank = _bankTender!;
@@ -1001,6 +1012,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       credit: widget.creditRepository,
       customers: _creditCustomers,
       selected: _creditCustomer,
+      hint: 'Choose customer',
       locked: widget.swap != null || widget.creditRepository == null,
       onChanged: (c) => setState(() {
         _creditCustomer = c;
@@ -1014,7 +1026,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     final storeField = KitSelect<String>(
       key: const Key('pos_store_select'),
       value: store?.id,
-      hint: 'Pick a store',
+      hint: 'Choose store',
       height: 46,
       options: [for (final s in _stores) KitOption(s.id, s.name)],
       onChanged: _busy || widget.swap != null && _lines.isNotEmpty
@@ -1101,20 +1113,20 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// otherwise a new row with qty 1 and the catalogue price for the
   /// biggest unit; focus moves to that row's Qty cell.
   void _addProduct(PosInventoryProductMatch match) {
-    for (final line in _lines) {
-      if (line.productId == match.product.id) {
-        final qty = MoneyUtils.stringToMilliunits(line.quantity.text.trim());
-        line.quantity.text = MoneyUtils.milliunitsToString((qty ?? 0) + 1000);
-        setState(() {});
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) line.qtyFocus.requestFocus();
-        });
-        return;
+    final used = <int>{
+      for (final line in _lines)
+        if (line.productId == match.product.id) line.billedUnitIndex,
+    };
+    var unitIndex = 0;
+    for (var i = 0; i < match.product.unitOptionCount; i++) {
+      if (!used.contains(i)) {
+        unitIndex = i;
+        break;
       }
     }
     final line = _SaleLine()
       ..match = match
-      ..billedUnitIndex = 0
+      ..billedUnitIndex = unitIndex
       ..priceIsAuto = true;
     line.quantity.text = '1';
     line.price.text = MoneyUtils.minorUnitsToString(line.priceForUnit());
@@ -1179,7 +1191,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       key: ValueKey('pos_search_${store?.id}'),
       focusNode: _searchFocus,
       enabled: store != null,
-      disabledHint: 'Pick the selling store first',
+      disabledHint: 'Choose a store first.',
       search: _searchItems,
       onPicked: _addProduct,
     );
@@ -1570,6 +1582,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         numeric: true,
         alignRight: true,
         bold: true,
+        hint: '0.00',
         height: 46,
         onChanged: (_) => setState(() {}),
       ),
@@ -1627,6 +1640,32 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                 ],
               );
             },
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 4,
+            children: [
+              TextButton(
+                key: const Key('pos_all_cash'),
+                onPressed: () => setState(() {
+                  _cashController.text = MoneyUtils.minorUnitsToString(
+                    _grandTotal,
+                  );
+                  _bankController.text = '';
+                }),
+                child: const Text('All cash'),
+              ),
+              TextButton(
+                key: const Key('pos_all_bank'),
+                onPressed: () => setState(() {
+                  _bankController.text = MoneyUtils.minorUnitsToString(
+                    _grandTotal,
+                  );
+                  _cashController.text = '';
+                }),
+                child: const Text('All bank'),
+              ),
+            ],
           ),
           if (_giveBack > 0) ...[
             const SizedBox(height: 10),

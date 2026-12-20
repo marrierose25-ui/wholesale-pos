@@ -1,7 +1,7 @@
 -- Inventory foundation, on the REAL schema (migrations
 -- 20261209000000_inventory_foundation + 20261210000000_inventory_sync_apply).
 --
--- Runs against the replayed schema AFTER request3_financial_integrity in CI.
+-- Runs against the replayed schema AFTER request3_acceptance in CI.
 -- Never run against production.
 --
 --   I1  pos_create_inventory_product: product + opening stock + optional

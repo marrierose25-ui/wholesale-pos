@@ -199,16 +199,6 @@ export const PULL_TABLES: Record<
   },
   cash_movements: { from: "cash_movements", select: "*" },
   void_requests: { from: "void_requests", select: "*" },
-  finance_categories: {
-    from: "pos_finance_categories",
-    select: "id, name, created_at, updated_at, deleted_at, received_at",
-  },
-  finance_entries: {
-    from: "pos_finance_entries",
-    select:
-      "id, category_id, source, amount_minor_units, description, status, entry_date, " +
-      "created_at, created_by, completed_at, completed_by, updated_at, payment_method, received_at",
-  },
   // Warehouse Picklists (Digital Fulfillment): independent of the ledger, so
   // their own mirror tables read straight through with no column masking.
   picklists: { from: "picklists", select: "*" },
@@ -221,6 +211,14 @@ export const PULL_TABLES: Record<
   // payment deltas, so every till keeps the old sale version viewable.
   sale_revisions: { from: "sale_revisions", select: "*" },
   sale_payment_changes: { from: "sale_payment_changes", select: "*" },
+  // Round 4 G1/H1: purchase-edit revisions and the workers' pay ledger pull
+  // as plain rows, same shape as sale_revisions / credit_repayments.
+  purchase_revisions: { from: "purchase_revisions", select: "*" },
+  workers_pay_entries: { from: "workers_pay_entries", select: "*" },
+  // Round 4 I1: the owner's bulk-order customer list and fixed prices pull
+  // as plain rows like pos_customers.
+  bulk_customers: { from: "bulk_customers", select: "*" },
+  bulk_customer_prices: { from: "bulk_customer_prices", select: "*" },
 };
 const TABLES = Object.keys(PULL_TABLES);
 
@@ -237,6 +235,16 @@ const ENTITY_ALIAS: Record<string, string> = {
   sale_edit: "sale_edit",
   sale_revisions: "sale_edit",
   sale_payment_changes: "sale_edit",
+  purchase_edit: "purchase_edit",
+  purchase_revisions: "purchase_edit",
+  workers_pay_entry: "workers_pay_entry",
+  workers_pay_entries: "workers_pay_entry",
+  bulk_customers: "bulk_customer",
+  bulk_customer: "bulk_customer",
+  bulkCustomer: "bulk_customer",
+  bulk_customer_prices: "bulk_customer_price",
+  bulk_customer_price: "bulk_customer_price",
+  bulkCustomerPrices: "bulk_customer_price",
   shift: "shift",
   cash_movement: "cash_movement",
   void_request: "void_request",
@@ -244,10 +252,6 @@ const ENTITY_ALIAS: Record<string, string> = {
   user: "user",
   products: "product",
   product: "product",
-  finance_categories: "finance_category",
-  finance_category: "finance_category",
-  finance_entries: "finance_entry",
-  finance_entry: "finance_entry",
   picklists: "picklist",
   picklist: "picklist",
   picklist_items: "picklist_item",
@@ -308,8 +312,6 @@ const ENTITY_ALIAS: Record<string, string> = {
 const MUTABLE_ENTITIES = new Set([
   "user",
   "product",
-  "finance_category",
-  "finance_entry",
   // A picklist's status and its items' taken quantities change as workers tick
   // stock, so a later edit must replace the earlier mirror copy, not freeze.
   "picklist",
@@ -349,6 +351,9 @@ const MUTABLE_ENTITIES = new Set([
   "bulk_order",
   // F3: the owner edits the shop header in place.
   "shop_profile",
+  // Round 4 I1: list membership and fixed prices are edited in place.
+  "bulk_customer",
+  "bulk_customer_price",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).
@@ -626,7 +631,7 @@ async function push(
     }
     const actorGrantHash = grant ? await sha256Hex(grant) : null;
 
-    // Per-actor grants (Request 3 acceptance): a finance entry can name a
+    // Per-actor grants (Request 3 acceptance): a business record can name a
     // creator AND a completer/deleter who are different people. The client
     // sends `actorGrants` as a map of claimed-actor-id -> raw grant token;
     // only SHA-256 digests are staged, keyed the same way, so
@@ -824,7 +829,7 @@ async function push(
 // pos_sync_recover to re-queue ONLY still-REJECTED rows and re-run them through
 // pos_sync_apply — the same validation path as a fresh push — so grants,
 // permissions and payloads are genuinely re-checked. APPLIED rows are never
-// touched, the apply RPCs' idempotency prevents duplicate financial
+// touched, the apply RPCs' idempotency prevents duplicate money
 // transactions, and every recovery is audit-logged server-side.
 //
 //   { action: 'recover', license: '<licenseCode>',

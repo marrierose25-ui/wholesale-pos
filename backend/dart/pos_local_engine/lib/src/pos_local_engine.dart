@@ -2,7 +2,6 @@ import 'package:sqflite/sqflite.dart';
 
 import 'database/local_database_app.dart';
 import 'repositories/sqflite_sale_repository.dart';
-import 'repositories/sqflite_finance_repository.dart';
 import 'repositories/sqflite_shift_repository.dart';
 import 'repositories/sqflite_user_repository.dart';
 import 'repositories/sqflite_product_repository.dart';
@@ -20,7 +19,6 @@ class PosLocalEngine {
   final SaleRepository saleRepository;
   final UserRepository userRepository;
   final ShiftRepository shiftRepository;
-  final FinanceRepository financeRepository;
   final PicklistRepository picklistRepository;
   final ReportingRepository reportingRepository;
   final SessionStore sessionStore;
@@ -33,7 +31,6 @@ class PosLocalEngine {
     required this.saleRepository,
     required this.userRepository,
     required this.shiftRepository,
-    required this.financeRepository,
     required this.picklistRepository,
     required this.reportingRepository,
     required this.sessionStore,
@@ -49,7 +46,6 @@ class PosLocalEngine {
     final saleRepository = SqfliteSaleRepository(db, reporting: SqfliteReportingRepository(db));
     final userRepository = SqfliteUserRepository(db);
     final shiftRepository = SqfliteShiftRepository(db);
-    final financeRepository = SqfliteFinanceRepository(db);
     final picklistRepository = SqflitePicklistRepository(db);
     final reportingRepository = SqfliteReportingRepository(db);
     final sessionStore = SettingsSessionStore(db);
@@ -62,7 +58,6 @@ class PosLocalEngine {
       saleRepository: saleRepository,
       userRepository: userRepository,
       shiftRepository: shiftRepository,
-      financeRepository: financeRepository,
       picklistRepository: picklistRepository,
       reportingRepository: reportingRepository,
       sessionStore: sessionStore,

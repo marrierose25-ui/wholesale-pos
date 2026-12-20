@@ -10,8 +10,6 @@ import 'package:wholesale_pos_app/features/audit/audit_log_screen.dart';
 import 'package:wholesale_pos_app/features/auth/login_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/dashboard_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
-import 'package:wholesale_pos_app/features/finance/finance_overview_screen.dart';
-import 'package:wholesale_pos_app/features/finance/finance_person_screen.dart';
 import 'package:wholesale_pos_app/features/licensing/activation_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_screen.dart';
 import 'package:wholesale_pos_app/features/reports/reports_screen.dart';
@@ -129,25 +127,6 @@ void main() {
       ),
     );
 
-    await db.insert('finance_categories', {
-      'id': 'fin-cat-1',
-      'name': 'Transport & Logistics Costs',
-      'created_at': now,
-      'updated_at': now,
-    });
-    await db.insert('finance_entries', {
-      'id': 'fin-entry-1',
-      'category_id': 'fin-cat-1',
-      'source': 'ABC Shipping Company Limited',
-      'amount_minor_units': 120000,
-      'description': 'Monthly warehouse delivery truck rental settlement',
-      'status': 'PENDING',
-      'entry_date': now,
-      'created_at': now,
-      'created_by': 'u-owner',
-      'updated_at': now,
-    });
-
     await db.insert('picklists', {
       'id': 'pl-1',
       'customer_name': 'Abebe Kebede Wholesale Merchant',
@@ -215,16 +194,6 @@ void main() {
       shiftRepository: SqfliteShiftRepository(db),
       saleRepository: SqfliteSaleRepository(db),
       onShiftUpdated: () {},
-    ),
-    'Finance': (_) => FinanceOverviewScreen(
-      financeRepository: SqfliteFinanceRepository(db),
-      currentUser: owner,
-    ),
-    'Finance person': (_) => FinancePersonScreen(
-      financeRepository: SqfliteFinanceRepository(db),
-      currentUser: owner,
-      categoryId: 'fin-cat-1',
-      personName: 'ABC Shipping Company Limited',
     ),
     'Warehouse': (_) => WarehouseScreen(
       repository: SqflitePicklistRepository(db),

@@ -28,9 +28,9 @@ class PosCustomer {
 
   bool get isDeleted => deletedAt != null;
 
-  /// Offline-created customers show "New" until the server assigns a number.
+  /// Offline-created customers show "—" until the server assigns a number.
   String get numberLabel => customerNo == null
-      ? 'New'
+      ? '—'
       : 'C-${customerNo!.toString().padLeft(4, '0')}';
 
   /// True when [query] matches this customer's number label or digits

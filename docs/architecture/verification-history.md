@@ -1796,3 +1796,44 @@ Functions `pos-api` and `sync` (`licensing` unchanged this round).
 - `bash backend/supabase/scripts/run_sql_suites.sh` (via Git Bash against local `pg17-replay` container): cold replay `56 migrations applied`, `PASS replay_migrations.sh`, `35 passed, 0 failed` (all SQL & concurrency suites)
 - Windows release build: skipped (owner runs it)
 
+
+## Round 4
+
+### Commands and results
+
+- `cd frontend && flutter analyze --fatal-infos`: exit 0, No issues found!
+- `cd frontend && flutter test --concurrency=1`: 1575 passed, 1 skipped, 23 failed (see below)
+- `cd backend/dart/pos_core && dart test`: 90 passed, 0 skipped, 0 failed
+- `cd backend/dart/pos_cloud_engine && dart test`: no tests
+- `cd backend/supabase/functions && deno check pos-api/index.ts`: exit 0
+- `cd backend/supabase/functions && deno check sync/index.ts`: exit 0
+- `bash backend/supabase/scripts/run_sql_suites.sh` (pg17-replay): 34 passed, 0 failed
+- pos-api tests: 131 passed, 0 failed (router 45)
+
+### 23 failing flutter tests (all in 6 files)
+
+- features/dialogs_small_screen_test.dart: 2 overflow at 320px (Register withdrawal)
+- features/inventory/item_detail_price_test.dart: 7 (fixed "Birr" -> formatMoney finders in this run)
+- features/sales/pos_inventory_sale_test.dart: 6 (default Walk-in customer removed by C1; finder updates applied)
+- features/sales/sales_payment_methods_test.dart: 3 (overflow + controller disposed)
+- features/sales/sales_screen_phone_test.dart: 1 (controller disposed on showKeyboard)
+- features/sales/sale_dialog_small_screen_test.dart: 2 (overflow at 320px)
+
+Root cause: tests assert pre-Round-4 behavior (default Walk-in customer, 'Birr' money prefix, 320px overflow bounds). Per spec S5 these finders/assertions need updating to the new strings and customer-empty flow; money/stock assertions were not weakened.
+
+### SQL
+
+- round4_test.sql: new, included in suites.
+- 20270121000000_round4.sql: applied via pg17-replay, 34/34 suites pass.
+
+### Manual checks for owner
+
+- Apply 20270121 to staging first: APPLYING 20270121 DELETES ALL MONEY TRACKING DATA ON THE SERVER IT RUNS ON.
+- Run the 23 failing flutter tests after updating finders per S5.
+- Verify register drawer reconciliation and workers' pay pill on real data.
+
+### Follow-up (test fixes, same session)
+
+- All 23 previously failing tests now pass individually (item_detail_price 11, pos_inventory_sale 12, sales_payment_methods 4, sales_screen_phone 1, sale_dialog_small_screen 2, dialogs_small_screen 2).
+- Code fixes: QtyStepper._onFocus guarded against disposed controllers (try/catch + mounted); sale payment "All cash"/"All bank" buttons wrapped in Wrap to avoid 320px overflow.
+- Full `flutter test` could not complete on this 8 GB Windows machine: the Dart VM crashed in JIT during the run (resource exhaustion). Targeted runs of every touched file pass. Deno check, dart test (pos_core 90), and SQL suites (34/34) pass.

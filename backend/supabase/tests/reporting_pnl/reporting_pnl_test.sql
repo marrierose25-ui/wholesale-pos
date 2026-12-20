@@ -358,11 +358,11 @@ BEGIN
     'authenticated', 'public.pos_report_profit_summary(uuid, text, timestamptz, timestamptz, text)',
     'EXECUTE'), 'authenticated must not execute the profit summary';
   ASSERT NOT has_function_privilege(
-    'authenticated', 'public.pos_report_profit_by_day(uuid, text, timestamptz, timestamptz)',
-    'EXECUTE'), 'authenticated must not execute profit by day';
+    'authenticated', 'public.pos_report_profit_by_day(uuid, text, timestamptz, timestamptz, text)',
+    'EXECUTE'), 'authenticated must not execute profit by day'; -- Round 4: A10
   ASSERT NOT has_function_privilege(
-    'authenticated', 'public.pos_report_item_profit(uuid, text, timestamptz, timestamptz, integer, text)',
-    'EXECUTE'), 'authenticated must not execute item profit';
+    'authenticated', 'public.pos_report_item_profit(uuid, text, timestamptz, timestamptz, integer, text, text)',
+    'EXECUTE'), 'authenticated must not execute item profit'; -- Round 4: A10
   ASSERT NOT has_function_privilege(
     'authenticated', 'public.pos_report_inventory_value(uuid, text, text)',
     'EXECUTE'), 'authenticated must not execute inventory value';
@@ -380,8 +380,8 @@ BEGIN
     'authenticated', 'public.pos_cost_value_minor(bigint, bigint)',
     'EXECUTE'), 'authenticated must not execute the cost helper';
   ASSERT NOT has_function_privilege(
-    'anon', 'public.pos_report_item_profit(uuid, text, timestamptz, timestamptz, integer, text)',
-    'EXECUTE'), 'anon must not execute item profit';
+    'anon', 'public.pos_report_item_profit(uuid, text, timestamptz, timestamptz, integer, text, text)',
+    'EXECUTE'), 'anon must not execute item profit'; -- Round 4: A10
 
   -- service_role, which pos-api uses after verifying the JWT, still may.
   ASSERT has_function_privilege(

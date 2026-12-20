@@ -36,7 +36,6 @@ class _FakeBackend extends AppBackend {
   ShiftRepository get shifts => _StubShifts();
 
   @override
-  FinanceRepository get finance => _StubFinance();
 
   @override
   SessionStore get session => _session;
@@ -120,12 +119,6 @@ class _StubShifts implements ShiftRepository {
       throw UnimplementedError('data screen reached in auth-gate test');
 }
 
-class _StubFinance implements FinanceRepository {
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('data screen reached in auth-gate test');
-}
-
 class _StubReporting implements ReportingRepository {
   @override
   Future<List<Map<String, dynamic>>> getRevenueTrend(
@@ -184,6 +177,7 @@ class _StubReporting implements ReportingRepository {
   Future<List<DailyProfit>> profitByDay({
     required DateTime from,
     required DateTime to,
+    String? productId,
     String? userId,
   }) async => const [];
 
@@ -193,6 +187,7 @@ class _StubReporting implements ReportingRepository {
     required DateTime to,
     required int limit,
     required ItemProfitSort sort,
+    String? productId,
     String? userId,
   }) async => const [];
 

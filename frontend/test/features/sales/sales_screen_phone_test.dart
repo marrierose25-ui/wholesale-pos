@@ -134,7 +134,16 @@ void main() {
       await tester.pump();
       expect(find.text('1,000.00 Br'), findsWidgets);
 
-      // Step 1 -> step 2: walk-in customer is preselected, so Next unlocks.
+      // Pick Walk-in customer (Round 4: no default).
+      await tester.enterText(
+        find.byKey(const Key('customer_search_field')),
+        'Walk-in',
+      );
+      await pumpFrames(5);
+      await tester.tap(find.text('Walk-in Customer').last);
+      await pumpFrames(5);
+
+      // Step 1 -> step 2.
       await tester.tap(find.text('Next: payment').last);
       await pumpFrames(5);
 

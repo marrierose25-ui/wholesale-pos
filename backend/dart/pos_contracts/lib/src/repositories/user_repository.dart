@@ -102,7 +102,7 @@ abstract class UserRepository {
   /// deactivated first, and the demo account and the owner's own row are
   /// protected.
   ///
-  /// An account that never recorded a sale, shift, cash movement, finance entry
+  /// An account that never recorded a sale, shift, cash movement, money entry
   /// or void request is dropped outright, which frees its phone number. One
   /// that did keeps its row (flagged, hidden from lists and login) so past
   /// sales stay attributed and reports keep the cashier's name.

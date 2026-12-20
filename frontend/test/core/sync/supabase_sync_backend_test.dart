@@ -195,6 +195,7 @@ void main() {
     expect(paths, ['/rest/v1/void_requests']);
   });
 
+
   test(
     'unsupported entities fail without sending or acknowledging the batch',
     () async {
@@ -212,16 +213,15 @@ void main() {
       await expectLater(
         backend.push([
           _entry(
-            entityType: SyncEntities.financeEntry,
-            entityId: 'finance-1',
+            entityType: 'not_a_real_entity',
+            entityId: 'x-1',
             payload: {
-              'finance_entry': {'id': 'finance-1', 'status': 'PENDING'},
+              'not_a_real_entity': {'id': 'x-1'},
             },
           ),
         ]),
         throwsA(isA<UnsupportedError>()),
       );
-
       expect(requests, isEmpty);
     },
   );

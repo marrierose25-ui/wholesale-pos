@@ -1,5 +1,5 @@
 {
-  "user_version": 50,
+  "user_version": 51,
   "tables": {
     "audit_logs": {
       "sql": "CREATE TABLE audit_logs (id TEXT PRIMARY KEY, user_id TEXT, action TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)",
@@ -50,6 +50,141 @@
             "created_at"
           ],
           "sql": "CREATE INDEX audit_logs_created_at ON audit_logs(created_at)"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "bulk_customer_prices": {
+      "sql": "CREATE TABLE bulk_customer_prices (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, product_id TEXT NOT NULL, price_minor_units INTEGER NOT NULL CHECK (price_minor_units >= 0), updated_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "customer_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "product_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "price_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "updated_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "deleted_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "name": "bulk_customer_prices_pair",
+          "unique": true,
+          "partial": true,
+          "columns": [
+            "customer_id",
+            "product_id"
+          ],
+          "sql": "CREATE UNIQUE INDEX bulk_customer_prices_pair ON bulk_customer_prices(customer_id, product_id) WHERE deleted_at IS NULL"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "bulk_customers": {
+      "sql": "CREATE TABLE bulk_customers (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, added_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "customer_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "added_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "deleted_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "name": "bulk_customers_customer",
+          "unique": true,
+          "partial": true,
+          "columns": [
+            "customer_id"
+          ],
+          "sql": "CREATE UNIQUE INDEX bulk_customers_customer ON bulk_customers(customer_id) WHERE deleted_at IS NULL"
         }
       ],
       "unique_constraints": []
@@ -617,7 +752,7 @@
       "unique_constraints": []
     },
     "cash_movements": {
-      "sql": "CREATE TABLE cash_movements (id TEXT PRIMARY KEY, shift_id TEXT NOT NULL, type TEXT NOT NULL, amount_minor_units INTEGER NOT NULL, reason TEXT, created_at TEXT NOT NULL, user_id TEXT, photo TEXT, source_finance_entry_id TEXT, void_status TEXT CHECK (void_status IN ('PENDING', 'APPROVED', 'REJECTED')), void_reason TEXT, void_requested_by TEXT, void_requested_at TEXT, voided_by TEXT, voided_at TEXT, FOREIGN KEY(shift_id) REFERENCES shifts(id), FOREIGN KEY(user_id) REFERENCES users(id))",
+      "sql": "CREATE TABLE cash_movements (id TEXT PRIMARY KEY, shift_id TEXT NOT NULL, type TEXT NOT NULL, amount_minor_units INTEGER NOT NULL, reason TEXT, created_at TEXT NOT NULL, user_id TEXT, photo TEXT, void_status TEXT CHECK (void_status IN ('PENDING', 'APPROVED', 'REJECTED')), void_reason TEXT, void_requested_by TEXT, void_requested_at TEXT, voided_by TEXT, voided_at TEXT, purpose TEXT, FOREIGN KEY(shift_id) REFERENCES shifts(id), FOREIGN KEY(user_id) REFERENCES users(id))",
       "columns": [
         {
           "name": "id",
@@ -676,13 +811,6 @@
           "primary_key": 0
         },
         {
-          "name": "source_finance_entry_id",
-          "type": "TEXT",
-          "not_null": 0,
-          "default": null,
-          "primary_key": 0
-        },
-        {
           "name": "void_status",
           "type": "TEXT",
           "not_null": 0,
@@ -719,6 +847,13 @@
         },
         {
           "name": "voided_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "purpose",
           "type": "TEXT",
           "not_null": 0,
           "default": null,
@@ -931,7 +1066,7 @@
       "unique_constraints": []
     },
     "direct_purchase_lines": {
-      "sql": "CREATE TABLE direct_purchase_lines (id TEXT PRIMARY KEY, purchase_id TEXT NOT NULL, line_no INTEGER NOT NULL CHECK (line_no > 0), product_id TEXT NOT NULL, product_name TEXT NOT NULL, unit TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), unit_cost_minor_units INTEGER NOT NULL CHECK (unit_cost_minor_units >= 0), unit_factor_milliunits INTEGER, FOREIGN KEY(purchase_id) REFERENCES direct_purchases(id), FOREIGN KEY(product_id) REFERENCES products(id))",
+      "sql": "CREATE TABLE direct_purchase_lines (id TEXT PRIMARY KEY, purchase_id TEXT NOT NULL, line_no INTEGER NOT NULL CHECK (line_no > 0), product_id TEXT NOT NULL, product_name TEXT NOT NULL, unit TEXT NOT NULL, quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0), unit_cost_minor_units INTEGER NOT NULL CHECK (unit_cost_minor_units >= 0), unit_factor_milliunits INTEGER, workers_price_minor_units INTEGER, FOREIGN KEY(purchase_id) REFERENCES direct_purchases(id), FOREIGN KEY(product_id) REFERENCES products(id))",
       "columns": [
         {
           "name": "id",
@@ -995,6 +1130,13 @@
           "not_null": 0,
           "default": null,
           "primary_key": 0
+        },
+        {
+          "name": "workers_price_minor_units",
+          "type": "INTEGER",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
         }
       ],
       "foreign_keys": [
@@ -1033,7 +1175,7 @@
       "unique_constraints": []
     },
     "direct_purchases": {
-      "sql": "CREATE TABLE direct_purchases (id TEXT PRIMARY KEY, store_id TEXT NOT NULL, payment_method TEXT NOT NULL CHECK (payment_method IN ('CASH', 'BANK', 'LOAN')), notes TEXT, status TEXT NOT NULL DEFAULT 'POSTED', purchased_by TEXT NOT NULL, purchased_at TEXT NOT NULL, created_at TEXT NOT NULL, FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(purchased_by) REFERENCES users(id))",
+      "sql": "CREATE TABLE direct_purchases (id TEXT PRIMARY KEY, store_id TEXT NOT NULL, payment_method TEXT NOT NULL CHECK (payment_method IN ('CASH', 'BANK', 'LOAN')), notes TEXT, status TEXT NOT NULL DEFAULT 'POSTED', purchased_by TEXT NOT NULL, purchased_at TEXT NOT NULL, created_at TEXT NOT NULL, edited_at TEXT, edit_count INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(store_id) REFERENCES stores(id), FOREIGN KEY(purchased_by) REFERENCES users(id))",
       "columns": [
         {
           "name": "id",
@@ -1090,6 +1232,20 @@
           "not_null": 1,
           "default": null,
           "primary_key": 0
+        },
+        {
+          "name": "edited_at",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "edit_count",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": "0",
+          "primary_key": 0
         }
       ],
       "foreign_keys": [
@@ -1124,214 +1280,6 @@
             "purchased_at"
           ],
           "sql": "CREATE INDEX direct_purchases_store ON direct_purchases(store_id, purchased_at)"
-        }
-      ],
-      "unique_constraints": []
-    },
-    "finance_categories": {
-      "sql": "CREATE TABLE finance_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)",
-      "columns": [
-        {
-          "name": "id",
-          "type": "TEXT",
-          "not_null": 0,
-          "default": null,
-          "primary_key": 1
-        },
-        {
-          "name": "name",
-          "type": "TEXT",
-          "not_null": 1,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "created_at",
-          "type": "TEXT",
-          "not_null": 1,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "updated_at",
-          "type": "TEXT",
-          "not_null": 1,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "deleted_at",
-          "type": "TEXT",
-          "not_null": 0,
-          "default": null,
-          "primary_key": 0
-        }
-      ],
-      "foreign_keys": [],
-      "indexes": [],
-      "unique_constraints": []
-    },
-    "finance_entries": {
-      "sql": "CREATE TABLE finance_entries (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, source TEXT NOT NULL, amount_minor_units INTEGER NOT NULL, description TEXT, status TEXT NOT NULL DEFAULT 'PENDING', entry_date TEXT NOT NULL, created_at TEXT NOT NULL, created_by TEXT NOT NULL, completed_at TEXT, completed_by TEXT, updated_at TEXT NOT NULL, payment_method TEXT, deleted_by TEXT, FOREIGN KEY(category_id) REFERENCES finance_categories(id), FOREIGN KEY(created_by) REFERENCES users(id), FOREIGN KEY(completed_by) REFERENCES users(id))",
-      "columns": [
-        {
-          "name": "id",
-          "type": "TEXT",
-          "not_null": 0,
-          "default": null,
-          "primary_key": 1
-        },
-        {
-          "name": "category_id",
-          "type": "TEXT",
-          "not_null": 1,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "source",
-          "type": "TEXT",
-          "not_null": 1,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "amount_minor_units",
-          "type": "INTEGER",
-          "not_null": 1,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "description",
-          "type": "TEXT",
-          "not_null": 0,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "status",
-          "type": "TEXT",
-          "not_null": 1,
-          "default": "'PENDING'",
-          "primary_key": 0
-        },
-        {
-          "name": "entry_date",
-          "type": "TEXT",
-          "not_null": 1,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "created_at",
-          "type": "TEXT",
-          "not_null": 1,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "created_by",
-          "type": "TEXT",
-          "not_null": 1,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "completed_at",
-          "type": "TEXT",
-          "not_null": 0,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "completed_by",
-          "type": "TEXT",
-          "not_null": 0,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "updated_at",
-          "type": "TEXT",
-          "not_null": 1,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "payment_method",
-          "type": "TEXT",
-          "not_null": 0,
-          "default": null,
-          "primary_key": 0
-        },
-        {
-          "name": "deleted_by",
-          "type": "TEXT",
-          "not_null": 0,
-          "default": null,
-          "primary_key": 0
-        }
-      ],
-      "foreign_keys": [
-        {
-          "id": 0,
-          "seq": 0,
-          "table": "users",
-          "from": "completed_by",
-          "to": "id",
-          "on_update": "NO ACTION",
-          "on_delete": "NO ACTION",
-          "match": "NONE"
-        },
-        {
-          "id": 1,
-          "seq": 0,
-          "table": "users",
-          "from": "created_by",
-          "to": "id",
-          "on_update": "NO ACTION",
-          "on_delete": "NO ACTION",
-          "match": "NONE"
-        },
-        {
-          "id": 2,
-          "seq": 0,
-          "table": "finance_categories",
-          "from": "category_id",
-          "to": "id",
-          "on_update": "NO ACTION",
-          "on_delete": "NO ACTION",
-          "match": "NONE"
-        }
-      ],
-      "indexes": [
-        {
-          "name": "finance_entries_category_id",
-          "unique": false,
-          "partial": false,
-          "columns": [
-            "category_id"
-          ],
-          "sql": "CREATE INDEX finance_entries_category_id ON finance_entries(category_id)"
-        },
-        {
-          "name": "finance_entries_entry_date",
-          "unique": false,
-          "partial": false,
-          "columns": [
-            "entry_date"
-          ],
-          "sql": "CREATE INDEX finance_entries_entry_date ON finance_entries(entry_date)"
-        },
-        {
-          "name": "finance_entries_status",
-          "unique": false,
-          "partial": false,
-          "columns": [
-            "status"
-          ],
-          "sql": "CREATE INDEX finance_entries_status ON finance_entries(status)"
         }
       ],
       "unique_constraints": []
@@ -2638,6 +2586,82 @@
         }
       ],
       "unique_constraints": []
+    },
+    "purchase_revisions": {
+      "sql": "CREATE TABLE purchase_revisions (id TEXT PRIMARY KEY, purchase_id TEXT NOT NULL, revision_no INTEGER NOT NULL, old_lines_json TEXT NOT NULL, new_lines_json TEXT NOT NULL, old_store_id TEXT, new_store_id TEXT, edited_by TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (purchase_id, revision_no))",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "purchase_id",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "revision_no",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "old_lines_json",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "new_lines_json",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "old_store_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "new_store_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "edited_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [],
+      "unique_constraints": [
+        [
+          "purchase_id",
+          "revision_no"
+        ]
+      ]
     },
     "sale_items": {
       "sql": "CREATE TABLE sale_items (id TEXT PRIMARY KEY, sale_id TEXT NOT NULL, product_id TEXT NOT NULL, product_name_snapshot TEXT NOT NULL, unit_price_snapshot_minor_units INTEGER NOT NULL, quantity_text TEXT NOT NULL, billing_quantity_milliunits INTEGER, line_discount_minor_units INTEGER NOT NULL DEFAULT 0, line_total_minor_units INTEGER NOT NULL, notes TEXT, stock_store_id TEXT, unit_factor_milliunits INTEGER, unit_cost_mm INTEGER, FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE)",
@@ -4548,6 +4572,73 @@
             "status"
           ],
           "sql": "CREATE INDEX void_requests_status ON void_requests(status)"
+        }
+      ],
+      "unique_constraints": []
+    },
+    "workers_pay_entries": {
+      "sql": "CREATE TABLE workers_pay_entries (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('PURCHASE', 'PURCHASE_EDIT', 'BULK_LOAD', 'BULK_RETURN', 'PAYOUT', 'PAYOUT_VOID')), source_id TEXT, amount_minor_units INTEGER NOT NULL, note TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL)",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 1
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "source_id",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "amount_minor_units",
+          "type": "INTEGER",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "note",
+          "type": "TEXT",
+          "not_null": 0,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_by",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "not_null": 1,
+          "default": null,
+          "primary_key": 0
+        }
+      ],
+      "foreign_keys": [],
+      "indexes": [
+        {
+          "name": "workers_pay_entries_created",
+          "unique": false,
+          "partial": false,
+          "columns": [
+            "created_at"
+          ],
+          "sql": "CREATE INDEX workers_pay_entries_created ON workers_pay_entries(created_at)"
         }
       ],
       "unique_constraints": []

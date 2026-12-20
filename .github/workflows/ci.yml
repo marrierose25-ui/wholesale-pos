@@ -156,6 +156,13 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/round3_test.sql
+      - name: Round 4 data SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/round4_test.sql
       # Every SQL gate runs with ON_ERROR_STOP=1 and explicit assertions —
       # no || true masking. Any unexpected error or failed assertion exits
       # non-zero and fails this job.
@@ -215,25 +222,6 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: bash backend/supabase/tests/request3_acceptance/concurrency.sh
-      # Request 3 financial integrity: atomic cash-leg dedup (one
-      # deposit + one withdrawal per collection), safe legacy-reversal
-      # reconciliation, and ambiguity deferral — all asserted in SQL.
-      - name: Request 3 financial integrity SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/request3_financial_integrity/request3_financial_integrity_test.sql
-      # Two real sessions race different movement ids for the same
-      # collection leg: exactly one deposit and one withdrawal may exist.
-      - name: Request 3 cash-movement concurrency
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: bash backend/supabase/tests/request3_financial_integrity/concurrency.sh
       # Inventory foundation: atomic product+stock+image creation, store
       # tenant isolation, upsert convergence/newest-wins, missing-parent
       # deferral, tombstones, image persistence and feature authorization.

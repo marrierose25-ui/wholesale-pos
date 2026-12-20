@@ -17,6 +17,15 @@ class RegisterDay {
   final int debitsCount;
   final int voidedCount;
 
+  /// Cash paid out for voided sales (positive).
+  final int voidRefundsCash;
+
+  /// Cash received on bulk orders (items + workers part).
+  final int bulkOrderCash;
+
+  /// Workers' pay paid out from the drawer (non-voided WORKERS_PAY rows).
+  final int workersPaid;
+
   const RegisterDay({
     required this.day,
     required this.drawerStart,
@@ -32,7 +41,28 @@ class RegisterDay {
     required this.creditsCount,
     required this.debitsCount,
     required this.voidedCount,
+    this.voidRefundsCash = 0,
+    this.bulkOrderCash = 0,
+    this.workersPaid = 0,
   });
+
+  /// Cash that came in on this day (for the one-line drawer check).
+  int get sumIn =>
+      cashSales +
+      creditRepaymentsCash +
+      bulkOrderCash +
+      creditsIn +
+      (cashPaymentChanges > 0 ? cashPaymentChanges : 0);
+
+  /// Cash that went out on this day (for the one-line drawer check).
+  int get sumOut =>
+      debitsOut +
+      workersPaid +
+      voidRefundsCash +
+      cashRefunds +
+      (cashPaymentChanges < 0 ? -cashPaymentChanges : 0);
+
+  bool get reconciles => drawerStart + sumIn - sumOut == drawerEnd;
 
   Map<String, dynamic> toMap() => {
     'day': day.toIso8601String(),
@@ -49,6 +79,9 @@ class RegisterDay {
     'credits_count': creditsCount,
     'debits_count': debitsCount,
     'voided_count': voidedCount,
+    'void_refunds_cash': voidRefundsCash,
+    'bulk_order_cash': bulkOrderCash,
+    'workers_paid': workersPaid,
   };
 
   factory RegisterDay.fromMap(Map<String, dynamic> map) => RegisterDay(
@@ -66,5 +99,8 @@ class RegisterDay {
     creditsCount: (map['credits_count'] as num?)?.toInt() ?? 0,
     debitsCount: (map['debits_count'] as num?)?.toInt() ?? 0,
     voidedCount: (map['voided_count'] as num?)?.toInt() ?? 0,
+    voidRefundsCash: (map['void_refunds_cash'] as num?)?.toInt() ?? 0,
+    bulkOrderCash: (map['bulk_order_cash'] as num?)?.toInt() ?? 0,
+    workersPaid: (map['workers_paid'] as num?)?.toInt() ?? 0,
   );
 }

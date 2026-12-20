@@ -63,9 +63,14 @@ class SqfliteCreditRepository implements CreditRepository {
       '* l.unit_price_minor_units + 500) / 1000) '
       'FROM bulk_order_lines l '
       'WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0) '
+      '+ COALESCE((SELECT SUM('
+      '((l.quantity_milliunits - l.cancelled_milliunits) '
+      '* l.workers_price_minor_units + 500) / 1000) '
+      'FROM bulk_order_lines l '
+      'WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0) '
       '- COALESCE((SELECT SUM('
-      'CASE WHEN p.kind = \'PAYMENT\' THEN p.items_part_minor_units '
-      'ELSE -p.items_part_minor_units END) '
+      'CASE WHEN p.kind = \'PAYMENT\' THEN p.amount_minor_units '
+      'ELSE -p.amount_minor_units END) '
       'FROM bulk_order_payments p WHERE p.order_id = o.id), 0)'
       ') FROM bulk_orders o '
       'WHERE o.customer_id = $customerExpr AND o.checked_at IS NOT NULL), 0)';
@@ -137,10 +142,15 @@ class SqfliteCreditRepository implements CreditRepository {
                   * l.unit_price_minor_units + 500) / 1000)
                 FROM bulk_order_lines l
                 WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0)
+               + COALESCE((SELECT SUM(
+                 ((l.quantity_milliunits - l.cancelled_milliunits)
+                  * l.workers_price_minor_units + 500) / 1000)
+                FROM bulk_order_lines l
+                WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0)
                - COALESCE((SELECT SUM(
                  CASE WHEN p.kind = 'PAYMENT'
-                      THEN p.items_part_minor_units
-                      ELSE -p.items_part_minor_units END)
+                      THEN p.amount_minor_units
+                      ELSE -p.amount_minor_units END)
                 FROM bulk_order_payments p WHERE p.order_id = o.id), 0)
              ) AS debt
       FROM bulk_orders o
@@ -364,13 +374,23 @@ class SqfliteCreditRepository implements CreditRepository {
         entityId: repayment.id,
         payload: {'repayment': repayment.toMap()},
       );
+      final customerRows = await txn.query(
+        'pos_customers',
+        columns: ['name'],
+        where: 'id = ?',
+        whereArgs: [customerId],
+        limit: 1,
+      );
+      final customerName = customerRows.isEmpty
+          ? customerId
+          : (customerRows.first['name'] as String? ?? customerId);
       await txn.insert('audit_logs', {
         'id': _uuid.v4(),
         'user_id': createdBy,
         'action': 'CREDIT_REPAYMENT',
         'details':
-            'Customer: $customerId, Amount: '
-            '${MoneyUtils.formatBr(amount)}',
+            'Repayment from $customerName: '
+            '${MoneyUtils.formatBr(amount)}.',
         'created_at': DateTime.now().toIso8601String(),
       });
     });

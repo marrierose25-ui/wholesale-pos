@@ -4,11 +4,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
-import 'package:pos_core/finance.dart';
 import 'package:pos_core/sales.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
-import 'package:pos_contracts/pos_contracts.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
@@ -226,78 +224,6 @@ void main() {
     );
   });
 
-  group('finance', () {
-    Future<FinanceEntry> addCashEntry(FinanceRepository repository) async {
-      final category = await repository.createCategory(
-        ownerId: 'owner-1',
-        name: 'Supplier',
-      );
-      return repository.addEntry(
-        ownerId: 'owner-1',
-        categoryId: category.id,
-        source: 'Cash drawer',
-        amountMinorUnits: 5000,
-        paymentMethod: 'CASH',
-      );
-    }
-
-    test(
-      'markCompleted rolls back the status and outbox when the deposit fails',
-      () async {
-        final repository = SqfliteFinanceRepository(db);
-        final entry = await addCashEntry(repository);
-        final outboxBefore = await count('sync_outbox');
-
-        await failOn('''
-        CREATE TRIGGER fail_cash_deposit
-        BEFORE INSERT ON cash_movements
-        BEGIN SELECT RAISE(ABORT, 'induced deposit failure'); END;
-      ''');
-
-        await expectLater(
-          repository.markCompleted(ownerId: 'owner-1', entryId: entry.id),
-          throwsA(isA<DatabaseException>()),
-        );
-
-        final row = (await db.query('finance_entries')).single;
-        expect(row['status'], FinanceEntry.statusPending);
-        expect(row['completed_at'], isNull);
-        expect(row['completed_by'], isNull);
-        expect(await count('cash_movements'), 0);
-        expect(await count('sync_outbox'), outboxBefore);
-      },
-    );
-
-    test(
-      'deleteEntry rolls back the reversal when the tombstone update fails',
-      () async {
-        final repository = SqfliteFinanceRepository(db);
-        final entry = await addCashEntry(repository);
-        await repository.markCompleted(ownerId: 'owner-1', entryId: entry.id);
-        expect(await count('cash_movements'), 1);
-
-        await failOn('''
-        CREATE TRIGGER fail_entry_tombstone
-        BEFORE UPDATE ON finance_entries
-        WHEN NEW.status = 'DELETED'
-        BEGIN SELECT RAISE(ABORT, 'induced tombstone failure'); END;
-      ''');
-
-        await expectLater(
-          repository.deleteEntry(ownerId: 'owner-1', entryId: entry.id),
-          throwsA(isA<DatabaseException>()),
-        );
-
-        // The WITHDRAWAL inserted before the update is gone, and the entry is
-        // still COMPLETED rather than half-deleted.
-        final movements = await db.query('cash_movements');
-        expect(movements, hasLength(1));
-        expect(movements.single['type'], 'DEPOSIT');
-        final row = (await db.query('finance_entries')).single;
-        expect(row['status'], FinanceEntry.statusCompleted);
-      },
-    );
-  });
 
   group('register', () {
     test('addCashMovement rolls back the movement and proof photo', () async {

@@ -36,7 +36,8 @@ class WaitingPickupLine {
   });
 }
 
-/// A collect-later sale with the lines still waiting on it.
+/// A collect-later sale with the lines still waiting on it. [listDone] rows
+/// carry the same shape with every line fully resolved (nothing waiting).
 class WaitingPickupOrder {
   final String saleId;
   final String receiptNumber;
@@ -45,6 +46,20 @@ class WaitingPickupOrder {
   /// The credit-customer id the sale is booked against — the same value a
   /// swap replacement must carry. May be null on pre-directory sales.
   final String? customerId;
+
+  /// Contact number for the To-give/Pickups cards (Round 4 F2). Joined from
+  /// the customer directory; null when the customer is unknown or offline.
+  final String? customerPhone;
+
+  /// The stock store the sale's lines were deducted from (Round 4 F3) —
+  /// the first non-null stock store across the sale's items. Null on sales
+  /// posted before stock stores were tracked.
+  final String? saleStoreId;
+
+  /// True when [saleStoreId] is a warehouse store (auto_picklist = 1). The
+  /// detail screen then offers "Send to warehouse" as the primary action and
+  /// moves "Hand over now" into the 3-dot menu.
+  final bool saleFromWarehouseStore;
   final DateTime saleDate;
   final List<WaitingPickupLine> lines;
   final int waitingItemCount;
@@ -54,6 +69,9 @@ class WaitingPickupOrder {
     required this.receiptNumber,
     required this.customerName,
     this.customerId,
+    this.customerPhone,
+    this.saleStoreId,
+    this.saleFromWarehouseStore = false,
     required this.saleDate,
     required this.lines,
     required this.waitingItemCount,
@@ -116,6 +134,11 @@ class SwapResult {
 abstract class PickupRepository {
   /// Open collect-later sales with their lines' waiting quantities.
   Future<List<WaitingPickupOrder>> listWaiting({String? search});
+
+  /// Collect-later sales with nothing left waiting whose sale date falls in
+  /// the last 30 days (Round 4 F2 "Done" pill). Every line reports its final
+  /// Bought / Collected / Cancelled split; the details are read-only.
+  Future<List<WaitingPickupOrder>> listDone({String? search});
 
   /// Records PICKUP rows. No stock movement — stock left at sale time.
   /// Quantities are in each line's SMALLEST unit (milliunits) — the same

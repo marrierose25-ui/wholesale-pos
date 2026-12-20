@@ -14,3 +14,5 @@ export {
   shiftHistory,
   shiftSummary,
 } from "./shift_actions.ts";
+
+export { getWorkersPay, payWorkers } from "./workers_pay.ts";

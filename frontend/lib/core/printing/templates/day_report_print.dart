@@ -41,8 +41,8 @@ Future<pw.Document> buildDayReportPrint({
         .fold<int>(0, (a, p) => a + p.amountMinorUnits);
     return s + loan;
   });
-  final cashIn = r.cashSales + r.creditRepaymentsCash + r.creditsIn;
-  final cashOut = r.debitsOut + r.cashRefunds;
+  final cashIn = r.sumIn;
+  final cashOut = r.sumOut;
 
   final credits = [
     for (final m in model.movements)
@@ -110,11 +110,19 @@ Future<pw.Document> buildDayReportPrint({
           MapEntry('Cash in', MoneyUtils.formatBr(cashIn)),
           MapEntry('Cash out', MoneyUtils.formatBr(cashOut)),
           MapEntry('End', MoneyUtils.formatBr(r.drawerEnd)),
+          MapEntry(
+            'Check',
+            'Start ${MoneyUtils.formatBr(r.drawerStart)} + '
+                'In ${MoneyUtils.formatBr(r.sumIn)} − '
+                'Out ${MoneyUtils.formatBr(r.sumOut)} = '
+                '${MoneyUtils.formatBr(r.drawerEnd)}'
+                '${r.reconciles ? '' : ' (does not match)'}',
+          ),
         ],
         boldTotals: const {'End'},
       ),
       PrintSection(
-        heading: 'Credits',
+        heading: 'Cash in',
         table: PrintTableData(
           headers: const ['Time', 'By', 'Reason', 'Amount'],
           rightAligned: const {3},
@@ -130,7 +138,7 @@ Future<pw.Document> buildDayReportPrint({
         ),
       ),
       PrintSection(
-        heading: 'Debits',
+        heading: 'Cash out',
         table: PrintTableData(
           headers: const ['Time', 'By', 'Reason', 'Amount'],
           rightAligned: const {3},

@@ -17,7 +17,7 @@ import '../../core/utils/proof_photo.dart';
 /// history (C7) and the movement preview (C8).
 
 /// "Credit" for money in (DEPOSIT), "Debit" for money out.
-String movementKind(CashMovement m) => m.isDeposit ? 'Credit' : 'Debit';
+String movementKind(CashMovement m) => m.isDeposit ? 'Cash in' : 'Cash out';
 
 /// Signed amount text: "+5,000.00" / "−1,500.00".
 String movementAmount(CashMovement m) =>
@@ -258,7 +258,7 @@ class _NewMovementDialogState extends State<_NewMovementDialog> {
     final ready =
         value != null && value > 0 && reason.text.trim().isNotEmpty;
     return KitDialog(
-      title: deposit ? 'New credit' : 'New debit',
+      title: deposit ? 'Cash in' : 'Cash out',
       badge: MovementAvatar(deposit: deposit, size: 30),
       body: [
         const KitLabel('Amount (Br)'),
@@ -353,7 +353,7 @@ class _NewMovementDialogState extends State<_NewMovementDialog> {
         ),
         BusyButton(
           key: const Key('movement_save'),
-          label: deposit ? 'Save credit' : 'Save debit',
+          label: deposit ? 'Save cash in' : 'Save cash out',
           style: deposit ? BusyButtonStyle.primary : BusyButtonStyle.danger,
           onPressed: !ready
               ? null
@@ -364,11 +364,11 @@ class _NewMovementDialogState extends State<_NewMovementDialog> {
                       await save(value, reason.text.trim(), photo);
                       return true;
                     },
-                    successTitle: deposit ? 'Credit saved' : 'Debit saved',
+                    successTitle: deposit ? 'Cash in saved' : 'Cash out saved',
                     successDetail: (_) => MoneyUtils.formatBr(value),
                     failTitle: deposit
-                        ? 'Credit not saved'
-                        : 'Debit not saved',
+                        ? 'Cash in not saved'
+                        : 'Cash out not saved',
                   );
                   if (ok == true && context.mounted) {
                     Navigator.of(context).pop(true);
@@ -523,7 +523,7 @@ class _CashMovementPreviewScreenState extends State<CashMovementPreviewScreen> {
       details: [
         HistoryDetail(
           'Type',
-          m.isDeposit ? 'Credit (in)' : 'Debit (out)',
+          m.isDeposit ? 'Cash in' : 'Cash out',
           tone: m.isDeposit ? AppDesign.amountGreen : AppDesign.amountRed,
         ),
         HistoryDetail('Amount', MoneyUtils.formatBr(m.amountMinorUnits)),
@@ -645,5 +645,254 @@ class CashMovementHistorySource implements HistorySource {
         ),
       );
     }
+  }
+}
+
+/// Round 4 H2: the workers' pay dialog behind the Register "Workers' pay"
+/// pill. Summarizes what the workers earned since the last moment the
+/// running balance was 0, lists the entries in that window and lets the
+/// owner pay all or part from the register.
+Future<bool> showWorkersPayDialog(
+  BuildContext context, {
+  required bool isOwner,
+  required int balance,
+  required List<WorkersPayEntry> entries,
+  required String userId,
+  required Future<void> Function(int amountMinor) pay,
+}) async {
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (_) => _WorkersPayDialog(
+      isOwner: isOwner,
+      balance: balance,
+      entries: entries,
+      userId: userId,
+      pay: pay,
+    ),
+  );
+  return saved == true;
+}
+
+class _WorkersPayDialog extends StatefulWidget {
+  final bool isOwner;
+  final int balance;
+  final List<WorkersPayEntry> entries;
+  final String userId;
+  final Future<void> Function(int amountMinor) pay;
+
+  const _WorkersPayDialog({
+    required this.isOwner,
+    required this.balance,
+    required this.entries,
+    required this.userId,
+    required this.pay,
+  });
+
+  @override
+  State<_WorkersPayDialog> createState() => _WorkersPayDialogState();
+}
+
+class _WorkersPayDialogState extends State<_WorkersPayDialog> {
+  late final TextEditingController amount = TextEditingController(
+    text: widget.balance > 0 ? MoneyUtils.minorUnitsToString(widget.balance) : '',
+  );
+  var saving = false;
+  String? error;
+
+  @override
+  void dispose() {
+    amount.dispose();
+    super.dispose();
+  }
+
+  /// The window: entries newest-first, cut at the last moment the running
+  /// balance was 0 (walking backwards, the point where the accumulated
+  /// newer entries equal the current balance).
+  List<WorkersPayEntry> get _window {
+    final window = <WorkersPayEntry>[];
+    var acc = 0;
+    for (final e in widget.entries) {
+      window.add(e);
+      acc += e.amountMinorUnits;
+      if (acc == widget.balance) break;
+    }
+    return window;
+  }
+
+  String signed(int v) =>
+      v > 0 ? '+${formatMoney(v)}' : v < 0 ? '−${formatMoney(-v)}' : formatMoney(0);
+
+  String what(WorkersPayEntry e) {
+    if (e.kind == 'PAYOUT' || e.kind == 'PAYOUT_VOID') return 'Paid';
+    if (e.note != null && e.note!.trim().isNotEmpty) return e.note!;
+    return switch (e.kind) {
+      'PURCHASE' || 'PURCHASE_EDIT' => 'Purchase',
+      'BULK_LOAD' || 'BULK_RETURN' => 'Bulk order',
+      _ => e.kind,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final window = _window;
+    var purchases = 0;
+    var bulk = 0;
+    var paid = 0;
+    for (final e in window) {
+      switch (e.kind) {
+        case 'PURCHASE':
+        case 'PURCHASE_EDIT':
+          purchases += e.amountMinorUnits;
+        case 'BULK_LOAD':
+        case 'BULK_RETURN':
+          bulk += e.amountMinorUnits;
+        default:
+          paid += e.amountMinorUnits;
+      }
+    }
+    final value = MoneyUtils.stringToMinorUnits(amount.text.trim());
+    final payable = widget.isOwner &&
+        value != null &&
+        value > 0 &&
+        value <= widget.balance;
+    return KitDialog(
+      title: "Workers' pay",
+      actions: const [],
+      body: [
+        SummaryRow('Unloading purchases', signed(purchases)),
+        SummaryRow('Loading bulk orders', signed(bulk)),
+        SummaryRow('Already paid', signed(paid)),
+        SummaryRow('To pay', formatMoney(widget.balance), bold: true),
+        const SizedBox(height: 10),
+        LinesTable(
+          columns: const [
+            LinesTableColumn('Date', flex: 3),
+            LinesTableColumn('What', flex: 4),
+            LinesTableColumn('Amount', flex: 2, align: TextAlign.right),
+          ],
+          rowCount: window.length,
+          emptyText: 'Nothing earned or paid yet',
+          cells: (i) {
+            final e = window[i];
+            return [
+              Text(
+                formatAddisDateTime(e.createdAt),
+                style: TextStyle(
+                  color: AppDesign.textMuted,
+                  fontSize: 12,
+                  fontFamily: AppDesign.fontBody,
+                ),
+              ),
+              Text(
+                what(e),
+                style: TextStyle(
+                  color: AppDesign.textStrong,
+                  fontSize: 12.5,
+                  fontFamily: AppDesign.fontBody,
+                ),
+              ),
+              Text(
+                signed(e.amountMinorUnits),
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  color: e.amountMinorUnits >= 0
+                      ? AppDesign.amountGreen
+                      : AppDesign.amountRed,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: AppDesign.fontBody,
+                ),
+              ),
+            ];
+          },
+          phoneRow: (i) {
+            final e = window[i];
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      what(e),
+                      style: TextStyle(
+                        color: AppDesign.textStrong,
+                        fontSize: 12.5,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    signed(e.amountMinorUnits),
+                    style: TextStyle(
+                      color: e.amountMinorUnits >= 0
+                          ? AppDesign.amountGreen
+                          : AppDesign.amountRed,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: AppDesign.fontBody,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        if (widget.isOwner && widget.balance > 0) ...[
+          const SizedBox(height: 12),
+          const KitLabel('Amount to pay (Br)'),
+          KitTextField(
+            fieldKey: const Key('workers_pay_amount'),
+            controller: amount,
+            numeric: true,
+            bold: true,
+            height: 48,
+            onChanged: (_) => setState(() {}),
+          ),
+          if (error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              error!,
+              style: TextStyle(
+                color: AppDesign.amountRed,
+                fontSize: 12.5,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          BusyButton(
+            label: saving ? 'Paying…' : 'Pay workers',
+            style: BusyButtonStyle.primary,
+            key: const Key('workers_pay_button'),
+            onPressed: !payable || saving
+                ? null
+                : () async {
+                    final value = MoneyUtils.stringToMinorUnits(
+                      amount.text.trim(),
+                    );
+                    if (value == null || value <= 0) return;
+                    setState(() {
+                      saving = true;
+                      error = null;
+                    });
+                    // Captured before the await: the navigator stays valid
+                    // across the async gap even if this State unmounts.
+                    final navigator = Navigator.of(context);
+                    try {
+                      await widget.pay(value);
+                      navigator.pop(true);
+                    } catch (e) {
+                      if (mounted) {
+                        setState(() {
+                          saving = false;
+                          error = friendlyError(e);
+                        });
+                      }
+                    }
+                  },
+          ),
+        ],
+      ],
+    );
   }
 }

@@ -300,6 +300,12 @@ INSERT INTO public.pos_customers (id, customer_id, name, created_at, updated_at)
 VALUES ('r3-debtor', '88888888-8888-8888-8888-888888888888', 'R3 Debtor',
         now(), now());
 
+-- Round 4: I1 - bulk orders need the customer on the bulk-order list.
+INSERT INTO public.bulk_customers
+  (id, customer_id, pos_customer_id, added_by, created_at, updated_at)
+VALUES ('r3-bc-debtor', '88888888-8888-8888-8888-888888888888', 'r3-debtor',
+        'r3-owner', now(), now());
+
 -- ======================================================== SCHEMA/ACL =====
 DO $$
 DECLARE
@@ -442,7 +448,7 @@ SELECT pg_temp.expect_error('release refused before the paid step',
        '88888888-8888-8888-8888-888888888888', 'r3-owner',
        pg_temp.r3_bo_payload('r3-bo-3', '[]'::jsonb,
          p_checked := true, p_released := true), false)$q$,
-  'Check and mark the order paid first.');
+  'Mark the order paid first.'); -- Round 4: I2
 
 -- Allowed: one save carries checked + paid + released together (the native
 -- offline owner path — the same save stamps both, so the guard passes).
@@ -469,7 +475,7 @@ SELECT pg_temp.expect_true('zero-cash paid step stamped',
 SELECT pg_temp.expect_error('paid step is one-way',
   $q$SELECT public.pos_bulk_order_mark_paid_step(
        '88888888-8888-8888-8888-888888888888', 'r3-owner', 'r3-bo-2')$q$,
-  'Check and mark the order paid first.');
+  'already marked paid'); -- Round 4: I2
 
 -- Sync: land the two open orders first, then push the release stamps — the
 -- guard fires on the UPDATE path a native device takes.
@@ -499,7 +505,7 @@ SELECT pg_temp.expect_true('sync lands paid + released in one save',
        AND paid_step_at IS NOT NULL));
 SELECT pg_temp.expect_true('sync refuses a release without the paid step',
   pg_temp.verdict('bulk_order', 'r3-bo-sync-2') LIKE
-    'REJECTED%Check and mark the order paid first.%');
+    'REJECTED%Mark the order paid first.%'); -- Round 4: I2
 
 -- ============================================================ EDIT =======
 -- B4: the edit is applied, not just recorded. A real sale first.

@@ -185,10 +185,13 @@ class SqfliteSaleRepository implements SaleRepository {
           }
         }
         if (oldId == null) {
-          final sameProduct = oldItemByProduct[line.productId];
-          final candidateId = sameProduct?['id'] as String?;
-          if (candidateId != null && !consumedOldIds.contains(candidateId)) {
-            oldId = candidateId;
+          for (final item in oldItems) {
+            if (item['product_id'] != line.productId) continue;
+            final candidateId = item['id'] as String;
+            if (!consumedOldIds.contains(candidateId)) {
+              oldId = candidateId;
+              break;
+            }
           }
         }
         if (oldId != null) consumedOldIds.add(oldId);
@@ -797,6 +800,20 @@ class SqfliteSaleRepository implements SaleRepository {
     for (final line in lines) {
       final item = line.item;
       final itemId = const Uuid().v4();
+      var lineTotalMinorUnits = item.lineTotalMinorUnits;
+      if (line.pickupMilliunits != null) {
+        final lineOut = CollectLaterMath.lineOutMilliunits(
+          billingQuantityMilliunits: item.billingQuantityMilliunits,
+          unitFactorMilliunits: item.unitFactorMilliunits,
+        );
+        if (lineOut > 0) {
+          lineTotalMinorUnits = CostMath.scaleByRatio(
+            item.lineTotalMinorUnits,
+            line.pickupMilliunits!,
+            lineOut,
+          );
+        }
+      }
       await txn.insert('picklist_items', {
         'id': itemId,
         'picklist_id': picklistId,
@@ -806,7 +823,7 @@ class SqfliteSaleRepository implements SaleRepository {
         'taken_qty': 0,
         'unit': line.unit,
         'unit_price_minor_units': item.unitPriceSnapshotMinorUnits,
-        'line_total_minor_units': item.lineTotalMinorUnits,
+        'line_total_minor_units': lineTotalMinorUnits,
         'pickup_milliunits': line.pickupMilliunits,
         'pickup_store_id': line.pickupStoreId,
         'updated_at': nowText,

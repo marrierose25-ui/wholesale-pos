@@ -186,12 +186,17 @@ void main() {
           ),
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      await tester.pump();
+      // The ledger query resolves on the real event loop; a single fixed
+      // wait raced it under parallel file runs. Advance real time and
+      // frames together until the day list lands.
+      for (var i = 0; i < 8; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
     });
   }
 
-  // Tap one of the day panel's Sales/Credits/Debits segments. Labels carry
+  // Tap one of the day panel's Sales/Cash in/Cash out segments. Labels carry
   // counts ("Credits 1"), so match by prefix inside AppSegmented.
   Future<void> tapTab(WidgetTester tester, String label) async {
     await tester.tap(
@@ -253,22 +258,22 @@ void main() {
       // Other days' movements stay out.
       expect(inDay('Taxi fare'), findsNothing);
 
-      // Credits tab, then Debits tab — each shows only its own rows.
+      // Round 4: A5 the tabs are Cash in / Cash out — each shows only its own rows.
       await tester.runAsync(() async {
-        await tapTab(tester, 'Credits');
+        await tapTab(tester, 'Cash in');
         await settle(tester);
       });
-      expect(inDay('Credits 1'), findsOneWidget);
+      expect(inDay('Cash in 1'), findsOneWidget);
       expect(inDay('Float top-up'), findsOneWidget);
       expect(inDayContaining('50.00'), findsWidgets);
       expect(inDay('Bank drop'), findsNothing);
       expect(inDay('Sugar 50kg'), findsNothing);
 
       await tester.runAsync(() async {
-        await tapTab(tester, 'Debits');
+        await tapTab(tester, 'Cash out');
         await settle(tester);
       });
-      expect(inDay('Debits 1'), findsOneWidget);
+      expect(inDay('Cash out 1'), findsOneWidget);
       expect(inDay('Bank drop'), findsOneWidget);
       expect(inDayContaining('20.00'), findsWidgets);
       expect(inDay('Float top-up'), findsNothing);
@@ -288,13 +293,13 @@ void main() {
     expect(inDay('Sugar 50kg'), findsOneWidget);
 
     await tester.runAsync(() async {
-      await tapTab(tester, 'Credits');
+      await tapTab(tester, 'Cash in');
       await settle(tester);
     });
     expect(inDay('Float top-up'), findsOneWidget);
 
     await tester.runAsync(() async {
-      await tapTab(tester, 'Debits');
+      await tapTab(tester, 'Cash out');
       await settle(tester);
     });
     expect(inDay('Bank drop'), findsOneWidget);

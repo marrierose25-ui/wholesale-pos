@@ -38,6 +38,7 @@ export async function profitByDay(
     p_user: ctx.userId,
     p_start: body.period_start ?? null,
     p_end: body.period_end ?? null,
+    p_product_id: body.product_id ?? null,
   });
   if (error) throw new Error(error.message);
   return json({ ok: true, days: parse(data) ?? [] });
@@ -57,6 +58,7 @@ export async function itemProfit(
     p_end: body.period_end ?? null,
     p_limit: limit,
     p_sort: sort,
+    p_product_id: body.product_id ?? null,
   });
   if (error) throw new Error(error.message);
   return json({ ok: true, items: parse(data) ?? [] });

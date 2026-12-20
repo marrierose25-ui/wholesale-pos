@@ -4,7 +4,7 @@
 Supabase CLI applies every `*.sql` here, in filename order, and records each
 in `supabase_migrations.schema_migrations`.
 
-## Active chain (in order — 54 files)
+## Active chain (in order — 57 files)
 
 | File | Represents |
 | --- | --- |
@@ -67,12 +67,14 @@ in `supabase_migrations.schema_migrations`.
 | `20270117000000_review_fixes.sql` | Phase 4B review fixes — exact `picklist_items.pickup_milliunits`/`pickup_store_id`, pickup send-to-warehouse and tick RPCs, `pos_customers.customer_no` trigger/backfill, and name/id inventory keyset paging. |
 | `20270118000000_bulk_orders.sql` | Bulk orders (Phase 5, F2) — **UNAPPLIED** (not yet applied to production; apply to staging first): `bulk_orders`, `bulk_order_lines`, append-only `bulk_order_takes` / `bulk_order_payments`, RLS, grants, triggers and the SECURITY DEFINER RPCs `pos_bulk_order_save_core`, `pos_bulk_order_check`, `pos_bulk_order_uncheck`, `pos_bulk_order_release`, `pos_bulk_order_unrelease`, `pos_bulk_order_take_core`, `pos_bulk_order_pay_core`, `pos_bulk_order_cancel_lines`, `pos_list_bulk_orders`, `pos_get_bulk_order`, `pos_report_bulk_orders`. |
 | `20270119000000_shop_profile.sql` | Shop profile (Phase 6, F3 printing) — **UNAPPLIED** (not yet applied to production; apply to staging first): `shop_profile` table, RLS, grants, `pos_get_shop_profile` / `pos_save_shop_profile`, and `pos_sync_apply_inventory_base` with the priority-2 OWNER-only `shop_profile` branch. |
+| `20270120000000_round3.sql` | Round 3 data (schema v50) — **UNAPPLIED**: workers' price, paid step, cash-movement void columns, sale-edit columns and the `sale_revisions` / `sale_payment_changes` ledgers; register and bulk release-guard functions. |
+| `20270121000000_round4.sql` | Round 4 — **UNAPPLIED and DESTRUCTIVE to money-tracking data**: removes finance (E2), adds picklist-take/picklist profit and reporting functions, purchase edit core (G1), workers' pay ledger and `pos_pay_workers` (H1), register/shift updates (H2), bulk-order customer list and price list (I1), Paid-step-only bulk flow (I2) and readable audit text (J1). **APPLYING THIS FILE DELETES ALL MONEY-TRACKING DATA ON THE SERVER IT RUNS ON.** |
 
-All migrations `20270113` through `20270119` are **UNAPPLIED** to
+All migrations `20270113` through `20270121` are **UNAPPLIED** to
 production: apply them to staging first, verify there, and apply to
 production only after explicit owner approval and a fresh
 `supabase migration list --linked` reconciliation. The latest active
-migration is `20270119000000_shop_profile.sql`.
+migration is `20270121000000_round4.sql`.
 
 ## Deployment and ordering safeguards
 
@@ -145,3 +147,26 @@ Privileged functions: `pos_bulk_order_mark_paid_step`,
 `pos_round3_bulk_release_guard` refuses Release before Check + Paid. All new
 functions revoke EXECUTE from `anon` and `authenticated` and grant only
 `service_role`/`postgres`.
+
+### 20270121000000_round4.sql
+
+Round 4 server changes (schema v51, local engine):
+
+- E2 removes money tracking completely: finance tables (`finance_entries`,
+  `finance_categories`, `pos_finance_*`), finance functions, finance columns,
+  finance sync branches and finance permissions. **APPLYING THIS MIGRATION
+  DELETES ALL MONEY-TRACKING DATA ON THE SERVER IT RUNS ON.**
+- A7 `pos_take_picklist_pickup_item` writes `sale_pickups`; A10 profit
+  reports; A11 sales totals/revenue trend; B2 `pos_credit_customer_balances`.
+- G1 purchase edit core (`purchase_revisions`, edit columns,
+  `pos_purchase_edit_core`).
+- H1 workers' pay ledger (`workers_pay_entries`), purchase/workers ledger
+  writes and `pos_pay_workers`; H2 register/shift support and `purpose`
+  cash movements.
+- I1 `bulk_customers` / `bulk_customer_prices`, `pos_bulk_line_price`, the
+  bulk-list rule and the forced cashier price. I2 drops
+  `pos_bulk_order_check` / `pos_bulk_order_uncheck`; `mark_paid_step` stamps
+  `checked_at` and line cost. J1 readable audit text in server functions.
+
+All new functions revoke EXECUTE from `anon` and `authenticated` and grant
+only `service_role`/`postgres`.

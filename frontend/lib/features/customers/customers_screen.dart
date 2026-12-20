@@ -10,6 +10,7 @@ import '../../core/printing/print_document.dart';
 import '../../core/printing/print_table.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../credit/customer_credit_screen.dart';
@@ -45,7 +46,13 @@ class CustomersScreen extends StatefulWidget {
   State<CustomersScreen> createState() => _CustomersScreenState();
 }
 
-class _CustomersScreenState extends State<CustomersScreen> {
+class _CustomersScreenState extends State<CustomersScreen>
+    with RefreshableTab<CustomersScreen> {
+  @override
+  void refreshTab() {
+    _load();
+  }
+
   List<PosCustomer> _customers = const [];
   Map<String, int> _outstanding = const {};
   bool _loading = true;

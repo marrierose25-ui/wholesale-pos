@@ -60,7 +60,7 @@ class SupabaseSyncBackend implements SyncBackend {
   Future<SyncPushOutcome> push(List<SyncOutboxEntry> entries) async {
     // Validate the entire batch before making any HTTP writes. This legacy
     // mirror only supports sales, shifts, cash movements and void requests;
-    // newer entity types (finance, products, warehouse, users, etc.) require
+    // newer entity types (money, products, warehouse, users, etc.) require
     // the licensed sync gateway. Acknowledging an unsupported outbox row would
     // permanently lose that change, while partially processing a batch before
     // discovering one would make its retry needlessly ambiguous.

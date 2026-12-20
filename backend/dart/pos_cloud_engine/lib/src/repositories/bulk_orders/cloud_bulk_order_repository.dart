@@ -87,13 +87,78 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
     });
   }
 
-  @override
-  Future<void> check(String orderId, {required String userId}) =>
-      _api.call('check_bulk_order', {'order_id': orderId}).then((_) {});
+  static PosCustomer _posCustomer(Map<String, dynamic> row) => PosCustomer(
+        id: row['id'] as String,
+        name: row['name'] as String,
+        phone: row['phone'] as String?,
+        notes: row['notes'] as String?,
+        customerNo: (row['customer_no'] as num?)?.toInt(),
+        createdAt: DateTime.parse(row['created_at'] as String),
+        updatedAt: row['updated_at'] == null
+            ? null
+            : DateTime.parse(row['updated_at'] as String),
+        deletedAt: row['deleted_at'] == null
+            ? null
+            : DateTime.parse(row['deleted_at'] as String),
+      );
 
   @override
-  Future<void> uncheck(String orderId, {required String userId}) =>
-      _api.call('uncheck_bulk_order', {'order_id': orderId}).then((_) {});
+  Future<List<BulkCustomer>> listBulkCustomers() async {
+    final json = await _api.call('list_bulk_customers');
+    final rows = json['customers'];
+    if (rows is! List) return const [];
+    return [
+      for (final row in rows.whereType<Map>())
+        BulkCustomer(
+          customer: _posCustomer(Map<String, dynamic>.from(row)),
+          openOrders: _int(row['open_orders']),
+          owed: _int(row['owed']),
+        ),
+    ];
+  }
+
+  @override
+  Future<void> addBulkCustomer(
+    String customerId, {
+    required String userId,
+  }) => _api
+      .call('save_bulk_customer', {'customer_id': customerId})
+      .then((_) {});
+
+  @override
+  Future<void> removeBulkCustomer(
+    String customerId, {
+    required String userId,
+  }) => _api
+      .call('remove_bulk_customer', {'customer_id': customerId})
+      .then((_) {});
+
+  @override
+  Future<Map<String, int>> customerPrices(String customerId) async {
+    final json = await _api.call('list_bulk_customers');
+    final rows = json['customers'];
+    if (rows is! List) return const {};
+    for (final row in rows.whereType<Map>()) {
+      if (row['id'] != customerId) continue;
+      final prices = row['prices'];
+      if (prices is! Map) return const {};
+      return {
+        for (final entry in prices.entries)
+          entry.key.toString(): (entry.value as num?)?.toInt() ?? 0,
+      };
+    }
+    return const {};
+  }
+
+  @override
+  Future<void> saveCustomerPrices(
+    String customerId,
+    Map<String, int> pricesByProduct, {
+    required String userId,
+  }) => _api.call('save_bulk_customer_prices', {
+        'customer_id': customerId,
+        'prices': pricesByProduct,
+      }).then((_) {});
 
   @override
   Future<void> release(String orderId, {required String userId}) =>

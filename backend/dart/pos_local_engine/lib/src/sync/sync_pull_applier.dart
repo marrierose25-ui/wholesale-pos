@@ -49,8 +49,6 @@ class SyncApplyReport {
   /// owner's money tracker. Counted separately from the ledger because a
   /// re-applied edit is a normal steady state, not a new transaction.
   final int products;
-  final int financeCategories;
-  final int financeEntries;
 
   /// Warehouse Picklists (Digital Fulfillment). Counted separately from the
   /// ledger because, like master data, a re-applied edit is a normal steady
@@ -105,6 +103,7 @@ class SyncApplyReport {
   /// payment deltas pulled from the cloud.
   final int saleRevisions;
   final int bulkOrders;
+  final int bulkCustomers;
   final int shopProfile;
   final int skipped;
 
@@ -123,8 +122,6 @@ class SyncApplyReport {
     this.users = 0,
     this.devices = 0,
     this.products = 0,
-    this.financeCategories = 0,
-    this.financeEntries = 0,
     this.picklists = 0,
     this.picklistItems = 0,
     this.stores = 0,
@@ -143,6 +140,7 @@ class SyncApplyReport {
     this.posCustomers = 0,
     this.creditRepayments = 0,
     this.bulkOrders = 0,
+    this.bulkCustomers = 0,
     this.saleRevisions = 0,
     this.shopProfile = 0,
     this.skipped = 0,
@@ -162,8 +160,6 @@ class SyncApplyReport {
       users +
       devices +
       products +
-      financeCategories +
-      financeEntries +
       picklists +
       picklistItems +
       stores +
@@ -182,6 +178,7 @@ class SyncApplyReport {
       posCustomers +
       creditRepayments +
       bulkOrders +
+      bulkCustomers +
       saleRevisions +
       shopProfile;
 
@@ -196,8 +193,6 @@ class SyncApplyReport {
     users: users + other.users,
     devices: devices + other.devices,
     products: products + other.products,
-    financeCategories: financeCategories + other.financeCategories,
-    financeEntries: financeEntries + other.financeEntries,
     picklists: picklists + other.picklists,
     picklistItems: picklistItems + other.picklistItems,
     stores: stores + other.stores,
@@ -217,6 +212,7 @@ class SyncApplyReport {
     posCustomers: posCustomers + other.posCustomers,
     creditRepayments: creditRepayments + other.creditRepayments,
     bulkOrders: bulkOrders + other.bulkOrders,
+    bulkCustomers: bulkCustomers + other.bulkCustomers,
     saleRevisions: saleRevisions + other.saleRevisions,
     shopProfile: shopProfile + other.shopProfile,
     skipped: skipped + other.skipped,
@@ -229,7 +225,6 @@ class SyncApplyReport {
       'SyncApplyReport(sales: $sales, items: $saleItems, shifts: $shifts, '
       'cash: $cashMovements, voids: $voidRequests, users: $users, '
       'devices: $devices, products: $products, '
-      'persons: $financeCategories, entries: $financeEntries, '
       'picklists: $picklists, picklistItems: $picklistItems, '
       'stores: $stores, storeInventory: $storeInventory, '
       'stockMovements: $stockMovements, inventoryConflicts: $inventoryConflicts, inventoryStockAdjustments: $inventoryStockAdjustments, productImages: $productImages, '
@@ -350,6 +345,7 @@ class SyncPullApplier {
         posCustomers = 0,
         creditRepayments = 0,
         bulkOrders = 0,
+        bulkCustomers = 0,
         saleRevisions = 0,
         shopProfile = 0,
         skipped = 0;
@@ -386,10 +382,6 @@ class SyncPullApplier {
       productCategories = await _applyProductCategories(
         txn,
         page.changes['product_categories'] ?? const [],
-      );
-      persons = await _applyFinanceCategories(
-        txn,
-        page.changes['finance_categories'] ?? const [],
       );
       // Credit directory lands before the repayment ledger that points at
       // it, and before sales so a pulled loan sale's customer_id resolves.
@@ -451,6 +443,16 @@ class SyncPullApplier {
       );
       salePickups = collected.$1;
       skipped += collected.$2;
+      // Round 4 I1: the bulk-order customer list and its price list land
+      // before the orders that point at them (newest-wins mutable rows).
+      bulkCustomers += await _applyBulkCustomers(
+        txn,
+        page.changes['bulk_customers'] ?? const [],
+      );
+      bulkCustomers += await _applyBulkCustomerPrices(
+        txn,
+        page.changes['bulk_customer_prices'] ?? const [],
+      );
       // F2 bulk orders land with the other sale children: orders and lines
       // upsert newest-wins, takes and payments append. A pulled take never
       // moves local stock — the movements arrive through stock_movements.
@@ -519,6 +521,17 @@ class SyncPullApplier {
         page.changes['direct_purchases'] ?? const [],
         page.changes['direct_purchase_lines'] ?? const [],
       );
+      // Round 4 G1/H1: append-only purchase-edit revisions and workers' pay
+      // entries land with their purchase/ledger rows, inserted by id — a
+      // replay is a no-op, never an overwrite.
+      await _applyPurchaseRevisions(
+        txn,
+        page.changes['purchase_revisions'] ?? const [],
+      );
+      await _applyWorkersPayEntries(
+        txn,
+        page.changes['workers_pay_entries'] ?? const [],
+      );
       // Movements foreign-key their sale line. Applying them after sale_items
       // also guarantees an ordered restoration always sees its deduction.
       stockMovements = await _applyStockMovements(
@@ -544,11 +557,6 @@ class SyncPullApplier {
         page.changes['void_requests'] ?? const [],
         'void_requests',
       );
-      entries = await _applyFinanceEntries(
-        txn,
-        page.changes['finance_entries'] ?? const [],
-        'finance_entries',
-      );
     });
 
     // Conflicts are the only thing a caller can act on; keep them visible.
@@ -565,8 +573,6 @@ class SyncPullApplier {
       users: users,
       devices: devices,
       products: products,
-      financeCategories: persons,
-      financeEntries: entries,
       picklists: picklists,
       picklistItems: picklistItems,
       stores: stores,
@@ -584,6 +590,7 @@ class SyncPullApplier {
       posCustomers: posCustomers,
       creditRepayments: creditRepayments,
       bulkOrders: bulkOrders,
+      bulkCustomers: bulkCustomers,
       saleRevisions: saleRevisions,
       shopProfile: shopProfile,
       productCategories: productCategories,
@@ -1358,6 +1365,138 @@ class SyncPullApplier {
     return count;
   }
 
+  /// Round 4 I1: customers on the owner's bulk-order list. Mutable rows
+  /// guarded by a pending outbox entry, newest updated_at wins.
+  Future<int> _applyBulkCustomers(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return 0;
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'bulk_customers'",
+    );
+    if (tables.isEmpty) return 0;
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final customerId = _str(row['customer_id']);
+      final addedBy = _str(row['added_by']);
+      if (id == null ||
+          id.isEmpty ||
+          customerId == null ||
+          customerId.isEmpty ||
+          addedBy == null) {
+        continue;
+      }
+      final values = <String, Object?>{
+        'id': id,
+        'customer_id': customerId,
+        'added_by': addedBy,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
+        'deleted_at': _localIso(row['deleted_at']),
+      };
+      if (!await _exists(txn, 'bulk_customers', id)) {
+        if (await _hasPending(txn, 'bulk_customer', id)) continue;
+        await _safely(txn, () async {
+          await txn.insert('bulk_customers', values);
+        });
+        count++;
+        continue;
+      }
+      if (await _hasPending(txn, 'bulk_customer', id)) continue;
+      final local = await txn.query(
+        'bulk_customers',
+        columns: const ['updated_at'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (local.isEmpty ||
+          !_outdated(local.first['updated_at'], values['updated_at'])) {
+        continue;
+      }
+      await _safely(txn, () async {
+        await txn.update(
+          'bulk_customers',
+          values,
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
+      count++;
+    }
+    return count;
+  }
+
+  /// Round 4 I1: fixed customer prices, same newest-wins upsert.
+  Future<int> _applyBulkCustomerPrices(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return 0;
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'bulk_customer_prices'",
+    );
+    if (tables.isEmpty) return 0;
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final customerId = _str(row['customer_id']);
+      final productId = _str(row['product_id']);
+      final updatedBy = _str(row['updated_by']);
+      if (id == null ||
+          id.isEmpty ||
+          customerId == null ||
+          productId == null ||
+          updatedBy == null) {
+        continue;
+      }
+      final values = <String, Object?>{
+        'id': id,
+        'customer_id': customerId,
+        'product_id': productId,
+        'price_minor_units': (row['price_minor_units'] as num?)?.toInt() ?? 0,
+        'updated_by': updatedBy,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
+        'deleted_at': _localIso(row['deleted_at']),
+      };
+      if (!await _exists(txn, 'bulk_customer_prices', id)) {
+        if (await _hasPending(txn, 'bulk_customer_price', id)) continue;
+        await _safely(txn, () async {
+          await txn.insert('bulk_customer_prices', values);
+        });
+        count++;
+        continue;
+      }
+      if (await _hasPending(txn, 'bulk_customer_price', id)) continue;
+      final local = await txn.query(
+        'bulk_customer_prices',
+        columns: const ['updated_at'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (local.isEmpty ||
+          !_outdated(local.first['updated_at'], values['updated_at'])) {
+        continue;
+      }
+      await _safely(txn, () async {
+        await txn.update(
+          'bulk_customer_prices',
+          values,
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      });
+      count++;
+    }
+    return count;
+  }
+
   /// F2 bulk orders are mutable master data: the server row wins when it is
   /// newer, gated by [_hasPending] on the order entity so an un-acked local
   /// edit is never clobbered. `order_no` and `unit_cost_mm` come from the
@@ -1616,7 +1755,7 @@ class SyncPullApplier {
 
   /// Credit customers are mutable master data: a rename or a soft-delete
   /// rides the upsert channel newest-wins, gated by [_outdated] like the
-  /// finance categories. `pos_customers` exists from schema v36; an older
+  /// Saved names. `pos_customers` exists from schema v36; an older
   /// database records nothing rather than failing the page.
   Future<int> _applyPosCustomers(
     Transaction txn,
@@ -1971,22 +2110,6 @@ class SyncPullApplier {
         }
         continue;
       }
-      // One collection, one deposit — on this device too. A till that completed
-      // the entry itself already wrote the movement under its own id, and the
-      // cloud row for the same collection would otherwise land beside it as a
-      // second line in the register. The entry id is the only key that survives
-      // the two paths choosing different uuids.
-      final sourceEntry = _str(row['source_finance_entry_id']);
-      if (sourceEntry != null && sourceEntry.isNotEmpty) {
-        final already = await txn.query(
-          'cash_movements',
-          columns: ['id'],
-          where: 'source_finance_entry_id = ?',
-          whereArgs: [sourceEntry],
-          limit: 1,
-        );
-        if (already.isNotEmpty) continue;
-      }
       // Same NOT NULL foreign keys as a sale: the drawer it belongs to and the
       // person who moved the cash.
       final shiftId = await _ensureShift(txn, row['shift_id']);
@@ -2001,7 +2124,6 @@ class SyncPullApplier {
         'reason': _str(row['reason']),
         'created_at': createdAt,
         'user_id': userId,
-        'source_finance_entry_id': sourceEntry,
         ...voidValues,
       });
       // A push never carries the photo (it is stripped from the outbox
@@ -2191,58 +2313,6 @@ class SyncPullApplier {
     return count;
   }
 
-  Future<int> _applyFinanceCategories(
-    Transaction txn,
-    List<Map<String, dynamic>> rows,
-  ) async {
-    var count = 0;
-    for (final row in rows) {
-      final id = _str(row['id']);
-      if (id == null || id.isEmpty) continue;
-      final name = _str(row['name']);
-      if (name == null || name.isEmpty) continue;
-      final values = <String, Object?>{
-        'id': id,
-        'name': name,
-        'created_at': _localIso(row['created_at']) ?? _nowIso(),
-        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
-        'deleted_at': _localIso(row['deleted_at']),
-      };
-
-      if (!await _exists(txn, 'finance_categories', id)) {
-        count += await _insert(txn, 'finance_categories', values);
-        continue;
-      }
-      if (await _hasPending(txn, 'finance_category', id)) continue;
-      final local = await txn.query(
-        'finance_categories',
-        columns: const ['updated_at'],
-        where: 'id = ?',
-        whereArgs: [id],
-        limit: 1,
-      );
-      if (local.isEmpty ||
-          !_outdated(local.first['updated_at'], values['updated_at'])) {
-        continue;
-      }
-      await _safely(txn, () async {
-        await txn.update(
-          'finance_categories',
-          values,
-          where: 'id = ?',
-          whereArgs: [id],
-        );
-      });
-      count++;
-    }
-    return count;
-  }
-
-  /// Product categories are mutable master data with no foreign keys, so a
-  /// pulled row lands like a pulled product: additive, with the update passing
-  /// the [_outdated] gate when the cloud copy is newer. The archive flag rides
-  /// along so a later archive converges on every device the same way a rename
-  /// does.
   Future<int> _applyProductCategories(
     Transaction txn,
     List<Map<String, dynamic>> rows,
@@ -2290,72 +2360,6 @@ class SyncPullApplier {
     return count;
   }
 
-  Future<int> _applyFinanceEntries(
-    Transaction txn,
-    List<Map<String, dynamic>> rows,
-    String table,
-  ) async {
-    var count = 0;
-    for (var i = 0; i < rows.length; i++) {
-      final row = rows[i];
-      final id = _str(row['id']);
-      if (id == null || id.isEmpty) continue;
-      // The person is a NOT NULL foreign key. `finance_categories` is walked
-      // before this table; a parent that has not landed stops the page here
-      // so the entry is retried, never skipped past the cursor.
-      final categoryId = _str(row['category_id']);
-      if (categoryId == null || categoryId.isEmpty) continue;
-      if (!await _exists(txn, 'finance_categories', categoryId)) {
-        _noteOrphan(table, i, row);
-        break;
-      }
-      final createdBy = await _ensureUser(txn, row['created_by']);
-      final completedBy = _str(row['completed_by']);
-      if (completedBy != null) await _ensureUser(txn, completedBy);
-      final values = <String, Object?>{
-        'id': id,
-        'category_id': categoryId,
-        'source': _str(row['source']) ?? '',
-        'amount_minor_units': _int(row['amount_minor_units']),
-        'description': _str(row['description']),
-        'status': _str(row['status']) ?? 'PENDING',
-        'entry_date': _localIso(row['entry_date']) ?? _nowIso(),
-        'created_at': _localIso(row['created_at']) ?? _nowIso(),
-        'created_by': createdBy,
-        'completed_at': _localIso(row['completed_at']),
-        'completed_by': completedBy,
-        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
-        'payment_method': _str(row['payment_method']),
-      };
-
-      if (!await _exists(txn, 'finance_entries', id)) {
-        count += await _insert(txn, 'finance_entries', values);
-        continue;
-      }
-      if (await _hasPending(txn, 'finance_entry', id)) continue;
-      final local = await txn.query(
-        'finance_entries',
-        columns: const ['updated_at', 'status'],
-        where: 'id = ?',
-        whereArgs: [id],
-        limit: 1,
-      );
-      if (local.isEmpty ||
-          !_outdated(local.first['updated_at'], values['updated_at'])) {
-        continue;
-      }
-      await _safely(txn, () async {
-        await txn.update(
-          'finance_entries',
-          values,
-          where: 'id = ?',
-          whereArgs: [id],
-        );
-      });
-      count++;
-    }
-    return count;
-  }
 
   // Warehouse Picklists: mutable master-style rows, applied newest-wins, exactly
   // like saved names and money persons. A picklist header and its items are
@@ -2975,6 +2979,42 @@ class SyncPullApplier {
           _localIso(row['created_at']) ?? purchasedAt,
         ],
       );
+      // Round 4 G1: an edited purchase pulls its replacement wholesale.
+      // When the pulled header's edit_count is greater than the local one,
+      // another device's edit landed: drop the local lines (their ids are
+      // obsolete — the replacement lines below carry device-generated ids)
+      // and stamp the header (store, notes, edit bookkeeping).
+      final pulledEditCount = _nullableInt(row['edit_count']) ?? 0;
+      final localRows = await txn.query(
+        'direct_purchases',
+        columns: ['edit_count'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      final localEditCount =
+          (localRows.firstOrNull?['edit_count'] as num?)?.toInt() ?? 0;
+      if (pulledEditCount > localEditCount) {
+        await txn.delete(
+          'direct_purchase_lines',
+          where: 'purchase_id = ?',
+          whereArgs: [id],
+        );
+        await txn.rawUpdate(
+          '''
+          UPDATE direct_purchases
+             SET store_id = ?, notes = ?, edited_at = ?, edit_count = ?
+           WHERE id = ?
+        ''',
+          [
+            storeId,
+            _str(row['notes']),
+            _localIso(row['edited_at']),
+            pulledEditCount,
+            id,
+          ],
+        );
+      }
       count++;
     }
     for (var i = 0; i < lines.length; i++) {
@@ -3012,8 +3052,9 @@ class SyncPullApplier {
         '''
         INSERT OR IGNORE INTO direct_purchase_lines (
           id, purchase_id, line_no, product_id, product_name, unit,
-          quantity_milliunits, unit_cost_minor_units, unit_factor_milliunits
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          quantity_milliunits, unit_cost_minor_units, unit_factor_milliunits,
+          workers_price_minor_units
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ''',
         [
           id,
@@ -3025,6 +3066,114 @@ class SyncPullApplier {
           qty,
           cost,
           unitFactor,
+          _nullableInt(row['workers_price_minor_units']),
+        ],
+      );
+      count++;
+    }
+    return count;
+  }
+
+  /// Round 4 G1: append-only purchase-edit revisions. INSERT OR IGNORE by
+  /// id — a revision is immutable, so a replayed page is a no-op. The
+  /// revision foreign-keys its purchase header; an orphan stops the page
+  /// so the row is retried, never skipped past the cursor.
+  Future<int> _applyPurchaseRevisions(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    var count = 0;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final id = _str(row['id']);
+      final purchaseId = _str(row['purchase_id']);
+      final revisionNo = _nullableInt(row['revision_no']);
+      final oldJson = row['old_lines_json'];
+      final newJson = row['new_lines_json'];
+      final editedBy = _str(row['edited_by']);
+      final createdAt = _localIso(row['created_at']);
+      if (id == null ||
+          purchaseId == null ||
+          revisionNo == null ||
+          oldJson == null ||
+          newJson == null ||
+          editedBy == null ||
+          createdAt == null) {
+        throw StateError('Cloud returned an invalid purchase revision.');
+      }
+      if (!await _exists(txn, 'direct_purchases', purchaseId)) {
+        _noteOrphan('purchase_revisions', i, row);
+        break;
+      }
+      await txn.rawInsert(
+        '''
+        INSERT OR IGNORE INTO purchase_revisions (
+          id, purchase_id, revision_no, old_lines_json, new_lines_json,
+          old_store_id, new_store_id, edited_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ''',
+        [
+          id,
+          purchaseId,
+          revisionNo,
+          jsonEncode(oldJson),
+          jsonEncode(newJson),
+          _str(row['old_store_id']),
+          _str(row['new_store_id']),
+          editedBy,
+          createdAt,
+        ],
+      );
+      count++;
+    }
+    return count;
+  }
+
+  /// Round 4 H1: the append-only workers' pay ledger. INSERT OR IGNORE by
+  /// id; the deterministic entry ids mean the device row and its server
+  /// copy are the same row, so a replay never double-counts.
+  Future<int> _applyWorkersPayEntries(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final kind = _str(row['kind']);
+      final amount = _nullableInt(row['amount_minor_units']);
+      final createdBy = _str(row['created_by']);
+      final createdAt = _localIso(row['created_at']);
+      if (id == null ||
+          kind == null ||
+          !{
+            'PURCHASE',
+            'PURCHASE_EDIT',
+            'BULK_LOAD',
+            'BULK_RETURN',
+            'PAYOUT',
+            'PAYOUT_VOID',
+          }.contains(kind) ||
+          amount == null ||
+          createdBy == null ||
+          createdAt == null) {
+        throw StateError('Cloud returned an invalid workers pay entry.');
+      }
+      await _ensureUser(txn, createdBy);
+      await txn.rawInsert(
+        '''
+        INSERT OR IGNORE INTO workers_pay_entries (
+          id, kind, source_id, amount_minor_units, note, created_by,
+          created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ''',
+        [
+          id,
+          kind,
+          _str(row['source_id']),
+          amount,
+          _str(row['note']),
+          createdBy,
+          createdAt,
         ],
       );
       count++;
@@ -4174,6 +4323,8 @@ class CloudSyncPuller {
     'bulk_order_lines',
     'bulk_order_takes',
     'bulk_order_payments',
+    'bulk_customers',
+    'bulk_customer_prices',
     // Posted procurement documents land before stock_movements so their
     // PURCHASE_RECEIPT movements always find operation headers and stock.
     'direct_purchases',
@@ -4186,8 +4337,6 @@ class CloudSyncPuller {
     // pos_customer_id parent arrived before sales.
     'credit_repayments',
     'void_requests',
-    'finance_categories',
-    'finance_entries',
     'shop_profile',
   ];
 

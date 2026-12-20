@@ -140,8 +140,6 @@ class DataExporter {
     final settings = allSettings
         .where((row) => !secretSettingKeys.contains(row['key']))
         .toList();
-    final financeCategories = await db.query('finance_categories');
-    final financeEntries = await db.query('finance_entries');
     // Warehouse picklists are business records too. Preserve both the lists
     // and their item rows (including soft-delete tombstones), plus the reusable
     // customer directory, so a restore is a complete operational snapshot.
@@ -249,6 +247,30 @@ class DataExporter {
         ? await db.query('sale_payment_changes')
         : const <Map<String, dynamic>>[];
 
+    // v51 Round 4 tables: the workers' pay ledger (H1) and the purchase
+    // edit revisions (G1). Optional like the other late tables — a
+    // pre-v51 backup carries neither.
+    final round4Tables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('workers_pay_entries', 'purchase_revisions', "
+      "'bulk_customers', 'bulk_customer_prices')",
+    );
+    final round4TableNames = round4Tables
+        .map((r) => r['name'] as String)
+        .toSet();
+    final workersPayEntries = round4TableNames.contains('workers_pay_entries')
+        ? await db.query('workers_pay_entries')
+        : const <Map<String, dynamic>>[];
+    final purchaseRevisions = round4TableNames.contains('purchase_revisions')
+        ? await db.query('purchase_revisions')
+        : const <Map<String, dynamic>>[];
+    final bulkCustomers = round4TableNames.contains('bulk_customers')
+        ? await db.query('bulk_customers')
+        : const <Map<String, dynamic>>[];
+    final bulkCustomerPrices = round4TableNames.contains('bulk_customer_prices')
+        ? await db.query('bulk_customer_prices')
+        : const <Map<String, dynamic>>[];
+
     final exportData = {
       'exported_at': DateTime.now().toIso8601String(),
       'version': LocalDatabase.schemaVersion,
@@ -272,8 +294,6 @@ class DataExporter {
       'devices': devices,
       'counters': counters,
       'settings': settings,
-      'finance_categories': financeCategories,
-      'finance_entries': financeEntries,
       'picklists': picklists,
       'picklist_items': picklistItems,
       'picklist_customers': picklistCustomers,
@@ -286,6 +306,10 @@ class DataExporter {
       'stocktake_lines': stocktakeLines,
       'direct_purchases': directPurchases,
       'direct_purchase_lines': directPurchaseLines,
+      'purchase_revisions': purchaseRevisions,
+      'workers_pay_entries': workersPayEntries,
+      'bulk_customers': bulkCustomers,
+      'bulk_customer_prices': bulkCustomerPrices,
       'product_images': productImages,
       'product_categories': productCategories,
       'pos_customers': posCustomers,

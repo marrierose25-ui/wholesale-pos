@@ -54,6 +54,7 @@ class BulkOrderPrintModel {
     BulkOrder order, {
     String? customerPhone,
     String? customerNumber,
+    int? remainingMinor,
   }) {
     final lines = <BulkOrderPrintLine>[];
     for (final line in order.lines) {
@@ -83,7 +84,7 @@ class BulkOrderPrintModel {
       workersPrice: MoneyUtils.formatBr(order.workersTotal),
       grandTotal: MoneyUtils.formatBr(order.grandTotal),
       paid: MoneyUtils.formatBr(order.itemsPaid + order.workersPaid),
-      balance: MoneyUtils.formatBr(order.balance),
+      balance: MoneyUtils.formatBr(remainingMinor ?? order.balance),
     );
   }
 }

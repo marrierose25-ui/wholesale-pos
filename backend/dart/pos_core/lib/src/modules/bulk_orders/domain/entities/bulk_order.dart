@@ -1,4 +1,5 @@
 import '../bulk_order_math.dart';
+import '../../../credit/domain/entities/pos_customer.dart';
 
 /// Owner-facing progress of a bulk order. `paid` means the owner pressed
 /// Paid and confirmed the method, even when nothing was paid in cash.
@@ -353,4 +354,18 @@ class BulkOrderPayment {
         createdBy: map['created_by'] as String,
         createdAt: DateTime.parse(map['created_at'] as String),
       );
+}
+
+/// One customer on the owner's bulk-order list (I1), with the derived
+/// figures the list screen shows: open orders and what the customer owes.
+class BulkCustomer {
+  final PosCustomer customer;
+  final int openOrders;
+  final int owed;
+
+  const BulkCustomer({
+    required this.customer,
+    this.openOrders = 0,
+    this.owed = 0,
+  });
 }

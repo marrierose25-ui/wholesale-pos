@@ -27,8 +27,50 @@ class CloudPickupRepository implements PickupRepository {
           receiptNumber: order['receipt_number'] as String,
           customerName: order['customer_name'] as String? ?? 'Walk-in customer',
           customerId: order['customer_id'] as String?,
+          customerPhone: order['customer_phone'] as String?,
+          saleStoreId: order['sale_store_id'] as String?,
+          saleFromWarehouseStore: order['from_warehouse_store'] == true,
           saleDate: DateTime.parse(order['sale_date'] as String),
           waitingItemCount: _int(order['waiting_item_count']),
+          lines: [
+            for (final line in (order['lines'] as List? ?? const []))
+              WaitingPickupLine(
+                saleItemId: line['sale_item_id'] as String,
+                productName: line['product_name'] as String,
+                orderedMilliunits: _int(line['ordered_milliunits']),
+                collectedMilliunits: _int(line['collected_milliunits']),
+                cancelledMilliunits: _int(line['cancelled_milliunits']),
+                waitingMilliunits: _int(line['waiting_milliunits']),
+                atWarehouseMilliunits: _int(line['at_warehouse_milliunits']),
+                unitFactorMilliunits: line['unit_factor_milliunits'] == null
+                    ? null
+                    : _int(line['unit_factor_milliunits']),
+                revenueMinorUnits: _int(line['revenue_minor_units']),
+              ),
+          ],
+        ),
+    ];
+  }
+
+  @override
+  Future<List<WaitingPickupOrder>> listDone({String? search}) async {
+    final json = await _api.call('list_done_pickups', {
+      if (search != null && search.isNotEmpty) 'search': search,
+    });
+    final orders = json['orders'];
+    if (orders is! List) return const [];
+    return [
+      for (final order in orders)
+        WaitingPickupOrder(
+          saleId: order['sale_id'] as String,
+          receiptNumber: order['receipt_number'] as String,
+          customerName: order['customer_name'] as String? ?? 'Walk-in customer',
+          customerId: order['customer_id'] as String?,
+          customerPhone: order['customer_phone'] as String?,
+          saleStoreId: order['sale_store_id'] as String?,
+          saleFromWarehouseStore: order['from_warehouse_store'] == true,
+          saleDate: DateTime.parse(order['sale_date'] as String),
+          waitingItemCount: 0,
           lines: [
             for (final line in (order['lines'] as List? ?? const []))
               WaitingPickupLine(

@@ -5,6 +5,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/auth/features.dart';
+import '../../core/credit/customer_balances.dart';
 import '../../core/printing/monthly_report_loader.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
@@ -113,11 +114,13 @@ class _KpiSpec {
 
 class _SectionSpec {
   final String title;
+  final String firstColumn;
   final List<String> columns;
   final List<DataListRow> rows;
   final String emptyText;
   const _SectionSpec({
     required this.title,
+    this.firstColumn = 'Item',
     required this.columns,
     required this.rows,
     this.emptyText = 'Nothing to show',
@@ -128,6 +131,7 @@ class _TabData {
   final List<_KpiSpec> kpis;
   final String chartTitle;
   final List<DataBarPoint> bars;
+  final bool hideChart;
   final String rankedTitle;
   final List<(String, String, int)> ranked;
   final String rankedEmpty;
@@ -138,6 +142,7 @@ class _TabData {
     required this.kpis,
     required this.chartTitle,
     this.bars = const [],
+    this.hideChart = false,
     required this.rankedTitle,
     this.ranked = const [],
     this.rankedEmpty = 'Nothing here',
@@ -773,7 +778,7 @@ class ReportsScreenState extends State<ReportsScreen> {
           DataListRow(
             primary: item.product.name,
             secondary: item.product.code,
-            values: [_qty(item.totalOnHandMilliunits)],
+            values: [item.product.formatStockBreakdown(item.totalOnHandMilliunits)],
           ),
         );
       }
@@ -782,12 +787,15 @@ class ReportsScreenState extends State<ReportsScreen> {
           primary: item.product.name,
           secondary: item.product.code,
           values: [
-            _qty(item.totalOnHandMilliunits),
+            item.product.formatStockBreakdown(item.totalOnHandMilliunits),
             if (canCosts) ...[
               avgCostMm == null
                   ? '—'
                   : MoneyUtils.formatBr(
-                      CostMath.priceForUnitMinor(avgCostMm, 1000),
+                      CostMath.priceForUnitMinor(
+                        avgCostMm,
+                        item.product.unitFactorMilliunitsAt(0),
+                      ),
                     ),
               _money(value),
             ],
@@ -837,7 +845,9 @@ class ReportsScreenState extends State<ReportsScreen> {
               for (final item in sortedItems.take(8))
                 (
                   item.product.name,
-                  _qty(item.totalOnHandMilliunits),
+                  item.product.formatStockBreakdown(
+                    item.totalOnHandMilliunits,
+                  ),
                   item.totalOnHandMilliunits,
                 ),
             ],
@@ -846,7 +856,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         _SectionSpec(
           title: 'By product',
           columns: canCosts
-              ? const ['On hand', 'Avg cost', 'Value']
+              ? const ['On hand', 'Avg cost (main unit)', 'Value']
               : const ['On hand'],
           rows: rows,
           emptyText: 'No stock yet',
@@ -1238,7 +1248,8 @@ class ReportsScreenState extends State<ReportsScreen> {
       sections: [
         _SectionSpec(
           title: 'Debits',
-          columns: const ['By', 'Reason', 'Amount'],
+          firstColumn: 'Date',
+          columns: const ['Reason', 'Amount'],
           rows: rows,
           emptyText: 'No expenses in this period',
         ),
@@ -1251,6 +1262,33 @@ class ReportsScreenState extends State<ReportsScreen> {
       from: range.start,
       to: range.end,
     );
+    final remaining = <String, int>{};
+    final credit = widget.credit;
+    if (credit != null) {
+      final balances = CustomerBalances(
+        credit: credit,
+        bulkOrders: widget.bulkOrders,
+        userId: widget.currentUser.id,
+      );
+      final ids = {
+        for (final r in report.rows)
+          if (r.order.isChecked && !r.order.isCancelled) r.order.customerId,
+      };
+      for (final id in ids) {
+        try {
+          remaining.addAll(await balances.remainingByDocument(id));
+        } catch (_) {
+          // Fall back to the report balance.
+        }
+      }
+    }
+    int rowBalance(BulkOrderReportRow r) =>
+        remaining[r.order.id] ?? r.balanceMinorUnits;
+    var unpaidBalance = 0;
+    for (final r in report.rows) {
+      final b = rowBalance(r);
+      if (b > 0) unpaidBalance += b;
+    }
     final rows = <DataListRow>[
       for (final r in report.rows)
         DataListRow(
@@ -1261,7 +1299,7 @@ class ReportsScreenState extends State<ReportsScreen> {
           values: [
             _money(r.itemsTotalMinorUnits),
             _money(r.paidMinorUnits),
-            _money(r.balanceMinorUnits),
+            _money(rowBalance(r)),
           ],
         ),
     ];
@@ -1289,11 +1327,9 @@ class ReportsScreenState extends State<ReportsScreen> {
         _KpiSpec(
           'U',
           'Unpaid balance',
-          formatMoney(report.unpaidBalanceMinorUnits),
+          formatMoney(unpaidBalance),
           tone: StatusTone.amber,
-          valueColor: report.unpaidBalanceMinorUnits > 0
-              ? AppDesign.amountAmber
-              : null,
+          valueColor: unpaidBalance > 0 ? AppDesign.amountAmber : null,
         ),
         _KpiSpec(
           'W',
@@ -1337,6 +1373,7 @@ class ReportsScreenState extends State<ReportsScreen> {
       }
     }
     final now = DateTime.now();
+    final byCustomer = <String, int>{};
     final customers = <String>{};
     var linesWaiting = 0;
     var oldestDays = 0;
@@ -1349,6 +1386,8 @@ class ReportsScreenState extends State<ReportsScreen> {
       for (final line in order.lines) {
         if (line.waitingMilliunits <= 0) continue;
         linesWaiting += 1;
+        byCustomer[order.customerName] =
+            (byCustomer[order.customerName] ?? 0) + 1;
         byItem[line.productName] =
             (byItem[line.productName] ?? 0) + line.waitingMilliunits;
         rows.add(
@@ -1365,6 +1404,8 @@ class ReportsScreenState extends State<ReportsScreen> {
       }
     }
     final itemRanked = byItem.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final customerRanked = byCustomer.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     return _TabData(
       kpis: [
@@ -1387,18 +1428,37 @@ class ReportsScreenState extends State<ReportsScreen> {
           tone: oldestDays > 7 ? StatusTone.amber : StatusTone.green,
         ),
       ],
-      chartTitle: 'Waiting by day',
-      bars: const [],
+      chartTitle: '',
+      hideChart: true,
       rankedTitle: 'Most waiting items',
       ranked: [
         for (final e in itemRanked.take(8))
           (e.key, _qty(e.value), e.value),
       ],
       rankedEmpty: 'No customers waiting',
+      extra: [
+        KitCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const KitCardTitle('Waiting by customer'),
+              const SizedBox(height: 10),
+              RankedBars(
+                rows: [
+                  for (final e in customerRanked.take(8))
+                    (e.key, '${e.value}', e.value),
+                ],
+                emptyText: 'No customers waiting',
+              ),
+            ],
+          ),
+        ),
+      ],
       sections: [
         _SectionSpec(
           title: 'Waiting pickups',
-          columns: const ['Receipt', 'Item', 'Waiting', 'Since'],
+          firstColumn: 'Customer',
+          columns: const ['Item', 'Waiting', 'Since'],
           rows: rows,
           emptyText: 'No customers waiting to collect',
         ),
@@ -1555,7 +1615,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         ),
         LinesTable(
           columns: [
-            const LinesTableColumn('Item', flex: 3),
+            LinesTableColumn(section.firstColumn, flex: 3),
             for (final col in section.columns)
               LinesTableColumn(col, flex: 2, align: TextAlign.right),
           ],
@@ -1682,13 +1742,17 @@ class ReportsScreenState extends State<ReportsScreen> {
       );
     }
 
+    final showChart = !data.hideChart && data.bars.isNotEmpty;
     final chartCard = KitCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           KitCardTitle(data.chartTitle),
           const SizedBox(height: 10),
-          BestDayBars(bars: data.bars),
+          BestDayBars(
+            bars: data.bars,
+            emptyText: data.rankedEmpty,
+          ),
         ],
       ),
     );
@@ -1728,8 +1792,10 @@ class ReportsScreenState extends State<ReportsScreen> {
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(child: chartCard),
-                    const SizedBox(width: 12),
+                    if (showChart) ...[
+                      Expanded(child: chartCard),
+                      const SizedBox(width: 12),
+                    ],
                     Expanded(child: rankedCard),
                   ],
                 );
@@ -1737,8 +1803,10 @@ class ReportsScreenState extends State<ReportsScreen> {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  chartCard,
-                  const SizedBox(height: 12),
+                  if (showChart) ...[
+                    chartCard,
+                    const SizedBox(height: 12),
+                  ],
                   rankedCard,
                 ],
               );

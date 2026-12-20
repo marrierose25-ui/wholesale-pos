@@ -9,7 +9,7 @@ import 'picklist_detail_screen.dart';
 
 /// Warehouse history (Round 3, D5, mockup 14) on the shared history engine:
 /// one card per list with the customer, its items (qty | amount), a status
-/// chip (Waiting / Partly taken / Done) and the total. Read-only.
+/// chip (Waiting / Partly given / Done) and the total. Read-only.
 class WarehouseHistoryScreen extends StatelessWidget {
   final PicklistRepository repository;
   final bool showMoney;
@@ -43,7 +43,7 @@ class WarehouseHistorySource implements HistorySource {
   @override
   List<HistoryFilter> get filters => const [
     HistoryFilter('waiting', 'Waiting'),
-    HistoryFilter('partial', 'Partly taken'),
+    HistoryFilter('partial', 'Partly given'),
     HistoryFilter('done', 'Done'),
   ];
 
@@ -80,7 +80,7 @@ class WarehouseHistorySource implements HistorySource {
     };
     final chip = switch (key) {
       'done' => const StatusChipData('Done', tone: StatusTone.green),
-      'partial' => const StatusChipData('Partly taken', tone: StatusTone.blue),
+      'partial' => const StatusChipData('Partly given', tone: StatusTone.blue),
       _ => const StatusChipData('Waiting', tone: StatusTone.amber),
     };
     final time = toAddisAbabaTime(p.createdAt);
@@ -141,7 +141,6 @@ class WarehouseHistorySource implements HistorySource {
         builder: (_) => PicklistDetailScreen(
           repository: repository,
           picklist: p,
-          showMoney: showMoney,
           canEdit: false,
           canTake: false,
         ),

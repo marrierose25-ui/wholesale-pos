@@ -6,6 +6,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/auth/features.dart';
+import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import 'sales_by_day_screen.dart';
@@ -44,13 +45,8 @@ class DashboardScreen extends StatefulWidget {
   final PickupRepository? pickupRepository;
   final VoidCallback? onOpenPickups;
 
-  /// Phase 5: enables the "Bulk orders unpaid" tile (owners only) when the
-  /// backend exposes the bulk-order ledger.
-  final BulkOrderRepository? bulkOrderRepository;
-
   /// Lets the sale preview offer Edit items / Return items.
   final PosInventoryRepository? posInventoryRepository;
-  final VoidCallback? onOpenBulkOrders;
 
   const DashboardScreen({
     super.key,
@@ -62,21 +58,24 @@ class DashboardScreen extends StatefulWidget {
     this.onOpenInventory,
     this.pickupRepository,
     this.onOpenPickups,
-    this.bulkOrderRepository,
     this.posInventoryRepository,
-    this.onOpenBulkOrders,
   });
 
   @override
   State<DashboardScreen> createState() => DashboardScreenState();
 }
 
-class DashboardScreenState extends State<DashboardScreen> {
+class DashboardScreenState extends State<DashboardScreen>
+    with RefreshableTab<DashboardScreen> {
+  @override
+  void refreshTab() {
+    loadDashboard(silent: true);
+  }
+
   Map<String, int> _stats = {};
   Map<String, int> _prevStats = {};
   ProfitSummary? _profit;
   ProfitSummary? _prevProfit;
-  late Future<List<BulkOrder>> _bulkFuture;
   InventoryValue? _inventoryValue;
   late Future<List<WaitingPickupOrder>> _waitingPickupsFuture;
   List<ItemProfit> _topProfit = const [];
@@ -98,7 +97,6 @@ class DashboardScreenState extends State<DashboardScreen> {
     super.initState();
     _waitingPickupsFuture =
         widget.pickupRepository?.listWaiting() ?? Future.value(const []);
-    _bulkFuture = widget.bulkOrderRepository?.list() ?? Future.value(const []);
     _periodController.addListener(_onPeriodChanged);
     loadDashboard();
     _midnightWatcher = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -270,7 +268,7 @@ class DashboardScreenState extends State<DashboardScreen> {
             from: range.start,
             to: range.end,
             limit: 5,
-            sort: ItemProfitSort.profit,
+            sort: ItemProfitSort.revenue,
             userId: user.id,
           );
         } catch (_) {
@@ -292,8 +290,6 @@ class DashboardScreenState extends State<DashboardScreen> {
         _prevProfit = prevProfit;
         _waitingPickupsFuture =
             widget.pickupRepository?.listWaiting() ?? Future.value(const []);
-        _bulkFuture =
-            widget.bulkOrderRepository?.list() ?? Future.value(const []);
         _inventoryValue = inventoryValue;
         _topProfit = topProfit;
         _topSales = topSales;
@@ -430,37 +426,6 @@ class DashboardScreenState extends State<DashboardScreen> {
           value: _moneyOrDash(_inventoryValue?.totalValueMinor),
           caption: 'Stock value now',
           tone: StatusTone.blue,
-        ),
-      );
-    }
-    final bulk = widget.bulkOrderRepository;
-    if (bulk != null && widget.currentUser.role == 'OWNER') {
-      tiles.add(
-        FutureBuilder<List<BulkOrder>>(
-          future: _bulkFuture,
-          builder: (context, snapshot) {
-            final unpaid = snapshot.data
-                ?.where((o) => o.isOpen && o.isChecked && o.itemsBalance > 0)
-                .toList();
-            final balance = unpaid?.fold<int>(
-              0,
-              (sum, o) => sum + o.itemsBalance,
-            );
-            return InkWell(
-              borderRadius: BorderRadius.circular(AppDesign.cardRadius),
-              onTap: widget.onOpenBulkOrders,
-              child: KpiLetterTile(
-                letter: 'B',
-                label: 'Bulk orders unpaid',
-                value: balance == null ? '—' : formatMoney(balance),
-                caption: unpaid == null
-                    ? null
-                    : '${unpaid.length} order${unpaid.length == 1 ? '' : 's'}',
-                tone: StatusTone.amber,
-                valueColor: (balance ?? 0) > 0 ? AppDesign.amountAmber : null,
-              ),
-            );
-          },
         ),
       );
     }
@@ -665,25 +630,30 @@ class BestDayBars extends StatelessWidget {
   final List<DataBarPoint> bars;
   final ValueChanged<DateTime>? onBarTap;
   final double height;
+  final String emptyText;
 
   const BestDayBars({
     super.key,
     required this.bars,
     this.onBarTap,
     this.height = 170,
+    this.emptyText = 'No data in this period',
   });
 
   @override
   Widget build(BuildContext context) {
-    if (bars.isEmpty || bars.every((b) => b.valueMinor <= 0)) {
+    if (bars.isEmpty || bars.every((b) => b.valueMinor == 0)) {
       return SizedBox(
         height: height,
-        child: const EmptyState('No sales in this period'),
+        child: EmptyState(emptyText),
       );
     }
     var best = 0;
-    for (var i = 1; i < bars.length; i++) {
+    var maxAbs = 1;
+    for (var i = 0; i < bars.length; i++) {
       if (bars[i].valueMinor > bars[best].valueMinor) best = i;
+      final abs = bars[i].valueMinor.abs();
+      if (abs > maxAbs) maxAbs = abs;
     }
     final max = bars[best].valueMinor;
     final labelEvery = bars.length <= 10
@@ -710,9 +680,11 @@ class BestDayBars extends StatelessWidget {
                         FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
-                            formatMoney(max),
+                            '${max < 0 ? '−' : ''}${formatMoney(max.abs())}',
                             style: TextStyle(
-                              color: AppDesign.amountGreen,
+                              color: max < 0
+                                  ? AppDesign.danger
+                                  : AppDesign.amountGreen,
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
                             ),
@@ -720,11 +692,15 @@ class BestDayBars extends StatelessWidget {
                         ),
                       const SizedBox(height: 4),
                       Container(
-                        height: max <= 0
-                            ? 2
-                            : (height - 20) * bars[i].valueMinor / max + 2,
+                        height: ((height - 20) *
+                                    bars[i].valueMinor.abs() /
+                                    maxAbs +
+                                2)
+                            .clamp(2.0, double.infinity),
                         decoration: BoxDecoration(
-                          color: i == best
+                          color: bars[i].valueMinor < 0
+                              ? AppDesign.danger
+                              : i == best
                               ? AppDesign.accent
                               : AppDesign.accent.withValues(alpha: 0.28),
                           borderRadius: const BorderRadius.vertical(

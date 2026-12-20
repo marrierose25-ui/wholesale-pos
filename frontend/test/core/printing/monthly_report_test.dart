@@ -173,6 +173,14 @@ void main() {
       userId: 'u-owner',
     );
     final bulk = SqfliteBulkOrderRepository(db);
+    // Round 4: I1 - bulk orders need a customer on the bulk-order list.
+    await db.insert('bulk_customers', {
+      'id': 'bc-1',
+      'customer_id': 'cust-1',
+      'added_by': 'u-owner',
+      'created_at': nowIso,
+      'updated_at': nowIso,
+    });
     await bulk.save(
       order: BulkOrder(
         id: 'bo-1',
@@ -199,7 +207,7 @@ void main() {
       ),
       userId: 'u-owner',
     );
-    await bulk.check('bo-1', userId: 'u-owner');
+    await bulk.markPaidStep('bo-1', userId: 'u-owner');
 
     final reporting = SqfliteReportingRepository(db);
     final model = await loadMonthlyReport(

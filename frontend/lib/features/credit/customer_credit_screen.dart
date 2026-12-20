@@ -78,10 +78,13 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
   final PeriodController _period = PeriodController.allTime();
   late PosCustomer _customer = widget.customer;
   int _outstanding = 0;
-  int _repaidAll = 0;
   List<CreditRepayment> _repayments = const [];
   List<BulkOrder> _bulk = const [];
   List<Sale> _sales = const [];
+  Map<String, String> _refundReceipts = const {};
+  Map<String, int> _remaining = const {};
+  List<CreditRound> _rounds = const [];
+  int? _selectedRound;
   int _tab = 0;
   bool _loading = true;
   String? _error;
@@ -137,15 +140,63 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
               ))
                 if (s.customerId == id && s.loanMinorUnits > 0) s,
             ];
+      var refundReceipts = const <String, String>{};
+      final hasRefund = repayments.any((r) => r.id.startsWith('refund:'));
+      if (hasRefund && salesRepo != null) {
+        try {
+          final voided = await salesRepo.getSales(
+            userId: _deps.currentUser.id,
+            status: 'VOIDED',
+          );
+          refundReceipts = {
+            for (final v in voided) v.id: v.receiptNumber,
+          };
+        } catch (_) {
+          refundReceipts = const {};
+        }
+      }
+      final debts = <CreditDebt>[
+        for (final s in sales)
+          if (s.loanMinorUnits > 0)
+            CreditDebt(
+              id: s.id,
+              kind: 'SALE',
+              at: s.createdAt,
+              amount: s.loanMinorUnits,
+            ),
+        for (final o in bulk)
+          if (o.checkedAt != null &&
+              o.totals.itemsBalance + o.totals.workersBalance > 0)
+            CreditDebt(
+              id: o.id,
+              kind: 'BULK',
+              at: o.checkedAt!,
+              amount: o.totals.itemsBalance + o.totals.workersBalance,
+            ),
+      ];
+      final remaining = allocateCredit(
+        debts: debts,
+        pooled: [
+          for (final r in repayments)
+            CreditPayment(at: r.createdAt, amount: r.totalMinorUnits),
+        ],
+      );
+      final rounds = buildCreditRounds([
+        for (final d in debts) CreditEvent(at: d.at, borrowed: d.amount),
+        for (final r in repayments)
+          CreditEvent(at: r.createdAt, repaid: r.totalMinorUnits),
+      ]);
       if (!mounted) return;
       final credit = credits.where((c) => c.customer.id == id).firstOrNull;
       setState(() {
         if (credit != null) _customer = credit.customer;
         _outstanding = credit?.outstandingMinorUnits ?? 0;
-        _repaidAll = repayments.fold<int>(0, (s, r) => s + r.totalMinorUnits);
         _repayments = repayments;
         _bulk = bulk;
         _sales = sales;
+        _refundReceipts = refundReceipts;
+        _remaining = remaining;
+        _rounds = rounds;
         _loading = false;
       });
     } catch (e) {
@@ -157,9 +208,27 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
     }
   }
 
-  bool _inPeriod(DateTime t) {
-    final r = _period.range;
-    return !t.isBefore(r.start) && t.isBefore(r.end);
+  CreditRound? get _openRound {
+    for (final r in _rounds.reversed) {
+      if (r.isOpen) return r;
+    }
+    return null;
+  }
+
+  List<CreditRound> get _closedRounds {
+    final closed = [
+      for (final r in _rounds)
+        if (!r.isOpen) r,
+    ];
+    return closed.reversed.toList();
+  }
+
+  bool _inRound(DateTime t, CreditRound? round) {
+    if (round == null) return false;
+    if (t.isBefore(round.start)) return false;
+    final closed = round.closedAt;
+    if (closed != null && t.isAfter(closed)) return false;
+    return true;
   }
 
   // -- Cards ---------------------------------------------------------------
@@ -179,7 +248,7 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
       lines: base.lines,
       chips: [
         StatusChipData(
-          'Left on credit ${formatMoney(s.loanMinorUnits)}',
+          'Left on credit ${formatMoney(_remaining[s.id] ?? s.loanMinorUnits)}',
           tone: StatusTone.amber,
         ),
         ...base.chips.where((c) => c.tone != StatusTone.green),
@@ -195,7 +264,7 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
 
   HistoryEntry _bulkEntry(BulkOrder o) {
     final base = BulkOrderHistorySource.entryFor(o, _customer);
-    final unpaid = o.itemsBalance;
+    final unpaid = _remaining[o.id] ?? o.balance;
     return HistoryEntry(
       id: 'bulk:${o.id}',
       partyName: base.partyName,
@@ -225,6 +294,27 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
 
   HistoryEntry _repaymentEntry(CreditRepayment r) {
     final time = toAddisAbabaTime(r.createdAt);
+    if (r.id.startsWith('refund:')) {
+      final saleId = r.id.substring('refund:'.length);
+      final receipt = _refundReceipts[saleId] ??
+          (saleId.length > 8 ? saleId.substring(0, 8) : saleId);
+      return HistoryEntry(
+        id: 'repay:${r.id}',
+        partyName: 'Refund for voided sale $receipt',
+        partyInitial: 'R',
+        partySub: (r.note ?? '').trim(),
+        docNo: 'R-${r.id.substring(0, r.id.length < 6 ? r.id.length : 6).toUpperCase()}',
+        time: time,
+        lines: const [],
+        chips: const [
+          StatusChipData('Refund', tone: StatusTone.grey),
+        ],
+        totalMinor: r.totalMinorUnits,
+        headerTint: const Color(0xFFF1F1F1),
+        searchText: ['refund', receipt, r.note ?? ''].join(' ').toLowerCase(),
+        day: DateTime(time.year, time.month, time.day),
+      );
+    }
     final methods = [
       if (r.cashMinorUnits > 0) 'Cash',
       if (r.bankMinorUnits > 0) 'Bank',
@@ -256,14 +346,48 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
   }
 
   List<HistoryEntry> _entries() {
-    final sales = [for (final s in _sales) _saleEntry(s)];
+    if (_tab == 4) {
+      final closed = _closedRounds;
+      return [
+        for (var i = 0; i < closed.length; i++)
+          () {
+            final r = closed[i];
+            final n = _rounds.indexOf(r) + 1;
+            final start = formatAddisDate(r.start);
+            final end = formatAddisDate(r.closedAt!);
+            return HistoryEntry(
+              id: 'round:${_rounds.indexOf(r)}',
+              partyName: 'Round $n · $start – $end',
+              partyInitial: 'R',
+              partySub:
+                  'Borrowed ${formatMoney(r.borrowed)} · '
+                  'Repaid ${formatMoney(r.repaid)}',
+              docNo: '',
+              time: r.closedAt!,
+              lines: const [],
+              chips: const [StatusChipData('Closed', tone: StatusTone.grey)],
+              totalMinor: 0,
+              headerTint: _repayTint,
+              searchText: 'round $n',
+              day: DateTime(r.closedAt!.year, r.closedAt!.month, r.closedAt!.day),
+            );
+          }(),
+      ];
+    }
+    final round = _selectedRound != null && _selectedRound! < _rounds.length
+        ? _rounds[_selectedRound!]
+        : _openRound;
+    final sales = [
+      for (final s in _sales)
+        if (_inRound(s.createdAt, round)) _saleEntry(s),
+    ];
     final bulk = [
       for (final o in _bulk)
-        if (_inPeriod(o.checkedAt ?? o.createdAt)) _bulkEntry(o),
+        if (_inRound(o.checkedAt ?? o.createdAt, round)) _bulkEntry(o),
     ];
     final repay = [
       for (final r in _repayments)
-        if (_inPeriod(r.createdAt)) _repaymentEntry(r),
+        if (_inRound(r.createdAt, round)) _repaymentEntry(r),
     ];
     final list = switch (_tab) {
       1 => sales,
@@ -279,6 +403,16 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
     final colon = e.id.indexOf(':');
     final kind = e.id.substring(0, colon);
     final id = e.id.substring(colon + 1);
+    if (kind == 'round') {
+      final index = int.tryParse(id);
+      if (index != null && index < _rounds.length) {
+        setState(() {
+          _selectedRound = index;
+          _tab = 0;
+        });
+      }
+      return;
+    }
     if (kind == 'sale' && _saleDeps != null) {
       final sale = _sales.where((s) => s.id == id).firstOrNull;
       if (sale == null) return;
@@ -471,9 +605,18 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
               children: [
                 AppSegmented(
                   key: const ValueKey('customer_credit_tabs'),
-                  tabs: const ['All', 'Credit sales', 'Bulk orders', 'Repayments'],
+                  tabs: const [
+                    'All',
+                    'Credit sales',
+                    'Bulk orders',
+                    'Repayments',
+                    'History',
+                  ],
                   selectedIndex: _tab,
-                  onSelect: (i) => setState(() => _tab = i),
+                  onSelect: (i) => setState(() {
+                    _tab = i;
+                    if (i != 0) _selectedRound = null;
+                  }),
                 ),
                 PeriodButton(controller: _period),
               ],
@@ -497,7 +640,11 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
               HistoryEntryGrid(
                 entries: _entries(),
                 onOpen: _open,
-                emptyText: 'Nothing in this period',
+                emptyText: _tab == 4
+                    ? 'No closed rounds yet'
+                    : (_openRound == null && _selectedRound == null
+                          ? 'Nothing owed'
+                          : 'Nothing in this period'),
               ),
           ],
         ),
@@ -506,17 +653,20 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
   }
 
   Widget _kpis() {
+    final open = _openRound;
+    final borrowed = open?.borrowed ?? 0;
+    final repaid = open?.repaid ?? 0;
     final tiles = [
       KpiLetterTile(
         letter: 'L',
-        label: 'Loaned',
-        value: formatMoney(_outstanding + _repaidAll),
+        label: 'Borrowed this round',
+        value: formatMoney(borrowed),
         tone: StatusTone.amber,
       ),
       KpiLetterTile(
         letter: 'R',
-        label: 'Repaid',
-        value: formatMoney(_repaidAll),
+        label: 'Repaid this round',
+        value: formatMoney(repaid),
         tone: StatusTone.green,
         valueColor: AppDesign.amountGreen,
       ),

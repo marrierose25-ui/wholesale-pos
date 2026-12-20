@@ -41,6 +41,7 @@ class _SpyReporting extends SqfliteReportingRepository {
   Future<List<DailyProfit>> profitByDay({
     required DateTime from,
     required DateTime to,
+    String? productId,
     String? userId,
   }) {
     profitByDayCalls += 1;
@@ -53,6 +54,7 @@ class _SpyReporting extends SqfliteReportingRepository {
     required DateTime to,
     required int limit,
     required ItemProfitSort sort,
+    String? productId,
     String? userId,
   }) {
     itemProfitCalls += 1;

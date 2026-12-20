@@ -176,17 +176,12 @@ void main() {
     // rather than written into the tick list.
     await repository.setUserPermissions(demo.id, const [
       'pos',
-      'finance',
       'bogus',
     ]);
 
     final updated = await repository.getById(demo.id);
     expect(updated, isNotNull);
-    expect(
-      updated!.permissions,
-      normalizeFeatureKeys(const ['pos', 'finance']),
-    );
-    expect(updated.can('finance'), isTrue);
+    expect(updated!.permissions, const ['pos']);
     expect(updated.can('pos'), isTrue);
     expect(updated.can('reports'), isFalse);
     // Editing permissions never clears the protected flag.

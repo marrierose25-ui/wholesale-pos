@@ -34,6 +34,7 @@ abstract class ReportingRepository {
   Future<List<DailyProfit>> profitByDay({
     required DateTime from,
     required DateTime to,
+    String? productId,
     String? userId,
   });
 
@@ -43,6 +44,7 @@ abstract class ReportingRepository {
     required DateTime to,
     required int limit,
     required ItemProfitSort sort,
+    String? productId,
     String? userId,
   });
 

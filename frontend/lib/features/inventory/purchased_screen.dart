@@ -5,11 +5,13 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../../core/history/history.dart';
+import '../../core/shell/refreshable_tab.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
 import '../../core/printing/templates/purchase_print.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../purchasing/new_purchase_screen.dart';
@@ -46,11 +48,19 @@ class PurchasedScreen extends StatefulWidget {
   State<PurchasedScreen> createState() => PurchasedScreenState();
 }
 
-class PurchasedScreenState extends State<PurchasedScreen> {
+class PurchasedScreenState extends State<PurchasedScreen>
+    with RefreshableTab<PurchasedScreen> {
+  @override
+  void refreshTab() {
+    refresh(silent: true);
+  }
+
   late final PurchaseHistorySource _source = PurchaseHistorySource(
     repository: widget.directPurchaseRepository,
     inventoryRepository: widget.inventoryRepository,
     currentUser: widget.currentUser,
+    onEditPurchase: _openEditorPurchase,
+    onChanged: _reload.fire,
   );
   final _Reload _reload = _Reload();
 
@@ -69,25 +79,40 @@ class PurchasedScreenState extends State<PurchasedScreen> {
       widget.productRepository != null;
 
   Future<void> _openNewPurchase() async {
+    final posted = await _pushPurchaseForm();
+    if (posted == true) {
+      widget.onDataChanged?.call();
+      _reload.fire();
+    }
+  }
+
+  Future<bool?> _pushPurchaseForm({DirectPurchase? editing}) {
     final direct = widget.directPurchaseRepository;
     final inventory = widget.inventoryRepository;
     final products = widget.productRepository;
-    if (direct == null || inventory == null || products == null) return;
-    final posted = await Navigator.of(context).push<bool>(
+    if (direct == null || inventory == null || products == null) {
+      return Future.value(false);
+    }
+    return Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => NewPurchaseScreen(
           productRepository: products,
           inventoryRepository: inventory,
           repository: direct,
           userId: widget.currentUser.id,
+          editing: editing,
         ),
       ),
     );
-    if (posted == true) {
-      widget.onDataChanged?.call();
-      _reload.fire();
-    }
   }
+
+  /// Round 4 G1: the purchase preview's "Edit purchase" entry — opens the
+  /// purchase form in edit mode for [purchase].
+  Future<bool?> _openEditorPurchase(
+    BuildContext context,
+    DirectPurchase purchase,
+  ) =>
+      _pushPurchaseForm(editing: purchase);
 
   @override
   Widget build(BuildContext context) {
@@ -136,10 +161,20 @@ class PurchaseHistorySource implements HistorySource {
   final InventoryRepository? inventoryRepository;
   final User currentUser;
 
+  /// Round 4 G1: pushes NewPurchaseScreen in edit mode for one purchase.
+  final Future<bool?> Function(BuildContext context, DirectPurchase purchase)?
+      onEditPurchase;
+
+  /// Fired after a preview could have changed the purchase (an edit), so
+  /// the owning screen reloads.
+  final VoidCallback? onChanged;
+
   PurchaseHistorySource({
     required this.repository,
     required this.inventoryRepository,
     required this.currentUser,
+    this.onEditPurchase,
+    this.onChanged,
   });
 
   final Map<String, DirectPurchase> _byId = {};
@@ -224,6 +259,8 @@ class PurchaseHistorySource implements HistorySource {
           pay,
           tone: pay == 'Credit' ? StatusTone.amber : StatusTone.green,
         ),
+        // Round 4 G1: a corrected purchase carries the grey "Edited" tag.
+        if (p.editCount > 0) const StatusChipData('Edited', tone: StatusTone.grey),
         if ((p.notes ?? '').trim().isNotEmpty)
           const StatusChipData('Note', tone: StatusTone.grey),
       ],
@@ -293,33 +330,61 @@ class PurchaseHistorySource implements HistorySource {
           byName: purchase.purchasedBy == currentUser.id
               ? currentUser.username
               : null,
+          repository: repository,
+          onEditPurchase: onEditPurchase,
         ),
       ),
     );
+    // Round 4 G1: an edit may have landed while the preview was open —
+    // re-read the purchase so the card (and its "Edited" tag) is current.
+    final fresh = repository == null
+        ? null
+        : await repository!.getPurchase(entry.id);
+    if (fresh != null) _byId[entry.id] = fresh;
+    onChanged?.call();
   }
 }
 
 /// Purchase preview (mockup 02 layout): details card, Items tab, print and
-/// ⋮ Print / Save as PDF.
-class PurchasePreviewScreen extends StatelessWidget {
+/// ⋮ Edit purchase / Print / Save as PDF. Round 4 G1 adds the "Changes"
+/// tab listing the purchase's edit revisions.
+class PurchasePreviewScreen extends StatefulWidget {
   final DirectPurchase purchase;
   final String storeName;
   final String? byName;
+
+  /// Round 4 G1: when given, the ⋮ menu carries "Edit purchase" and the
+  /// "Changes" tab lists the purchase's revisions.
+  final DirectPurchaseRepository? repository;
+
+  /// Round 4 G1: pushes the purchase editor (NewPurchaseScreen in edit
+  /// mode) with the product/inventory repositories it needs; returns
+  /// whether it saved.
+  final Future<bool?> Function(BuildContext context, DirectPurchase purchase)?
+      onEditPurchase;
 
   const PurchasePreviewScreen({
     super.key,
     required this.purchase,
     required this.storeName,
     this.byName,
+    this.repository,
+    this.onEditPurchase,
   });
 
+  @override
+  State<PurchasePreviewScreen> createState() => _PurchasePreviewScreenState();
+}
+
+class _PurchasePreviewScreenState extends State<PurchasePreviewScreen> {
+  DirectPurchase get purchase => widget.purchase;
   String get _reference => purchaseReference(purchase);
 
   Future<pw.Document> _buildDoc() async => buildPurchasePrint(
     model: PurchasePrintModel(
       number: _reference,
       date: purchase.purchasedAt,
-      storeName: storeName,
+      storeName: widget.storeName,
       lines: [
         for (final l in purchase.lines)
           PurchasePrintLine(
@@ -337,6 +402,15 @@ class PurchasePreviewScreen extends StatelessWidget {
   String get _fileName =>
       printFileName('Purchase', _reference, date: purchase.purchasedAt);
 
+  Future<void> _openEditor(BuildContext context) async {
+    final edit = widget.onEditPurchase;
+    if (edit == null) return;
+    final edited = await edit(context, purchase);
+    if (edited == true && context.mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final pay = purchasePaymentLabel(purchase.paymentMethod);
@@ -347,9 +421,16 @@ class PurchasePreviewScreen extends StatelessWidget {
           pay,
           tone: pay == 'Credit' ? StatusTone.amber : StatusTone.green,
         ),
+        if (purchase.editCount > 0)
+          const StatusChipData('Edited', tone: StatusTone.grey),
       ],
       onPrint: () => printDocument(context, _buildDoc, _fileName),
       moreItems: [
+        if (widget.repository != null && widget.onEditPurchase != null)
+          MoreMenuItem(
+            label: 'Edit purchase',
+            onTap: () => _openEditor(context),
+          ),
         MoreMenuItem(
           label: 'Print',
           onTap: () => printDocument(context, _buildDoc, _fileName),
@@ -360,12 +441,14 @@ class PurchasePreviewScreen extends StatelessWidget {
         ),
       ],
       details: [
-        HistoryDetail('Store', storeName),
+        HistoryDetail('Store', widget.storeName),
         HistoryDetail('Date', formatAddisDateTime(purchase.purchasedAt)),
-        if (byName != null) HistoryDetail('By', byName!),
+        if (widget.byName != null) HistoryDetail('By', widget.byName!),
         HistoryDetail('Payment', pay),
         if ((purchase.notes ?? '').trim().isNotEmpty)
           HistoryDetail('Notes', purchase.notes!.trim()),
+        if (purchase.editCount > 0)
+          HistoryDetail('Edits', '${purchase.editCount}'),
         HistoryDetail(
           'Total',
           MoneyUtils.formatBr(purchase.totalMinorUnits),
@@ -389,7 +472,137 @@ class PurchasePreviewScreen extends StatelessWidget {
             totalMinor: purchase.totalMinorUnits,
           ),
         ),
+        if (purchase.editCount > 0 && widget.repository != null)
+          HistoryTab('Changes', (_) => _ChangesTab(repository: widget.repository!, purchaseId: purchase.id)),
       ],
     );
+  }
+}
+
+/// Round 4 G1 "Changes" tab: the purchase's edit revisions, oldest first —
+/// date, who, and old -> new per line.
+class _ChangesTab extends StatefulWidget {
+  final DirectPurchaseRepository repository;
+  final String purchaseId;
+
+  const _ChangesTab({required this.repository, required this.purchaseId});
+
+  @override
+  State<_ChangesTab> createState() => _ChangesTabState();
+}
+
+class _ChangesTabState extends State<_ChangesTab> {
+  late Future<List<PurchaseRevision>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = widget.repository.getPurchaseRevisions(widget.purchaseId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<PurchaseRevision>>(
+      future: _future,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Center(child: CupertinoActivityIndicator());
+        }
+        if (snap.hasError) {
+          return Center(
+            child: Text(
+              'Could not load the changes.',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+            ),
+          );
+        }
+        final revisions = snap.data ?? const <PurchaseRevision>[];
+        if (revisions.isEmpty) {
+          return Center(
+            child: Text(
+              'No changes recorded',
+              style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+            ),
+          );
+        }
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+          children: [
+            for (final rev in revisions) ...[
+              KitCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Edit ${rev.revisionNo}',
+                            style: TextStyle(
+                              color: AppDesign.textHi,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          formatAddisDateTime(rev.createdAt),
+                          style: TextStyle(
+                            color: AppDesign.textLo,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    for (final row in _revisionRows(rev))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          row,
+                          style: TextStyle(
+                            color: AppDesign.textHi,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  /// "Sugar: 2 Karton -> 5 Karton · 100.00 Br -> 120.00 Br" per product
+  /// touched by the revision, plus removed/added markers.
+  List<String> _revisionRows(PurchaseRevision rev) {
+    final oldLines = rev.oldLines();
+    final newLines = rev.newLines();
+    String label(Map<String, dynamic> l) =>
+        (l['product_name'] as String?) ?? 'Item';
+    String qty(Map<String, dynamic> l) => formatQty(
+          (l['quantity_milliunits'] as num?)?.toInt() ?? 0,
+          (l['unit'] as String?) ?? '',
+        );
+    String cost(Map<String, dynamic> l) => MoneyUtils.formatBr(
+          (l['unit_cost_minor_units'] as num?)?.toInt() ?? 0,
+        );
+    final byProduct = <String, List<Map<String, dynamic>>>{};
+    for (final l in [...oldLines, ...newLines]) {
+      byProduct.putIfAbsent(label(l), () => []).add(l);
+    }
+    return [
+      for (final entry in byProduct.entries)
+        if (entry.value.length >= 2 ||
+            entry.value.where((l) => oldLines.contains(l)).isEmpty)
+          '${entry.key}: '
+          '${entry.value.any((l) => oldLines.contains(l)) ? '${qty(entry.value.firstWhere((l) => oldLines.contains(l)))} · ${cost(entry.value.firstWhere((l) => oldLines.contains(l)))}' : '—'}'
+          ' -> '
+          '${entry.value.any((l) => newLines.contains(l)) ? '${qty(entry.value.firstWhere((l) => newLines.contains(l)))} · ${cost(entry.value.firstWhere((l) => newLines.contains(l)))}' : '—'}',
+    ];
   }
 }

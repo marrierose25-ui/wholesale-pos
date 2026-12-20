@@ -13,6 +13,8 @@ import '../../core/theme/app_theme.dart';
 import '../../core/sync/sync_runtime.dart';
 import '../../core/sync/sync_service.dart';
 import '../../core/sync/sync_status.dart';
+import '../audit/audit_log_screen.dart';
+import '../users/user_management_screen.dart';
 import 'devices_screen.dart';
 import 'shop_details_section.dart';
 
@@ -608,6 +610,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       key: const ValueKey('settings_appearance'),
     );
+    final canUsers = widget.currentUser.can('users');
+    final canAudit = widget.currentUser.can('audit');
+    final people = _sectionCard(
+      'People and records',
+      Column(
+        children: [
+          if (canUsers)
+            ListTile(
+              key: const ValueKey('settings_users'),
+              leading: const Icon(CupertinoIcons.person_2),
+              title: const Text('Users'),
+              trailing: const Icon(CupertinoIcons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => UserManagementScreen(
+                    userRepository: widget.backend.users,
+                    currentUser: widget.currentUser,
+                  ),
+                ),
+              ),
+            ),
+          if (canUsers && canAudit) const Divider(height: 1, indent: 56),
+          if (canAudit)
+            ListTile(
+              key: const ValueKey('settings_audit'),
+              leading: const Icon(CupertinoIcons.doc_text),
+              title: const Text('Audit log'),
+              trailing: const Icon(CupertinoIcons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => AuditLogScreen(
+                    saleRepository: widget.backend.sales,
+                    currentUser: widget.currentUser,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+      key: const ValueKey('settings_people'),
+    );
     final sections = <Widget>[
       if (_isOwner && widget.backend.shopProfile != null)
         _sectionCard(
@@ -622,6 +665,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           key: const ValueKey('settings_shop'),
         ),
       account,
+      if (canUsers || canAudit) people,
       if (widget.syncRuntime != null)
         _sectionCard(
           'Cloud sync',

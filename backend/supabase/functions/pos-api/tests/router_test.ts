@@ -323,14 +323,14 @@ Deno.test("OWNER_ONLY action rejects cashier with 403", async () => {
 
 Deno.test("feature gate rejects cashier missing the tick", async () => {
   const db = await cashierDb(["pos"]);
-  const r = await cashierCall(db, "finance_categories");
+  const r = await cashierCall(db, "list_picklists");
   assertEquals(r.status, 403);
   assertEquals(r.json.error, "Not permitted for this account.");
 });
 
 Deno.test("feature gate allows cashier holding the tick", async () => {
-  const db = await cashierDb(["finance"]);
-  const r = await cashierCall(db, "finance_categories");
+  const db = await cashierDb(["warehouse"]);
+  const r = await cashierCall(db, "list_picklists");
   assertEquals(r.status, 200);
   assertEquals(r.json.ok, true);
 });
@@ -401,7 +401,7 @@ Deno.test("an owner reaches the profit reports without ticks", async () => {
 
 Deno.test("OWNER bypasses feature gates", async () => {
   const db = createMockDb(baseSeed());
-  const r = await ownerCall(db, "finance_categories");
+  const r = await ownerCall(db, "list_picklists");
   assertEquals(r.status, 200);
   assertEquals(r.json.ok, true);
 });
@@ -733,13 +733,14 @@ Deno.test("bulk order money actions are owner-only", async () => {
   const db = await cashierDb(["pos", "bulk_orders", "bulk_orders_take"]);
   for (
     const action of [
-      "check_bulk_order",
-      "uncheck_bulk_order",
       "release_bulk_order",
       "unrelease_bulk_order",
       "untake_bulk_order_line",
       "pay_bulk_order",
       "cancel_bulk_order_lines",
+      "save_bulk_customer",
+      "remove_bulk_customer",
+      "save_bulk_customer_prices",
     ]
   ) {
     const r = await cashierCall(db, action, { order_id: "bo-1" });
@@ -758,6 +759,7 @@ Deno.test("bulk order feature gates", async () => {
       "save_bulk_order",
       "take_bulk_order_line",
       "bulk_orders_report",
+      "list_bulk_customers",
     ]
   ) {
     const r = await cashierCall(db, action, {});
@@ -912,20 +914,6 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "reset_password",
   "set_user_active",
   "delete_user",
-  "finance_categories",
-  "finance_deleted_categories",
-  "finance_summaries",
-  "finance_create_category",
-  "finance_rename_category",
-  "finance_delete_category",
-  "finance_restore_category",
-  "finance_permanently_delete_category",
-  "finance_add_entry",
-  "finance_update_entry",
-  "finance_mark_completed",
-  "finance_delete_entry",
-  "finance_search_entries",
-  "finance_person_totals",
   "list_picklists",
   "get_picklist_items",
   "create_picklist",
@@ -976,6 +964,8 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "list_direct_purchases",
   "get_direct_purchase",
   "last_purchase_cost",
+  "edit_purchase",
+  "list_purchase_revisions",
   "dashboard_summary",
   "revenue_trend",
   "report_summary",
@@ -993,6 +983,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   // F1 collect later (Task 4.2/4.3): pickups board, record, owner cancel,
   // swap and per-line history.
   "list_waiting_pickups",
+  "list_done_pickups",
   "record_pickup",
   "list_warehouse_stores",
   "send_pickup_to_warehouse",
@@ -1003,8 +994,6 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "list_bulk_orders",
   "get_bulk_order",
   "save_bulk_order",
-  "check_bulk_order",
-  "uncheck_bulk_order",
   "release_bulk_order",
   "unrelease_bulk_order",
   "take_bulk_order_line",
@@ -1012,6 +1001,11 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "pay_bulk_order",
   "cancel_bulk_order_lines",
   "bulk_orders_report",
+  // Round 4 I1: bulk-order customer list and fixed prices.
+  "list_bulk_customers",
+  "save_bulk_customer",
+  "remove_bulk_customer",
+  "save_bulk_customer_prices",
   // F3 shop profile
   "get_shop_profile",
   "save_shop_profile",
@@ -1023,6 +1017,13 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "reject_cash_void",
   "register_day",
   "register_days",
+  // Round 4 H1: the workers' pay ledger (pill + owner payout).
+  "get_workers_pay",
+  "pay_workers",
+  // Registered monolith actions from earlier rounds that were missing from
+  // this parity list (sale edit revision history and store rename).
+  "get_sale_revisions",
+  "rename_store",
 ];
 
 Deno.test(

@@ -5,6 +5,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/credit/customer_balances.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/pickers/pickers.dart';
 import '../../core/printing/print_actions.dart';
@@ -30,6 +31,9 @@ class BulkOrderEditorScreen extends StatefulWidget {
   /// Null creates a new order; otherwise loads [order] by id.
   final BulkOrder? order;
 
+  /// Round 4 I4: the bulk-order customer the new order is for (fixed).
+  final PosCustomer? customer;
+
   const BulkOrderEditorScreen({
     super.key,
     required this.repository,
@@ -37,6 +41,7 @@ class BulkOrderEditorScreen extends StatefulWidget {
     this.creditRepository,
     this.posInventory,
     this.order,
+    this.customer,
   });
 
   @override
@@ -49,6 +54,9 @@ class _LineEdit {
   int billedUnitIndex = 0;
   int? onHandMilli;
   bool priceIsAuto = false;
+
+  /// The customer/selling price for the current unit before an owner edit.
+  int basePriceMinor = 0;
 
   /// Workers' price per billed unit, from the product (scaled for the
   /// unit). Stored on the line, never shown as a column.
@@ -100,12 +108,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   static const _uuid = Uuid();
 
   BulkOrder? _order;
+  int? _remaining;
   final List<_LineEdit> _lines = [];
   final FocusNode _searchFocus = FocusNode();
   PosCustomer? _customer;
   PosSellableStore? _store;
   List<PosCustomer> _customers = const [];
   List<PosSellableStore> _stores = const [];
+  Map<String, int> _customerPrices = const {};
+  bool _oldOrder = false;
   bool _loading = true;
   String? _loadError;
 
@@ -151,9 +162,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     try {
       final credit = widget.creditRepository;
       if (credit != null) {
-        _customers = (await credit.listCustomers())
-            .where((c) => c.name != 'Walk-in Customer')
-            .toList();
+        _customers = await credit.listCustomers();
       }
       final inv = widget.posInventory;
       if (inv != null) {
@@ -166,14 +175,61 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         _customer = _customers
             .where((c) => c.id == fresh.customerId)
             .firstOrNull;
+        try {
+          final onList = await widget.repository.listBulkCustomers();
+          _oldOrder = !onList.any((b) => b.customer.id == fresh.customerId);
+        } catch (_) {
+          _oldOrder = _customer == null;
+        }
         _store = _stores.where((s) => s.id == fresh.storeId).firstOrNull;
+        await _loadCustomerPrices(fresh.customerId);
+        if (credit != null && !fresh.isCancelled) {
+          try {
+            final map = await CustomerBalances(
+              credit: credit,
+              bulkOrders: widget.repository,
+              userId: widget.currentUser.id,
+            ).remainingByDocument(fresh.customerId);
+            _remaining = map[fresh.id];
+          } catch (_) {
+            _remaining = null;
+          }
+        }
         await _hydrateLines(fresh);
+      } else {
+        _customer = widget.customer;
+        if (_customer != null) {
+          await _loadCustomerPrices(_customer!.id);
+        }
       }
     } catch (e) {
       _loadError = friendlyError(e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _loadCustomerPrices(String customerId) async {
+    try {
+      final prices = await widget.repository.customerPrices(customerId);
+      _customerPrices = prices;
+    } catch (_) {
+      _customerPrices = const {};
+    }
+  }
+
+  /// Round 4 I1/I4: the base price for a line's unit. The customer's fixed
+  /// price per biggest unit when set (scaled down the unit chain), else the
+  /// product's selling price for that unit.
+  int _basePriceFor(Product product, int unitIndex) {
+    final fixed = _customerPrices[product.id];
+    if (fixed != null) {
+      final factor = product.unitFactorMilliunitsAt(unitIndex);
+      final biggest = product.unitFactorMilliunitsAt(0);
+      if (factor == biggest) return fixed;
+      return CostMath.scaleByRatio(fixed, factor, biggest);
+    }
+    return product.priceForUnitIndex(unitIndex);
   }
 
   /// Rebuilds the editable rows from [order] and resolves each row's
@@ -194,6 +250,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         line.quantityMilliunits - line.cancelledMilliunits,
       );
       e.price.text = MoneyUtils.minorUnitsToString(line.unitPriceMinorUnits);
+      e.basePriceMinor = line.unitPriceMinorUnits;
       _lines.add(e);
     }
     final inv = widget.posInventory;
@@ -217,6 +274,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
               break;
             }
           }
+          e.basePriceMinor = _basePriceFor(m.product, e.billedUnitIndex);
           break;
         }
       } catch (_) {
@@ -379,6 +437,31 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   Future<void> _save({String? refundMethod}) async {
     final order = _draftOrder();
     final isNew = _order == null;
+    if (_isOwner && refundMethod == null) {
+      final belowCost = <String>[];
+      for (final e in _lines) {
+        final product = e.product;
+        final avg = product?.avgCostMm;
+        if (product == null || avg == null) continue;
+        if (e.quantityMilli <= 0) continue;
+        final cost = CostMath.priceForUnitMinor(avg, e.unitFactorMilliunits);
+        if (e.unitPriceMinor < cost) {
+          belowCost.add(
+            '${product.name}: price ${formatMoney(e.unitPriceMinor)} '
+            'is below cost (${formatMoney(cost)})',
+          );
+        }
+      }
+      if (belowCost.isNotEmpty) {
+        final ok = await confirmAction(
+          context,
+          title: 'Price below cost',
+          message: belowCost.join('\n'),
+          confirmLabel: 'Sell anyway',
+        );
+        if (!ok || !mounted) return;
+      }
+    }
     try {
       await widget.repository.save(
         order: order,
@@ -493,18 +576,6 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     if (ok == true && mounted) await _reload();
   }
 
-  Future<void> _check() => _step(
-    () => widget.repository.check(_order!.id, userId: widget.currentUser.id),
-    success: 'Order checked',
-    fail: 'Order not checked',
-  );
-
-  Future<void> _uncheck() => _step(
-    () => widget.repository.uncheck(_order!.id, userId: widget.currentUser.id),
-    success: 'Check removed',
-    fail: 'Check not removed',
-  );
-
   Future<void> _release() => _step(
     () => widget.repository.release(_order!.id, userId: widget.currentUser.id),
     success: 'Released to workers',
@@ -523,7 +594,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   /// stays on the customer's credit.
   Future<void> _pay({required bool setsStep}) async {
     final order = _order!;
-    final balance = order.balance;
+    final balance = _remaining ?? order.balance;
     final cash = TextEditingController();
     final bank = TextEditingController();
     final done = await showDialog<bool>(
@@ -832,28 +903,16 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   void _addProduct(PosInventoryProductMatch match) {
-    for (final e in _lines) {
-      if (e.productId == match.product.id &&
-          e.billedUnitIndex == 0 &&
-          e.original == null) {
-        e.qty.text = MoneyUtils.milliunitsToString(e.quantityMilli + 1000);
-        setState(() {});
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) e.qtyFocus.requestFocus();
-        });
-        return;
-      }
-    }
     final e = _LineEdit()
       ..product = match.product
       ..onHandMilli = match.onHandMilliunits
       ..billedUnitIndex = 0
       ..priceIsAuto = true
       ..workersMinor = match.product.workersPriceForUnitIndex(0);
+    final base = _basePriceFor(match.product, 0);
+    e.basePriceMinor = base;
     e.qty.text = '1';
-    e.price.text = MoneyUtils.minorUnitsToString(
-      match.product.priceForUnitIndex(0),
-    );
+    e.price.text = MoneyUtils.minorUnitsToString(base);
     setState(() => _lines.add(e));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) e.qtyFocus.requestFocus();
@@ -866,10 +925,10 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     setState(() {
       e.billedUnitIndex = index;
       e.workersMinor = product.workersPriceForUnitIndex(index);
-      if (e.priceIsAuto || e.original != null) {
-        e.price.text = MoneyUtils.minorUnitsToString(
-          product.priceForUnitIndex(index),
-        );
+      final base = _basePriceFor(product, index);
+      e.basePriceMinor = base;
+      if (e.priceIsAuto || !_isOwner) {
+        e.price.text = MoneyUtils.minorUnitsToString(base);
       }
     });
   }
@@ -930,13 +989,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       date: order.createdAt,
     );
     Future<pw.Document> build() async => buildBulkOrderPrint(
-      model: BulkOrderPrintModel.fromOrder(order),
+      model: BulkOrderPrintModel.fromOrder(order, remainingMinor: _remaining),
       header: await loadPrintHeader(),
     );
-    final untaken = order.lines.any(
-      (l) => !l.isDeleted && BulkOrderMath.untaken(l, order.takes) > 0,
-    );
-    final paidAny = order.itemsPaid + order.workersPaid > 0;
     return [
       RoundIconButton(
         icon: CupertinoIcons.printer,
@@ -953,20 +1008,21 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             label: 'Save as PDF',
             onTap: () => savePdfDocument(context, build, fileName),
           ),
-          if (order.isOpen && order.isPaidStep && order.balance > 0)
+          if (order.isOpen &&
+              order.isPaidStep &&
+              (_remaining ?? order.balance) > 0)
             MoreMenuItem(
               label: 'Record payment',
               onTap: () => _pay(setsStep: false),
             ),
-          if (_isOwner && order.isOpen && order.isChecked && !paidAny)
-            MoreMenuItem(
-              label: 'Remove check',
-              enabled: !order.isReleased,
-              onTap: _uncheck,
-            ),
-          if (_isOwner && order.isOpen && order.isReleased)
+          if (_isOwner &&
+              order.isOpen &&
+              order.isReleased &&
+              order.lines.every(
+                (l) => l.isDeleted || BulkOrderMath.taken(l, order.takes) == 0,
+              ))
             MoreMenuItem(label: 'Remove release', onTap: _unrelease),
-          if (_isOwner && order.isOpen && untaken)
+          if (_isOwner && order.isOpen && !_anythingTaken)
             MoreMenuItem(
               label: 'Cancel order',
               danger: true,
@@ -978,10 +1034,17 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   Widget _stepChip(BulkOrder order) {
+    final paidSoFar = order.itemsPaid + order.workersPaid;
+    final left = _remaining ?? order.balance;
+    final moneyChip = left <= 0
+        ? ('Paid', StatusTone.blue)
+        : paidSoFar > 0
+        ? ('Part paid', StatusTone.amber)
+        : ('Payment due', StatusTone.amber);
     final (text, tone) = switch (order.step) {
-      BulkOrderStep.created => ('Not checked', StatusTone.amber),
-      BulkOrderStep.checked => ('Checked', StatusTone.blue),
-      BulkOrderStep.paid => ('Paid', StatusTone.blue),
+      BulkOrderStep.created => ('Created', StatusTone.amber),
+      BulkOrderStep.checked => moneyChip,
+      BulkOrderStep.paid => moneyChip,
       BulkOrderStep.released => ('Released', StatusTone.purple),
       BulkOrderStep.finished => ('Finished', StatusTone.green),
       BulkOrderStep.cancelled => ('Cancelled', StatusTone.red),
@@ -1051,17 +1114,55 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
 
   Widget _topCard(bool editable) {
     final order = _order;
-    final customerField = CustomerTypeAhead(
-      credit: widget.creditRepository,
-      customers: _customers,
-      selected: _customer,
-      locked: !editable || widget.creditRepository == null,
-      onChanged: (c) => setState(() => _customer = c),
-      onCreated: (c) => setState(() {
-        if (!_customers.any((x) => x.id == c.id)) {
-          _customers = [..._customers, c];
-        }
-      }),
+    final customer = _customer;
+    final customerField = Container(
+      constraints: const BoxConstraints(minHeight: 46),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppDesign.fieldFill,
+        borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
+        border: Border.all(color: AppDesign.fieldBorder),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  customer?.name ?? '—',
+                  key: const Key('bulk_customer_label'),
+                  style: TextStyle(
+                    color: AppDesign.textStrong,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    fontFamily: AppDesign.fontBody,
+                  ),
+                ),
+                if (customer != null && customerSubline(customer).isNotEmpty)
+                  Text(
+                    customerSubline(customer),
+                    style: TextStyle(
+                      color: AppDesign.textMuted,
+                      fontSize: 11.5,
+                      fontFamily: AppDesign.fontBody,
+                    ),
+                  ),
+                if (_oldOrder)
+                  Text(
+                    'Old order',
+                    style: TextStyle(
+                      color: AppDesign.textMuted,
+                      fontSize: 11.5,
+                      fontFamily: AppDesign.fontBody,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
     final storeField = KitSelect<String>(
       key: const Key('bulk_store_select'),
@@ -1206,15 +1307,37 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     onSubmitted: (_) => _searchFocus.requestFocus(),
   );
 
-  Widget _priceCell(_LineEdit e, bool editable, int index) => KitTextField(
-    fieldKey: ValueKey('bulk_price_$index'),
-    controller: e.price,
-    numeric: true,
-    alignRight: true,
-    enabled: editable,
-    onChanged: (_) => setState(() => e.priceIsAuto = false),
-    onSubmitted: (_) => _searchFocus.requestFocus(),
-  );
+  Widget _priceCell(_LineEdit e, bool editable, int index) {
+    if (!_isOwner) {
+      return LineTextCell(formatMoney(e.unitPriceMinor));
+    }
+    final changed =
+        !e.priceIsAuto && e.unitPriceMinor != e.basePriceMinor;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        KitTextField(
+          fieldKey: ValueKey('bulk_price_$index'),
+          controller: e.price,
+          numeric: true,
+          alignRight: true,
+          enabled: editable,
+          onChanged: (_) => setState(() => e.priceIsAuto = false),
+          onSubmitted: (_) => _searchFocus.requestFocus(),
+        ),
+        if (changed)
+          Text(
+            'changed',
+            style: TextStyle(
+              color: AppDesign.textMuted,
+              fontSize: 10.5,
+              fontFamily: AppDesign.fontBody,
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _rowAction(_LineEdit e, bool editable) {
     final order = _order;
@@ -1345,7 +1468,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final grand = items + workers;
     final breakdown = _workersBreakdown;
     final paid = order == null ? 0 : order.itemsPaid + order.workersPaid;
-    final balance = grand - paid;
+    final balance = order == null
+        ? grand - paid
+        : (_remaining ?? order.balance);
     return KitCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1374,7 +1499,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           if (order != null) ...[
             SummaryRow('Paid', formatMoney(paid)),
             SummaryRow(
-              'Balance',
+              'Left to pay',
               formatMoney(balance < 0 ? 0 : balance),
               bold: true,
               tone: balance > 0 ? SummaryTone.amber : SummaryTone.normal,
@@ -1398,7 +1523,6 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     String when(DateTime? t) => t == null ? '' : formatAddisDateTime(t);
     final steps = <_Step>[
       _Step('Created', done: true, note: when(order.createdAt)),
-      _Step('Check', done: order.isChecked, note: when(order.checkedAt)),
       _Step(
         'Paid',
         done: order.isPaidStep,
@@ -1408,9 +1532,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                   ? '${formatMoney(order.itemsPaid + order.workersPaid)} received'
                   : ''),
       ),
-      _Step('Release', done: order.isReleased, note: when(order.releasedAt)),
+      _Step('Released', done: order.isReleased, note: when(order.releasedAt)),
       _Step(
-        'Workers take',
+        'Loading',
         done: finished,
         note: order.isReleased
             ? '$takenCount of ${live.length} items taken'
@@ -1419,26 +1543,42 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       _Step('Finished', done: finished),
     ];
     final next = steps.indexWhere((s) => !s.done);
+    final leftToPay = _remaining ?? order.balance;
     Widget? action;
-    if (order.isOpen && _isOwner) {
-      if (!order.isChecked) {
-        action = BusyButton(
-          key: const Key('bulk_step_check'),
-          label: 'Check order',
-          onPressed: _dirty ? null : _check,
-        );
-      } else if (!order.isPaidStep) {
+    if (order.isOpen) {
+      if (_isOwner && !order.isPaidStep) {
         action = BusyButton(
           key: const Key('bulk_step_paid'),
-          label: 'Mark paid…',
+          label: 'Paid…',
           onPressed: _dirty ? null : () => _pay(setsStep: true),
         );
-      } else if (!order.isReleased) {
+      } else if (_isOwner && order.isPaidStep && !order.isReleased) {
+        action = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            BusyButton(
+              key: const Key('bulk_step_release'),
+              label: 'Release',
+              style: BusyButtonStyle.blue,
+              onPressed: _dirty ? null : _release,
+            ),
+            if (leftToPay > 0) ...[
+              const SizedBox(height: 8),
+              BusyButton(
+                key: const Key('bulk_step_record_payment'),
+                label: 'Record payment',
+                style: BusyButtonStyle.outline,
+                onPressed: () => _pay(setsStep: false),
+              ),
+            ],
+          ],
+        );
+      } else if (order.isPaidStep && leftToPay > 0) {
         action = BusyButton(
-          key: const Key('bulk_step_release'),
-          label: 'Release to workers',
-          style: BusyButtonStyle.blue,
-          onPressed: _dirty ? null : _release,
+          key: const Key('bulk_step_record_payment'),
+          label: 'Record payment',
+          style: BusyButtonStyle.outline,
+          onPressed: () => _pay(setsStep: false),
         );
       }
     }

@@ -8,26 +8,22 @@ import 'package:uuid/uuid.dart';
 
 import 'core/auth/features.dart';
 import 'core/backend/app_backend.dart';
+import 'core/shell/refreshable_tab.dart';
 import 'core/theme/app_design.dart';
 import 'core/theme/app_theme.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/dashboard/sales_by_day_screen.dart';
 import 'core/theme/data_kit/period.dart';
-import 'features/finance/finance_overview_screen.dart';
 import 'features/inventory/inventory_screen_new.dart' as inventory_ui;
 import 'features/inventory/purchased_screen.dart' as purchased_ui;
 import 'features/auth/login_screen.dart';
-import 'features/credit/credit_screen.dart' as credit_screen;
 import 'features/customers/customers_screen.dart' as customers_screen;
 import 'features/register/register_screen.dart';
 import 'features/reports/reports_screen.dart';
 import 'features/sales/new_sale_screen.dart';
 import 'features/sales/sales_screen.dart';
-import 'features/users/user_management_screen.dart';
-import 'features/audit/audit_log_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
 import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
-import 'features/bulk_orders/to_take_screen.dart';
 import 'features/pickups/pickups_screen.dart' as pickups_ui;
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'core/printing/print_actions.dart';
@@ -304,14 +300,21 @@ class _MainScaffoldState extends State<MainScaffold>
   final GlobalKey<ReportsScreenState> _reportsKey =
       GlobalKey<ReportsScreenState>();
   final GlobalKey<SalesScreenState> _salesKey = GlobalKey<SalesScreenState>();
-  final GlobalKey<FinanceOverviewScreenState> _financeKey =
-      GlobalKey<FinanceOverviewScreenState>();
 
   /// Warehouse tab handle. Only mounted when the seam supplies a repository
   /// (native); the browser build leaves it null, so this GlobalKey's
   /// currentState is always null there and every hook below is a no-op.
   final GlobalKey<WarehouseScreenState> _warehouseKey =
       GlobalKey<WarehouseScreenState>();
+
+  /// To give count reported by the Warehouse screen (Round 4 F1); shown as
+  /// the Warehouse nav entry's badge.
+  int _warehouseBadge = 0;
+
+  void _onWarehouseToGiveCount(int count) {
+    if (count == _warehouseBadge) return;
+    setState(() => _warehouseBadge = count);
+  }
 
   /// Inventory tab handle — same seam pattern as the warehouse key: mounted
   /// only when the backend exposes an [InventoryRepository].
@@ -322,14 +325,9 @@ class _MainScaffoldState extends State<MainScaffold>
   // The Pickups screen owns its own refresh after a detail write; an untyped
   // key is enough to keep the instance stable across tab rebuilds.
   final GlobalKey _pickupsKey = GlobalKey();
-
-  /// The dashboard "Bulk orders unpaid" tile writes the tab index the
-  /// BulkOrdersScreen should switch to.
-  final ValueNotifier<int> _bulkOrdersTabRequest = ValueNotifier<int>(0);
-
-  /// R3-G5: number of released bulk orders that still have untaken quantity,
-  /// shown as the badge on the "To take" nav entry.
-  int _toTakeCount = 0;
+  // Round 4 J3: untyped keys for the screens with private state classes.
+  final GlobalKey _customersKey = GlobalKey();
+  final GlobalKey _bulkOrdersKey = GlobalKey();
 
   /// Drives the quick fade-in that plays whenever a tab becomes visible.
   late final AnimationController _tabFadeController = AnimationController(
@@ -348,41 +346,6 @@ class _MainScaffoldState extends State<MainScaffold>
   void initState() {
     super.initState();
     _maybeRunDevSeed();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshToTakeBadge());
-  }
-
-  /// R3-G5: the "To take" badge counts released orders with untaken qty.
-  Future<void> _refreshToTakeBadge() async {
-    final repo = widget.backend.bulkOrders;
-    final user = widget.currentUser;
-    if (repo == null ||
-        !(user.role == 'OWNER' || user.can('bulk_orders_take'))) {
-      return;
-    }
-    try {
-      final list = await repo.list(status: 'OPEN');
-      var count = 0;
-      for (final o in list) {
-        if (!o.isOpen || !o.isReleased) continue;
-        var full = o;
-        if (o.takes.isEmpty) {
-          try {
-            full = await repo.get(o.id);
-          } catch (_) {
-            // Fall back to the list row when the detail read fails.
-          }
-        }
-        final untaken = full.lines.any(
-          (l) => !l.isDeleted && BulkOrderMath.untaken(l, full.takes) > 0,
-        );
-        if (untaken) count += 1;
-      }
-      if (mounted && count != _toTakeCount) {
-        setState(() => _toTakeCount = count);
-      }
-    } catch (_) {
-      // The badge is decoration; a failed read leaves it unchanged.
-    }
   }
 
   void _maybeRunDevSeed() {
@@ -496,11 +459,9 @@ class _MainScaffoldState extends State<MainScaffold>
   /// is guarded by its GlobalKey, so a screen the account can't open (null
   /// currentState) is simply skipped.
   void _refreshDataScreens() {
-    unawaited(_refreshToTakeBadge());
     _dashboardKey.currentState?.loadDashboard(silent: true);
     _salesKey.currentState?.refresh();
     _registerKey.currentState?.loadData(silent: true);
-    _financeKey.currentState?.load(silent: true);
     _warehouseKey.currentState?.refresh(silent: true);
     _inventoryKey.currentState?.refresh(silent: true);
     _purchasedKey.currentState?.refresh(silent: true);
@@ -509,8 +470,26 @@ class _MainScaffoldState extends State<MainScaffold>
 
   /// Reloads the screen at a nav position, resolved through the current
   /// feature-key mapping. Unknown / unmounted positions are ignored.
+  /// Round 4 J3: ask the selected tab's state to reload its own data.
+  void _refreshTab(int index) {
+    if (index < 0 || index >= _navFeatureKeys.length) return;
+    final State? state = switch (_navFeatureKeys[index]) {
+      'dashboard' => _dashboardKey.currentState,
+      'register' => _registerKey.currentState,
+      'warehouse' => _warehouseKey.currentState,
+      'inventory' => _inventoryKey.currentState,
+      'purchased' => _purchasedKey.currentState,
+      'pickups' => _pickupsKey.currentState,
+      'customers' => _customersKey.currentState,
+      'bulk_orders' => _bulkOrdersKey.currentState,
+      _ => null,
+    };
+    if (state is RefreshableTab) state.refreshTab();
+  }
+
   void _loadScreen(int index, {bool silent = false}) {
     if (index < 0 || index >= _navFeatureKeys.length) return;
+    _refreshTab(index);
     switch (_navFeatureKeys[index]) {
       case 'dashboard':
         _dashboardKey.currentState?.loadDashboard(silent: silent);
@@ -518,8 +497,6 @@ class _MainScaffoldState extends State<MainScaffold>
         _salesKey.currentState?.refresh();
       case 'register':
         _registerKey.currentState?.loadData(silent: silent);
-      case 'finance':
-        _financeKey.currentState?.load(silent: silent);
       case 'warehouse':
         _warehouseKey.currentState?.refresh(silent: silent);
       case 'inventory':
@@ -654,6 +631,7 @@ class _MainScaffoldState extends State<MainScaffold>
       pickupRepository: backend.pickups,
       creditRepository: backend.credit,
       inventoryRepository: backend.posInventory,
+      workersPayRepository: backend.workersPay,
       onPrintDayReport: (context, day) => printDocument(
         context,
         () async => loadAndBuildDayReport(
@@ -692,7 +670,6 @@ class _MainScaffoldState extends State<MainScaffold>
         creditRepository: backend.credit,
         stockOperationsRepository: backend.stockOperations,
         pickupRepository: backend.pickups,
-        bulkOrderRepository: backend.bulkOrders,
         posInventoryRepository: backend.posInventory,
         currentUser: user,
         onOpenInventory: () {
@@ -703,13 +680,6 @@ class _MainScaffoldState extends State<MainScaffold>
           final idx = _navFeatureKeys.indexOf('pickups');
           if (idx >= 0) _selectTab(idx);
         },
-        onOpenBulkOrders: () {
-          final idx = _navFeatureKeys.indexOf('bulk_orders');
-          if (idx >= 0) {
-            _bulkOrdersTabRequest.value = 2; // Unpaid
-            _selectTab(idx);
-          }
-        },
       ),
     );
     add('pos', salesScreen);
@@ -718,21 +688,6 @@ class _MainScaffoldState extends State<MainScaffold>
     // that create the debt (pos-api gates the credit actions on 'pos' too).
     final credit = backend.credit;
     if (credit != null && user.can('pos')) {
-      entries.add(
-        _ShellDestination(
-          'credit',
-          'Credit',
-          CupertinoIcons.money_dollar_circle,
-          credit_screen.CreditScreen(
-            creditRepository: credit,
-            shiftRepository: backend.shifts,
-            currentUser: user,
-            onDataChanged: _refreshDataScreens,
-            bulkOrders: backend.bulkOrders,
-            saleRepository: backend.sales,
-          ),
-        ),
-      );
       // The customer directory feeds the checkout picker and the Credit
       // desk — same till permission, same repository.
       entries.add(
@@ -741,6 +696,7 @@ class _MainScaffoldState extends State<MainScaffold>
           'Customers',
           CupertinoIcons.person_2,
           customers_screen.CustomersScreen(
+            key: _customersKey,
             creditRepository: credit,
             currentUser: user,
             onDataChanged: _refreshDataScreens,
@@ -775,21 +731,16 @@ class _MainScaffoldState extends State<MainScaffold>
     }
 
     add('register', registerScreen);
-    add(
-      'finance',
-      FinanceOverviewScreen(
-        key: _financeKey,
-        financeRepository: backend.finance,
-        currentUser: user,
-      ),
-    );
     // Warehouse Picklists. Only rendered when the backend seam exposes a
-    // repository. The tab is shown when the account holds either warehouse
-    // tick; picklists arrive automatically from POS sales.
+    // repository. The tab is shown for the warehouse tick, the warehouse-fill
+    // tick OR bulk_orders_take (Round 4 F1), so workers who only load bulk
+    // orders still see the To give list; picklists arrive automatically from
+    // POS sales.
     final picklists = backend.picklists;
     if (picklists != null &&
         (user.can(FeatureDef.warehouse) ||
-            user.can(FeatureDef.warehouseFill))) {
+            user.can(FeatureDef.warehouseFill) ||
+            user.can('bulk_orders_take'))) {
       final def = kFeatures.firstWhere((f) => f.key == FeatureDef.warehouse);
       entries.add(
         _ShellDestination(
@@ -800,6 +751,11 @@ class _MainScaffoldState extends State<MainScaffold>
             key: _warehouseKey,
             repository: picklists,
             currentUser: user,
+            bulkOrders: backend.bulkOrders,
+            credit: backend.credit,
+            posInventory: backend.posInventory,
+            onToGiveCountChanged: _onWarehouseToGiveCount,
+            onDataChanged: _refreshDataScreens,
           ),
         ),
       );
@@ -857,27 +813,13 @@ class _MainScaffoldState extends State<MainScaffold>
           def.label,
           def.icon,
           bulk_ui.BulkOrdersScreen(
+            key: _bulkOrdersKey,
             repository: bulkOrders,
             currentUser: user,
             creditRepository: backend.credit,
             posInventory: backend.posInventory,
-            onDataChanged: _refreshDataScreens,
-            tabRequest: _bulkOrdersTabRequest,
-          ),
-        ),
-      );
-    }
-    if (bulkOrders != null &&
-        (user.role == 'OWNER' || user.can('bulk_orders_take'))) {
-      entries.add(
-        _ShellDestination(
-          'to_take',
-          'To take',
-          CupertinoIcons.checkmark_square,
-          ToTakeScreen(
-            repository: bulkOrders,
-            currentUser: user,
-            posInventory: backend.posInventory,
+            saleRepository: backend.sales,
+            productRepository: backend.products,
             onDataChanged: _refreshDataScreens,
           ),
         ),
@@ -901,14 +843,6 @@ class _MainScaffoldState extends State<MainScaffold>
         currentUser: user,
       ),
     );
-    add(
-      'users',
-      UserManagementScreen(userRepository: backend.users, currentUser: user),
-    );
-    add(
-      'audit',
-      AuditLogScreen(saleRepository: backend.sales, currentUser: user),
-    );
     // Settings is always visible regardless of ticks (logout / theme).
     entries.add(
       _ShellDestination(
@@ -930,7 +864,7 @@ class _MainScaffoldState extends State<MainScaffold>
           i,
           entries[i].icon,
           entries[i].label,
-          badge: entries[i].key == 'to_take' ? _toTakeCount : 0,
+          badge: entries[i].key == FeatureDef.warehouse ? _warehouseBadge : 0,
         ),
     ];
     // The first [pillCount] destinations lead the bottom pill; the rest live in
@@ -1318,6 +1252,7 @@ class _NavItem {
   final String label;
   final int badge;
 
+  // ignore: unused_element_parameter
   const _NavItem(this.index, this.icon, this.label, {this.badge = 0});
 }
 

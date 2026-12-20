@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
@@ -30,19 +30,11 @@ class SyncOutbox {
   /// account's own row must keep syncing (that is how its login works on every
   /// device), and products and people are shared by design.
   ///
-  /// A finance entry names two hands, because a collection is really two rows:
-  /// the entry and the deposit that pays it. If either was the demo account,
-  /// both stay home — pushing only the entry would leave the cloud with a
-  /// collection marked taken and no money behind it.
   static const Map<String, _LedgerOwner> _ledgerOwners = {
     SyncEntities.sale: _LedgerOwner('sales', ['cashier_id']),
     SyncEntities.shift: _LedgerOwner('shifts', ['cashier_id']),
     SyncEntities.cashMovement: _LedgerOwner('cash_movements', ['user_id']),
     SyncEntities.voidRequest: _LedgerOwner('void_requests', ['requested_by']),
-    SyncEntities.financeEntry: _LedgerOwner('finance_entries', [
-      'created_by',
-      'completed_by',
-    ]),
     // A debt collection is money like any other: a training account's
     // repayments stay on its own till.
     SyncEntities.creditRepayment: _LedgerOwner('credit_repayments', [
@@ -58,6 +50,10 @@ class SyncOutbox {
       'created_by',
     ]),
     SyncEntities.shopProfile: _LedgerOwner('shop_profile', ['updated_by']),
+    SyncEntities.bulkCustomer: _LedgerOwner('bulk_customers', ['added_by']),
+    SyncEntities.bulkCustomerPrice: _LedgerOwner('bulk_customer_prices', [
+      'updated_by',
+    ]),
   };
 
   /// True when this row was written by an account flagged `is_demo`.
@@ -83,26 +79,7 @@ class SyncOutbox {
       ''',
       [entityId],
     );
-    if (rows.isNotEmpty) return true;
-    // A deposit is the second half of a collection: it names the operator who
-    // carried the cash, but it was the finance entry's hands that made the
-    // money a training exercise. Looking only at the movement's own user_id
-    // let a demo collection leave the till through a deposit written by a real
-    // account.
-    if (entityType == SyncEntities.cashMovement) {
-      final entryCheck = await txn.rawQuery(
-        '''
-        SELECT 1 FROM cash_movements cm
-        JOIN finance_entries fe ON fe.id = cm.source_finance_entry_id
-        JOIN users u ON u.id IN (fe.created_by, fe.completed_by)
-        WHERE cm.id = ? AND u.is_demo = 1
-        LIMIT 1
-        ''',
-        [entityId],
-      );
-      return entryCheck.isNotEmpty;
-    }
-    return false;
+    return rows.isNotEmpty;
   }
 
   /// Queues a whole row, filed under the key its entity type uses.

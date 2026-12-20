@@ -6,7 +6,6 @@ const FEATURE_KEYS = new Set([
   "dashboard",
   "pos",
   "register",
-  "finance",
   "warehouse",
   "warehouse_fill",
   "history",
@@ -63,13 +62,15 @@ const OWNER_ONLY = new Set([
   "cancel_pickup_remainder",
   "swap_collect_later",
   // F2: check/release/paid/cancel move revenue, stock release and money.
-  "check_bulk_order",
-  "uncheck_bulk_order",
   "release_bulk_order",
   "unrelease_bulk_order",
   "untake_bulk_order_line",
   "pay_bulk_order",
   "cancel_bulk_order_lines",
+  // Round 4 I1: only the owner edits the bulk-order customer list/prices.
+  "save_bulk_customer",
+  "remove_bulk_customer",
+  "save_bulk_customer_prices",
   // F3: the shop print header is an owner setting.
   "save_shop_profile",
   // R3-B: only the owner decides cash-movement void requests.
@@ -119,6 +120,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   // F1 collect-later ledger: cashiers with the Pickups tick may record what
   // a customer collected; cancellation/swap are owner-only above.
   list_waiting_pickups: ["pickups"],
+  list_done_pickups: ["pickups"],
   record_pickup: ["pickups"],
   list_warehouse_stores: ["pickups"],
   send_pickup_to_warehouse: ["pickups"],
@@ -131,6 +133,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   save_bulk_order: ["bulk_orders"],
   take_bulk_order_line: ["bulk_orders_take"],
   bulk_orders_report: ["reports"],
+  list_bulk_customers: ["bulk_orders"],
   // F3 shop profile: readable by any signed-in user (printed on documents);
   // an empty feature list means "no feature tick needed". Saving is OWNER_ONLY.
   get_shop_profile: [],
@@ -151,29 +154,14 @@ const ACTION_FEATURES: Record<string, string[]> = {
   open_shift: ["register"],
   close_shift: ["register"],
   add_cash_movement: ["register"],
+  // H1: the workers' pay pill is visible to register users; paying is
+  // owner-only, enforced inside pos_pay_workers itself.
+  get_workers_pay: ["register"],
+  pay_workers: ["register"],
   // The close-drawer dialog summarizes the shift the cashier is closing, which
   // is always the OPEN one; shiftSummary() refuses any other shift for a
   // non-owner so this tick cannot be used to browse past sessions.
   shift_summary: ["register"],
-  // Money Tracking: one tickable feature, all of it. The native repository
-  // checks the same tick inside every method (reads included), so a staff
-  // account reaches this area only when the owner ticked it for that account —
-  // and loses it the moment the tick is removed, because the sync pull applies
-  // the permission change to the till's own user row.
-  finance_categories: ["finance"],
-  finance_deleted_categories: ["finance"],
-  finance_summaries: ["finance"],
-  finance_create_category: ["finance"],
-  finance_rename_category: ["finance"],
-  finance_delete_category: ["finance"],
-  finance_restore_category: ["finance"],
-  finance_permanently_delete_category: ["finance"],
-  finance_add_entry: ["finance"],
-  finance_update_entry: ["finance"],
-  finance_mark_completed: ["finance"],
-  finance_delete_entry: ["finance"],
-  finance_search_entries: ["finance"],
-  finance_person_totals: ["finance"],
   // Warehouse picklists: two separate ticks. `warehouse` is the shop worker
   // creating lists and customers; `warehouse_fill` is the picker reading the
   // queue and ticking items off. Both may read the queue and toggle taken
@@ -242,6 +230,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   list_direct_purchases: ["inventory", "purchased"],
   get_direct_purchase: ["inventory", "purchased"],
   last_purchase_cost: ["inventory", "purchased"],
+  edit_purchase: ["inventory"],
+  list_purchase_revisions: ["inventory", "purchased"],
 };
 
 async function checkAuthorization(

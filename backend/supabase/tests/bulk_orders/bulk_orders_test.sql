@@ -246,6 +246,12 @@ INSERT INTO public.pos_customers (id, customer_id, name, created_at, updated_at)
 VALUES ('bo-cust', '99999999-9999-9999-9999-999999999999', 'BO Customer',
         now() - interval '2 days', now() - interval '2 days');
 
+-- Round 4: I1 - bulk orders need the customer on the bulk-order list.
+INSERT INTO public.bulk_customers
+  (id, customer_id, pos_customer_id, added_by, created_at, updated_at)
+VALUES ('bo-bc-cust', '99999999-9999-9999-9999-999999999999', 'bo-cust',
+        'bo-owner', now(), now());
+
 CREATE OR REPLACE FUNCTION pg_temp.stock() RETURNS bigint
 LANGUAGE sql AS $$
   SELECT on_hand_milliunits FROM public.store_inventory
@@ -348,10 +354,12 @@ SELECT pg_temp.expect_true('save: order_no serial assigned',
       AND id = 'bo-1') = 1,
   'B-00001');
 
-SELECT pg_temp.expect_true('save: totals items 7000 workers 1000',
+-- Round 4: I1 - the cashier's sent prices are forced to the product's
+-- selling price (500 per Piece), so items total is 7500, not 7000.
+SELECT pg_temp.expect_true('save: totals items 7500 workers 1000',
   (SELECT (public.pos_bulk_order_totals(
      '99999999-9999-9999-9999-999999999999', 'bo-1')->>'items_total')::bigint
-     = 7000
+     = 7500
    AND (public.pos_bulk_order_totals(
      '99999999-9999-9999-9999-999999999999', 'bo-1')->>'workers_total')::bigint
      = 1000),
@@ -372,15 +380,16 @@ EXCEPTION WHEN OTHERS THEN
 END $$;
 
 -- =========================================================== CHECK ========
+-- Round 4: I2 - Check removed; mark_paid_step does it and stamps checked_at.
 SELECT pg_temp.expect_error('check is owner-only',
-  $q$SELECT public.pos_bulk_order_check(
+  $q$SELECT public.pos_bulk_order_mark_paid_step(
        '99999999-9999-9999-9999-999999999999', 'bo-entry', 'bo-1')$q$,
   'owner');
 
-SELECT public.pos_bulk_order_check(
+SELECT public.pos_bulk_order_mark_paid_step(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1');
 
-SELECT pg_temp.expect_true('check stamps unit_cost_mm from avg_cost_mm',
+SELECT pg_temp.expect_true('paid step stamps unit_cost_mm from avg_cost_mm',
   (SELECT count(*) FROM public.bulk_order_lines
     WHERE customer_id = '99999999-9999-9999-9999-999999999999'
       AND order_id = 'bo-1' AND deleted_at IS NULL
@@ -394,10 +403,11 @@ SELECT pg_temp.expect_error('non-owner edit refused after check',
        false)$q$,
   'owner');
 
-SELECT pg_temp.expect_error('uncheck refused while money is recorded',
-  $q$SELECT public.pos_bulk_order_uncheck(
-       '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-2')$q$,
-  'not found');
+-- Round 4: I2 - uncheck removed; the Paid step is one-way.
+SELECT pg_temp.expect_error('paid step is one-way',
+  $q$SELECT public.pos_bulk_order_mark_paid_step(
+       '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1')$q$,
+  'already marked paid');
 
 -- ========================================================== RELEASE/TAKE ==
 SELECT pg_temp.expect_error('take refused while unreleased',
@@ -410,9 +420,8 @@ SELECT pg_temp.expect_error('take refused while unreleased',
          'created_at', now())))$q$,
   'not released');
 
--- R3-B: the Release guard requires the Paid step first.
-SELECT public.pos_bulk_order_mark_paid_step(
-  '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1');
+-- R3-B: the Release guard requires the Paid step first (bo-1 was stamped
+-- in the check section above; Round 4: I2 removed the separate Check).
 SELECT public.pos_bulk_order_release(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1');
 
@@ -525,8 +534,8 @@ SELECT pg_temp.expect_error('pay is owner-only',
        1000, 0, NULL)$q$,
   'owner');
 
--- items balance 8000 (l1 12000*500/1000=6000 + l2 5000*400/1000=2000),
--- workers balance 1200 (12000*100/1000). Cash first, then bank.
+-- Round 4: I1 - items total 8500 (l1 12000*500/1000=6000 + l2 5000*500/1000=2500,
+-- sent prices forced), workers balance 1200 (12000*100/1000). Cash first, then bank.
 SELECT public.pos_bulk_order_pay(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1',
   6000, 1000, NULL);
@@ -547,9 +556,9 @@ SELECT pg_temp.expect_true('pay: allocation items first then workers',
       AND order_id = 'bo-1' AND method = 'BANK'),
   'cash 6000 items / bank 1000 items');
 
--- items_paid 7000 of items_total 8000 -> balance 1000; workers 0/1200.
+-- items_paid 7000 of items_total 8500 -> balance 1500; workers 0/1200.
 SELECT pg_temp.expect_true('pay: balances after split tender',
-  (SELECT (t->>'items_balance')::bigint = 1000
+  (SELECT (t->>'items_balance')::bigint = 1500
           AND (t->>'workers_balance')::bigint = 1200
    FROM (SELECT public.pos_bulk_order_totals(
      '99999999-9999-9999-9999-999999999999', 'bo-1') t) x),
@@ -579,7 +588,7 @@ SELECT pg_temp.expect_error('cancel is owner-only',
        NULL, NULL)$q$,
   'owner');
 
--- Cancel l2's whole 5000 billed units: items_total 8000 -> 6000 while
+-- Cancel l2's whole 5000 billed units: items_total 8500 -> 6000 while
 -- items_paid stays 7000, so a 1000 items refund is forced. l1 keeps its
 -- taken 3000, so the order stays OPEN.
 SELECT public.pos_bulk_order_cancel_lines(
@@ -609,10 +618,12 @@ SELECT pg_temp.expect_error('refund cannot exceed refundNeeded',
          'created_by', 'bo-owner', 'created_at', now())))$q$,
   'efund exceeds');
 
-SELECT pg_temp.expect_error('uncheck refused after money moved',
-  $q$SELECT public.pos_bulk_order_uncheck(
-       '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1')$q$,
-  'payment');
+-- Round 4: I2 - uncheck removed; a Paid order keeps its stamp.
+SELECT pg_temp.expect_true('paid step cannot be cleared after money moved',
+  (SELECT paid_step_at IS NOT NULL AND checked_at IS NOT NULL
+     FROM public.bulk_orders
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND id = 'bo-1'));
 
 -- ===================================================== MONEY: drawer =====
 -- Cash payments items part 6000, cash refunds 0 -> expected cash 6000.
@@ -628,25 +639,24 @@ SELECT public.pos_bulk_order_save_core(
   pg_temp.bo_payload('bo-2', jsonb_build_array(
     pg_temp.bo_line('bo-l9', 1, 6000, 500))),
   false);
-SELECT public.pos_bulk_order_check(
+SELECT public.pos_bulk_order_mark_paid_step(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-2');
 
 SELECT pg_temp.expect_true('credit: checked unpaid items balance is debt',
-  pg_temp.outstanding() = 3000, pg_temp.outstanding()::text);
+  pg_temp.outstanding() = 4200, pg_temp.outstanding()::text); -- Round 4: I1
 
 SELECT pg_temp.expect_true('credit: workers balance is never debt',
   (SELECT (public.pos_bulk_order_totals(
      '99999999-9999-9999-9999-999999999999', 'bo-2')->>'workers_total')::bigint
      = 0));
 
--- Uncheck bo-2 clears the stamp and the debt follows.
-SELECT public.pos_bulk_order_uncheck(
-  '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-2');
-SELECT pg_temp.expect_true('uncheck clears cost stamp and debt',
-  pg_temp.outstanding() = 0
+-- Round 4: I2 - uncheck removed; the Paid-stamped order's debt and cost
+-- stamp stay until it is paid.
+SELECT pg_temp.expect_true('paid step keeps cost stamp and debt',
+  pg_temp.outstanding() = 4200 -- Round 4: I1
   AND (SELECT unit_cost_mm FROM public.bulk_order_lines
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
-          AND id = 'bo-l9') IS NULL);
+          AND id = 'bo-l9') IS NOT NULL);
 
 -- ================================================== MONEY: revenue =======
 SELECT pg_temp.expect_true('revenue: checked order lines land on check day',
@@ -686,8 +696,7 @@ SELECT pg_temp.expect_true('sync: bulk_order entity applies',
 
 -- Takes need a released order; release it the way the owner button does.
 -- R3-B: the Release guard requires Check + Paid first.
-SELECT public.pos_bulk_order_check(
-  '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-sync-1');
+-- Round 4: I2 - mark_paid_step alone covers the removed Check step.
 SELECT public.pos_bulk_order_mark_paid_step(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-sync-1');
 SELECT public.pos_bulk_order_release(

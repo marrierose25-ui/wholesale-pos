@@ -59,11 +59,26 @@ abstract class BulkOrderRepository {
     String? refundMethod,
   });
 
-  /// Owner: stamps the check time and every line's cost snapshot.
-  Future<void> check(String orderId, {required String userId});
+  /// Customers on the owner's bulk-order list, with open orders and owed.
+  Future<List<BulkCustomer>> listBulkCustomers();
 
-  /// Owner: clears the check while nothing has been paid.
-  Future<void> uncheck(String orderId, {required String userId});
+  /// Owner: adds a saved customer to the bulk-order list.
+  Future<void> addBulkCustomer(String customerId, {required String userId});
+
+  /// Owner: removes a customer from the bulk-order list (refused while the
+  /// customer has open orders).
+  Future<void> removeBulkCustomer(String customerId, {required String userId});
+
+  /// Fixed per-biggest-unit prices of one bulk-order customer.
+  Future<Map<String, int>> customerPrices(String customerId);
+
+  /// Owner: replaces the customer's fixed prices (products absent from the
+  /// map go back to the normal selling price).
+  Future<void> saveCustomerPrices(
+    String customerId,
+    Map<String, int> pricesByProduct, {
+    required String userId,
+  });
 
   /// Owner: unlocks workers' take ticks.
   Future<void> release(String orderId, {required String userId});

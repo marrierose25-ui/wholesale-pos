@@ -81,9 +81,11 @@ void main() {
 
   test('20:30 UTC and 21:30 UTC cross the Addis midnight boundary', () async {
     // Addis is UTC+3: 20:30 UTC is still 23:30 on 10 Dec locally, while
-    // 21:30 UTC is already 00:30 on 11 Dec (R3-G2).
-    await addMovement('late', '2026-12-10T20:30:00.000', 1000);
-    await addMovement('early', '2026-12-10T21:30:00.000', 2000);
+    // 21:30 UTC is already 00:30 on 11 Dec (R3-G2). Round 4: A6 moved the
+    // grouping to the local date, so the +3h rule now applies only to
+    // Z-stamped (cloud-pulled) rows — the boundary needs the suffix.
+    await addMovement('late', '2026-12-10T20:30:00.000Z', 1000);
+    await addMovement('early', '2026-12-10T21:30:00.000Z', 2000);
 
     final days = await repo.listRegisterDays(
       DateRange(start: DateTime(2026, 12, 10), end: DateTime(2026, 12, 12)),

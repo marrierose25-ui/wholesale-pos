@@ -1,38 +1,40 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:material_ui/material_ui.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/feedback/feedback.dart';
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/print_table.dart';
 import '../../core/take/take_widgets.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import 'warehouse_shared.dart';
 
-/// One warehouse list (Round 3, D5): header card with the customer, status
-/// and money, then the items table (Item | Qty | Taken | Unit price | Total)
-/// with a ⋮ per row: Take…, Edit entry, Delete entry. A COMPLETED list is
-/// frozen so closed history can never be restated.
+/// One warehouse list (Round 3, D5; Round 4 F1 "Give"): header card with the
+/// customer and date, then the items table (Item | Ordered | Given | Left |
+/// [Give]) with a ⋮ per row: Give…, Edit entry, Delete entry. Give opens the
+/// quantity sheet starting at 0. The screen ⋮ has Give all, Print list and
+/// Delete list (owner / warehouse tick). A COMPLETED list is frozen so closed
+/// history can never be restated.
 class PicklistDetailScreen extends StatefulWidget {
   final PicklistRepository repository;
   final Picklist picklist;
 
-  /// Whether prices and the list total are shown.
-  final bool showMoney;
-
-  /// Edit / delete entries (warehouse tick or owner).
+  /// Edit / delete entries and the list itself (warehouse tick or owner).
   final bool canEdit;
 
-  /// Take quantities (fill tick, warehouse tick or owner).
+  /// Give quantities (fill tick, warehouse tick or owner).
   final bool canTake;
 
   const PicklistDetailScreen({
     super.key,
     required this.repository,
     required this.picklist,
-    this.showMoney = false,
     this.canEdit = true,
     this.canTake = true,
   });
@@ -86,14 +88,15 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     return Picklist.statusPartial;
   }
 
-  Future<void> _take(PicklistItem item) async {
+  Future<void> _give(PicklistItem item) async {
     final left = item.requestedQty - item.takenQty;
     if (left <= 0) return;
     await showTakeQuantitySheet(
       context,
-      title: 'Take ${item.productName}',
+      title: 'Give ${item.productName}',
       unitLabel: item.unit ?? '',
       maxMilli: left * 1000,
+      startMilli: 0,
       wholeOnly: true,
       onConfirm: (milli) async {
         final n = milli ~/ 1000;
@@ -108,10 +111,10 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
             ]);
             return true;
           },
-          successTitle: 'Taken',
+          successTitle: 'Given',
           successDetail: (_) =>
               '${item.productName} $n ${item.unit ?? ''}'.trim(),
-          failTitle: 'Not taken',
+          failTitle: 'Not given',
         );
         return ok == true;
       },
@@ -188,6 +191,89 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     if (_items.isEmpty) Navigator.of(context).pop(true);
   }
 
+  /// Marks every not-given item as fully given (the owner's force-finish).
+  Future<void> _giveAll() async {
+    if (_readOnly || !widget.canTake) return;
+    final left = _items.where((i) => !i.isFulfilled).length;
+    if (left == 0) return;
+    final ok = await confirmAction(
+      context,
+      title: 'Give all remaining items?',
+      message:
+          '$left ${left == 1 ? 'item is' : 'items are'} not given yet. '
+          'They will be marked as given.',
+      confirmLabel: 'Give all',
+    );
+    if (!ok || !mounted) return;
+    final done = await runAction<bool>(
+      context,
+      action: () async {
+        await widget.repository.updateItemQuantities(widget.picklist.id, [
+          for (final i in _items)
+            if (!i.isFulfilled)
+              i.copyWith(takenQty: i.requestedQty, updatedAt: DateTime.now()),
+        ]);
+        return true;
+      },
+      successTitle: 'List given',
+      successDetail: (_) => widget.picklist.customerName,
+      failTitle: 'List not given',
+    );
+    if (done == true) {
+      _changed = true;
+      await _load();
+    }
+  }
+
+  /// Soft-deletes the whole list (owner / warehouse tick, as today).
+  Future<void> _deleteList() async {
+    if (_readOnly || !widget.canEdit) return;
+    final ok = await confirmAction(
+      context,
+      title: 'Delete this list?',
+      message:
+          'The list for "${widget.picklist.customerName}" and all its items '
+          'are removed from every device.',
+      confirmLabel: 'Delete list',
+      danger: true,
+    );
+    if (!ok || !mounted) return;
+    final done = await runAction<bool>(
+      context,
+      action: () async {
+        await widget.repository.deletePicklist(widget.picklist.id);
+        return true;
+      },
+      successTitle: 'List deleted',
+      successDetail: (_) => widget.picklist.customerName,
+      failTitle: 'List not deleted',
+    );
+    if (done == true && mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<pw.Document> _printList() async {
+    final name =
+        widget.picklist.customerName.trim().isEmpty
+            ? 'Store refill'
+            : widget.picklist.customerName.trim();
+    return buildTablePrint(
+      title: 'Warehouse list',
+      subtitle: name,
+      header: await loadPrintHeader(),
+      headers: const ['Item', 'Ordered', 'Given', 'Left'],
+      rightAligned: const {1, 2, 3},
+      rows: [
+        for (final i in _items)
+          [
+            i.productName,
+            _qty(i.requestedQty, i.unit),
+            '${i.takenQty}',
+            '${i.requestedQty - i.takenQty}',
+          ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.picklist;
@@ -197,6 +283,31 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
         title: p.customerName.trim().isEmpty ? 'Store refill' : p.customerName,
         chips: [_statusChip()],
         onBack: () => Navigator.of(context).pop(_changed ? true : null),
+        actions: [
+          MoreMenu(
+            tooltip: 'List options',
+            items: [
+              if (!_readOnly &&
+                  widget.canTake &&
+                  _items.any((i) => !i.isFulfilled))
+                MoreMenuItem(label: 'Give all', onTap: _giveAll),
+              MoreMenuItem(
+                label: 'Print list',
+                onTap: () => printDocument(
+                  context,
+                  _printList,
+                  printFileName('WarehouseList', p.customerName),
+                ),
+              ),
+              if (!_readOnly && widget.canEdit)
+                MoreMenuItem(
+                  label: 'Delete list',
+                  danger: true,
+                  onTap: _deleteList,
+                ),
+            ],
+          ),
+        ],
       ),
       body: AppBackground(
         child: RefreshIndicator(
@@ -250,30 +361,26 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
       tone: StatusTone.green,
     ),
     Picklist.statusPartial => const StatusChip(
-      'Partly taken',
+      'Partly given',
       tone: StatusTone.blue,
     ),
     _ => const StatusChip('Waiting', tone: StatusTone.amber),
   };
 
   Widget _header() {
-    final picked = _items.where((i) => i.isFulfilled).length;
-    final total = _items.fold<int>(0, (s, i) => s + i.lineTotalMinorUnits);
+    final given = _items.where((i) => i.isFulfilled).length;
     return KitCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          SummaryRow(
+            'Customer',
+            widget.picklist.customerName.trim().isEmpty
+                ? 'Store refill'
+                : widget.picklist.customerName.trim(),
+          ),
           SummaryRow('Date', formatAddisDateTime(widget.picklist.createdAt)),
-          SummaryRow('Items taken', '$picked of ${_items.length}'),
-          if (widget.showMoney) ...[
-            const KitDivider(),
-            SummaryRow(
-              'Total',
-              MoneyUtils.formatBr(total),
-              big: true,
-              tone: SummaryTone.green,
-            ),
-          ],
+          SummaryRow('Items given', '$given of ${_items.length}'),
         ],
       ),
     );
@@ -283,7 +390,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     final left = item.requestedQty - item.takenQty;
     final items = <MoreMenuItem>[
       if (!_readOnly && widget.canTake && left > 0)
-        MoreMenuItem(label: 'Take…', onTap: () => _take(item)),
+        MoreMenuItem(label: 'Give…', onTap: () => _give(item)),
       if (!_readOnly && widget.canEdit)
         MoreMenuItem(label: 'Edit entry', onTap: () => _editItem(item)),
       if (!_readOnly && widget.canEdit)
@@ -294,39 +401,42 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
         ),
     ];
     if (items.isEmpty) return const SizedBox(width: 34);
-    return MoreMenu(items: items);
+    return MoreMenu(tooltip: 'Row options', items: items);
   }
 
   String _qty(int n, String? unit) =>
       (unit == null || unit.isEmpty) ? '$n' : '$n $unit';
 
-  Widget _table() {
-    final money = widget.showMoney;
+  Widget _giveCell(PicklistItem item, {Key? key}) {
+    final left = item.requestedQty - item.takenQty;
+    if (_readOnly || !widget.canTake || left <= 0) {
+      return const SizedBox(width: 70);
+    }
+    return GiveButton(
+      key: key ?? ValueKey('give_${item.id}'),
+      onTap: () => _give(item),
+    );
+  }  Widget _table() {
     return LinesTable(
       rowCount: _items.length,
       emptyText: 'No items on this list',
       columns: [
         const LinesTableColumn('Item', flex: 5),
-        const LinesTableColumn('Qty', width: 100, align: TextAlign.right),
-        const LinesTableColumn('Taken', width: 100, align: TextAlign.right),
-        if (money)
-          const LinesTableColumn(
-            'Unit price',
-            width: 110,
-            align: TextAlign.right,
-          ),
-        if (money)
-          const LinesTableColumn('Total', flex: 2, align: TextAlign.right),
+        const LinesTableColumn('Ordered', width: 100, align: TextAlign.right),
+        const LinesTableColumn('Given', width: 90, align: TextAlign.right),
+        const LinesTableColumn('Left', width: 90, align: TextAlign.right),
+        const LinesTableColumn('', width: 70),
         const LinesTableColumn('', width: 36),
       ],
       cells: (i) {
         final item = _items[i];
+        final left = item.requestedQty - item.takenQty;
         return [
           LineItemCell(
             item.productName,
             sub: item.isFulfilled
                 ? 'Done ✓'
-                : '${item.requestedQty - item.takenQty} left',
+                : '$left left',
             subColor: item.isFulfilled ? AppDesign.amountGreen : null,
           ),
           LineAmountCell(_qty(item.requestedQty, item.unit), bold: false),
@@ -334,14 +444,17 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
             '${item.takenQty}',
             color: item.isFulfilled ? AppDesign.amountGreen : null,
           ),
-          if (money)
-            LineAmountCell(formatMoney(item.unitPriceMinorUnits), bold: false),
-          if (money) LineAmountCell(formatMoney(item.lineTotalMinorUnits)),
+          LineAmountCell(
+            '$left',
+            color: left == 0 ? AppDesign.amountGreen : null,
+          ),
+          _giveCell(item),
           _rowMenu(item),
         ];
       },
       phoneRow: (i) {
         final item = _items[i];
+        final left = item.requestedQty - item.takenQty;
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -350,12 +463,12 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
                 '${i + 1}. ${item.productName}',
                 sub:
                     '${item.takenQty} of ${_qty(item.requestedQty, item.unit)} '
-                    'taken'
-                    '${money ? ' · ${formatMoney(item.unitPriceMinorUnits)} each' : ''}',
+                    'given'
+                    '${left > 0 && !item.isFulfilled ? ' · $left left' : ''}',
                 subColor: item.isFulfilled ? AppDesign.amountGreen : null,
               ),
             ),
-            if (money) LineAmountCell(formatMoney(item.lineTotalMinorUnits)),
+            _giveCell(item),
             _rowMenu(item),
           ],
         );

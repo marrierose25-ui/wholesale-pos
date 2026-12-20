@@ -44,6 +44,19 @@ class _FakeDirectPurchases implements DirectPurchaseRepository {
   @override
   Future<int?> lastUnitCostPerSmallestUnitMm(String productId) async =>
       lastCostMm;
+  @override
+  Future<DirectPurchase> editPurchase({
+    required String purchaseId,
+    required List<DirectPurchaseLineInput> lines,
+    String? storeId,
+    String? notes,
+    required int expectedEditCount,
+    required String userId,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<List<PurchaseRevision>> getPurchaseRevisions(String purchaseId) async =>
+      const [];
 }
 
 class _FakeStockOps implements StockOperationsRepository {
@@ -155,18 +168,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Average cost'), findsOneWidget);
-    expect(find.text('Birr 80.00 / kg'), findsOneWidget);
+    expect(find.text('80.00 / kg'), findsOneWidget);
     expect(find.text('Stock value'), findsOneWidget);
-    expect(find.text('Birr 400.00'), findsOneWidget);
+    expect(find.text('400.00'), findsOneWidget);
     expect(find.text('Last purchase price'), findsOneWidget);
-    expect(find.text('Birr 85.00 / kg'), findsOneWidget);
+    expect(find.text('85.00 / kg'), findsOneWidget);
     expect(find.text('Selling Price'), findsOneWidget);
-    expect(find.text('Birr 999.00'), findsOneWidget);
+    expect(find.text('999.00'), findsOneWidget);
     expect(find.text('Margin %'), findsOneWidget);
     expect(find.text('92.0%'), findsOneWidget);
     expect(find.text('Target margin %'), findsOneWidget);
     // The stored bought price must not leak through as a cost row.
-    expect(find.text('Birr 888.00'), findsNothing);
+    expect(find.text('888.00'), findsNothing);
     expect(find.text('Buying Price'), findsNothing);
   });
 
@@ -187,7 +200,7 @@ void main() {
 
     expect(find.text('Average cost'), findsOneWidget);
     expect(find.text('Margin %'), findsOneWidget);
-    expect(find.text('Birr 999.00'), findsOneWidget);
+    expect(find.text('999.00'), findsOneWidget);
   });
 
   testWidgets('staff without cost_profit sees only the selling price', (
@@ -211,10 +224,10 @@ void main() {
     ]) {
       expect(find.text(label), findsNothing, reason: label);
     }
-    expect(find.text('Birr 80.00 / kg'), findsNothing);
-    expect(find.text('Birr 400.00'), findsNothing);
+    expect(find.text('80.00 / kg'), findsNothing);
+    expect(find.text('400.00'), findsNothing);
     expect(find.text('Selling Price'), findsOneWidget);
-    expect(find.text('Birr 999.00'), findsOneWidget);
+    expect(find.text('999.00'), findsOneWidget);
   });
 
   testWidgets('no signed-in user hides every cost row', (tester) async {
@@ -247,7 +260,7 @@ void main() {
     expect(find.text('—'), findsWidgets);
     expect(find.text('Margin %'), findsNothing);
     expect(find.text('Target margin %'), findsNothing);
-    expect(find.text('Birr 999.00'), findsOneWidget);
+    expect(find.text('999.00'), findsOneWidget);
   });
 
   testWidgets('unit switch re-expresses the average cost per unit', (
@@ -267,13 +280,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Birr 120.00 / Carton'), findsOneWidget);
+    expect(find.text('120.00 / Carton'), findsOneWidget);
 
     await tester.tap(find.text('Piece'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Birr 20.00 / Piece'), findsOneWidget);
-    expect(find.text('Birr 120.00 / Carton'), findsNothing);
+    expect(find.text('20.00 / Piece'), findsOneWidget);
+    expect(find.text('120.00 / Carton'), findsNothing);
   });
 
   testWidgets('target margin shows the implied selling price', (
@@ -288,9 +301,9 @@ void main() {
     await tester.enterText(find.byType(TextField), '50');
     await tester.pumpAndSettle();
 
-    expect(find.text('Birr 160.00'), findsOneWidget);
+    expect(find.text('160.00'), findsOneWidget);
     // Read-only: the catalog selling price is untouched.
-    expect(find.text('Birr 999.00'), findsOneWidget);
+    expect(find.text('999.00'), findsOneWidget);
   });
 
   testWidgets('the unused Weight row is not shown', (tester) async {
@@ -353,8 +366,8 @@ void main() {
       }
     });
 
-    expect(find.text('Birr 80.00 / kg'), findsOneWidget);
-    expect(find.text('Birr 400.00'), findsOneWidget);
+    expect(find.text('80.00 / kg'), findsOneWidget);
+    expect(find.text('400.00'), findsOneWidget);
   });
 
   testWidgets('Profit And Loss tab shows period KPIs and per-day totals', (
@@ -437,6 +450,7 @@ class _FakeReporting implements ReportingRepository {
   Future<List<DailyProfit>> profitByDay({
     required DateTime from,
     required DateTime to,
+    String? productId,
     String? userId,
   }) async => [
     DailyProfit(
@@ -457,6 +471,7 @@ class _FakeReporting implements ReportingRepository {
     required DateTime to,
     required int limit,
     required ItemProfitSort sort,
+    String? productId,
     String? userId,
   }) async => const [
     ItemProfit(

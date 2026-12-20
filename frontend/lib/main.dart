@@ -24,31 +24,27 @@ import 'core/sync/owner_action_reconciler.dart';
 import 'core/sync/owner_bootstrap_service.dart';
 import 'core/sync/sync_runtime.dart';
 import 'core/sync/sync_service.dart';
+import 'core/shell/refreshable_tab.dart';
 import 'core/sync/sync_status.dart';
 import 'core/theme/app_design.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/app_logger_io.dart';
-import 'features/audit/audit_log_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/dashboard/sales_by_day_screen.dart';
 import 'core/theme/data_kit/period.dart';
-import 'features/finance/finance_overview_screen.dart';
 import 'features/inventory/inventory_screen_new.dart' as inventory;
 import 'features/inventory/purchased_screen.dart';
 import 'features/licensing/activation_screen.dart';
 import 'features/register/register_screen.dart';
-import 'features/credit/credit_screen.dart' as credit_screen;
 import 'features/customers/customers_screen.dart' as customers_screen;
 import 'features/reports/reports_screen.dart';
 import 'features/startup/unsupported_database_view.dart';
 import 'features/sales/new_sale_screen.dart';
 import 'features/sales/sales_screen.dart';
 import 'features/settings/settings_screen.dart';
-import 'features/users/user_management_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
 import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
-import 'features/bulk_orders/to_take_screen.dart';
 import 'features/pickups/pickups_screen.dart' as pickups_ui;
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'core/printing/print_actions.dart';
@@ -93,7 +89,6 @@ Future<void> _startup() async {
   final saleRepository = SqfliteSaleRepository(db);
   final userRepository = SqfliteUserRepository(db);
   final shiftRepository = SqfliteShiftRepository(db);
-  final financeRepository = SqfliteFinanceRepository(db);
 
   final deviceId = await LocalDatabase.registerCurrentDevice(db);
   final themeSetting = await LocalDatabase.getSetting(
@@ -164,7 +159,6 @@ Future<void> _startup() async {
       saleRepository: saleRepository,
       userRepository: userRepository,
       shiftRepository: shiftRepository,
-      financeRepository: financeRepository,
       deviceId: deviceId,
       // Dark is the flagship look; honour an explicit 'light' choice, but
       // default to dark on fresh installs / when unset.
@@ -230,7 +224,6 @@ class WholesalePosApp extends StatefulWidget {
   final SaleRepository saleRepository;
   final UserRepository userRepository;
   final ShiftRepository shiftRepository;
-  final FinanceRepository financeRepository;
   final String deviceId;
   final bool initialDarkMode;
   final SyncRuntime? syncRuntime;
@@ -243,7 +236,6 @@ class WholesalePosApp extends StatefulWidget {
     required this.saleRepository,
     required this.userRepository,
     required this.shiftRepository,
-    required this.financeRepository,
     required this.deviceId,
     required this.initialDarkMode,
     this.syncRuntime,
@@ -294,7 +286,6 @@ class _WholesalePosAppState extends State<WholesalePosApp> {
         saleRepository: widget.saleRepository,
         userRepository: widget.userRepository,
         shiftRepository: widget.shiftRepository,
-        financeRepository: widget.financeRepository,
         deviceId: widget.deviceId,
         isDarkMode: _themeMode == ThemeMode.dark,
         onToggleTheme: () => _toggleTheme(_themeMode == ThemeMode.light),
@@ -311,7 +302,6 @@ class LicenseWrapper extends StatefulWidget {
   final SaleRepository saleRepository;
   final UserRepository userRepository;
   final ShiftRepository shiftRepository;
-  final FinanceRepository financeRepository;
   final String deviceId;
   final bool isDarkMode;
   final VoidCallback onToggleTheme;
@@ -325,7 +315,6 @@ class LicenseWrapper extends StatefulWidget {
     required this.saleRepository,
     required this.userRepository,
     required this.shiftRepository,
-    required this.financeRepository,
     required this.deviceId,
     required this.isDarkMode,
     required this.onToggleTheme,
@@ -502,7 +491,6 @@ class _LicenseWrapperState extends State<LicenseWrapper> {
       saleRepository: widget.saleRepository,
       userRepository: widget.userRepository,
       shiftRepository: widget.shiftRepository,
-      financeRepository: widget.financeRepository,
       deviceId: widget.deviceId,
       isDarkMode: widget.isDarkMode,
       onToggleTheme: widget.onToggleTheme,
@@ -518,7 +506,6 @@ class AuthWrapper extends StatefulWidget {
   final SaleRepository saleRepository;
   final UserRepository userRepository;
   final ShiftRepository shiftRepository;
-  final FinanceRepository financeRepository;
   final String deviceId;
   final bool isDarkMode;
   final VoidCallback onToggleTheme;
@@ -532,7 +519,6 @@ class AuthWrapper extends StatefulWidget {
     required this.saleRepository,
     required this.userRepository,
     required this.shiftRepository,
-    required this.financeRepository,
     required this.deviceId,
     required this.isDarkMode,
     required this.onToggleTheme,
@@ -858,7 +844,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
   /// Mints the sync actor grant for the person who just signed in. The licence
   /// proves the device; this delegated credential is what lets the sync
-  /// gateway attribute queued sales/cash/finance rows to a real user.
+  /// gateway attribute queued sales and cash rows to a real user.
   /// Fire-and-forget: offline or a refused grant must never delay the till —
   /// affected outbox rows simply stay queued server-side until a later push
   /// carries a valid grant.
@@ -926,7 +912,6 @@ class _AuthWrapperState extends State<AuthWrapper> {
       saleRepository: widget.saleRepository,
       userRepository: widget.userRepository,
       shiftRepository: widget.shiftRepository,
-      financeRepository: widget.financeRepository,
       deviceId: widget.deviceId,
       currentUser: _currentUser!,
       onLogout: _onLogout,
@@ -943,7 +928,6 @@ class MainLayout extends StatefulWidget {
   final SaleRepository saleRepository;
   final UserRepository userRepository;
   final ShiftRepository shiftRepository;
-  final FinanceRepository financeRepository;
   final String deviceId;
   final User currentUser;
   final VoidCallback onLogout;
@@ -961,7 +945,6 @@ class MainLayout extends StatefulWidget {
     required this.saleRepository,
     required this.userRepository,
     required this.shiftRepository,
-    required this.financeRepository,
     required this.deviceId,
     required this.currentUser,
     required this.onLogout,
@@ -984,43 +967,6 @@ class _MainLayoutState extends State<MainLayout> {
     super.initState();
     _syncStatus = widget.syncRuntime?.service.status;
     _syncStatus?.addListener(_onSyncStatusChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshToTakeBadge());
-  }
-
-  /// R3-G5: number of released bulk orders that still have untaken quantity,
-  /// shown as the badge on the "To take" nav entry.
-  int _toTakeCount = 0;
-  late final BulkOrderRepository _toTakeRepo = SqfliteBulkOrderRepository(
-    widget.db,
-  );
-
-  Future<void> _refreshToTakeBadge() async {
-    final user = widget.currentUser;
-    if (!(user.role == 'OWNER' || user.can('bulk_orders_take'))) return;
-    try {
-      final list = await _toTakeRepo.list(status: 'OPEN');
-      var count = 0;
-      for (final o in list) {
-        if (!o.isOpen || !o.isReleased) continue;
-        var full = o;
-        if (o.takes.isEmpty) {
-          try {
-            full = await _toTakeRepo.get(o.id);
-          } catch (_) {
-            // Fall back to the list row when the detail read fails.
-          }
-        }
-        final untaken = full.lines.any(
-          (l) => !l.isDeleted && BulkOrderMath.untaken(l, full.takes) > 0,
-        );
-        if (untaken) count += 1;
-      }
-      if (mounted && count != _toTakeCount) {
-        setState(() => _toTakeCount = count);
-      }
-    } catch (_) {
-      // The badge is decoration; a failed read leaves it unchanged.
-    }
   }
 
   @override
@@ -1051,22 +997,28 @@ class _MainLayoutState extends State<MainLayout> {
   final GlobalKey<ReportsScreenState> _reportsKey =
       GlobalKey<ReportsScreenState>();
   final GlobalKey<SalesScreenState> _salesKey = GlobalKey<SalesScreenState>();
-  final GlobalKey<FinanceOverviewScreenState> _financeKey =
-      GlobalKey<FinanceOverviewScreenState>();
-
-  /// The dashboard "Bulk orders unpaid" tile writes the tab index the
-  /// BulkOrdersScreen should switch to.
-  final ValueNotifier<int> _bulkOrdersTabRequest = ValueNotifier<int>(0);
-
   /// Warehouse tab handle + its SQLite repository. Constructed lazily from the
   /// shared [widget.db]; the feature is independent, so it only ever touches the
   /// picklist tables and the sync outbox.
   final GlobalKey<WarehouseScreenState> _warehouseKey =
       GlobalKey<WarehouseScreenState>();
+
+  /// To give count reported by the Warehouse screen (Round 4 F1); shown as
+  /// the Warehouse nav entry's badge.
+  int _warehouseBadge = 0;
+
+  void _onWarehouseToGiveCount(int count) {
+    if (count == _warehouseBadge) return;
+    setState(() => _warehouseBadge = count);
+  }
   final GlobalKey<inventory.InventoryScreenState> _inventoryKey =
       GlobalKey<inventory.InventoryScreenState>();
   final GlobalKey<PurchasedScreenState> _purchasedKey =
       GlobalKey<PurchasedScreenState>();
+  // Round 4 J3: untyped keys for the screens with private state classes.
+  final GlobalKey _customersKey = GlobalKey();
+  final GlobalKey _bulkOrdersKey = GlobalKey();
+  final GlobalKey _pickupsKey = GlobalKey();
   late final PicklistRepository _picklistRepository = SqflitePicklistRepository(
     widget.db,
   );
@@ -1093,12 +1045,10 @@ class _MainLayoutState extends State<MainLayout> {
   /// figures. Each loader is guarded by its GlobalKey, so a screen the account
   /// can't open (null currentState) is simply skipped.
   void _refreshDataScreens() {
-    unawaited(_refreshToTakeBadge());
     _registerKey.currentState?.loadData(silent: true);
     _dashboardKey.currentState?.loadDashboard(silent: true);
     _reportsKey.currentState?.loadReports();
     _salesKey.currentState?.refresh();
-    _financeKey.currentState?.load(silent: true);
     _warehouseKey.currentState?.refresh(silent: true);
     _inventoryKey.currentState?.refresh(silent: true);
     _purchasedKey.currentState?.refresh(silent: true);
@@ -1126,8 +1076,26 @@ class _MainLayoutState extends State<MainLayout> {
     _purchasedKey.currentState?.refresh(silent: true);
   }
 
+  /// Round 4 J3: ask the selected tab's state to reload its own data.
+  void _refreshTab(int index) {
+    if (index < 0 || index >= _navFeatureKeys.length) return;
+    final State? state = switch (_navFeatureKeys[index]) {
+      'dashboard' => _dashboardKey.currentState,
+      'register' => _registerKey.currentState,
+      'warehouse' => _warehouseKey.currentState,
+      'inventory' => _inventoryKey.currentState,
+      'purchased' => _purchasedKey.currentState,
+      'pickups' => _pickupsKey.currentState,
+      'customers' => _customersKey.currentState,
+      'bulk_orders' => _bulkOrdersKey.currentState,
+      _ => null,
+    };
+    if (state is RefreshableTab) state.refreshTab();
+  }
+
   void _loadScreen(int index, {bool silent = false}) {
     if (index < 0 || index >= _navFeatureKeys.length) return;
+    _refreshTab(index);
     switch (_navFeatureKeys[index]) {
       case 'dashboard':
         _dashboardKey.currentState?.loadDashboard(silent: silent);
@@ -1135,8 +1103,6 @@ class _MainLayoutState extends State<MainLayout> {
         _salesKey.currentState?.refresh();
       case 'register':
         _registerKey.currentState?.loadData(silent: silent);
-      case 'finance':
-        _financeKey.currentState?.load(silent: silent);
       case 'warehouse':
         _warehouseKey.currentState?.refresh(silent: silent);
       case 'inventory':
@@ -1215,6 +1181,8 @@ class _MainLayoutState extends State<MainLayout> {
     final nativeBackend = NativeBackend(
       db: widget.db,
       deviceId: widget.deviceId,
+      users: widget.userRepository,
+      sales: widget.saleRepository,
     );
     final registerScreen = RegisterScreen(
       key: _registerKey,
@@ -1231,6 +1199,7 @@ class _MainLayoutState extends State<MainLayout> {
       pickupRepository: nativeBackend.pickups,
       creditRepository: _creditRepository,
       inventoryRepository: _posInventory,
+      workersPayRepository: nativeBackend.workersPay,
       onPrintDayReport: (context, day) => printDocument(
         context,
         () async => loadAndBuildDayReport(
@@ -1271,7 +1240,6 @@ class _MainLayoutState extends State<MainLayout> {
         creditRepository: _creditRepository,
         stockOperationsRepository: nativeBackend.stockOperations,
         pickupRepository: nativeBackend.pickups,
-        bulkOrderRepository: nativeBackend.bulkOrders,
         posInventoryRepository: _posInventory,
         currentUser: user,
         onOpenInventory: () {
@@ -1282,34 +1250,11 @@ class _MainLayoutState extends State<MainLayout> {
           final idx = _navFeatureKeys.indexOf('pickups');
           if (idx >= 0) setState(() => _selectedIndex = idx);
         },
-        onOpenBulkOrders: () {
-          final idx = _navFeatureKeys.indexOf('bulk_orders');
-          if (idx >= 0) {
-            _bulkOrdersTabRequest.value = 2; // Unpaid
-            setState(() => _selectedIndex = idx);
-          }
-        },
       ),
     );
     add('pos', salesScreen);
-    // Credit / receivables rides the same till permission as the loan sales
-    // that create the debt.
+    // Customers rides the same till permission as the loan sales that create the debt.
     if (user.can('pos')) {
-      entries.add(
-        _ShellDestination(
-          'credit',
-          'Credit',
-          CupertinoIcons.money_dollar_circle,
-          credit_screen.CreditScreen(
-            creditRepository: _creditRepository,
-            shiftRepository: widget.shiftRepository,
-            currentUser: user,
-            onDataChanged: _wakeSync,
-            bulkOrders: nativeBackend.bulkOrders,
-            saleRepository: widget.saleRepository,
-          ),
-        ),
-      );
       // The customer directory feeds the checkout picker and the Credit
       // desk — same till permission, same repository.
       entries.add(
@@ -1318,6 +1263,7 @@ class _MainLayoutState extends State<MainLayout> {
           'Customers',
           CupertinoIcons.person_2,
           customers_screen.CustomersScreen(
+            key: _customersKey,
             creditRepository: _creditRepository,
             currentUser: user,
             onDataChanged: _wakeSync,
@@ -1341,18 +1287,14 @@ class _MainLayoutState extends State<MainLayout> {
       ),
     );
     add('register', registerScreen);
-    add(
-      'finance',
-      FinanceOverviewScreen(
-        key: _financeKey,
-        financeRepository: widget.financeRepository,
-        currentUser: user,
-      ),
-    );
-    // Warehouse Picklists: independent of Sales/Register/Finance. Picklists
-    // arrive automatically from POS sales, so the tab is a single fill queue
-    // shown when the account holds either warehouse tick.
-    if (user.can(FeatureDef.warehouse) || user.can(FeatureDef.warehouseFill)) {
+    // Warehouse Picklists: independent of Sales/Register. Picklists
+    // arrive automatically from POS sales; released bulk orders with
+    // untaken lines join the same To give list (Round 4 F1). Shown for the
+    // warehouse tick, the warehouse-fill tick OR bulk_orders_take, so
+    // workers who only load bulk orders still see it.
+    if (user.can(FeatureDef.warehouse) ||
+        user.can(FeatureDef.warehouseFill) ||
+        user.can('bulk_orders_take')) {
       final def = kFeatures.firstWhere((f) => f.key == FeatureDef.warehouse);
       entries.add(
         _ShellDestination(
@@ -1363,6 +1305,10 @@ class _MainLayoutState extends State<MainLayout> {
             key: _warehouseKey,
             repository: _picklistRepository,
             currentUser: user,
+            bulkOrders: nativeBackend.bulkOrders,
+            credit: _creditRepository,
+            posInventory: _posInventory,
+            onToGiveCountChanged: _onWarehouseToGiveCount,
             onDataChanged: _wakeSync,
           ),
         ),
@@ -1393,6 +1339,7 @@ class _MainLayoutState extends State<MainLayout> {
           def.label,
           def.icon,
           pickups_ui.PickupsScreen(
+            key: _pickupsKey,
             repository: nativeBackend.pickups,
             currentUser: user,
             onDataChanged: _wakeSync,
@@ -1448,27 +1395,14 @@ class _MainLayoutState extends State<MainLayout> {
           def.label,
           def.icon,
           bulk_ui.BulkOrdersScreen(
+            key: _bulkOrdersKey,
             repository: nativeBackend.bulkOrders,
             currentUser: user,
             creditRepository: _creditRepository,
             posInventory: _posInventory,
             onDataChanged: _wakeSync,
-            tabRequest: _bulkOrdersTabRequest,
-          ),
-        ),
-      );
-    }
-    if (user.role == 'OWNER' || user.can('bulk_orders_take')) {
-      entries.add(
-        _ShellDestination(
-          'to_take',
-          'To take',
-          CupertinoIcons.checkmark_square,
-          ToTakeScreen(
-            repository: nativeBackend.bulkOrders,
-            currentUser: user,
-            posInventory: _posInventory,
-            onDataChanged: _wakeSync,
+            saleRepository: widget.saleRepository,
+            productRepository: widget.productRepository,
           ),
         ),
       );
@@ -1491,17 +1425,6 @@ class _MainLayoutState extends State<MainLayout> {
         currentUser: user,
       ),
     );
-    add(
-      'users',
-      UserManagementScreen(
-        userRepository: widget.userRepository,
-        currentUser: user,
-      ),
-    );
-    add(
-      'audit',
-      AuditLogScreen(saleRepository: widget.saleRepository, currentUser: user),
-    );
     // Settings is always visible regardless of ticks (logout / theme).
     entries.add(
       _ShellDestination(
@@ -1523,7 +1446,7 @@ class _MainLayoutState extends State<MainLayout> {
           i,
           entries[i].icon,
           entries[i].label,
-          badge: entries[i].key == 'to_take' ? _toTakeCount : 0,
+          badge: entries[i].key == FeatureDef.warehouse ? _warehouseBadge : 0,
         ),
     ];
     // The first [pillCount] destinations lead the bottom pill; the rest live in
@@ -1918,6 +1841,7 @@ class _NavItem {
   final String label;
   final int badge;
 
+  // ignore: unused_element_parameter
   const _NavItem(this.index, this.icon, this.label, {this.badge = 0});
 }
 

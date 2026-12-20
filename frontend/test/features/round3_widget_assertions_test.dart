@@ -9,7 +9,6 @@ import 'package:wholesale_pos_app/features/auth/login_screen.dart';
 import 'package:wholesale_pos_app/features/credit/customer_credit_screen.dart';
 import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/dashboard_screen.dart';
-import 'package:wholesale_pos_app/features/finance/finance_overview_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_screen_new.dart';
 import 'package:wholesale_pos_app/features/inventory/product_wizard_v2.dart';
 import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
@@ -196,16 +195,6 @@ void main() {
     expect(find.textContaining('Almaz Wholesale'), findsWidgets);
   });
 
-  testWidgets('money tracking screen renders for the owner', (tester) async {
-    await pump(
-      tester,
-      FinanceOverviewScreen(
-        financeRepository: SqfliteFinanceRepository(db),
-        currentUser: owner,
-      ),
-    );
-    expect(find.byType(FinanceOverviewScreen), findsOneWidget);
-  });
 
   testWidgets('users screen renders the owner row', (tester) async {
     await pump(

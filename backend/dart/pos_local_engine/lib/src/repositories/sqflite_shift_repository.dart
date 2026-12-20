@@ -350,6 +350,9 @@ class SqfliteShiftRepository implements ShiftRepository {
           'details': 'Approved cash movement void $movementId.',
           'created_at': now,
         });
+        // H1: an owner's request voids at once — apply the payout-void
+        // bookkeeping in the same transaction, like approveCashMovementVoid.
+        await _applyPayoutVoid(txn, movementId, userId, now);
       }
       await _enqueueCashMovement(txn, movementId);
     });
@@ -380,8 +383,54 @@ class SqfliteShiftRepository implements ShiftRepository {
         'details': 'Approved cash movement void $movementId.',
         'created_at': now,
       });
+
+      // H1: voiding a workers' pay payout gives the money back to the
+      // ledger (PAYOUT_VOID, positive) and writes the WORKERS_PAY_VOIDED
+      // audit row, in the same transaction — mirroring the server core.
+      await _applyPayoutVoid(txn, movementId, userId, now);
+
       await _enqueueCashMovement(txn, movementId);
     });
+  }
+
+  /// H1: when an APPROVED void lands on a workers'-pay payout, insert the
+  /// positive PAYOUT_VOID ledger entry (deterministic
+  /// 'wp:payvoid:<movementId>'), enqueue it and write the audit row.
+  Future<void> _applyPayoutVoid(
+    DatabaseExecutor txn,
+    String movementId,
+    String userId,
+    String now,
+  ) async {
+    final payout = await _movementRow(txn, movementId);
+    if (payout['purpose'] == 'WORKERS_PAY' &&
+        payout['type'] == 'WITHDRAWAL') {
+      final amount = (payout['amount_minor_units'] as num).toInt();
+      final payEntry = {
+        'id': 'wp:payvoid:$movementId',
+        'kind': 'PAYOUT_VOID',
+        'source_id': movementId,
+        'amount_minor_units': amount,
+        'note': payout['reason'] as String?,
+        'created_by': userId,
+        'created_at': now,
+      };
+      await txn.insert('workers_pay_entries', payEntry);
+      await SyncOutbox.upsert(
+        txn,
+        entityType: SyncEntities.workersPayEntry,
+        entityId: payEntry['id'] as String,
+        payload: {'workers_pay_entry': payEntry},
+      );
+      await txn.insert('audit_logs', {
+        'id': const Uuid().v4(),
+        'user_id': userId,
+        'action': 'WORKERS_PAY_VOIDED',
+        'details':
+            "Workers' pay payout voided ${MoneyUtils.formatBr(amount)}.",
+        'created_at': now,
+      });
+    }
   }
 
   @override
@@ -424,20 +473,29 @@ class SqfliteShiftRepository implements ShiftRepository {
     ];
   }
 
-  Future<int> _scalar(String sql, List<Object?> args) async {
-    final rows = await _db.rawQuery(sql, args);
-    return (rows.first['v'] as num?)?.toInt() ?? 0;
-  }
-
   String _tenderSql(String method) =>
       'COALESCE((SELECT SUM(sp.amount_minor_units) FROM sale_payments sp '
       'WHERE sp.sale_id = sales.id AND sp.method = \'$method\'), '
       'CASE WHEN sales.payment_method = \'$method\' '
       'THEN sales.total_minor_units ELSE 0 END)';
 
-  Future<int> _drawerBalanceAt(DateTime at, String shiftId) async {
+  /// Local rows store created_at without a zone; cloud-pulled rows may carry
+  /// a UTC suffix. Add the Addis offset only when the value is UTC.
+  static String _dayExpr(String col) =>
+      "CASE WHEN $col LIKE '%Z' OR $col LIKE '%+00:00' "
+      "THEN date(datetime($col, '+3 hours')) ELSE substr($col, 1, 10) END";
+
+  /// Round 4 H1: public so the workers' pay payout can check the drawer
+  /// inside its own transaction; [executor] defaults to the repository
+  /// database.
+  Future<int> drawerBalanceAt(
+    DateTime at,
+    String shiftId, [
+    DatabaseExecutor? executor,
+  ]) async {
+    final db = executor ?? _db;
     final atIso = at.toIso8601String();
-    final shiftRows = await _db.query(
+    final shiftRows = await db.query(
       'shifts',
       columns: ['opening_cash_minor_units'],
       where: 'id = ?',
@@ -447,38 +505,47 @@ class SqfliteShiftRepository implements ShiftRepository {
     if (shiftRows.isEmpty) return 0;
     final opening =
         (shiftRows.first['opening_cash_minor_units'] as num?)?.toInt() ?? 0;
-    final cashSales = await _scalar(
+    Future<int> scalar(String sql, List<Object?> args) async {
+      final rows = await db.rawQuery(sql, args);
+      return (rows.firstOrNull?['v'] as num?)?.toInt() ?? 0;
+    }
+
+    final cashSales = await scalar(
       'SELECT COALESCE(SUM(${_tenderSql('CASH')}), 0) AS v FROM sales '
       "WHERE status = 'COMPLETED' AND payment_method <> 'LOAN' "
       'AND ${notDemoOperator('cashier_id')} AND shift_id = ? AND created_at < ?',
       [shiftId, atIso],
     );
-    final creditCash = await _scalar(
+    final creditCash = await scalar(
       'SELECT COALESCE(SUM(cash_minor_units), 0) AS v FROM credit_repayments '
       'WHERE shift_id = ? AND created_at < ? AND ${notDemoOperator('created_by')}',
       [shiftId, atIso],
     );
-    final bulkCash = await _scalar(
+    final bulkCash = await scalar(
       "SELECT COALESCE(SUM(CASE WHEN method = 'CASH' AND kind = 'PAYMENT' "
-      "THEN items_part_minor_units WHEN method = 'CASH' "
-      'THEN -items_part_minor_units ELSE 0 END), 0) AS v '
+      "THEN amount_minor_units WHEN method = 'CASH' "
+      'THEN -amount_minor_units ELSE 0 END), 0) AS v '
       'FROM bulk_order_payments WHERE shift_id = ? AND created_at < ?',
       [shiftId, atIso],
     );
-    final paymentChanges = await _scalar(
+    final paymentChanges = await scalar(
       "SELECT COALESCE(SUM(delta_minor_units), 0) AS v FROM sale_payment_changes "
       "WHERE method = 'CASH' AND created_at < ?",
       [atIso],
     );
-    final pickupRefunds = await _scalar(
+    final pickupRefunds = await scalar(
       "SELECT COALESCE(SUM(pk.refund_minor_units), 0) AS v FROM sale_pickups pk "
       "JOIN sales cs ON cs.id = pk.sale_id WHERE pk.kind = 'CANCEL' "
       "AND pk.refund_method = 'CASH' AND pk.shift_id = ? AND pk.created_at < ? "
       "AND cs.status = 'COMPLETED'",
       [shiftId, atIso],
     );
-    final voidRefunds = await _cashRefundsForShift(shiftId, until: atIso);
-    final movements = await _db.rawQuery(
+    final voidRefunds = await _cashRefundsForShift(
+      shiftId,
+      until: atIso,
+      executor: db,
+    );
+    final movements = await db.rawQuery(
       'SELECT COALESCE(SUM(CASE WHEN type = \'DEPOSIT\' THEN amount_minor_units '
       'ELSE 0 END), 0) AS deposits, COALESCE(SUM(CASE WHEN type IN '
       '(\'WITHDRAWAL\', \'EXPENSE\') THEN amount_minor_units ELSE 0 END), 0) '
@@ -564,7 +631,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     }
 
     final sales = await grouped(
-      "SELECT date(datetime(created_at, '+3 hours')) AS day, "
+      'SELECT ${_dayExpr('created_at')} AS day, '
       'COALESCE(SUM(${_tenderSql('CASH')}), 0) AS cash_sales, '
       'COALESCE(SUM(${_tenderSql('BANK')}), 0) AS bank_sales, '
       'COUNT(*) AS sales_count FROM sales '
@@ -574,32 +641,52 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id, start, end],
     );
     final credits = await grouped(
-      "SELECT date(datetime(created_at, '+3 hours')) AS day, "
-      'COALESCE(SUM(cash_minor_units), 0) AS credit_cash, COUNT(*) AS credit_count '
+      'SELECT ${_dayExpr('created_at')} AS day, '
+      "COALESCE(SUM(CASE WHEN id NOT LIKE 'refund:%' THEN cash_minor_units ELSE 0 END), 0) AS credit_cash, "
+      "COALESCE(SUM(CASE WHEN id LIKE 'refund:%' THEN -cash_minor_units ELSE 0 END), 0) AS void_refunds_cash, "
+      'COUNT(*) AS credit_count '
       'FROM credit_repayments WHERE shift_id = ? AND created_at >= ? '
       'AND created_at < ? AND ${notDemoOperator('created_by')} GROUP BY day',
       [shift.id, start, end],
     );
+    final bulkPayments = await grouped(
+      'SELECT ${_dayExpr('created_at')} AS day, '
+      "COALESCE(SUM(CASE WHEN method = 'CASH' AND kind = 'PAYMENT' "
+      "THEN amount_minor_units WHEN method = 'CASH' "
+      'THEN -amount_minor_units ELSE 0 END), 0) AS bulk_order_cash '
+      'FROM bulk_order_payments WHERE shift_id = ? '
+      'AND created_at >= ? AND created_at < ? GROUP BY day',
+      [shift.id, start, end],
+    );
     final movements = await grouped(
-      "SELECT date(datetime(created_at, '+3 hours')) AS day, "
+      'SELECT ${_dayExpr('created_at')} AS day, '
       "COALESCE(SUM(CASE WHEN type = 'DEPOSIT' THEN amount_minor_units ELSE 0 END), 0) AS credits_in, "
-      "COALESCE(SUM(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') THEN amount_minor_units ELSE 0 END), 0) AS debits_out, "
+      // H2: the register-day debits figures EXCLUDE workers'-pay payouts
+      // (they are not an expense; the drawer total still subtracts every
+      // withdrawal) and surface them separately as workers_paid.
+      "COALESCE(SUM(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') AND "
+      "(purpose IS NULL OR purpose <> 'WORKERS_PAY') THEN amount_minor_units "
+      'ELSE 0 END), 0) AS debits_out, '
+      "COALESCE(SUM(CASE WHEN type = 'WITHDRAWAL' AND purpose = 'WORKERS_PAY' "
+      'THEN amount_minor_units ELSE 0 END), 0) AS workers_paid, '
       "SUM(CASE WHEN type = 'DEPOSIT' THEN 1 ELSE 0 END) AS credits_count, "
-      "SUM(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') THEN 1 ELSE 0 END) AS debits_count "
+      "SUM(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') AND "
+      "(purpose IS NULL OR purpose <> 'WORKERS_PAY') THEN 1 ELSE 0 END) "
+      'AS debits_count '
       'FROM cash_movements WHERE shift_id = ? AND created_at >= ? AND created_at < ? '
       "AND ${notDemoOperator('user_id')} AND (void_status IS NULL OR void_status <> 'APPROVED') "
       'GROUP BY day',
       [shift.id, start, end],
     );
     final paymentChanges = await grouped(
-      "SELECT date(datetime(created_at, '+3 hours')) AS day, "
+      'SELECT ${_dayExpr('created_at')} AS day, '
       "COALESCE(SUM(delta_minor_units), 0) AS payment_changes "
       "FROM sale_payment_changes WHERE method = 'CASH' "
       'AND created_at >= ? AND created_at < ? GROUP BY day',
       [start, end],
     );
     final refunds = await grouped(
-      "SELECT date(datetime(pk.created_at, '+3 hours')) AS day, "
+      'SELECT ${_dayExpr('pk.created_at')} AS day, '
       "COALESCE(SUM(pk.refund_minor_units), 0) AS cash_refunds "
       "FROM sale_pickups pk JOIN sales cs ON cs.id = pk.sale_id "
       "WHERE pk.kind = 'CANCEL' AND pk.refund_method = 'CASH' AND pk.shift_id = ? "
@@ -608,7 +695,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id, start, end],
     );
     final voids = await grouped(
-      "SELECT date(datetime(voided_at, '+3 hours')) AS day, COUNT(*) AS voided_count "
+      'SELECT ${_dayExpr('voided_at')} AS day, COUNT(*) AS voided_count '
       "FROM sales WHERE status = 'VOIDED' AND voided_shift_id = ? "
       'AND voided_at >= ? AND voided_at < ? GROUP BY day',
       [shift.id, start, end],
@@ -617,6 +704,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     final keySet = <String>{
       ...sales.keys,
       ...credits.keys,
+      ...bulkPayments.keys,
       ...movements.keys,
       ...paymentChanges.keys,
       ...refunds.keys,
@@ -636,7 +724,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       out.add(
         RegisterDay(
           day: day,
-          drawerStart: await _drawerBalanceAt(day, shift.id),
+          drawerStart: await drawerBalanceAt(day, shift.id),
           cashSales: pick(sales, 'cash_sales'),
           bankSales: pick(sales, 'bank_sales'),
           creditRepaymentsCash: pick(credits, 'credit_cash'),
@@ -644,7 +732,7 @@ class SqfliteShiftRepository implements ShiftRepository {
           debitsOut: pick(movements, 'debits_out'),
           cashRefunds: pick(refunds, 'cash_refunds'),
           cashPaymentChanges: pick(paymentChanges, 'payment_changes'),
-          drawerEnd: await _drawerBalanceAt(
+          drawerEnd: await drawerBalanceAt(
             day.add(const Duration(days: 1)),
             shift.id,
           ),
@@ -652,6 +740,9 @@ class SqfliteShiftRepository implements ShiftRepository {
           creditsCount: pick(movements, 'credits_count'),
           debitsCount: pick(movements, 'debits_count'),
           voidedCount: pick(voids, 'voided_count'),
+          voidRefundsCash: pick(credits, 'void_refunds_cash'),
+          bulkOrderCash: pick(bulkPayments, 'bulk_order_cash'),
+          workersPaid: pick(movements, 'workers_paid'),
         ),
       );
     }
@@ -756,20 +847,20 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
-    // F2 bulk orders: only the items part of a payment or refund moves the
-    // drawer. The workers' price is collected outside the app and never
-    // touches expected cash or bank takings.
+    // Round 4: H2 bulk-order CASH and BANK payments count IN FULL (items
+    // part + workers part) in the takings and the drawer — the round-2
+    // rule "the workers' price never touches expected cash" is gone.
     final bulkPayments = await _db.rawQuery(
       '''
       SELECT COALESCE(SUM(CASE
                WHEN method = 'CASH' AND kind = 'PAYMENT'
-                 THEN items_part_minor_units
-               WHEN method = 'CASH' THEN -items_part_minor_units
+                 THEN amount_minor_units
+               WHEN method = 'CASH' THEN -amount_minor_units
                ELSE 0 END), 0) AS cash_total,
              COALESCE(SUM(CASE
                WHEN method = 'BANK' AND kind = 'PAYMENT'
-                 THEN items_part_minor_units
-               WHEN method = 'BANK' THEN -items_part_minor_units
+                 THEN amount_minor_units
+               WHEN method = 'BANK' THEN -amount_minor_units
                ELSE 0 END), 0) AS bank_total
       FROM bulk_order_payments
       WHERE shift_id = ?
@@ -925,13 +1016,18 @@ class SqfliteShiftRepository implements ShiftRepository {
   /// A sale rung up and voided in the same shift nets to zero (its incoming
   /// cash was never counted in `cash_sales`, so it must not be subtracted
   /// again), which is why `shift_id <> voided_shift_id` is required here.
-  Future<int> _cashRefundsForShift(String shiftId, {String? until}) async {
+  Future<int> _cashRefundsForShift(
+    String shiftId, {
+    String? until,
+    DatabaseExecutor? executor,
+  }) async {
+    final db = executor ?? _db;
     // Only the cash tender leaves the drawer; a voided mixed sale refunds
     // its cash portion here while the bank/loan portions were never cash.
     // F1 (D-VOID): a collect-later sale already refunded part of that cash
     // through its CANCEL rows, so the voiding shift only pays what is left —
     // the cash tender minus the CASH cancel credits, never below zero.
-    final rows = await _db.rawQuery(
+    final rows = await db.rawQuery(
       '''
       SELECT COALESCE(SUM(MAX(tender - cancels, 0)), 0) AS total FROM (
         SELECT

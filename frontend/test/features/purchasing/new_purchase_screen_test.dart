@@ -138,6 +138,21 @@ class _FakeDirectPurchaseRepository implements DirectPurchaseRepository {
     lastCostCalls.add(productId);
     return lastUnitCosts[productId];
   }
+
+  @override
+  Future<DirectPurchase> editPurchase({
+    required String purchaseId,
+    required List<DirectPurchaseLineInput> lines,
+    String? storeId,
+    String? notes,
+    required int expectedEditCount,
+    required String userId,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<List<PurchaseRevision>> getPurchaseRevisions(
+    String purchaseId,
+  ) async => const [];
 }
 
 class _FakeProducts implements ProductRepository {

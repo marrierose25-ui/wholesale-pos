@@ -19,8 +19,7 @@
 --                         the resolved grant user is what lands
 --   A5  authority       -> a grant for an inactive user or a user without the
 --                         required feature permission cannot sell, move cash,
---                         or touch finance/warehouse rows
---   A6  finance         -> a client can REQUEST completion/deletion but the
+--                         or touch warehouse rows
 --                         transition runs through the locked RPC with the
 --                         resolved actor; completed_by is never payload data
 --   A7  void safety     -> H1 posture intact: staged void requests land
@@ -29,7 +28,7 @@
 --                         token_version bump all stop resolving
 --   A9  tenant isolation-> a grant minted for tenant A resolves nothing for
 --                         tenant B, and B's apply pass never sees A's rows
---   A10 legit workflows -> authorized sale / cash movement / finance /
+--   A10 legit workflows -> authorized sale / cash movement /
 --                         warehouse rows still apply end to end
 --   A11 grants surface -> issue/resolve/revoke are service-role only and
 --                         actor_grants is RLS-locked
@@ -134,8 +133,6 @@ DELETE FROM cash_movements;
 DELETE FROM sale_items;
 DELETE FROM sales;
 DELETE FROM shifts;
-DELETE FROM pos_finance_entries;
-DELETE FROM pos_finance_categories;
 DELETE FROM picklist_items;
 DELETE FROM picklists;
 DELETE FROM picklist_customers;
@@ -165,15 +162,15 @@ INSERT INTO pos_users
 VALUES
   ('owner1', '44444444-4444-4444-4444-444444444444', 'owner', 'OWNER', 's', 'h-owner', true, '[]'::jsonb),
   ('cashall', '44444444-4444-4444-4444-444444444444', 'cashall', 'CASHIER', 's', 'h-cashall', true,
-   '["pos","register","finance","warehouse","warehouse_fill","reports"]'::jsonb),
+   '["pos","register","warehouse","warehouse_fill","reports"]'::jsonb),
   ('cashnopos', '44444444-4444-4444-4444-444444444444', 'cashnopos', 'CASHIER', 's', 'h-nopos', true,
    '["register"]'::jsonb),
   -- cashrev starts ACTIVE so a grant can be minted for it; it is deactivated
   -- below, which is what makes its grant stop resolving (A5/A8).
   ('cashrev', '44444444-4444-4444-4444-444444444444', 'cashrev', 'CASHIER', 's', 'h-rev', true,
-   '["pos","register","finance","warehouse","warehouse_fill"]'::jsonb),
+   '["pos","register","warehouse","warehouse_fill"]'::jsonb),
   ('cashdead', '44444444-4444-4444-4444-444444444444', 'cashdead', 'CASHIER', 's', 'h-dead', false,
-   '["pos","register","finance","warehouse","warehouse_fill"]'::jsonb),
+   '["pos","register","warehouse","warehouse_fill"]'::jsonb),
   ('c2owner', '55555555-5555-5555-5555-555555555555', 'c2owner', 'OWNER', 's', 'h-c2', true, '[]'::jsonb);
 
 -- Mint grants through the real RPC, exactly as pos-api does. Only the hash
@@ -402,7 +399,7 @@ SELECT pg_temp.expect_true('A3 owner edit keeps cashier credentials',
 
 -- Restore cashall's full permission set for the workflow tests below.
 UPDATE public.pos_users SET permissions =
-  '["pos","register","finance","warehouse","warehouse_fill","reports"]'::jsonb
+  '["pos","register","warehouse","warehouse_fill","reports"]'::jsonb
 WHERE customer_id = '44444444-4444-4444-4444-444444444444' AND id = 'cashall';
 
 -- A non-owner grant cannot provision or edit accounts at all.
@@ -503,60 +500,6 @@ SELECT pg_temp.expect_true('A5 inactive user defers, never applies',
     WHERE customer_id = '44444444-4444-4444-4444-444444444444'
       AND id = 'sale-dead'),
   'deactivated account grant stops resolving');
-
--- ================================================================ A6 ======
--- Finance: entries always land PENDING; a client may REQUEST a transition,
--- the locked RPC performs it with the RESOLVED actor — never the claimed
--- completed_by. cashall has 'finance'; the payload claims owner1.
-SELECT pg_temp.stage(
-  '44444444-4444-4444-4444-444444444444', 'finance_category', 'cat-r3',
-  jsonb_build_object('finance_category', jsonb_build_object(
-    'name', 'Staff loans', 'created_at', now(), 'updated_at', now())),
-  pg_temp.grant('cashall'));
-SELECT pg_temp.stage(
-  '44444444-4444-4444-4444-444444444444', 'finance_entry', 'fe-r3',
-  jsonb_build_object('finance_entry', jsonb_build_object(
-    'category_id', 'cat-r3', 'source', 'LOAN',
-    'amount_minor_units', 2500, 'description', 'till float',
-    'status', 'COMPLETED', 'created_by', 'owner1',
-    'completed_by', 'owner1', 'payment_method', 'CASH',
-    'entry_date', now(), 'created_at', now(), 'updated_at', now())),
-  pg_temp.grant('cashall'));
-SELECT pg_temp.apply();
-SELECT pg_temp.expect_true('A6 entry completes under grant actor',
-  pg_temp.verdict('finance_entry', 'fe-r3') LIKE 'APPLIED%'
-  AND (SELECT status FROM public.pos_finance_entries
-       WHERE customer_id = '44444444-4444-4444-4444-444444444444'
-         AND id = 'fe-r3') = 'COMPLETED'
-  AND (SELECT completed_by FROM public.pos_finance_entries
-       WHERE customer_id = '44444444-4444-4444-4444-444444444444'
-         AND id = 'fe-r3') = 'cashall'
-  AND (SELECT created_by FROM public.pos_finance_entries
-       WHERE customer_id = '44444444-4444-4444-4444-444444444444'
-         AND id = 'fe-r3') = 'cashall',
-  'completed_by is the resolved grant user, not the payload claim');
-
--- A user WITHOUT finance permission cannot complete or delete entries, and
--- cannot delete finance categories.
-SELECT pg_temp.stage(
-  '44444444-4444-4444-4444-444444444444', 'finance_entry', 'fe-noperm',
-  jsonb_build_object('finance_entry', jsonb_build_object(
-    'category_id', 'cat-r3', 'source', 'LOAN',
-    'amount_minor_units', 100, 'status', 'COMPLETED',
-    'created_by', 'owner1', 'completed_by', 'owner1')),
-  pg_temp.grant('cashnopos'));
-SELECT pg_temp.stage(
-  '55555555-5555-5555-5555-555555555555', 'finance_category', 'cat-c2',
-  jsonb_build_object('finance_category', jsonb_build_object(
-    'name', 'Other shop', 'created_at', now())),
-  pg_temp.grant('c2owner'), 'fp-c2');
-SELECT pg_temp.apply();
-SELECT pg_temp.expect_true('A5 finance permission enforced',
-  pg_temp.verdict('finance_entry', 'fe-noperm') LIKE 'REJECTED:%'
-  AND NOT EXISTS (SELECT 1 FROM public.pos_finance_entries
-    WHERE customer_id = '44444444-4444-4444-4444-444444444444'
-      AND id = 'fe-noperm'),
-  'no finance tick, no finance write');
 
 -- ================================================================ A7 ======
 -- H1 posture: a staged void request lands PENDING only. A payload claiming
@@ -683,7 +626,7 @@ SELECT pg_temp.expect_true('A9 cross-tenant apply is a no-op',
 
 -- ================================================================ A10 =====
 -- Legitimate workflows still work end to end under real grants.
--- Owner grant sells, cashier-with-permission moves cash and does finance,
+-- Owner grant sells, cashier-with-permission moves cash,
 -- warehouse fill is allowed for the warehouse-granted cashier.
 SELECT pg_temp.stage(
   '44444444-4444-4444-4444-444444444444', 'sale', 'sale-ok-owner',
@@ -717,8 +660,7 @@ SELECT pg_temp.expect_true('A10 warehouse picklist applies',
          AND id = 'pl-r3') = 'cashall',
   'warehouse-authorized cashier created the picklist');
 
--- cashnopos has 'register' but no 'finance': a cash movement is fine, a
--- finance entry is not (already proven above for finance).
+-- cashnopos has 'register' only: a cash movement is fine, a sale is not.
 SELECT pg_temp.stage(
   '44444444-4444-4444-4444-444444444444', 'cash_movement', 'cm-ok-nopos',
   jsonb_build_object('cash_movement', jsonb_build_object(

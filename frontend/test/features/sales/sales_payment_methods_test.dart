@@ -138,6 +138,14 @@ void main() {
       '2',
     );
     await tester.pump();
+    // Pick Walk-in customer so the form is complete (Round 4: no default).
+    await tester.enterText(
+      find.byKey(const Key('customer_search_field')),
+      'Walk-in',
+    );
+    await pumpFrames(tester, 5);
+    await tester.tap(find.text('Walk-in Customer').last);
+    await pumpFrames(tester, 5);
   }
 
   /// Advances from step 1 (store/items/customer) to step 2 (payment).

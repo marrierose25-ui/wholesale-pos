@@ -16,7 +16,6 @@ const List<String> kFeatureOrder = [
   'dashboard',
   'pos',
   'register',
-  'finance',
   'warehouse',
   'warehouse_fill',
   'reports',

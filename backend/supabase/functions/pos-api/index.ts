@@ -56,9 +56,9 @@ import {
 import { publicSourceAllowed } from "./shared/auth.ts";
 import type { Ctx } from "./shared/types.ts";
 import * as bulkOrders from "./modules/bulk_orders/bulk_order_actions.ts";
+import * as bulkCustomers from "./modules/bulk_orders/bulk_customers.ts";
 import * as catalog from "./modules/catalog/index.ts";
 import * as credit from "./modules/credit/index.ts";
-import * as finance from "./modules/finance/index.ts";
 import * as inventory from "./modules/inventory/index.ts";
 import * as licensing from "./modules/licensing/index.ts";
 import * as procurement from "./modules/procurement/index.ts";
@@ -120,6 +120,7 @@ export const ACTIONS: Record<string, Handler> = {
 
   // F1 collect-later pickups
   list_waiting_pickups: pickups.listWaitingPickups,
+  list_done_pickups: pickups.listDonePickups,
   record_pickup: pickups.recordPickup,
   list_warehouse_stores: pickups.listWarehouseStores,
   send_pickup_to_warehouse: pickups.sendPickupToWarehouse,
@@ -131,8 +132,6 @@ export const ACTIONS: Record<string, Handler> = {
   list_bulk_orders: bulkOrders.listBulkOrders,
   get_bulk_order: bulkOrders.getBulkOrder,
   save_bulk_order: bulkOrders.saveBulkOrder,
-  check_bulk_order: bulkOrders.checkBulkOrder,
-  uncheck_bulk_order: bulkOrders.uncheckBulkOrder,
   release_bulk_order: bulkOrders.releaseBulkOrder,
   unrelease_bulk_order: bulkOrders.unreleaseBulkOrder,
   take_bulk_order_line: bulkOrders.takeBulkOrderLine,
@@ -141,6 +140,11 @@ export const ACTIONS: Record<string, Handler> = {
   mark_bulk_order_paid_step: bulkOrders.markBulkOrderPaidStep,
   cancel_bulk_order_lines: bulkOrders.cancelBulkOrderLines,
   bulk_orders_report: bulkOrders.bulkOrdersReport,
+  // Round 4 I1: the owner's bulk-order customer list and fixed prices.
+  list_bulk_customers: bulkCustomers.listBulkCustomers,
+  save_bulk_customer: bulkCustomers.saveBulkCustomer,
+  remove_bulk_customer: bulkCustomers.removeBulkCustomer,
+  save_bulk_customer_prices: bulkCustomers.saveBulkCustomerPrices,
 
   // F3 shop profile (owner-only save; read for every signed-in user)
   get_shop_profile: shopProfile.getShopProfile,
@@ -170,6 +174,8 @@ export const ACTIONS: Record<string, Handler> = {
   reject_cash_void: register.rejectCashMovementVoid,
   register_day: register.registerDay,
   register_days: register.registerDays,
+  get_workers_pay: register.getWorkersPay,
+  pay_workers: register.payWorkers,
 
   // Users
   list_users: users.listUsers,
@@ -179,22 +185,6 @@ export const ACTIONS: Record<string, Handler> = {
   reset_password: users.resetPassword,
   set_user_active: users.setUserActive,
   delete_user: users.deleteUser,
-
-  // Finance
-  finance_categories: finance.financeCategories,
-  finance_deleted_categories: finance.financeDeletedCategories,
-  finance_summaries: finance.financeSummaries,
-  finance_create_category: finance.financeCreateCategory,
-  finance_rename_category: finance.financeRenameCategory,
-  finance_delete_category: finance.financeDeleteCategory,
-  finance_restore_category: finance.financeRestoreCategory,
-  finance_permanently_delete_category: finance.financePermanentlyDeleteCategory,
-  finance_add_entry: finance.financeAddEntry,
-  finance_update_entry: finance.financeUpdateEntry,
-  finance_mark_completed: finance.financeMarkCompleted,
-  finance_delete_entry: finance.financeDeleteEntry,
-  finance_search_entries: finance.financeSearchEntries,
-  finance_person_totals: finance.financePersonTotals,
 
   // Warehouse picklists
   list_picklists: warehouse.listPicklists,
@@ -254,6 +244,8 @@ export const ACTIONS: Record<string, Handler> = {
   list_direct_purchases: procurement.listDirectPurchases,
   get_direct_purchase: procurement.getDirectPurchase,
   last_purchase_cost: procurement.lastPurchaseCost,
+  edit_purchase: procurement.editPurchase,
+  list_purchase_revisions: procurement.listPurchaseRevisions,
 
   // Device management (owner-only; see OWNER_ONLY in authorization.ts)
   list_devices: licensing.listDevices,

@@ -12,6 +12,7 @@ import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
 /// locked until the order is released, and a taker gets the qty sheet.
 class _FakeBulk implements BulkOrderRepository {
   List<BulkOrder> orders = [];
+  List<BulkCustomer> customers = [];
   BulkOrder? detail;
   String? lastTakeLine;
   int? lastTakeQty;
@@ -34,10 +35,23 @@ class _FakeBulk implements BulkOrderRepository {
   }
 
   @override
-  Future<void> check(String orderId, {required String userId}) async {}
+  Future<List<BulkCustomer>> listBulkCustomers() async => customers;
 
   @override
-  Future<void> uncheck(String orderId, {required String userId}) async {}
+  Future<void> addBulkCustomer(String customerId, {required String userId}) async {}
+
+  @override
+  Future<void> removeBulkCustomer(String customerId, {required String userId}) async {}
+
+  @override
+  Future<Map<String, int>> customerPrices(String customerId) async => const {};
+
+  @override
+  Future<void> saveCustomerPrices(
+    String customerId,
+    Map<String, int> pricesByProduct, {
+    required String userId,
+  }) async {}
 
   @override
   Future<void> release(String orderId, {required String userId}) async {}
@@ -157,18 +171,27 @@ Future<void> _pump(WidgetTester tester, Widget home) async {
 }
 
 void main() {
-  testWidgets('list shows New bulk order only with the bulk_orders tick', (
+  testWidgets('list shows Add customer only for the owner (Round 4: I3)', (
     tester,
   ) async {
-    final repo = _FakeBulk()..orders = [_order(checked: false)];
+    final customer = BulkCustomer(
+      customer: PosCustomer(
+        id: 'c-1',
+        name: 'Almaz',
+        createdAt: _now,
+      ),
+      openOrders: 1,
+      owed: 21000,
+    );
+    final repo = _FakeBulk()..customers = [customer];
     await _pump(
       tester,
       BulkOrdersScreen(repository: repo, currentUser: _user()),
     );
-    expect(find.text('New bulk order'), findsOneWidget);
-    expect(find.textContaining('B-00012'), findsWidgets);
+    expect(find.text('Add customer'), findsOneWidget);
+    expect(find.text('Almaz'), findsWidgets);
 
-    final takerRepo = _FakeBulk()..orders = [_order(checked: false)];
+    final takerRepo = _FakeBulk()..customers = [customer];
     await _pump(
       tester,
       BulkOrdersScreen(
@@ -179,9 +202,9 @@ void main() {
         ),
       ),
     );
-    expect(find.text('New bulk order'), findsNothing);
-    // The order is still listed for the taker.
-    expect(find.text('Walk-in Customer'), findsWidgets);
+    expect(find.text('Add customer'), findsNothing);
+    // The customer is still listed for the taker.
+    expect(find.text('Almaz'), findsWidgets);
   });
 
   testWidgets('owner sees the owner bar; a worker does not', (tester) async {

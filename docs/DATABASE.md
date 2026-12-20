@@ -1,4 +1,4 @@
-# Database Schema (SQLite, schema version 49)
+# Database Schema (SQLite, schema version 51)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
 > timestamped migrations under `backend/supabase/migrations/`. SQLite schema v43
@@ -44,7 +44,7 @@ The cloud/Supabase side is documented under `backend/supabase/`.
 - `deleted_at` TEXT (nullable) — set when a *deactivated* account is deleted but still owns history
 - `created_at` TEXT NOT NULL
 
-Deleting an account is a two-step, owner-only action. An account that never recorded a sale, shift, cash movement, finance entry or void request is removed outright, which frees its phone number. One that did keeps its row with `deleted_at` set (the foreign keys would otherwise be violated and old sales would lose their cashier); such rows are hidden from the Users list, from login and from session restore, and re-creating the same phone number reuses the row so the history stays attributed. The demo account and the acting owner's own row are always refused.
+Deleting an account is a two-step, owner-only action. An account that never recorded a sale, shift, cash movement or void request is removed outright, which frees its phone number. One that did keeps its row with `deleted_at` set (the foreign keys would otherwise be violated and old sales would lose their cashier); such rows are hidden from the Users list, from login and from session restore, and re-creating the same phone number reuses the row so the history stays attributed. The demo account and the acting owner's own row are always refused.
 
 ### `products`
 
@@ -163,7 +163,8 @@ A partial unique index (`one_open_shift`) plus insert/update triggers enforce at
 
 - `id` TEXT PK, `shift_id` TEXT FK -> shifts, `user_id` TEXT FK -> users
 - `type` TEXT (`DEPOSIT`, `WITHDRAWAL`, `EXPENSE`), `amount_minor_units`, `reason`, `created_at`
-- `source_finance_entry_id` TEXT (nullable link to the finance collection whose cash deposit/reversal this movement represents)
+- `purpose` TEXT (v51, nullable; `WORKERS_PAY` marks a workers' pay payout)
+- void columns (v50): `void_status`, `void_reason`, `void_requested_by`, `void_requested_at`, `voided_by`, `voided_at`
 
 ### `sales`
 
@@ -211,21 +212,6 @@ A pending request leaves the sale `COMPLETED` and does not touch revenue or the 
 - `unit_cost_mm` INTEGER NULL (v45) — snapshot of the product's `avg_cost_mm` at sale time; NULL on pre-v45 rows means cost unknown. Void/return stock comes back at this cost so the moving average only blends true new inbound purchases
 - `notes` TEXT — free-text remark on the line
 
-### `finance_categories` (money tracking)
-
-- `id` TEXT PK, `name` TEXT NOT NULL (a person/source label)
-- `created_at`, `updated_at`
-
-### `finance_entries` (money tracking)
-
-- `id` TEXT PK, `category_id` TEXT FK -> finance_categories
-- `source` TEXT NOT NULL, `amount_minor_units` INTEGER NOT NULL (> 0)
-- `description` TEXT
-- `status` TEXT (`PENDING`/`COMPLETED`), `entry_date` TEXT
-- `created_at`, `created_by` FK -> users, `completed_at`, `completed_by` FK -> users, `updated_at`, `payment_method`, `deleted_by`
-
-Finance entries are completely separate from sales: completing one never affects revenue. Access is the `finance` ("Money Tracking") tick — an active `OWNER`, or a staff account the owner ticked — enforced in the data layer (every read/write re-checks the acting row inside its own transaction), not by hiding the tab. The cloud backend (`pos-api`) applies the same rule to every `finance_*` action.
-
 ### `picklists` (warehouse fulfillment)
 
 - `id` TEXT PK, `customer_name` TEXT NOT NULL, `status` TEXT, `created_by` TEXT
@@ -242,7 +228,7 @@ Finance entries are completely separate from sales: completing one never affects
 
 ### `picklist_customers`
 
-- `id` TEXT PK, `name` TEXT NOT NULL, `phone`, `created_at` — reusable warehouse customer directory, separate from POS users and finance contacts.
+- `id` TEXT PK, `name` TEXT NOT NULL, `phone`, `created_at` — reusable warehouse customer directory, separate from POS users and credit customers.
 
 ### `suppliers` (v32)
 
@@ -404,7 +390,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ### `sync_outbox` (transactional cloud-sync change queue)
 
-- `id` TEXT PK, `entity_type` TEXT (`sale`, `shift`, `cash_movement`, `void_request`, `user`, `product`, `finance_category`, `finance_entry`, `picklist`, `picklist_item`, `store`, `store_inventory`, `product_image`, `stock_operation`, `supplier`, `purchase_order`, `purchase_receipt`, `product_category`, `bulk_order`, `bulk_order_take`, `bulk_order_payment`), `entity_id` TEXT
+- `id` TEXT PK, `entity_type` TEXT (`sale`, `shift`, `cash_movement`, `void_request`, `user`, `product`, `picklist`, `picklist_item`, `store`, `store_inventory`, `product_image`, `stock_operation`, `supplier`, `purchase_order`, `purchase_receipt`, `product_category`, `bulk_order`, `bulk_order_take`, `bulk_order_payment`, `sale_edit`, `purchase_edit`, `workers_pay_entry`, `bulk_customer`, `bulk_customer_price`), `entity_id` TEXT
 - `operation` TEXT (`UPSERT`/`DELETE`), `payload` TEXT (serialized aggregate: the row plus any children)
 - `created_at` TEXT, `synced_at` TEXT (null until acknowledged), `status` TEXT (`pending`/`quarantined`), `last_error` TEXT, `quarantined_at` TEXT
 - `next_attempt_at` TEXT (UTC, second precision; null = send now) and `attempt_count` INTEGER NOT NULL DEFAULT 0 (schema v43, SYNC-06): a row the server deferred is skipped until `next_attempt_at`, which moves out by min(2^attempt_count, 60) minutes per deferral. `last_error` then holds the deferral reason shown as "N waiting: reason" on the Settings sync tile. Pending rows are read oldest first with `id` as the tie-break.
@@ -417,7 +403,6 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - `sale_items_sale_id`
 - `audit_logs_created_at`
 - `cash_movements_shift_id`
-- `finance_entries_category_id`
 - `void_requests_sale_id`, `void_requests_status`
 - `sync_outbox_pending` (on `sync_outbox.synced_at`)
 - `sync_outbox_quarantined` (partial index on `sync_outbox.status = 'quarantined'`, schema v24)
@@ -445,7 +430,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `49`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `51`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -499,6 +484,8 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v48: bulk orders (F2) — `bulk_orders` headers with owner check/release/cancel lifecycle stamps, `bulk_order_lines` with list/unit/workers price snapshots and `unit_cost_mm`, and the append-only `bulk_order_takes` (TAKE/RETURN, posts `BULK_ORDER_TAKE`/`BULK_ORDER_RETURN` stock operations) and `bulk_order_payments` (PAYMENT/REFUND split into items/workers parts) ledgers, all guarded by no-update/no-delete triggers. Mirrored server-side by migration `20270118000000_bulk_orders.sql`.
 - v49: shop profile (F3 printing) — additive `shop_profile` table (single row `id = 'shop'`) with the optional printed header fields (name, phone, address, TIN, footer note, logo PNG); owner-only local save, outbox key `shop_profile`, sync pull handler, export/import. Mirrored server-side by migration `20270119000000_shop_profile.sql`.
 - v45–v49 summary: v45 average-cost foundation (`avg_cost_mm`, `unit_cost_mm`, `profit_tracking_started_at`), v46 collect-later pickups, v47 owner review fixes (`pickup_milliunits`, `pickup_store_id`, `customer_no`), v48 bulk orders, v49 shop profile. All additive; fresh installs and upgrades build the same shape.
+- v50: Round 3 data add-ons — `products.workers_price_minor_units`, `bulk_orders.paid_step_at`/`paid_step_by`, cash-movement void columns, `sales.edited_at`/`edit_count`, and the `sale_revisions` / `sale_payment_changes` ledgers.
+- v51: Round 4 — removes the money-tracking tables (`finance_categories`, `finance_entries`) and their outbox rows, drops `cash_movements.source_finance_entry_id` where SQLite supports DROP COLUMN (≥ 3.35, otherwise only nulls it), adds purchase-edit columns/tables (`direct_purchases.edited_at`/`edit_count`, `direct_purchase_lines.workers_price_minor_units`, `purchase_revisions`), `cash_movements.purpose`, `workers_pay_entries`, `bulk_customers` and `bulk_customer_prices`, and repairs take-now picklist line totals.
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -539,7 +526,7 @@ were removed on 2026-12-13.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, finance, void requests, warehouse picklists/items and reusable picklist customers. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (49) are accepted; v6 rows are normalized to the flexible-quantity shape, finance/void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, void requests, warehouse picklists/items, reusable picklist customers, bulk customers/prices, purchase revisions and workers' pay entries. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (51) are accepted; v6 rows are normalized to the flexible-quantity shape, legacy finance keys are ignored, void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
 Schema v25 added the inventory foundation; v26 added photo update timestamps;
@@ -683,3 +670,25 @@ backups through the `settings` export. Cloud counterparts land in
   same transaction, tombstoning zero lines and touching the picklist header.
 - `get_sale_revisions` (pos-api action) reads the existing `sale_revisions`
   ledger; no schema change.
+
+## Schema v51 (Round 4 data)
+
+- Money tracking is removed: `finance_categories` and `finance_entries` are
+  dropped, their `sync_outbox` rows are deleted, and
+  `cash_movements.source_finance_entry_id` is nulled and dropped where the
+  SQLite version allows it (3.35.0+). Old JSON backups that carry finance keys
+  still import: the importer ignores them.
+- Purchase edits (G1): `direct_purchases.edited_at` / `edit_count`,
+  `direct_purchase_lines.workers_price_minor_units`, and the immutable
+  `purchase_revisions` table (one row per edit: old/new lines, stores, editor,
+  timestamp).
+- Workers' pay (H1): `cash_movements.purpose` (`WORKERS_PAY` payout rows are
+  excluded from register debits) and the `workers_pay_entries` ledger
+  (`PURCHASE`, `PURCHASE_EDIT`, `BULK_LOAD`, `BULK_RETURN`, `PAYOUT`,
+  `PAYOUT_VOID`).
+- Bulk-order customer list and price list (I1): `bulk_customers` (one live row
+  per `customer_id`, backfilled from existing non-walk-in bulk orders) and
+  `bulk_customer_prices` (one live price per customer + product, per biggest
+  unit). Both outbox entities are `bulk_customer` and `bulk_customer_price`.
+- Mark Paid is the only step that stamps `checked_at` / `checked_by` and line
+  `unit_cost_mm`; `release` requires `paid_step_at`.

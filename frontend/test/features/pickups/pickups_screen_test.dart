@@ -12,6 +12,7 @@ import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
 // Send / Cancel / Swap entries behind the ⋮ menu.
 class _FakePickups implements PickupRepository {
   List<WaitingPickupOrder> orders = [];
+  List<WaitingPickupOrder> doneOrders = [];
   List<PickupHistoryRow> history = [];
   Map<String, int>? lastPickup;
   Map<String, int>? lastSend;
@@ -23,6 +24,10 @@ class _FakePickups implements PickupRepository {
   @override
   Future<List<WaitingPickupOrder>> listWaiting({String? search}) async =>
       orders;
+
+  @override
+  Future<List<WaitingPickupOrder>> listDone({String? search}) async =>
+      doneOrders;
 
   @override
   Future<void> recordPickup({
@@ -59,7 +64,10 @@ class _FakePickups implements PickupRepository {
 
   @override
   Future<List<PickupWarehouseStore>> listWarehouseStores() async => const [
-    PickupWarehouseStore(id: 'wh-1', name: 'Warehouse'),
+    PickupWarehouseStore(id: 'wh-1', name: 'Store One'),
+    // A second warehouse so the F3 preselect (sale's own store) is visible
+    // against the first-store default.
+    PickupWarehouseStore(id: 'wh-2', name: 'Warehouse Two'),
   ];
 
   @override
@@ -91,6 +99,7 @@ WaitingPickupOrder _order() => WaitingPickupOrder(
   receiptNumber: 'R-1',
   customerName: 'Abebe Kebede',
   customerId: 'cust-1',
+  customerPhone: '0911-223344',
   saleDate: DateTime(2026, 11, 10),
   waitingItemCount: 1,
   lines: const [
@@ -102,6 +111,28 @@ WaitingPickupOrder _order() => WaitingPickupOrder(
       cancelledMilliunits: 0,
       waitingMilliunits: 8000,
       revenueMinorUnits: 20000,
+    ),
+  ],
+);
+
+/// A fully resolved sale for the "Done" pill (Round 4 F2).
+WaitingPickupOrder _doneOrder() => WaitingPickupOrder(
+  saleId: 'sale-2',
+  receiptNumber: 'R-2',
+  customerName: 'Selam Trading',
+  customerId: 'cust-2',
+  customerPhone: '0911-556677',
+  saleDate: DateTime(2026, 11, 12),
+  waitingItemCount: 0,
+  lines: const [
+    WaitingPickupLine(
+      saleItemId: 'item-2',
+      productName: 'Flour 25kg',
+      orderedMilliunits: 6000,
+      collectedMilliunits: 6000,
+      cancelledMilliunits: 0,
+      waitingMilliunits: 0,
+      revenueMinorUnits: 12000,
     ),
   ],
 );
@@ -151,8 +182,10 @@ void main() {
 
     expect(find.text('Abebe Kebede'), findsOneWidget);
     expect(find.text('R-1'), findsOneWidget);
+    expect(find.text('0911-223344'), findsOneWidget);
     expect(find.textContaining('Sugar 50kg'), findsWidgets);
     expect(find.textContaining('8 waiting'), findsOneWidget);
+    expect(find.text('1 items waiting'), findsOneWidget);
 
     await _openDetail(tester);
 
@@ -318,6 +351,144 @@ void main() {
       const Size(360, 800),
     );
     expect(find.text('No customers waiting to collect'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Done pill lists finished sales with a read-only detail', (
+    tester,
+  ) async {
+    final repo = _FakePickups()
+      ..orders = [_order()]
+      ..doneOrders = [_doneOrder()]
+      ..history = [
+        PickupHistoryRow(
+          id: 'h1',
+          saleItemId: 'item-2',
+          kind: 'PICKUP',
+          quantityMilliunits: 6000,
+          refundMinorUnits: 0,
+          createdBy: 'u1',
+          actorName: 'owner',
+          createdAt: DateTime(2026, 11, 13),
+        ),
+      ];
+    await _pump(
+      tester,
+      PickupsScreen(repository: repo, currentUser: _user()),
+      const Size(390, 1400),
+    );
+
+    expect(find.text('Waiting'), findsOneWidget);
+    expect(find.text('Done'), findsOneWidget);
+    expect(find.text('Selam Trading'), findsNothing);
+
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    // The Done card: customer + phone, receipt on the right, collected line.
+    expect(find.text('Selam Trading'), findsOneWidget);
+    expect(find.text('0911-556677'), findsOneWidget);
+    expect(find.text('R-2'), findsOneWidget);
+    expect(find.textContaining('6 collected'), findsOneWidget);
+    expect(find.text('Done'), findsWidgets);
+
+    await tester.tap(find.byKey(const ValueKey('pickup_sale-2')));
+    await tester.pumpAndSettle();
+
+    // Read-only detail: the final split and the history, no actions.
+    expect(find.textContaining('Flour 25kg'), findsWidgets);
+    expect(find.textContaining('Bought 6'), findsOneWidget);
+    expect(find.textContaining('Collected 6'), findsWidgets);
+    expect(find.textContaining('Cancelled 0'), findsOneWidget);
+    expect(find.text('Handed over Flour 25kg 6'), findsOneWidget);
+    expect(find.text('Hand over'), findsNothing);
+    expect(find.byType(QtyStepper), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Done pill with nothing finished shows its empty state', (
+    tester,
+  ) async {
+    final repo = _FakePickups()..orders = [_order()];
+    await _pump(
+      tester,
+      PickupsScreen(repository: repo, currentUser: _user()),
+      const Size(390, 800),
+    );
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing collected in the last 30 days'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('warehouse-store sale sends to warehouse by default', (
+    tester,
+  ) async {
+    // Round 4 F3: a sale whose stock store is a warehouse (auto_picklist)
+    // flips the detail's default action — primary "Send to warehouse", and
+    // "Hand over now" moves into the 3-dot menu. The send dialog preselects
+    // the sale's own warehouse store.
+    final repo = _FakePickups()
+      ..orders = [
+        WaitingPickupOrder(
+          saleId: 'sale-1',
+          receiptNumber: 'R-1',
+          customerName: 'Abebe Kebede',
+          customerId: 'cust-1',
+          customerPhone: '0911-223344',
+          saleStoreId: 'wh-2',
+          saleFromWarehouseStore: true,
+          saleDate: DateTime(2026, 11, 10),
+          waitingItemCount: 1,
+          lines: const [
+            WaitingPickupLine(
+              saleItemId: 'item-1',
+              productName: 'Sugar 50kg',
+              orderedMilliunits: 10000,
+              collectedMilliunits: 2000,
+              cancelledMilliunits: 0,
+              waitingMilliunits: 8000,
+              revenueMinorUnits: 20000,
+            ),
+          ],
+        ),
+      ];
+    await _pump(
+      tester,
+      PickupsScreen(repository: repo, currentUser: _user()),
+      const Size(390, 1400),
+    );
+    await _openDetail(tester);
+
+    expect(find.byKey(const Key('pickup_send_primary')), findsOneWidget);
+    expect(find.text('Hand over'), findsNothing);
+
+    // The primary button opens the send dialog with the sale's store (wh-2,
+    // not the first warehouse) preselected.
+    await tester.tap(find.byKey(const Key('pickup_send_primary')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Warehouse store'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('pickup_dialog_item-1')),
+      '8',
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('pickup_dialog_confirm')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(repo.lastSend, {'item-1': 8000});
+    expect(repo.lastSendStore, 'wh-2');
+
+    // Let the "Sent to warehouse" result card close itself (1.6 s timer).
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Hand over moved into the 3-dot menu.
+    await _openMenu(tester);
+    expect(find.text('Hand over now…'), findsOneWidget);
+    expect(find.text('Send to warehouse…'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

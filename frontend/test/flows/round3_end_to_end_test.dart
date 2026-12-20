@@ -272,8 +272,16 @@ void main() {
         ),
       ],
     );
+    // Round 4: I1 - bulk orders need a customer on the bulk-order list.
+    await db.insert('bulk_customers', {
+      'id': 'bc-1',
+      'customer_id': 'c-1',
+      'added_by': owner.id,
+      'created_at': now.toIso8601String(),
+      'updated_at': now.toIso8601String(),
+    });
     await bulkOrders.save(order: bulk, userId: owner.id);
-    await bulkOrders.check('bo-1', userId: owner.id);
+    await bulkOrders.markPaidStep('bo-1', userId: owner.id);
     final report = await bulkOrders.report(
       // check() stamps "now", so use a range that includes the test clock.
       from: DateTime(2026, 1, 1),

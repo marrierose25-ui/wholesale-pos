@@ -8,8 +8,8 @@ import 'package:sqflite/sqflite.dart';
 ///
 /// A device licence authenticates the DEVICE. It says nothing about which
 /// person is operating the till, so the sync gateway will not attribute a
-/// staged sale, cash movement, or finance row to a `cashier_id`/`created_by`
-/// inside the payload. Instead the native client signs a user in with their
+/// staged sale or cash movement to a cashier_id/created_by inside the payload.
+/// Instead the native client signs a user in with their
 /// password and asks `pos-api` for an opaque grant bound to
 /// (tenant, user, device); this class keeps that token in the same local
 /// settings table as the licence.
@@ -99,11 +99,9 @@ class ActorGrantStore {
   /// acceptance): [SyncActorGrantSet.primary] for the row's main actor plus
   /// [SyncActorGrantSet.byActor] for EACH actor id the payload references.
   ///
-  /// A finance entry can be created by cashier A and completed by cashier B
-  /// while both are offline; the payload's `created_by`/`completed_by`/
-  /// `deleted_by` ids each get their own grant so the server resolves every
-  /// actor independently. The payload ids only SELECT which stored grant to
-  /// send — the server re-derives the real user from the grant itself.
+  /// The payload's actor ids each get their own grant so the server resolves
+  /// every actor independently. The payload ids only SELECT which stored grant
+  /// to send — the server re-derives the real user from the grant itself.
   Future<SyncActorGrantSet?> grantsForEntry(SyncOutboxEntry entry) async {
     final actorIds = actorIdsOf(entry);
     final wanted = <String>{...actorIds, ?currentUserId};
@@ -155,14 +153,6 @@ class ActorGrantStore {
         return {single('cash_movement', 'user_id')}.nonNulls.toSet();
       case SyncEntities.voidRequest:
         return {single('void_request', 'requested_by')}.nonNulls.toSet();
-      case SyncEntities.financeEntry:
-        // Creation, completion and deletion are three independent
-        // authorized acts — collect every actor the row names.
-        return {
-          single('finance_entry', 'created_by'),
-          single('finance_entry', 'completed_by'),
-          single('finance_entry', 'deleted_by'),
-        }.nonNulls.toSet();
       case SyncEntities.picklist:
         return {single('picklist', 'created_by')}.nonNulls.toSet();
       // `user` is deliberately absent: the payload id is the ACCOUNT being
@@ -201,14 +191,6 @@ class ActorGrantStore {
         return read('cash_movement', 'user_id');
       case SyncEntities.voidRequest:
         return read('void_request', 'requested_by');
-      case SyncEntities.financeEntry:
-        // The MOST RECENT actor is the better primary: whoever completed or
-        // deleted the entry is the person whose grant best explains the
-        // row's current state. created_by stays available via actorIdsOf for
-        // its own slot.
-        return read('finance_entry', 'completed_by') ??
-            read('finance_entry', 'deleted_by') ??
-            read('finance_entry', 'created_by');
       case SyncEntities.picklist:
         return read('picklist', 'created_by');
       // `user` is deliberately absent: the payload id is the ACCOUNT being

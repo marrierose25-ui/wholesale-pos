@@ -4,12 +4,12 @@ import '../../core/models/picklist.dart';
 import '../../core/theme/app_design.dart';
 
 /// Warehouse-local shared bits: the status pill and a compact date stamp.
-/// Kept in the feature folder so nothing here leaks into Sales or Finance —
+/// Kept in the feature folder so nothing here leaks into Sales or money —
 /// the picklist look borrows the Money Tracking design language without
 /// importing any of its code.
 
 /// The accent colour a status is drawn in: PENDING orange, PARTIAL blue,
-/// COMPLETED green. Mirrors the finance screens' use of the semantic tokens.
+/// COMPLETED green. Mirrors the money screens' use of the semantic tokens.
 Color picklistStatusColor(String status) {
   switch (status) {
     case Picklist.statusCompleted:

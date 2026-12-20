@@ -134,6 +134,21 @@ class SqflitePicklistRepository implements PicklistRepository {
       final now = DateTime.now();
       final nowText = now.toIso8601String();
       for (final item in updatedItems) {
+        final currentRows = await txn.query(
+          'picklist_items',
+          where: 'id = ? AND picklist_id = ? AND deleted_at IS NULL',
+          whereArgs: [item.id, picklistId],
+          limit: 1,
+        );
+        if (currentRows.isEmpty) continue;
+        final current = (currentRows.first['taken_qty'] as num?)?.toInt() ?? 0;
+        await _recordTakeDelta(
+          txn,
+          picklistId: picklistId,
+          itemRow: currentRows.first,
+          oldTaken: current,
+          newTaken: item.takenQty,
+        );
         await txn.update(
           'picklist_items',
           {'taken_qty': item.takenQty, 'updated_at': nowText},
@@ -429,9 +444,21 @@ class SqflitePicklistRepository implements PicklistRepository {
       final saleItemId = itemRows.first['sale_item_id'] as String?;
 
       // F1: ticking an auto-picklist line means the customer collected that
-      // quantity. Write a PICKUP row in the same transaction. Unticking a line
-      // that has already been collected is refused — the ledger is append-only.
-      if (saleItemId != null && saleItemId.isNotEmpty) {
+      // quantity. Lines with a pickup quantity go through _recordTakeDelta
+      // (delta-based, so partial takes are recorded correctly); lines without
+      // one keep the plain waiting path below.
+      final itemRow = itemRows.first;
+      final pickupMilli = (itemRow['pickup_milliunits'] as num?)?.toInt();
+      if (pickupMilli != null && pickupMilli > 0) {
+        final current = (itemRow['taken_qty'] as num?)?.toInt() ?? 0;
+        await _recordTakeDelta(
+          txn,
+          picklistId: picklistId,
+          itemRow: itemRow,
+          oldTaken: current,
+          newTaken: isTaken ? requested : 0,
+        );
+      } else if (saleItemId != null && saleItemId.isNotEmpty) {
         final existing = await txn.query(
           'sale_pickups',
           columns: ['id'],
@@ -446,7 +473,6 @@ class SqflitePicklistRepository implements PicklistRepository {
         }
         if (isTaken) {
           final item = itemRows.first;
-          final exactPickup = (item['pickup_milliunits'] as num?)?.toInt();
           final pickupStoreId = item['pickup_store_id'] as String?;
           final header = await txn.query(
             'picklists',
@@ -488,19 +514,14 @@ class SqflitePicklistRepository implements PicklistRepository {
               collectedMilliunits: used,
               cancelledMilliunits: 0,
             );
-            final exact = exactPickup != null && exactPickup > 0;
-            final pickupQty = exact ? exactPickup : waiting;
-            if (exact && pickupQty > waiting) {
-              throw Exception('Pickup exceeds the waiting quantity.');
-            }
-            if ((exact || existing.isEmpty) && pickupQty > 0) {
+            if (existing.isEmpty && waiting > 0) {
               final pickupId = const Uuid().v4();
               await txn.insert('sale_pickups', {
                 'id': pickupId,
                 'sale_id': line['sale_id'],
                 'sale_item_id': saleItemId,
                 'kind': 'PICKUP',
-                'quantity_milliunits': pickupQty,
+                'quantity_milliunits': waiting,
                 'created_by': header.first['created_by'],
                 'created_at': DateTime.now().toIso8601String(),
               });
@@ -517,78 +538,21 @@ class SqflitePicklistRepository implements PicklistRepository {
                 row: pickupRow.first,
               );
             }
-            // Counter-store sale sent to the warehouse: when the warehouse
-            // ticks it taken, transfer that quantity from the warehouse store
-            // back to the sale counter store in the same transaction.
-            final stockStoreId = line['stock_store_id'] as String?;
-            if (exact &&
-                pickupStoreId != null &&
-                pickupStoreId.isNotEmpty &&
-                stockStoreId != null &&
-                stockStoreId.isNotEmpty &&
-                pickupStoreId != stockStoreId) {
-              final productId = line['product_id'] as String;
-              final now = DateTime.now();
-              final operationId = const Uuid().v4();
-              final source = await _posting.stockRowOrCreate(
-                txn,
-                pickupStoreId,
-                productId,
-              );
-              final dest = await _posting.stockRowOrCreate(
-                txn,
-                stockStoreId,
-                productId,
-              );
-              await txn.insert('stock_operations', {
-                'id': operationId,
-                'kind': 'TRANSFER',
-                'status': 'POSTED',
-                'store_id': pickupStoreId,
-                'to_store_id': stockStoreId,
-                'notes': 'PICKUP_TO_WAREHOUSE',
-                'created_by': header.first['created_by'],
-                'created_at': now.toIso8601String(),
-                'posted_at': now.toIso8601String(),
-                'source_kind': 'PICKUP_TO_WAREHOUSE',
-                'source_id': itemId,
-              });
-              await _posting.applyBalanceDelta(
-                txn,
-                stock: source,
-                deltaMilliunits: -pickupQty,
-                kind: 'TRANSFER_OUT',
-                quantityMilliunits: pickupQty,
-                operationId: operationId,
-                seq: 0,
-                userId: header.first['created_by'] as String,
-                occurredAt: now,
-                saleId: line['sale_id'] as String,
-                saleItemId: saleItemId,
-              );
-              await _posting.applyBalanceDelta(
-                txn,
-                stock: dest,
-                deltaMilliunits: pickupQty,
-                kind: 'TRANSFER_IN',
-                quantityMilliunits: pickupQty,
-                operationId: operationId,
-                seq: 1,
-                userId: header.first['created_by'] as String,
-                occurredAt: now,
-                saleId: line['sale_id'] as String,
-                saleItemId: saleItemId,
-              );
-              final lineCost = (line['unit_cost_mm'] as num?)?.toInt();
-              if (lineCost != null) {
-                await txn.update(
-                  'stock_movements',
-                  {'unit_cost_mm': lineCost},
-                  where: 'operation_id = ?',
-                  whereArgs: [operationId],
+            if (pickupStoreId != null && pickupStoreId.isNotEmpty) {
+              final stockStoreId = line['stock_store_id'] as String?;
+              if (stockStoreId != null &&
+                  stockStoreId.isNotEmpty &&
+                  pickupStoreId != stockStoreId) {
+                await _transferForTake(
+                  txn,
+                  itemId: itemId,
+                  line: line,
+                  saleItemId: saleItemId,
+                  pickupStoreId: pickupStoreId,
+                  createdBy: header.first['created_by'] as String,
+                  qtyMilli: waiting,
                 );
               }
-              await _posting.enqueueOperation(txn, operationId);
             }
           }
         }
@@ -607,6 +571,181 @@ class SqflitePicklistRepository implements PicklistRepository {
       // not just the one tapped.
       await _rederiveHeader(txn, picklistId, nowText);
     });
+  }
+
+  /// Transfers [qtyMilli] from the warehouse store back to the sale's stock
+  /// store when a warehouse take is given to the customer. Same transaction as
+  /// the take, with its own outbox operation.
+  Future<void> _transferForTake(
+    DatabaseExecutor txn, {
+    required String itemId,
+    required Map<String, Object?> line,
+    required String saleItemId,
+    required String pickupStoreId,
+    required String createdBy,
+    required int qtyMilli,
+  }) async {
+    final stockStoreId = line['stock_store_id'] as String?;
+    if (stockStoreId == null ||
+        stockStoreId.isEmpty ||
+        pickupStoreId == stockStoreId) {
+      return;
+    }
+    final productId = line['product_id'] as String;
+    final now = DateTime.now();
+    final operationId = const Uuid().v4();
+    final source = await _posting.stockRowOrCreate(
+      txn,
+      pickupStoreId,
+      productId,
+    );
+    final dest = await _posting.stockRowOrCreate(txn, stockStoreId, productId);
+    await txn.insert('stock_operations', {
+      'id': operationId,
+      'kind': 'TRANSFER',
+      'status': 'POSTED',
+      'store_id': pickupStoreId,
+      'to_store_id': stockStoreId,
+      'notes': 'PICKUP_TO_WAREHOUSE',
+      'created_by': createdBy,
+      'created_at': now.toIso8601String(),
+      'posted_at': now.toIso8601String(),
+      'source_kind': 'PICKUP_TO_WAREHOUSE',
+      'source_id': itemId,
+    });
+    await _posting.applyBalanceDelta(
+      txn,
+      stock: source,
+      deltaMilliunits: -qtyMilli,
+      kind: 'TRANSFER_OUT',
+      quantityMilliunits: qtyMilli,
+      operationId: operationId,
+      seq: 0,
+      userId: createdBy,
+      occurredAt: now,
+      saleId: line['sale_id'] as String,
+      saleItemId: saleItemId,
+    );
+    await _posting.applyBalanceDelta(
+      txn,
+      stock: dest,
+      deltaMilliunits: qtyMilli,
+      kind: 'TRANSFER_IN',
+      quantityMilliunits: qtyMilli,
+      operationId: operationId,
+      seq: 1,
+      userId: createdBy,
+      occurredAt: now,
+      saleId: line['sale_id'] as String,
+      saleItemId: saleItemId,
+    );
+    final lineCost = (line['unit_cost_mm'] as num?)?.toInt();
+    if (lineCost != null) {
+      await txn.update(
+        'stock_movements',
+        {'unit_cost_mm': lineCost},
+        where: 'operation_id = ?',
+        whereArgs: [operationId],
+      );
+    }
+    await _posting.enqueueOperation(txn, operationId);
+  }
+
+  /// Records the PICKUP quantity implied by a change in [taken_qty] on an
+  /// auto-picklist line that carries a pickup quantity. A negative delta is
+  /// refused: collected goods cannot be un-collected, only cancelled.
+  Future<void> _recordTakeDelta(
+    DatabaseExecutor txn, {
+    required String picklistId,
+    required Map<String, Object?> itemRow,
+    required int oldTaken,
+    required int newTaken,
+  }) async {
+    final saleItemId = itemRow['sale_item_id'] as String?;
+    final pickupTotal = (itemRow['pickup_milliunits'] as num?)?.toInt() ?? 0;
+    if (saleItemId == null || saleItemId.isEmpty || pickupTotal <= 0) return;
+    final lineRows = await txn.query(
+      'sale_items',
+      columns: [
+        'sale_id',
+        'product_id',
+        'stock_store_id',
+        'billing_quantity_milliunits',
+        'unit_factor_milliunits',
+        'unit_cost_mm',
+      ],
+      where: 'id = ?',
+      whereArgs: [saleItemId],
+      limit: 1,
+    );
+    if (lineRows.isEmpty) return;
+    final line = lineRows.first;
+    final saleRows = await txn.query(
+      'sales',
+      columns: ['collect_later'],
+      where: 'id = ?',
+      whereArgs: [line['sale_id']],
+      limit: 1,
+    );
+    if (saleRows.isEmpty || saleRows.first['collect_later'] != 1) return;
+    final requested = (itemRow['requested_qty'] as num?)?.toInt() ?? 0;
+    if (requested <= 0) return;
+    int part(int t) =>
+        t >= requested ? pickupTotal : pickupTotal * t ~/ requested;
+    final deltaMilli = part(newTaken) - part(oldTaken);
+    if (deltaMilli < 0) {
+      throw Exception(
+        'This quantity was already given; record a cancellation in Pickups instead.',
+      );
+    }
+    if (deltaMilli == 0) return;
+    final header = await txn.query(
+      'picklists',
+      columns: ['created_by'],
+      where: 'id = ?',
+      whereArgs: [picklistId],
+      limit: 1,
+    );
+    if (header.isEmpty) return;
+    final pickupId = const Uuid().v4();
+    await txn.insert('sale_pickups', {
+      'id': pickupId,
+      'sale_id': line['sale_id'],
+      'sale_item_id': saleItemId,
+      'kind': 'PICKUP',
+      'quantity_milliunits': deltaMilli,
+      'created_by': header.first['created_by'],
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    final pickupRow = await txn.query(
+      'sale_pickups',
+      where: 'id = ?',
+      whereArgs: [pickupId],
+      limit: 1,
+    );
+    await SyncOutbox.upsertRow(
+      txn,
+      entityType: SyncEntities.salePickup,
+      entityId: pickupId,
+      row: pickupRow.first,
+    );
+    final pickupStoreId = itemRow['pickup_store_id'] as String?;
+    final stockStoreId = line['stock_store_id'] as String?;
+    if (pickupStoreId != null &&
+        pickupStoreId.isNotEmpty &&
+        stockStoreId != null &&
+        stockStoreId.isNotEmpty &&
+        pickupStoreId != stockStoreId) {
+      await _transferForTake(
+        txn,
+        itemId: itemRow['id'] as String,
+        line: line,
+        saleItemId: saleItemId,
+        pickupStoreId: pickupStoreId,
+        createdBy: header.first['created_by'] as String,
+        qtyMilli: deltaMilli,
+      );
+    }
   }
 
   // ------------------------------------------------------------------

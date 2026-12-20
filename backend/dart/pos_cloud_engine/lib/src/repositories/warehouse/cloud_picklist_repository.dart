@@ -4,12 +4,12 @@ import 'package:pos_core/warehouse.dart';
 
 /// Web/PWA [PicklistRepository] over the `pos-api` Edge Function.
 ///
-/// Mirrors [CloudFinanceRepository]: the browser holds no SQLite, so every read
+/// Mirrors [CloudmoneyRepository]: the browser holds no SQLite, so every read
 /// and write is an authenticated `pos-api` action. The tenant (`customer_id`)
 /// and the acting account (`created_by`) are carved from the verified bearer
 /// token on the server, never trusted from the body — and each action is gated
 /// on the `warehouse` tick server-side, so hiding the tab is never the only
-/// permission. A picklist is independent of Sales/Finance by construction; this
+/// permission. A picklist is independent of Sales/money by construction; this
 /// repository only speaks the four picklist actions.
 ///
 /// The client-generated UUIDs from the create form are sent as-is so the header

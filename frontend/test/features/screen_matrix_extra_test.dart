@@ -14,22 +14,17 @@ import 'package:wholesale_pos_app/features/licensing/activation_screen.dart';
 import 'package:wholesale_pos_app/features/reports/reports_screen.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
-import 'package:wholesale_pos_app/features/bulk_orders/to_take_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
-import 'package:wholesale_pos_app/features/credit/credit_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/dashboard_screen.dart';
 import 'package:wholesale_pos_app/features/users/user_management_screen.dart';
 import 'package:wholesale_pos_app/features/credit/customer_credit_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
-import 'package:wholesale_pos_app/features/finance/finance_overview_screen.dart';
-import 'package:wholesale_pos_app/features/finance/finance_person_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_screen.dart';
 import 'package:wholesale_pos_app/features/sales/history/sale_history_source.dart';
 import 'package:wholesale_pos_app/features/sales/history/sale_preview_screen.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_history_screen.dart';
 import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
-import 'package:wholesale_pos_app/features/finance/finance_recycle_bin_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_conflicts_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_screen_new.dart';
 import 'package:wholesale_pos_app/features/inventory/item_detail_screen.dart';
@@ -283,6 +278,14 @@ void main() {
     // rows at every matrix size.
     final bulk = SqfliteBulkOrderRepository(db);
     final orderNow = DateTime.now();
+    // Round 4: I1 - bulk orders need a customer on the bulk-order list.
+    await db.insert('bulk_customers', {
+      'id': 'bc-1',
+      'customer_id': 'cust-1',
+      'added_by': 'u-owner',
+      'created_at': orderNow.toIso8601String(),
+      'updated_at': orderNow.toIso8601String(),
+    });
     await bulk.save(
       order: BulkOrder(
         id: 'bo-1',
@@ -309,7 +312,6 @@ void main() {
       ),
       userId: 'u-owner',
     );
-    await bulk.check('bo-1', userId: 'u-owner');
     await bulk.markPaidStep('bo-1', userId: 'u-owner');
     await bulk.release('bo-1', userId: 'u-owner');
     bulkOrder = await bulk.get('bo-1');
@@ -412,10 +414,10 @@ void main() {
       ).inventoryConflicts!,
       currentUser: owner,
     ),
-    'Credit': () => CreditScreen(
+    'Customers owing': () => CustomersScreen(
       creditRepository: SqfliteCreditRepository(db),
-      shiftRepository: SqfliteShiftRepository(db),
       currentUser: owner,
+      owesOnly: true,
     ),
     'Customers': () => CustomersScreen(
       creditRepository: SqfliteCreditRepository(db),
@@ -460,10 +462,6 @@ void main() {
       creditRepository: SqfliteCreditRepository(db),
       onPrintDayReport: (_, _) {},
     ),
-    'Finance recycle bin': () => FinanceRecycleBinScreen(
-      financeRepository: SqfliteFinanceRepository(db),
-      currentUser: owner,
-    ),
     'Pickups': () => PickupsScreen(
       repository: SqflitePickupRepository(db),
       currentUser: owner,
@@ -498,11 +496,6 @@ void main() {
       posInventory: SqfliteInventoryRepository(db),
       order: bulkOrder,
     ),
-    'To take': () => ToTakeScreen(
-      repository: SqfliteBulkOrderRepository(db),
-      currentUser: owner,
-      posInventory: SqfliteInventoryRepository(db),
-    ),
     'Warehouse': () => WarehouseScreen(
       repository: SqflitePicklistRepository(db),
       currentUser: owner,
@@ -516,7 +509,6 @@ void main() {
     'Picklist detail': () => PicklistDetailScreen(
       repository: SqflitePicklistRepository(db),
       picklist: picklist,
-      showMoney: true,
     ),
     'Sales history': () => SalesByDayScreen(
       saleRepository: SqfliteSaleRepository(db),
@@ -561,16 +553,6 @@ void main() {
     'Warehouse history': () => WarehouseHistoryScreen(
       repository: SqflitePicklistRepository(db),
       showMoney: true,
-    ),
-    'Finance overview': () => FinanceOverviewScreen(
-      financeRepository: SqfliteFinanceRepository(db),
-      currentUser: owner,
-    ),
-    'Finance person': () => FinancePersonScreen(
-      financeRepository: SqfliteFinanceRepository(db),
-      currentUser: owner,
-      categoryId: 'fin-cat-1',
-      personName: 'ABC Shipping Company Limited',
     ),
     'Audit log': () => AuditLogScreen(
       saleRepository: SqfliteSaleRepository(db),

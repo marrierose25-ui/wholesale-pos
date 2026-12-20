@@ -30,7 +30,6 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   late final ReportingRepository _reporting;
   late final UserRepository _users;
   late final ShiftRepository _shifts;
-  late final FinanceRepository _finance;
   late final PicklistRepository _picklists;
   late final InventoryRepository _inventory;
   late final StockOperationsRepository _stockOperations;
@@ -39,6 +38,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   late final PurchaseReceiptRepository _purchaseReceipts;
   late final DirectPurchaseRepository _directPurchases;
   late final CreditRepository _credit;
+  late final WorkersPayRepository _workersPay;
   late final InventoryConflictRepository _inventoryConflicts =
       NativeInventoryConflictRepository(
         db: _db,
@@ -161,7 +161,6 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
     ReportingRepository? reporting,
     UserRepository? users,
     ShiftRepository? shifts,
-    FinanceRepository? finance,
     PicklistRepository? picklists,
     InventoryRepository? inventory,
     StockOperationsRepository? stockOperations,
@@ -170,6 +169,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
     PurchaseReceiptRepository? purchaseReceipts,
     DirectPurchaseRepository? directPurchases,
     CreditRepository? credit,
+    WorkersPayRepository? workersPay,
     SessionStore? session,
   }) : _db = db,
        _products = products ?? SqfliteProductRepository(db),
@@ -181,7 +181,6 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
        _reporting = reporting ?? SqfliteReportingRepository(db),
        _users = users ?? SqfliteUserRepository(db),
        _shifts = shifts ?? SqfliteShiftRepository(db),
-       _finance = finance ?? SqfliteFinanceRepository(db),
        _picklists = picklists ?? SqflitePicklistRepository(db),
        _inventory = inventory ?? SqfliteInventoryRepository(db),
        _stockOperations =
@@ -193,6 +192,8 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
        _directPurchases =
            directPurchases ?? SqfliteDirectPurchaseRepository(db),
        _credit = credit ?? SqfliteCreditRepository(db),
+       _workersPay =
+           workersPay ?? SqfliteWorkersPayRepository(db),
        _session = session ?? SettingsSessionStore(db),
        _localDataOps = SqliteLocalDataOps(db) {
     _registerPrintHeaderLoader();
@@ -222,7 +223,6 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   @override
   ShiftRepository get shifts => _shifts;
   @override
-  FinanceRepository get finance => _finance;
   @override
   PicklistRepository? get picklists => _picklists;
   @override
@@ -246,6 +246,8 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   DirectPurchaseRepository? get directPurchases => _directPurchases;
   @override
   CreditRepository get credit => _credit;
+  @override
+  WorkersPayRepository get workersPay => _workersPay;
   @override
   SessionStore get session => _session;
 

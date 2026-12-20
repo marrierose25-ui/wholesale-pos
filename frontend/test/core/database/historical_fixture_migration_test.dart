@@ -318,11 +318,8 @@ Future<void> _expectHistoricalDataPreserved(int version, Database db) async {
       version >= 5 ? 'U-owner' : isNull,
       reason: 'v$version user_id',
     );
-    if (version >= 17) {
-      expect(movement2['source_finance_entry_id'], 'FE-2');
-    } else {
-      expect(movement2['source_finance_entry_id'], isNull);
-    }
+    expect(movement2.containsKey('source_finance_entry_id'), isFalse,
+        reason: 'v51 drops the finance link');
   }
   final movementFks = await db.rawQuery(
     'PRAGMA foreign_key_list(cash_movements)',
@@ -342,30 +339,16 @@ Future<void> _expectHistoricalDataPreserved(int version, Database db) async {
     expect(photos, isEmpty);
   }
 
-  // Finance: tables first appear at v7, so pre-v7 files upgrade to empty
-  // finance history; v12+ preserves rows, statuses and the recycle tombstone.
-  final categories = await db.query('finance_categories', orderBy: 'id');
-  final entries = await db.query('finance_entries', orderBy: 'id');
+  // Money tracking was removed in v51: every fixture upgrades to no finance tables.
+  final tableNames = (await db.rawQuery(
+    "SELECT name FROM sqlite_master WHERE type = 'table'",
+  )).map((r) => r['name'] as String).toSet();
+  expect(tableNames, isNot(contains('finance_categories')));
+  expect(tableNames, isNot(contains('finance_entries')));
   final voidRequests = await db.query('void_requests', orderBy: 'id');
   if (version < 8) {
-    expect(categories, isEmpty);
-    expect(entries, isEmpty);
     expect(voidRequests, isEmpty);
   } else {
-    expect(categories, hasLength(2));
-    expect(
-      categories.firstWhere((row) => row['id'] == 'FC-2')['deleted_at'],
-      version >= 10 ? '2024-02-01T00:00:00.000Z' : isNull,
-      reason: 'v$version category tombstone',
-    );
-    expect(entries, hasLength(2));
-    final completed = entries.firstWhere((row) => row['id'] == 'FE-2');
-    expect(completed['status'], 'COMPLETED');
-    expect(
-      completed['payment_method'],
-      version >= 10 ? 'CASH' : isNull,
-      reason: 'v$version payment_method',
-    );
     expect(voidRequests, hasLength(1));
     expect(voidRequests.single['status'], 'APPROVED');
   }
@@ -393,9 +376,10 @@ Future<void> _expectHistoricalDataPreserved(int version, Database db) async {
   if (version < 9) {
     expect(outbox, isEmpty);
   } else {
-    expect(outbox, hasLength(2));
+    // Round 4: E2 - v51 drops the finance_entry outbox row (OB-2), so only
+    // the sale row (OB-1) survives.
+    expect(outbox, hasLength(1));
     expect(outbox.first['synced_at'], '2024-02-01T10:01:00.000Z');
-    expect(outbox.last['synced_at'], isNull);
   }
   final counters = await db.query('counters');
   if (version < 6) {

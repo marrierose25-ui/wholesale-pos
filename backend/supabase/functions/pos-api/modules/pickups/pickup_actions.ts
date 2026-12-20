@@ -45,6 +45,44 @@ function cancelLines(
     );
 }
 
+// Round 4 F3: a sale's stock store (first non-null stock_store_id across its
+// lines) decides the detail screen's default action. Warehouse stores
+// (auto_picklist) get "Send to warehouse" first; sellable stores keep
+// "Hand over". A read-only lookup — no money or quantity math here — so it
+// stays a plain scoped select instead of touching the waiting-pickups RPC.
+async function withStoreKind(db: any, ctx: Ctx, orders: any[]) {
+  const saleIds = [
+    ...new Set(orders.map((o: any) => str(o.sale_id)).filter(Boolean)),
+  ];
+  if (saleIds.length === 0) return;
+  const { data: items } = await db.from("sale_items")
+    .select("sale_id, stock_store_id")
+    .eq("customer_id", ctx.customerId)
+    .in("sale_id", saleIds);
+  const storeBySale = new Map<string, string>();
+  for (const i of items ?? []) {
+    const saleId = str(i.sale_id);
+    const store = str(i.stock_store_id);
+    if (store && !storeBySale.has(saleId)) storeBySale.set(saleId, store);
+  }
+  const warehouse = new Set<string>();
+  const storeIds = [...new Set(storeBySale.values())];
+  if (storeIds.length > 0) {
+    const { data: stores } = await db.from("stores")
+      .select("id, auto_picklist")
+      .eq("customer_id", ctx.customerId)
+      .in("id", storeIds);
+    for (const s of stores ?? []) {
+      if (s.auto_picklist === true) warehouse.add(str(s.id));
+    }
+  }
+  for (const o of orders) {
+    const storeId = storeBySale.get(str(o.sale_id)) ?? null;
+    o.sale_store_id = storeId;
+    o.from_warehouse_store = storeId != null && warehouse.has(storeId);
+  }
+}
+
 export async function listWaitingPickups(db: any, ctx: Ctx, body: any) {
   const { data, error } = await db.rpc("pos_list_waiting_pickups", {
     p_customer: ctx.customerId,
@@ -53,7 +91,125 @@ export async function listWaitingPickups(db: any, ctx: Ctx, body: any) {
   });
   if (error) return rpcFailure(error.message);
   const res = rpcJson(data);
-  return json({ ok: true, orders: res.orders ?? [] });
+  const orders = res.orders ?? [];
+  await withStoreKind(db, ctx, orders);
+  return json({ ok: true, orders });
+}
+
+// Round 4 F2 "Done" pill: collect-later sales with nothing left waiting in
+// the last 30 days. Read-only display aggregation — the same lineOut /
+// waiting formulas CollectLaterMath and pos_list_waiting_pickups use, with
+// no money math (the read-only detail never computes a refund).
+function lineOutMilli(
+  billing: number | null,
+  factor: number | null,
+): number {
+  if (billing == null) return 0;
+  const f = factor ?? 1000;
+  if (f === 0 || f === 1000) return billing;
+  return Math.floor((billing * f + 500) / 1000);
+}
+
+export async function listDonePickups(db: any, ctx: Ctx, _body: any) {
+  const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const { data: sales, error } = await db.from("sales")
+    .select(
+      "id, receipt_number, customer_id, customer_name, created_at",
+    )
+    .eq("customer_id", ctx.customerId)
+    .eq("collect_later", true)
+    .eq("status", "COMPLETED")
+    .gte("created_at", cutoff)
+    .order("created_at", { ascending: false });
+  if (error) return rpcFailure(error.message);
+  const rows = sales ?? [];
+  if (rows.length === 0) return json({ ok: true, orders: [] });
+
+  const phones = new Map<string, string>();
+  const customerIds = [
+    ...new Set(rows.map((s: any) => str(s.customer_id)).filter(Boolean)),
+  ];
+  if (customerIds.length > 0) {
+    const { data: customers } = await db.from("pos_customers")
+      .select("id, phone")
+      .eq("customer_id", ctx.customerId)
+      .in("id", customerIds);
+    for (const c of customers ?? []) {
+      const phone = str(c.phone);
+      if (phone) phones.set(c.id, phone);
+    }
+  }
+
+  const saleIds = rows.map((s: any) => s.id as string);
+  const { data: items } = await db.from("sale_items")
+    .select(
+      "id, sale_id, product_name_snapshot, billing_quantity_milliunits, unit_factor_milliunits",
+    )
+    .eq("customer_id", ctx.customerId)
+    .in("sale_id", saleIds);
+  const { data: pickups } = await db.from("sale_pickups")
+    .select("sale_item_id, kind, quantity_milliunits")
+    .eq("customer_id", ctx.customerId)
+    .in("sale_id", saleIds);
+  const usedByItem = new Map<string, { pickup: number; cancel: number }>();
+  for (const p of pickups ?? []) {
+    const slot = usedByItem.get(str(p.sale_item_id)) ??
+      { pickup: 0, cancel: 0 };
+    if (p.kind === "PICKUP") slot.pickup += Number(p.quantity_milliunits);
+    if (p.kind === "CANCEL") slot.cancel += Number(p.quantity_milliunits);
+    usedByItem.set(str(p.sale_item_id), slot);
+  }
+
+  const orders: any[] = [];
+  for (const sale of rows) {
+    const lines = (items ?? []).filter(
+      (i: any) => i.sale_id === sale.id,
+    );
+    if (lines.length === 0) continue;
+    let waitingCount = 0;
+    const outLines = lines.map((i: any) => {
+      const ordered = lineOutMilli(
+        i.billing_quantity_milliunits == null
+          ? null
+          : Number(i.billing_quantity_milliunits),
+        i.unit_factor_milliunits == null
+          ? null
+          : Number(i.unit_factor_milliunits),
+      );
+      const used = usedByItem.get(str(i.id)) ?? { pickup: 0, cancel: 0 };
+      const waiting = Math.max(
+        0,
+        ordered - used.pickup - used.cancel,
+      );
+      if (waiting > 0) waitingCount++;
+      return {
+        sale_item_id: i.id,
+        product_name: i.product_name_snapshot,
+        ordered_milliunits: ordered,
+        collected_milliunits: used.pickup,
+        cancelled_milliunits: used.cancel,
+        waiting_milliunits: waiting,
+        at_warehouse_milliunits: 0,
+        unit_factor_milliunits: i.unit_factor_milliunits ?? null,
+        revenue_minor_units: 0,
+      };
+    });
+    // Done = nothing left waiting on the sale.
+    if (waitingCount > 0) continue;
+    const phone = str(sale.customer_id) ? phones.get(str(sale.customer_id)) : null;
+    orders.push({
+      sale_id: sale.id,
+      receipt_number: sale.receipt_number,
+      customer_id: sale.customer_id ?? null,
+      customer_name: sale.customer_name ?? null,
+      customer_phone: phone ?? null,
+      sale_date: sale.created_at,
+      waiting_item_count: 0,
+      lines: outLines,
+    });
+  }
+  await withStoreKind(db, ctx, orders);
+  return json({ ok: true, orders });
 }
 
 export async function recordPickup(db: any, ctx: Ctx, body: any) {

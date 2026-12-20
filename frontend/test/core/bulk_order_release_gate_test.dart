@@ -55,7 +55,7 @@ void main() {
         isA<Exception>().having(
           (e) => e.toString(),
           'message',
-          contains('Check and mark the order paid first'),
+          contains('Mark the order paid first'), // Round 4: I2
         ),
       ),
     );
@@ -72,7 +72,7 @@ void main() {
         isA<Exception>().having(
           (e) => e.toString(),
           'message',
-          contains('Check and mark the order paid first'),
+          contains('Mark the order paid first'), // Round 4: I2
         ),
       ),
     );
@@ -92,10 +92,9 @@ void main() {
 
   test('the paid step is one-way and the step order is derived', () async {
     final repoApi = repo;
-    await expectLater(
-      repoApi.markPaidStep('o1', userId: 'owner'),
-      throwsA(isA<Exception>()),
-    );
+    // Round 4: I2 - markPaidStep stamps checked_at itself; it no longer
+    // requires a prior Check step.
+    await repoApi.markPaidStep('o1', userId: 'owner');
 
     await db.update(
       'bulk_orders',

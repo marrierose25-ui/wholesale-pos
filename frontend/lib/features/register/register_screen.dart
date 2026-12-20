@@ -4,6 +4,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/feedback/feedback.dart';
+import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
@@ -23,6 +24,10 @@ class RegisterScreen extends StatefulWidget {
   final PickupRepository? pickupRepository;
   final CreditRepository? creditRepository;
   final PosInventoryRepository? inventoryRepository;
+
+  /// Round 4 H2: the workers' pay ledger. Null on backends without the
+  /// feature — the pill then never shows.
+  final WorkersPayRepository? workersPayRepository;
   final VoidCallback onShiftUpdated;
 
   /// Opens the day report print (R3-E). The ⋮ item is hidden when null.
@@ -36,6 +41,7 @@ class RegisterScreen extends StatefulWidget {
     this.pickupRepository,
     this.creditRepository,
     this.inventoryRepository,
+    this.workersPayRepository,
     required this.onShiftUpdated,
     this.onPrintDayReport,
   });
@@ -44,13 +50,25 @@ class RegisterScreen extends StatefulWidget {
   State<RegisterScreen> createState() => RegisterScreenState();
 }
 
-class RegisterScreenState extends State<RegisterScreen> {
+class RegisterScreenState extends State<RegisterScreen>
+    with RefreshableTab<RegisterScreen> {
+  @override
+  void refreshTab() {
+    loadData(silent: true);
+  }
+
   Shift? _shift;
   RegisterDay? _day;
   Map<String, int> _snapshot = const {};
   List<CashMovement> _movements = const [];
   List<VoidRequest> _saleVoids = const [];
   List<CashMovement> _cashVoids = const [];
+
+  // Round 4 H2: the workers' pay pill state (balance + the last 30 days of
+  // ledger rows for the since-last-zero window). Null when the backend has
+  // no workers'-pay feature or the reads fail.
+  int? _workersBalance;
+  List<WorkersPayEntry> _workersEntries = const [];
   bool _isLoading = true;
   String? _loadError;
   int _filter = 0;
@@ -122,6 +140,19 @@ class RegisterScreenState extends State<RegisterScreen> {
           );
         } catch (_) {}
       }
+      int? workersBalance;
+      var workersEntries = const <WorkersPayEntry>[];
+      final workersPay = widget.workersPayRepository;
+      if (workersPay != null) {
+        try {
+          workersBalance = await workersPay.balance();
+          workersEntries = await workersPay.entries(
+            from: DateTime.now().subtract(const Duration(days: 30)),
+          );
+        } catch (_) {
+          // Older backends without the ledger: the pill stays hidden.
+        }
+      }
       if (!mounted) return;
       setState(() {
         _shift = shift;
@@ -131,6 +162,8 @@ class RegisterScreenState extends State<RegisterScreen> {
           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
         _saleVoids = saleVoids;
         _cashVoids = cashVoids;
+        _workersBalance = workersBalance;
+        _workersEntries = workersEntries;
         _isLoading = false;
       });
     } catch (e) {
@@ -161,6 +194,32 @@ class RegisterScreenState extends State<RegisterScreen> {
       ),
     );
     if (!saved) return;
+    widget.onShiftUpdated();
+    await loadData(silent: true);
+  }
+
+  /// Round 4 H2: the workers'-pay pill tap — the ledger dialog, and the
+  /// owner's "Pay workers" action. The ledger write itself (WITHDRAWAL +
+  /// PAYOUT, one transaction, balance + drawer checks) lives in the
+  /// repository; this only shows the result and reloads.
+  Future<void> _openWorkersPay() async {
+    final balance = _workersBalance;
+    if (balance == null) return;
+    final paid = await showWorkersPayDialog(
+      context,
+      isOwner: _isOwner,
+      balance: balance,
+      entries: _workersEntries,
+      userId: widget.currentUser.id,
+      pay: (amountMinor) => widget.workersPayRepository!.payWorkers(
+        amountMinor: amountMinor,
+        userId: widget.currentUser.id,
+      ),
+    );
+    if (!paid) return;
+    if (mounted) {
+      await showResult(context, ok: true, title: 'Workers paid');
+    }
     widget.onShiftUpdated();
     await loadData(silent: true);
   }
@@ -261,13 +320,22 @@ class RegisterScreenState extends State<RegisterScreen> {
         showBack: false,
         actions: [
           const TopBarPill(icon: CupertinoIcons.calendar, label: 'Today'),
+          // H2: the workers'-pay pill — hidden only when the balance is 0
+          // AND nothing was earned or paid in the last 30 days.
+          if (_workersBalance != null &&
+              (_workersBalance != 0 || _workersEntries.isNotEmpty))
+            TopBarPill(
+              icon: CupertinoIcons.person_2,
+              label: "Workers' pay ${formatMoney(_workersBalance!)}",
+              onTap: _openWorkersPay,
+            ),
           _ActionPill(
-            label: '+ Credit',
+            label: '+ Cash in',
             color: AppDesign.amountGreen,
             onTap: _shift == null ? null : () => _newMovement(true),
           ),
           _ActionPill(
-            label: '− Debit',
+            label: '− Cash out',
             color: AppDesign.amountRed,
             onTap: _shift == null ? null : () => _newMovement(false),
           ),
@@ -385,14 +453,14 @@ class RegisterScreenState extends State<RegisterScreen> {
       ),
       _SmallKpi(
         letter: '+',
-        label: 'Credits in',
+        label: 'Cash in',
         value: '+${formatMoney(credits)}',
         caption: day == null ? null : '${day.creditsCount} today',
         tone: StatusTone.green,
       ),
       _SmallKpi(
         letter: '−',
-        label: 'Debits out',
+        label: 'Cash out',
         value: '−${formatMoney(debits)}',
         caption: day == null ? null : '${day.debitsCount} today',
         tone: StatusTone.red,
@@ -439,8 +507,8 @@ class RegisterScreenState extends State<RegisterScreen> {
         AppPillBar(
           items: [
             AppPillItem('All', count: _movements.length),
-            AppPillItem('Credits', count: credits),
-            AppPillItem('Debits', count: debits),
+            AppPillItem('Cash in', count: credits),
+            AppPillItem('Cash out', count: debits),
           ],
           selectedIndex: _filter,
           onSelect: (i) => setState(() => _filter = i),
@@ -501,8 +569,8 @@ class RegisterScreenState extends State<RegisterScreen> {
         ),
       );
     }
-    String signed(int v, {bool negative = false}) =>
-        '${negative ? '−' : '+'}${formatMoney(v.abs())}';
+    String money(int v) =>
+        v > 0 ? '+${formatMoney(v)}' : v < 0 ? '−${formatMoney(-v)}' : formatMoney(0);
     return KitCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -510,21 +578,25 @@ class RegisterScreenState extends State<RegisterScreen> {
           const KitCardTitle('Drawer today'),
           const SizedBox(height: 8),
           SummaryRow('From yesterday', formatMoney(day.drawerStart)),
-          SummaryRow('Cash sales', signed(day.cashSales)),
+          SummaryRow('Cash sales', money(day.cashSales)),
           SummaryRow(
             'Credit repayments (cash)',
-            signed(day.creditRepaymentsCash),
+            money(day.creditRepaymentsCash),
           ),
-          SummaryRow('Credits', signed(day.creditsIn)),
-          SummaryRow('Debits', signed(day.debitsOut, negative: true)),
-          SummaryRow('Cash refunds', signed(day.cashRefunds, negative: true)),
+          if (day.bulkOrderCash != 0)
+            SummaryRow('Bulk order payments (cash)', money(day.bulkOrderCash)),
+          SummaryRow('Cash in', money(day.creditsIn)),
+          SummaryRow('Cash out', money(-day.debitsOut)),
+          if (day.workersPaid != 0)
+            SummaryRow("Workers' pay", money(-day.workersPaid)),
+          if (day.voidRefundsCash != 0)
+            SummaryRow('Refunds for voided sales', money(-day.voidRefundsCash)),
+          if (day.cashRefunds != 0)
+            SummaryRow('Pickup cash refunds', money(-day.cashRefunds)),
           if (day.cashPaymentChanges != 0)
             SummaryRow(
               'Cash changes from edits',
-              signed(
-                day.cashPaymentChanges,
-                negative: day.cashPaymentChanges < 0,
-              ),
+              money(day.cashPaymentChanges),
             ),
           const KitDivider(),
           SummaryRow(
@@ -532,6 +604,17 @@ class RegisterScreenState extends State<RegisterScreen> {
             formatMoney(day.drawerEnd),
             bold: true,
             tone: SummaryTone.green,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Start ${formatMoney(day.drawerStart)} + In ${formatMoney(day.sumIn)} '
+            '− Out ${formatMoney(day.sumOut)} = ${formatMoney(day.drawerEnd)}'
+            '${day.reconciles ? '' : ' (does not match)'}',
+            style: TextStyle(
+              color: day.reconciles ? AppDesign.textMuted : AppDesign.danger,
+              fontSize: 11.5,
+              fontFamily: AppDesign.fontBody,
+            ),
           ),
         ],
       ),
