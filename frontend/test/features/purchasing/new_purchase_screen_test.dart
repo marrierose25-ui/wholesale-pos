@@ -5,6 +5,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/purchasing/new_purchase_screen.dart';
 
 final _now = DateTime(2026, 1, 1);
@@ -320,20 +321,33 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Types into the search row at the bottom of the items table and taps the
+  /// match, exactly like the POS.
+  Future<void> addItem(WidgetTester tester, String name) async {
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('purchase_search')),
+        matching: find.byType(TextField),
+      ),
+      name,
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('item_search_result_0')));
+    await tester.pumpAndSettle();
+  }
+
   /// Picks the product, enters qty + price and picks the store —
   /// everything the Post button needs. Payment method is no longer asked;
   /// every purchase posts as CASH.
   Future<void> fillForm(WidgetTester tester, {String store = 'Main Store'}) async {
-    await tester.tap(find.text('Select Item'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Flour 25kg'));
-    await tester.pumpAndSettle();
+    await addItem(tester, 'Flour 25kg');
     final fields = find.byType(TextField);
     // Notes is the first field on the form; the row qty and price follow.
     await tester.enterText(fields.at(1), '2');
     await tester.enterText(fields.at(2), '10.50');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Select Store'));
+    await tester.tap(find.text('Choose store'));
     await tester.pumpAndSettle();
     await tester.tap(find.text(store));
     await tester.pumpAndSettle();
@@ -344,8 +358,8 @@ void main() {
     final repo = _FakeDirectPurchaseRepository();
     await pump(tester, repo);
 
-    expect(find.text('New Purchase'), findsOneWidget);
-    expect(find.text('Receiving Store'), findsOneWidget);
+    expect(find.text('New purchase'), findsOneWidget);
+    expect(find.text('Receiving store'), findsOneWidget);
     expect(find.text('Post purchase'), findsOneWidget);
 
     await fillForm(tester);
@@ -400,14 +414,11 @@ void main() {
     // Pick a product but leave the price empty -> invalid row. The unit
     // price auto-fills from purchase history/bought price, so clear it
     // to reach the invalid state.
-    await tester.tap(find.text('Select Item'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Flour 25kg'));
-    await tester.pumpAndSettle();
+    await addItem(tester, 'Flour 25kg');
     await tester.enterText(find.byType(TextField).at(1), '2');
     await tester.enterText(find.byType(TextField).at(2), '');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Select Store'));
+    await tester.tap(find.text('Choose store'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Main Store'));
     await tester.pumpAndSettle();
@@ -470,7 +481,7 @@ void main() {
     repo.recoveryError = null;
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
-    expect(find.text('New Purchase'), findsOneWidget);
+    expect(find.text('New purchase'), findsOneWidget);
     expect(find.textContaining('Could not check'), findsNothing);
   });
 
@@ -480,7 +491,7 @@ void main() {
     await pump(tester, repo, stores: const []);
 
     expect(find.textContaining('No stores yet'), findsOneWidget);
-    expect(find.text('Select Store'), findsNothing);
+    expect(find.text('Choose store'), findsNothing);
   });
 
   testWidgets(
@@ -531,7 +542,7 @@ void main() {
     expect(repo.discarded, ['dp-pending-1']);
     expect(find.text('Purchase saved'), findsOneWidget);
     // The form itself is still usable — the cashier can start a new one.
-    expect(find.text('New Purchase'), findsOneWidget);
+    expect(find.text('New purchase'), findsOneWidget);
   });
 
   testWidgets('restart recovery discards an abandoned intent', (tester) async {
@@ -563,7 +574,7 @@ void main() {
 
     expect(repo.calls, isEmpty);
     expect(repo.discarded, ['dp-abandoned']);
-    expect(find.text('New Purchase'), findsOneWidget);
+    expect(find.text('New purchase'), findsOneWidget);
   });
 
   testWidgets('restart recovery acknowledges an already-committed purchase',
@@ -590,12 +601,79 @@ void main() {
         findsOneWidget);
     expect(find.text('Unfinished purchase'), findsNothing);
     expect(repo.calls, isEmpty);
-    expect(find.text('New Purchase'), findsOneWidget);
+    expect(find.text('New purchase'), findsOneWidget);
     // The intent is dropped only after the acknowledgment was delivered.
     // The acknowledgment result card auto-closes, then the intent drops.
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(repo.discarded, ['dp-done']);
+  });
+
+  testWidgets('the desktop page is laid out like the POS', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final repo = _FakeDirectPurchaseRepository();
+    await pump(tester, repo);
+
+    for (final head in ['No.', 'Item', 'Unit', 'Qty', 'Unit price', 'Total']) {
+      expect(find.text(head), findsWidgets, reason: head);
+    }
+    await fillForm(tester);
+    expect(find.text('Items total'), findsOneWidget);
+    expect(find.text('21.00 Br'), findsOneWidget);
+
+    await tester.tap(find.text('Clear purchase'));
+    // The button spins while the question is open, so it never settles.
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Clear purchase').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Flour 25kg'), findsNothing);
+    expect(find.text('Add at least one item.'), findsWidgets);
+    expect(repo.calls, isEmpty);
+  });
+
+  testWidgets('a purchase with a switched-off item can not be edited',
+      (tester) async {
+    phoneScreen(tester);
+    final repo = _FakeDirectPurchaseRepository();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NewPurchaseScreen(
+          productRepository: _FakeProducts([_product('p1', 'Flour 25kg')]),
+          inventoryRepository:
+              _FakeInventory(stores: [_store('s1', 'Main Store')]),
+          repository: repo,
+          userId: 'u1',
+          editing: DirectPurchase(
+            id: 'dp-1',
+            storeId: 's1',
+            paymentMethod: 'CASH',
+            status: 'POSTED',
+            purchasedBy: 'u1',
+            purchasedAt: _now,
+            createdAt: _now,
+            lines: [
+              for (final (i, id) in ['p1', 'gone'].indexed)
+                DirectPurchaseLine(
+                  id: 'l$i',
+                  purchaseId: 'dp-1',
+                  lineNo: i + 1,
+                  productId: id,
+                  productName: id == 'p1' ? 'Flour 25kg' : 'Old Rice',
+                  unit: 'Pc',
+                  quantityMilliunits: 1000,
+                  unitCostMinorUnits: 600,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // Dropping the line silently would take its stock out on save.
+    expect(find.textContaining('Old Rice is switched off'), findsOneWidget);
+    expect(find.text('Save changes'), findsNothing);
   });
 
   group('unit price auto-fill', () {
@@ -621,10 +699,7 @@ void main() {
         .text;
 
     Future<void> pickCarton(WidgetTester tester) async {
-      await tester.tap(find.text('Select Item'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Flour Carton'));
-      await tester.pumpAndSettle();
+      await addItem(tester, 'Flour Carton');
     }
 
     Future<void> pickUnit(WidgetTester tester, String unit) async {
@@ -683,7 +758,7 @@ void main() {
       expect(priceText(tester), '77.77');
     });
 
-    testWidgets('re-picking the same product keeps unit, price and edits',
+    testWidgets('adding the same product again keeps the first row as it is',
         (tester) async {
       phoneScreen(tester);
       final repo = _FakeDirectPurchaseRepository()
@@ -691,24 +766,22 @@ void main() {
       await pump(tester, repo, products: [cartonProduct()]);
 
       await pickCarton(tester);
-      await pickUnit(tester, 'Piece');
       await tester.enterText(find.byType(TextField).at(2), '88.88');
       await tester.pumpAndSettle();
 
-      // Re-pick the SAME product through the panel: a no-op — the billed
-      // unit stays Piece, the typed price survives, and the cost lookup
-      // is not repeated.
-      await tester.tap(find.text('Flour Carton'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Flour Carton').last);
-      await tester.pumpAndSettle();
-
+      // The second row takes the unit the first one does not use, with its
+      // own price; the typed price of the first row survives.
+      await addItem(tester, 'Flour Carton');
+      expect(find.text('Carton'), findsOneWidget);
       expect(find.text('Piece'), findsOneWidget);
       expect(priceText(tester), '88.88');
-      expect(repo.lastCostCalls, ['p-carton']);
+      expect(
+        tester.widget<TextField>(find.byType(TextField).at(4)).controller!.text,
+        '100.00',
+      );
     });
 
-    testWidgets('picking a different product resets and re-fills',
+    testWidgets('a different product gets its own row and price',
         (tester) async {
       phoneScreen(tester);
       final repo = _FakeDirectPurchaseRepository()
@@ -724,14 +797,14 @@ void main() {
       await tester.enterText(find.byType(TextField).at(2), '77.77');
       await tester.pumpAndSettle();
 
-      // Re-pick the same row with a different product: priceEdited resets
-      // and the new product's cost fills.
-      await tester.tap(find.text('Flour Carton'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Sugar'));
-      await tester.pumpAndSettle();
-      expect(priceText(tester), '50.00');
+      await addItem(tester, 'Sugar');
       expect(repo.lastCostCalls, ['p-carton', 'p1']);
+
+      // Removing the first row leaves the new one with its own price.
+      await tester.tap(find.byType(RemoveRowButton).first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Flour Carton'), findsNothing);
+      expect(priceText(tester), '50.00');
     });
 
     testWidgets('restart recovery never auto-fills the form price',
@@ -759,14 +832,13 @@ void main() {
       );
       await pump(tester, repo);
 
-      // Post the recovered intent, then confirm the form rows are
-      // untouched: no product picked, price field still empty — recovery
-      // reposts the recorded payload, it never writes row state.
+      // Post the recovered intent, then confirm the form is untouched: no
+      // row at all (only the note and the search field) — recovery reposts
+      // the recorded payload, it never writes row state.
       await tester.tap(find.text('Post now'));
       await tester.pumpAndSettle();
       expect(repo.calls.single.lines.single.unitCostMinorUnits, 1050);
-      expect(find.text('Select Item'), findsOneWidget);
-      expect(priceText(tester), '');
+      expect(find.byType(TextField), findsNWidgets(2));
       expect(repo.lastCostCalls, isEmpty);
     });
   });

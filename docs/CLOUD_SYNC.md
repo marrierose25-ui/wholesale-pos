@@ -1193,4 +1193,11 @@ counter with TTL). This is a real decision for scale, not a bug.
 * **Credit:** `pos_credit_customer_balances` and the local query leave faktur
   debt out. It is shown only in Faktur.
 
+* **Edited sales:** the stock change of an edit has the id
+  `<revision id>:edit:<store id>:<product id>` on the till and on the server, so
+  a pull never counts it twice. A dropped line's `SALE_DEDUCTION` becomes an
+  `ADJUSTMENT_OUT` without a sale line. A void restores each line's first
+  deduction, then posts one correction per store and product
+  (`void-edit:<sale id>:...`) for what the edits moved.
+
 This replaces the Phase 5 and Round 3 text above where they differ.

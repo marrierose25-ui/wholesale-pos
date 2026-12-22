@@ -194,5 +194,14 @@ staging first.
   `pos_faktur_pay` (oldest faktur first), `pos_bulk_order_json`.
 - SYNC `pos_sync_apply_inventory_base` with every Round 5 branch.
 - C10 `pos_credit_customer_balances` without faktur debt.
+- Edited sales: `pos_sale_edit_apply_core` moves stock for added and dropped
+  products too, keeps every line's own unit and identity, and refuses to edit
+  away goods already handed over; `pos_void_edit_stock` (new) and the two void
+  base functions put exactly the edited quantities back.
+- `pos_purchase_edit_core` also moves the average cost for a price-only edit,
+  in the app's cost scale (it was 1000 times too small), and accepts an edit
+  in a smaller unit.
+- `pos_create_sale` adds up take-now rows of one line; `pos_bulk_line_price`
+  uses a smaller unit's configured price.
 
 Tests: `backend/supabase/tests/round5_test.sql`.

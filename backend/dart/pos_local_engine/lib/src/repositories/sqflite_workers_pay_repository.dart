@@ -5,6 +5,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/register.dart';
 
 import '../sync/sync_outbox.dart';
+import 'sql_time.dart';
 import 'sqflite_shift_repository.dart';
 
 /// SQLite [WorkersPayRepository] (Round 4 H1).
@@ -34,19 +35,19 @@ class SqfliteWorkersPayRepository implements WorkersPayRepository {
     final clauses = <String>[];
     final args = <Object?>[];
     if (from != null) {
-      clauses.add('e.created_at >= ?');
-      args.add(from.toIso8601String());
+      clauses.add('${localTimeSql('e.created_at')} >= ?');
+      args.add(localTimeFrom(from));
     }
     if (to != null) {
-      clauses.add('e.created_at < ?');
-      args.add(to.toIso8601String());
+      clauses.add('${localTimeSql('e.created_at')} < ?');
+      args.add(to.toLocal().toIso8601String());
     }
     final where = clauses.isEmpty ? '' : ' WHERE ${clauses.join(' AND ')}';
     final rows = await _db.rawQuery(
       'SELECT e.*, users.username AS actor_name '
       'FROM workers_pay_entries e '
       'LEFT JOIN users ON e.created_by = users.id '
-      '$where ORDER BY e.created_at DESC',
+      '$where ORDER BY ${localTimeSql('e.created_at')} DESC, e.rowid DESC',
       args,
     );
     return [for (final row in rows) WorkersPayEntry.fromMap(row)];

@@ -97,7 +97,6 @@ class SqfliteSaleRepository implements SaleRepository {
       // Old quantities and store by product, for the stock diff.
       final oldBaseByProduct = <String, int>{};
       final storeByProduct = <String, String>{};
-      final oldItemByProduct = <String, Map<String, Object?>>{};
       final snapshotCostByProduct = <String, int?>{};
       for (final item in oldItems) {
         final productId = item['product_id'] as String;
@@ -107,8 +106,7 @@ class SqfliteSaleRepository implements SaleRepository {
         );
         oldBaseByProduct[productId] = (oldBaseByProduct[productId] ?? 0) + qty;
         final storeId = item['stock_store_id'] as String?;
-        if (storeId != null) storeByProduct[productId] = storeId;
-        oldItemByProduct.putIfAbsent(productId, () => item);
+        if (storeId != null) storeByProduct.putIfAbsent(productId, () => storeId);
         snapshotCostByProduct.putIfAbsent(
           productId,
           () => (item['unit_cost_mm'] as num?)?.toInt(),
@@ -151,22 +149,6 @@ class SqfliteSaleRepository implements SaleRepository {
         subtotal += lineTotal;
         newBaseByProduct[line.productId] =
             (newBaseByProduct[line.productId] ?? 0) + baseQty;
-
-        // Collect-later goods already handed over can never be edited away.
-        final oldLine = oldItemByProduct[line.productId];
-        if (oldLine != null) {
-          final collectedRows = await txn.rawQuery(
-            'SELECT COALESCE(SUM(quantity_milliunits), 0) AS qty '
-            "FROM sale_pickups WHERE sale_item_id = ? AND kind <> 'CANCEL'",
-            [oldLine['id']],
-          );
-          final collected = (collectedRows.first['qty'] as num?)?.toInt() ?? 0;
-          if (baseQty < collected) {
-            throw Exception(
-              '${productRow['name']}: $collected already handed over',
-            );
-          }
-        }
 
         final key =
             '${line.productId}|${line.quantityMilliunits}|${line.unitPriceMinorUnits}';
@@ -224,6 +206,7 @@ class SqfliteSaleRepository implements SaleRepository {
               : snapshotCostByProduct[line.productId],
         });
       }
+      await _refuseEditingHandledGoods(txn, oldItems, newItemMaps);
       final total = subtotal - discount;
       if (edit.newPayments.total != total) {
         throw Exception('Sale totals do not match the line items or payment.');
@@ -287,13 +270,13 @@ class SqfliteSaleRepository implements SaleRepository {
 
       final movementIds = <String>[];
       final posting = StockPosting();
-      for (final entry in {
-        ...oldBaseByProduct,
-        for (final e in newBaseByProduct.entries)
-          e.key: (newBaseByProduct[e.key] ?? 0),
-      }.entries) {
-        final productId = entry.key;
-        final delta = entry.value - (oldBaseByProduct[productId] ?? 0);
+      for (final productId in {
+        ...oldBaseByProduct.keys,
+        ...newBaseByProduct.keys,
+      }) {
+        final delta =
+            (newBaseByProduct[productId] ?? 0) -
+            (oldBaseByProduct[productId] ?? 0);
         if (delta == 0) continue;
         final storeId = storeByProduct[productId] ?? fallbackStoreId;
         if (storeId == null) continue;
@@ -350,7 +333,9 @@ class SqfliteSaleRepository implements SaleRepository {
             );
           }
         }
-        final movementId = const Uuid().v4();
+        // The same id the server gives this movement, so a sync pull matches
+        // the two instead of counting the edit twice.
+        final movementId = '$revisionId:edit:$storeId:$productId';
         movementIds.add(movementId);
         await txn.insert('stock_movements', {
           'id': movementId,
@@ -398,7 +383,7 @@ class SqfliteSaleRepository implements SaleRepository {
       for (final old in oldItems) {
         final id = old['id'] as String;
         if (keepIds.contains(id)) continue;
-        await txn.delete('sale_items', where: 'id = ?', whereArgs: [id]);
+        await removeSaleLine(txn, id);
       }
       await txn.delete(
         'sale_payments',
@@ -519,6 +504,86 @@ class SqfliteSaleRepository implements SaleRepository {
         },
       );
     });
+  }
+
+  /// Deletes a line an edit dropped. Its deduction stays in the ledger as a
+  /// plain ADJUSTMENT_OUT of the sale, so the edit's return balances it and a
+  /// void never restores it a second time.
+  static Future<void> removeSaleLine(
+    DatabaseExecutor txn,
+    String saleItemId,
+  ) async {
+    final open = await txn.query(
+      'inventory_sync_conflicts',
+      columns: ['id'],
+      where: 'sale_item_id = ?',
+      whereArgs: [saleItemId],
+      limit: 1,
+    );
+    if (open.isNotEmpty) {
+      throw Exception(
+        'This item had a stock conflict, so it can not be removed. '
+        'Void the sale instead.',
+      );
+    }
+    await txn.update(
+      'stock_movements',
+      {'sale_item_id': null, 'kind': 'ADJUSTMENT_OUT'},
+      where: "sale_item_id = ? AND kind = 'SALE_DEDUCTION'",
+      whereArgs: [saleItemId],
+    );
+    await txn.delete('sale_items', where: 'id = ?', whereArgs: [saleItemId]);
+  }
+
+  /// Goods of a collect-later line that were handed over, cancelled or sent to
+  /// the warehouse can never be edited away.
+  Future<void> _refuseEditingHandledGoods(
+    Transaction txn,
+    List<Map<String, Object?>> oldItems,
+    List<Map<String, dynamic>> newItems,
+  ) async {
+    final newBaseById = {
+      for (final item in newItems)
+        item['id'] as String: CollectLaterMath.lineOutMilliunits(
+          billingQuantityMilliunits:
+              item['billing_quantity_milliunits'] as int?,
+          unitFactorMilliunits: item['unit_factor_milliunits'] as int?,
+        ),
+    };
+    for (final item in oldItems) {
+      final id = item['id'] as String;
+      final base = newBaseById[id] ?? 0;
+      final usedRows = await txn.rawQuery(
+        'SELECT COALESCE(SUM(quantity_milliunits), 0) AS qty '
+        'FROM sale_pickups WHERE sale_item_id = ?',
+        [id],
+      );
+      final used = (usedRows.first['qty'] as num).toInt();
+      if (base < used) {
+        throw Exception(
+          '${item['product_name_snapshot']}: '
+          '${MoneyUtils.milliunitsToString(used)} already handed over or cancelled.',
+        );
+      }
+      final waitingRows = await txn.rawQuery(
+        'SELECT COALESCE(SUM(pi.pickup_milliunits '
+        '- pi.pickup_milliunits * MIN(pi.taken_qty, pi.requested_qty) '
+        '/ pi.requested_qty), 0) AS qty '
+        'FROM picklist_items pi JOIN picklists p ON p.id = pi.picklist_id '
+        'WHERE pi.sale_item_id = ? AND pi.deleted_at IS NULL '
+        'AND p.deleted_at IS NULL AND pi.pickup_milliunits > 0 '
+        'AND pi.requested_qty > 0',
+        [id],
+      );
+      final atWarehouse = (waitingRows.first['qty'] as num).toInt();
+      if (atWarehouse > 0 && base < used + atWarehouse) {
+        throw Exception(
+          '${item['product_name_snapshot']}: '
+          '${MoneyUtils.milliunitsToString(atWarehouse)} is at the warehouse. '
+          'Cancel it in Pickups first.',
+        );
+      }
+    }
   }
 
   /// Shared with the atomic swap path. The caller owns the transaction, so
@@ -1429,6 +1494,42 @@ class SqfliteSaleRepository implements SaleRepository {
       whereArgs: [saleId],
       orderBy: 'rowid ASC',
     );
+    // Edits moved stock after the original deductions. Their net per store and
+    // product is what the void still owes (+) or already got back (-).
+    final editNet = <(String, String), int>{};
+    for (final row in await txn.rawQuery(
+      'SELECT store_id, product_id, SUM(CASE '
+      "WHEN kind = 'ADJUSTMENT_IN' THEN -quantity_milliunits "
+      'ELSE quantity_milliunits END) AS qty '
+      'FROM stock_movements WHERE sale_id = ? AND sale_item_id IS NULL '
+      "AND kind IN ('ADJUSTMENT_IN', 'ADJUSTMENT_OUT') "
+      "AND status <> 'REJECTED' GROUP BY store_id, product_id",
+      [saleId],
+    )) {
+      editNet[(row['store_id'] as String, row['product_id'] as String)] =
+          (row['qty'] as num).toInt();
+    }
+    Future<void> postEditReversal(
+      (String, String) key,
+      int net,
+      int? costMm,
+    ) => txn.insert('stock_movements', {
+      'id': 'void-edit:$saleId:${key.$1}:${key.$2}',
+      'sale_id': saleId,
+      'kind': net > 0 ? 'ADJUSTMENT_IN' : 'ADJUSTMENT_OUT',
+      'store_id': key.$1,
+      'product_id': key.$2,
+      'quantity_milliunits': net.abs(),
+      'unit_cost_mm': costMm,
+      'occurred_at': now,
+      'created_at': now,
+      'created_by': actorId,
+    });
+    final alreadyBack = {
+      for (final e in editNet.entries)
+        if (e.value < 0) e.key: -e.value,
+    };
+
     for (final deduction in deductions) {
       final itemId = deduction['sale_item_id'] as String;
       final restored = await txn.query(
@@ -1455,6 +1556,11 @@ class SqfliteSaleRepository implements SaleRepository {
       if (quantity > deductedQuantity) quantity = deductedQuantity;
       if (quantity <= 0) continue;
       final productId = deduction['product_id'] as String;
+      final key = (deduction['store_id'] as String, productId);
+      final back = alreadyBack[key] ?? 0;
+      final skipped = back < quantity ? back : quantity;
+      if (skipped > 0) alreadyBack[key] = back - skipped;
+      final returning = quantity - skipped;
 
       // Restocked units come back at the cost snapshot frozen on the sale
       // line. A NULL snapshot (pre-v45 rows, unknown cost) leaves the
@@ -1470,13 +1576,13 @@ class SqfliteSaleRepository implements SaleRepository {
           ? null
           : (lineRows.first['unit_cost_mm'] as num?)?.toInt();
       var movementCostMm = await _productAvgCostMm(txn, productId);
-      if (snapshotCost != null) {
+      if (snapshotCost != null && returning > 0) {
         final onHandBefore = await _totalOnHandMilliunits(txn, productId);
         final avgBefore = await _productAvgCostMm(txn, productId);
         final newAvg = CostMath.newAverage(
           onHandBefore,
           avgBefore,
-          quantity,
+          returning,
           snapshotCost,
         );
         await txn.update(
@@ -1499,7 +1605,7 @@ class SqfliteSaleRepository implements SaleRepository {
           LIMIT 1
         )
         ''',
-        [quantity, now, deduction['store_id'], deduction['product_id']],
+        [returning, now, deduction['store_id'], deduction['product_id']],
       );
       if (updated != 1) {
         throw Exception(
@@ -1519,6 +1625,54 @@ class SqfliteSaleRepository implements SaleRepository {
         'created_at': now,
         'created_by': actorId,
       });
+    }
+
+    for (final entry in editNet.entries) {
+      final (storeId, productId) = entry.key;
+      if (entry.value < 0) {
+        final out = -entry.value - (alreadyBack[entry.key] ?? 0);
+        if (out > 0) await postEditReversal(entry.key, -out, null);
+        continue;
+      }
+      if (entry.value == 0) continue;
+      final lineRows = await txn.query(
+        'sale_items',
+        columns: ['unit_cost_mm'],
+        where: 'sale_id = ? AND product_id = ?',
+        whereArgs: [saleId, productId],
+        limit: 1,
+      );
+      final snapshotCost = lineRows.isEmpty
+          ? null
+          : (lineRows.first['unit_cost_mm'] as num?)?.toInt();
+      final avgBefore = await _productAvgCostMm(txn, productId);
+      if (snapshotCost != null) {
+        await txn.update(
+          'products',
+          {
+            'avg_cost_mm': CostMath.newAverage(
+              await _totalOnHandMilliunits(txn, productId),
+              avgBefore,
+              entry.value,
+              snapshotCost,
+            ),
+          },
+          where: 'id = ?',
+          whereArgs: [productId],
+        );
+      }
+      final updated = await txn.rawUpdate(
+        'UPDATE store_inventory '
+        'SET on_hand_milliunits = on_hand_milliunits + ?, updated_at = ? '
+        'WHERE store_id = ? AND product_id = ? AND deleted_at IS NULL',
+        [entry.value, now, storeId, productId],
+      );
+      if (updated != 1) {
+        throw Exception(
+          'The original stock row is missing; void was rolled back.',
+        );
+      }
+      await postEditReversal(entry.key, entry.value, snapshotCost ?? avgBefore);
     }
   }
 

@@ -51,9 +51,9 @@ DECLARE
   v_total_h     bigint;
   v_a_row       jsonb;
   v_old_q       bigint;
-  v_old_val     bigint;
+  v_old_val     numeric;
   v_new_q       bigint := 0;
-  v_new_val     bigint := 0;
+  v_new_val     numeric := 0;
   v_h2          bigint;
   v_new_avg     bigint;
   v_new_c_mm    bigint;
@@ -191,10 +191,10 @@ BEGIN
     ELSE
       v_factor := NULL;
       FOR v_wp IN 0 .. v_n_packs - 1 LOOP
-        IF v_packs->v_wp->>'label' = v_line->>'unit' THEN
+        IF v_packs->v_wp->>'unit' = v_line->>'unit' THEN
           -- Pack index v_wp (0-based, biggest first) is Dart unit index
-          -- v_wp + 1 = SQL chain element (v_n_packs + 1 - v_wp).
-          v_factor := v_factors[v_n_packs + 1 - v_wp];
+          -- v_wp + 1 = SQL chain element (v_n_packs - v_wp).
+          v_factor := v_factors[v_n_packs - v_wp];
         END IF;
       END LOOP;
     END IF;
@@ -244,7 +244,7 @@ BEGIN
     SELECT product_id, store_id, SUM(smallest)::bigint AS delta
     FROM moves
     GROUP BY product_id, store_id
-    HAVING SUM(smallest) <> 0
+    -- A zero delta still counts: a changed cost moves the average.
     ORDER BY product_id, store_id
   LOOP
     -- Step 2: an edit that would make stock negative is BLOCKED.
@@ -288,6 +288,9 @@ BEGIN
     -- Step 3: one movement per touched product+store; the deltas apply
     -- through the shared poster with source_kind 'PURCHASE_EDIT', which is
     -- NOT cost-bearing (the average is recomputed explicitly in step 4).
+    IF v_touch.delta = 0 THEN
+      CONTINUE;
+    END IF;
     v_mv_index := v_mv_index + 1;
     v_movements := v_movements || jsonb_build_object(
       'id', v_rev_id || ':' || v_mv_index,
@@ -402,8 +405,15 @@ BEGIN
     v_avg_a := (v_a_row->>'avg_a')::bigint;
     v_total_h := (v_a_row->>'total_h')::bigint;
     -- Per-product new-line aggregates (the loop totals above are global).
-    SELECT COALESCE(SUM((n.value->>'quantity_milliunits')::bigint
-                        * (n.value->>'unit_cost_minor_units')::bigint), 0),
+    -- Values are avg_cost_mm times smallest-unit milliunits, like the app:
+    -- each line's cost is first brought to 1/1000 cent per smallest unit.
+    SELECT COALESCE(SUM(FLOOR((n.value->>'unit_cost_minor_units')::numeric
+                              * 1000000
+                              / (n.value->>'unit_factor_milliunits')::bigint
+                              + 0.5)
+                        * ((n.value->>'quantity_milliunits')::bigint
+                           * (n.value->>'unit_factor_milliunits')::bigint
+                           / 1000)), 0),
            COALESCE(SUM((n.value->>'quantity_milliunits')::bigint
                         * (n.value->>'unit_factor_milliunits')::bigint / 1000), 0)
       INTO v_new_val, v_new_q
@@ -418,8 +428,11 @@ BEGIN
       v_old_q := v_old_q + (v_line->>'quantity_milliunits')::bigint
                  * (v_line->>'unit_factor_milliunits')::bigint
                  / 1000;
-      v_old_val := v_old_val + (v_line->>'quantity_milliunits')::bigint
-                   * (v_line->>'unit_cost_minor_units')::bigint;
+      v_old_val := v_old_val
+        + FLOOR((v_line->>'unit_cost_minor_units')::numeric * 1000000
+                / (v_line->>'unit_factor_milliunits')::bigint + 0.5)
+          * ((v_line->>'quantity_milliunits')::bigint
+             * (v_line->>'unit_factor_milliunits')::bigint / 1000);
     END LOOP;
     v_h2 := v_total_h - v_old_q + v_new_q;
     v_new_avg := v_avg_a;
@@ -4014,3 +4027,1005 @@ REVOKE ALL ON FUNCTION public.pos_credit_customer_balances(uuid)
   FROM PUBLIC, "anon", "authenticated";
 GRANT EXECUTE ON FUNCTION public.pos_credit_customer_balances(uuid)
   TO "service_role", "postgres";
+
+-- ===========================================================================
+-- Sale edits: 20270120000000 lost stock when an edit removed or added a
+-- product, merged two lines of one product sent without ids, and read every
+-- unit from the web as the smallest one.
+-- ===========================================================================
+CREATE OR REPLACE FUNCTION public.pos_sale_edit_apply_core(
+  p_customer uuid,
+  p_user text,
+  p_payload jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+DECLARE
+  v_sale_id text := p_payload->>'sale_id';
+  v_revision_id text := COALESCE(p_payload->>'revision_id', gen_random_uuid()::text);
+  v_sale public.sales%ROWTYPE;
+  v_edit_count integer;
+  v_revision_no integer;
+  v_expected integer;
+  v_kind text;
+  v_note text := NULLIF(p_payload->>'note', '');
+  v_lines jsonb;
+  v_payments_in jsonb;
+  v_old_items jsonb;
+  v_old_payments jsonb;
+  v_line jsonb;
+  v_product record;
+  v_old_item jsonb;
+  v_old_cash bigint := 0;
+  v_old_bank bigint := 0;
+  v_old_loan bigint := 0;
+  v_new_cash bigint := 0;
+  v_new_bank bigint := 0;
+  v_new_loan bigint := 0;
+  v_subtotal bigint := 0;
+  v_discount bigint;
+  v_total bigint;
+  v_factor bigint;
+  v_qty bigint;
+  v_unit_label text;
+  v_base bigint;
+  v_line_total bigint;
+  v_store text;
+  v_fallback_store text;
+  v_old_id text;
+  v_item_id text;
+  v_new_items jsonb := '[]'::jsonb;
+  v_new_payments jsonb := '[]'::jsonb;
+  v_old_base_by_product jsonb := '{}'::jsonb;
+  v_new_base_by_product jsonb := '{}'::jsonb;
+  v_store_by_product jsonb := '{}'::jsonb;
+  v_cost_by_product jsonb := '{}'::jsonb;
+  v_factors bigint[];
+  v_unit_index int;
+  v_kept_ids text[] := '{}';
+  v_dropped_ids text[];
+  v_used bigint;
+  v_at_warehouse bigint;
+  v_before jsonb;
+  v_after jsonb;
+  v_changes jsonb := '[]'::jsonb;
+  v_change_id text;
+  v_delta bigint;
+  v_op_payload jsonb;
+  v_movements jsonb := '[]'::jsonb;
+  v_mv jsonb;
+  v_product_key text;
+  v_cost_mm bigint;
+  v_op_id text;
+  v_has_stock_store boolean := false;
+  v_payment_method text;
+  v_change_created timestamptz := now();
+BEGIN
+  IF v_sale_id IS NULL OR btrim(v_sale_id) = '' THEN
+    RAISE EXCEPTION 'Sale edit payload is missing its sale id.';
+  END IF;
+
+  SELECT * INTO v_sale
+    FROM public.sales
+   WHERE customer_id = p_customer AND id = v_sale_id
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Sale not found';
+  END IF;
+  IF v_sale.status = 'VOIDED' THEN
+    RAISE EXCEPTION 'A voided sale cannot be edited.';
+  END IF;
+  IF v_sale.status <> 'COMPLETED' THEN
+    RAISE EXCEPTION 'Only a completed sale can be edited.';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.void_requests
+     WHERE customer_id = p_customer AND sale_id = v_sale_id AND status = 'PENDING'
+  ) THEN
+    RAISE EXCEPTION 'A void request is already pending for this sale.';
+  END IF;
+
+  v_edit_count := v_sale.edit_count;
+
+  -- Idempotent replay, tenant-scoped. A replay wins over the
+  -- stale-revision refusal: the edit already landed, so re-sending it
+  -- changes nothing.
+  IF EXISTS (
+    SELECT 1 FROM public.sale_revisions
+     WHERE customer_id = p_customer AND id = v_revision_id
+  ) THEN
+    RETURN jsonb_build_object('ok', true, 'revision_id', v_revision_id, 'replayed', true);
+  END IF;
+
+  v_revision_no := COALESCE((p_payload->>'revision_no')::int, v_edit_count + 1);
+  v_expected := COALESCE(
+    (p_payload->>'expected_revision')::int, v_revision_no - 1);
+  IF v_expected <> v_edit_count THEN
+    RAISE EXCEPTION 'This sale was changed on another device. Open it again.';
+  END IF;
+
+  v_kind := COALESCE(p_payload->>'kind', 'ITEMS');
+  v_lines := COALESCE(p_payload->'after_json'->'lines', p_payload->'lines');
+  v_payments_in := COALESCE(p_payload->'after_json'->'payments', p_payload->'payments');
+  IF v_lines IS NULL OR jsonb_typeof(v_lines) <> 'array'
+     OR jsonb_array_length(v_lines) = 0 THEN
+    RAISE EXCEPTION 'Sale edit payload has no line items.';
+  END IF;
+  IF v_payments_in IS NULL OR jsonb_typeof(v_payments_in) <> 'array' THEN
+    RAISE EXCEPTION 'Sale edit payload has no payments.';
+  END IF;
+
+  -- Old state, product-keyed quantities and stores, and what has already
+  -- been handed over for collect-later sales.
+  SELECT COALESCE(jsonb_agg(to_jsonb(si) ORDER BY si.id), '[]'::jsonb)
+    INTO v_old_items
+    FROM public.sale_items si
+   WHERE si.customer_id = p_customer AND si.sale_id = v_sale_id;
+  SELECT COALESCE(jsonb_agg(to_jsonb(sp) ORDER BY sp.created_at, sp.id), '[]'::jsonb)
+    INTO v_old_payments
+    FROM public.sale_payments sp
+   WHERE sp.customer_id = p_customer AND sp.sale_id = v_sale_id;
+
+  -- Old money. A sale without sale_payments rows (legacy header tender)
+  -- carries its whole total under the header's method, exactly like the
+  -- drawer functions' COALESCE fallback.
+  SELECT COALESCE(SUM(amount_minor_units) FILTER (WHERE method = 'CASH'), 0),
+         COALESCE(SUM(amount_minor_units) FILTER (WHERE method = 'BANK'), 0),
+         COALESCE(SUM(amount_minor_units) FILTER (WHERE method = 'LOAN'), 0)
+    INTO v_old_cash, v_old_bank, v_old_loan
+    FROM public.sale_payments
+   WHERE customer_id = p_customer AND sale_id = v_sale_id;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.sale_payments
+     WHERE customer_id = p_customer AND sale_id = v_sale_id
+  ) THEN
+    v_old_cash := CASE WHEN v_sale.payment_method = 'CASH'
+                  THEN v_sale.total_minor_units ELSE 0 END;
+    v_old_bank := CASE WHEN v_sale.payment_method = 'BANK'
+                  THEN v_sale.total_minor_units ELSE 0 END;
+    v_old_loan := CASE WHEN v_sale.payment_method = 'LOAN'
+                  THEN v_sale.total_minor_units ELSE 0 END;
+  END IF;
+
+  FOR v_old_item IN SELECT * FROM jsonb_array_elements(v_old_items) LOOP
+    v_product_key := v_old_item->>'product_id';
+    v_old_base_by_product := jsonb_set(
+      v_old_base_by_product, ARRAY[v_product_key],
+      to_jsonb(COALESCE((v_old_base_by_product->>v_product_key)::bigint, 0)
+        + ((COALESCE(v_old_item->>'billing_quantity_milliunits', '0')::bigint
+            * COALESCE(v_old_item->>'unit_factor_milliunits', '1000')::bigint + 500) / 1000)));
+    IF v_store_by_product->v_product_key IS NULL
+       AND NULLIF(v_old_item->>'stock_store_id', '') IS NOT NULL THEN
+      v_store_by_product := jsonb_set(
+        v_store_by_product, ARRAY[v_product_key],
+        to_jsonb(v_old_item->>'stock_store_id'));
+    END IF;
+    IF v_cost_by_product->v_product_key IS NULL THEN
+      v_cost_by_product := jsonb_set(
+        v_cost_by_product, ARRAY[v_product_key],
+        to_jsonb(v_old_item->>'unit_cost_mm'));
+    END IF;
+  END LOOP;
+  SELECT NULLIF(oi.value->>'stock_store_id', '') INTO v_fallback_store
+    FROM jsonb_array_elements(v_old_items) WITH ORDINALITY AS oi(value, ord)
+   WHERE NULLIF(oi.value->>'stock_store_id', '') IS NOT NULL
+   ORDER BY oi.ord LIMIT 1;
+
+  -- Old lines the payload names itself; the matching below leaves them alone.
+  SELECT COALESCE(array_agg(l.value->>'id'), '{}') INTO v_kept_ids
+    FROM jsonb_array_elements(v_lines) AS l(value)
+   WHERE NULLIF(l.value->>'id', '') IS NOT NULL;
+
+  -- Recompute every figure from the payload's lines. Client totals are
+  -- never trusted: they are rebuilt here and checked against the payments.
+  FOR v_line IN SELECT * FROM jsonb_array_elements(v_lines) LOOP
+    IF jsonb_typeof(v_line) <> 'object' THEN
+      RAISE EXCEPTION 'Sale edit payload has an invalid line item.';
+    END IF;
+    v_qty := COALESCE(
+      NULLIF(v_line->>'billing_quantity_milliunits', '')::bigint,
+      NULLIF(v_line->>'quantity_milliunits', '')::bigint);
+    IF v_qty IS NULL OR v_qty <= 0 THEN
+      RAISE EXCEPTION 'Sale edit line quantity must be positive.';
+    END IF;
+
+    SELECT id, name, unit, pack_units_json, avg_cost_mm INTO v_product
+      FROM public.pos_products
+     WHERE customer_id = p_customer AND id = v_line->>'product_id';
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'A line item is not valid.';
+    END IF;
+
+    -- A till sends the billed unit's factor, the web only its index
+    -- (0 = the biggest unit, 1..n = pack_units_json in order). Each gives the
+    -- other through the product's chain, which runs smallest to biggest.
+    v_factors := COALESCE(
+      public.pos_product_unit_factors(p_customer, v_product.id), ARRAY[1000::bigint]);
+    v_factor := NULLIF(v_line->>'unit_factor_milliunits', '')::bigint;
+    v_unit_index := NULLIF(v_line->>'unit_index', '')::int;
+    IF v_unit_index IS NULL AND v_factor IS NOT NULL THEN
+      v_unit_index := cardinality(v_factors)
+        - array_position(v_factors, v_factor);
+    END IF;
+    v_unit_index := LEAST(
+      GREATEST(COALESCE(v_unit_index, 0), 0), cardinality(v_factors) - 1);
+    v_factor := COALESCE(
+      v_factor, v_factors[cardinality(v_factors) - v_unit_index]);
+    v_base := (v_qty * v_factor + 500) / 1000;
+
+    -- R3-G3: quantity_text is the billed quantity with its unit ("12
+    -- kuntal"), the same text a normal sale stores.
+    v_unit_label := btrim(COALESCE(CASE WHEN v_unit_index = 0
+      THEN v_product.unit
+      ELSE v_product.pack_units_json::jsonb -> (v_unit_index - 1) ->> 'unit'
+      END, ''));
+
+    -- Keep line identity stable so the original deduction's stock movement
+    -- stays attached (stock_movements.sale_item_id is an FK). A till names
+    -- its lines; the web does not, so those take an old line of the same
+    -- product that no other new line has: the unchanged one first.
+    v_old_id := NULL;
+    v_item_id := NULLIF(v_line->>'id', '');
+    IF v_item_id IS NOT NULL THEN
+      SELECT oi.value->>'id' INTO v_old_id
+        FROM jsonb_array_elements(v_old_items) AS oi(value)
+       WHERE oi.value->>'id' = v_item_id
+         AND oi.value->>'product_id' = v_product.id;
+      IF v_old_id IS NULL AND EXISTS (
+        SELECT 1 FROM public.sale_items si
+         WHERE si.customer_id = p_customer AND si.id = v_item_id
+      ) THEN
+        RAISE EXCEPTION 'A line item is not valid.';
+      END IF;
+    ELSE
+      SELECT oi.value->>'id' INTO v_old_id
+        FROM jsonb_array_elements(v_old_items) WITH ORDINALITY AS oi(value, ord)
+       WHERE oi.value->>'product_id' = v_product.id
+         AND oi.value->>'id' <> ALL (v_kept_ids)
+       ORDER BY (oi.value->>'unit_factor_milliunits' = v_factor::text) DESC,
+                (oi.value->>'billing_quantity_milliunits' = v_qty::text) DESC,
+                oi.ord
+       LIMIT 1;
+      v_item_id := COALESCE(v_old_id, gen_random_uuid()::text);
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM jsonb_array_elements(v_new_items) AS ni(value)
+       WHERE ni.value->>'id' = v_item_id
+    ) THEN
+      RAISE EXCEPTION 'Sale edit payload repeats a line item.';
+    END IF;
+    v_kept_ids := v_kept_ids || v_item_id;
+
+    -- Goods handed over, cancelled or sent to the warehouse can never be
+    -- edited away (dropped lines are checked below).
+    SELECT COALESCE(SUM(pk.quantity_milliunits), 0) INTO v_used
+      FROM public.sale_pickups pk
+     WHERE pk.customer_id = p_customer AND pk.sale_item_id = v_old_id;
+    IF v_base < v_used THEN
+      RAISE EXCEPTION '%: % already handed over or cancelled.',
+        v_product.name, trim_scale(v_used::numeric / 1000);
+    END IF;
+    SELECT COALESCE(SUM(pi.pickup_milliunits - pi.pickup_milliunits
+             * LEAST(pi.taken_qty, pi.requested_qty) / pi.requested_qty), 0)
+      INTO v_at_warehouse
+      FROM public.picklist_items pi
+      JOIN public.picklists p
+        ON p.customer_id = pi.customer_id AND p.id = pi.picklist_id
+     WHERE pi.customer_id = p_customer AND pi.sale_item_id = v_old_id
+       AND pi.deleted_at IS NULL AND p.deleted_at IS NULL
+       AND pi.pickup_milliunits > 0 AND pi.requested_qty > 0;
+    IF v_at_warehouse > 0 AND v_base < v_used + v_at_warehouse THEN
+      RAISE EXCEPTION '%: % is at the warehouse. Cancel it in Pickups first.',
+        v_product.name, trim_scale(v_at_warehouse::numeric / 1000);
+    END IF;
+
+    v_store := COALESCE(
+      NULLIF(v_line->>'stock_store_id', ''),
+      v_store_by_product->>v_product.id,
+      v_fallback_store);
+    IF v_store IS NOT NULL THEN
+      v_has_stock_store := true;
+      -- An added product moves stock in the store its line names.
+      IF v_store_by_product->>v_product.id IS NULL THEN
+        v_store_by_product := jsonb_set(
+          v_store_by_product, ARRAY[v_product.id], to_jsonb(v_store));
+      END IF;
+    END IF;
+
+    v_line_total := (
+      v_qty * COALESCE(
+        NULLIF(v_line->>'unit_price_snapshot_minor_units', '')::bigint,
+        NULLIF(v_line->>'unit_price_minor_units', '')::bigint, 0) + 500) / 1000;
+    IF v_line_total < 0 THEN
+      RAISE EXCEPTION 'Sale edit line price cannot be negative.';
+    END IF;
+    v_subtotal := v_subtotal + v_line_total;
+    v_new_base_by_product := jsonb_set(
+      v_new_base_by_product, ARRAY[v_product.id],
+      to_jsonb(COALESCE((v_new_base_by_product->>v_product.id)::bigint, 0) + v_base));
+
+    v_new_items := v_new_items || jsonb_build_object(
+      'id', v_item_id,
+      'sale_id', v_sale_id,
+      'product_id', v_product.id,
+      'stock_store_id', v_store,
+      'product_name_snapshot', v_product.name,
+      'unit_price_snapshot_minor_units', COALESCE(
+        NULLIF(v_line->>'unit_price_snapshot_minor_units', '')::bigint,
+        NULLIF(v_line->>'unit_price_minor_units', '')::bigint, 0),
+      'quantity_text', trim_scale(v_qty::numeric / 1000)::text
+        || CASE WHEN v_unit_label = '' THEN ''
+                ELSE ' ' || v_unit_label END,
+      'billing_quantity_milliunits', v_qty,
+      'unit_factor_milliunits', v_factor,
+      'line_discount_minor_units', 0,
+      'line_total_minor_units', v_line_total,
+      'notes', NULLIF(v_line->>'notes', ''),
+      'unit_cost_mm', CASE WHEN v_old_id IS NULL
+        THEN v_product.avg_cost_mm
+        ELSE (v_cost_by_product->>v_product.id)::bigint END);
+  END LOOP;
+
+  v_discount := COALESCE(v_sale.discount_minor_units, 0);
+  v_total := v_subtotal - v_discount;
+
+  FOR v_line IN SELECT * FROM jsonb_array_elements(v_payments_in) LOOP
+    IF upper(COALESCE(v_line->>'method', '')) = 'CASH' THEN
+      v_new_cash := v_new_cash + COALESCE((v_line->>'amount_minor_units')::bigint, 0);
+    ELSIF upper(COALESCE(v_line->>'method', '')) = 'BANK' THEN
+      v_new_bank := v_new_bank + COALESCE((v_line->>'amount_minor_units')::bigint, 0);
+    ELSIF upper(COALESCE(v_line->>'method', '')) = 'LOAN' THEN
+      v_new_loan := v_new_loan + COALESCE((v_line->>'amount_minor_units')::bigint, 0);
+    ELSE
+      RAISE EXCEPTION 'Sale edit payment method is invalid.';
+    END IF;
+  END LOOP;
+  IF v_new_cash < 0 OR v_new_bank < 0 OR v_new_loan < 0 THEN
+    RAISE EXCEPTION 'Sale payments cannot be negative.';
+  END IF;
+  IF v_new_cash + v_new_bank + v_new_loan <> v_total THEN
+    RAISE EXCEPTION 'Sale totals do not match the line items or payment.';
+  END IF;
+  IF v_new_loan > 0 THEN
+    -- The server's sales.customer_id is the tenant; the debtor is
+    -- credit_customer_id (text), like the sale-create path.
+    IF COALESCE(NULLIF(btrim(v_sale.credit_customer_id), ''), 'walk-in')
+       = 'walk-in' OR NOT EXISTS (
+      SELECT 1 FROM public.pos_customers pc
+       WHERE pc.customer_id = p_customer
+         AND pc.id = v_sale.credit_customer_id
+         AND pc.deleted_at IS NULL
+    ) THEN
+      RAISE EXCEPTION 'Pick a saved customer to leave money on credit.';
+    END IF;
+  END IF;
+
+  SELECT COALESCE(array_agg(oi.value->>'id'), '{}') INTO v_dropped_ids
+    FROM jsonb_array_elements(v_old_items) AS oi(value)
+   WHERE NOT EXISTS (
+     SELECT 1 FROM jsonb_array_elements(v_new_items) AS ni(value)
+      WHERE ni.value->>'id' = oi.value->>'id');
+  IF EXISTS (
+    SELECT 1 FROM public.sale_pickups pk
+     WHERE pk.customer_id = p_customer
+       AND pk.sale_item_id = ANY (v_dropped_ids)
+  ) THEN
+    RAISE EXCEPTION 'This item was already handed over or cancelled.';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.picklist_items pi
+      JOIN public.picklists p
+        ON p.customer_id = pi.customer_id AND p.id = pi.picklist_id
+     WHERE pi.customer_id = p_customer
+       AND pi.sale_item_id = ANY (v_dropped_ids)
+       AND pi.deleted_at IS NULL AND p.deleted_at IS NULL
+       AND pi.pickup_milliunits > 0
+  ) THEN
+    RAISE EXCEPTION 'This item is at the warehouse. Cancel it in Pickups first.';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.inventory_sync_conflicts c
+     WHERE c.customer_id = p_customer
+       AND c.sale_item_id = ANY (v_dropped_ids)
+  ) THEN
+    RAISE EXCEPTION 'This item had a stock conflict, so it can not be removed. Void the sale instead.';
+  END IF;
+
+  -- Stock difference through the shared stock poster: one ADJUSTMENT per
+  -- (store, product) whose base quantity changed. Returns go back at the
+  -- cost they left at (the SALE_EDIT source kind is cost-bearing in
+  -- pos_apply_stock_operation); a larger deduction refuses below zero.
+  FOR v_product_key IN
+    SELECT jsonb_object_keys(v_old_base_by_product || v_new_base_by_product)
+  LOOP
+    v_delta := COALESCE((v_new_base_by_product->>v_product_key)::bigint, 0)
+             - COALESCE((v_old_base_by_product->>v_product_key)::bigint, 0);
+    IF v_delta = 0 THEN
+      CONTINUE;
+    END IF;
+    v_store := COALESCE(
+      v_store_by_product->>v_product_key, v_fallback_store);
+    IF v_store IS NULL THEN
+      CONTINUE;
+    END IF;
+    v_cost_mm := (v_cost_by_product->>v_product_key)::bigint;
+    v_movements := v_movements || jsonb_build_object(
+      'id', v_revision_id || ':edit:' || v_store || ':' || v_product_key,
+      'operation_id', v_revision_id,
+      'kind', CASE WHEN v_delta > 0 THEN 'ADJUSTMENT_OUT' ELSE 'ADJUSTMENT_IN' END,
+      'store_id', v_store,
+      'product_id', v_product_key,
+      'quantity_milliunits', abs(v_delta),
+      'occurred_at', v_sale.created_at,
+      'created_at', v_change_created,
+      'unit_cost_mm', CASE WHEN v_delta < 0 AND v_cost_mm IS NOT NULL
+        THEN to_jsonb(v_cost_mm) ELSE NULL END);
+  END LOOP;
+
+  IF v_has_stock_store AND (jsonb_array_length(v_movements) > 0
+      OR cardinality(v_dropped_ids) > 0) THEN
+    v_op_payload := jsonb_build_object(
+      'stock_operation', jsonb_build_object(
+        'kind', 'ADJUSTMENT',
+        'status', 'POSTED',
+        'store_id', COALESCE(v_fallback_store, v_movements->0->>'store_id'),
+        'notes', 'Sale edit revision ' || v_revision_id,
+        'source_kind', 'SALE_EDIT',
+        'source_id', v_revision_id,
+        'created_by', p_user,
+        'created_at', v_change_created,
+        'posted_at', v_change_created),
+      'stocktake_lines', '[]'::jsonb,
+      'stock_movements', v_movements);
+    PERFORM public.pos_apply_stock_operation(
+      p_customer, v_revision_id, v_op_payload, p_user);
+  END IF;
+
+  -- Rewrite the sale's lines and payments. Upsert by id (never delete a
+  -- line a stock movement still references) and tombstone only the lines
+  -- the new set dropped. Unchanged ids survive untouched.
+  FOR v_line IN SELECT * FROM jsonb_array_elements(v_new_items) LOOP
+    INSERT INTO public.sale_items (
+      id, customer_id, sale_id, product_id, product_name_snapshot,
+      unit_price_snapshot_minor_units, quantity_text,
+      billing_quantity_milliunits, unit_factor_milliunits,
+      line_discount_minor_units, line_total_minor_units, notes,
+      stock_store_id, unit_cost_mm, received_at)
+    VALUES (
+      v_line->>'id', p_customer, v_sale_id, v_line->>'product_id',
+      COALESCE(v_line->>'product_name_snapshot', ''),
+      COALESCE((v_line->>'unit_price_snapshot_minor_units')::bigint, 0),
+      COALESCE(v_line->>'quantity_text', '0'),
+      (v_line->>'billing_quantity_milliunits')::bigint,
+      COALESCE((v_line->>'unit_factor_milliunits')::bigint, 1000),
+      0,
+      COALESCE((v_line->>'line_total_minor_units')::bigint, 0),
+      NULLIF(v_line->>'notes', ''),
+      NULLIF(v_line->>'stock_store_id', ''),
+      (v_line->>'unit_cost_mm')::bigint,
+      now())
+    ON CONFLICT (customer_id, id) DO UPDATE SET
+      product_id = EXCLUDED.product_id,
+      product_name_snapshot = EXCLUDED.product_name_snapshot,
+      unit_price_snapshot_minor_units = EXCLUDED.unit_price_snapshot_minor_units,
+      quantity_text = EXCLUDED.quantity_text,
+      billing_quantity_milliunits = EXCLUDED.billing_quantity_milliunits,
+      unit_factor_milliunits = EXCLUDED.unit_factor_milliunits,
+      line_discount_minor_units = EXCLUDED.line_discount_minor_units,
+      line_total_minor_units = EXCLUDED.line_total_minor_units,
+      notes = EXCLUDED.notes,
+      stock_store_id = EXCLUDED.stock_store_id,
+      unit_cost_mm = EXCLUDED.unit_cost_mm;
+  END LOOP;
+  -- A dropped line's deduction stays in the ledger as a plain ADJUSTMENT_OUT
+  -- of this edit, so the edit's return balances it and a void never restores
+  -- it a second time.
+  UPDATE public.stock_movements
+     SET kind = 'ADJUSTMENT_OUT', sale_item_id = NULL,
+         operation_id = v_revision_id
+   WHERE customer_id = p_customer AND kind = 'SALE_DEDUCTION'
+     AND sale_item_id = ANY (v_dropped_ids);
+  UPDATE public.picklist_items
+     SET sale_item_id = NULL
+   WHERE customer_id = p_customer AND sale_item_id = ANY (v_dropped_ids);
+  DELETE FROM public.sale_items si
+   WHERE si.customer_id = p_customer AND si.sale_id = v_sale_id
+     AND NOT EXISTS (
+       SELECT 1 FROM jsonb_array_elements(v_new_items) nl
+        WHERE nl->>'id' = si.id);
+
+  DELETE FROM public.sale_payments
+   WHERE customer_id = p_customer AND sale_id = v_sale_id;
+  FOR v_line IN SELECT * FROM jsonb_array_elements(v_payments_in) LOOP
+    IF COALESCE((v_line->>'amount_minor_units')::bigint, 0) <= 0 THEN
+      CONTINUE;
+    END IF;
+    INSERT INTO public.sale_payments (
+      id, customer_id, sale_id, method, amount_minor_units,
+      created_at, received_at)
+    VALUES (
+      gen_random_uuid()::text, p_customer, v_sale_id,
+      upper(v_line->>'method'),
+      (v_line->>'amount_minor_units')::bigint,
+      v_change_created, now());
+  END LOOP;
+
+  v_payment_method := CASE
+    WHEN v_new_loan > 0 AND v_new_cash = 0 AND v_new_bank = 0 THEN 'LOAN'
+    WHEN v_new_cash > 0 AND v_new_bank > 0 THEN 'MIXED'
+    WHEN v_new_bank > 0 THEN 'BANK'
+    ELSE 'CASH'
+  END;
+
+  v_before := jsonb_build_object(
+    'lines', v_old_items,
+    'payments', v_old_payments,
+    'totals', jsonb_build_object(
+      'subtotal', v_sale.subtotal_minor_units,
+      'discount', v_sale.discount_minor_units,
+      'total', v_sale.total_minor_units));
+  v_after := jsonb_build_object(
+    'lines', v_new_items,
+    'payments', (
+      SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.method), '[]'::jsonb)
+        FROM public.sale_payments p
+       WHERE p.customer_id = p_customer AND p.sale_id = v_sale_id),
+    'totals', jsonb_build_object(
+      'subtotal', v_subtotal, 'discount', v_discount, 'total', v_total));
+
+  -- One payment-change row per changed method, dated now.
+  FOR v_line IN SELECT * FROM jsonb_array_elements(
+      jsonb_build_array(
+        jsonb_build_object('method', 'CASH', 'delta', v_new_cash - v_old_cash),
+        jsonb_build_object('method', 'BANK', 'delta', v_new_bank - v_old_bank),
+        jsonb_build_object('method', 'LOAN', 'delta', v_new_loan - v_old_loan))) LOOP
+    v_delta := (v_line->>'delta')::bigint;
+    IF v_delta = 0 THEN
+      CONTINUE;
+    END IF;
+    v_change_id := gen_random_uuid()::text;
+    v_changes := v_changes || jsonb_build_object(
+      'id', v_change_id, 'method', v_line->>'method', 'delta', v_delta);
+    INSERT INTO public.sale_payment_changes (
+      id, customer_id, sale_id, revision_id, method, delta_minor_units,
+      created_at, user_id, received_at)
+    VALUES (
+      v_change_id, p_customer, v_sale_id, v_revision_id,
+      v_line->>'method', v_delta, v_change_created, p_user, now());
+  END LOOP;
+
+  INSERT INTO public.sale_revisions (
+    id, customer_id, sale_id, revision_no, edited_by, edited_at, kind,
+    before_json, after_json, note, received_at)
+  VALUES (
+    v_revision_id, p_customer, v_sale_id, v_revision_no, p_user,
+    v_change_created, v_kind, v_before, v_after, v_note, now());
+
+  UPDATE public.sales
+     SET edited_at = v_change_created,
+         edit_count = v_revision_no,
+         subtotal_minor_units = v_subtotal,
+         total_minor_units = v_total,
+         amount_paid_minor_units = v_total,
+         change_minor_units = 0,
+         payment_method = v_payment_method
+   WHERE customer_id = p_customer AND id = v_sale_id;
+
+  INSERT INTO public.pos_audit_logs (id, customer_id, user_id, action, details, created_at)
+  VALUES (
+    gen_random_uuid(), p_customer, p_user, 'SALE_EDITED',
+    'Sale ' || v_sale_id || ' revision ' || v_revision_no || ' (' || v_kind || ').',
+    v_change_created);
+
+  RETURN jsonb_build_object('ok', true, 'revision_id', v_revision_id);
+END;
+$function$;
+
+-- ===========================================================================
+-- Voiding an edited sale. Each line's first deduction is restored as before;
+-- this returns (or takes back) what the edits moved since, once.
+-- ===========================================================================
+CREATE OR REPLACE FUNCTION public.pos_void_edit_stock(
+  p_customer uuid,
+  p_user     text,
+  p_sale_id  text
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_op_id text := 'void-edit:' || p_sale_id;
+  v_now timestamptz := now();
+  v_row record;
+  v_movements jsonb := '[]'::jsonb;
+  v_store text;
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM public.stock_operations
+     WHERE customer_id = p_customer AND id = v_op_id
+  ) THEN
+    RETURN;
+  END IF;
+  FOR v_row IN
+    SELECT m.store_id, m.product_id,
+           SUM(CASE WHEN m.kind = 'ADJUSTMENT_IN' THEN -m.quantity_milliunits
+                    ELSE m.quantity_milliunits END)::bigint AS net,
+           (SELECT si.unit_cost_mm FROM public.sale_items si
+             WHERE si.customer_id = p_customer AND si.sale_id = p_sale_id
+               AND si.product_id = m.product_id
+             ORDER BY si.id LIMIT 1) AS cost_mm
+      FROM public.stock_movements m
+      JOIN public.stock_operations o
+        ON o.customer_id = m.customer_id AND o.id = m.operation_id
+      JOIN public.sale_revisions r
+        ON r.customer_id = o.customer_id AND r.id = o.source_id
+     WHERE m.customer_id = p_customer AND o.source_kind = 'SALE_EDIT'
+       AND r.sale_id = p_sale_id AND m.status = 'APPLIED'
+     GROUP BY m.store_id, m.product_id
+     ORDER BY m.product_id, m.store_id
+  LOOP
+    IF v_row.net = 0 THEN
+      CONTINUE;
+    END IF;
+    v_store := COALESCE(v_store, v_row.store_id);
+    IF v_row.net < 0 AND v_row.cost_mm IS NOT NULL THEN
+      -- The line restoration averaged in goods the edit had already returned;
+      -- take them out of the average again at the same cost.
+      UPDATE public.pos_products pp
+         SET avg_cost_mm = ROUND((pp.avg_cost_mm::numeric * h.total
+               + v_row.cost_mm::numeric * v_row.net) / (h.total + v_row.net)),
+             received_at = v_now
+        FROM (SELECT SUM(on_hand_milliunits) AS total
+                FROM public.store_inventory
+               WHERE customer_id = p_customer
+                 AND product_id = v_row.product_id
+                 AND deleted_at IS NULL) h
+       WHERE pp.customer_id = p_customer AND pp.id = v_row.product_id
+         AND h.total + v_row.net > 0
+         AND pp.avg_cost_mm::numeric * h.total
+             + v_row.cost_mm::numeric * v_row.net > 0;
+    END IF;
+    v_movements := v_movements || jsonb_build_object(
+      'id', v_op_id || ':' || v_row.store_id || ':' || v_row.product_id,
+      'operation_id', v_op_id,
+      'kind', CASE WHEN v_row.net > 0
+                   THEN 'ADJUSTMENT_IN' ELSE 'ADJUSTMENT_OUT' END,
+      'store_id', v_row.store_id,
+      'product_id', v_row.product_id,
+      'quantity_milliunits', abs(v_row.net),
+      'occurred_at', v_now,
+      'created_at', v_now,
+      'unit_cost_mm', CASE WHEN v_row.net > 0 THEN v_row.cost_mm END);
+  END LOOP;
+  IF jsonb_array_length(v_movements) = 0 THEN
+    RETURN;
+  END IF;
+  PERFORM public.pos_apply_stock_operation(
+    p_customer, v_op_id,
+    jsonb_build_object(
+      'stock_operation', jsonb_build_object(
+        'kind', 'ADJUSTMENT',
+        'status', 'POSTED',
+        'store_id', v_store,
+        'notes', 'Void of edited sale ' || p_sale_id,
+        'source_kind', 'SALE_EDIT',
+        'source_id', v_op_id,
+        'created_by', p_user,
+        'created_at', v_now,
+        'posted_at', v_now),
+      'stocktake_lines', '[]'::jsonb,
+      'stock_movements', v_movements),
+    p_user);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.pos_void_edit_stock(uuid, text, text)
+  FROM PUBLIC, "anon", "authenticated";
+GRANT EXECUTE ON FUNCTION public.pos_void_edit_stock(uuid, text, text)
+  TO "service_role", "postgres";
+
+-- The restoration itself, in the two base functions only: a line an edit
+-- added never had a deduction of its own, so there is nothing to restore (and
+-- no stock conflict to record).
+CREATE OR REPLACE FUNCTION public.pos_void_sale_credit_base(
+  p_customer uuid,
+  p_user     text,
+  p_sale_id  text,
+  p_reason   text
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  line record;
+BEGIN
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963));
+  PERFORM public.pos_void_sale_inventory_base(
+    p_customer, p_user, p_sale_id, p_reason);
+
+  FOR line IN
+    SELECT si.id FROM public.sale_items si
+    JOIN public.sales s ON s.customer_id = si.customer_id AND s.id = si.sale_id
+    WHERE si.customer_id = p_customer AND si.sale_id = p_sale_id
+      AND (s.edit_count = 0 OR EXISTS (
+        SELECT 1 FROM public.stock_movements m
+        WHERE m.customer_id = si.customer_id AND m.sale_item_id = si.id
+          AND m.kind = 'SALE_DEDUCTION'))
+    ORDER BY si.id
+  LOOP
+    PERFORM public.pos_apply_stock_movement(
+      p_customer, p_sale_id, line.id, 'VOID_RESTORATION', p_user, now());
+  END LOOP;
+  PERFORM public.pos_void_edit_stock(p_customer, p_user, p_sale_id);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pos_approve_void_credit_base(
+  p_customer   uuid,
+  p_user       text,
+  p_request_id text
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_sale_id text;
+  line record;
+BEGIN
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963));
+  PERFORM public.pos_approve_void_inventory_base(
+    p_customer, p_user, p_request_id);
+
+  SELECT sale_id INTO v_sale_id
+    FROM public.void_requests
+    WHERE customer_id = p_customer AND id = p_request_id;
+  FOR line IN
+    SELECT si.id FROM public.sale_items si
+    JOIN public.sales s ON s.customer_id = si.customer_id AND s.id = si.sale_id
+    WHERE si.customer_id = p_customer AND si.sale_id = v_sale_id
+      AND (s.edit_count = 0 OR EXISTS (
+        SELECT 1 FROM public.stock_movements m
+        WHERE m.customer_id = si.customer_id AND m.sale_item_id = si.id
+          AND m.kind = 'SALE_DEDUCTION'))
+    ORDER BY si.id
+  LOOP
+    PERFORM public.pos_apply_stock_movement(
+      p_customer, v_sale_id, line.id, 'VOID_RESTORATION', p_user, now());
+  END LOOP;
+  PERFORM public.pos_void_edit_stock(p_customer, p_user, v_sale_id);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pos_void_sale(
+  p_customer uuid,
+  p_user     text,
+  p_sale_id  text,
+  p_reason   text
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963));
+
+  -- Owner decision 2026-12-13: what the customer already repaid beyond the
+  -- debt that survives this void is refunded (the owner confirmed it on the
+  -- till or in the browser before calling).
+  PERFORM public.pos_refund_for_void(p_customer, p_user, p_sale_id);
+
+  PERFORM public.pos_void_sale_credit_base(
+    p_customer, p_user, p_sale_id, p_reason);
+
+  -- PK-02: the warehouse must not pick a voided sale.
+  PERFORM public.pos_cancel_sale_picklists(p_customer, p_sale_id, p_user);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pos_approve_void(
+  p_customer   uuid,
+  p_user       text,
+  p_request_id text
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_sale_id text;
+BEGIN
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_customer::text, 741852963));
+
+  SELECT r.sale_id INTO v_sale_id
+  FROM public.void_requests r
+  WHERE r.customer_id = p_customer AND r.id = p_request_id;
+
+  -- Owner decision 2026-12-13: what the customer already repaid beyond the
+  -- debt that survives this void is refunded (the owner confirmed it on the
+  -- till or in the browser before calling).
+  PERFORM public.pos_refund_for_void(p_customer, p_user, v_sale_id);
+
+  PERFORM public.pos_approve_void_credit_base(
+    p_customer, p_user, p_request_id);
+
+  -- PK-02: the warehouse must not pick a voided sale.
+  PERFORM public.pos_cancel_sale_picklists(p_customer, v_sale_id, p_user);
+END;
+$$;
+
+-- Take-now rows of one line are checked together, not one by one.
+CREATE OR REPLACE FUNCTION public.pos_create_sale(
+  p_customer           uuid,
+  p_cashier            text,
+  p_device             text,
+  p_shift_id           text,
+  p_receipt            text,
+  p_items              jsonb,
+  p_payment            text,
+  p_discount           bigint,
+  p_amount_paid        bigint,
+  p_customer_name      text,
+  p_sale_id            text,
+  p_payments           jsonb,
+  p_credit_customer_id text,
+  p_collect_later      boolean,
+  p_initial_pickups    jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_result jsonb;
+  v_sale_id text;
+  pickup jsonb;
+  v_item_id text;
+  v_qty bigint;
+  v_line_qty bigint;
+BEGIN
+  v_result := public.pos_create_sale(
+    p_customer, p_cashier, p_device, p_shift_id, p_receipt, p_items,
+    p_payment, p_discount, p_amount_paid, p_customer_name, p_sale_id,
+    p_payments, p_credit_customer_id);
+  v_sale_id := v_result->>'id';
+  IF NOT p_collect_later OR COALESCE((v_result->>'duplicate')::boolean, false) THEN
+    RETURN v_result;
+  END IF;
+
+  UPDATE public.sales
+  SET collect_later = true
+  WHERE customer_id = p_customer AND id = v_sale_id;
+
+  IF p_initial_pickups IS NULL OR jsonb_typeof(p_initial_pickups) <> 'array' THEN
+    RETURN v_result;
+  END IF;
+  FOR pickup IN SELECT * FROM jsonb_array_elements(p_initial_pickups) LOOP
+    v_item_id := pickup->>'sale_item_id';
+    v_qty := COALESCE((pickup->>'quantity_milliunits')::bigint, 0);
+    IF v_qty <= 0 OR v_item_id IS NULL OR v_item_id = '' THEN
+      RAISE EXCEPTION 'Initial pickup needs a line and positive quantity.';
+    END IF;
+    -- Both sides are smallest-unit milliunits: the pickup quantity the
+    -- caller sent and the line's full billed quantity converted the same
+    -- way CollectLaterMath.lineOutMilliunits does.
+    SELECT public.pos_billed_to_smallest(
+        si.billing_quantity_milliunits, si.unit_factor_milliunits)
+      INTO v_line_qty
+    FROM public.sale_items si
+    WHERE si.customer_id = p_customer AND si.id = v_item_id
+      AND si.sale_id = v_sale_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Initial pickup references another sale line.';
+    END IF;
+    IF v_qty + (
+      SELECT COALESCE(SUM(pk.quantity_milliunits), 0)
+        FROM public.sale_pickups pk
+       WHERE pk.customer_id = p_customer AND pk.sale_item_id = v_item_id
+    ) > v_line_qty THEN
+      RAISE EXCEPTION 'Take now exceeds the sale line quantity.';
+    END IF;
+    INSERT INTO public.sale_pickups
+      (customer_id, id, sale_id, sale_item_id, kind, quantity_milliunits,
+       refund_minor_units, created_by, created_at, note, received_at)
+    VALUES (
+      p_customer,
+      -- The till's own row id travels in the payload so the cloud row and
+      -- the pulled copy are the same row: a device that already wrote this
+      -- pickup never sees a second one arrive.
+      COALESCE(NULLIF(pickup->>'id', ''), gen_random_uuid()::text),
+      v_sale_id, v_item_id, 'PICKUP',
+      v_qty, 0, p_cashier,
+      COALESCE(NULLIF(pickup->>'created_at', '')::timestamptz, now()),
+      NULLIF(pickup->>'note', ''), now());
+  END LOOP;
+  RETURN v_result;
+END;
+$$;
+
+-- pack_units_json names its units 'unit'; 'label' never matched, so a
+-- configured pack price was ignored.
+CREATE OR REPLACE FUNCTION public.pos_bulk_line_price(
+  p_customer     uuid,
+  p_pos_customer text,
+  p_product      text,
+  p_unit_label   text,
+  p_unit_factor  bigint
+)
+RETURNS bigint
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+DECLARE
+  v_product     public.pos_products%ROWTYPE;
+  v_factors     bigint[];
+  v_biggest     bigint;
+  v_factor      bigint;
+  v_cust_price  bigint;
+  v_packs       jsonb;
+  v_n_packs     int := 0;
+  v_pack_price  bigint;
+  i             int;
+BEGIN
+  SELECT * INTO v_product FROM public.pos_products
+  WHERE customer_id = p_customer AND id = p_product;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'INVENTORY_DEPENDENCY_MISSING: product has not landed yet.';
+  END IF;
+  v_factors := public.pos_product_unit_factors(p_customer, p_product);
+  v_biggest := v_factors[COALESCE(array_length(v_factors, 1), 1)];
+  v_factor := COALESCE(NULLIF(p_unit_factor, 0), v_biggest);
+
+  SELECT price_minor_units INTO v_cust_price
+  FROM public.bulk_customer_prices
+  WHERE customer_id = p_customer AND pos_customer_id = p_pos_customer
+    AND product_id = p_product AND deleted_at IS NULL;
+
+  IF v_cust_price IS NOT NULL THEN
+    -- The customer's fixed price is per BIGGEST unit; smaller units scale
+    -- through the chain (round half up), the biggest unit is exact.
+    IF v_factor = v_biggest THEN
+      RETURN v_cust_price;
+    END IF;
+    RETURN FLOOR((v_cust_price::numeric * v_factor * 2 + v_biggest)
+                 / (v_biggest * 2));
+  END IF;
+
+  v_packs := NULLIF(v_product.pack_units_json, '')::jsonb;
+  IF v_packs IS NOT NULL AND jsonb_typeof(v_packs) = 'array' THEN
+    v_n_packs := jsonb_array_length(v_packs);
+  END IF;
+  IF v_factor = v_biggest THEN
+    RETURN v_product.selling_price_minor_units;
+  END IF;
+  -- The pack unit's configured price for this label, when one exists.
+  FOR i IN 0 .. v_n_packs - 1 LOOP
+    IF v_packs->i->>'unit' = p_unit_label
+       AND jsonb_typeof(v_packs->i->'price_minor_units') = 'number' THEN
+      RETURN (v_packs->i->>'price_minor_units')::bigint;
+    END IF;
+  END LOOP;
+  IF v_biggest <= 0 THEN
+    RETURN 0;
+  END IF;
+  RETURN FLOOR((v_product.selling_price_minor_units::numeric * v_factor * 2
+                + v_biggest) / (v_biggest * 2));
+END;
+$function$;

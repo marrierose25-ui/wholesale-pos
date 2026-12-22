@@ -21,26 +21,3 @@ InputDecoration purchasingInputDecoration(String hint) => InputDecoration(
         borderSide: BorderSide(color: AppDesign.accent),
       ),
     );
-
-/// Card container matching the inventory list rows.
-class PurchasingCard extends StatelessWidget {
-  final Widget child;
-  final VoidCallback? onTap;
-  const PurchasingCard({super.key, required this.child, this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final card = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: AppDesign.card,
-        borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-        border: Border.all(color: AppDesign.stroke),
-        boxShadow: AppDesign.cardShadow(),
-      ),
-      child: child,
-    );
-    if (onTap == null) return card;
-    return Pressable(onTap: onTap, child: card);
-  }
-}

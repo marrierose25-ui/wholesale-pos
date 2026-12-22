@@ -7,16 +7,16 @@ import 'package:pos_core/inventory.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/theme/app_design.dart';
-import 'purchasing_common.dart';
 import '../../core/utils/date_formatter.dart';
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
+import 'package:wholesale_pos_app/core/pickers/pickers.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// New Purchase — the single-screen direct-purchase form behind the
 /// Purchased tab's "+" button.
 ///
-/// One page replaces the old three-step flow: receiving store, item rows
-/// (product / quantity / unit price / live total), payment method, notes
+/// The same page as the POS cart: receiving store and note, the items table
+/// (unit / quantity / unit price / live total) filled from the search row,
 /// and the grand total, then a single atomic post through
 /// [DirectPurchaseRepository.createPurchase]. The durable-intent recovery
 /// check runs on open exactly like the old flow so an interrupted purchase
@@ -54,7 +54,9 @@ class NewPurchaseScreen extends StatefulWidget {
 
 /// One editable purchase line: product pick + quantity + unit price.
 class _PurchaseLine {
-  Product? product;
+  _PurchaseLine(this.product);
+
+  final Product product;
 
   /// Index into the product's unit chain the quantity/price are quoted
   /// in: 0 is the biggest unit, 1..n the configured smaller units.
@@ -62,25 +64,20 @@ class _PurchaseLine {
   final TextEditingController quantity = TextEditingController();
   final TextEditingController price = TextEditingController();
   final FocusNode quantityFocus = FocusNode();
-  final FocusNode priceFocus = FocusNode();
 
   /// True once the cashier types into the price field: auto-fill never
   /// overwrites a hand-entered price.
   bool priceEdited = false;
 
-  /// Last purchase cost per ONE smallest unit (cost_mm) fetched for the
-  /// current [product]; null means "no history" (or not fetched yet) and
+  /// Last purchase cost per ONE smallest unit (cost_mm) fetched for
+  /// [product]; null means "no history" (or not fetched yet) and
   /// the bought price is the fallback.
   int? costMmPerSmallestUnit;
-
-  String? get productId => product?.id;
-  String get unit => product?.unit ?? '';
 
   void dispose() {
     quantity.dispose();
     price.dispose();
     quantityFocus.dispose();
-    priceFocus.dispose();
   }
 }
 
@@ -113,9 +110,13 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
   List<Product> _products = const [];
   List<Store> _stores = const [];
 
-  final List<_PurchaseLine> _lines = [_PurchaseLine()];
+  /// Stock by product id, for the "in this store" line; null until read.
+  Map<String, InventoryItem>? _stock;
+
+  final List<_PurchaseLine> _lines = [];
   Store? _store;
   final _notesController = TextEditingController();
+  final _searchFocus = FocusNode();
   String? _purchaseId;
   bool _busy = false;
   String? _error;
@@ -131,6 +132,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
   void initState() {
     super.initState();
     _loadCatalogues();
+    _loadStock();
     // An edit rewrites an existing purchase through editPurchase — there is
     // no new durable intent to recover.
     if (!_editing) _recoverPending();
@@ -142,6 +144,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       line.dispose();
     }
     _notesController.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -167,10 +170,21 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     }
   }
 
+  /// Only information: without it the rows show the item code instead.
+  Future<void> _loadStock() async {
+    try {
+      final items = await widget.inventoryRepository.getInventory();
+      if (!mounted) return;
+      setState(() => _stock = {for (final i in items) i.product.id: i});
+    } catch (_) {
+      // The purchase itself does not depend on it.
+    }
+  }
+
   /// G1 edit mode: prefill the store, notes and item rows from the purchase
   /// being corrected. Each line's billed unit is resolved back to its
-  /// chain index; a line whose product left the catalogue is dropped (the
-  /// repository refuses the edit for unknown products anyway).
+  /// chain index. A line whose product is switched off blocks the edit:
+  /// leaving it out would save as a removal and take its stock out.
   void _prefillEditing() {
     final editing = widget.editing!;
     final store = _stores.where((s) => s.id == editing.storeId).firstOrNull;
@@ -178,9 +192,18 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     final prefilled = <_PurchaseLine>[];
     for (final line in editing.lines) {
       final product = byId[line.productId];
-      if (product == null) continue;
-      final row = _PurchaseLine()
-        ..product = product
+      if (product == null) {
+        for (final row in prefilled) {
+          row.dispose();
+        }
+        setState(
+          () => _loadError =
+              '${line.productName} is switched off, so this purchase can not '
+              'be edited. Turn the item on again first.',
+        );
+        return;
+      }
+      final row = _PurchaseLine(product)
         ..quantity.text = MoneyUtils.milliunitsToString(line.quantityMilliunits)
         ..price.text = MoneyUtils.minorUnitsToString(line.unitCostMinorUnits)
         ..priceEdited = true;
@@ -196,14 +219,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     setState(() {
       _store = store ?? _stores.firstOrNull;
       _notesController.text = (editing.notes ?? '').trim();
-      if (prefilled.isNotEmpty) {
-        for (final l in _lines) {
-          l.dispose();
-        }
-        _lines
-          ..clear()
-          ..addAll(prefilled);
-      }
+      _lines.addAll(prefilled);
     });
   }
 
@@ -360,16 +376,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     final lines = <_ReviewLine>[];
     String? invalidReason;
     for (final row in _lines) {
-      final touched = row.product != null ||
-          row.quantity.text.trim().isNotEmpty ||
-          row.price.text.trim().isNotEmpty;
-      if (!touched) continue;
       void fail(String reason) => invalidReason ??= reason;
-      final product = row.product;
-      if (product == null) {
-        fail('Select a product on every row.');
-        continue;
-      }
       final qty = MoneyUtils.stringToMilliunits(row.quantity.text.trim());
       if (qty == null || qty <= 0) {
         fail('Enter a quantity greater than zero.');
@@ -391,7 +398,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
           quantityMilliunits: qty,
           unitCostMinorUnits: price,
           unitFactorMilliunits:
-              product.unitFactorMilliunitsAt(row.billedUnitIndex),
+              row.product.unitFactorMilliunitsAt(row.billedUnitIndex),
           totalMinorUnits: total,
         ),
       );
@@ -400,14 +407,6 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       invalidReason = 'Add at least one item.';
     }
     return (lines: lines, invalidReason: invalidReason);
-  }
-
-  int get _grandTotal {
-    var sum = 0;
-    for (final l in _review.lines) {
-      sum += l.totalMinorUnits;
-    }
-    return sum;
   }
 
   bool get _canPost {
@@ -443,7 +442,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
           lines: [
             for (final l in review.lines)
               DirectPurchaseLineInput(
-                productId: l.row.productId!,
+                productId: l.row.product.id,
                 quantityMilliunits: l.quantityMilliunits,
                 unitCostMinorUnits: l.unitCostMinorUnits,
                 unitFactorMilliunits: l.unitFactorMilliunits,
@@ -474,7 +473,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
         lines: [
           for (final l in review.lines)
             DirectPurchaseLineInput(
-              productId: l.row.productId!,
+              productId: l.row.product.id,
               // Quantity and unit price are quoted in the unit the
               // operator picked on the row; `unitFactorMilliunits`
               // snapshots that unit's conversion so the repository can
@@ -518,36 +517,31 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
   }
 
   // ------------------------------------------------------------------
-  // Build
+  // Build — the POS cart layout: store card, items table with the search
+  // row last, right-hand summary, phone bottom bar.
   // ------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
     if (_recoveryFailed) return _recoveryErrorScaffold();
     return Scaffold(
-      backgroundColor: AppDesign.bg,
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _header(),
-            Expanded(child: _body()),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _header() {
-    return SizedBox(
-      width: double.infinity,
-      child: AppTopBar(
-        title: _editing ? 'Edit purchase' : 'New Purchase',
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: _editing ? 'Edit purchase' : 'New purchase',
         onBack: () {
           if (_busy) return;
           Navigator.of(context).maybePop();
         },
+        actions: [
+          TopBarPill(
+            icon: CupertinoIcons.calendar,
+            label: formatAddisDate(
+              widget.editing?.purchasedAt ?? DateTime.now(),
+            ),
+          ),
+        ],
       ),
+      body: AppBackground(child: _body()),
     );
   }
 
@@ -563,15 +557,12 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Could not load products and stores.\n$_loadError',
+                _loadError!,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: AppDesign.danger, fontSize: 13),
+                style: TextStyle(color: AppDesign.amountRed, fontSize: 13),
               ),
-              const SizedBox(height: 16),
-              GlowButton(
-                label: 'Retry',
-                height: 44,
-                expanded: false,
+              const SizedBox(height: 12),
+              TextButton(
                 onPressed: () {
                   setState(() {
                     _loading = true;
@@ -579,90 +570,53 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
                   });
                   _loadCatalogues();
                 },
+                child: const Text('Retry'),
               ),
             ],
           ),
         ),
       );
     }
+    final empty = _stores.isEmpty
+        ? 'No stores yet — add one from Inventory first.'
+        : _products.isEmpty
+        ? 'No active products in the catalogue yet.'
+        : null;
+    if (empty != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            empty,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppDesign.textMuted, fontSize: 14),
+          ),
+        ),
+      );
+    }
     final review = _review;
-    final hint = review.invalidReason ??
-        (_store == null ? 'Select a receiving store.' : null);
-    final count = review.lines.length;
+    final hint = _canPost || _busy
+        ? null
+        : review.invalidReason ??
+              (_store == null ? 'Choose the receiving store.' : null);
+    final total = review.lines.fold<int>(0, (s, l) => s + l.totalMinorUnits);
+    final count = _lines.length;
+    Widget note(String text, Color color) => Text(
+      text,
+      style: TextStyle(
+        color: color,
+        fontSize: 12,
+        fontFamily: AppDesign.fontBody,
+      ),
+    );
     return EditorLayout(
       main: [
-        KitCard(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          child: LayoutBuilder(
-            builder: (context, c) {
-              final notes = Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _sectionLabel('Notes (optional)'),
-                  TextField(
-                    key: const ValueKey('purchase_notes'),
-                    controller: _notesController,
-                    maxLines: 1,
-                    style: TextStyle(color: AppDesign.textHi, fontSize: 14),
-                    decoration: purchasingInputDecoration('e.g. invoice ref'),
-                  ),
-                ],
-              );
-              final date = Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _sectionLabel('Date'),
-                  Container(
-                    height: 46,
-                    alignment: Alignment.centerLeft,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: AppDesign.cardSoft,
-                      borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-                    ),
-                    child: Text(
-                      formatAddisDate(DateTime.now()),
-                      style: TextStyle(color: AppDesign.textHi, fontSize: 14),
-                    ),
-                  ),
-                ],
-              );
-              if (c.maxWidth < 640) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _storeSection(),
-                    const SizedBox(height: 12),
-                    notes,
-                  ],
-                );
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 3, child: _storeSection()),
-                  const SizedBox(width: 12),
-                  Expanded(flex: 2, child: date),
-                  const SizedBox(width: 12),
-                  Expanded(flex: 3, child: notes),
-                ],
-              );
-            },
-          ),
-        ),
-        KitCard(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          child: _itemsSection(),
-        ),
+        _topCard(),
+        _itemsCard(),
         // Phone users do not get the side summary card, so the reason the
         // post button is disabled must live in the main column too.
-        if (hint != null && !_canPost)
-          Text(hint, style: TextStyle(color: AppDesign.textLo, fontSize: 12)),
-        if (_error != null)
-          Text(
-            _error!,
-            style: TextStyle(color: AppDesign.danger, fontSize: 13),
-          ),
+        if (hint != null) note(hint, AppDesign.amountAmber),
+        if (_error != null) note(_error!, AppDesign.amountRed),
       ],
       side: [
         KitCard(
@@ -670,468 +624,169 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               SummaryRow('Items', '$count'),
-              const SizedBox(height: 10),
+              SummaryRow('Items total', formatMoney(total), bold: true),
+              const KitDivider(),
               SummaryRow(
                 'Total',
-                MoneyUtils.formatBr(_grandTotal),
-                tone: SummaryTone.green,
+                MoneyUtils.formatBr(total),
                 big: true,
+                tone: SummaryTone.green,
               ),
-              if (hint != null && !_canPost) ...[
-                const SizedBox(height: 10),
-                Text(
-                  hint,
-                  style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-                ),
+              if (hint != null) ...[
+                const SizedBox(height: 6),
+                note(hint, AppDesign.amountAmber),
               ],
-              const SizedBox(height: 14),
-              _postButton(),
             ],
           ),
         ),
+        _postButton(big: true),
+        if (!_editing)
+          BusyButton(
+            label: 'Clear purchase',
+            style: BusyButtonStyle.outline,
+            onPressed: _lines.isEmpty || _busy ? null : _confirmClear,
+          ),
       ],
       bottomBar: EditorBottomBar(
-        caption: '$count item${count == 1 ? '' : 's'}',
-        value: MoneyUtils.formatBr(_grandTotal),
+        caption: '$count ${count == 1 ? 'item' : 'items'}',
+        value: MoneyUtils.formatBr(total),
         button: _postButton(),
       ),
     );
   }
 
-  Widget _postButton() => BusyButton(
+  Widget _postButton({bool big = false}) => BusyButton(
     key: const ValueKey('purchase_post'),
     label: _editing ? 'Save changes' : 'Post purchase',
-    big: true,
+    big: big,
     onPressed: _canPost ? _post : null,
   );
 
-  Widget _sectionLabel(String text) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: AppDesign.textLo,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
-
-  // -- Receiving store -------------------------------------------------
-
-  Widget _storeSection() {
-    final store = _store;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _sectionLabel('Receiving Store'),
-        if (_stores.isEmpty)
-          PurchasingCard(
-            child: Row(
-              children: [
-                Icon(
-                  CupertinoIcons.house,
-                  size: 18,
-                  color: AppDesign.textFaint,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'No stores yet — add one from Inventory first.',
-                    style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-                  ),
-                ),
-              ],
-            ),
-          )
-        else
-          Builder(
-            builder: (anchorContext) => Pressable(
-              onTap: _busy ? null : () => _pickStore(anchorContext),
-              child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
-              decoration: BoxDecoration(
-                color: AppDesign.card,
-                borderRadius: BorderRadius.circular(AppDesign.radiusCard),
-                border: Border.all(color: AppDesign.stroke),
-                boxShadow: AppDesign.cardShadow(),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    CupertinoIcons.house,
-                    size: 18,
-                    color: store == null ? AppDesign.textFaint : AppDesign.accent,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      store?.name ?? 'Select Store',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: store == null
-                            ? AppDesign.textFaint
-                            : AppDesign.textHi,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    CupertinoIcons.chevron_down,
-                    size: 14,
-                    color: AppDesign.textLo,
-                  ),
-                ],
-              ),
-            ),
-            ),
-          ),
-      ],
+  Future<void> _confirmClear() async {
+    final ok = await confirmAction(
+      context,
+      title: 'Clear this purchase?',
+      confirmLabel: 'Clear purchase',
+      danger: true,
     );
-  }
-
-  Future<void> _pickStore(BuildContext anchorContext) async {
-    final picked = await showAnchoredPanel<Store>(
-      context: anchorContext,
-      panelBuilder: (context, close) => AnchoredOptionsPanel<Store>(
-        options: [
-          for (final s in _stores)
-            AnchoredOption(
-              value: s,
-              title: s.name,
-              selected: _store?.id == s.id,
-            ),
-        ],
-        close: close,
-      ),
-    );
-    if (picked == null || !mounted) return;
-    setState(() => _store = picked);
-  }
-
-  // -- Items ------------------------------------------------------------
-
-  Widget _itemsSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _sectionLabel('Items'),
-        if (_products.isEmpty)
-          PurchasingCard(
-            child: Text(
-              'No active products in the catalogue yet.',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-            ),
-          )
-        else ...[
-          // The fixed-width columns exceed narrow phones — the row block
-          // scrolls horizontally, same as the retired items step.
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _columnLabels(),
-                const SizedBox(height: 8),
-                for (var i = 0; i < _lines.length; i++) ...[
-                  _lineRow(_lines[i]),
-                  const SizedBox(height: 8),
-                ],
-              ],
-            ),
-          ),
-          _addItemButton(),
-        ],
-      ],
-    );
-  }
-
-  Widget _columnLabels() {
-    Widget label(String text, {bool center = false, bool right = false}) {
-      return SizedBox(
-        width: center || right ? null : _itemWidth,
-        child: Text(
-          text,
-          textAlign: center
-              ? TextAlign.center
-              : right
-                  ? TextAlign.right
-                  : TextAlign.left,
-          style: TextStyle(
-            color: AppDesign.textLo,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
+    if (!ok || !mounted) return;
+    final dropped = List<_PurchaseLine>.of(_lines);
+    setState(_lines.clear);
+    for (final line in dropped) {
+      line.dispose();
     }
-
-    return SizedBox(
-      height: 32,
-      child: Row(
-        children: [
-          label('Item'),
-          const SizedBox(width: _itemQtyGap),
-          SizedBox(width: _qtyWidth, child: label('Quantity', center: true)),
-          const SizedBox(width: _qtyPriceGap),
-          SizedBox(width: _priceWidth, child: label('Unit Price', right: true)),
-          const SizedBox(width: _totalGap),
-          SizedBox(width: _totalWidth, child: label('Total', right: true)),
-        ],
-      ),
-    );
   }
 
-  static const double _itemWidth = 168;
-  static const double _qtyWidth = 64;
-  static const double _priceWidth = 86;
-  static const double _totalWidth = 96;
-  static const double _fieldHeight = 32;
-  static const double _itemQtyGap = 5;
-  static const double _qtyPriceGap = 8;
-  static const double _totalGap = 22;
-  static const double _addButtonWidth = 316;
-  static const double _addButtonHeight = 36;
-  static const double _inputRadius = 10;
-  static const double _buttonRadius = 18;
-
-  int? _rowTotal(_PurchaseLine row) {
-    final product = row.product;
-    if (product == null) return null;
-    final qty = MoneyUtils.stringToMilliunits(row.quantity.text.trim());
-    final price = MoneyUtils.stringToMinorUnits(row.price.text.trim());
-    if (qty == null || qty <= 0 || price == null || price < 0) return null;
-    return MoneyUtils.tryLineTotalMinorUnits(price, qty);
-  }
-
-  Widget _lineRow(_PurchaseLine row) {
-    final total = _rowTotal(row);
-    return SizedBox(
-      height: _fieldHeight,
-      child: Row(
-        children: [
-          _itemField(row),
-          const SizedBox(width: _itemQtyGap),
-          _quantityField(row),
-          const SizedBox(width: _qtyPriceGap),
-          _priceField(row),
-          const SizedBox(width: _totalGap),
-          SizedBox(
-            width: _totalWidth,
-            child: total == null
-                ? null
-                : Text(
-                    MoneyUtils.formatBr(total),
-                    textAlign: TextAlign.right,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      height: 1.2,
-                    ),
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _fieldShell({required double width, required Widget child}) {
-    return Container(
-      width: width,
-      height: _fieldHeight,
-      decoration: BoxDecoration(
-        color: AppDesign.cardSoft,
-        borderRadius: BorderRadius.circular(_inputRadius),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      alignment: Alignment.centerLeft,
-      child: child,
-    );
-  }
-
-  Widget _itemField(_PurchaseLine row) {
-    final product = row.product;
-    final multiUnit = product != null && product.unitOptionCount > 1;
-    return _fieldShell(
-      width: _itemWidth,
-      child: Row(
-        children: [
-          Expanded(
-            child: Builder(
-              builder: (anchorContext) => Pressable(
-                onTap: _busy
-                    ? null
-                    : () => _pickProduct(row, anchorContext),
-                child: Text(
-                product == null
-                    ? 'Select Item'
-                    : multiUnit
-                        ? product.name
-                        : product.unit.isEmpty
-                            ? product.name
-                            : '${product.name} · ${product.unit}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: product == null
-                      ? AppDesign.textFaint
-                      : AppDesign.textHi,
-                  fontSize: 13,
-                  height: 1.2,
-                ),
-                ),
-              ),
+  Widget _topCard() {
+    final store = KitSelect<String>(
+      key: const Key('purchase_store_select'),
+      value: _store?.id,
+      hint: 'Choose store',
+      height: 46,
+      options: [for (final s in _stores) KitOption(s.id, s.name)],
+      onChanged: _busy
+          ? null
+          : (id) => setState(
+              () => _store = _stores.firstWhere((s) => s.id == id),
             ),
-          ),
-          if (multiUnit) ...[
-            const SizedBox(width: 6),
-            Builder(
-              builder: (anchorContext) => Pressable(
-                onTap: _busy ? null : () => _pickUnit(row, anchorContext),
-                child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: AppDesign.card,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppDesign.stroke),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      product.unitLabelAt(row.billedUnitIndex),
-                      style: TextStyle(
-                        color: AppDesign.textHi,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(width: 3),
-                    Icon(
-                      CupertinoIcons.chevron_down,
-                      size: 10,
-                      color: AppDesign.textFaint,
-                    ),
-                  ],
-                ),
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(width: 6),
-          Builder(
-            builder: (anchorContext) => Pressable(
-              onTap: _busy
-                  ? null
-                  : () => _pickProduct(row, anchorContext),
-              child: Icon(
-                CupertinoIcons.chevron_down,
-                size: 12,
-                color: AppDesign.textFaint,
-              ),
-            ),
-          ),
-        ],
-      ),
     );
-  }
-
-  Widget _quantityField(_PurchaseLine row) {
-    return _fieldShell(
-      width: _qtyWidth,
-      child: TextField(
-        controller: row.quantity,
-        focusNode: row.quantityFocus,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        textAlign: TextAlign.center,
-        textAlignVertical: TextAlignVertical.center,
-        style: TextStyle(
-          color: AppDesign.textHi,
-          fontSize: 13,
-          height: 1.2,
-        ),
-        decoration: InputDecoration.collapsed(
-          hintText: '0.0',
-          hintStyle: TextStyle(
-            color: AppDesign.textFaint,
-            fontSize: 13,
-            height: 1.2,
-          ),
-        ),
-        onChanged: (_) => setState(() {}),
-      ),
+    final notes = KitTextField(
+      fieldKey: const ValueKey('purchase_notes'),
+      controller: _notesController,
+      hint: 'e.g. invoice number',
+      height: 46,
     );
-  }
-
-  Widget _priceField(_PurchaseLine row) {
-    return _fieldShell(
-      width: _priceWidth,
-      child: TextField(
-        controller: row.price,
-        focusNode: row.priceFocus,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        textAlign: TextAlign.right,
-        textAlignVertical: TextAlignVertical.center,
-        style: TextStyle(
-          color: AppDesign.textHi,
-          fontSize: 13,
-          height: 1.2,
-        ),
-        decoration: InputDecoration.collapsed(
-          hintText: 'Price',
-          hintStyle: TextStyle(
-            color: AppDesign.textFaint,
-            fontSize: 13,
-            height: 1.2,
-          ),
-        ),
-        onChanged: (_) {
-          row.priceEdited = true;
-          setState(() {});
+    Widget labelled(String label, Widget field) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [KitLabel(label), field],
+    );
+    return KitCard(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final storeField = labelled('Receiving store', store);
+          final notesField = labelled('Note (optional)', notes);
+          if (constraints.maxWidth < 520) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [storeField, const SizedBox(height: 12), notesField],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 3, child: storeField),
+              const SizedBox(width: 14),
+              Expanded(flex: 2, child: notesField),
+            ],
+          );
         },
       ),
     );
   }
 
-  void _addLine() => setState(() => _lines.add(_PurchaseLine()));
+  // -- Items ------------------------------------------------------------
 
-  Future<void> _pickProduct(
-    _PurchaseLine row,
-    BuildContext anchorContext,
-  ) async {
-    final product = await showAnchoredPanel<Product>(
-      context: anchorContext,
-      width: 300,
-      panelBuilder: (context, close) => _ProductPickerPanel(
-        products: _products,
-        close: close,
-      ),
-    );
-    if (product == null || !mounted) return;
-    // Re-picking the product already on the row is a no-op: billed unit,
-    // price and priceEdited all stay exactly as they are.
-    if (row.product?.id == product.id) return;
+  Future<List<ItemSearchResult<Product>>> _searchItems(String query) async {
+    final q = query.toLowerCase();
+    return [
+      for (final p
+          in _products
+              .where(
+                (p) =>
+                    p.name.toLowerCase().contains(q) ||
+                    p.code.toLowerCase().contains(q),
+              )
+              .take(30))
+        ItemSearchResult(
+          value: p,
+          title: p.name,
+          subtitle: [
+            if (p.code.isNotEmpty) p.code,
+            _stockText(p) ?? p.unit,
+          ].join(' · '),
+          trailing: formatMoney(p.boughtPriceMinorUnits),
+        ),
+    ];
+  }
+
+  /// "12 kuntal in Main Store" for the receiving store, or null while no
+  /// store is chosen or the stock could not be read.
+  String? _stockText(Product product) {
+    final store = _store;
+    final stock = _stock;
+    if (store == null || stock == null) return null;
+    final onHand = stock[product.id]?.stockFor(store.id)?.onHandMilliunits ?? 0;
+    return '${product.formatStockBreakdown(onHand)} in ${store.name}';
+  }
+
+  /// Search pick: a new row on the product's biggest unit that has no row
+  /// yet, with its last purchase price; focus moves to that row's Qty cell.
+  Future<void> _addProduct(Product product) async {
+    if (_busy) return;
+    final used = {
+      for (final line in _lines)
+        if (line.product.id == product.id) line.billedUnitIndex,
+    };
+    final row = _PurchaseLine(product);
+    for (var i = 0; i < product.unitOptionCount; i++) {
+      if (!used.contains(i)) {
+        row.billedUnitIndex = i;
+        break;
+      }
+    }
     setState(() {
-      row.product = product;
-      row.billedUnitIndex = 0;
-      // A different product starts a fresh price: the cashier's typed
-      // price belonged to the old item and must not carry over.
-      row.priceEdited = false;
-      row.costMmPerSmallestUnit = null;
       _applyAutoPrice(row);
+      _lines.add(row);
     });
-    await _refreshLastCost(row, product);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _lines.contains(row)) row.quantityFocus.requestFocus();
+    });
+    await _refreshLastCost(row);
+  }
+
+  void _removeLine(_PurchaseLine row) {
+    setState(() => _lines.remove(row));
+    row.dispose();
   }
 
   /// Fills [row.price] from the last purchase cost (cost_mm per smallest
@@ -1139,8 +794,8 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
   /// product's bought price when there is no purchase history. Never
   /// overwrites a price the user typed.
   void _applyAutoPrice(_PurchaseLine row) {
+    if (row.priceEdited) return;
     final product = row.product;
-    if (product == null || row.priceEdited) return;
     final costMm = row.costMmPerSmallestUnit ??
         CostMath.costMmFromBilled(
           product.boughtPriceMinorUnits,
@@ -1154,233 +809,270 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     );
   }
 
-  /// Fetches the last purchase cost for [product] and re-fills the row.
-  /// The row may have changed while the request was in flight — apply
-  /// only when it still shows the same product.
-  Future<void> _refreshLastCost(_PurchaseLine row, Product product) async {
+  /// Fetches the last purchase cost and re-fills the row, unless the row was
+  /// removed while the request was in flight.
+  Future<void> _refreshLastCost(_PurchaseLine row) async {
     int? costMm;
     try {
       costMm = await widget.repository.lastUnitCostPerSmallestUnitMm(
-        product.id,
+        row.product.id,
       );
     } catch (_) {
       costMm = null;
     }
-    if (!mounted || row.product?.id != product.id) return;
+    if (!mounted || !_lines.contains(row)) return;
     setState(() {
       row.costMmPerSmallestUnit = costMm;
       _applyAutoPrice(row);
     });
   }
 
-  /// Unit picker for multi-unit products: the quantity and unit price on
-  /// the row are quoted per the selected unit.
-  Future<void> _pickUnit(_PurchaseLine row, BuildContext anchorContext) async {
+  int? _rowTotal(_PurchaseLine row) {
+    final qty = MoneyUtils.stringToMilliunits(row.quantity.text.trim());
+    final price = MoneyUtils.stringToMinorUnits(row.price.text.trim());
+    if (qty == null || qty <= 0 || price == null || price < 0) return null;
+    return MoneyUtils.tryLineTotalMinorUnits(price, qty);
+  }
+
+  Widget _unitSelect(_PurchaseLine row) {
     final product = row.product;
-    if (product == null || product.unitOptionCount <= 1) return;
-    final picked = await showAnchoredPanel<int>(
-      context: anchorContext,
-      width: 230,
-      panelBuilder: (context, close) => AnchoredOptionsPanel<int>(
-        options: [
-          for (var i = 0; i < product.unitOptionCount; i++)
-            AnchoredOption(
-              value: i,
-              title: product.unitLabelAt(i),
-              subtitle: i == 0
-                  ? null
-                  : '1 ${product.parentUnitLabelAt(i)} = '
+    return KitSelect<int>(
+      value: row.billedUnitIndex,
+      options: [
+        for (var i = 0; i < product.unitOptionCount; i++)
+          KitOption(
+            i,
+            product.unitLabelAt(i),
+            sub: i == 0
+                ? null
+                : '1 ${product.parentUnitLabelAt(i)} = '
                       '${MoneyUtils.milliunitsToString(product.packUnits[i - 1].factorMilliunits)} '
                       '${product.unitLabelAt(i)}',
-              selected: row.billedUnitIndex == i,
-            ),
-        ],
-        close: close,
-      ),
-    );
-    if (picked == null || !mounted) return;
-    setState(() {
-      row.billedUnitIndex = picked;
-      _applyAutoPrice(row);
-    });
-  }
-
-  Widget _addItemButton() {
-    return Pressable(
-      onTap: _busy ? null : _addLine,
-      child: Container(
-        width: _addButtonWidth,
-        height: _addButtonHeight,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(_buttonRadius),
-          border: Border.all(color: AppDesign.accent),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(CupertinoIcons.add, size: 14, color: AppDesign.accent),
-            const SizedBox(width: 8),
-            Text(
-              'Add Item',
-              style: TextStyle(
-                color: AppDesign.accent,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+      ],
+      onChanged: product.unitOptionCount <= 1 || _busy
+          ? null
+          : (i) => setState(() {
+              row.billedUnitIndex = i;
+              _applyAutoPrice(row);
+            }),
     );
   }
-}
 
-/// Searchable catalogue picker shown as a compact anchored dropdown.
-class _ProductPickerPanel extends StatefulWidget {
-  final List<Product> products;
-  final void Function(Product? product) close;
+  Widget _priceField(_PurchaseLine row) => KitTextField(
+    controller: row.price,
+    numeric: true,
+    alignRight: true,
+    onChanged: (_) => setState(() => row.priceEdited = true),
+    onSubmitted: (_) => _searchFocus.requestFocus(),
+  );
 
-  const _ProductPickerPanel({required this.products, required this.close});
-
-  @override
-  State<_ProductPickerPanel> createState() => _ProductPickerPanelState();
-}
-
-class _ProductPickerPanelState extends State<_ProductPickerPanel> {
-  final _search = TextEditingController();
-  String _query = '';
-
-  @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
-  }
-
-  List<Product> get _filtered {
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return widget.products;
-    return widget.products
-        .where(
-          (p) =>
-              p.name.toLowerCase().contains(q) ||
-              p.code.toLowerCase().contains(q),
-        )
-        .toList();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final results = _filtered;
-    return SizedBox(
-      height: 300,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
-            child: Container(
-              height: 32,
-              decoration: BoxDecoration(
-                color: AppDesign.cardSoft,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              alignment: Alignment.centerLeft,
-              child: TextField(
-                key: const Key('product_picker_search'),
-                controller: _search,
-                autofocus: true,
-                style: TextStyle(color: AppDesign.textHi, fontSize: 13),
-                decoration: InputDecoration.collapsed(
-                  hintText: 'Search products',
-                  hintStyle: TextStyle(
-                    color: AppDesign.textFaint,
-                    fontSize: 13,
-                  ),
-                ),
-                onChanged: (v) => setState(() => _query = v),
-              ),
+  Widget _nameCell(_PurchaseLine row, {String prefix = ''}) {
+    final sub = _stockText(row.product) ?? row.product.code;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '$prefix${row.product.name}',
+          softWrap: true,
+          style: TextStyle(
+            color: AppDesign.textStrong,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            fontFamily: AppDesign.fontBody,
+          ),
+        ),
+        if (sub.isNotEmpty)
+          Text(
+            sub,
+            softWrap: true,
+            style: TextStyle(
+              color: AppDesign.textMuted,
+              fontSize: 11.5,
+              fontFamily: AppDesign.fontBody,
             ),
           ),
-          Expanded(
-            child: results.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
+      ],
+    );
+  }
+
+  Widget _totalText(_PurchaseLine row) {
+    final total = _rowTotal(row);
+    return Text(
+      total == null ? '—' : formatMoney(total),
+      textAlign: TextAlign.right,
+      style: AppDesign.data(
+        fontSize: 13.5,
+        weight: FontWeight.w700,
+        color: AppDesign.textStrong,
+      ),
+    );
+  }
+
+  Widget _removeButton(_PurchaseLine row) => RemoveRowButton(
+    tooltip: 'Remove ${row.product.name}',
+    onTap: _busy ? null : () => _removeLine(row),
+  );
+
+  Widget _itemsCard() {
+    final search = ItemSearchRow<Product>(
+      key: const Key('purchase_search'),
+      focusNode: _searchFocus,
+      search: _searchItems,
+      onPicked: _addProduct,
+    );
+    return KitCard(
+      padding: EdgeInsets.zero,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < 640) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < _lines.length; i++)
+                  _phoneLine(i, _lines[i]),
+                Padding(padding: const EdgeInsets.all(12), child: search),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                color: AppDesign.headerTint,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: _tableRow(
+                  const KitHeadCell('No.'),
+                  const KitHeadCell('Item'),
+                  const KitHeadCell('Unit'),
+                  const KitHeadCell('Qty', align: TextAlign.right),
+                  const KitHeadCell('Unit price', align: TextAlign.right),
+                  const KitHeadCell('Total', align: TextAlign.right),
+                  const SizedBox(width: 30),
+                ),
+              ),
+              for (var i = 0; i < _lines.length; i++) _tableLine(i, _lines[i]),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 34,
                       child: Text(
-                        widget.products.isEmpty
-                            ? 'No products available'
-                            : 'No matching products',
-                        textAlign: TextAlign.center,
+                        '${_lines.length + 1}',
                         style: TextStyle(
-                          color: AppDesign.textLo,
+                          color: AppDesign.textMuted,
                           fontSize: 13,
+                          fontFamily: AppDesign.fontBody,
                         ),
                       ),
                     ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                    itemCount: results.length,
-                    separatorBuilder: (_, _) => Divider(
-                      height: 1,
-                      color: AppDesign.stroke,
-                    ),
-                    itemBuilder: (context, i) {
-                      final p = results[i];
-                      return InkWell(
-                        onTap: () => widget.close(p),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      p.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: AppDesign.textHi,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      [
-                                        if (p.unit.isNotEmpty) p.unit,
-                                        if (p.code.isNotEmpty) p.code,
-                                      ].join(' · '),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: AppDesign.textLo,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Icon(
-                                CupertinoIcons.chevron_right,
-                                size: 14,
-                                color: AppDesign.textFaint,
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
+                    Expanded(child: search),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
+
+  /// The POS column widths, shared by the header and every line.
+  Widget _tableRow(
+    Widget no,
+    Widget item,
+    Widget unit,
+    Widget qty,
+    Widget price,
+    Widget total,
+    Widget action,
+  ) => Row(
+    children: [
+      SizedBox(width: 34, child: no),
+      Expanded(flex: 5, child: item),
+      const SizedBox(width: 8),
+      SizedBox(width: 118, child: unit),
+      const SizedBox(width: 8),
+      SizedBox(width: 90, child: qty),
+      const SizedBox(width: 8),
+      SizedBox(width: 120, child: price),
+      const SizedBox(width: 8),
+      Expanded(flex: 3, child: total),
+      const SizedBox(width: 10),
+      action,
+    ],
+  );
+
+  Widget _tableLine(int index, _PurchaseLine row) => Container(
+    decoration: BoxDecoration(
+      border: Border(bottom: BorderSide(color: AppDesign.hairline)),
+    ),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+    child: _tableRow(
+      Text(
+        '${index + 1}',
+        style: TextStyle(
+          color: AppDesign.textStrong,
+          fontSize: 13,
+          fontFamily: AppDesign.fontBody,
+        ),
+      ),
+      _nameCell(row),
+      _unitSelect(row),
+      KitTextField(
+        controller: row.quantity,
+        focusNode: row.quantityFocus,
+        numeric: true,
+        alignRight: true,
+        hint: '0',
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) => _searchFocus.requestFocus(),
+      ),
+      _priceField(row),
+      _totalText(row),
+      _removeButton(row),
+    ),
+  );
+
+  Widget _phoneLine(int index, _PurchaseLine row) => Container(
+    decoration: BoxDecoration(
+      border: Border(bottom: BorderSide(color: AppDesign.hairline)),
+    ),
+    padding: const EdgeInsets.all(12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: _nameCell(row, prefix: '${index + 1}. ')),
+            _totalText(row),
+            const SizedBox(width: 8),
+            _removeButton(row),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            QtyStepper(
+              controller: row.quantity,
+              max: 1 << 40,
+              hint: '0',
+              onChanged: (_) => setState(() {}),
+            ),
+            SizedBox(width: 110, child: _unitSelect(row)),
+            SizedBox(width: 120, child: _priceField(row)),
+          ],
+        ),
+      ],
+    ),
+  );
 }

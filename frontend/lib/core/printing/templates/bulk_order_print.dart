@@ -58,6 +58,13 @@ class BulkOrderPrintModel {
     required this.remaining,
   });
 
+  /// Items table: No. | Item | Qty | Unit price | Total. Public for the same
+  /// reason as [totals].
+  List<List<String>> get rows => [
+    for (final (i, line) in lines.indexed)
+      ['${i + 1}', line.item, line.qty, line.unitPrice, line.total],
+  ];
+
   /// Totals block printed under the items table. Kept public so the print
   /// test can assert the exact labels (including Previous balance).
   List<MapEntry<String, String>> get totals => [
@@ -116,19 +123,17 @@ class BulkOrderPrintModel {
     List<BulkOrder> customerOrders = const [],
   }) {
     final lines = <BulkOrderPrintLine>[];
-    var no = 0;
     for (final line in order.lines) {
       if (line.isDeleted) continue;
       final active = BulkOrderMath.activeQty(line);
       if (active <= 0) continue;
-      no++;
       final qty = line.unitLabel == null
           ? formatQtyMilli(active)
           : '${formatQtyMilli(active)} ${line.unitLabel}';
       lines.add(
         BulkOrderPrintLine(
-          qty: '$no',
-          item: '${line.productNameSnapshot} ($qty)',
+          qty: qty,
+          item: line.productNameSnapshot,
           unitPrice: MoneyUtils.formatBr(line.unitPriceMinorUnits),
           total: MoneyUtils.formatBr(BulkOrderMath.lineItemsTotal(line)),
         ),
@@ -182,16 +187,12 @@ Future<pw.Document> buildBulkOrderPrint({
         table: PrintTableData(
           headers: const ['No.', 'Item', 'Qty', 'Unit price', 'Total'],
           rightAligned: const {2, 3, 4},
-          rows: [
-            for (final line in model.lines)
-              ['', line.item, '', line.unitPrice, line.total],
-          ],
+          rows: model.rows,
         ),
       ),
       PrintSection(
         totals: model.totals,
         boldTotals: const {'Grand total (Br)'},
-        signatures: const ['Received by (customer)', 'Released by'],
       ),
     ],
     generatedAt: generatedAt ?? DateTime.now(),

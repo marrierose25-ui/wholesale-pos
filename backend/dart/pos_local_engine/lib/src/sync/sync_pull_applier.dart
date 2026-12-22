@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 
+import '../repositories/sqflite_sale_repository.dart';
 import 'stock_projection.dart';
 
 /// Where a page stopped because a child row's parent has not landed yet.
@@ -2054,11 +2055,16 @@ class SyncPullApplier {
     final payments = (after['payments'] as List?) ?? const [];
     final totals = (after['totals'] as Map<String, dynamic>?) ?? const {};
 
-    await txn.delete(
-      'sale_items',
-      where: 'sale_id = ?',
-      whereArgs: [saleId],
-    );
+    // Rewritten in place: the stock ledger and pickups point at these rows.
+    final gone = {
+      for (final row in await txn.query(
+        'sale_items',
+        columns: ['id'],
+        where: 'sale_id = ?',
+        whereArgs: [saleId],
+      ))
+        row['id'] as String,
+    };
     for (final entry in lines) {
       if (entry is! Map) continue;
       final item = Map<String, dynamic>.from(entry);
@@ -2066,7 +2072,7 @@ class SyncPullApplier {
           (_str(item['id']) ?? '').isEmpty) {
         continue;
       }
-      await txn.insert('sale_items', {
+      final values = {
         'id': item['id'],
         'sale_id': saleId,
         'product_id': item['product_id'],
@@ -2083,8 +2089,21 @@ class SyncPullApplier {
             _int(item['line_discount_minor_units']) ?? 0,
         'line_total_minor_units': _int(item['line_total_minor_units']) ?? 0,
         'notes': item['notes'],
-        'unit_cost_mm': _int(item['unit_cost_mm']),
-      });
+        'unit_cost_mm': _nullableInt(item['unit_cost_mm']),
+      };
+      if (gone.remove(item['id'])) {
+        await txn.update(
+          'sale_items',
+          values,
+          where: 'id = ?',
+          whereArgs: [item['id']],
+        );
+      } else {
+        await txn.insert('sale_items', values);
+      }
+    }
+    for (final id in gone) {
+      await SqfliteSaleRepository.removeSaleLine(txn, id);
     }
 
     await txn.delete(
@@ -3475,7 +3494,9 @@ class SyncPullApplier {
     if (existing.isNotEmpty) {
       final local = existing.single;
       final localSeq = _nullableInt(local['cloud_seq']);
-      if (local['operation_id'] != operationId ||
+      // A sale edit or its void made on this device has no operation yet.
+      final localOperation = local['operation_id'];
+      if ((localOperation != null && localOperation != operationId) ||
           local['kind'] != kind ||
           local['store_id'] != storeId ||
           local['product_id'] != productId ||
@@ -3527,7 +3548,11 @@ class SyncPullApplier {
     if (existing.isNotEmpty) {
       await txn.update(
         'stock_movements',
-        {'status': 'APPLIED', 'cloud_seq': cloudSeq},
+        {
+          'status': 'APPLIED',
+          'cloud_seq': cloudSeq,
+          'operation_id': operationId,
+        },
         where: 'id = ?',
         whereArgs: [id],
       );

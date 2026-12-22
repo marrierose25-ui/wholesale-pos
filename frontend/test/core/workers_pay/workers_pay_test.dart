@@ -330,15 +330,30 @@ void main() {
     expect(all.map((e) => e.kind), ['BULK_LOAD', 'PURCHASE']);
     expect(all.every((e) => e.actorName == 'owner'), isTrue);
 
-    // A window that only covers the purchase (before the take).
-    final purchaseTime = (await db.query(
+    // Purchases are stored in UTC and loads in local time. Order and window
+    // follow the real moment, whatever zone the PC is in.
+    final now = DateTime.now();
+    Future<void> setTime(String kind, String iso) => db.update(
       'workers_pay_entries',
-      where: "kind = 'PURCHASE'",
-    )).single['created_at'] as String;
-    final windowed = await workersPay.entries(
-      from: DateTime.parse(purchaseTime),
-      to: DateTime.parse(purchaseTime).add(const Duration(minutes: 1)),
+      {'created_at': iso},
+      where: 'kind = ?',
+      whereArgs: [kind],
     );
-    expect(windowed.map((e) => e.kind), ['PURCHASE']);
+    final loadTime = now.subtract(const Duration(minutes: 60));
+    await setTime('BULK_LOAD', loadTime.toIso8601String());
+    for (final (minutes, order) in [
+      (30, ['PURCHASE', 'BULK_LOAD']),
+      (90, ['BULK_LOAD', 'PURCHASE']),
+    ]) {
+      final purchaseTime = now.subtract(Duration(minutes: minutes));
+      await setTime('PURCHASE', purchaseTime.toUtc().toIso8601String());
+      final ordered = await workersPay.entries();
+      expect(ordered.map((e) => e.kind), order);
+      final windowed = await workersPay.entries(
+        from: purchaseTime,
+        to: purchaseTime.add(const Duration(minutes: 1)),
+      );
+      expect(windowed.map((e) => e.kind), ['PURCHASE']);
+    }
   });
 }

@@ -79,6 +79,54 @@ void main() {
     expect(bytes, isNotEmpty);
   });
 
+  test('faktur print puts the quantity in the Qty column, lines numbered',
+      () async {
+    BulkOrderLine line(int no, String name, String? unit, int qty, int cancelled) =>
+        BulkOrderLine(
+          id: 'l$no',
+          orderId: 'bo-1',
+          lineNo: no,
+          productId: 'p-$no',
+          productNameSnapshot: name,
+          unitLabel: unit,
+          unitFactorMilliunits: 1000,
+          quantityMilliunits: qty,
+          cancelledMilliunits: cancelled,
+          listPriceMinorUnits: 835000,
+          unitPriceMinorUnits: 835000,
+          workersPriceMinorUnits: 0,
+          createdAt: date,
+          updatedAt: date,
+        );
+    final model = BulkOrderPrintModel.fromOrder(
+      BulkOrder(
+        id: 'bo-1',
+        orderNo: 1,
+        customerId: 'c-1',
+        storeId: 's-1',
+        createdBy: 'u-1',
+        createdAt: date,
+        updatedAt: date,
+        customerName: 'semir',
+        lines: [
+          line(1, 'sugar', 'kuntal', 200000, 0),
+          line(2, 'gone', 'kuntal', 1000, 1000),
+          line(3, _amharicProduct, null, 330000, 0),
+        ],
+      ),
+    );
+    expect(model.rows, [
+      ['1', 'sugar', '200 kuntal', '8,350.00 Br', '1,670,000.00 Br'],
+      ['2', _amharicProduct, '330', '8,350.00 Br', '2,755,500.00 Br'],
+    ]);
+    final doc = await buildBulkOrderPrint(
+      model: model,
+      header: header,
+      generatedAt: date,
+    );
+    expect(await doc.save(), isNotEmpty);
+  });
+
   test('faktur print shows Previous balance when an older faktur is owed',
       () {
     BulkOrder order(String id, int no, DateTime at, int qty) => BulkOrder(

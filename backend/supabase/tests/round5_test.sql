@@ -10,6 +10,8 @@
 --   C6   release does not need the Paid step
 --   C7   pos_faktur_pay splits oldest-first, refuses overpay / wrong full
 --   C10  pos_credit_customer_balances ignores fakturs; delete owing refused
+--   EDIT edited sales: added, dropped, replaced and resized lines, then void;
+--        price-only purchase edits; pack-unit prices
 --   I2   the app's reconcile day gives the same faktur numbers here
 --
 -- Never run against production.
@@ -1055,6 +1057,274 @@ BEGIN
     AND pg_temp.stock5(tenant, 'r5i-store', 'r5i-duket') = 980000
     AND pg_temp.stock5(tenant, 'r5i-store', 'r5i-zeyt') = 900000);
 END $$;
+
+-- ================================================ EDITED SALES AND STOCK ====
+-- An edit may add, drop, replace or resize lines; stock follows the goods and
+-- a void puts everything back exactly once. The web sends lines without ids
+-- and only a unit index (0 = the biggest unit).
+INSERT INTO public.pos_products
+  (id, customer_id, name, code, unit, pack_units_json,
+   selling_price_minor_units, bought_price_minor_units, is_active,
+   created_at, updated_at, workers_price_minor_units)
+VALUES
+  ('r5e-a', '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'R5E Sugar', 'R5E1',
+   'Kuntal',
+   '[{"unit":"Kilo","factor_milliunits":100000,"price_minor_units":120}]',
+   10000, 8000, 1, now(), now(), 0),
+  ('r5e-b', '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'R5E Oil', 'R5E2',
+   'Piece', NULL, 5000, 300, 1, now(), now(), 0),
+  ('r5e-dp', '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'R5E Bought', 'R5E3',
+   'Kuntal', '[{"unit":"Kilo","factor_milliunits":100000}]',
+   10000, 8000, 1, now(), now(), 0);
+UPDATE public.pos_products SET avg_cost_mm = 80000
+ WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+   AND id IN ('r5e-a', 'r5e-b');
+INSERT INTO public.store_inventory
+  (id, customer_id, store_id, product_id, on_hand_milliunits,
+   reorder_milliunits, created_at, updated_at)
+SELECT 'si-' || p, '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-store', p, q,
+       0, now(), now()
+  FROM (VALUES ('r5e-a', 1000000), ('r5e-b', 100000), ('r5e-dp', 0)) v(p, q);
+
+CREATE OR REPLACE FUNCTION pg_temp.sell5(
+  p_sale text, p_items jsonb, p_total bigint,
+  p_later boolean DEFAULT false, p_now jsonb DEFAULT NULL
+) RETURNS void LANGUAGE sql AS $$
+  SELECT public.pos_create_sale(
+    '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner', 'fp-r5a', 'r5-shift',
+    p_sale, p_items, 'CASH', 0, p_total, NULL, p_sale, NULL, NULL,
+    p_later, p_now);
+$$;
+
+CREATE OR REPLACE FUNCTION pg_temp.item5(
+  p_id text, p_product text, p_qty bigint, p_factor bigint, p_price bigint
+) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object(
+    'id', p_id, 'product_id', p_product, 'product_name_snapshot', p_product,
+    'unit_price_snapshot_minor_units', p_price, 'quantity_text', 'x',
+    'billing_quantity_milliunits', p_qty, 'unit_factor_milliunits', p_factor,
+    'line_discount_minor_units', 0,
+    'line_total_minor_units', p_qty * p_price / 1000,
+    'stock_store_id', 'r5-store')
+$$;
+
+-- The shape the web sends: no ids, no factor.
+CREATE OR REPLACE FUNCTION pg_temp.web5(
+  p_product text, p_qty bigint, p_unit int, p_price bigint
+) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object(
+    'product_id', p_product, 'quantity_milliunits', p_qty,
+    'unit_index', p_unit, 'unit_price_minor_units', p_price)
+$$;
+
+CREATE OR REPLACE FUNCTION pg_temp.edit5(
+  p_sale text, p_no int, p_lines jsonb, p_total bigint
+) RETURNS void LANGUAGE sql AS $$
+  SELECT public.pos_sale_edit_apply_core(
+    '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner',
+    jsonb_build_object(
+      'sale_id', p_sale, 'revision_id', p_sale || '-rev-' || p_no,
+      'revision_no', p_no, 'kind', 'ITEMS', 'lines', p_lines,
+      'payments', jsonb_build_array(jsonb_build_object(
+        'method', 'CASH', 'amount_minor_units', p_total))));
+$$;
+
+CREATE OR REPLACE FUNCTION pg_temp.is5(
+  p_label text, p_a bigint, p_b bigint
+) RETURNS void LANGUAGE sql AS $$
+  SELECT pg_temp.expect_true(p_label, a = p_a AND b = p_b,
+    'sugar ' || a || ', oil ' || b)
+    FROM (SELECT
+      pg_temp.stock5('5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-store', 'r5e-a') a,
+      pg_temp.stock5('5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-store', 'r5e-b') b) s;
+$$;
+
+CREATE OR REPLACE FUNCTION pg_temp.void5(p_sale text)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM public.pos_void_sale(
+    '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner', p_sale, 'test');
+  PERFORM pg_temp.is5('void of ' || p_sale || ' puts all stock back',
+                      1000000, 100000);
+  PERFORM pg_temp.expect_true('void of ' || p_sale || ': ledger, cost, conflicts',
+    (SELECT bool_and(si.on_hand_milliunits = o.q + COALESCE((
+        SELECT SUM(CASE
+            WHEN m.kind IN ('SALE_DEDUCTION', 'ADJUSTMENT_OUT', 'TRANSFER_OUT')
+              THEN -m.quantity_milliunits ELSE m.quantity_milliunits END)
+          FROM public.stock_movements m
+         WHERE m.customer_id = si.customer_id AND m.store_id = si.store_id
+           AND m.product_id = si.product_id AND m.status = 'APPLIED'), 0))
+       FROM (VALUES ('r5e-a', 1000000), ('r5e-b', 100000)) o(p, q)
+       JOIN public.store_inventory si
+         ON si.customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+        AND si.store_id = 'r5-store' AND si.product_id = o.p)
+    AND (SELECT bool_and(avg_cost_mm = 80000) FROM public.pos_products
+          WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+            AND id IN ('r5e-a', 'r5e-b'))
+    AND NOT EXISTS (SELECT 1 FROM public.inventory_sync_conflicts
+          WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+            AND product_id IN ('r5e-a', 'r5e-b')));
+END $$;
+
+-- Resize, then void.
+SELECT pg_temp.sell5('r5e-1',
+  jsonb_build_array(pg_temp.item5('r5e-1a', 'r5e-b', 5000, 1000, 5000)), 25000);
+SELECT pg_temp.edit5('r5e-1', 1,
+  jsonb_build_array(pg_temp.web5('r5e-b', 3000, 0, 5000)), 15000);
+SELECT pg_temp.is5('edit 5 to 3 returns 2', 1000000, 97000);
+SELECT pg_temp.void5('r5e-1');
+
+-- Drop a line, then void.
+SELECT pg_temp.sell5('r5e-2', jsonb_build_array(
+  pg_temp.item5('r5e-2a', 'r5e-a', 2000, 100000, 10000),
+  pg_temp.item5('r5e-2b', 'r5e-b', 4000, 1000, 5000)), 40000);
+SELECT pg_temp.is5('sold 2 kuntal and 4 pieces', 800000, 96000);
+SELECT pg_temp.edit5('r5e-2', 1,
+  jsonb_build_array(pg_temp.web5('r5e-a', 2000, 0, 10000)), 20000);
+SELECT pg_temp.is5('dropped line is back in stock', 800000, 100000);
+SELECT pg_temp.void5('r5e-2');
+
+-- Replace the only line, change it again, then void.
+SELECT pg_temp.sell5('r5e-3',
+  jsonb_build_array(pg_temp.item5('r5e-3a', 'r5e-b', 4000, 1000, 5000)), 20000);
+SELECT pg_temp.edit5('r5e-3', 1,
+  jsonb_build_array(pg_temp.web5('r5e-a', 50000, 1, 120)), 6000);
+SELECT pg_temp.is5('replaced by 50 kilo', 950000, 100000);
+SELECT pg_temp.expect_true('web line keeps its unit',
+  (SELECT quantity_text = '50 Kilo' AND unit_factor_milliunits = 1000
+     FROM public.sale_items
+    WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+      AND sale_id = 'r5e-3'));
+SELECT pg_temp.edit5('r5e-3', 2,
+  jsonb_build_array(pg_temp.web5('r5e-a', 1000, 0, 10000)), 10000);
+SELECT pg_temp.is5('1 kuntal is 100 kilo', 900000, 100000);
+SELECT pg_temp.void5('r5e-3');
+
+-- Two units of one product stay two lines; a line is added.
+SELECT pg_temp.sell5('r5e-4', jsonb_build_array(
+  pg_temp.item5('r5e-4a', 'r5e-a', 1000, 100000, 10000),
+  pg_temp.item5('r5e-4b', 'r5e-a', 20000, 1000, 120)), 12400);
+SELECT pg_temp.edit5('r5e-4', 1, jsonb_build_array(
+  pg_temp.web5('r5e-a', 30000, 1, 120),
+  pg_temp.web5('r5e-a', 1000, 0, 10000),
+  pg_temp.web5('r5e-b', 1000, 0, 5000)), 18600);
+SELECT pg_temp.is5('kuntal and kilo lines both count', 870000, 99000);
+SELECT pg_temp.expect_true('both old lines kept their identity',
+  (SELECT count(*) FROM public.sale_items
+    WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+      AND sale_id = 'r5e-4') = 3
+  AND (SELECT billing_quantity_milliunits FROM public.sale_items
+        WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+          AND id = 'r5e-4b') = 30000);
+SELECT pg_temp.void5('r5e-4');
+
+-- A till names its lines and sends factors.
+SELECT pg_temp.sell5('r5e-5',
+  jsonb_build_array(pg_temp.item5('r5e-5a', 'r5e-a', 1000, 100000, 10000)), 10000);
+SELECT pg_temp.edit5('r5e-5', 1, jsonb_build_array(
+  pg_temp.item5('r5e-5a', 'r5e-a', 2000, 100000, 10000),
+  pg_temp.item5('r5e-5b', 'r5e-b', 3000, 1000, 5000)), 35000);
+SELECT pg_temp.is5('till edit', 800000, 97000);
+SELECT pg_temp.expect_true('the till''s line id is kept',
+  EXISTS (SELECT 1 FROM public.sale_items
+    WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+      AND sale_id = 'r5e-5' AND id = 'r5e-5b'));
+SELECT pg_temp.void5('r5e-5');
+
+-- Collect later: handed-over goods can not be edited away, and take-now rows
+-- of one line are added up.
+SELECT pg_temp.expect_error('take now is summed per line',
+  $q$SELECT pg_temp.sell5('r5e-6x',
+    jsonb_build_array(pg_temp.item5('r5e-6xa', 'r5e-b', 5000, 1000, 5000)),
+    25000, true,
+    '[{"sale_item_id":"r5e-6xa","quantity_milliunits":3000},
+      {"sale_item_id":"r5e-6xa","quantity_milliunits":3000}]')$q$,
+  'Take now exceeds');
+SELECT pg_temp.sell5('r5e-6', jsonb_build_array(
+  pg_temp.item5('r5e-6a', 'r5e-b', 5000, 1000, 5000),
+  pg_temp.item5('r5e-6b', 'r5e-a', 1000, 100000, 10000)), 35000, true,
+  '[{"sale_item_id":"r5e-6a","quantity_milliunits":2000}]');
+SELECT pg_temp.expect_error('below the handed-over quantity',
+  $q$SELECT pg_temp.edit5('r5e-6', 1, jsonb_build_array(
+    pg_temp.web5('r5e-b', 1000, 0, 5000),
+    pg_temp.web5('r5e-a', 1000, 0, 10000)), 15000)$q$,
+  'R5E Oil: 2 already handed over');
+SELECT pg_temp.expect_error('dropping a handed-over line',
+  $q$SELECT pg_temp.edit5('r5e-6', 1, jsonb_build_array(
+    pg_temp.web5('r5e-a', 1000, 0, 10000)), 10000)$q$,
+  'already handed over');
+SELECT pg_temp.is5('refused edits moved nothing', 900000, 95000);
+
+-- Purchases: a price-only edit moves the average, and the smaller unit works.
+SELECT public.pos_apply_direct_purchase(
+  '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5e-dp-1',
+  jsonb_build_object(
+    'direct_purchase', jsonb_build_object(
+      'id', 'r5e-dp-1', 'store_id', 'r5-store', 'payment_method', 'CASH',
+      'notes', null, 'purchased_by', 'r5-owner',
+      'purchased_at', '2027-01-10T00:00:00Z',
+      'created_at', '2027-01-10T00:00:00Z'),
+    'direct_purchase_lines', jsonb_build_array(jsonb_build_object(
+      'id', 'r5e-dl-1', 'line_no', 1, 'product_id', 'r5e-dp',
+      'product_name', 'R5E Bought', 'unit', 'Kilo',
+      'quantity_milliunits', 50000, 'unit_cost_minor_units', 80,
+      'unit_factor_milliunits', 1000, 'workers_price_minor_units', 0)),
+    'stock_operation', jsonb_build_object(
+      'id', 'dp-r5e-dp-1', 'kind', 'PURCHASE_RECEIPT', 'status', 'POSTED',
+      'store_id', 'r5-store', 'to_store_id', null, 'notes', null,
+      'source_kind', 'DIRECT_PURCHASE', 'source_id', 'r5e-dp-1',
+      'created_by', 'r5-owner',
+      'created_at', '2027-01-10T00:00:00Z',
+      'posted_at', '2027-01-10T00:00:00Z'),
+    'stock_movements', jsonb_build_array(jsonb_build_object(
+      'id', 'dp-r5e-dp-1:0', 'operation_id', 'dp-r5e-dp-1',
+      'kind', 'PURCHASE_RECEIPT', 'store_id', 'r5-store',
+      'product_id', 'r5e-dp', 'quantity_milliunits', 50000,
+      'unit_cost_mm', 80000,
+      'occurred_at', '2027-01-10T00:00:00Z',
+      'created_at', '2027-01-10T00:00:00Z'))),
+  'r5-owner');
+SELECT pg_temp.expect_true('purchase of 50 kilo at 80',
+  (SELECT avg_cost_mm = 80000 FROM public.pos_products
+    WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+      AND id = 'r5e-dp'));
+
+CREATE OR REPLACE FUNCTION pg_temp.buy_edit5(
+  p_no int, p_unit text, p_qty bigint, p_cost bigint
+) RETURNS void LANGUAGE sql AS $$
+  SELECT public.pos_purchase_edit_core(
+    '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner',
+    jsonb_build_object(
+      'revision_id', 'r5e-dp-rev-' || p_no, 'purchase_id', 'r5e-dp-1',
+      'revision_no', p_no, 'store_id', 'r5-store',
+      'created_at', '2027-01-11T00:00:00Z',
+      'lines', jsonb_build_array(jsonb_build_object(
+        'id', 'r5e-dl-1', 'line_no', 1, 'product_id', 'r5e-dp',
+        'unit', p_unit, 'quantity_milliunits', p_qty,
+        'unit_cost_minor_units', p_cost, 'workers_price_minor_units', 0))));
+$$;
+SELECT pg_temp.buy_edit5(1, 'Kilo', 50000, 100);
+SELECT pg_temp.expect_true('price-only edit moves the average, not the stock',
+  (SELECT avg_cost_mm = 100000 FROM public.pos_products
+    WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+      AND id = 'r5e-dp')
+  AND pg_temp.stock5('5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-store',
+                     'r5e-dp') = 50000);
+SELECT pg_temp.buy_edit5(2, 'Kuntal', 1000, 9000);
+SELECT pg_temp.expect_true('1 kuntal at 9000 is 100 kilo at 90',
+  (SELECT avg_cost_mm = 90000 FROM public.pos_products
+    WHERE customer_id = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b'
+      AND id = 'r5e-dp')
+  AND pg_temp.stock5('5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-store',
+                     'r5e-dp') = 100000);
+
+SELECT pg_temp.expect_true('faktur price: configured unit price, else its share',
+  public.pos_bulk_line_price('5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b',
+    'r5-cust', 'r5e-a', 'Kilo', 1000) = 120
+  AND public.pos_bulk_line_price('5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b',
+    'r5-cust', 'r5e-dp', 'Kilo', 1000) = 100
+  AND public.pos_bulk_line_price('5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b',
+    'r5-cust', 'r5e-a', 'Kuntal', 100000) = 10000);
 
 -- =============================================================== CLEANUP ====
 DO $$
