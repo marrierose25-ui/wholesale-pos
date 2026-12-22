@@ -42,6 +42,9 @@ void main() {
     ) as Map<String, dynamic>;
     final path = p.join(dir.path, 'old.db');
     final old = await databaseFactoryFfi.openDatabase(path);
+    // One transaction: a disk sync per statement took over 30 s on a slow
+    // Windows runner.
+    await old.execute('BEGIN');
     const now = '2026-12-20T09:00:00.000';
     for (final table in (golden['tables'] as Map).values) {
       await old.execute(table['sql'] as String);
@@ -135,6 +138,7 @@ void main() {
       await old.execute(sql as String);
     }
     await old.execute('PRAGMA user_version = 51');
+    await old.execute('COMMIT');
     await old.close();
 
     final db = await LocalDatabase.openAt(path);
