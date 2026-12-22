@@ -33,9 +33,11 @@ class SqfliteProductRepository implements ProductRepository {
     await _db.transaction((txn) async {
       await _ensureNameIsUnique(txn, product.name, excludeId: product.id);
       await _rescaleStockForUnitChainChange(txn, product, actorUserId);
+      // avg_cost_mm is derived state owned by the posting paths and the
+      // server — a catalogue edit must never restate it.
       await txn.update(
         'products',
-        product.toMap(),
+        product.toMap()..remove('avg_cost_mm'),
         where: 'id = ?',
         whereArgs: [product.id],
       );
@@ -86,6 +88,30 @@ class SqfliteProductRepository implements ProductRepository {
       [product.id],
     );
     if (draft.isNotEmpty) throw StateError(unitChangeDuringStocktakeMessage);
+
+    // The average cost is per SMALLEST unit, so it rescales inversely to
+    // the stock quantities: when the biggest unit's factor moves
+    // oldTotal -> newTotal, stock multiplies by newTotal/oldTotal and the
+    // cost per smallest unit multiplies by oldTotal/newTotal, keeping the
+    // stock's total value identical.
+    final productRows = await txn.query(
+      'products',
+      columns: ['avg_cost_mm'],
+      where: 'id = ?',
+      whereArgs: [product.id],
+      limit: 1,
+    );
+    final avgCost = productRows.isEmpty
+        ? null
+        : (productRows.first['avg_cost_mm'] as num?)?.toInt();
+    if (avgCost != null) {
+      await txn.update(
+        'products',
+        {'avg_cost_mm': rescaleMilliunits(avgCost, newTotal, oldTotal)},
+        where: 'id = ?',
+        whereArgs: [product.id],
+      );
+    }
 
     final stocks = await txn.query(
       'store_inventory',

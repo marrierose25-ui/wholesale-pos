@@ -105,7 +105,7 @@ void main() {
   });
 
   test(
-    'A loan sale is recorded but excluded from every revenue figure',
+    'A loan sale is recorded and included in revenue',
     () async {
       await seedSale(
         id: 'sale-cash',
@@ -126,17 +126,17 @@ void main() {
       expect(sales.map((s) => s.id), contains('sale-loan'));
 
       final stats = await repository.getDashboardStats();
-      // Only the cash sale counts toward money; the loan contributes nothing.
-      expect(stats['revenue'], 5000);
+      // Round 4: A11 revenue counts the sale day including credit.
+      expect(stats['revenue'], 9000);
       expect(stats['cash_revenue'], 5000);
       expect(stats['bank_revenue'], 0);
       // The loan is still a completed sale, so the dashboard counts it.
       expect(stats['sales_count'], 2);
 
-      // The trend and the product mix both drop the loan line too.
+      // Round 4: A11 the trend includes credit. Round 5: A14 so do the top items.
       final trend = await repository.getRevenueTrend(DateRange.today());
       final dayTotal = trend.fold<int>(0, (a, r) => a + (r['total'] as int));
-      expect(dayTotal, 5000);
+      expect(dayTotal, 9000); // Round 4: A11
       final products = await repository.getProductSalesSummary(
         period: DateRange.today(),
       );
@@ -144,10 +144,10 @@ void main() {
         0,
         (a, r) => a + (r['total_revenue'] as int),
       );
-      expect(productRevenue, 5000);
+      expect(productRevenue, 9000);
       expect(
         products.map((r) => r['product_name_snapshot']),
-        isNot(contains('Flour')),
+        contains('Flour'),
       );
     },
   );

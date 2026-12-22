@@ -289,7 +289,11 @@ void main() {
         reason: 'practice money never pays down a real debt',
       );
       final credits = await credit.listCustomerCredits();
-      expect(credits.single.outstandingMinorUnits, 5000);
+      // Round 5 B1: Berari is always listed and never owes.
+      final debt = {
+        for (final c in credits) c.customer.id: c.outstandingMinorUnits,
+      };
+      expect(debt, {'c-1': 5000, 'walk-in': 0});
     });
 
     test(

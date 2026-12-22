@@ -1,0 +1,688 @@
+-- Collect-later (Phase 4 / F1) proofs on the REAL replayed schema.
+--
+-- Covers the round-2 server surface of tasks 4.1-4.3:
+--
+--   G1   a sale_pickup pushed through pos_sync_apply lands once, with the
+--        verified actor as created_by.
+--   4.2  pos_record_pickup / pos_list_waiting_pickups obey the 'pickups'
+--        feature; pos_cancel_pickup_remainder and pos_swap_collect_later are
+--        owner-only; tenant isolation holds.
+--   D-LOAN  a LOAN cancel credits debt without a credit_repayments row and is
+--        refused past the sale's loan tender or the customer's outstanding.
+--   D-REFUND  refund_minor_units equals the cancelled quantity's revenue
+--        share (largest remainder), share == refunded always.
+--   D-VOID  voiding a collect-later sale restores stock net of CANCEL rows
+--        exactly once and drops both the loan and its cancels from debt.
+--   D-STOCK  a CANCEL returns stock through a PICKUP_CANCEL adjustment.
+--   D-SWAP  swap cancels as CASH, books the replacement collect-later sale in
+--        the same transaction, and replays idempotently.
+--   D-REPORT  pos_report_sale_revenue_lines nets CANCEL refunds and cost.
+--
+-- Runs against the replayed schema (replay_migrations.sh output). Never run
+-- against production.
+--
+-- psql -v ON_ERROR_STOP=1 -f collect_later_test.sql
+
+\set ON_ERROR_STOP on
+\pset footer off
+
+-- ------------------------------------------------------------- helpers --
+CREATE OR REPLACE FUNCTION pg_temp.expect_true(
+  p_label  text,
+  p_ok     boolean,
+  p_detail text DEFAULT ''
+) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF p_ok THEN
+    RAISE NOTICE 'PASS % %', p_label, p_detail;
+  ELSE
+    RAISE EXCEPTION 'FAIL %: %', p_label, p_detail;
+  END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION pg_temp.expect_error(
+  p_label   text,
+  p_sql     text,
+  p_pattern text
+) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  BEGIN
+    EXECUTE p_sql;
+  EXCEPTION WHEN OTHERS THEN
+    IF p_pattern = '' OR SQLERRM LIKE '%' || p_pattern || '%' THEN
+      RAISE NOTICE 'PASS % (expected error: %)', p_label, SQLERRM;
+      RETURN;
+    END IF;
+    RAISE EXCEPTION 'FAIL %: expected error matching /%/ but got: %',
+      p_label, p_pattern, SQLERRM;
+  END;
+  RAISE EXCEPTION 'FAIL %: expected error matching /%/ but statement succeeded',
+    p_label, p_pattern;
+END $$;
+
+-- Stage one mirror row exactly the way the sync gateway does.
+CREATE OR REPLACE FUNCTION pg_temp.stage(
+  p_customer uuid,
+  p_type     text,
+  p_id       text,
+  p_payload  jsonb,
+  p_grant    text DEFAULT NULL,
+  p_device   text DEFAULT 'fp-cl1',
+  p_op       text DEFAULT 'UPSERT'
+) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO public.sync_mirror
+    (customer_id, entity_type, entity_id, operation, device_id, payload,
+     actor_grant_hash, apply_status)
+  VALUES (
+    p_customer, p_type, p_id, upper(p_op), p_device, p_payload,
+    CASE WHEN p_grant IS NULL OR btrim(p_grant) = '' THEN NULL
+         ELSE public.pos_actor_grant_hash(p_grant) END,
+    'PENDING')
+  ON CONFLICT (customer_id, entity_type, entity_id) DO UPDATE SET
+    operation        = EXCLUDED.operation,
+    payload          = EXCLUDED.payload,
+    actor_grant_hash = EXCLUDED.actor_grant_hash,
+    device_id        = EXCLUDED.device_id,
+    apply_status     = 'PENDING',
+    apply_error      = NULL,
+    applied_at       = NULL,
+    received_at      = now();
+END $$;
+
+CREATE OR REPLACE FUNCTION pg_temp.apply(
+  p_customer uuid DEFAULT '99999999-9999-9999-9999-999999999999',
+  p_device   text    DEFAULT 'fp-cl1'
+) RETURNS jsonb
+LANGUAGE sql AS $$
+  SELECT public.pos_sync_apply(p_customer, 500, p_device);
+$$;
+
+CREATE OR REPLACE FUNCTION pg_temp.verdict(
+  p_type text, p_id text,
+  p_customer uuid DEFAULT '99999999-9999-9999-9999-999999999999'
+) RETURNS text
+LANGUAGE sql AS $$
+  SELECT apply_status || ':' || COALESCE(apply_error, '')
+  FROM public.sync_mirror
+  WHERE customer_id = p_customer
+    AND entity_type = p_type AND entity_id = p_id;
+$$;
+
+-- ---------------------------------------------------------------- seed --
+BEGIN;
+
+DELETE FROM public.sync_mirror
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+-- sale_pickups is append-only even for cleanup; the replayed scratch schema
+-- allows the suite to reset its own tenant between runs.
+ALTER TABLE public.sale_pickups DISABLE TRIGGER sale_pickups_no_delete;
+DELETE FROM public.sale_pickups
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+ALTER TABLE public.sale_pickups ENABLE TRIGGER sale_pickups_no_delete;
+DELETE FROM public.stock_movements
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.stock_operations
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.credit_repayments
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.sale_payments
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.void_requests
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.cash_movements
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.sale_items
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.sales
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.store_inventory
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.stores
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.pos_products
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.shifts
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.pos_customers
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.pos_audit_logs
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.pos_users
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.actor_grants
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999';
+DELETE FROM public.device_registrations
+ WHERE activation_code = 'CL-CODE-AAAA-BBBB-CCCC-DDDD';
+DELETE FROM public.licenses
+ WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+    OR activation_code = 'CL-CODE-AAAA-BBBB-CCCC-DDDD';
+DELETE FROM public.customers
+ WHERE id = '99999999-9999-9999-9999-999999999999';
+
+INSERT INTO public.customers (id, name)
+VALUES ('99999999-9999-9999-9999-999999999999', 'Collect Later Shop');
+
+INSERT INTO public.licenses (activation_code, customer_id, seat_limit)
+VALUES ('CL-CODE-AAAA-BBBB-CCCC-DDDD',
+        '99999999-9999-9999-9999-999999999999', 5);
+
+INSERT INTO public.device_registrations
+  (activation_code, device_fingerprint, device_name)
+VALUES ('CL-CODE-AAAA-BBBB-CCCC-DDDD', 'fp-cl1', 'till 1');
+
+INSERT INTO public.pos_users
+  (id, customer_id, username, role, pw_salt, pw_hash, active, permissions)
+VALUES
+  ('cl-owner', '99999999-9999-9999-9999-999999999999', 'clowner', 'OWNER',
+   's', 'h-cl-owner', true, '[]'::jsonb),
+  ('cl-cash', '99999999-9999-9999-9999-999999999999', 'clcash', 'CASHIER',
+   's', 'h-cl-cash', true, '["pos","pickups"]'::jsonb),
+  ('cl-nopick', '99999999-9999-9999-9999-999999999999', 'clnopick', 'CASHIER',
+   's', 'h-cl-nopick', true, '["pos"]'::jsonb);
+
+CREATE TEMP TABLE IF NOT EXISTS cl_grants (label text PRIMARY KEY, token text NOT NULL);
+TRUNCATE cl_grants;
+
+INSERT INTO cl_grants (label, token)
+SELECT 'owner', (public.pos_issue_actor_grant(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'fp-cl1', 3600)->>'grant');
+INSERT INTO cl_grants (label, token)
+SELECT 'cash', (public.pos_issue_actor_grant(
+  '99999999-9999-9999-9999-999999999999', 'cl-cash', 'fp-cl1', 3600)->>'grant');
+
+CREATE OR REPLACE FUNCTION pg_temp.grant(p_label text) RETURNS text
+LANGUAGE sql AS $$ SELECT token FROM cl_grants WHERE label = p_label $$;
+
+INSERT INTO public.shifts (id, customer_id, cashier_id, status,
+                           opening_cash_minor_units, device_id, opened_at)
+VALUES ('cl-shift', '99999999-9999-9999-9999-999999999999', 'cl-owner',
+        'OPEN', 0, 'fp-cl1', now());
+
+INSERT INTO public.stores
+  (id, customer_id, name, pos_direct_deduction, created_at, updated_at)
+VALUES ('cl-store', '99999999-9999-9999-9999-999999999999', 'CL Store',
+        true, now(), now());
+
+INSERT INTO public.pos_products
+  (id, customer_id, name, code, unit, pack_units_json,
+   selling_price_minor_units, bought_price_minor_units, is_active,
+   created_at, updated_at)
+VALUES ('cl-prod', '99999999-9999-9999-9999-999999999999', 'CL Prod', 'CL1',
+        'Piece', NULL, 500, 300, 1, now(), now());
+
+INSERT INTO public.store_inventory
+  (id, customer_id, store_id, product_id, on_hand_milliunits,
+   reorder_milliunits, created_at, updated_at)
+VALUES ('si-cl', '99999999-9999-9999-9999-999999999999', 'cl-store',
+        'cl-prod', 100000, 0, now(), now());
+
+INSERT INTO public.pos_customers (id, customer_id, name, created_at, updated_at)
+VALUES ('cl-debtor', '99999999-9999-9999-9999-999999999999', 'CL Debtor',
+        now() - interval '2 days', now() - interval '2 days');
+
+CREATE OR REPLACE FUNCTION pg_temp.stock() RETURNS bigint
+LANGUAGE sql AS $$
+  SELECT on_hand_milliunits FROM public.store_inventory
+  WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+    AND store_id = 'cl-store' AND product_id = 'cl-prod'
+    AND deleted_at IS NULL
+$$;
+
+CREATE OR REPLACE FUNCTION pg_temp.outstanding() RETURNS bigint
+LANGUAGE sql AS $$
+  SELECT COALESCE((
+    SELECT b.outstanding_minor_units
+    FROM public.pos_credit_customer_balances(
+      '99999999-9999-9999-9999-999999999999') b
+    WHERE b.pos_customer_id = 'cl-debtor'), 0)
+$$;
+
+CREATE OR REPLACE FUNCTION pg_temp.expected_cash() RETURNS bigint
+LANGUAGE sql AS $$
+  SELECT public.pos_expected_cash(
+    '99999999-9999-9999-9999-999999999999', 'cl-shift')
+$$;
+
+-- A collect-later sale line on the tracked product. bq is billed
+-- milliunits; factor 1000 means billed unit == smallest unit, so pickup and
+-- cancel quantities below are the same milliunits.
+CREATE OR REPLACE FUNCTION pg_temp.cl_item(
+  p_id text, p_bq bigint, p_price bigint, p_cost_mm bigint DEFAULT NULL
+) RETURNS jsonb
+LANGUAGE sql AS $$
+  SELECT jsonb_build_object(
+    'id', p_id, 'product_id', 'cl-prod', 'stock_store_id', 'cl-store',
+    'product_name_snapshot', 'CL Prod', 'quantity_text',
+      trim_scale(p_bq::numeric / 1000)::text,
+    'billing_quantity_milliunits', p_bq,
+    'unit_factor_milliunits', 1000,
+    'unit_price_snapshot_minor_units', p_price,
+    'unit_cost_mm', p_cost_mm,
+    'line_discount_minor_units', 0,
+    'line_total_minor_units', (p_price * p_bq + 500) / 1000)
+$$;
+
+-- ================================================================= G1 ====
+-- Sale A: collect-later, MIXED 600 CASH + 400 LOAN on cl-debtor, one line
+-- of 2 units @ 500 = 1000, no take-now rows.
+DO $$
+DECLARE v_res jsonb;
+BEGIN
+  v_res := public.pos_create_sale(
+    '99999999-9999-9999-9999-999999999999', 'cl-owner', 'fp-cl1',
+    'cl-shift', 'CL-R-A',
+    jsonb_build_array(pg_temp.cl_item('cl-li-a', 2000, 500, 200000)),
+    'MIXED', 0::bigint, 600::bigint, 'CL Debtor', 'cl-sale-a',
+    jsonb_build_array(
+      jsonb_build_object('id', 'cl-pay-a1', 'method', 'CASH',
+                         'amount_minor_units', 600),
+      jsonb_build_object('id', 'cl-pay-a2', 'method', 'LOAN',
+                         'amount_minor_units', 400)),
+    'cl-debtor', true, NULL);
+  PERFORM pg_temp.expect_true('setup: sale A booked collect-later',
+    (v_res->>'total_minor_units')::bigint = 1000
+    AND (SELECT collect_later FROM public.sales
+          WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+            AND id = 'cl-sale-a'),
+    v_res::text);
+END $$;
+
+SELECT pg_temp.expect_true('setup: sale A deducted 2000 stock-milliunits',
+  pg_temp.stock() = 98000, pg_temp.stock()::text);
+SELECT pg_temp.expect_true('setup: debtor outstanding is the 400 loan',
+  pg_temp.outstanding() = 400, pg_temp.outstanding()::text);
+SELECT pg_temp.expect_true('setup: drawer holds the 600 cash tender',
+  pg_temp.expected_cash() = 600, pg_temp.expected_cash()::text);
+
+-- G1: a pushed sale_pickup row applies under the 'sale_pickup' payload key
+-- and records the VERIFIED actor, not the payload's created_by claim.
+SELECT pg_temp.stage(
+  '99999999-9999-9999-9999-999999999999', 'sale_pickup', 'cl-sync-pk-1',
+  jsonb_build_object(
+    'sale_pickup', jsonb_build_object(
+      'sale_id', 'cl-sale-a', 'sale_item_id', 'cl-li-a',
+      'kind', 'PICKUP', 'quantity_milliunits', 1000,
+      'created_by', 'mallory',
+      'created_at', '2026-01-01T00:00:00Z')),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('G1 pushed sale_pickup applies',
+  pg_temp.verdict('sale_pickup', 'cl-sync-pk-1') = 'APPLIED:'
+  AND (SELECT quantity_milliunits FROM public.sale_pickups
+        WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+          AND id = 'cl-sync-pk-1') = 1000
+  AND (SELECT created_by FROM public.sale_pickups
+        WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+          AND id = 'cl-sync-pk-1') = 'cl-owner',
+  pg_temp.verdict('sale_pickup', 'cl-sync-pk-1'));
+
+SELECT pg_temp.stage(
+  '99999999-9999-9999-9999-999999999999', 'sale_pickup', 'cl-sync-pk-1',
+  jsonb_build_object(
+    'sale_pickup', jsonb_build_object(
+      'sale_id', 'cl-sale-a', 'sale_item_id', 'cl-li-a',
+      'kind', 'PICKUP', 'quantity_milliunits', 1000)),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('G1 replayed sale_pickup does not duplicate',
+  (SELECT count(*) FROM public.sale_pickups
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND id = 'cl-sync-pk-1') = 1,
+  'one row');
+
+-- ============================================== 4.2 feature + record ====
+SELECT pg_temp.expect_error('record pickup needs the pickups feature',
+  $q$SELECT public.pos_record_pickup(
+       '99999999-9999-9999-9999-999999999999', 'cl-nopick', 'cl-sale-a',
+       '[{"sale_item_id":"cl-li-a","quantity_milliunits":100}]'::jsonb)$q$,
+  'pickups');
+
+SELECT pg_temp.expect_error('record pickup refuses another tenant',
+  $q$SELECT public.pos_record_pickup(
+       '88888888-8888-8888-8888-888888888888', 'cl-owner', 'cl-sale-a',
+       '[{"sale_item_id":"cl-li-a","quantity_milliunits":100}]'::jsonb)$q$,
+  '');
+
+SELECT pg_temp.expect_error('record pickup refuses over-waiting quantity',
+  $q$SELECT public.pos_record_pickup(
+       '99999999-9999-9999-9999-999999999999', 'cl-cash', 'cl-sale-a',
+       '[{"sale_item_id":"cl-li-a","quantity_milliunits":1001}]'::jsonb)$q$,
+  'waiting');
+
+-- Cashier with 'pickups' records 500 milliunits (waiting was 1000).
+SELECT public.pos_record_pickup(
+  '99999999-9999-9999-9999-999999999999', 'cl-cash', 'cl-sale-a',
+  '[{"sale_item_id":"cl-li-a","quantity_milliunits":500}]'::jsonb);
+
+SELECT pg_temp.expect_true('waiting board shows 500 collected, 500 waiting',
+  (SELECT (l->>'collected_milliunits')::bigint = 1500
+     AND (l->>'waiting_milliunits')::bigint = 500
+     AND (l->>'cancelled_milliunits')::bigint = 0
+     AND (l->>'ordered_milliunits')::bigint = 2000
+   FROM public.pos_list_waiting_pickups(
+     '99999999-9999-9999-9999-999999999999', 'cl-owner', NULL) w,
+        jsonb_array_elements(w->'orders') o,
+        jsonb_array_elements(o->'lines') l
+   WHERE o->>'sale_id' = 'cl-sale-a'),
+  'ordered 2000, collected 1500, waiting 500');
+
+SELECT pg_temp.expect_true('waiting board reports line revenue 1000',
+  (SELECT (l->>'revenue_minor_units')::bigint = 1000
+   FROM public.pos_list_waiting_pickups(
+     '99999999-9999-9999-9999-999999999999', 'cl-owner', NULL) w,
+        jsonb_array_elements(w->'orders') o,
+        jsonb_array_elements(o->'lines') l
+   WHERE o->>'sale_id' = 'cl-sale-a'),
+  'revenue share before any cancel');
+
+-- ================================================== 4.2 owner gates ====
+SELECT pg_temp.expect_error('cashier cannot cancel the remainder',
+  $q$SELECT public.pos_cancel_pickup_remainder(
+       '99999999-9999-9999-9999-999999999999', 'cl-cash', 'cl-sale-a',
+       '[{"sale_item_id":"cl-li-a","quantity_milliunits":500}]'::jsonb,
+       'CASH')$q$,
+  'owner');
+
+-- ============================================== D-LOAN / D-REFUND ========
+-- Owner cancels the remaining 500 milliunits as LOAN: revenue share is
+-- 1000 * 500 / 2000 = 250, credited against the debt — no repayment row.
+SELECT public.pos_cancel_pickup_remainder(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-a',
+  '[{"sale_item_id":"cl-li-a","quantity_milliunits":500}]'::jsonb,
+  'LOAN');
+
+SELECT pg_temp.expect_true('D-LOAN cancel row: 500 qty, 250 loan refund',
+  (SELECT quantity_milliunits = 500 AND refund_minor_units = 250
+     AND refund_method = 'LOAN' AND kind = 'CANCEL'
+   FROM public.sale_pickups
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+     AND sale_id = 'cl-sale-a' AND kind = 'CANCEL'),
+  'share == refunded');
+SELECT pg_temp.expect_true('D-LOAN cancel wrote no credit_repayments row',
+  NOT EXISTS (SELECT 1 FROM public.credit_repayments
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'),
+  'debt credited, nothing repaid');
+SELECT pg_temp.expect_true('D-LOAN outstanding dropped 400 -> 150',
+  pg_temp.outstanding() = 150, pg_temp.outstanding()::text);
+SELECT pg_temp.expect_true('D-STOCK cancel returned 500 stock-milliunits',
+  pg_temp.stock() = 98500, pg_temp.stock()::text);
+
+-- ========================================================== D-REPORT =====
+-- Sale A is still COMPLETED: revenue is 1000 - 250 refund = 750 and cost is
+-- 400 - 100 (500 milliunits of 2000 at cost_mm 200000) = 300.
+SELECT pg_temp.expect_true('D-REPORT sale A nets the cancel',
+  (SELECT revenue_minor = 750 AND cost_minor = 300
+   FROM public.pos_report_sale_revenue_lines(
+     '99999999-9999-9999-9999-999999999999',
+     now() - interval '1 day', now() + interval '1 day', NULL) r
+   WHERE r.sale_item_id = 'cl-li-a'),
+  'revenue 750, cost 300');
+
+-- ============================================== D-VOID on sale A ========
+-- Void by owner: the voided sale's 400 loan and its 250 loan cancel drop
+-- out of the debt together -> outstanding 0, and the drawer gives back
+-- the 600 cash tender the CANCEL rows never touched.
+SELECT public.pos_void_sale(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-a',
+  'customer returned everything');
+
+SELECT pg_temp.expect_true('D-VOID sale A is VOIDED',
+  (SELECT status FROM public.sales
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND id = 'cl-sale-a') = 'VOIDED',
+  'voided');
+SELECT pg_temp.expect_true('D-VOID outstanding back to 0',
+  pg_temp.outstanding() = 0, pg_temp.outstanding()::text);
+-- Stock: deducted 2000, PICKUP_CANCEL returned 500, VOID_RESTORATION
+-- returns only the remaining 1500 -> back to 100000 exactly once.
+SELECT pg_temp.expect_true('D-VOID stock fully restored exactly once',
+  pg_temp.stock() = 100000
+  AND (SELECT count(*) FROM public.stock_movements m
+        WHERE m.customer_id = '99999999-9999-9999-9999-999999999999'
+          AND m.sale_item_id = 'cl-li-a' AND m.kind = 'VOID_RESTORATION'
+          AND m.status = 'APPLIED') = 1,
+  'on_hand ' || pg_temp.stock()::text);
+-- No completed non-loan sale remains on the shift, so the whole 600 cash
+-- tender is out of the expected figure.
+SELECT pg_temp.expect_true('D-VOID drawer refunded the 600 cash tender',
+  pg_temp.expected_cash() = 0, pg_temp.expected_cash()::text);
+
+-- ================================= D-LOAN limits on sales C, D, E =======
+-- Sale C: pure LOAN 300 collect-later (1 unit @ 300).
+DO $$
+BEGIN
+  PERFORM public.pos_create_sale(
+    '99999999-9999-9999-9999-999999999999', 'cl-owner', 'fp-cl1',
+    'cl-shift', 'CL-R-C',
+    jsonb_build_array(pg_temp.cl_item('cl-li-c', 1000, 300, 100000)),
+    'LOAN', 0::bigint, 300::bigint, 'CL Debtor', 'cl-sale-c',
+    jsonb_build_array(jsonb_build_object(
+      'id', 'cl-pay-c1', 'method', 'LOAN', 'amount_minor_units', 300)),
+    'cl-debtor', true, NULL);
+END $$;
+SELECT pg_temp.expect_true('setup: sale C adds 300 debt',
+  pg_temp.outstanding() = 300, pg_temp.outstanding()::text);
+
+-- Two LOAN cancels of half the line each: share 150 <= loan 300 and <=
+-- outstanding, then share 150 <= loan remaining 150 and <= outstanding 150.
+SELECT public.pos_cancel_pickup_remainder(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-c',
+  '[{"sale_item_id":"cl-li-c","quantity_milliunits":500}]'::jsonb,
+  'LOAN');
+SELECT pg_temp.expect_true('sale C first loan cancel: 300 -> 150',
+  pg_temp.outstanding() = 150, pg_temp.outstanding()::text);
+SELECT public.pos_cancel_pickup_remainder(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-c',
+  '[{"sale_item_id":"cl-li-c","quantity_milliunits":500}]'::jsonb,
+  'LOAN');
+SELECT pg_temp.expect_true('sale C second loan cancel: 150 -> 0',
+  pg_temp.outstanding() = 0, pg_temp.outstanding()::text);
+
+-- Sale D: MIXED 300 CASH + 200 LOAN = 500. A full LOAN cancel (share 500)
+-- exceeds this sale's 200 loan tender and is refused wholesale.
+DO $$
+BEGIN
+  PERFORM public.pos_create_sale(
+    '99999999-9999-9999-9999-999999999999', 'cl-owner', 'fp-cl1',
+    'cl-shift', 'CL-R-D',
+    jsonb_build_array(pg_temp.cl_item('cl-li-d', 2000, 250, 50000)),
+    'MIXED', 0::bigint, 300::bigint, 'CL Debtor', 'cl-sale-d',
+    jsonb_build_array(
+      jsonb_build_object('id', 'cl-pay-d1', 'method', 'CASH',
+                         'amount_minor_units', 300),
+      jsonb_build_object('id', 'cl-pay-d2', 'method', 'LOAN',
+                         'amount_minor_units', 200)),
+    'cl-debtor', true, NULL);
+END $$;
+SELECT pg_temp.expect_true('setup: sale D adds 200 debt',
+  pg_temp.outstanding() = 200, pg_temp.outstanding()::text);
+
+SELECT pg_temp.expect_error('LOAN cancel past the sale loan tender refused',
+  $q$SELECT public.pos_cancel_pickup_remainder(
+       '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-d',
+       '[{"sale_item_id":"cl-li-d","quantity_milliunits":2000}]'::jsonb,
+       'LOAN')$q$,
+  'loan tender');
+SELECT pg_temp.expect_true('refused cancel wrote nothing',
+  NOT EXISTS (SELECT 1 FROM public.sale_pickups
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND sale_id = 'cl-sale-d'),
+  'no CANCEL row');
+
+-- Cancel exactly the loan's worth (800 milliunits -> share 200) as LOAN,
+-- then the rest (1200 -> share 300) as CASH, the split the error suggests.
+SELECT public.pos_cancel_pickup_remainder(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-d',
+  '[{"sale_item_id":"cl-li-d","quantity_milliunits":800}]'::jsonb,
+  'LOAN');
+SELECT pg_temp.expect_true('sale D loan-leg cancel: 200 -> 0',
+  pg_temp.outstanding() = 0, pg_temp.outstanding()::text);
+SELECT public.pos_cancel_pickup_remainder(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-d',
+  '[{"sale_item_id":"cl-li-d","quantity_milliunits":1200}]'::jsonb,
+  'CASH');
+SELECT pg_temp.expect_true('sale D cash-leg cancel refunded 300',
+  (SELECT refund_minor_units = 300 AND refund_method = 'CASH'
+   FROM public.sale_pickups
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+     AND sale_id = 'cl-sale-d' AND kind = 'CANCEL'
+     AND refund_method = 'CASH'),
+  'share == refunded');
+SELECT pg_temp.expect_true('sale D revenue fully cancelled in the report',
+  (SELECT revenue_minor = 0 AND cost_minor = 0
+   FROM public.pos_report_sale_revenue_lines(
+     '99999999-9999-9999-9999-999999999999',
+     now() - interval '1 day', now() + interval '1 day', NULL) r
+   WHERE r.sale_item_id = 'cl-li-d'),
+  '500 - 200 - 300 revenue, 100 - 40 - 60 cost');
+
+-- Sale E: pure LOAN 300. A bank repayment of 250 leaves outstanding 50, so
+-- a full LOAN cancel (share 300) exceeds the customer's debt and is refused
+-- even though it fits the sale's own loan tender.
+DO $$
+BEGIN
+  PERFORM public.pos_create_sale(
+    '99999999-9999-9999-9999-999999999999', 'cl-owner', 'fp-cl1',
+    'cl-shift', 'CL-R-E',
+    jsonb_build_array(pg_temp.cl_item('cl-li-e', 1000, 300, 100000)),
+    'LOAN', 0::bigint, 300::bigint, 'CL Debtor', 'cl-sale-e',
+    jsonb_build_array(jsonb_build_object(
+      'id', 'cl-pay-e1', 'method', 'LOAN', 'amount_minor_units', 300)),
+    'cl-debtor', true, NULL);
+END $$;
+SELECT (public.pos_record_credit_repayment(
+  '99999999-9999-9999-9999-999999999999',
+  jsonb_build_object(
+    'id', 'cl-rep-1', 'customer_id', 'cl-debtor',
+    'cash_minor_units', 0, 'bank_minor_units', 250,
+    'created_by', 'cl-owner')));
+SELECT pg_temp.expect_true('setup: repayment leaves 50 outstanding',
+  pg_temp.outstanding() = 50, pg_temp.outstanding()::text);
+
+SELECT pg_temp.expect_error('LOAN cancel past customer outstanding refused',
+  $q$SELECT public.pos_cancel_pickup_remainder(
+       '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-e',
+       '[{"sale_item_id":"cl-li-e","quantity_milliunits":1000}]'::jsonb,
+       'LOAN')$q$,
+  'owes less');
+
+-- BANK refund for the rest: share 300 leaves the account, debt untouched.
+SELECT public.pos_cancel_pickup_remainder(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-e',
+  '[{"sale_item_id":"cl-li-e","quantity_milliunits":1000}]'::jsonb,
+  'BANK');
+SELECT pg_temp.expect_true('sale E bank cancel refunded 300, debt stays 50',
+  (SELECT refund_minor_units = 300 AND refund_method = 'BANK'
+   FROM public.sale_pickups
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+     AND sale_id = 'cl-sale-e' AND kind = 'CANCEL')
+  AND pg_temp.outstanding() = 50,
+  'share == refunded, outstanding unchanged');
+
+-- ========================================================== D-SWAP =====
+-- Sale B: walk-in collect-later, 2 units @ 400 = 800 CASH, no credit link.
+DO $$
+BEGIN
+  PERFORM public.pos_create_sale(
+    '99999999-9999-9999-9999-999999999999', 'cl-owner', 'fp-cl1',
+    'cl-shift', 'CL-R-B',
+    jsonb_build_array(pg_temp.cl_item('cl-li-b', 2000, 400, 100000)),
+    'CASH', 0::bigint, 800::bigint, 'CL Walkin', 'cl-sale-b',
+    jsonb_build_array(jsonb_build_object(
+      'id', 'cl-pay-b1', 'method', 'CASH', 'amount_minor_units', 800)),
+    NULL, true, NULL);
+END $$;
+
+SELECT pg_temp.expect_error('cashier cannot swap',
+  $q$SELECT public.pos_swap_collect_later(
+       '99999999-9999-9999-9999-999999999999', 'cl-cash', 'cl-sale-b',
+       '[{"sale_item_id":"cl-li-b","quantity_milliunits":500}]'::jsonb,
+       '{"sale":{"receipt_number":"CL-R-B2","shift_id":"cl-shift",
+         "customer_name":"CL Walkin","collect_later":true},
+         "items":[],"payments":[]}'::jsonb)$q$,
+  'owner');
+
+-- Swap: cancel 1500 of 2000 (share 600 CASH out) and ring up a 450
+-- collect-later replacement in the same transaction.
+SELECT public.pos_swap_collect_later(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-b',
+  '[{"sale_item_id":"cl-li-b","quantity_milliunits":1500}]'::jsonb,
+  jsonb_build_object(
+    'sale', jsonb_build_object(
+      'id', 'cl-sale-b2', 'receipt_number', 'CL-R-B2',
+      'shift_id', 'cl-shift', 'device_id', 'fp-cl1',
+      'customer_name', 'CL Walkin', 'collect_later', true,
+      'payment_method', 'CASH', 'discount_minor_units', 0,
+      'amount_paid_minor_units', 450),
+    'items', jsonb_build_array(pg_temp.cl_item('cl-li-b2', 1000, 450)),
+    'payments', jsonb_build_array(jsonb_build_object(
+      'id', 'cl-pay-b2', 'method', 'CASH', 'amount_minor_units', 450))),
+  NULL);
+
+SELECT pg_temp.expect_true('D-SWAP cancel row: 1500 qty, 600 cash refund',
+  (SELECT quantity_milliunits = 1500 AND refund_minor_units = 600
+     AND refund_method = 'CASH' AND note = 'SWAP:CL-R-B2'
+   FROM public.sale_pickups
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+     AND sale_id = 'cl-sale-b' AND kind = 'CANCEL'),
+  'share == refunded, SWAP note');
+SELECT pg_temp.expect_true('D-SWAP replacement is collect-later COMPLETED',
+  (SELECT collect_later AND status = 'COMPLETED'
+   FROM public.sales
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+     AND id = 'cl-sale-b2'),
+  'new sale booked');
+SELECT pg_temp.expect_true('D-SWAP audit row written',
+  EXISTS (SELECT 1 FROM public.pos_audit_logs
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND action = 'PICKUP_SWAP'),
+  'one audit row');
+
+-- Replay: same payload answers from durable rows, no second cancel.
+SELECT public.pos_swap_collect_later(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-b',
+  '[{"sale_item_id":"cl-li-b","quantity_milliunits":1500}]'::jsonb,
+  jsonb_build_object(
+    'sale', jsonb_build_object(
+      'id', 'cl-sale-b2', 'receipt_number', 'CL-R-B2',
+      'shift_id', 'cl-shift', 'device_id', 'fp-cl1',
+      'customer_name', 'CL Walkin', 'collect_later', true,
+      'payment_method', 'CASH', 'discount_minor_units', 0,
+      'amount_paid_minor_units', 450),
+    'items', jsonb_build_array(pg_temp.cl_item('cl-li-b2', 1000, 450)),
+    'payments', jsonb_build_array(jsonb_build_object(
+      'id', 'cl-pay-b2', 'method', 'CASH', 'amount_minor_units', 450))),
+  NULL);
+SELECT pg_temp.expect_true('D-SWAP replay did not cancel twice',
+  (SELECT count(*) FROM public.sale_pickups
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND sale_id = 'cl-sale-b' AND kind = 'CANCEL') = 1,
+  'one CANCEL row');
+
+-- D-REPORT on the swapped sale: revenue 800 - 600 = 200, cost
+-- 200 - 150 (1500 of 2000 milliunits at cost_mm 100000) = 50.
+SELECT pg_temp.expect_true('D-REPORT swapped sale nets the cancel',
+  (SELECT revenue_minor = 200 AND cost_minor = 50
+   FROM public.pos_report_sale_revenue_lines(
+     '99999999-9999-9999-9999-999999999999',
+     now() - interval '1 day', now() + interval '1 day', NULL) r
+   WHERE r.sale_item_id = 'cl-li-b'),
+  'revenue 200, cost 50');
+
+-- Final drawer: cash tenders on the shift are D 300 + B 800 + B2 450 =
+-- 1550 (A voided, C/E are LOAN sales); CASH cancel refunds are D 300 +
+-- B-swap 600 = 900 (E refunded by BANK). Expected = 650.
+SELECT pg_temp.expect_true('final expected cash nets every leg',
+  pg_temp.expected_cash() = 650, pg_temp.expected_cash()::text);
+
+-- Final stock: every deduction returned by its cancel (or the void's
+-- net-of-cancel restoration); only the still-waiting balances remain
+-- deducted: B 500 + B2 1000 = 1500 -> on_hand 98500.
+SELECT pg_temp.expect_true('final stock equals uncollected remainder',
+  pg_temp.stock() = 98500, pg_temp.stock()::text);
+
+COMMIT;

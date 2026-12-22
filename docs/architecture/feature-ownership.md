@@ -30,7 +30,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 
 ---
 
-## Table Ownership Map (SQLite) — As of Schema v38
+## Table Ownership Map (SQLite) — As of Schema v49
 
 | Table(s) | Owning Repository | Cross-Module Access | Sync Applicable | Export/Import Status |
 | --- | --- | --- | --- | --- |
@@ -39,7 +39,11 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 | `product_categories` (v34) | `ProductRepository` (`SqfliteProductRepository`) — user-defined categories with soft archive | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `product_images` (v25, rebuilt v34) | `ProductRepository` (`SqfliteProductRepository`) — composite PK `(product_id, image_id)`, legacy backfill `image_id='primary'`, `sort_order=0` | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `sales`, `sale_items` (incl. v37 `unit_factor_milliunits` billed→smallest-unit snapshot), `sale_payments` (v35), `counters` | `SaleRepository` (`SqfliteSaleRepository`) | `shift_repository` (summary), `finance_repository` (joins), `credit_repository` (reads LOAN tenders for balances), inventory deduction/void restoration inside the sale transaction, `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
-| `pos_customers`, `credit_repayments` (v36) | `CreditRepository` (`SqfliteCreditRepository`) — receivables directory + append-only repayment ledger; balances derived, never stored | `sale_repository` (writes `sales.customer_id` link), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `pos_customers`, `credit_repayments` (v36) | `CreditRepository` (`SqfliteCreditRepository`) — receivables directory + append-only repayment ledger; balances derived, never stored | `sale_repository` (writes `sales.customer_id` link), `pickup_repository` (LOAN CANCEL rows net the debt), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `sale_pickups` (v46), `sales.collect_later`, `picklist_items.sale_item_id` | `PickupRepository` (`SqflitePickupRepository`; web: `CloudPickupRepository` over the pos-api pickup RPCs) — append-only PICKUP/CANCEL ledger for collect-later sales; `SqfliteSaleRepository` writes initial take-now PICKUP rows inside `saveSale`, `SqflitePicklistRepository.toggleItemTaken` appends a PICKUP for linked auto-picklist lines | `sale_repository` (initial pickups, void netting), `shift_repository` (CASH refund netting), `credit_repository`/`reporting_repository` (cancel-aware balances/reports), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments` (v48) | `BulkOrderRepository` (`SqfliteBulkOrderRepository` in `pos_local_engine`; web: `CloudBulkOrderRepository` over the pos-api bulk-order actions) — a big sale paid later: owner check → release lifecycle, lines carry list/unit/workers prices, append-only TAKE/RETURN take ledger posts `BULK_ORDER_*` stock operations through `stock_posting`, append-only PAYMENT/REFUND ledger split items/workers parts | `credit_repository` (unpaid items balance joins receivables), `shift_repository` (drawer nets CASH payments/refunds), `reporting_repository` (checked-order revenue + dashboard stats), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `faktur_cities` (v52), `bulk_customers`, `bulk_customer_prices` (v51) | `BulkOrderRepository` — the owner's faktur customer list (one city each), city list and fixed prices | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `shop_profile` (v49) | `ShopProfileRepository` (`SqfliteShopProfileRepository` in `pos_local_engine`; web: `CloudShopProfileRepository` over `get_shop_profile` / `save_shop_profile`) — single owner-saved printed-document header (name, phone, address, TIN, footer note, logo PNG); local save is owner-only and enqueues the `shop_profile` outbox entry in the same transaction | `sync_pull_applier`, `data_exporter/importer`, printing (`printHeaderLoader` reads it) | ✅ Yes | ✅ Exported/Imported |
 | `shifts`, `cash_movements`, `cash_movement_photos` | `ShiftRepository` (`SqfliteShiftRepository`) | `sale_repository` (summary), `finance_repository` (reads), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `finance_categories`, `finance_entries` | `FinanceRepository` (`SqfliteFinanceRepository`) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `picklists`, `picklist_items`, `picklist_customers` | `PicklistRepository` (`SqflitePicklistRepository`) | `sync_pull_applier` | ✅ Yes | ✅ Exported/Imported |
@@ -52,7 +56,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 | `settings` | `SettingsSessionStore` (wraps `LocalDatabase` KV helpers) | All features (read), owner only (write) | ❌ No | ✅ Exported/Imported (excluding 5 stripped keys) |
 | `sync_outbox` | `SyncOutbox` (enqueue from all repos) | `SyncOutboxRepository`, `SyncPullApplier` | ✅ Yes | ❌ Not in export (plumbing table) |
 
-**Business Tables:** users, products, product_categories, product_images, sales, sale_items, sale_payments, pos_customers, credit_repayments, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, suppliers, purchase_orders, purchase_order_lines, purchase_receipts, purchase_receipt_lines, direct_purchases, direct_purchase_lines, devices, audit_logs, counters
+**Business Tables:** users, products, shop_profile, product_categories, product_images, sales, sale_items, sale_payments, sale_pickups, bulk_orders, bulk_order_lines, bulk_order_takes, bulk_order_payments, pos_customers, credit_repayments, shifts, cash_movements, cash_movement_photos, finance_categories, finance_entries, picklists, picklist_items, picklist_customers, stores, store_inventory, stock_movements, stock_operations, stocktake_lines, suppliers, purchase_orders, purchase_order_lines, purchase_receipts, purchase_receipt_lines, direct_purchases, direct_purchase_lines, devices, audit_logs, counters
 
 **Infrastructure Tables:** settings, sync_outbox
 
@@ -126,9 +130,51 @@ Contrary to earlier documentation, there is **ONE shared shell** with **TWO entr
 | `list_stores`, `create_store`, `set_store_pos_deduction`, `delete_store`, `list_inventory`, `create_inventory_product`, `save_product_image` | `inventory` | Inventory management | pos-api |
 | `search_sales` | `history`, `register_history` | Sales history | pos-api |
 | `report_summary` | `reports` | Reporting | pos-api |
+| `report_profit_summary`, `report_profit_by_day`, `report_item_profit`, `report_inventory_value`, `report_stock_losses` | `reports` **and** `cost_profit` | Cost-aware profit / inventory value / stock loss (Task 2.1) | pos-api |
+| `list_waiting_pickups`, `record_pickup`, `pickup_history` | `pickups` | Collect-later pickups (F1) | pos-api |
+| `cancel_pickup_remainder`, `swap_collect_later` | **OWNER_ONLY** (+ `pickups` re-checked inside the RPC) | Collect-later cancel / swap (F1) | pos-api |
+| `list_bulk_orders`, `get_bulk_order` | `bulk_orders` **or** `bulk_orders_take` | Bulk orders read (F2) | pos-api |
+| `save_bulk_order` | `bulk_orders` | Bulk order entry/edit (F2) | pos-api |
+| `take_bulk_order_line` | `bulk_orders_take` | Worker take tick on released orders (F2) | pos-api |
+| `list_bulk_customers`, `list_faktur_cities` | `bulk_orders` | Faktur customers and cities read (Round 5) | pos-api |
+| `bulk_order_leave_for_pickup` | `bulk_orders_take` | Leave the rest of a faktur for pickup (Round 5) | pos-api + SQL |
+| `save_faktur_city`, `delete_faktur_city`, `move_bulk_customer`, `faktur_pay`, `save_bulk_customer`, `remove_bulk_customer`, `save_bulk_customer_prices` | **OWNER_ONLY** | Faktur cities, customers, prices and payments (Round 5) | pos-api + SQL |
+| `bulk_orders_report` | `reports` | Bulk orders report (F2) | pos-api |
+| `release_bulk_order`, `unrelease_bulk_order`, `untake_bulk_order_line`, `pay_bulk_order`, `cancel_bulk_order_lines` | **OWNER_ONLY** | Bulk order lifecycle/money actions (F2) | pos-api + SQL |
 | `list_users` | `users` | Staff management | pos-api |
 | `list_audit` | `audit` | Audit log | pos-api |
+| `get_shop_profile` | any signed-in user (empty feature list) | Printed shop header read (F3) | pos-api |
+| `save_shop_profile` | **OWNER_ONLY** | Printed shop header save (F3) | pos-api + SQL |
 | `shift_history`, `list_cash_movements` | `register_history` | Shift history / Cash movements | pos-api |
+
+The five `pos_report_*` functions are the one place where a single tick is not
+enough, so they live in `COST_REPORTS` (not `ACTION_FEATURES`, which unlocks on
+ANY listed tick): a caller needs `reports` to reach the screen and
+`cost_profit` to see cost. The SQL functions repeat the same pair of checks,
+and EXECUTE on every one of them (and on their `pos_report_sale_revenue_lines`
+/ `pos_report_stock_loss_totals` sources and `pos_cost_value_minor`) is revoked
+from PUBLIC, `anon` and `authenticated` — only `service_role`, which `pos-api`
+uses after verifying the JWT, can call them. Natively the same methods FAIL
+CLOSED: a null or empty `userId` is refused exactly like an account without
+`cost_profit`, so a caller cannot skip the gate by omitting the user.
+Their one-row `pos_cost_tracking` table holds the moment cost-aware profit
+reporting began (stamped when `20270115000000_reporting_pnl.sql` ran); the
+till's equivalent is the `profit_tracking_started_at` setting.
+
+`cost_profit` is deliberately absent from `ACTION_FEATURES`: it is a
+data-visibility tick, not an action gate. pos-api strips `avg_cost_mm` /
+`unit_cost_mm` (and any profit/inventory-value figure) from read responses
+unless the actor is OWNER or holds the tick (`Ctx.canSeeCosts`); the native
+item-detail screen gates the same rows through `canSeeCosts(User)`.
+`bought_price_minor_units` is a cost field too: pos-api product writes and
+the product-create/sync SQL functions ignore it for actors without the
+tick, and the product wizard hides the field while preserving the stored
+value.
+
+Known limitation (accepted this round): native tills still receive
+`avg_cost_mm` through sync pull — the pull is all-table (SEC-01) and is
+not filtered per actor — so on native the gate is UI-only; the server-side
+stripping protects the pos-api/web surface.
 
 ---
 
@@ -142,8 +188,42 @@ Actions that reject any non-owner role with HTTP 403:
 | `void_sale`, `approve_void`, `reject_void`, `list_void_requests` | Void sales and hydrated void-review data | pos-api middleware |
 | `list_inventory_conflicts`, `resolve_inventory_conflict` | Inventory reconciliation | pos-api middleware |
 | `list_devices`, `deactivate_device` | Device/license administration | pos-api middleware |
+| `save_shop_profile` | Shop printed-header profile (printing, F3) | pos-api middleware + SQL owner check |
 
 ---
+
+## Printing (F3)
+
+Printing is a frontend-only feature (`frontend/lib/core/printing/`): A4 PDF
+templates (`bulk_order`, `sale_receipt`, `pickup_slip`, `purchase`,
+`shift_close`, `credit_statement`, `monthly_report`) plus the generic
+`print_table` used by every `HistoryTable` and Reports tab, with Print and
+Save PDF actions. It owns no business table other than `shop_profile`, which
+is owner-only for writes (owner check in `SqfliteShopProfileRepository`,
+pos-api `OWNER_ONLY`, and the SQL RPC/sync branch). Prints show final prices
+only (no list price, discount or cost); cost/profit columns and the monthly
+report entry appear only for users who can see costs (`canSeeCosts`: owner or
+`cost_profit`). The pickup slip never names who recorded the pickup.
+
+## UI kit + history engine + feedback (Round 3, phase A)
+
+- `frontend/lib/core/theme/app_design.dart` owns the Round 3 tokens (surfaces,
+  text, status-chip pairs, money tones, card/field/pill metrics) for both
+  palettes; Outfit remains the single font family.
+- `frontend/lib/core/theme/ui_kit/` is the one import for shared screen
+  furniture: `AppTopBar`, `RoundIconButton`, `MoreMenu`, `AppPillBar`,
+  `AppSegmented`, `StatusChip`, `BusyButton`, `FieldBox`, `SearchBox` and the
+  period/KPI restyling. Every inner screen under `frontend/lib/features/**`
+  uses `AppTopBar`; extra secondary actions live in `MoreMenu`.
+- `frontend/lib/core/feedback/` owns `showResult` (green ✓ auto-close / red ✗
+  with OK), `friendlyError` (plain-language error mapping) and `runAction`
+  (one-call action + result). No raw exception text, SQL or stack traces are
+  shown to users.
+- `frontend/lib/core/history/` owns the pure-Dart history model/source and
+  the shared `HistoryScreen`, `HistoryCard` and `HistoryPreviewScaffold`;
+  later phases plug their sale/bulk-order/pickup screens into this seam
+  instead of rebuilding grids and previews. `data_kit/history_table.dart`
+  stays the table widget inside previews.
 
 ## Settings Keys Per Feature
 
@@ -165,6 +245,7 @@ Actions that reject any non-owner role with HTTP 403:
 | `device_hw_uuid` | ❌ Lost on restore | Licensing | Write: system | Read: system |
 | `device_install_uuid` | ❌ Lost on restore | Licensing | Write: system | Read: system |
 | `auth_session` | ❌ Lost on restore | Auth | Write: system | Read: system |
+| `profit_tracking_started_at` | ✅ | Average-cost foundation (v45) | Write: system (once, at upgrade/create or pre-v45 restore) | Read: system |
 
 **Export behavior:** `DataExporter.exportToJson` deliberately strips 5 keys (license_code, activation_code, device_hw_uuid, device_install_uuid, auth_session). Password hashes and salts are also stripped per F-8.
 
@@ -203,8 +284,23 @@ Actions that reject any non-owner role with HTTP 403:
 1. **Single source of truth for server schema:** `backend/supabase/migrations/` (timestamped files; see its README for the full list). The old `docs/*.sql` drafts were removed on 2026-12-13.
 2. **Domain entities in pos_core:** `Sale`, `SaleItem`, `SalePayment`, `VoidRequest`, `Shift`, `Product`, `User`, `FinanceEntry`, `FinanceCategory`, `Picklist`, `PicklistItem`, `PicklistCustomer`, `Device`, `PosCustomer`, `CreditRepayment` — all in `backend/dart/pos_core/lib/src/modules/`.
 3. **No active layering violations:** All 5 previously-documented violations were from deleted pre-migration files; resolved in Stages 1-3.
-4. **Feature-gate vs owner-only:** `ACTION_FEATURES` controls feature-based access; the 18 `OWNER_ONLY` actions in `pos-api/shared/authorization.ts` (voids and the void queue, inventory conflicts, store POS-deduction/auto-picklist switches, user administration, `delete_credit_customer`, device list/deactivate/reactivate) always reject non-owners. POS lookup permission does not grant catalogue, stock, store, or conflict-management mutations.
+4. **Feature-gate vs owner-only:** `ACTION_FEATURES` controls feature-based access; the 20 `OWNER_ONLY` actions in `pos-api/shared/authorization.ts` (voids and the void queue, inventory conflicts, store POS-deduction/auto-picklist switches, user administration, `delete_credit_customer`, device list/deactivate/reactivate, `cancel_pickup_remainder`, `swap_collect_later`) always reject non-owners. POS lookup permission does not grant catalogue, stock, store, or conflict-management mutations.
 5. **Shell convergence:** `app_shell.dart` is shared; entry points differ only in backend construction. Full seam convergence deferred.
 6. **Purchasing UI:** `frontend/lib/features/purchasing/` (hub + supplier forms, PO detail/form, receiving, receipt detail) is reached from a header button inside `InventoryScreen`, rendered only when the backend exposes all three procurement repositories (`AppBackend.suppliers`/`purchaseOrders`/`purchaseReceipts`) — the web `CloudBackend` leaves them null, so the entry point never appears there. Writes are gated by the same `inventory` feature tick the repositories enforce; the UI itself performs no SQL, stock mutation, or outbox writes. Purchase orders never move stock — only `postReceipt` does, atomically with its `PURCHASE_RECEIPT` stock operation; receipts are immutable in the UI (no edit/delete/reversal affordances). The Direct Purchase form (items → store → notes/review; no payment-method step — every purchase records `CASH`) shares the hub entry point but is gated separately on `AppBackend.directPurchases` (`SqfliteDirectPurchaseRepository` natively; `CloudDirectPurchaseRepository` is an unsupported stub and web `CloudBackend` leaves the getter null, so the "Direct purchase" button hides when the repo is absent — e.g. tests or partial backends). Confirm posts through `DirectPurchaseRepository.createPurchase` with a caller-supplied idempotency key; the UI performs no SQL, stock mutation, or outbox writes.
 7. **Settings export:** 5 keys stripped from JSON export; password hashes/salts also stripped.
-8. **Checkout & customer surfaces:** `NewSaleScreen` is a two-step route (store/items/customer → payment); every sale requires a `pos_customers` directory entry — `Walk-in Customer` (`id = 'walk-in'`) is seeded on first load as the anonymous default. `CustomersScreen` (`features/customers/`) is the directory CRUD surface; `CreditScreen` remains the receivables desk. Both tabs gate on the `pos` tick and share `CreditRepository`; the UI performs no SQL — all writes flow through the repository contracts.
+8. **Checkout & customer surfaces:** `NewSaleScreen` is a two-step route (store/items/customer → payment); every sale requires a `pos_customers` directory entry — `Berari` (`id = 'walk-in'`) is the fixed walk-in customer: never renamed, never deleted, no phone, no credit, for the owner too (enforced in the repository, pos-api and SQL). `CustomersScreen` (`features/customers/`) is the directory CRUD surface; `CreditScreen` remains the receivables desk. Both tabs gate on the `pos` tick and share `CreditRepository`; the UI performs no SQL — all writes flow through the repository contracts.
+9. **Data screens (Phase 3):** `frontend/lib/core/theme/data_kit/` is the one shared data-screen kit (`PeriodButton` + `PeriodController`, `KpiTile`/`KpiGrid`, `DataList`, `AmountText`, `EmptyState`, `SectionCard`, `DataBarChart`, `DataTypography`), built on `AppDesign` tokens for light and dark; pills now come from `core/theme/ui_kit/app_pill.dart`. `DashboardScreen` and `ReportsScreen` read every figure through `ReportingRepository` (Task 2.1) and the existing contract methods; cost-aware tiles, tabs and profit calls are gated by `canSeeCosts` (owner or `cost_profit` tick), and `CloudBackend.reporting` serves the same contract on web. History, audit, finance, credit, purchased and POS screens use the same kit and a shared period controller (history screens keep their all-time default); the audit log maps existing action codes to plain-language rows without changing what is logged. Explanatory subtitle/helper text was removed from screens per E8. Phase 3 follow-ups: Purchased uses the same shared `PeriodButton` ranges; Sales/Register/Warehouse history use sticky `DataDayHeader` + `DataListRowTile` rows over the unchanged day drill-downs; the dashboard chart overlay is labelled `Gross profit` and the P&L per-day column is `Net profit`.
+
+## Round 3 finish ownership notes
+
+| Concern | Owner | Notes |
+| --- | --- | --- |
+| Auth layout | `frontend/lib/features/auth/auth_frame.dart` | Shared by `LoginScreen` and `ActivationScreen`; the screens own only their fields and submit logic. |
+| Reports | `frontend/lib/features/reports/reports_screen.dart` | Reads `ReportingRepository` plus optional `BulkOrderRepository`, `ShiftRepository` and `PickupRepository`; no direct SQL. |
+| Print documents | `frontend/lib/core/printing/print_document.dart` | The single source of the header, parties box, totals, dashed reminder, signature and footer chrome; templates supply sections only. |
+| Day report | `frontend/lib/core/printing/templates/day_report_print.dart` | Loads a register day, sales, movements, voids and revisions through repositories; both shells pass the same print callback. |
+| Sale revisions | `get_sale_revisions` in pos-api + `SaleRepository.getSaleRevisions` | Tenant-scoped; owner or the sale's cashier. Local and cloud return the same shape. |
+| Store rename | `InventoryRepository.renameStore` | Local writes an outbox row; cloud calls `rename_store`; pos-api performs the duplicate check and audit. |
+| Register day grouping | `SqfliteShiftRepository.listRegisterDays` | UTC+3 (Addis) local day grouping on all six event sources; server `pos_register_days` uses the same calendar. |
+| Pickup cancellation | `PickupRepository.cancelRemainder` / `pos_pickup_cancel_core` | The whole waiting quantity may be cancelled; warehouse picklist lines are reduced inside the same transaction. |
+| Shell navigation | `frontend/lib/main.dart` and `frontend/lib/app_shell.dart` | Both compute the "To take" badge from `BulkOrderRepository` and render the same white sidebar / green selected pill. |

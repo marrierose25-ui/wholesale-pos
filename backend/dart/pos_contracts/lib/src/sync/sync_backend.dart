@@ -38,7 +38,7 @@ class SyncPullResult {
 /// The actor grants to attach to one outbox entry (Request 3 acceptance).
 ///
 /// [primary] is the single grant sent as `actorGrant` — the entry's main
-/// actor. [byActor] maps every actor id the payload references (a finance
+/// actor. [byActor] maps every actor id the payload references (a money
 /// entry's `created_by`, `completed_by`, `deleted_by`, …) to that user's
 /// grant, sent as `actorGrants` so the server can resolve EACH actor through
 /// its own server-issued credential instead of attributing the whole entity

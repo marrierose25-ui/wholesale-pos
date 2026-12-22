@@ -17,6 +17,7 @@ class CloudCreditRepository implements CreditRepository {
         name: row['name'] as String,
         phone: row['phone'] as String?,
         notes: row['notes'] as String?,
+        customerNo: (row['customer_no'] as num?)?.toInt(),
         createdAt: DateTime.parse(row['created_at'] as String),
         updatedAt: row['updated_at'] == null
             ? null
@@ -103,6 +104,19 @@ class CloudCreditRepository implements CreditRepository {
       'customer_id': customerId,
     });
     return ((res['outstanding_minor_units'] as num?) ?? 0).toInt();
+  }
+
+  @override
+  Future<Map<String, int>> loanCancelCredits(String customerId) async {
+    final res = await _api.call('loan_cancel_credits', {
+      'customer_id': customerId,
+    });
+    final raw = res['credits'];
+    if (raw is! Map) return const {};
+    return {
+      for (final e in raw.entries)
+        e.key.toString(): (e.value as num).toInt(),
+    };
   }
 
   @override

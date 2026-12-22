@@ -45,16 +45,17 @@ void main() {
       // still the phone number.
       await waitFor(
         tester,
-        () => find.text('Create Account').evaluate().isNotEmpty,
+        () => find.text('Create account').evaluate().isNotEmpty,
       );
 
       // The identifier field is labelled as a phone number but must still accept
       // letters: the training account signs in as `demo`.
       final field = tester.widget<TextField>(find.byType(TextField).first);
-      expect(field.decoration?.labelText, 'Phone Number');
+      expect(find.text('Username'), findsOneWidget);
+      expect(field.decoration?.hintText, contains('0912345678'));
       expect(field.keyboardType, TextInputType.text);
 
-      await tester.tap(find.text('Create Account'));
+      await tester.tap(find.text('Create account'));
       await tester.pump();
       expect(find.text('Please enter your phone number.'), findsOneWidget);
     });
@@ -73,14 +74,14 @@ void main() {
           ),
         ),
       );
-      await waitFor(tester, () => find.text('Sign In').evaluate().isNotEmpty);
+      await waitFor(tester, () => find.text('Sign in').evaluate().isNotEmpty);
 
       await tester.enterText(find.byType(TextField).at(0), '+251 911 111 111');
       await tester.enterText(
         find.byType(TextField).at(1),
         'long-strong-password',
       );
-      await tester.tap(find.text('Sign In'));
+      await tester.tap(find.byKey(const ValueKey('login_submit')));
       await waitFor(tester, () => signedIn != null);
     });
 

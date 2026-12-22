@@ -117,7 +117,6 @@ class _Till {
     required this.products,
     required this.sales,
     required this.shifts,
-    required this.finance,
     required this.client,
   });
 
@@ -130,7 +129,6 @@ class _Till {
   final ProductRepository products;
   final SaleRepository sales;
   final ShiftRepository shifts;
-  final FinanceRepository finance;
   final http.Client client;
 
   /// One full cycle: push everything this till queued, then download what the
@@ -250,7 +248,6 @@ void main() {
       products: SqfliteProductRepository(db),
       sales: SqfliteSaleRepository(db),
       shifts: SqfliteShiftRepository(db),
-      finance: SqfliteFinanceRepository(db),
       client: http.Client(),
     );
     tills.add(till);
@@ -535,159 +532,6 @@ void main() {
       print(
         'PASS C sale Android -> Web + Windows in ${toWeb.inMilliseconds} ms, '
         'void Windows -> Android + Web in ${toAndroid.inMilliseconds} ms',
-      );
-    }, timeout: _hopTimeout);
-
-    test('D: finance category (Windows), entry (Web), completion (Android) all '
-        'converge', () async {
-      final person = 'Matrix Person $tag';
-      final category = await windows.finance.createCategory(
-        ownerId: ownerId,
-        name: person,
-      );
-      final toWeb = await hop(windows, android);
-
-      expect(
-        await android.db.query(
-          'finance_categories',
-          where: 'id = ?',
-          whereArgs: [category.id],
-        ),
-        hasLength(1),
-        reason: 'the person created on the desktop must exist on the phone',
-      );
-      final cloudCategories =
-          (await api.call('finance_categories'))['categories'] as List;
-      expect(
-        _findById(cloudCategories, category.id),
-        isNotNull,
-        reason: 'the person must be on the PWA in ${toWeb.inMilliseconds} ms',
-      );
-
-      // The browser records a pending CASH collection against that person.
-      final entry =
-          (await api.call('finance_add_entry', {
-                'category_id': category.id,
-                'source': 'Matrix D collection',
-                'amount_minor_units': _br100,
-                'payment_method': 'CASH',
-              }))['entry']
-              as Map<String, dynamic>;
-      final entryId = entry['id'] as String;
-      expect(entry['status'], 'PENDING');
-
-      // Nothing to push from a browser (it writes the cloud directly), so this
-      // half of the hop is timed on the download alone.
-      final webHop = Stopwatch()..start();
-      final ontoAndroid = await android.cycle();
-      expect(ontoAndroid.error, isNull, reason: ontoAndroid.error);
-      webHop.stop();
-      final toAndroid = webHop.elapsed;
-      final pendingOnAndroid = await android.row('finance_entries', entryId);
-      expect(
-        pendingOnAndroid,
-        isNotNull,
-        reason: 'the entry created in the browser must reach the phone',
-      );
-      expect(pendingOnAndroid!['status'], 'PENDING');
-      expect(pendingOnAndroid['payment_method'], 'CASH');
-
-      // The phone takes the money: completing a CASH collection also deposits
-      // it into the open register, which is a cash movement, not just a flag.
-      await android.finance.markCompleted(ownerId: ownerId, entryId: entryId);
-      // The id the phone booked the money under. It has to survive the round
-      // trip: when the gateway minted its own uuid, the till kept UUID-1, the
-      // pull added UUID-2 and the register paid one collection twice while the
-      // browser — which only ever saw the cloud's single row — showed it once.
-      final paidOnAndroid = await android.db.query(
-        'cash_movements',
-        where: 'source_finance_entry_id = ?',
-        whereArgs: [entryId],
-      );
-      expect(
-        paidOnAndroid,
-        hasLength(1),
-        reason: 'the phone pays one collection exactly once',
-      );
-      final movementId = paidOnAndroid.single['id'] as String;
-      expect(paidOnAndroid.single['amount_minor_units'], _br100);
-
-      final toWeb2 = await hop(android, windows);
-
-      final completedOnWeb = _findById(
-        (await api.call('finance_search_entries', {'limit': 500}))['entries']
-            as List,
-        entryId,
-      );
-      expect(completedOnWeb!['status'], 'COMPLETED');
-      expect(completedOnWeb['completed_by'], ownerId);
-
-      final snapshot =
-          (await api.call('register_snapshot', {
-                'period_start': DateTime.now()
-                    .subtract(const Duration(hours: 12))
-                    .toIso8601String(),
-                'period_end': DateTime.now()
-                    .add(const Duration(days: 1))
-                    .toIso8601String(),
-              }))['snapshot']
-              as Map<String, dynamic>;
-      expect(
-        (snapshot['today_deposits'] as num).toInt(),
-        greaterThanOrEqualTo(_br100),
-        reason: 'the PWA register must show the deposit: $snapshot',
-      );
-
-      final onWindows = await windows.row('finance_entries', entryId);
-      expect(
-        onWindows!['status'],
-        'COMPLETED',
-        reason:
-            'the desktop must see the phone took the money in '
-            '${toWeb2.inMilliseconds} ms',
-      );
-
-      // Native/PWA parity, measured on the money rather than on a flag: the
-      // browser's own ledger must hold ONE row for this collection, and it must
-      // be the phone's row by id and by amount.
-      final cloudMovements =
-          (await api.call('list_cash_movements', {'limit': 500}))['movements']
-              as List;
-      final paidInCloud = cloudMovements
-          .where((m) => (m as Map)['source_finance_entry_id'] == entryId)
-          .toList();
-      expect(
-        paidInCloud,
-        hasLength(1),
-        reason: 'the PWA paid this collection once, not twice',
-      );
-      expect(
-        (paidInCloud.single as Map)['id'],
-        movementId,
-        reason: 'the cloud adopted the id the cashier was already shown',
-      );
-      expect((paidInCloud.single as Map)['amount_minor_units'], _br100);
-
-      final paidOnWindows = await windows.db.query(
-        'cash_movements',
-        where: 'source_finance_entry_id = ?',
-        whereArgs: [entryId],
-      );
-      expect(
-        paidOnWindows,
-        hasLength(1),
-        reason: 'the desktop pulled one copy of the phone money',
-      );
-      expect(
-        paidOnWindows.single['id'],
-        movementId,
-        reason: 'same row, same id, on every surface',
-      );
-
-      print(
-        'PASS D finance: Windows->Android+Web ${toWeb.inMilliseconds} ms, '
-        'Web->Android ${toAndroid.inMilliseconds} ms, '
-        'Android->Windows ${toWeb2.inMilliseconds} ms',
       );
     }, timeout: _hopTimeout);
 

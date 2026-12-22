@@ -14,6 +14,11 @@ class Sale {
   /// directory existed (those still carry [customerName] as free text).
   final String? customerId;
   final String paymentMethod;
+
+  /// F1: the customer will collect part or all of this sale later. The full
+  /// line quantity still leaves stock at sale time; PICKUP rows record what
+  /// the customer has actually taken.
+  final bool collectLater;
   final int subtotalMinorUnits;
   final int discountMinorUnits;
   final int totalMinorUnits;
@@ -41,6 +46,13 @@ class Sale {
   /// enabled). Null while no linked picklist is COMPLETED.
   final DateTime? warehouseFulfilledAt;
 
+  /// R3: how many times the sale was edited (0 = never). The receipt
+  /// number stays; history shows an "Edited" tag when this is > 0.
+  final int editCount;
+
+  /// R3: when the latest edit happened (null when never edited).
+  final DateTime? editedAt;
+
   final List<SaleItem> items;
 
   /// Tender allocation for mixed payments. Empty for sales written before
@@ -57,6 +69,7 @@ class Sale {
     this.customerName,
     this.customerId,
     this.paymentMethod = 'CASH',
+    this.collectLater = false,
     required this.subtotalMinorUnits,
     required this.discountMinorUnits,
     required this.totalMinorUnits,
@@ -72,6 +85,8 @@ class Sale {
     this.cashierName,
     this.hasPendingVoidRequest = false,
     this.warehouseFulfilledAt,
+    this.editCount = 0,
+    this.editedAt,
     required this.items,
     this.payments = const [],
   });
@@ -86,6 +101,7 @@ class Sale {
       'customer_name': customerName,
       'customer_id': customerId,
       'payment_method': paymentMethod,
+      'collect_later': collectLater ? 1 : 0,
       'subtotal_minor_units': subtotalMinorUnits,
       'discount_minor_units': discountMinorUnits,
       'total_minor_units': totalMinorUnits,
@@ -118,6 +134,9 @@ class Sale {
     }
     return collected;
   }
+
+  /// True once the sale has been edited at least once.
+  bool get isEdited => editCount > 0;
 
   /// The outstanding credit portion of this sale (0 when fully paid).
   int get loanMinorUnits {

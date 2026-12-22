@@ -5,6 +5,8 @@ import 'package:pos_cloud_engine/pos_cloud_engine.dart'
 
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
 /// Buyer-facing screen for device management under the shop's activation
 /// code(s).
@@ -273,11 +275,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }
 
   void _showSnack(String message, {bool danger = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: danger ? AppTheme.danger : null,
-      ),
+    showResult(
+      context,
+      ok: !danger,
+      title: danger ? 'Not done' : 'Done',
+      detail: message,
     );
   }
 
@@ -285,12 +287,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
-      appBar: AppBar(
-        title: const Text('My devices'),
+      appBar: AppTopBar(
+        title: 'My devices',
         actions: [
-          IconButton(
-            onPressed: _loading ? null : _load,
-            icon: const Icon(CupertinoIcons.arrow_clockwise),
+          RoundIconButton(
+            onTap: _loading ? null : _load,
+            icon: CupertinoIcons.arrow_clockwise,
             tooltip: 'Refresh',
           ),
         ],
@@ -328,33 +330,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                       ],
                       if (_error == null) ..._deviceTiles(),
                       if (_error == null) ..._deactivatedTiles(),
-                      if (_error == null) ...[
-                        const SizedBox(height: 24),
-                        const Text(
-                          'How devices work',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 18,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        const GlassCard(
-                          padding: EdgeInsets.zero,
-                          child: Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Text(
-                              'One activation code covers your whole business '
-                              '— activate as many phones, PCs, or tills as '
-                              'you need; there is no device limit and nothing '
-                              'extra to buy. If a device is lost, sign in '
-                              'here as the owner and deactivate it, then '
-                              'activate the replacement with the same code. '
-                              'A deactivated device stays blocked until you '
-                              'reactivate it here.',
-                            ),
-                          ),
-                        ),
-                      ],
+                      if (_error == null) const SizedBox(height: 24),
                     ],
                   ],
                 ),

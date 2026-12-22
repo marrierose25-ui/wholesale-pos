@@ -8,9 +8,23 @@ import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/core/backend/native_backend.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
-import 'package:wholesale_pos_app/features/credit/credit_screen.dart';
+import 'package:wholesale_pos_app/features/audit/audit_log_screen.dart';
+import 'package:wholesale_pos_app/features/auth/login_screen.dart';
+import 'package:wholesale_pos_app/features/licensing/activation_screen.dart';
+import 'package:wholesale_pos_app/features/reports/reports_screen.dart';
+import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
+import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
+import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
+import 'package:wholesale_pos_app/features/dashboard/dashboard_screen.dart';
+import 'package:wholesale_pos_app/features/users/user_management_screen.dart';
+import 'package:wholesale_pos_app/features/credit/customer_credit_screen.dart';
+import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
+import 'package:wholesale_pos_app/features/register/register_screen.dart';
+import 'package:wholesale_pos_app/features/sales/history/sale_history_source.dart';
+import 'package:wholesale_pos_app/features/sales/history/sale_preview_screen.dart';
+import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
+import 'package:wholesale_pos_app/features/warehouse/warehouse_history_screen.dart';
 import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
-import 'package:wholesale_pos_app/features/finance/finance_recycle_bin_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_conflicts_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_screen_new.dart';
 import 'package:wholesale_pos_app/features/inventory/item_detail_screen.dart';
@@ -18,6 +32,7 @@ import 'package:wholesale_pos_app/features/inventory/product_wizard_v2.dart';
 import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/stock_operations_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
+import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
 import 'package:wholesale_pos_app/features/purchasing/new_purchase_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_history_screen.dart';
 import 'package:wholesale_pos_app/features/sales/new_sale_screen.dart';
@@ -45,6 +60,10 @@ void main() {
   late Product product;
   late Picklist picklist;
   late List<Store> stores;
+  late WaitingPickupOrder pickupOrder;
+  late BulkOrder bulkOrder;
+  late RegisterDay registerDay;
+  late Sale sale1;
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
@@ -154,6 +173,42 @@ void main() {
       ),
     );
 
+    // A collect-later sale with nothing taken yet, so the Pickups screens
+    // render a populated waiting order at every matrix size.
+    await SqfliteSaleRepository(db).saveSale(
+      Sale(
+        id: 'sale-cl',
+        receiptNumber: 'REC-000000002',
+        cashierId: 'u-owner',
+        deviceId: 'test-device',
+        shiftId: 'shift-1',
+        customerName: 'Abebe Kebede Wholesale Merchant and Sons PLC',
+        customerId: 'cust-1',
+        paymentMethod: 'LOAN',
+        collectLater: true,
+        subtotalMinorUnits: 617283945,
+        discountMinorUnits: 0,
+        totalMinorUnits: 617283945,
+        amountPaidMinorUnits: 617283945,
+        changeMinorUnits: 0,
+        createdAt: DateTime.now(),
+        items: [
+          SaleItem(
+            id: 'item-cl',
+            saleId: 'sale-cl',
+            productId: 'prod-1',
+            stockStoreId: 'store-1',
+            productNameSnapshot: _longName,
+            unitPriceSnapshotMinorUnits: 123456789,
+            quantityText: '5',
+            billingQuantityMilliunits: 5000,
+            lineTotalMinorUnits: 617283945,
+            takeNowBillingMilliunits: 0,
+          ),
+        ],
+      ),
+    );
+
     final suppliers = SqfliteSupplierRepository(db);
     final supplier = await suppliers.createSupplier(
       name: 'Ethiopian Sugar Corporation Import and Distribution',
@@ -217,6 +272,74 @@ void main() {
 
     product = (await SqfliteProductRepository(db).getById('prod-1'))!;
     stores = await SqfliteInventoryRepository(db).getStores();
+    pickupOrder = (await SqflitePickupRepository(db).listWaiting()).single;
+
+    // A checked, released bulk order so both bulk screens render populated
+    // rows at every matrix size.
+    final bulk = SqfliteBulkOrderRepository(db);
+    final orderNow = DateTime.now();
+    // Round 4: I1 - bulk orders need a customer on the bulk-order list.
+    await db.insert('bulk_customers', {
+      'id': 'bc-1',
+      'customer_id': 'cust-1',
+      'added_by': 'u-owner',
+      'created_at': orderNow.toIso8601String(),
+      'updated_at': orderNow.toIso8601String(),
+    });
+    await bulk.save(
+      order: BulkOrder(
+        id: 'bo-1',
+        customerId: 'cust-1',
+        storeId: 'store-1',
+        createdBy: 'u-owner',
+        createdAt: orderNow,
+        updatedAt: orderNow,
+        lines: [
+          BulkOrderLine(
+            id: 'bol-1',
+            orderId: 'bo-1',
+            lineNo: 1,
+            productId: 'prod-1',
+            productNameSnapshot: _longName,
+            quantityMilliunits: 5000,
+            listPriceMinorUnits: 123456789,
+            unitPriceMinorUnits: 110000000,
+            workersPriceMinorUnits: 5000000,
+            createdAt: orderNow,
+            updatedAt: orderNow,
+          ),
+        ],
+      ),
+      userId: 'u-owner',
+    );
+    await bulk.markPaidStep('bo-1', userId: 'u-owner');
+    await bulk.release('bo-1', userId: 'u-owner');
+    bulkOrder = await bulk.get('bo-1');
+    // R3: a credit with a photo and a debit so the register screens show
+    // populated movement cards.
+    final shifts = SqfliteShiftRepository(db);
+    await shifts.addCashMovement(
+      'shift-1',
+      'DEPOSIT',
+      1250000,
+      'Owner topped up the drawer for change in the morning',
+      userId: 'u-owner',
+      photo: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    );
+    await shifts.addCashMovement(
+      'shift-1',
+      'WITHDRAWAL',
+      300000,
+      'Lunch and transport for the loading workers',
+      userId: 'u-owner',
+    );
+    final today = DateTime.now();
+    registerDay = await shifts.getRegisterDay(
+      DateTime(today.year, today.month, today.day),
+      userId: 'u-owner',
+    );
+    sale1 = (await SqfliteSaleRepository(db).getSales(userId: 'u-owner'))
+        .firstWhere((s) => s.id == 'sale-1');
     picklist = Picklist.fromMap(
       (await db.query(
         'picklists',
@@ -238,7 +361,6 @@ void main() {
       stockOperationsRepository: SqfliteStockOperationsRepository(db),
       productRepository: SqfliteProductRepository(db),
       purchaseOrderRepository: SqflitePurchaseOrderRepository(db),
-      purchaseReceiptRepository: SqflitePurchaseReceiptRepository(db),
       directPurchaseRepository: SqfliteDirectPurchaseRepository(db),
     ),
     'Item detail': () => ItemDetailScreen(
@@ -247,7 +369,6 @@ void main() {
       stockOperationsRepository: SqfliteStockOperationsRepository(db),
       productRepository: SqfliteProductRepository(db),
       purchaseOrderRepository: SqflitePurchaseOrderRepository(db),
-      purchaseReceiptRepository: SqflitePurchaseReceiptRepository(db),
       directPurchaseRepository: SqfliteDirectPurchaseRepository(db),
       currentUser: owner,
     ),
@@ -293,14 +414,38 @@ void main() {
       ).inventoryConflicts!,
       currentUser: owner,
     ),
-    'Credit': () => CreditScreen(
+    'Customers owing': () => CustomersScreen(
       creditRepository: SqfliteCreditRepository(db),
-      shiftRepository: SqfliteShiftRepository(db),
       currentUser: owner,
+      owesOnly: true,
     ),
     'Customers': () => CustomersScreen(
       creditRepository: SqfliteCreditRepository(db),
       currentUser: owner,
+    ),
+    'Users': () => UserManagementScreen(
+      userRepository: SqfliteUserRepository(db),
+      currentUser: owner,
+    ),
+    'Dashboard': () => DashboardScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+      creditRepository: SqfliteCreditRepository(db),
+    ),
+    'Customer credit': () => CustomerCreditScreen(
+      customer: PosCustomer(
+        id: 'cust-1',
+        name: 'Abebe Kebede Wholesale Merchant and Sons PLC',
+        phone: '+251 911 111 111',
+        customerNo: 12,
+        createdAt: DateTime.now(),
+      ),
+      deps: CustomerScreensDeps(
+        credit: SqfliteCreditRepository(db),
+        currentUser: owner,
+        shifts: SqfliteShiftRepository(db),
+        sales: SqfliteSaleRepository(db),
+      ),
     ),
     'New sale': () => NewSaleScreen(
       saleRepository: SqfliteSaleRepository(db),
@@ -314,15 +459,123 @@ void main() {
       shiftRepository: SqfliteShiftRepository(db),
       saleRepository: SqfliteSaleRepository(db),
       currentUser: owner,
+      creditRepository: SqfliteCreditRepository(db),
+      onPrintDayReport: (_, _) {},
     ),
-    'Finance recycle bin': () => FinanceRecycleBinScreen(
-      financeRepository: SqfliteFinanceRepository(db),
+    'Pickups': () => PickupsScreen(
+      repository: SqflitePickupRepository(db),
       currentUser: owner,
+      swapLauncher: (
+        _, {
+        required order,
+        required cancelMilliunits,
+        required refundMinor,
+      }) async {},
+    ),
+    'Pickup detail': () => PickupDetailScreen(
+      order: pickupOrder,
+      repository: SqflitePickupRepository(db),
+      currentUser: owner,
+      swapLauncher: (
+        _, {
+        required order,
+        required cancelMilliunits,
+        required refundMinor,
+      }) async {},
+    ),
+    'Bulk orders': () => BulkOrdersScreen(
+      repository: SqfliteBulkOrderRepository(db),
+      currentUser: owner,
+      creditRepository: SqfliteCreditRepository(db),
+      posInventory: SqfliteInventoryRepository(db),
+    ),
+    'Bulk order': () => BulkOrderEditorScreen(
+      repository: SqfliteBulkOrderRepository(db),
+      currentUser: owner,
+      creditRepository: SqfliteCreditRepository(db),
+      posInventory: SqfliteInventoryRepository(db),
+      order: bulkOrder,
+    ),
+    'Warehouse': () => WarehouseScreen(
+      repository: SqflitePicklistRepository(db),
+      currentUser: owner,
+    ),
+    'New bulk order': () => BulkOrderEditorScreen(
+      repository: SqfliteBulkOrderRepository(db),
+      currentUser: owner,
+      creditRepository: SqfliteCreditRepository(db),
+      posInventory: SqfliteInventoryRepository(db),
     ),
     'Picklist detail': () => PicklistDetailScreen(
       repository: SqflitePicklistRepository(db),
       picklist: picklist,
+    ),
+    'Sales history': () => SalesByDayScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+      onSaleVoided: () {},
+    ),
+    'POS': () => SalesScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      shiftRepository: SqfliteShiftRepository(db),
+      inventoryRepository: SqfliteInventoryRepository(db),
+      creditRepository: SqfliteCreditRepository(db),
+      deviceId: 'test-device',
+      currentUser: owner,
+      onSaleCompleted: () {},
+    ),
+    'Register day': () => RegisterDayScreen(
+      day: registerDay,
+      shiftRepository: SqfliteShiftRepository(db),
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+      creditRepository: SqfliteCreditRepository(db),
+    ),
+    'Register': () => RegisterScreen(
+      currentUser: owner,
+      shiftRepository: SqfliteShiftRepository(db),
+      saleRepository: SqfliteSaleRepository(db),
+      creditRepository: SqfliteCreditRepository(db),
+      inventoryRepository: SqfliteInventoryRepository(db),
+      onShiftUpdated: () {},
+      onPrintDayReport: (_, _) {},
+    ),
+    'Sale preview': () => SalePreviewScreen(
+      sale: sale1,
+      deps: SaleScreensDeps(
+        sales: SqfliteSaleRepository(db),
+        currentUser: owner,
+        credit: SqfliteCreditRepository(db),
+        pickups: SqflitePickupRepository(db),
+        inventory: SqfliteInventoryRepository(db),
+      ),
+    ),
+    'Warehouse history': () => WarehouseHistoryScreen(
+      repository: SqflitePicklistRepository(db),
       showMoney: true,
+    ),
+    'Audit log': () => AuditLogScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+    ),
+    // Round 3 S1/S2: auth frame and the eight-tab reports screen.
+    'Login': () => LoginScreen(
+      userRepository: SqfliteUserRepository(db),
+      onLoginSuccess: (_) {},
+      shopNameLoader: () async => 'Round 3 Shop',
+    ),
+    'Activation': () => ActivationScreen(
+      onActivated: () {},
+      hardwareIdProvider: () async => 'fp-r3-matrix',
+      showCodeEntry: true,
+    ),
+    'Reports': () => ReportsScreen(
+      saleRepository: SqfliteSaleRepository(db),
+      currentUser: owner,
+      reporting: SqfliteReportingRepository(db),
+      shiftRepository: SqfliteShiftRepository(db),
+      pickups: SqflitePickupRepository(db),
+      bulkOrders: SqfliteBulkOrderRepository(db),
     ),
   };
 
@@ -371,6 +624,11 @@ void main() {
               tester.takeException(),
               isNull,
               reason: '${entry.key} overflowed or threw at $label ($mode)',
+            );
+            expect(
+              find.textContaining('Exception'),
+              findsNothing,
+              reason: '${entry.key} showed raw error text at $label ($mode)',
             );
           });
         }

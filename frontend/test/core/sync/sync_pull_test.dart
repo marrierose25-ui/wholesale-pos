@@ -247,6 +247,8 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
+    // Round 5 B1: a new database queues its Berari row; start empty.
+    await db.delete('sync_outbox');
   });
 
   tearDown(() async {
@@ -1102,7 +1104,11 @@ void main() {
         expect(idx('credit_repayments'), greaterThan(idx('cash_movements')));
 
         // All three landed locally.
-        expect(await db.query('pos_customers'), hasLength(1));
+        // Round 5 B1: plus the seeded Berari row.
+        expect(
+          await db.query('pos_customers', where: "id <> 'walk-in'"),
+          hasLength(1),
+        );
         expect(await db.query('sale_payments'), hasLength(3));
         expect(await db.query('credit_repayments'), hasLength(1));
 

@@ -1,39 +1,77 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
+import 'package:pos_core/pos_core.dart';
 
 import '../../core/auth/features.dart';
-
-
-import 'package:pos_core/pos_core.dart';
-import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
+import '../../core/feedback/feedback.dart';
+import '../../core/history/history.dart';
+import '../../core/shell/refreshable_tab.dart';
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/print_table.dart';
+import '../../core/take/take_widgets.dart';
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
+import '../../core/theme/ui_kit/ui_kit.dart';
+import '../../core/utils/date_formatter.dart';
+import '../../core/utils/plural.dart';
 import 'picklist_detail_screen.dart';
 import 'warehouse_alerts.dart';
 import 'warehouse_history_screen.dart';
-import 'warehouse_shared.dart';
 
-/// The Warehouse tab. Picklists are created automatically when a sale posts
-/// against a store flagged for it, so this screen has exactly one job: the
-/// picker's queue of lists still to be pulled, plus History.
-///
-/// An account sees the queue when it holds either warehouse tick — the old
-/// "New List" creation job is gone, so `warehouse` and `warehouse_fill` now
-/// open the same surface. The owner gets no mode switch.
+String _stepLabel(BulkOrder o) {
+  if (o.step == BulkOrderStep.finished) return 'Finished';
+  if (o.lines.any(
+    (l) =>
+        !l.isDeleted &&
+        BulkOrderMath.activeQty(l) > 0 &&
+        BulkOrderMath.taken(l, o.takes) > 0,
+  )) {
+    return 'Loading';
+  }
+  return 'Released';
+}
+
+/// Warehouse (Round 4, F1): the To give list. Picklists and released bulk
+/// orders with untaken lines sit side by side as history-style cards —
+/// customer + phone, doc no, date, the first two "item · left qty" lines and
+/// a green "n items left" chip. Tap opens the detail; Give ticks quantity off
+/// (bulk lines through [BulkOrderRepository.take]). Pills "To give (n)" /
+/// "Given today". Give all / Print list / Delete list live on the detail's ⋮.
 class WarehouseScreen extends StatefulWidget {
   final PicklistRepository repository;
   final User currentUser;
 
-  /// Fired after a local write so the shell can nudge the sync engine to ship
-  /// the queued outbox rows promptly (same cadence the ledger writes use).
+  /// Released bulk orders whose lines still have something to give. Null on
+  /// seams without bulk orders (tests, reduced backends).
+  final BulkOrderRepository? bulkOrders;
+
+  /// Credit customer directory — the phone numbers shown under the card
+  /// names. Optional; cards render without a phone when absent.
+  final CreditRepository? credit;
+
+  /// Store directory, used to name the bulk order's store on the detail.
+  final PosInventoryRepository? posInventory;
+
+  /// Reports the To give count so the shell can badge the Warehouse nav.
+  final ValueChanged<int>? onToGiveCountChanged;
+
+  /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
 
   const WarehouseScreen({
     super.key,
     required this.repository,
     required this.currentUser,
+    this.bulkOrders,
+    this.credit,
+    this.posInventory,
+    this.onToGiveCountChanged,
     this.onDataChanged,
   });
 
@@ -41,37 +79,78 @@ class WarehouseScreen extends StatefulWidget {
   State<WarehouseScreen> createState() => WarehouseScreenState();
 }
 
-class WarehouseScreenState extends State<WarehouseScreen> {
-  /// Open lists plus their lines, so the queue cards can show what has to be
-  /// pulled without opening each list first.
-  late Future<List<_FillList>> _future;
+class _FillList {
+  final Picklist picklist;
+  final List<PicklistItem> items;
 
-  /// Polls the cloud for lists the shop sends while the picker is on this tab,
-  /// so a new order is noticed without a manual pull-to-refresh.
+  _FillList(this.picklist, this.items);
+
+  int get left => items.where((i) => !i.isFulfilled).length;
+}
+
+/// Pure data behind one To give card so picklists and bulk orders share the
+/// same list rendering.
+class _GiveCard {
+  final bool isBulk;
+  final String id;
+  final HistoryEntry entry;
+  final DateTime time;
+  final _FillList? picklistEntry;
+  final BulkOrder? order;
+
+  const _GiveCard({
+    required this.isBulk,
+    required this.id,
+    required this.entry,
+    required this.time,
+    this.picklistEntry,
+    this.order,
+  });
+}
+
+class WarehouseScreenState extends State<WarehouseScreen>
+    with RefreshableTab<WarehouseScreen> {
+  @override
+  void refreshTab() {
+    refresh(silent: true);
+  }
+
+  List<_FillList> _open = const [];
+  String _search = "";
+  Map<String, String> _cityNames = const {};
+
+  /// Released bulk orders (hydrated with lines + takes) that still have
+  /// something to give.
+  List<BulkOrder> _bulkGive = const [];
+  Map<String, String> _phonesById = const {};
+  Map<String, String> _phonesByName = const {};
+  Map<String, String> _storeNames = const {};
+
+  bool _loading = true;
+  String? _error;
+  int _tab = 0;
+
   Timer? _pollTimer;
-
-  /// The open-list ids seen on the last poll. The first successful load only
-  /// records the baseline, so signing in never replays the backlog as "new".
   Set<String>? _knownOpenIds;
-
-  /// Lists that arrived while this tab was open. They carry a NEW badge until
-  /// the picker opens them.
   final Set<String> _newIds = {};
 
   static const Duration _pollInterval = Duration(seconds: 20);
 
+  bool get _isOwner => widget.currentUser.role == 'OWNER';
   bool get _canCreate => widget.currentUser.can(FeatureDef.warehouse);
   bool get _canFill => widget.currentUser.can(FeatureDef.warehouseFill);
-
-  /// Both warehouse jobs see money now: the shop side always did, and the
-  /// owner asked for the fill workers to see it too. Guarded by the two ticks
-  /// so this screen can never show money to an account with neither.
+  bool get _canTake => _isOwner || _canFill || _canCreate;
   bool get _canSeeMoney => _canCreate || _canFill;
+
+  /// Only the owner or a `bulk_orders_take` tick can give bulk lines; other
+  /// users still see the card, but Give is disabled.
+  bool get _canBulkTake =>
+      _isOwner || widget.currentUser.can('bulk_orders_take');
 
   @override
   void initState() {
     super.initState();
-    _future = _load();
+    refresh();
     if (_canFill) {
       _pollTimer = Timer.periodic(_pollInterval, (_) => _pollQueue());
     }
@@ -84,16 +163,120 @@ class WarehouseScreenState extends State<WarehouseScreen> {
   }
 
   /// Re-runs the queue fetch. Called by the shell on tab-select and after a
-  /// create / fulfillment returns.
+  /// give returns.
   Future<void> refresh({bool silent = false}) async {
-    setState(() {
-      _future = _load();
-    });
+    if (!silent && _open.isEmpty && _bulkGive.isEmpty) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final lists = await widget.repository.getPicklists();
+      final open = lists.where((p) => !p.isCompleted).toList();
+      _knownOpenIds ??= open.map((p) => p.id).toSet();
+      final openItems = await Future.wait(
+        open.map((p) => widget.repository.getItems(p.id)),
+      );
+      final bulk = await _loadBulkGive();
+      await _loadLookups();
+      if (!mounted) return;
+      setState(() {
+        _open = [
+          for (var i = 0; i < open.length; i++)
+            _FillList(open[i], openItems[i]),
+        ]..sort((a, b) => a.picklist.createdAt.compareTo(b.picklist.createdAt));
+        _bulkGive = bulk;
+        _loading = false;
+        _error = null;
+      });
+      widget.onToGiveCountChanged?.call(_open.length + _bulkGive.length);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = friendlyError(e);
+      });
+    }
   }
 
-  /// One poll: look for open lists we have not seen before, alert the picker,
-  /// then rebuild the queue. Failures stay silent — polling is a convenience,
-  /// never a reason to blank a screen that already has data.
+  /// Released, open bulk orders with at least one untaken line. Failures stay
+  /// silent — bulk cards are a convenience on top of the picklist queue.
+  Future<List<BulkOrder>> _loadBulkGive() async {
+    final bulkOrders = widget.bulkOrders;
+    if (bulkOrders == null) return const [];
+    try {
+      final orders = await bulkOrders.list(status: 'OPEN');
+      final released = orders.where((o) => o.isOpen && o.isReleased).toList();
+      final hydrated = await Future.wait(
+        released.map((o) => bulkOrders.get(o.id)),
+      );
+      return [
+        for (final o in hydrated)
+          if (o.lines.any(
+            (l) =>
+                !l.isDeleted &&
+                !BulkOrderMath.isLeftForPickup(l, o.takes) &&
+                BulkOrderMath.untaken(l, o.takes) > 0,
+          ))
+            o,
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Phone numbers (by customer id and by picklist-directory name) and store
+  /// names for the card subtitles and bulk detail. Optional lookups; they
+  /// never fail the screen.
+  Future<void> _loadLookups() async {
+    final phonesById = <String, String>{};
+    final phonesByName = <String, String>{};
+    try {
+      final credit = widget.credit;
+      if (credit != null) {
+        for (final c in await credit.listCustomers()) {
+          final phone = (c.phone ?? '').trim();
+          if (phone.isEmpty) continue;
+          phonesById[c.id] = phone;
+        }
+      }
+    } catch (_) {}
+    try {
+      for (final c in await widget.repository.getCustomers()) {
+        final phone = (c.phone ?? '').trim();
+        final name = c.name.trim().toLowerCase();
+        if (phone.isEmpty || name.isEmpty) continue;
+        phonesByName.putIfAbsent(name, () => phone);
+      }
+    } catch (_) {}
+    final cityNames = <String, String>{};
+    try {
+      final bulk = widget.bulkOrders;
+      if (bulk != null) {
+        final cities = {for (final c in await bulk.listCities()) c.id: c.name};
+        for (final c in await bulk.listBulkCustomers()) {
+          cityNames[c.customer.id] = cities[c.cityId] ?? '—';
+        }
+      }
+    } catch (_) {}
+    _cityNames = cityNames;
+    final storeNames = <String, String>{};
+    try {
+      final inv = widget.posInventory;
+      if (inv != null) {
+        for (final s in await inv.getSellableStores()) {
+          storeNames[s.id] = s.name;
+        }
+      }
+    } catch (_) {}
+    _phonesById = phonesById;
+    _phonesByName = phonesByName;
+    _storeNames = storeNames;
+  }
+
+  /// One poll: alert the picker about lists not seen before. Failures stay
+  /// silent — polling is a convenience.
   Future<void> _pollQueue() async {
     try {
       final lists = await widget.repository.getPicklists();
@@ -106,498 +289,405 @@ class WarehouseScreenState extends State<WarehouseScreen> {
       final fresh = open.where((p) => !known.contains(p.id)).toList();
       if (fresh.isEmpty) return;
       setState(() => _newIds.addAll(fresh.map((p) => p.id)));
-      _announce(fresh);
-      refresh();
+      WarehouseAlerts.playNewList();
+      HapticFeedback.mediumImpact();
+      await refresh(silent: true);
     } catch (_) {
-      // Offline or a transient server error: try again on the next tick.
+      // Offline: try again on the next tick.
     }
   }
 
-  /// Sound + in-app notification for a list that just reached the queue.
-  void _announce(List<Picklist> fresh) {
-    WarehouseAlerts.playNewList();
-    HapticFeedback.mediumImpact();
-
-    final names = fresh
-        .map((p) => p.customerName)
-        .where((name) => name.trim().isNotEmpty)
-        .toSet();
-    final shown = names.take(2).join(', ');
-    final extra = names.length > 2 ? ' +${names.length - 2} more' : '';
-    final message = fresh.length == 1
-        ? 'New list from $shown$extra'
-        : '${fresh.length} new lists from $shown$extra';
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 8),
-          content: Row(
-            children: [
-              const Icon(
-                CupertinoIcons.bell_fill,
-                color: AppDesign.onBlue,
-                size: 20,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  message,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
-          action: SnackBarAction(
-            label: 'View',
-            textColor: AppDesign.onBlue,
-            onPressed: () {
-              if (!mounted) return;
-              refresh();
-            },
-          ),
-        ),
-      );
-  }
-
-  Future<List<_FillList>> _load() async {
-    final lists = await widget.repository.getPicklists();
-    final open = lists.where((p) => !p.isCompleted).toList();
-    _knownOpenIds ??= open.map((p) => p.id).toSet();
-    // Never turn a failed item fetch into an apparently empty picklist.
-    // The FutureBuilder surfaces the error and offers Retry, preventing staff
-    // from mistaking missing data for a genuinely empty order.
-    final itemSets = await Future.wait(
-      open.map((p) => widget.repository.getItems(p.id)),
-    );
-    return [
-      for (var i = 0; i < open.length; i++) _FillList(open[i], itemSets[i]),
-    ];
-  }
-
-  Future<void> _openPicklist(Picklist picklist) async {
-    setState(() => _newIds.remove(picklist.id));
+  Future<void> _openList(_FillList entry) async {
+    setState(() => _newIds.remove(entry.picklist.id));
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
-        builder: (context) => PicklistDetailScreen(
+        builder: (_) => PicklistDetailScreen(
           repository: widget.repository,
-          picklist: picklist,
-          showMoney: _canSeeMoney,
+          picklist: entry.picklist,
+          canEdit: _canCreate || _isOwner,
+          canTake: _canTake,
         ),
       ),
     );
-    if (changed == true) {
-      widget.onDataChanged?.call();
-      refresh();
-    }
+    if (changed == true) widget.onDataChanged?.call();
+    if (mounted) await refresh(silent: true);
   }
 
-  /// Deletes a whole list from the queue card, after a confirmation. The
-  /// repository writes a soft-delete tombstone (header + lines) so the removal
-  /// reaches every device through sync rather than vanishing locally.
-  Future<void> _deletePicklist(Picklist picklist) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete this list?'),
-        content: Text(
-          'The list for "${picklist.customerName}" and all its items will be '
-          'removed from every device. This cannot be undone.',
+  Future<void> _openBulk(BulkOrder order) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => _BulkGiveDetail(
+          repository: widget.bulkOrders!,
+          order: order,
+          currentUser: widget.currentUser,
+          canTake: _canBulkTake,
+          storeName: _storeNames[order.storeId],
+          cityName: _cityNames[order.customerId],
+          onDataChanged: widget.onDataChanged,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: FilledButton.styleFrom(backgroundColor: AppDesign.danger),
-            child: const Text('Delete'),
-          ),
-        ],
       ),
     );
-    if (confirmed != true || !mounted) return;
-    try {
-      await widget.repository.deletePicklist(picklist.id);
-      if (!mounted) return;
-      setState(() {
-        _newIds.remove(picklist.id);
-      });
-      widget.onDataChanged?.call();
-      refresh();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceAll('Exception: ', '')),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
+    if (changed == true) widget.onDataChanged?.call();
+    if (mounted) await refresh(silent: true);
   }
 
   Future<void> _openHistory() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (context) => WarehouseHistoryScreen(
+        builder: (_) => WarehouseHistoryScreen(
           repository: widget.repository,
+          bulkOrders:
+              widget.currentUser.can('bulk_orders') ||
+                  widget.currentUser.can('bulk_orders_take')
+              ? widget.bulkOrders
+              : null,
           showMoney: _canSeeMoney,
         ),
       ),
     );
-    refresh(silent: true);
+    if (mounted) await refresh(silent: true);
   }
+
+  // ---------------------------------------------------------------------
+  // Cards
+  // ---------------------------------------------------------------------
+
+  HistoryEntry _picklistEntry(_FillList entry, {required bool done}) {
+    final p = entry.picklist;
+    final name = p.customerName.trim().isEmpty
+        ? 'Store refill'
+        : p.customerName.trim();
+    final phone = _phonesByName[name.toLowerCase()];
+    final time = toAddisAbabaTime(p.createdAt);
+    final left = entry.left;
+    return HistoryEntry(
+      id: p.id,
+      partyName: name,
+      partyInitial: name.characters.first.toUpperCase(),
+      partySub: phone ?? '',
+      docNo: '',
+      time: time,
+      lines: [
+        if (done)
+          for (final i in entry.items)
+            HistoryLine(
+              label: i.productName,
+              qtyText: _qtyText(i.requestedQty, i.unit),
+            )
+        else
+          for (final i in entry.items)
+            if (!i.isFulfilled)
+              HistoryLine(
+                label: i.productName,
+                qtyText: _qtyText(i.requestedQty - i.takenQty, i.unit),
+              ),
+      ],
+      chips: [
+        if (!done && _newIds.contains(p.id))
+          const StatusChipData('New', tone: StatusTone.red),
+        if (done)
+          const StatusChipData('Done', tone: StatusTone.green)
+        else ...[
+          if (entry.items.any((i) => i.takenQty > 0))
+            const StatusChipData('Partly given', tone: StatusTone.blue),
+          if (left > 0)
+            StatusChipData(
+              '${plural(left, 'item')} left',
+              tone: StatusTone.green,
+            ),
+        ],
+      ],
+      searchText: [
+        name,
+        for (final i in entry.items) i.productName,
+      ].join(' ').toLowerCase(),
+      day: DateTime(time.year, time.month, time.day),
+    );
+  }
+
+  HistoryEntry _bulkEntry(BulkOrder order) {
+    final name = (order.customerName ?? '').trim().isEmpty
+        ? order.numberLabel
+        : order.customerName!.trim();
+    final time = toAddisAbabaTime(order.createdAt);
+    final left = order.lines
+        .where(
+          (l) =>
+              !l.isDeleted &&
+              !BulkOrderMath.isLeftForPickup(l, order.takes) &&
+              BulkOrderMath.untaken(l, order.takes) > 0,
+        )
+        .length;
+    return HistoryEntry(
+      id: 'bo_${order.id}',
+      partyName: name,
+      partyInitial: name.characters.first.toUpperCase(),
+      partySub:
+          '${_cityNames[order.customerId] ?? '—'} · ${_storeNames[order.storeId] ?? '—'}',
+      docNo: order.numberLabel,
+      time: time,
+      lines: [
+        for (final l in order.lines)
+          if (!l.isDeleted && BulkOrderMath.activeQty(l) > 0)
+            HistoryLine(
+              label:
+                  '${l.productNameSnapshot} ${_milliText(BulkOrderMath.activeQty(l), l.unitLabel)}',
+              qtyText:
+                  '${_milliText(BulkOrderMath.taken(l, order.takes), l.unitLabel)} given',
+            ),
+      ],
+      chips: [
+        StatusChipData(_stepLabel(order), tone: StatusTone.blue),
+        if (left > 0)
+          StatusChipData(
+            '${plural(left, 'item')} left',
+            tone: StatusTone.green,
+          ),
+      ],
+      searchText: [
+        name,
+        _phonesById[order.customerId] ?? '',
+        order.numberLabel,
+        for (final l in order.lines) l.productNameSnapshot,
+      ].join(' ').toLowerCase(),
+      day: DateTime(time.year, time.month, time.day),
+    );
+  }
+
+  String _qtyText(int n, String? unit) =>
+      (unit == null || unit.isEmpty) ? '$n' : '$n $unit';
+
+  String _milliText(int milli, String? unit) {
+    final text = MoneyUtils.milliunitsToString(milli);
+    final u = (unit ?? '').trim();
+    return u.isEmpty ? text : '$text $u';
+  }
+
+  /// The To give cards: open picklists and released bulk orders with
+  /// something left, oldest first.
+  List<_GiveCard> get _toGive => [
+    for (final entry in _open)
+      _GiveCard(
+        isBulk: false,
+        id: entry.picklist.id,
+        entry: _picklistEntry(entry, done: false),
+        time: entry.picklist.createdAt,
+        picklistEntry: entry,
+      ),
+    for (final order in _bulkGive)
+      _GiveCard(
+        isBulk: true,
+        id: 'bo_${order.id}',
+        entry: _bulkEntry(order),
+        time: order.createdAt,
+        order: order,
+      ),
+  ]..sort((a, b) => a.time.compareTo(b.time));
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        title: const Text('Warehouse'),
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: 'Warehouse',
+        showBack: Navigator.of(context).canPop(),
+        chips: [
+          if (!_loading)
+            StatusChip(plural(_toGive.length, 'list'), tone: StatusTone.blue),
+        ],
         actions: [
-          PopupMenuButton<String>(
+          MoreMenu(
             tooltip: 'Warehouse options',
-            icon: const Icon(CupertinoIcons.ellipsis),
-            onSelected: (value) {
-              if (value == 'history') _openHistory();
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem<String>(
-                value: 'history',
-                child: Row(
-                  children: [
-                    Icon(CupertinoIcons.time, size: 18),
-                    SizedBox(width: 8),
-                    Text('History'),
-                  ],
-                ),
-              ),
+            items: [
+              MoreMenuItem(label: 'History', onTap: _openHistory),
+              MoreMenuItem(label: 'Refresh', onTap: refresh),
             ],
           ),
-          const SizedBox(width: 6),
         ],
       ),
-      body: AppBackground(child: _buildFillBody()),
+      body: AppBackground(child: _body()),
     );
   }
 
-  Widget _buildFillBody() {
-    return FutureBuilder<List<_FillList>>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (snapshot.hasError) {
-          final message = (snapshot.error?.toString() ?? '').replaceAll(
-            'Exception: ',
-            '',
-          );
-          return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  message.isEmpty ? 'Could not load lists.' : message,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppDesign.textLo, fontSize: 13),
-                ),
-                const SizedBox(height: 8),
-                TextButton(onPressed: refresh, child: const Text('Retry')),
-              ],
-            ),
-          );
-        }
-        final open = snapshot.data ?? const <_FillList>[];
-        return RefreshIndicator(
-          onRefresh: () => refresh(),
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+  Widget _body() {
+    if (_loading) return const Center(child: CupertinoActivityIndicator());
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Lists to fill',
-                      style: TextStyle(
-                        color: AppDesign.textHi,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    '${open.length}',
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppDesign.textSecondary,
+                  fontSize: 14,
+                  fontFamily: AppDesign.fontBody,
+                ),
               ),
-              const SizedBox(height: 10),
-              if (open.isEmpty)
-                _buildEmptyQueue()
-              else
-                for (final entry in open) _buildFillCard(entry),
+              const SizedBox(height: 12),
+              BusyButton(
+                label: 'Try again',
+                style: BusyButtonStyle.outline,
+                onPressed: refresh,
+              ),
             ],
           ),
-        );
-      },
-    );
-  }
-
-  Widget _buildEmptyQueue() {
-    return GlassCard(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 26),
-      child: Column(
+        ),
+      );
+    }
+    final cards = _toGive
+        .where(
+          (c) =>
+              c.isBulk == (_tab == 1) && c.entry.searchText.contains(_search),
+        )
+        .toList();
+    return RefreshIndicator(
+      onRefresh: refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(12, 14, 12, 28),
         children: [
-          Icon(
-            CupertinoIcons.cube_box,
-            size: 30,
-            color: AppDesign.textFaint,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'No lists to fill.',
-            style: TextStyle(
-              color: AppDesign.textHi,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: AppPillBar(
+                  items: [
+                    AppPillItem('Orders', count: _open.length),
+                    AppPillItem('Faktur', count: _bulkGive.length),
+                  ],
+                  selectedIndex: _tab,
+                  onSelect: (i) => setState(() => _tab = i),
+                  padding: EdgeInsets.zero,
+                ),
+              ),
             ),
           ),
-          const SizedBox(height: 3),
-          Text(
-            'Lists appear here automatically when a sale is made.',
-            style: TextStyle(color: AppDesign.textLo, fontSize: 12),
+          const SizedBox(height: 14),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: SearchBox(
+                hint: 'Search customer, faktur no. or item',
+                onChanged: (v) =>
+                    setState(() => _search = v.trim().toLowerCase()),
+              ),
+            ),
           ),
+          const SizedBox(height: 14),
+          if (cards.isEmpty)
+            SizedBox(
+              height: 220,
+              child: EmptyState(
+                _tab == 0 ? 'No orders to give' : 'No fakturs to give',
+              ),
+            ),
+          for (final card in cards)
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: _WarehouseGiveCard(
+                    key: ValueKey('give_${card.id}'),
+                    card: card,
+                    onTap: () {
+                      if (card.isBulk) {
+                        _openBulk(card.order!);
+                      } else {
+                        _openList(card.picklistEntry!);
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
+}
 
-  /// One queue card, shaped like the Sales History cards: a tinted customer
-  /// header, a short item summary, and one tap to start filling. Quantities
-  /// only here; prices and totals live on the fill screen and in History.
-  Widget _buildFillCard(_FillList entry) {
-    final picklist = entry.picklist;
-    final items = entry.items;
-    final shown = items.take(3).toList();
-    final shortId = picklist.id.length >= 4
-        ? picklist.id.substring(0, 4).toUpperCase()
-        : picklist.id.toUpperCase();
-    final countLabel = '${items.length} item${items.length == 1 ? '' : 's'}';
-    final headerFill = AppDesign.blue.withValues(
-      alpha: AppDesign.isDark ? 0.16 : 0.07,
-    );
+class _WarehouseGiveCard extends StatelessWidget {
+  final _GiveCard card;
+  final VoidCallback onTap;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: GlassCard(
-        padding: EdgeInsets.zero,
-        radius: AppDesign.radiusCardSm,
-        onTap: () => _openPicklist(picklist),
-        border: _newIds.contains(picklist.id)
-            ? Border.all(
-                color: AppDesign.warning.withValues(alpha: 0.55),
-                width: 1.3,
-              )
-            : null,
+  const _WarehouseGiveCard({
+    super.key,
+    required this.card,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (!card.isBulk) {
+      return HistoryCard(entry: card.entry, onTap: onTap);
+    }
+    final entry = card.entry;
+    return KitCard(
+      child: InkWell(
+        onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-              decoration: BoxDecoration(
-                color: headerFill,
-                borderRadius: BorderRadius.vertical(
-                  top: Radius.circular(AppDesign.radiusCardSm),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          picklist.customerName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: AppDesign.textHi,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                          ),
+            Row(
+              children: [
+                CircleAvatar(child: Text(entry.partyInitial)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        entry.partyName,
+                        style: TextStyle(
+                          color: AppDesign.textStrong,
+                          fontWeight: FontWeight.w700,
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${formatPicklistDate(picklist.createdAt)} · '
-                          '$countLabel',
-                          style: TextStyle(
-                            color: AppDesign.textLo,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  if (_newIds.contains(picklist.id)) ...[
-                    const _NewBadge(),
-                    const SizedBox(width: 6),
-                  ],
-                  if (picklist.saleId != null) ...[
-                    Tooltip(
-                      message: 'Auto-created from a POS sale',
-                      child: Icon(
-                        CupertinoIcons.bag,
-                        size: 13,
-                        color: AppDesign.isDark
-                            ? AppDesign.accent
-                            : AppDesign.blue,
                       ),
-                    ),
-                    const SizedBox(width: 5),
-                  ],
-                  Text(
-                    'WL-$shortId',
-                    style: TextStyle(
-                      color: AppDesign.isDark
-                          ? AppDesign.accent
-                          : AppDesign.blue,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                  PopupMenuButton<String>(
-                    tooltip: 'List actions',
-                    padding: EdgeInsets.zero,
-                    splashRadius: 18,
-                    icon: Icon(
-                      CupertinoIcons.ellipsis,
-                      size: 18,
-                      color: AppDesign.textLo,
-                    ),
-                    onSelected: (value) {
-                      if (value == 'delete') _deletePicklist(picklist);
-                    },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem<String>(
-                        value: 'delete',
-                        child: Row(
-                          children: [
-                            Icon(CupertinoIcons.trash, size: 18),
-                            SizedBox(width: 8),
-                            Text('Delete list'),
-                          ],
+                      Text(
+                        entry.partySub,
+                        style: TextStyle(
+                          color: AppDesign.textMuted,
+                          fontSize: 12,
                         ),
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+                Text(entry.docNo, style: TextStyle(color: AppDesign.link)),
+              ],
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              child: Column(
-                children: [
-                  if (items.isEmpty)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'No products on this list.',
-                        style: TextStyle(
-                          color: AppDesign.textLo,
-                          fontSize: 11.5,
-                        ),
-                      ),
-                    )
-                  else
-                    for (final item in shown)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2.5),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                item.productName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: AppDesign.textHi,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              _qtyLabel(item),
-                              style: TextStyle(
-                                color: AppDesign.textLo,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  if (items.length > shown.length)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          '+${items.length - shown.length} more',
-                          style: TextStyle(
-                            color: AppDesign.textLo,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+            const SizedBox(height: 8),
+            Text(
+              formatAddisDateTime(card.time),
+              style: TextStyle(color: AppDesign.textMuted, fontSize: 12),
             ),
-            Divider(height: 1, thickness: 1, color: AppDesign.stroke),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 7, 10, 7),
-              child: Row(
-                children: [
-                  PicklistStatusChip(status: picklist.status),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Tap to fill',
-                      textAlign: TextAlign.right,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: AppDesign.isDark
-                            ? AppDesign.accent
-                            : AppDesign.blue,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                      ),
+            const SizedBox(height: 8),
+            for (final line in entry.lines)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(line.label)),
+                    const SizedBox(width: 8),
+                    Text(
+                      line.qtyText,
+                      style: TextStyle(color: AppDesign.textSecondary),
                     ),
-                  ),
-                  Icon(
-                    CupertinoIcons.chevron_right,
-                    color: AppDesign.textFaint,
-                    size: 17,
-                  ),
-                ],
+                  ],
+                ),
               ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final chip in entry.chips) StatusChip.fromData(chip),
+              ],
             ),
           ],
         ),
@@ -606,41 +696,361 @@ class WarehouseScreenState extends State<WarehouseScreen> {
   }
 }
 
-/// One open list and its lines, cached for the queue card.
-class _FillList {
-  final Picklist picklist;
-  final List<PicklistItem> items;
+/// Detail of a released bulk order on the To give list (Round 4, F1): header
+/// card (customer, order no, store, date), then Item | Ordered | Given | Left
+/// | [Give]. Give opens the quantity sheet starting at 0 and moves stock
+/// through [BulkOrderRepository.take]. The ⋮ has Give all and Print list;
+/// without the bulk-orders tick the table renders read-only.
+class _BulkGiveDetail extends StatefulWidget {
+  final BulkOrderRepository repository;
+  final BulkOrder order;
+  final User currentUser;
 
-  const _FillList(this.picklist, this.items);
+  /// Owner or bulk_orders_take; without it every Give control is hidden.
+  final bool canTake;
+  final String? storeName;
+  final String? cityName;
+  final VoidCallback? onDataChanged;
+
+  const _BulkGiveDetail({
+    required this.repository,
+    required this.order,
+    required this.currentUser,
+    required this.canTake,
+    this.storeName,
+    this.cityName,
+    this.onDataChanged,
+  });
+
+  @override
+  State<_BulkGiveDetail> createState() => _BulkGiveDetailState();
 }
 
-String _qtyLabel(PicklistItem item) {
-  final unit = (item.unit == null || item.unit!.isEmpty) ? '' : ' ${item.unit}';
-  return '${item.requestedQty}$unit';
-}
+class _BulkGiveDetailState extends State<_BulkGiveDetail> {
+  late BulkOrder _order = widget.order;
+  bool _changed = false;
 
-/// The NEW pill on a queue card that arrived while the picker was watching.
-class _NewBadge extends StatelessWidget {
-  const _NewBadge();
+  List<BulkOrderLine> get _lines => _order.lines
+      .where((l) => !l.isDeleted && BulkOrderMath.activeQty(l) > 0)
+      .toList();
+
+  int _given(BulkOrderLine l) => BulkOrderMath.taken(l, _order.takes);
+  int _left(BulkOrderLine l) => BulkOrderMath.untaken(l, _order.takes);
+  int _ordered(BulkOrderLine l) => BulkOrderMath.activeQty(l);
+
+  bool _later(BulkOrderLine l) =>
+      BulkOrderMath.isLeftForPickup(l, _order.takes);
+  bool get _anyLeft => _lines.any((l) => _left(l) > 0 && !_later(l));
+  int get _givenLines => _lines.where((l) => _given(l) >= _ordered(l)).length;
+
+  Future<void> _leave([BulkOrderLine? line]) async {
+    final pending = _lines
+        .where(
+          (l) =>
+              _left(l) > 0 && !_later(l) && (line == null || l.id == line.id),
+        )
+        .toList();
+    if (!widget.canTake || pending.isEmpty) return;
+    final quantities = pending
+        .map((l) => '${l.productNameSnapshot} ${_qty(_left(l), l.unitLabel)}')
+        .join(', ');
+    final ok = await confirmAction(
+      context,
+      title: 'Customer takes the rest later',
+      message: 'Leave $quantities for pickup?',
+      confirmLabel: 'Leave for pickup',
+    );
+    if (!ok || !mounted) return;
+    final done = await runAction<bool>(
+      context,
+      action: () async {
+        await widget.repository.leaveForPickup(
+          orderId: _order.id,
+          lineIds: line == null ? null : [line.id],
+          userId: widget.currentUser.id,
+        );
+        return true;
+      },
+      successTitle: 'Left for pickup',
+      successDetail: (_) => _order.numberLabel,
+      failTitle: 'Could not leave for pickup',
+    );
+    if (done == true) {
+      _changed = true;
+      widget.onDataChanged?.call();
+      if (mounted) await _reload();
+    }
+  }
+
+  String _qty(int milli, String? unit) {
+    final text = MoneyUtils.milliunitsToString(milli);
+    final u = (unit ?? '').trim();
+    return u.isEmpty ? text : '$text $u';
+  }
+
+  Future<void> _reload() async {
+    try {
+      final fresh = await widget.repository.get(widget.order.id);
+      if (!mounted) return;
+      setState(() => _order = fresh);
+    } catch (_) {
+      // Keep showing what we have; the next pull corrects it.
+    }
+  }
+
+  Future<void> _give(BulkOrderLine line) async {
+    final left = _left(line);
+    if (left <= 0 || !widget.canTake) return;
+    final unit = line.unitLabel ?? '';
+    await showTakeQuantitySheet(
+      context,
+      title: 'Give ${line.productNameSnapshot}',
+      unitLabel: unit,
+      maxMilli: left,
+      startMilli: 0,
+      onConfirm: (milli) async {
+        final ok = await runAction<bool>(
+          context,
+          action: () async {
+            await widget.repository.take(
+              lineId: line.id,
+              quantityMilliunits: milli,
+              userId: widget.currentUser.id,
+            );
+            return true;
+          },
+          successTitle: 'Given',
+          successDetail: (_) =>
+              '${line.productNameSnapshot} '
+                      '${MoneyUtils.milliunitsToString(milli)} $unit'
+                  .trim(),
+          failTitle: 'Not given',
+        );
+        return ok == true;
+      },
+    );
+    _changed = true;
+    widget.onDataChanged?.call();
+    if (mounted) await _reload();
+  }
+
+  /// Gives the remaining quantity of every line (one take per line).
+  Future<void> _giveAll() async {
+    if (!widget.canTake || !_anyLeft) return;
+    final pending = _lines.where((l) => _left(l) > 0 && !_later(l)).toList();
+    final ok = await confirmAction(
+      context,
+      title: 'Give all remaining items?',
+      message:
+          '${pending.length} ${pending.length == 1 ? 'item is' : 'items are'} '
+          'not given yet. The remaining quantity of every line is given.',
+      confirmLabel: 'Give all',
+    );
+    if (!ok || !mounted) return;
+    final done = await runAction<bool>(
+      context,
+      action: () async {
+        for (final l in pending) {
+          await widget.repository.take(
+            lineId: l.id,
+            quantityMilliunits: _left(l),
+            userId: widget.currentUser.id,
+          );
+        }
+        return true;
+      },
+      successTitle: 'Faktur given',
+      successDetail: (_) => _order.numberLabel,
+      failTitle: 'Faktur not given',
+    );
+    if (done == true) {
+      _changed = true;
+      widget.onDataChanged?.call();
+      if (mounted) await _reload();
+    }
+  }
+
+  Future<pw.Document> _printList() async {
+    final name = (_order.customerName ?? '').trim().isEmpty
+        ? _order.numberLabel
+        : _order.customerName!.trim();
+    return buildTablePrint(
+      title: 'Faktur ${_order.numberLabel}',
+      subtitle: name,
+      header: await loadPrintHeader(),
+      headers: const ['Item', 'Ordered', 'Given', 'Left'],
+      rightAligned: const {1, 2, 3},
+      rows: [
+        for (final l in _lines)
+          [
+            l.productNameSnapshot,
+            _qty(_ordered(l), l.unitLabel),
+            _qty(_given(l), l.unitLabel),
+            _qty(_left(l), l.unitLabel),
+          ],
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: AppDesign.warning.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-        border: Border.all(color: AppDesign.warning.withValues(alpha: 0.45)),
+    final name = (_order.customerName ?? '').trim().isEmpty
+        ? _order.numberLabel
+        : _order.customerName!.trim();
+    return Scaffold(
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: (_order.customerName ?? '').trim().isEmpty
+            ? _order.numberLabel
+            : '${_order.numberLabel} · $name',
+        chips: [StatusChip(_stepLabel(_order), tone: StatusTone.blue)],
+        onBack: () => Navigator.of(context).pop(_changed ? true : null),
+        actions: [
+          MoreMenu(
+            tooltip: 'Faktur options',
+            items: [
+              if (widget.canTake && _anyLeft)
+                MoreMenuItem(label: 'Give all', onTap: _giveAll),
+              MoreMenuItem(
+                label: 'Print list',
+                onTap: () => printDocument(
+                  context,
+                  _printList,
+                  printFileName('Faktur', _order.numberLabel),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
-      child: Text(
-        'NEW',
-        style: TextStyle(
-          color: AppDesign.warning,
-          fontSize: 9.5,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.5,
+      body: AppBackground(
+        child: RefreshIndicator(
+          onRefresh: _reload,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),
+            children: [
+              KitCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SummaryRow('Customer', name),
+                    SummaryRow('City', widget.cityName ?? '—'),
+                    SummaryRow('Store', widget.storeName ?? '—'),
+                    SummaryRow(
+                      'Items given',
+                      '$_givenLines of ${_lines.length}',
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              _table(),
+              if (widget.canTake && _anyLeft) ...[
+                const SizedBox(height: 14),
+                BusyButton(
+                  label: 'Customer takes the rest later',
+                  onPressed: () => _leave(),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _giveCell(BulkOrderLine line, {Key? key}) {
+    if (!widget.canTake || _left(line) <= 0 || _later(line)) {
+      return const SizedBox(width: 70);
+    }
+    return GiveButton(
+      key: key ?? ValueKey('give_${line.id}'),
+      onTap: () => _give(line),
+    );
+  }
+
+  Widget _table() {
+    return LinesTable(
+      rowCount: _lines.length,
+      emptyText: 'No items on this faktur',
+      columns: [
+        const LinesTableColumn('Item', flex: 5),
+        const LinesTableColumn('Ordered', width: 100, align: TextAlign.right),
+        const LinesTableColumn('Given', width: 90, align: TextAlign.right),
+        const LinesTableColumn('Left', width: 90, align: TextAlign.right),
+        const LinesTableColumn('', width: 70),
+        const LinesTableColumn('', width: 44),
+      ],
+      cells: (i) {
+        final l = _lines[i];
+        final left = _left(l);
+        return [
+          LineItemCell(
+            l.productNameSnapshot,
+            sub: left <= 0
+                ? 'Done ✓'
+                : _later(l)
+                ? 'Left for pickup'
+                : '${_qty(left, l.unitLabel)} left',
+            subColor: left <= 0 ? AppDesign.amountGreen : null,
+          ),
+          LineAmountCell(_qty(_ordered(l), l.unitLabel), bold: false),
+          LineAmountCell(
+            _qty(_given(l), l.unitLabel),
+            color: left <= 0 ? AppDesign.amountGreen : null,
+          ),
+          LineAmountCell(
+            _qty(left, l.unitLabel),
+            color: left <= 0 ? AppDesign.amountGreen : null,
+          ),
+          _giveCell(l),
+          if (widget.canTake && left > 0 && !_later(l))
+            MoreMenu(
+              items: [
+                MoreMenuItem(
+                  label: 'Leave this for pickup',
+                  onTap: () => _leave(l),
+                ),
+              ],
+            )
+          else
+            const SizedBox.shrink(),
+        ];
+      },
+      phoneRow: (i) {
+        final l = _lines[i];
+        final left = _left(l);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: LineItemCell(
+                '${i + 1}. ${l.productNameSnapshot}',
+                sub:
+                    '${_qty(_given(l), l.unitLabel)} of '
+                    '${_qty(_ordered(l), l.unitLabel)} given'
+                    '${left <= 0
+                        ? ' · Done ✓'
+                        : _later(l)
+                        ? ' · Left for pickup'
+                        : ' · ${_qty(left, l.unitLabel)} left'}',
+                subColor: left <= 0 ? AppDesign.amountGreen : null,
+              ),
+            ),
+            _giveCell(l),
+            if (widget.canTake && left > 0 && !_later(l))
+              MoreMenu(
+                items: [
+                  MoreMenuItem(
+                    label: 'Leave this for pickup',
+                    onTap: () => _leave(l),
+                  ),
+                ],
+              ),
+          ],
+        );
+      },
     );
   }
 }

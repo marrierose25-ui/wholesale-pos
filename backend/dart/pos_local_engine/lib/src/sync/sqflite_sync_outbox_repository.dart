@@ -280,7 +280,7 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
   }
 
   /// Removes already-synced rows to keep the queue from growing forever.
-  /// Only ever deletes rows with a non-null synced_at — quarantined financial
+  /// Only ever deletes rows with a non-null synced_at — quarantined business
   /// records are durable and survive every prune.
   @override
   Future<int> pruneSynced() async {

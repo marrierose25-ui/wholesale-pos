@@ -3,12 +3,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
+import 'package:pos_core/reporting.dart';
 
+import 'package:pos_local_engine/pos_local_engine.dart';
+import 'package:wholesale_pos_app/core/auth/features.dart';
+import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
 import 'package:wholesale_pos_app/features/inventory/item_detail_screen.dart';
 
 /// Minimal fakes: `noSuchMethod` satisfies the unused contract members so
 /// each fake only implements what the screen actually calls.
 class _FakeInventory implements InventoryRepository {
+  @override
+  Future<void> renameStore(String id, String name) async {}
+
   _FakeInventory(this.items, this.stores);
 
   final List<InventoryItem> items;
@@ -25,45 +32,31 @@ class _FakeInventory implements InventoryRepository {
   Future<List<InventoryItem>> getInventory({String? storeId}) async => items;
 }
 
-class _FakeReceipts implements PurchaseReceiptRepository {
-  _FakeReceipts(this.receipts);
-
-  final List<PurchaseReceipt> receipts;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('${invocation.memberName}');
-
-  @override
-  Future<List<PurchaseReceipt>> getReceipts({
-    String? storeId,
-    int limit = 200,
-    int offset = 0,
-  }) async =>
-      receipts;
-}
-
 class _FakeDirectPurchases implements DirectPurchaseRepository {
-  _FakeDirectPurchases(this.purchases, this.linesByPurchase);
+  _FakeDirectPurchases({this.lastCostMm});
 
-  final List<DirectPurchase> purchases;
-  final Map<String, List<DirectPurchaseLine>> linesByPurchase;
+  final int? lastCostMm;
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName}');
 
   @override
-  Future<List<DirectPurchase>> getPurchases({
+  Future<int?> lastUnitCostPerSmallestUnitMm(String productId) async =>
+      lastCostMm;
+  @override
+  Future<DirectPurchase> editPurchase({
+    required String purchaseId,
+    required List<DirectPurchaseLineInput> lines,
     String? storeId,
-    int limit = 200,
-    int offset = 0,
-  }) async =>
-      purchases;
+    String? notes,
+    required int expectedEditCount,
+    required String userId,
+  }) async => throw UnimplementedError();
 
   @override
-  Future<List<DirectPurchaseLine>> getPurchaseLines(String purchaseId) async =>
-      linesByPurchase[purchaseId] ?? const [];
+  Future<List<PurchaseRevision>> getPurchaseRevisions(String purchaseId) async =>
+      const [];
 }
 
 class _FakeStockOps implements StockOperationsRepository {
@@ -88,29 +81,46 @@ class _FakeStockOps implements StockOperationsRepository {
       movements;
 }
 
-Product _product() {
+User _user({String role = 'OWNER', List<String> permissions = const []}) {
+  return User(
+    id: 'u1',
+    username: 'u1',
+    passwordHash: 'h',
+    salt: 's',
+    role: role,
+    permissions: permissions,
+  );
+}
+
+Product _product({
+  int? avgCostMm,
+  List<ProductPackUnit>? packUnits,
+  String unit = 'kg',
+}) {
   final now = DateTime(2026, 1, 1);
   return Product(
     id: 'p1',
     name: 'Sugar',
     code: 'SKU-1',
-    unit: 'kg',
+    unit: unit,
+    packUnits: packUnits ?? const [],
     category: 'Grocery',
     sellingPriceMinorUnits: 99900,
     boughtPriceMinorUnits: 88800,
+    avgCostMm: avgCostMm,
     createdAt: now,
     updatedAt: now,
   );
 }
 
-InventoryItem _item(Product product) {
+InventoryItem _item(Product product, {int onHandMilliunits = 5000}) {
   return InventoryItem(
     product: product,
     stocks: [
       StoreStock(
         storeId: 's1',
         storeName: 'Main',
-        onHandMilliunits: 5000,
+        onHandMilliunits: onHandMilliunits,
         reorderMilliunits: 1000,
       ),
     ],
@@ -122,230 +132,178 @@ Store _store() {
   return Store(id: 's1', name: 'Main', createdAt: now, updatedAt: now);
 }
 
-PurchaseReceipt _receipt({
-  required int qtyMilli,
-  required int unitCost,
-  required DateTime at,
-}) {
-  return PurchaseReceipt(
-    id: 'r1',
-    orderId: 'o1',
-    storeId: 's1',
-    receivedBy: 'u1',
-    receivedAt: at,
-    lines: [
-      PurchaseReceiptLine(
-        id: 'rl1',
-        receiptId: 'r1',
-        orderLineId: 'ol1',
-        productId: 'p1',
-        quantityMilliunits: qtyMilli,
-        unitCostMinorUnits: unitCost,
-      ),
-    ],
-  );
-}
-
-DirectPurchase _directPurchase(String id, DateTime at) {
-  return DirectPurchase(
-    id: id,
-    storeId: 's1',
-    paymentMethod: 'CASH',
-    status: 'POSTED',
-    purchasedBy: 'u1',
-    purchasedAt: at,
-    createdAt: at,
-  );
-}
-
-DirectPurchaseLine _directLine(
-  String purchaseId,
-  int qtyMilli,
-  int cost, {
-  int? unitFactorMilliunits,
-}) {
-  return DirectPurchaseLine(
-    id: 'dl-$purchaseId',
-    purchaseId: purchaseId,
-    lineNo: 1,
-    productId: 'p1',
-    productName: 'Sugar',
-    unit: 'kg',
-    quantityMilliunits: qtyMilli,
-    unitCostMinorUnits: cost,
-    unitFactorMilliunits: unitFactorMilliunits,
-  );
-}
-
-StockMovementEntry _movement({
-  required String kind,
-  required int qtyMilli,
-  required DateTime at,
-}) {
-  return StockMovementEntry(
-    id: 'm-$kind-$at',
-    kind: kind,
-    storeId: 's1',
-    productId: 'p1',
-    quantityMilliunits: qtyMilli,
-    occurredAt: at,
-    createdAt: at,
-  );
-}
-
 Widget _screen({
-  PurchaseReceiptRepository? receipts,
-  DirectPurchaseRepository? purchases,
-  StockOperationsRepository? stockOps,
   Product? product,
+  User? user,
+  DirectPurchaseRepository? purchases,
+  int onHandMilliunits = 5000,
 }) {
   final p = product ?? _product();
   return MaterialApp(
     home: ItemDetailScreen(
       product: p,
-      repository: _FakeInventory([_item(p)], [_store()]),
-      stockOperationsRepository: stockOps,
-      purchaseReceiptRepository: receipts,
+      repository: _FakeInventory([_item(p, onHandMilliunits: onHandMilliunits)], [_store()]),
+      stockOperationsRepository: _FakeStockOps(const []),
       directPurchaseRepository: purchases,
+      currentUser: user,
     ),
   );
 }
 
 void main() {
-  testWidgets('Buying Price is the purchases average; sales do not move '
-      'it', (tester) async {
-    // Purchases: 2000 @ 100.00 (receipt) + 1000 @ 50.00 (direct purchase)
-    // -> (20000000 + 5000000) / 3000 = 83.33. The 2500 sale is irrelevant:
-    // the average is over what was paid, not what remains in stock.
+  // avgCostMm 8,000,000 = 80.00 minor per smallest unit (kg here).
+  // Selling 999.00 -> margin (99900-8000)/99900 = 92.0%.
+  // Stock: 5000 milliunits = 5 kg -> value 5 * 80.00 = 400.00.
+  // Last purchase cost_mm 8,500,000 -> 85.00/kg.
+  testWidgets('cost_profit owner sees cost, value, margin and target rows', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       _screen(
-        receipts: _FakeReceipts([
-          _receipt(
-            qtyMilli: 2000,
-            unitCost: 10000,
-            at: DateTime(2026, 1, 2),
-          ),
-        ]),
-        purchases: _FakeDirectPurchases([
-          _directPurchase('dp1', DateTime(2026, 1, 3)),
-        ], {
-          'dp1': [_directLine('dp1', 1000, 5000)],
-        }),
-        stockOps: _FakeStockOps([
-          _movement(
-            kind: 'SALE_DEDUCTION',
-            qtyMilli: 2500,
-            at: DateTime(2026, 1, 4),
-          ),
-        ]),
+        product: _product(avgCostMm: 8000000),
+        user: _user(),
+        purchases: _FakeDirectPurchases(lastCostMm: 8500000),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Birr 83.33'), findsOneWidget);
-    // Selling stays the editable catalog price, not a history average.
-    expect(find.text('Birr 999.00'), findsOneWidget);
-    // The stored bought price must not leak through when history exists.
-    expect(find.text('Birr 888.00'), findsNothing);
+    expect(find.text('Average cost'), findsOneWidget);
+    expect(find.text('80.00 / kg'), findsOneWidget);
+    expect(find.text('Stock value'), findsOneWidget);
+    expect(find.text('400.00'), findsOneWidget);
+    expect(find.text('Last purchase price'), findsOneWidget);
+    expect(find.text('85.00 / kg'), findsOneWidget);
+    expect(find.text('Selling Price'), findsOneWidget);
+    expect(find.text('999.00'), findsOneWidget);
+    expect(find.text('Margin %'), findsOneWidget);
+    expect(find.text('92.0%'), findsOneWidget);
+    expect(find.text('Target margin %'), findsOneWidget);
+    // The stored bought price must not leak through as a cost row.
+    expect(find.text('888.00'), findsNothing);
+    expect(find.text('Buying Price'), findsNothing);
   });
 
-  testWidgets('Buying Price averages purchases even after stock sells '
-      'out', (tester) async {
+  testWidgets('staff with the cost_profit tick sees the same rows', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       _screen(
-        purchases: _FakeDirectPurchases([
-          _directPurchase('dp1', DateTime(2026, 1, 3)),
-        ], {
-          'dp1': [_directLine('dp1', 1000, 5000)],
-        }),
-        stockOps: _FakeStockOps([
-          _movement(
-            kind: 'SALE_DEDUCTION',
-            qtyMilli: 1000,
-            at: DateTime(2026, 1, 4),
-          ),
-        ]),
+        product: _product(avgCostMm: 8000000),
+        user: _user(
+          role: 'CASHIER',
+          permissions: const [FeatureDef.costProfit],
+        ),
+        purchases: _FakeDirectPurchases(lastCostMm: 8500000),
       ),
     );
     await tester.pumpAndSettle();
 
-    // Purchases average is 50.00 whether or not the stock has sold.
-    expect(find.text('Birr 50.00'), findsOneWidget);
+    expect(find.text('Average cost'), findsOneWidget);
+    expect(find.text('Margin %'), findsOneWidget);
+    expect(find.text('999.00'), findsOneWidget);
   });
 
-  testWidgets('Buying Price averages per biggest unit for multi-unit '
-      'products', (tester) async {
-    // Carton = 6 Pieces. Purchases: 1 carton @ 120.00 billed in cartons
-    // (factor 6000) + 3 pieces @ 20.00 billed in pieces (factor 1000).
-    // Per stock unit: (12000*1000*? ...) — total cost 120.00+60.00=180.00
-    // over 9 pieces -> 20.00/piece -> 120.00/carton. The card must show
-    // the per-carton figure, matching the catalog price basis, not the
-    // per-piece 20.00.
-    final now = DateTime(2026, 1, 1);
-    final product = Product(
-      id: 'p2',
-      name: 'Soda',
-      code: 'SKU-2',
+  testWidgets('staff without cost_profit sees only the selling price', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _screen(
+        product: _product(avgCostMm: 8000000),
+        user: _user(role: 'CASHIER', permissions: const ['inventory']),
+        purchases: _FakeDirectPurchases(lastCostMm: 8500000),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final label in [
+      'Average cost',
+      'Stock value',
+      'Last purchase price',
+      'Margin %',
+      'Target margin %',
+    ]) {
+      expect(find.text(label), findsNothing, reason: label);
+    }
+    expect(find.text('80.00 / kg'), findsNothing);
+    expect(find.text('400.00'), findsNothing);
+    expect(find.text('Selling Price'), findsOneWidget);
+    expect(find.text('999.00'), findsOneWidget);
+  });
+
+  testWidgets('no signed-in user hides every cost row', (tester) async {
+    await tester.pumpWidget(
+      _screen(product: _product(avgCostMm: 8000000)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Average cost'), findsNothing);
+    expect(find.text('Selling Price'), findsOneWidget);
+  });
+
+  testWidgets('NULL average shows dashes and skips the margin rows', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _screen(
+        product: _product(),
+        user: _user(),
+        purchases: _FakeDirectPurchases(lastCostMm: 8500000),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Average cost'), findsOneWidget);
+    expect(find.text('Stock value'), findsOneWidget);
+    expect(find.text('Last purchase price'), findsOneWidget);
+    // Cost rows render '—' (other unrelated rows do too); the margin rows
+    // are skipped entirely when the average is unknown.
+    expect(find.text('—'), findsWidgets);
+    expect(find.text('Margin %'), findsNothing);
+    expect(find.text('Target margin %'), findsNothing);
+    expect(find.text('999.00'), findsOneWidget);
+  });
+
+  testWidgets('unit switch re-expresses the average cost per unit', (
+    tester,
+  ) async {
+    // Carton = 6 Pieces. avgCostMm is per smallest unit (Piece):
+    // 2,000,000 -> 20.00/piece -> 120.00/carton.
+    final product = _product(
+      avgCostMm: 2000000,
       unit: 'Carton',
       packUnits: const [
         ProductPackUnit(unit: 'Piece', factorMilliunits: 6000),
       ],
-      sellingPriceMinorUnits: 15000,
-      boughtPriceMinorUnits: 11000,
-      createdAt: now,
-      updatedAt: now,
     );
     await tester.pumpWidget(
-      _screen(
-        product: product,
-        purchases: _FakeDirectPurchases([
-          _directPurchase('dp1', DateTime(2026, 1, 3)),
-          _directPurchase('dp2', DateTime(2026, 1, 4)),
-        ], {
-          'dp1': [
-            DirectPurchaseLine(
-              id: 'dl-carton',
-              purchaseId: 'dp1',
-              lineNo: 1,
-              productId: 'p2',
-              productName: 'Soda',
-              unit: 'Carton',
-              quantityMilliunits: 1000,
-              unitCostMinorUnits: 12000,
-              unitFactorMilliunits: 6000,
-            ),
-          ],
-          'dp2': [
-            DirectPurchaseLine(
-              id: 'dl-pieces',
-              purchaseId: 'dp2',
-              lineNo: 1,
-              productId: 'p2',
-              productName: 'Soda',
-              unit: 'Piece',
-              quantityMilliunits: 3000,
-              unitCostMinorUnits: 2000,
-              unitFactorMilliunits: 1000,
-            ),
-          ],
-        }),
-      ),
+      _screen(product: product, user: _user()),
     );
     await tester.pumpAndSettle();
 
-    // 180.00 total / 9 pieces = 20.00/piece = 120.00/carton.
-    expect(find.text('Birr 120.00'), findsOneWidget);
-    expect(find.text('Birr 20.00'), findsNothing);
-  });
+    expect(find.text('120.00 / Carton'), findsOneWidget);
 
-  testWidgets('General tab falls back to stored prices without history', (
-    tester,
-  ) async {
-    await tester.pumpWidget(_screen());
+    await tester.tap(find.text('Piece'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Birr 888.00'), findsOneWidget);
-    expect(find.text('Birr 999.00'), findsOneWidget);
+    expect(find.text('20.00 / Piece'), findsOneWidget);
+    expect(find.text('120.00 / Carton'), findsNothing);
+  });
+
+  testWidgets('target margin shows the implied selling price', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _screen(product: _product(avgCostMm: 8000000), user: _user()),
+    );
+    await tester.pumpAndSettle();
+
+    // 50% margin on an 80.00 average -> price = 80 / 0.5 = 160.00.
+    await tester.enterText(find.byType(TextField), '50');
+    await tester.pumpAndSettle();
+
+    expect(find.text('160.00'), findsOneWidget);
+    // Read-only: the catalog selling price is untouched.
+    expect(find.text('999.00'), findsOneWidget);
   });
 
   testWidgets('the unused Weight row is not shown', (tester) async {
@@ -354,4 +312,176 @@ void main() {
 
     expect(find.text('Weight'), findsNothing);
   });
+
+  testWidgets('real inventory repository supplies the average cost and stock value', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final db = await LocalDatabase.openInMemory();
+      addTearDown(db.close);
+      final now = DateTime.now().toIso8601String();
+      await db.insert('stores', {
+        'id': 's1',
+        'name': 'Main',
+        'created_at': now,
+        'updated_at': now,
+      });
+      await db.insert('products', {
+        'id': 'p1',
+        'name': 'Sugar',
+        'code': 'SKU-1',
+        'unit': 'kg',
+        'pack_units_json': '[]',
+        'selling_price_minor_units': 99900,
+        'bought_price_minor_units': 88800,
+        'avg_cost_mm': 8000000,
+        'is_active': 1,
+        'created_at': now,
+        'updated_at': now,
+      });
+      await db.insert('store_inventory', {
+        'id': 'si-1',
+        'store_id': 's1',
+        'product_id': 'p1',
+        'on_hand_milliunits': 5000,
+        'reorder_milliunits': 0,
+        'created_at': now,
+        'updated_at': now,
+      });
+      final repository = SqfliteInventoryRepository(db);
+      final item = (await repository.getInventory()).single;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ItemDetailScreen(
+            product: item.product,
+            repository: repository,
+            currentUser: _user(),
+          ),
+        ),
+      );
+      for (var i = 0; i < 12; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+    });
+
+    expect(find.text('80.00 / kg'), findsOneWidget);
+    expect(find.text('400.00'), findsOneWidget);
+  });
+
+  testWidgets('Profit And Loss tab shows period KPIs and per-day totals', (
+    tester,
+  ) async {
+    final reporting = _FakeReporting();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ItemDetailScreen(
+          product: _product(avgCostMm: 8000000),
+          repository: _FakeInventory(
+            [_item(_product(avgCostMm: 8000000))],
+            [_store()],
+          ),
+          reporting: reporting,
+          currentUser: _user(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Profit & loss'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(KpiTile), findsNWidgets(5));
+    for (final label in const [
+      'Revenue',
+      'Cost',
+      'Net profit',
+      'Margin %',
+      'Qty sold',
+    ]) {
+      expect(find.text(label), findsWidgets, reason: label);
+    }
+    expect(find.byType(PeriodButton), findsOneWidget);
+    expect(find.text('500.00 Br'), findsWidgets);
+    expect(find.text('200.00 Br'), findsWidgets);
+    expect(find.text('60.0%'), findsOneWidget);
+    expect(find.text('10'), findsOneWidget);
+  });
+
+  testWidgets('Profit And Loss tab is hidden without cost_profit', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _screen(
+        product: _product(avgCostMm: 8000000),
+        user: _user(role: 'CASHIER', permissions: const ['inventory']),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Profit & loss'), findsNothing);
+  });
+}
+
+class _FakeReporting implements ReportingRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
+
+  @override
+  Future<ProfitSummary> profitSummary({
+    required DateTime from,
+    required DateTime to,
+    String? productId,
+    String? userId,
+  }) async => const ProfitSummary(
+    revenueMinor: 50000,
+    costMinor: 30000,
+    grossProfitMinor: 20000,
+    stockLossMinor: 0,
+    netProfitMinor: 20000,
+    marginBasisPoints: 6000,
+    salesCount: 1,
+    missingCostLines: 0,
+    trackingStartedAt: null,
+  );
+
+  @override
+  Future<List<DailyProfit>> profitByDay({
+    required DateTime from,
+    required DateTime to,
+    String? productId,
+    String? userId,
+  }) async => [
+    DailyProfit(
+      day: DateTime(2026, 1, 2),
+      revenueMinor: 50000,
+      costMinor: 30000,
+      grossProfitMinor: 20000,
+      stockLossMinor: 0,
+      netProfitMinor: 20000,
+      marginBasisPoints: 6000,
+      salesCount: 1,
+    ),
+  ];
+
+  @override
+  Future<List<ItemProfit>> itemProfit({
+    required DateTime from,
+    required DateTime to,
+    required int limit,
+    required ItemProfitSort sort,
+    String? productId,
+    String? userId,
+  }) async => const [
+    ItemProfit(
+      productId: 'p1',
+      productName: 'Sugar',
+      qtyMilliunits: 10000,
+      revenueMinor: 50000,
+      costMinor: 30000,
+      profitMinor: 20000,
+      marginBasisPoints: 4000,
+    ),
+  ];
 }

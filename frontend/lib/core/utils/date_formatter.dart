@@ -24,14 +24,33 @@ String formatAddisTime(DateTime dt) {
       '${t.minute.toString().padLeft(2, '0')}';
 }
 
-/// '2026-10-31' — the calendar date part of [dt] on the Addis Ababa clock.
-String formatAddisDate(DateTime dt) {
-  final t = toAddisAbabaTime(dt);
-  return '${t.year.toString().padLeft(4, '0')}-'
-      '${t.month.toString().padLeft(2, '0')}-'
-      '${t.day.toString().padLeft(2, '0')}';
-}
+const List<String> _shortMonths = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
 
-/// '2026-10-31 16:12' — receipt-style timestamp on the Addis Ababa clock.
+/// '21 Dec 2026' — the one date style used across the app (Round 5 A13).
+String formatDayShortCore(DateTime day) =>
+    '${day.day} ${_shortMonths[day.month - 1]} ${day.year}';
+
+/// '17 Dec' — day and short month, no year (custom period labels).
+String formatDayMonthShort(DateTime day) =>
+    '${day.day} ${_shortMonths[day.month - 1]}';
+
+/// '21 Dec 2026' — the calendar date part of [dt] on the Addis Ababa clock.
+String formatAddisDate(DateTime dt) =>
+    formatDayShortCore(toAddisAbabaTime(dt));
+
+/// '21 Dec 2026 · 07:49' — timestamp on the Addis Ababa clock.
 String formatAddisDateTime(DateTime dt) =>
-    '${formatAddisDate(dt)} ${formatAddisTime(dt)}';
+    '${formatAddisDate(dt)} · ${formatAddisTime(dt)}';

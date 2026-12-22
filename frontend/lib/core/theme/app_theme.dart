@@ -96,13 +96,16 @@ class AppTheme {
 
     return ThemeData(
       useMaterial3: true,
-      
+
       colorScheme: scheme,
       scaffoldBackgroundColor: scaffoldBg,
       // InkSparkle is Material 3's fluid highlight — the ripple hugs the
       // finger and settles without the hard edge InkRipple shows.
       splashFactory: InkSparkle.splashFactory,
-      textTheme: _textTheme(scheme).apply(fontFamily: _font),
+      fontFamily: _font,
+      fontFamilyFallback: AppDesign.fontFallback,
+      textTheme: _textTheme(scheme)
+          .apply(fontFamily: _font, fontFamilyFallback: AppDesign.fontFallback),
       iconTheme: IconThemeData(color: scheme.onSurface),
 
       appBarTheme: AppBarTheme(
@@ -117,6 +120,7 @@ class AppTheme {
           fontSize: 16.5,
           fontWeight: FontWeight.w600,
           fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
         ),
         iconTheme: IconThemeData(color: scheme.onSurface),
       ),
@@ -145,7 +149,8 @@ class AppTheme {
             fontWeight: FontWeight.w700,
             fontSize: 14.5,
             letterSpacing: 0.1,
-            
+            fontFamily: _font,
+            fontFamilyFallback: AppDesign.fontFallback,
           ),
         ),
       ),
@@ -163,7 +168,8 @@ class AppTheme {
             fontWeight: FontWeight.w700,
             fontSize: 14.5,
             letterSpacing: 0.1,
-            
+            fontFamily: _font,
+            fontFamilyFallback: AppDesign.fontFallback,
           ),
         ),
       ),
@@ -179,7 +185,8 @@ class AppTheme {
           textStyle: const TextStyle(
             fontWeight: FontWeight.w600,
             fontSize: 14,
-            
+            fontFamily: _font,
+            fontFamilyFallback: AppDesign.fontFallback,
           ),
         ),
       ),
@@ -189,7 +196,8 @@ class AppTheme {
           foregroundColor: isDark ? AppDesign.blueBright : AppDesign.blue,
           textStyle: const TextStyle(
             fontWeight: FontWeight.w600,
-            
+            fontFamily: _font,
+            fontFamilyFallback: AppDesign.fontFallback,
           ),
         ),
       ),
@@ -201,11 +209,22 @@ class AppTheme {
           horizontal: 14,
           vertical: 16,
         ),
-        hintStyle: TextStyle(color: scheme.onSurfaceVariant, fontSize: 14),
-        labelStyle: TextStyle(color: scheme.onSurfaceVariant),
+        hintStyle: TextStyle(
+          color: scheme.onSurfaceVariant,
+          fontSize: 14,
+          fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
+        ),
+        labelStyle: TextStyle(
+          color: scheme.onSurfaceVariant,
+          fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
+        ),
         floatingLabelStyle: TextStyle(
           color: isDark ? AppDesign.blueBright : AppDesign.blue,
           fontWeight: FontWeight.w600,
+          fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
         ),
         prefixIconColor: scheme.onSurfaceVariant,
         suffixIconColor: scheme.onSurfaceVariant,
@@ -239,12 +258,14 @@ class AppTheme {
           color: scheme.onSurface,
           fontSize: 15.5,
           fontWeight: FontWeight.w600,
-          
+          fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
         ),
         subtitleTextStyle: TextStyle(
           color: scheme.onSurfaceVariant,
           fontSize: 13,
-          
+          fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
         ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
@@ -255,7 +276,11 @@ class AppTheme {
             : const Color(0xFFE3ECF7),
         selectedColor: AppDesign.blue,
         side: BorderSide.none,
-        labelStyle: TextStyle(color: scheme.onSurface, fontFamily: _font),
+        labelStyle: TextStyle(
+          color: scheme.onSurface,
+          fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
+        ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
 
@@ -267,7 +292,8 @@ class AppTheme {
           color: scheme.onSurface,
           fontSize: 18,
           fontWeight: FontWeight.w700,
-          
+          fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
         ),
       ),
 
@@ -278,7 +304,11 @@ class AppTheme {
         elevation: 0,
         height: 64,
         labelTextStyle: WidgetStatePropertyAll(
-          TextStyle(fontWeight: FontWeight.w600, fontFamily: _font),
+          TextStyle(
+            fontWeight: FontWeight.w600,
+            fontFamily: _font,
+            fontFamilyFallback: AppDesign.fontFallback,
+          ),
         ),
       ),
 
@@ -292,8 +322,13 @@ class AppTheme {
           color: isDark ? AppDesign.blueBright : AppDesign.blue,
           fontWeight: FontWeight.w700,
           fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
         ),
-        unselectedLabelTextStyle: TextStyle(color: scheme.onSurfaceVariant),
+        unselectedLabelTextStyle: TextStyle(
+          color: scheme.onSurfaceVariant,
+          fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
+        ),
       ),
 
       floatingActionButtonTheme: FloatingActionButtonThemeData(
@@ -328,7 +363,11 @@ class AppTheme {
         // Dark charcoal pill per the reference spec — readable in both modes
         // (the old light-card background made white text invisible in light).
         backgroundColor: const Color(0xFF2A2A30),
-        contentTextStyle: TextStyle(color: Colors.white, fontFamily: _font),
+        contentTextStyle: TextStyle(
+          color: Colors.white,
+          fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
+        ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
 
@@ -339,7 +378,8 @@ class AppTheme {
         dividerColor: Colors.transparent,
         labelStyle: const TextStyle(
           fontWeight: FontWeight.w700,
-          
+          fontFamily: _font,
+          fontFamilyFallback: AppDesign.fontFallback,
         ),
       ),
     );

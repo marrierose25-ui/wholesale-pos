@@ -1,17 +1,18 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/features/sales/new_sale_screen.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
-// The system back button is a second navigation path that no widget test was
-// exercising: every guard lived on an AppBar button, and back bypassed it.
-// These tests drive the platform's popRoute directly.
+// Nav-tab screens hide the back button (showBack: false), while pushed
+// screens show AppTopBar's RoundIconButton back and pop cleanly on system back
+// without recording anything.
 void main() {
   late Database db;
   late User owner;
@@ -81,31 +82,35 @@ void main() {
       );
       await pumpFrames();
 
-      await tester.tap(find.byIcon(CupertinoIcons.plus));
-      await pumpFrames();
-      expect(find.text('New Sale'), findsOneWidget);
+      // Nav-tab SalesScreen embeds NewSaleScreen with showBack: false.
+      expect(find.text('New sale'), findsOneWidget);
+      final tabBar = tester.widget<AppTopBar>(find.byType(AppTopBar));
+      expect(tabBar.showBack, isFalse);
 
-      // Half-fill the form: pick the store and type a quantity.
-      await tester.tap(find.byIcon(CupertinoIcons.house).first);
-      await pumpFrames(10);
-      await tester.tap(find.text('Main Store').last);
-      await pumpFrames(5);
-      await tester.enterText(
-        find.widgetWithText(TextField, '0.0').first,
-        '5',
+      // Push NewSaleScreen as a full route: it shows the back button.
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => NewSaleScreen(
+            saleRepository: SqfliteSaleRepository(db),
+            shiftRepository: SqfliteShiftRepository(db),
+            inventoryRepository: inventory,
+            creditRepository: SqfliteCreditRepository(db),
+            deviceId: 'test-device',
+            currentUser: owner,
+          ),
+        ),
       );
-      await tester.pump();
+      await pumpFrames();
+      final pushedBar = tester.widget<AppTopBar>(find.byType(AppTopBar).last);
+      expect(pushedBar.showBack, isTrue);
 
-      // The checkout is a full route now, so the platform back button pops it
-      // like any other screen — and nothing may be recorded on the way out.
-      await Navigator.of(
-        tester.element(find.text('New Sale')),
-      ).maybePop();
+      // Platform back pops the pushed route without recording any sale.
+      await navigator.maybePop();
       await tester.pumpAndSettle();
       await pumpFrames(4);
 
-      expect(find.text('New Sale'), findsNothing);
-      expect(find.text('Point of Sale'), findsOneWidget);
+      expect(find.text('New sale'), findsOneWidget);
       expect(await db.query('sales'), isEmpty);
       expect(await db.query('sale_items'), isEmpty);
     });

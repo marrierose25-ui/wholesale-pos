@@ -10,8 +10,12 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
+import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/utils/proof_photo_codec.dart';
+
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
 /// Two-step product creation wizard per the reference UI spec.
 ///
@@ -52,6 +56,11 @@ class ProductWizardV2 extends StatefulWidget {
   /// The user id recorded on ledger entries written during edit mode.
   final String? actorUserId;
 
+  /// The signed-in user. Without `cost_profit` the bought-price field is
+  /// hidden and the product's existing bought price is preserved on save
+  /// (F1 — a cost field must never be lost by a user who can't see it).
+  final User? currentUser;
+
   /// Called with true when a product was created (the list should reload).
   final ValueChanged<bool> onFinished;
 
@@ -65,6 +74,7 @@ class ProductWizardV2 extends StatefulWidget {
     this.productImageRepository,
     this.stockOperationsRepository,
     this.actorUserId,
+    this.currentUser,
   });
 
   /// Opens the wizard as a full-screen dialog. Resolves true when a
@@ -78,6 +88,7 @@ class ProductWizardV2 extends StatefulWidget {
     ProductImageRepository? productImageRepository,
     StockOperationsRepository? stockOperationsRepository,
     String? actorUserId,
+    User? currentUser,
   }) {
     return Navigator.of(context).push<bool>(
       PageRouteBuilder<bool>(
@@ -90,6 +101,7 @@ class ProductWizardV2 extends StatefulWidget {
           productImageRepository: productImageRepository,
           stockOperationsRepository: stockOperationsRepository,
           actorUserId: actorUserId,
+          currentUser: currentUser,
           onFinished: (created) => Navigator.of(context).pop(created),
         ),
         transitionsBuilder: (_, animation, _, child) =>
@@ -136,6 +148,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   final List<_PackUnitRow> _packRows = [];
   final _boughtController = TextEditingController();
   final _sellingController = TextEditingController();
+  final _workersController = TextEditingController();
   final _descriptionController = TextEditingController();
   bool _isActive = true;
   int _nextSkuNumber = 1;
@@ -169,6 +182,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   /// Edit mode is on when [widget.existingProduct] is set.
   bool get _editing => widget.existingProduct != null;
 
+  bool get _canSeeCosts => canSeeCosts(widget.currentUser);
+
   @override
   void initState() {
     super.initState();
@@ -195,6 +210,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     );
     _sellingController.text = MoneyUtils.minorUnitsToString(
       existing.sellingPriceMinorUnits,
+    );
+    _workersController.text = MoneyUtils.minorUnitsToString(
+      existing.workersPriceMinorUnits,
     );
     _descriptionController.text = existing.descriptionText ?? '';
     _isActive = existing.isActive;
@@ -224,6 +242,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       _unitController,
       _boughtController,
       _sellingController,
+      _workersController,
       _descriptionController,
       _skuController,
       _reorderController,
@@ -473,10 +492,15 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   bool get _step1Valid {
     if (_nameController.text.trim().isEmpty) return false;
     if (_effectiveUnit.isEmpty) return false;
-    if (MoneyUtils.stringToMinorUnits(_boughtController.text) == null) {
+    if (_canSeeCosts &&
+        MoneyUtils.stringToMinorUnits(_boughtController.text) == null) {
       return false;
     }
     if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
+      return false;
+    }
+    if (_workersController.text.trim().isNotEmpty &&
+        MoneyUtils.stringToMinorUnits(_workersController.text) == null) {
       return false;
     }
     return _packRowsError == null;
@@ -531,11 +555,16 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   String _validateStep1() {
     if (_nameController.text.trim().isEmpty) return 'Item name is required.';
     if (_effectiveUnit.isEmpty) return 'Choose or enter a unit.';
-    if (MoneyUtils.stringToMinorUnits(_boughtController.text) == null) {
+    if (_canSeeCosts &&
+        MoneyUtils.stringToMinorUnits(_boughtController.text) == null) {
       return 'Bought price must be a non-negative amount.';
     }
     if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
       return 'Selling price must be a non-negative amount.';
+    }
+    if (_workersController.text.trim().isNotEmpty &&
+        MoneyUtils.stringToMinorUnits(_workersController.text) == null) {
+      return "Workers' price must be a non-negative amount.";
     }
     return _packRowsError ?? 'Check the highlighted fields.';
   }
@@ -555,8 +584,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     } catch (error) {
       _imageLoadFailed = true;
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not load product images: $error')),
+      showResult(
+        context,
+        ok: false,
+        title: 'Could not load product images',
+        detail: friendlyError(error),
       );
     }
   }
@@ -580,8 +612,11 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       });
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not read that image.')),
+      showResult(
+        context,
+        ok: false,
+        title: 'Could not read that image',
+        detail: 'Could not read that image.',
       );
     }
   }
@@ -673,7 +708,12 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      showResult(
+        context,
+        ok: false,
+        title: 'Not saved',
+        detail: friendlyError(e),
+      );
     }
   }
 
@@ -725,9 +765,12 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
             _sellingController.text,
           )!,
-          boughtPriceMinorUnits: MoneyUtils.stringToMinorUnits(
-            _boughtController.text,
-          )!,
+          boughtPriceMinorUnits: _canSeeCosts
+              ? MoneyUtils.stringToMinorUnits(_boughtController.text)!
+              : existing.boughtPriceMinorUnits,
+          workersPriceMinorUnits: MoneyUtils.stringToMinorUnits(
+            _workersController.text,
+          ) ?? 0,
           imageData: existing.imageData,
           imageId: existing.imageId,
           isActive: _isActive,
@@ -757,9 +800,12 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
           _sellingController.text,
         )!,
-        boughtPriceMinorUnits: MoneyUtils.stringToMinorUnits(
-          _boughtController.text,
-        )!,
+        boughtPriceMinorUnits: _canSeeCosts
+            ? MoneyUtils.stringToMinorUnits(_boughtController.text)!
+            : 0,
+        workersPriceMinorUnits: MoneyUtils.stringToMinorUnits(
+          _workersController.text,
+        ) ?? 0,
         imageData: _images.firstWhere(
           (image) => image != null,
           orElse: () => null,
@@ -825,7 +871,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       setState(() {
         _saving = false;
         _step2Error = _createdProductId == null
-            ? '$error'
+            ? friendlyError(error)
             : 'Product and opening stock are saved. Photo upload failed: $error. Press Done again to retry photos without creating a duplicate.';
       });
     }
@@ -855,24 +901,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       },
       child: Scaffold(
         backgroundColor: AppDesign.bg,
-        appBar: AppBar(
-          backgroundColor: AppDesign.bgElevated,
-          elevation: 0,
-          leading: IconButton(
-            icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
-            onPressed: _handleBack,
-          ),
-          title: Text(
-            _titles[_step],
-            style: TextStyle(
-              color: AppDesign.textHi,
-              fontSize: 16.5,
-              fontWeight: FontWeight.w600,
-              fontFamily: AppDesign.fontBody,
-            ),
-          ),
-          centerTitle: true,
-        ),
+        appBar: AppTopBar(title: _titles[_step], onBack: _handleBack),
         body: SafeArea(
           child: Column(
             children: [
@@ -1055,66 +1084,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
         ),
         const SizedBox(height: 16),
 
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _fieldLabel('Bought Price *'),
-                  _textField(
-                    controller: _boughtController,
-                    hint: 'Enter bought price',
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                    ],
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _fieldLabel('Selling Price *'),
-                  _textField(
-                    controller: _sellingController,
-                    hint: 'Enter selling price',
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
-                    ],
-                    onChanged: (_) => setState(() {}),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+        _buildPricesCard(),
         const SizedBox(height: 16),
         _fieldLabel('Smaller Units (optional)'),
-        Text(
-          'The unit above is the biggest one — the Selling Price is per '
-          'that unit and stock is counted in the smallest unit listed here. '
-          'Each row is a smaller unit, how many fit inside the unit above '
-          '(e.g. 1 Carton = 12 Pieces), and an optional price per unit — '
-          'leave the price empty to charge a proportional share of the '
-          'biggest-unit price. Selling any unit deducts the right amount '
-          'of stock.',
-          style: TextStyle(
-            color: AppDesign.textFaint,
-            fontSize: 12,
-            height: 1.35,
-          ),
-        ),
         const SizedBox(height: 8),
         for (var i = 0; i < _packRows.length; i++) _buildPackRow(i),
         Align(
@@ -1158,6 +1130,138 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   /// One sub-unit row: unit label, how many of it fit inside the unit
   /// above, and a remove button. "Contains" is stored as per-parent
   /// milliunits — the same number the sale line's deduction factor uses.
+  Widget _priceField(
+    String label,
+    TextEditingController controller,
+    String hint,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _fieldLabel(label),
+        _textField(
+          controller: controller,
+          hint: hint,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+          ],
+          onChanged: (_) => setState(() {}),
+        ),
+      ],
+    );
+  }
+
+  /// "Prices for 1 {biggest unit}" card: bought (cost permission only),
+  /// selling and workers' price side by side, plus a scaled line for the
+  /// smallest unit so the owner sees what one piece sells for.
+  Widget _buildPricesCard() {
+    final unit = _unitController.text.trim().isEmpty
+        ? 'unit'
+        : _unitController.text.trim();
+    final fields = <Widget>[
+      if (_canSeeCosts)
+        _priceField('Bought Price *', _boughtController, 'Bought price'),
+      _priceField('Selling Price *', _sellingController, 'Selling price'),
+      _priceField("Workers' Price", _workersController, "Workers' price"),
+    ];
+    final preview = _scaledPreview();
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      decoration: BoxDecoration(
+        color: AppDesign.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppDesign.stroke),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Prices for 1 $unit',
+            key: const ValueKey('wizard_prices_title'),
+            style: TextStyle(
+              color: AppDesign.textHi,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 420) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < fields.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      fields[i],
+                    ],
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < fields.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 12),
+                    Expanded(child: fields[i]),
+                  ],
+                ],
+              );
+            },
+          ),
+          if (preview != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              preview,
+              key: const ValueKey('wizard_scaled_preview'),
+              style: TextStyle(
+                color: AppDesign.textLo,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// One line for the smallest unit: what it sells for, its share of the
+  /// workers' price and (cost permission only) its margin. Null while the
+  /// prices or the smaller units are not filled in yet.
+  String? _scaledPreview() {
+    final sell = MoneyUtils.stringToMinorUnits(_sellingController.text);
+    if (sell == null) return null;
+    var factor = 1.0;
+    String? smallest;
+    int? ownPrice;
+    for (final row in _packRows) {
+      final name = row.unitController.text.trim();
+      final contains = double.tryParse(row.containsController.text.trim());
+      if (name.isEmpty || contains == null || contains <= 0) break;
+      factor *= contains;
+      smallest = name;
+      ownPrice = MoneyUtils.stringToMinorUnits(row.priceController.text);
+    }
+    if (smallest == null || factor <= 1) return null;
+    final unitSell = ownPrice ?? (sell / factor).round();
+    final parts = <String>['1 $smallest sells ${MoneyUtils.formatBr(unitSell)}'];
+    final workers = MoneyUtils.stringToMinorUnits(_workersController.text);
+    if (workers != null && workers > 0) {
+      parts.add(
+        "Workers' price ${MoneyUtils.formatBr((workers / factor).round())}",
+      );
+    }
+    final bought = MoneyUtils.stringToMinorUnits(_boughtController.text);
+    if (_canSeeCosts && bought != null) {
+      parts.add(
+        'Margin ${MoneyUtils.formatBr(unitSell - (bought / factor).round())}',
+      );
+    }
+    return parts.join('  ·  ');
+  }
+
   Widget _buildPackRow(int index) {
     final row = _packRows[index];
     // The parent is the unit directly above: the product's main unit for

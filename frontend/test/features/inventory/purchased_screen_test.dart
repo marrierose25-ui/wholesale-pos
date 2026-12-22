@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wholesale_pos_app/core/history/history.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
@@ -80,6 +81,22 @@ class FakeDirectPurchases implements DirectPurchaseRepository {
 
   @override
   Future<List<DirectPurchaseLine>> getPurchaseLines(String purchaseId) async =>
+      const [];
+
+  @override
+  Future<int?> lastUnitCostPerSmallestUnitMm(String productId) async => null;
+  @override
+  Future<DirectPurchase> editPurchase({
+    required String purchaseId,
+    required List<DirectPurchaseLineInput> lines,
+    String? storeId,
+    String? notes,
+    required int expectedEditCount,
+    required String userId,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<List<PurchaseRevision>> getPurchaseRevisions(String purchaseId) async =>
       const [];
 }
 
@@ -168,15 +185,21 @@ class FakeProducts implements ProductRepository {
 // Builders
 // ---------------------------------------------------------------------------
 
-// Dates relative to the real clock: the screen's filters run on DateTime.now()
+// Dates relative to the real clock: the screen's period presets run on
+// DateTime.now()
 final _testNow = DateTime.now();
 final _testToday = DateTime(_testNow.year, _testNow.month, _testNow.day);
 final _testYesterday = _testToday.subtract(const Duration(days: 1));
-final _testLastWeek = _testToday.subtract(const Duration(days: 5));
-// A date within "This Month" (Nov 1–Dec 31 for Dec 6) but outside "This Week"
-// (7 days back = Nov 29). 10 days ago = Nov 26 fits both.
-// Middle of the previous calendar month: always outside "This Month" and
-// older than 7 days, regardless of which day of the month the suite runs.
+// Monday of this calendar week: "This week" starts there, so a fixed
+// "5 days ago" only passed on weekends.
+final _testLastWeek = DateTime(
+  _testToday.year,
+  _testToday.month,
+  _testToday.day - (_testToday.weekday - DateTime.monday),
+);
+// A date within "This month" but outside "This week" (7 days back), and
+// inside the previous calendar month, so it is excluded by every preset
+// except "All time".
 final _testOlder = DateTime(_testNow.year, _testNow.month - 1, 15);
 
 Product _product(String id, String name, {bool isActive = true}) => Product(
@@ -264,6 +287,14 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  // Round 3: the history screen stores every purchase under the party name
+  // "Into Store" (the harness has no inventory repo, so the store falls back
+  // to its generic name) and carries the DP- reference on the card.
+  Future<void> openCard(WidgetTester tester) async {
+    await tester.tap(find.text('Into Store').first);
+    await tester.pumpAndSettle();
+  }
+
   // --------------------------- Purchased tab tests ---------------------------
 
   testWidgets('purchased screen loads and shows empty state with no data', (
@@ -274,38 +305,38 @@ void main() {
     await pump(tester, h);
 
     expect(find.text('Purchased'), findsOneWidget);
-    expect(find.text('No purchases yet'), findsOneWidget);
+    expect(find.text('No purchases in this period'), findsOneWidget);
   });
 
-  /// Opens the mint date-filter chip and picks an option from the sheet.
+  /// Opens the period button and picks an option from the anchored panel.
   Future<void> pickDateFilter(WidgetTester tester, String label) async {
-    await tester.tap(find.text('This Month').first);
+    await tester.tap(find.text('This month').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text(label).last);
     await tester.pumpAndSettle();
   }
 
-  testWidgets('date filter chip opens a sheet with range options', (
+  testWidgets('date filter chip opens a panel with range options', (
     tester,
   ) async {
     bigScreen(tester);
     final h = _Harness();
     await pump(tester, h);
 
-    // The chip shows the active range (This Month by default).
-    expect(find.text('This Month'), findsOneWidget);
+    // The button shows the active range (This month by default).
+    expect(find.text('This month'), findsOneWidget);
 
-    await tester.tap(find.text('This Month').first);
+    await tester.tap(find.text('This month').first);
     await tester.pumpAndSettle();
 
     expect(find.text('Today'), findsOneWidget);
-    expect(find.text('This Week'), findsOneWidget);
-    expect(find.text('This Month'), findsWidgets);
-    expect(find.text('Custom'), findsOneWidget);
+    expect(find.text('This week'), findsOneWidget);
+    expect(find.text('This month'), findsWidgets);
+    expect(find.text('Custom range'), findsOneWidget);
   });
 
   testWidgets(
-    'direct purchase appears in list with supplier "Direct purchase"',
+    'direct purchase appears as a history card with store, items and total',
     (tester) async {
       bigScreen(tester);
       final h = _Harness()
@@ -314,11 +345,12 @@ void main() {
         );
       await pump(tester, h);
 
-      expect(find.text('Direct purchase'), findsOneWidget);
+      expect(find.text('Into Store'), findsOneWidget);
+      expect(find.text('DP-DP1'), findsOneWidget);
       expect(find.text('Flour'), findsOneWidget);
+      expect(find.text('2 Pc'), findsOneWidget);
       // Total: 2000 * 5000 / 1000 = 10,000 minor units = Birr 100.00
-      expect(find.text('Birr 100.00'), findsWidgets);
-      expect(find.text('Completed'), findsOneWidget);
+      expect(find.text('100.00 Br'), findsWidgets);
     },
   );
 
@@ -336,10 +368,13 @@ void main() {
     await pump(tester, h);
 
     expect(find.text('Flour'), findsOneWidget);
+    // Round 5: G0
+    await tester.tap(find.byType(HistoryDayCard).last);
+    await tester.pumpAndSettle();
     expect(find.text('Sugar'), findsOneWidget);
 
     await tester.enterText(
-      find.widgetWithText(TextField, 'Search purchases...'),
+      find.byType(TextField), // Round 5: G0
       'sugar',
     );
     await tester.pumpAndSettle();
@@ -353,22 +388,32 @@ void main() {
     final h = _Harness()
       ..directPurchases.items.addAll([
         _directPurchase(id: 'dp1', purchasedAt: _testNow),
-        _directPurchase(id: 'dp2', purchasedAt: _testYesterday),
+        _directPurchase(
+          id: 'dp2',
+          purchasedAt: _testYesterday,
+          productName: 'Sugar',
+        ),
       ]);
     await pump(tester, h);
 
     final yesterdayInMonth = _testYesterday.month == _testNow.month;
-    expect(
-      find.text('Direct purchase'),
-      findsNWidgets(yesterdayInMonth ? 2 : 1),
-    );
+    expect(find.text('Flour'), findsOneWidget);
+    // Round 5: G0
+    if (yesterdayInMonth) {
+      await tester.tap(find.byType(HistoryDayCard).last);
+      await tester.pumpAndSettle();
+      expect(find.text('Sugar'), findsOneWidget);
+    } else {
+      expect(find.text('Sugar'), findsNothing);
+    }
 
     await pickDateFilter(tester, 'Today');
 
-    expect(find.text('Direct purchase'), findsOneWidget);
+    expect(find.text('Flour'), findsOneWidget);
+    expect(find.text('Sugar'), findsNothing);
   });
 
-  testWidgets('date filter this week shows last 7 days', (tester) async {
+  testWidgets('date filter this week shows this calendar week', (tester) async {
     bigScreen(tester);
     final h = _Harness()
       ..directPurchases.items.addAll([
@@ -378,13 +423,18 @@ void main() {
       ]);
     await pump(tester, h);
 
-    await pickDateFilter(tester, 'This Week');
+    await pickDateFilter(tester, 'This week');
 
-    // This week includes today and 5 days ago, but not last month.
-    expect(find.text('Direct purchase'), findsNWidgets(2));
+    // This week includes today and Monday, but not last month.
+    expect(find.text('DP-DP1'), findsOneWidget);
+    // Round 5: G0
+    await tester.tap(find.byType(HistoryDayCard).last);
+    await tester.pumpAndSettle();
+    expect(find.text('DP-DP2'), findsOneWidget);
+    expect(find.text('DP-DP3'), findsNothing);
   });
 
-  testWidgets('purchase card shows expanded items and summary footer', (
+  testWidgets('purchase card shows every line and the summary total', (
     tester,
   ) async {
     bigScreen(tester);
@@ -421,12 +471,12 @@ void main() {
     expect(find.text('Flour'), findsOneWidget);
     expect(find.text('Sugar'), findsOneWidget);
     // Total: (2000*5000 + 5000*4000)/1000 = 30,000 = Birr 300.00
-    expect(find.text('Birr 300.00'), findsWidgets);
+    expect(find.text('300.00 Br'), findsWidgets);
     expect(find.text('Paid'), findsNothing);
     expect(find.text('Balance'), findsNothing);
   });
 
-  testWidgets('purchase card shows first two items and a more/less toggle', (
+  testWidgets('preview Items tab shows every item name without truncation', (
     tester,
   ) async {
     bigScreen(tester);
@@ -451,22 +501,21 @@ void main() {
       );
     await pump(tester, h);
 
-    // Collapsed: first two item names in the summary, `more` affordance.
-    expect(find.text('Item 0'), findsOneWidget);
-    expect(find.text('Item 1'), findsOneWidget);
-    expect(find.text('Item 2'), findsNothing);
-    expect(find.text('more'), findsOneWidget);
-
-    await tester.tap(find.text('more'));
+    // The card itself shows the first two lines; open the preview to read
+    // the whole purchase.
+    await openCard(tester);
+    await tester.tap(find.text('Items').last);
     await tester.pumpAndSettle();
 
-    // Expanded: every remaining line appears and the toggle flips to `less`.
-    expect(find.text('Item 4'), findsOneWidget);
-    expect(find.text('less'), findsOneWidget);
-    expect(find.text('more'), findsNothing);
+    expect(find.text('Item 0'), findsOneWidget);
+    expect(find.textContaining('Item 1'), findsOneWidget);
+    expect(find.textContaining('Item 2'), findsOneWidget);
+    expect(find.textContaining('Item 3'), findsOneWidget);
+    expect(find.textContaining('Item 4'), findsOneWidget);
+    expect(find.textContaining('more'), findsNothing);
   });
 
-  testWidgets('pull-to-refresh triggers _refreshPurchases', (tester) async {
+  testWidgets('pull-to-refresh reloads the history list', (tester) async {
     bigScreen(tester);
     final h = _Harness()
       ..directPurchases.items.add(
@@ -474,14 +523,14 @@ void main() {
       );
     await pump(tester, h);
 
-    expect(find.text('Direct purchase'), findsOneWidget);
+    expect(find.text('Into Store'), findsOneWidget);
 
-    // Add a new purchase, then pull to refresh
+    // Add a new purchase, then pull to refresh.
     h.directPurchases.items.add(
       _directPurchase(id: 'dp2', purchasedAt: _testNow),
     );
 
-    // RefreshIndicator wraps the main ListView — target the child list
+    // RefreshIndicator wraps the main ListView — target the child list.
     final listFinder = find
         .descendant(
           of: find.byType(RefreshIndicator),
@@ -489,7 +538,7 @@ void main() {
         )
         .first;
     // RefreshIndicator's built-in gesture path doesn't fire reliably in
-    // widget tests; invoke onRefresh the way Flutter's own tests do
+    // widget tests; invoke onRefresh the way Flutter's own tests do.
     await tester.drag(listFinder, const Offset(0, 50));
     await tester.pump(const Duration(milliseconds: 50));
     final refresh = tester.widget<RefreshIndicator>(
@@ -498,11 +547,11 @@ void main() {
     await refresh.onRefresh();
     await tester.pumpAndSettle();
 
-    // Refresh should show the new purchase
-    expect(find.text('Direct purchase'), findsNWidgets(2));
+    // Refresh should show the new purchase.
+    expect(find.text('Into Store'), findsNWidgets(2));
   });
 
-  testWidgets('tap card opens Purchase Preview modal', (tester) async {
+  testWidgets('tap card opens the purchase preview', (tester) async {
     bigScreen(tester);
     final h = _Harness()
       ..directPurchases.items.add(
@@ -510,38 +559,28 @@ void main() {
       );
     await pump(tester, h);
 
-    // Find the purchase card and tap it
-    // The card is a GestureDetector containing the purchase content
-    final cardFinder = find.ancestor(
-      of: find.text('Direct purchase').first,
-      matching: find.byType(GestureDetector),
-    );
-    await tester.tap(cardFinder);
-    await tester.pumpAndSettle();
+    await openCard(tester);
 
-    // Details open as a full Material page: app bar title + details card,
-    // two tabs (no receipts tab), and no blurred popup barrier.
-    expect(find.text('Purchase Details'), findsNWidgets(2));
-    expect(find.text('List Item'), findsOneWidget);
-    expect(find.text('Payments'), findsOneWidget);
-    expect(find.text('Received'), findsNothing);
+    // Details open as a full Material page: DP reference title, details
+    // card and the Items tab — no blurred popup barrier.
+    expect(find.text('DP-DP1'), findsWidgets);
+    expect(find.text('Store'), findsWidgets);
+    expect(find.text('Items'), findsOneWidget);
     expect(find.byType(BackdropFilter), findsNothing);
     expect(
-      find.ancestor(
-        of: find.text('Purchase Total'),
-        matching: find.byType(Material),
-      ),
+      find.ancestor(of: find.text('Total'), matching: find.byType(Material)),
       findsWidgets,
     );
 
     // Close preview
-    await tester.tap(find.byIcon(CupertinoIcons.back).last);
+    await tester.tap(find.byTooltip('Back').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('Purchase Details'), findsNothing);
+    // The preview page is gone; the underlying history card remains.
+    expect(find.text('Payment'), findsNothing);
   });
 
-  testWidgets('preview Details tab shows purchase info and financials', (
+  testWidgets('preview details card shows purchase info and financials', (
     tester,
   ) async {
     bigScreen(tester);
@@ -566,18 +605,15 @@ void main() {
       );
     await pump(tester, h);
 
-    final cardFinder = find.ancestor(
-      of: find.text('Direct purchase').first,
-      matching: find.byType(GestureDetector),
-    );
-    await tester.tap(cardFinder);
-    await tester.pumpAndSettle();
+    await openCard(tester);
 
-    expect(find.text('Reference'), findsOneWidget);
+    expect(find.text('Reference'), findsNothing);
     expect(find.text('DP-DP1'), findsWidgets);
     expect(find.text('Supplier'), findsNothing);
-    expect(find.text('Purchase Total'), findsOneWidget);
-    expect(find.text('Birr 100.00'), findsWidgets);
+    expect(find.text('Store'), findsWidgets);
+    expect(find.text('Payment'), findsOneWidget);
+    expect(find.text('Total'), findsWidgets);
+    expect(find.text('100.00 Br'), findsWidgets);
     expect(find.text('Paid'), findsNothing);
     expect(find.text('Balance'), findsNothing);
   });
@@ -616,28 +652,23 @@ void main() {
       );
     await pump(tester, h);
 
-    final cardFinder = find.ancestor(
-      of: find.text('Direct purchase').first,
-      matching: find.byType(GestureDetector),
-    );
-    await tester.tap(cardFinder);
+    await openCard(tester);
+
+    await tester.tap(find.text('Items').last);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('List Item'));
-    await tester.pumpAndSettle();
-
-    // Spec items table: name, quantity+unit, unit price, line total.
-    // Names/qty/prices also appear in the card summary behind the modal.
+    // Items table: name, quantity+unit, unit price, line total.
     expect(find.text('Flour'), findsWidgets);
     expect(find.text('2 Pc'), findsWidgets);
-    expect(find.text('Birr. 50'), findsWidgets);
+    expect(find.text('50.00 Br'), findsWidgets);
     expect(find.text('Sugar'), findsWidgets);
     expect(find.text('5 Pc'), findsWidgets);
-    expect(find.text('Birr. 40'), findsWidgets);
+    expect(find.text('40.00 Br'), findsWidgets);
+    expect(find.text('300.00 Br'), findsWidgets);
   });
 
   testWidgets(
-    'direct purchase payment preview shows method without invented amounts',
+    'purchase preview shows the payment method without invented amounts',
     (tester) async {
       bigScreen(tester);
       final h = _Harness()
@@ -646,23 +677,18 @@ void main() {
         );
       await pump(tester, h);
 
-      final card = find.ancestor(
-        of: find.text('Direct purchase').first,
-        matching: find.byType(GestureDetector),
-      );
-      await tester.tap(card);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Payments'));
-      await tester.pumpAndSettle();
+      await openCard(tester);
 
-      expect(find.text('CASH'), findsWidgets);
-      expect(find.textContaining('not separately stored'), findsOneWidget);
+      // The method is a status chip and a detail row; no paid/balance money
+      // is invented for a direct purchase.
+      expect(find.text('Cash'), findsWidgets);
+      expect(find.textContaining('not separately stored'), findsNothing);
       expect(find.text('Paid'), findsNothing);
       expect(find.text('Balance'), findsNothing);
     },
   );
 
-  testWidgets('purchase history fetches later pages only when needed', (
+  testWidgets('purchase history loads one page when it covers the range', (
     tester,
   ) async {
     bigScreen(tester);
@@ -675,16 +701,9 @@ void main() {
       );
     await pump(tester, h);
 
-    expect(h.directPurchases.requestedOffsets, [0]);
-    expect(find.text('Direct purchase'), findsWidgets);
-
-    await tester.drag(find.byType(ListView).first, const Offset(0, -5000));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 60));
-    await tester.pump();
-
-    expect(h.directPurchases.requestedOffsets, contains(20));
-    expect(h.directPurchases.requestedOffsets, isNot(contains(200)));
+    expect(h.directPurchases.requestedOffsets, [0, 200]);
+    expect(find.text('Into Store'), findsWidgets);
+    expect(h.directPurchases.requestedOffsets, isNot(contains(400)));
   });
 
   testWidgets('empty state supports pull-to-refresh', (tester) async {
@@ -699,7 +718,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(h.directPurchases.requestedOffsets, [0, 0]);
-    expect(find.text('No purchases yet'), findsOneWidget);
+    expect(find.text('No purchases in this period'), findsOneWidget);
   });
 
   testWidgets('empty state shows when all repos are null', (tester) async {
@@ -717,16 +736,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('No purchases yet'), findsOneWidget);
-    expect(find.text('Purchase records will appear here'), findsOneWidget);
+    expect(find.text('No purchases in this period'), findsOneWidget);
   });
 
   testWidgets('custom date filter opens picker and filters results', (
     tester,
   ) async {
     bigScreen(tester);
-    // _testNow (not midnight): the filters compare with isAfter(dayStart),
-    // so a purchase exactly at midnight would be excluded
+    // _testNow (not midnight): the period range is local business days, so
+    // a purchase exactly at midnight would still fall inside today.
     final h = _Harness()
       ..directPurchases.items.addAll([
         _directPurchase(id: 'dp1', purchasedAt: _testNow),
@@ -734,25 +752,28 @@ void main() {
       ]);
     await pump(tester, h);
 
-    // Open the date chip sheet and choose Custom.
-    await tester.tap(find.text('This Month').first);
+    // Open the period panel and choose Custom range.
+    await tester.tap(find.text('This month').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Custom').last);
+    await tester.tap(find.text('Custom range').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(DateRangePickerDialog), findsOneWidget);
+
+    // Material date-range picker: tap today twice (start = end), then save.
+    final dayCell = find.text('${_testToday.day}').first;
+    await tester.tap(dayCell);
+    await tester.pump();
+    await tester.tap(dayCell);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save').last);
     await tester.pumpAndSettle();
 
-    // Picker opens - pick start date = today
-    await tester.tap(find.text('Done').last);
-    await tester.pumpAndSettle();
-
-    // Pick end date = today
-    await tester.tap(find.text('Done').last);
-    await tester.pumpAndSettle();
-
-    // Only today's purchase should show
-    expect(find.text('Direct purchase'), findsOneWidget);
+    // Only today's purchase should show.
+    expect(find.text('DP-DP1'), findsOneWidget);
+    expect(find.text('DP-DP2'), findsNothing);
   });
 
-  testWidgets('date filter chip label follows the selected range', (
+  testWidgets('period button label follows the selected range', (
     tester,
   ) async {
     bigScreen(tester);
@@ -762,14 +783,14 @@ void main() {
       );
     await pump(tester, h);
 
-    // This Month is the default chip label.
-    expect(find.text('This Month'), findsOneWidget);
+    // This month is the default button label.
+    expect(find.text('This month'), findsOneWidget);
 
-    await pickDateFilter(tester, 'This Week');
+    await pickDateFilter(tester, 'This week');
 
-    // The chip now reads This Week.
-    expect(find.text('This Week'), findsOneWidget);
-    expect(find.text('This Month'), findsNothing);
+    // The button now reads This week.
+    expect(find.text('This week'), findsOneWidget);
+    expect(find.text('This month'), findsNothing);
   });
 
   testWidgets('search clear button works', (tester) async {
@@ -782,25 +803,25 @@ void main() {
     await pump(tester, h);
 
     await tester.enterText(
-      find.widgetWithText(TextField, 'Search purchases...'),
+      find.byType(TextField), // Round 5: G0
       'sugar',
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Direct purchase'), findsOneWidget);
+    expect(find.text('Into Store'), findsOneWidget);
 
     await tester.tap(find.byIcon(CupertinoIcons.clear_circled_solid));
-    // Let the 250 ms search debounce fire and the list reload.
-    await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
 
-    expect(find.text('Direct purchase'), findsNWidgets(2));
+    expect(find.text('Into Store'), findsNWidgets(2));
   });
 
-  testWidgets('infinite scroll loads next page', (tester) async {
+  testWidgets('scrolling the history list reaches the last purchase', (
+    tester,
+  ) async {
     bigScreen(tester);
     // 25 items, each with a uniquely named product so lazy-built
-    // ListView items can be asserted without counting texts
+    // ListView items can be asserted without counting texts.
     final h = _Harness()
       ..directPurchases.items.addAll(
         List.generate(
@@ -825,25 +846,19 @@ void main() {
       );
     await pump(tester, h);
 
-    // Page 1 shows 'Product 0'; page 2 (index 20+) not loaded yet
+    // Page 1 shows 'Product 0'; the end of the list is not built yet.
     expect(find.text('Product 0'), findsOneWidget);
-    expect(find.text('Product 20'), findsNothing);
 
-    // Drive the main list (descendant of RefreshIndicator, unique among
-    // this screen's ListViews) forward past the 200px load-more threshold.
     final listFinder = find
         .descendant(
           of: find.byType(RefreshIndicator),
           matching: find.byType(ListView),
         )
         .first;
-    // One drag should cross the 200px trigger. Avoid pumpAndSettle: the
-    // loading spinner runs a continuous animation while visible
-    await tester.drag(listFinder, const Offset(0, -2000));
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.pump(const Duration(seconds: 2));
+    await tester.drag(listFinder, const Offset(0, -3000));
+    await tester.pumpAndSettle();
 
-    // Second page loaded; list ends at 25 so no loader remains.
+    // The list ends at 25 purchases, and no loading spinner remains.
     expect(find.text('Product 20'), findsOneWidget);
     expect(find.byType(CupertinoActivityIndicator), findsNothing);
   });

@@ -118,6 +118,7 @@ flutter:
 
   assets:
     - assets/sounds/warehouse_alert.wav
+    - assets/print_fonts/
     - integration_test/fixtures/
 
   # To add assets to your application, add an assets section, like this:
@@ -148,6 +149,13 @@ flutter:
         - asset: assets/fonts/Outfit-SemiBold.ttf
           weight: 600
         - asset: assets/fonts/Outfit-Bold.ttf
+          weight: 700
+    # Ethiopic letters (Amharic): the fallback family of every app text style.
+    - family: NotoSansEthiopic
+      fonts:
+        - asset: assets/print_fonts/NotoSansEthiopic-Regular.ttf
+          weight: 400
+        - asset: assets/print_fonts/NotoSansEthiopic-Bold.ttf
           weight: 700
 
   # To add custom fonts to your application, add a fonts section here,

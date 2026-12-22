@@ -8,21 +8,29 @@ import 'package:uuid/uuid.dart';
 
 import 'core/auth/features.dart';
 import 'core/backend/app_backend.dart';
+import 'core/shell/refreshable_tab.dart';
 import 'core/theme/app_design.dart';
 import 'core/theme/app_theme.dart';
 import 'features/dashboard/dashboard_screen.dart';
-import 'features/finance/finance_overview_screen.dart';
+import 'features/dashboard/sales_by_day_screen.dart';
+import 'core/theme/data_kit/period.dart';
 import 'features/inventory/inventory_screen_new.dart' as inventory_ui;
 import 'features/inventory/purchased_screen.dart' as purchased_ui;
 import 'features/auth/login_screen.dart';
-import 'features/credit/credit_screen.dart' as credit_screen;
 import 'features/customers/customers_screen.dart' as customers_screen;
 import 'features/register/register_screen.dart';
 import 'features/reports/reports_screen.dart';
+import 'features/sales/new_sale_screen.dart';
 import 'features/sales/sales_screen.dart';
-import 'features/users/user_management_screen.dart';
-import 'features/audit/audit_log_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
+import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
+import 'features/pickups/pickups_screen.dart' as pickups_ui;
+
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
+
+import 'core/printing/print_actions.dart';
+import 'core/printing/print_document.dart';
+import 'core/printing/templates/day_report_print.dart';
 
 /// The adaptive, storage-agnostic application shell shared by the native and
 /// web builds. It owns only theming + the auth gate + the navigation layout;
@@ -228,6 +236,13 @@ class _AuthGateState extends State<AuthGate> {
       return LoginScreen(
         userRepository: widget.backend.users,
         onLoginSuccess: _onLoginSuccess,
+        shopNameLoader: () async {
+          try {
+            return (await widget.backend.shopProfile?.get())?.name;
+          } catch (_) {
+            return null;
+          }
+        },
         onForgetShop: widget.backend.canForgetShop
             ? () async {
                 await widget.backend.forgetShop();
@@ -287,8 +302,6 @@ class _MainScaffoldState extends State<MainScaffold>
   final GlobalKey<ReportsScreenState> _reportsKey =
       GlobalKey<ReportsScreenState>();
   final GlobalKey<SalesScreenState> _salesKey = GlobalKey<SalesScreenState>();
-  final GlobalKey<FinanceOverviewScreenState> _financeKey =
-      GlobalKey<FinanceOverviewScreenState>();
 
   /// Warehouse tab handle. Only mounted when the seam supplies a repository
   /// (native); the browser build leaves it null, so this GlobalKey's
@@ -296,12 +309,27 @@ class _MainScaffoldState extends State<MainScaffold>
   final GlobalKey<WarehouseScreenState> _warehouseKey =
       GlobalKey<WarehouseScreenState>();
 
+  /// To give count reported by the Warehouse screen (Round 4 F1); shown as
+  /// the Warehouse nav entry's badge.
+  int _warehouseBadge = 0;
+
+  void _onWarehouseToGiveCount(int count) {
+    if (count == _warehouseBadge) return;
+    setState(() => _warehouseBadge = count);
+  }
+
   /// Inventory tab handle — same seam pattern as the warehouse key: mounted
   /// only when the backend exposes an [InventoryRepository].
   final GlobalKey<inventory_ui.InventoryScreenState> _inventoryKey =
       GlobalKey<inventory_ui.InventoryScreenState>();
   final GlobalKey<purchased_ui.PurchasedScreenState> _purchasedKey =
       GlobalKey<purchased_ui.PurchasedScreenState>();
+  // The Pickups screen owns its own refresh after a detail write; an untyped
+  // key is enough to keep the instance stable across tab rebuilds.
+  final GlobalKey _pickupsKey = GlobalKey();
+  // Round 4 J3: untyped keys for the screens with private state classes.
+  final GlobalKey _customersKey = GlobalKey();
+  final GlobalKey _bulkOrdersKey = GlobalKey();
 
   /// Drives the quick fade-in that plays whenever a tab becomes visible.
   late final AnimationController _tabFadeController = AnimationController(
@@ -436,7 +464,6 @@ class _MainScaffoldState extends State<MainScaffold>
     _dashboardKey.currentState?.loadDashboard(silent: true);
     _salesKey.currentState?.refresh();
     _registerKey.currentState?.loadData(silent: true);
-    _financeKey.currentState?.load(silent: true);
     _warehouseKey.currentState?.refresh(silent: true);
     _inventoryKey.currentState?.refresh(silent: true);
     _purchasedKey.currentState?.refresh(silent: true);
@@ -445,8 +472,26 @@ class _MainScaffoldState extends State<MainScaffold>
 
   /// Reloads the screen at a nav position, resolved through the current
   /// feature-key mapping. Unknown / unmounted positions are ignored.
+  /// Round 4 J3: ask the selected tab's state to reload its own data.
+  void _refreshTab(int index) {
+    if (index < 0 || index >= _navFeatureKeys.length) return;
+    final State? state = switch (_navFeatureKeys[index]) {
+      'dashboard' => _dashboardKey.currentState,
+      'register' => _registerKey.currentState,
+      'warehouse' => _warehouseKey.currentState,
+      'inventory' => _inventoryKey.currentState,
+      'purchased' => _purchasedKey.currentState,
+      'pickups' => _pickupsKey.currentState,
+      'customers' => _customersKey.currentState,
+      'bulk_orders' => _bulkOrdersKey.currentState,
+      _ => null,
+    };
+    if (state is RefreshableTab) state.refreshTab();
+  }
+
   void _loadScreen(int index, {bool silent = false}) {
     if (index < 0 || index >= _navFeatureKeys.length) return;
+    _refreshTab(index);
     switch (_navFeatureKeys[index]) {
       case 'dashboard':
         _dashboardKey.currentState?.loadDashboard(silent: silent);
@@ -454,8 +499,6 @@ class _MainScaffoldState extends State<MainScaffold>
         _salesKey.currentState?.refresh();
       case 'register':
         _registerKey.currentState?.loadData(silent: silent);
-      case 'finance':
-        _financeKey.currentState?.load(silent: silent);
       case 'warehouse':
         _warehouseKey.currentState?.refresh(silent: silent);
       case 'inventory':
@@ -465,6 +508,55 @@ class _MainScaffoldState extends State<MainScaffold>
       case 'reports':
         _reportsKey.currentState?.loadReports();
     }
+  }
+
+  /// The Pickups screen's owner-only swap entry: opens the sale checkout in
+  /// swap mode against the waiting order. Returns null-safe no-op pieces are
+  /// checked inside — a backend without the checkout deps just explains.
+  pickups_ui.PickupSwapLauncher _pickupSwapLauncher(
+    AppBackend backend,
+    User user,
+  ) {
+    return (
+      ctx, {
+      required order,
+      required cancelMilliunits,
+      required refundMinor,
+    }) async {
+      final inventory = backend.posInventory;
+      final credit = backend.credit;
+      final pickups = backend.pickups;
+      if (inventory == null || credit == null || pickups == null) {
+        await showResult(
+          ctx,
+          ok: false,
+          title: 'Swap checkout unavailable',
+          detail: 'Swap checkout is unavailable on this device.',
+        );
+        return;
+      }
+      final result = await Navigator.of(ctx).push<(String, String?)>(
+        MaterialPageRoute<(String, String?)>(
+          builder: (_) => NewSaleScreen(
+            saleRepository: backend.sales,
+            shiftRepository: backend.shifts,
+            inventoryRepository: inventory,
+            creditRepository: credit,
+            deviceId: backend.deviceId,
+            currentUser: user,
+            swap: SaleSwapRequest(
+              saleId: order.saleId,
+              cancelMilliunits: cancelMilliunits,
+              refundMinor: refundMinor,
+              customerId: order.customerId ?? '',
+              customerName: order.customerName,
+              pickups: pickups,
+            ),
+          ),
+        ),
+      );
+      if (result != null) _refreshDataScreens();
+    };
   }
 
   /// Single funnel for every tab change: switch, then silently re-pull that
@@ -494,14 +586,16 @@ class _MainScaffoldState extends State<MainScaffold>
     final backend = widget.backend;
     final user = widget.currentUser;
 
-    // Completing a sale refreshes every data screen and lands the shell on the
-    // Register tab when this account has it. The index is resolved through the
-    // live feature mapping at call time, so it stays correct however the
-    // visible tabs are ticked out for the signed-in account.
-    void onSaleCompleted() {
-      _refreshDataScreens();
-      final registerIndex = _navFeatureKeys.indexOf('register');
-      if (registerIndex >= 0) _selectTab(registerIndex);
+    // Completing a sale refreshes every data screen; the POS tab itself
+    // resets its cart for the next customer (Round 3: no jump to Register).
+    void onSaleCompleted() => _refreshDataScreens();
+
+    VoidCallback? openTab(String key) {
+      if (!_navFeatureKeys.contains(key)) return null;
+      return () {
+        final index = _navFeatureKeys.indexOf(key);
+        if (index >= 0) _selectTab(index);
+      };
     }
 
     final salesScreen = SalesScreen(
@@ -513,6 +607,23 @@ class _MainScaffoldState extends State<MainScaffold>
       deviceId: backend.deviceId,
       currentUser: user,
       onSaleCompleted: onSaleCompleted,
+      onOpenSalesHistory: user.can('history')
+          ? () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SalesByDayScreen(
+                  saleRepository: backend.sales,
+                  currentUser: user,
+                  pickupRepository: backend.pickups,
+                  creditRepository: backend.credit,
+                  inventoryRepository: backend.posInventory,
+                  bulkOrders: backend.bulkOrders,
+                  onSaleVoided: _refreshDataScreens,
+                  initialPeriod: DataPeriodPreset.today,
+                ),
+              ),
+            )
+          : null,
+      onOpenPickups: openTab('pickups'),
     );
     final registerScreen = RegisterScreen(
       key: _registerKey,
@@ -520,6 +631,21 @@ class _MainScaffoldState extends State<MainScaffold>
       currentUser: user,
       shiftRepository: backend.shifts,
       saleRepository: backend.sales,
+      pickupRepository: backend.pickups,
+      creditRepository: backend.credit,
+      inventoryRepository: backend.posInventory,
+      workersPayRepository: backend.workersPay,
+      onPrintDayReport: (context, day) => printDocument(
+        context,
+        () async => loadAndBuildDayReport(
+          shifts: backend.shifts,
+          sales: backend.sales,
+          userId: user.id,
+          day: day,
+          header: await loadPrintHeader(),
+        ),
+        printFileName('DayReport', '', date: day),
+      ),
     );
     final settingsScreen = backend.settingsScreen(
       currentUser: user,
@@ -543,7 +669,21 @@ class _MainScaffoldState extends State<MainScaffold>
       DashboardScreen(
         key: _dashboardKey,
         saleRepository: backend.sales,
+        reporting: backend.reporting,
+        creditRepository: backend.credit,
+        stockOperationsRepository: backend.stockOperations,
+        pickupRepository: backend.pickups,
+        posInventoryRepository: backend.posInventory,
+        bulkOrders: backend.bulkOrders,
         currentUser: user,
+        onOpenInventory: () {
+          final idx = _navFeatureKeys.indexOf('inventory');
+          if (idx >= 0) _selectTab(idx);
+        },
+        onOpenPickups: () {
+          final idx = _navFeatureKeys.indexOf('pickups');
+          if (idx >= 0) _selectTab(idx);
+        },
       ),
     );
     add('pos', salesScreen);
@@ -552,19 +692,6 @@ class _MainScaffoldState extends State<MainScaffold>
     // that create the debt (pos-api gates the credit actions on 'pos' too).
     final credit = backend.credit;
     if (credit != null && user.can('pos')) {
-      entries.add(
-        _ShellDestination(
-          'credit',
-          'Credit',
-          CupertinoIcons.money_dollar_circle,
-          credit_screen.CreditScreen(
-            creditRepository: credit,
-            shiftRepository: backend.shifts,
-            currentUser: user,
-            onDataChanged: _refreshDataScreens,
-          ),
-        ),
-      );
       // The customer directory feeds the checkout picker and the Credit
       // desk — same till permission, same repository.
       entries.add(
@@ -573,9 +700,13 @@ class _MainScaffoldState extends State<MainScaffold>
           'Customers',
           CupertinoIcons.person_2,
           customers_screen.CustomersScreen(
+            key: _customersKey,
             creditRepository: credit,
             currentUser: user,
             onDataChanged: _refreshDataScreens,
+            shiftRepository: backend.shifts,
+            bulkOrders: backend.bulkOrders,
+            saleRepository: backend.sales,
           ),
         ),
       );
@@ -604,21 +735,16 @@ class _MainScaffoldState extends State<MainScaffold>
     }
 
     add('register', registerScreen);
-    add(
-      'finance',
-      FinanceOverviewScreen(
-        key: _financeKey,
-        financeRepository: backend.finance,
-        currentUser: user,
-      ),
-    );
     // Warehouse Picklists. Only rendered when the backend seam exposes a
-    // repository. The tab is shown when the account holds either warehouse
-    // tick; picklists arrive automatically from POS sales.
+    // repository. The tab is shown for the warehouse tick, the warehouse-fill
+    // tick OR bulk_orders_take (Round 4 F1), so workers who only load bulk
+    // orders still see the To give list; picklists arrive automatically from
+    // POS sales.
     final picklists = backend.picklists;
     if (picklists != null &&
         (user.can(FeatureDef.warehouse) ||
-            user.can(FeatureDef.warehouseFill))) {
+            user.can(FeatureDef.warehouseFill) ||
+            user.can('bulk_orders_take'))) {
       final def = kFeatures.firstWhere((f) => f.key == FeatureDef.warehouse);
       entries.add(
         _ShellDestination(
@@ -629,6 +755,11 @@ class _MainScaffoldState extends State<MainScaffold>
             key: _warehouseKey,
             repository: picklists,
             currentUser: user,
+            bulkOrders: backend.bulkOrders,
+            credit: backend.credit,
+            posInventory: backend.posInventory,
+            onToGiveCountChanged: _onWarehouseToGiveCount,
+            onDataChanged: _refreshDataScreens,
           ),
         ),
       );
@@ -652,8 +783,50 @@ class _MainScaffoldState extends State<MainScaffold>
             productRepository: backend.products,
             productImageRepository: backend.productImages,
             purchaseOrderRepository: backend.purchaseOrders,
-            purchaseReceiptRepository: backend.purchaseReceipts,
             directPurchaseRepository: backend.directPurchases,
+            reporting: backend.reporting,
+          ),
+        ),
+      );
+    }
+    final pickups = backend.pickups;
+    if (pickups != null && user.can('pickups')) {
+      final def = kFeatures.firstWhere((f) => f.key == 'pickups');
+      entries.add(
+        _ShellDestination(
+          'pickups',
+          def.label,
+          def.icon,
+          pickups_ui.PickupsScreen(
+            key: _pickupsKey,
+            repository: pickups,
+            bulkOrders: backend.bulkOrders,
+            posInventory: backend.posInventory,
+            currentUser: user,
+            onDataChanged: _refreshDataScreens,
+            swapLauncher: _pickupSwapLauncher(backend, user),
+          ),
+        ),
+      );
+    }
+    final bulkOrders = backend.bulkOrders;
+    if (bulkOrders != null &&
+        (user.can('bulk_orders') || user.can('bulk_orders_take'))) {
+      final def = kFeatures.firstWhere((f) => f.key == 'bulk_orders');
+      entries.add(
+        _ShellDestination(
+          'bulk_orders',
+          def.label,
+          def.icon,
+          bulk_ui.BulkOrdersScreen(
+            key: _bulkOrdersKey,
+            repository: bulkOrders,
+            currentUser: user,
+            creditRepository: backend.credit,
+            posInventory: backend.posInventory,
+            saleRepository: backend.sales,
+            productRepository: backend.products,
+            onDataChanged: _refreshDataScreens,
           ),
         ),
       );
@@ -663,16 +836,18 @@ class _MainScaffoldState extends State<MainScaffold>
       ReportsScreen(
         key: _reportsKey,
         saleRepository: backend.sales,
+        reporting: backend.reporting,
+        directPurchases: backend.directPurchases,
+        purchaseReceipts: backend.purchaseReceipts,
+        inventory: backend.inventory,
+        stockOperations: backend.stockOperations,
+        credit: backend.credit,
+        products: backend.products,
+        bulkOrders: backend.bulkOrders,
+        pickups: backend.pickups,
+        shiftRepository: backend.shifts,
         currentUser: user,
       ),
-    );
-    add(
-      'users',
-      UserManagementScreen(userRepository: backend.users, currentUser: user),
-    );
-    add(
-      'audit',
-      AuditLogScreen(saleRepository: backend.sales, currentUser: user),
     );
     // Settings is always visible regardless of ticks (logout / theme).
     entries.add(
@@ -691,7 +866,12 @@ class _MainScaffoldState extends State<MainScaffold>
 
     final allNavItems = [
       for (var i = 0; i < entries.length; i++)
-        _NavItem(i, entries[i].icon, entries[i].label),
+        _NavItem(
+          i,
+          entries[i].icon,
+          entries[i].label,
+          badge: entries[i].key == FeatureDef.warehouse ? _warehouseBadge : 0,
+        ),
     ];
     // The first [pillCount] destinations lead the bottom pill; the rest live in
     // the hamburger drawer. At most 5, but never more than the visible count.
@@ -730,7 +910,12 @@ class _MainScaffoldState extends State<MainScaffold>
             children: [
               Container(
                 width: sidebarWidth,
-                decoration: BoxDecoration(color: AppDesign.bgElevated),
+                decoration: BoxDecoration(
+                  color: AppDesign.card,
+                  border: Border(
+                    right: BorderSide(color: AppDesign.cardBorder),
+                  ),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -779,7 +964,12 @@ class _MainScaffoldState extends State<MainScaffold>
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         children: [
                           for (final it in allNavItems)
-                            _buildNavItem(it.index, it.icon, it.label),
+                            _buildNavItem(
+                              it.index,
+                              it.icon,
+                              it.label,
+                              it.badge,
+                            ),
                         ],
                       ),
                     ),
@@ -906,20 +1096,31 @@ class _MainScaffoldState extends State<MainScaffold>
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: sel
-                  ? AppDesign.accent.withValues(alpha: 0.14)
-                  : Colors.transparent,
-            ),
-            child: Icon(
-              it.icon,
-              size: 22,
-              color: sel ? AppDesign.accent : AppDesign.textLo,
-            ),
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: sel
+                      ? AppDesign.accent.withValues(alpha: 0.14)
+                      : Colors.transparent,
+                ),
+                child: Icon(
+                  it.icon,
+                  size: 22,
+                  color: sel ? AppDesign.accent : AppDesign.textLo,
+                ),
+              ),
+              if (it.badge > 0)
+                Positioned(
+                  right: -4,
+                  top: -2,
+                  child: _NavBadge(count: it.badge),
+                ),
+            ],
           ),
           const SizedBox(height: 2),
           Text(
@@ -938,46 +1139,15 @@ class _MainScaffoldState extends State<MainScaffold>
     );
   }
 
-  Widget _buildNavItem(int index, IconData icon, String label) {
-    final isSelected = _selectedIndex == index;
-    final accent = AppDesign.accent;
+  Widget _buildNavItem(int index, IconData icon, String label, int badge) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
-      child: Pressable(
+      child: _SidebarNavButton(
+        icon: icon,
+        label: label,
+        badge: badge,
+        selected: _selectedIndex == index,
         onTap: () => _selectTab(index),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            // iOS sidebar selection: neutral tertiarySystemFill pill, accent
-            // icon + label — never a solid color block.
-            color: isSelected ? AppDesign.tertiaryFill : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                icon,
-                size: 19,
-                color: isSelected ? accent : AppDesign.textLo,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                    color: isSelected ? accent : AppDesign.textLo,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -1065,6 +1235,9 @@ class _MainScaffoldState extends State<MainScaffold>
                           fontFamily: AppDesign.fontBody,
                         ),
                       ),
+                      trailing: item.badge > 0
+                          ? _NavBadge(count: item.badge)
+                          : null,
                       onTap: () {
                         _selectTab(item.index);
                         Navigator.of(context).pop();
@@ -1085,8 +1258,116 @@ class _NavItem {
   final int index;
   final IconData icon;
   final String label;
+  final int badge;
 
-  const _NavItem(this.index, this.icon, this.label);
+  // ignore: unused_element_parameter
+  const _NavItem(this.index, this.icon, this.label, {this.badge = 0});
+}
+
+/// Round 3 shell sidebar item: selected item is a green pill with white text,
+/// hover grey, same icons.
+class _SidebarNavButton extends StatefulWidget {
+  final IconData icon;
+  final String label;
+  final int badge;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SidebarNavButton({
+    required this.icon,
+    required this.label,
+    required this.badge,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  State<_SidebarNavButton> createState() => _SidebarNavButtonState();
+}
+
+class _SidebarNavButtonState extends State<_SidebarNavButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    final fg = selected ? Colors.white : AppDesign.textStrong;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: selected
+                ? AppDesign.primary
+                : _hover
+                ? AppDesign.tertiaryFill
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(AppDesign.pillRadius),
+          ),
+          child: Row(
+            children: [
+              Icon(widget.icon, size: 19, color: fg),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: fg,
+                    fontFamily: AppDesign.fontBody,
+                  ),
+                ),
+              ),
+              if (widget.badge > 0) ...[
+                const SizedBox(width: 6),
+                _NavBadge(count: widget.badge, onPill: selected),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Small round count badge on a nav entry.
+class _NavBadge extends StatelessWidget {
+  final int count;
+  final bool onPill;
+
+  const _NavBadge({required this.count, this.onPill = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(minWidth: 18),
+      height: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: onPill ? Colors.white : AppDesign.amountRed,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Text(
+        count > 99 ? '99+' : '$count',
+        style: TextStyle(
+          color: onPill ? AppDesign.amountRed : Colors.white,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          fontFamily: AppDesign.fontBody,
+          height: 1.1,
+        ),
+      ),
+    );
+  }
 }
 
 /// A feature-tab destination built per-account in [MainScaffold.build]: the

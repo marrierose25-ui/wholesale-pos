@@ -350,9 +350,7 @@ export async function deleteUser(db: any, ctx: Ctx, body: any) {
     (await counted("shifts", "cashier_id")) +
     (await counted("cash_movements", "user_id")) +
     (await counted("void_requests", "requested_by")) +
-    (await counted("void_requests", "decided_by")) +
-    (await counted("pos_finance_entries", "created_by")) +
-    (await counted("pos_finance_entries", "completed_by"));
+    (await counted("void_requests", "decided_by"));
 
   if (records > 0) {
     const up = await db.from("pos_users").update(userStamp({

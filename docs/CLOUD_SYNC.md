@@ -574,12 +574,16 @@ enforced in code and covered by a test.
   and refusing every orphan.
 * **The pull walk covers the credit tables.** `pos_customers` is pulled
   immediately before `sales` (a pulled loan sale finds its customer),
-  `sale_payments` immediately after `sale_items`, and `credit_repayments`
+  `sale_payments` immediately after `sale_items`, `sale_pickups`
+  immediately after `sale_payments`, the four `bulk_order*` tables
+  immediately after `sale_pickups` (orders/lines upsert newest-wins,
+  takes/payments append), and `credit_repayments`
   immediately after `cash_movements`.
 * **A child row whose parent has not landed stops the page — it is never
   skipped past the cursor.** When `sale_items`, `sale_payments`,
   `credit_repayments`, `product_images`, `stocktake_lines`,
-  `picklist_items`, `direct_purchase_lines`, `void_requests` or a
+  `picklist_items`, `direct_purchase_lines`, `void_requests`,
+  `bulk_order_takes`, `bulk_order_payments` or a
   `stock_movements` operation leg meets a missing parent, the applier
   commits the rows before it and reports the stop index; the puller saves
   the cursor of the LAST APPLIED row (never the page cursor) and retries
@@ -620,6 +624,24 @@ Products carry their unit chain as `pack_units_json` (each entry may hold an
 optional `price_minor_units` sell price for that unit); the sync product
 upsert only overwrites it when the payload contains the key, so an older
 client's edit cannot wipe packs.
+
+**Average cost (v45 local / migration 20270113 server).** `products.avg_cost_mm`
+is the moving weighted-average cost per smallest stock unit, maintained
+inside every stock-affecting write — purchase receipts and direct purchases
+blend their line cost in, void/return stock comes back at the line's
+`sale_items.unit_cost_mm` snapshot, and every other movement kind stamps the
+current average on `stock_movements.unit_cost_mm` without changing it. The
+server is the authority: client product payloads never carry `avg_cost_mm`,
+the sync pull applies the server value even when the product row loses its
+`updated_at` race, and `pos_update_product_unit_chain`/`pos_rescale_milliunits`
+rescale the average inversely so a unit-size change keeps stock value
+identical. `sale_items.unit_cost_mm` rides the normal sale pull; devices keep
+the device-supplied snapshot for offline sales and web sales fill it from
+`products.avg_cost_mm`. Cost fields are also a permission surface: the
+`cost_profit` feature tick (owner always passes) gates them — pos-api strips
+`avg_cost_mm`/`unit_cost_mm` from product, sale-item, movement and inventory
+responses for actors without it, and the item-detail screen shows the cost
+rows only through the same `canSeeCosts` check.
 
 **Changing unit sizes on a stocked product (owner decision 2026-12-13,
 20270110, replaces the MU-02 lock).** The count in the BIGGEST unit is kept:
@@ -991,3 +1013,191 @@ counter with TTL). This is a real decision for scale, not a bug.
   account's collections from the drawer *and* from
   `pos_credit_customer_balances`, mirroring `notDemoOperator` natively.
 
+### Phase 4 — collect later (migration 20270116000000_collect_later)
+
+* **`sale_pickups` is an append-only mirror table.** `PICKUP` rows record
+  what a collect-later customer took (at sale time for the take-now part,
+  later from the Pickups screen or an auto-picklist tick); `CANCEL` rows
+  record an owner cancellation with the refund that actually left
+  (`refund_minor_units`/`refund_method`, `LOAN` meaning debt credited, not
+  cash paid) and `note = 'SWAP:<new receipt>'` on swap cancellations. Rows
+  are never updated or deleted on either side — local triggers abort both,
+  and the sync branch only inserts.
+* **The payload key is `sale_pickup`.** Devices enqueue the entity under
+  `SyncEntities.salePickup` → payload key `sale_pickup`; `pos_sync_apply`
+  reads that key (the table is `sale_pickups`). Initial take-now pickups
+  written by `pos_create_sale` reuse the client's row id, so a sale push
+  and its `sale_pickup` push converge on one row instead of doubling it.
+* **Pickup/cancel/swap run as `SECURITY DEFINER` RPCs, not PostgREST
+  writes.** `pos_record_pickup`, `pos_cancel_pickup_remainder`,
+  `pos_swap_collect_later` and `pos_list_waiting_pickups` do the whole
+  operation in one transaction with integer/NUMERIC math mirroring
+  `CollectLaterMath` and the Task 2.1 discount allocation. The tenant comes
+  from the verified caller (pos-api passes it after JWT verification),
+  EXECUTE is revoked from PUBLIC/anon/authenticated, `pickups` feature is
+  checked inside record/list, and cancel/swap additionally require OWNER.
+  pos-api's pickup actions are thin RPC wrappers — no money math in JS.
+* **Quantities are smallest-unit milliunits everywhere.** The API contract,
+  `sale_pickups.quantity_milliunits`, `pos_list_waiting_pickups` output and
+  `CollectLaterMath` all speak the line's smallest unit; billed→smallest
+  conversion happens once via `unit_factor_milliunits`.
+* **D-LOAN:** a `CANCEL` with `refund_method = 'LOAN'` reduces the
+  customer's debt — `pos_credit_customer_balances` nets
+  `LOAN tenders − LOAN cancels − repayments` over non-voided sales. No
+  `credit_repayments` row is written for a pickup cancellation.
+* **D-VOID/D-REPORT:** voiding a collect-later sale restores
+  `ordered − Σ CANCEL` per line at the line's `unit_cost_mm`, refunds
+  `paid(CASH/BANK) − Σ CASH/BANK cancel refunds`, and drops LOAN tenders
+  and LOAN cancels out of the debt automatically (non-voided only).
+  `pos_report_sale_revenue_lines` nets each sale's revenue by its CANCEL
+  `refund_minor_units` and its cost by cancelled qty × `unit_cost_mm` on
+  the SALE day, identical to the local reporting repository.
+* **Drawer functions net pickup refunds.** `pos_expected_cash`,
+  `pos_shift_summary`, `pos_shift_counters` and
+  `pos_close_shift_unchecked` subtract CASH-method CANCEL refunds, matching
+  `SqfliteShiftRepository`'s register math.
+* **Auto-picklist fulfilment records pickups.** `picklist_items.sale_item_id`
+  links an auto-generated picklist line to its sale line; ticking it taken
+  appends a `PICKUP` for the line's waiting quantity in the same local
+  transaction (and queues a `sale_pickup` outbox row). Manual lists carry
+  no link and are unchanged.
+
+### Phase 4B review fixes (migration 20270117000000_review_fixes)
+
+* **Exact pickup lines carry `pickup_milliunits` and `pickup_store_id`.**
+  A collect-later auto-picklist line keeps the exact smallest-unit quantity
+  and the chosen warehouse store; ticking it taken records that exact
+  `PICKUP` instead of rounding to `requested_qty`, and the source store (the
+  warehouse) may differ from the sale line's `stock_store_id` (the counter).
+* **Send to warehouse and warehouse tick are atomic RPCs.**
+  `pos_send_pickup_to_warehouse` creates a PENDING picklist for a free
+  waiting quantity at a store with `auto_picklist` + `pos_direct_deduction`;
+  `pos_toggle_picklist_pickup_item` writes the `PICKUP`, posts a `TRANSFER`
+  stock operation (with `TRANSFER_OUT`/`TRANSFER_IN` movements) when the
+  warehouse store differs from the sale store, and completes the list.
+  `pos_record_pickup` and `pos_list_waiting_pickups` subtract the
+  at-warehouse quantity from the free waiting quantity and report
+  `at_warehouse_milliunits` on each line.
+* **Customer numbers are server-assigned per tenant.** `pos_customers.customer_no`
+  is filled by the `pos_customers_assign_no` BEFORE INSERT trigger using
+  `MAX(customer_no) + 1` under a per-tenant advisory lock; incoming client
+  numbers are ignored. A BEFORE UPDATE guard keeps `OLD.customer_no`, so no
+  payload can set or change it. Existing rows were
+  backfilled by `created_at, id`, and the unique index covers
+  `(customer_id, customer_no)`. Deleted
+  customers keep their number, so a number is never reused. A duplicate phone
+  is a non-blocking warning containing the existing customer's number/name.
+* **Inventory paging is name-first.** `pos_list_inventory_page` orders by
+  `lower(name)` then `id` with a matching hex-encoded keyset cursor so the
+  native and web product lists show the same order.
+
+
+### Phase 5 — bulk orders (migration 20270118000000_bulk_orders)
+
+* **Four mirror tables, two ledgers.** `bulk_orders` (mutable header with
+  owner check/release/cancel stamps and a server-assigned `order_no`) and
+  `bulk_order_lines` (price/qty snapshots, soft-deleted draft lines) upsert
+  newest-wins; `bulk_order_takes` (`TAKE`/`RETURN`) and
+  `bulk_order_payments` (`PAYMENT`/`REFUND`, split into items/workers parts)
+  are append-only — local triggers abort update/delete and the sync branch
+  only inserts, exactly like `sale_pickups`.
+* **Payload keys are `bulk_order`, `bulk_order_take`, `bulk_order_payment`.**
+  `bulk_order` is a MUTABLE entity (the whole order aggregate rides one
+  outbox row); takes and payments enqueue their own rows inside the same
+  local transaction as the stock operation / drawer write.
+* **Takes post stock through the shared posting path.** A `TAKE` writes a
+  `BULK_ORDER_TAKE` stock operation and a `RETURN` a cost-bearing
+  `BULK_ORDER_RETURN`; `pos_apply_stock_operation` treats the return kind
+  as cost-bearing so average cost is restored. Pulled takes never move
+  local stock — the movements arrive through `stock_movements` like every
+  other operation.
+* **Lifecycle and money are owner-gated twice.** pos-api's seven
+  check/uncheck/release/unrelease/untake/pay/cancel-lines actions are
+  OWNER_ONLY in `authorization.ts`, and the SQL `pos_bulk_order_*`
+  functions re-check `pos_is_owner` inside the transaction. Feature ticks
+  `bulk_orders` (entry/edit) and `bulk_orders_take` (tick released rows)
+  gate `save_bulk_order`, `take_bulk_order_line`, `list_bulk_orders`,
+  `get_bulk_order` and `bulk_orders_report` (`reports`).
+* **Derived balances, never stored.** Items/workers paid and balances come
+  from `BulkOrderMath` over the payment ledger; the customer's receivable
+  balance adds the unpaid items part via `pos_credit_customer_balances`,
+  shift drawer math nets CASH payments/refunds, and revenue reporting
+  counts checked orders — all mirrored identically in SQL and Dart.
+* **Pull order:** the four tables land with the sale children — after
+  `sale_pickups`, before `stock_movements` — so a pulled take's
+  `stock_operation_id` resolves. Takes/payments whose order, line or
+  author has not landed stop the page at the cursor like other orphans.
+
+### Phase 6 — printing shop profile (migration 20270119000000_shop_profile)
+
+* **One table, one mutable payload.** `shop_profile` (single row `id = 'shop'`
+  per tenant) carries the optional printed-document header: `name`, `phone`,
+  `address`, `tin`, `footer_note`, `logo_base64` (resized PNG), `updated_at`,
+  `updated_by`.
+* **Readable by any signed-in user, writable by the owner only.** The table
+  has RLS allowing tenant reads; `pos_save_shop_profile` and the
+  `pos_sync_apply_inventory_base` branch reject non-owner writes
+  (`OWNER_AUTH_REQUIRED`), and pos-api keeps `save_shop_profile` in
+  `OWNER_ONLY` while `get_shop_profile` has an empty feature list (any
+  signed-in user).
+* **Sync wiring:** `shop_profile` is in `PULL_TABLES`, `ENTITY_ALIAS`
+  (`shopProfile`), the mutable entity list, `SyncEntities`, local outbox
+  `_ledgerOwners`, `SyncPullApplier` handler + `tableOrder`, and
+  `DataExporter`/`DataImporter`.
+* **Client:** `ShopProfileRepository` (`SqfliteShopProfileRepository` /
+  `CloudShopProfileRepository`) exposed as `AppBackend.shopProfile`; Settings
+  shows the owner-only "Shop details" section with logo picker (512 px PNG,
+  ≤ 200 KB). Printing is entirely frontend (`frontend/lib/core/printing/`) —
+  no server round-trip beyond reading the profile.
+
+## Round 3 data (schema v50)
+
+* **Workers' price:** `products.workers_price_minor_units` travels with the
+  product in sync pull/push, pos-api create/update/list and cloud mapping.
+  Bulk-order lines snapshot the scaled price when a product/unit is picked.
+* **Paid step:** `bulk_orders.paid_step_at` / `paid_step_by` are one-way.
+  `pay_bulk_order` stamps them; zero-cash confirmation uses
+  `mark_bulk_order_paid_step`. Release is rejected until Check and Paid.
+* **Cash voids:** PENDING requests travel as ordinary movement data.
+  APPROVED/REJECTED decisions go through `request_cash_void`,
+  `approve_cash_void` and `reject_cash_void` JWT actions backed by privileged
+  SQL functions; approved movements are excluded from drawer sums.
+* **`sale_edit`:** immutable outbox entity containing the revision's
+  before/after JSON, signed payment deltas and the stock operation payload.
+  `sale_revisions` and `sale_payment_changes` are pulled after
+  `sale_payments`. The pushed entity applies through `pos_sync_apply`'s
+  `sale_edit` branch: the server recomputes the edit, posts the stock
+  difference once under `source_kind 'SALE_EDIT'`, and a refused edit is a
+  per-entry rejection (the rest of the batch still lands). Device B learns
+  the edit from the pulled revision when its `revision_no` exceeds the
+  local `edit_count`; the stock difference itself arrives through the
+  pulled stock movements, never double-posted.
+
+## Round 5 data (schema v52, migration 20270122000000_round5)
+
+* **`faktur_city` (mutable):** the owner's city list (`faktur_cities`), pulled
+  before `bulk_customers`, whose rows now carry `city_id`.
+* **`bulk_order_reserve` (append-only):** the stock change of a faktur. Creating
+  a faktur takes its whole quantity out of stock; an edit or cancel sends only
+  the difference. The payload is a `stock_operations` row with its movements,
+  and a replay is a no-op.
+* **Takes move no stock.** `bulk_order_take` rows carry a null
+  `stock_operation_id`. The new kind `LATER` marks goods left for pickup; a
+  `TAKE` not before that line's `LATER` row is the pickup hand-over.
+* **Payments:** the rows of one payment split over several fakturs share
+  `group_id`.
+* **Release** needs no payment any more.
+* **Berari:** `pos_customer` with id `walk-in` always keeps the name Berari, no
+  phone and no `deleted_at`, whatever a device sends; a credit sale to it is
+  refused.
+* **Credit:** `pos_credit_customer_balances` and the local query leave faktur
+  debt out. It is shown only in Faktur.
+
+* **Edited sales:** the stock change of an edit has the id
+  `<revision id>:edit:<store id>:<product id>` on the till and on the server, so
+  a pull never counts it twice. A dropped line's `SALE_DEDUCTION` becomes an
+  `ADJUSTMENT_OUT` without a sale line. A void restores each line's first
+  deduction, then posts one correction per store and product
+  (`void-edit:<sale id>:...`) for what the edits moved.
+
+This replaces the Phase 5 and Round 3 text above where they differ.

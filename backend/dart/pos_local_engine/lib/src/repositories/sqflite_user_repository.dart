@@ -1050,7 +1050,7 @@ class SqfliteUserRepository implements UserRepository {
       throw Exception('Deactivate the account before deleting it.');
     }
 
-    // Anything this account touched is a financial record: the FK forbids
+    // Anything this account touched is a money record: the FK forbids
     // dropping the row, and dropping it would blank the cashier on old sales.
     // The count and the write share one transaction so a sale landing in between
     // can never leave the delete pointing at a newly referenced row.
@@ -1061,14 +1061,10 @@ class SqfliteUserRepository implements UserRepository {
         (SELECT COUNT(*) FROM sales WHERE cashier_id = ?) +
         (SELECT COUNT(*) FROM shifts WHERE cashier_id = ?) +
         (SELECT COUNT(*) FROM cash_movements WHERE user_id = ?) +
-        (SELECT COUNT(*) FROM finance_entries
-          WHERE created_by = ? OR completed_by = ?) +
         (SELECT COUNT(*) FROM void_requests
           WHERE requested_by = ? OR decided_by = ?) AS count
       ''',
         [
-          targetUserId,
-          targetUserId,
           targetUserId,
           targetUserId,
           targetUserId,

@@ -72,7 +72,7 @@ class SyncOutboxEntry {
 ///     only. The gateway stages each entity once and `pos_sync_apply` replays
 ///     it through the same RPCs the tills call, so a device can never restate
 ///     money it has already booked.
-///   * **Master data** ([user], [product], [financeCategory], [financeEntry])
+///   * **Master data** ([user], [product], [productCategory])
 ///     is mutable: a rename, a re-ticked permission, a collection marked
 ///     taken. These are re-staged on every change and applied newest-wins, so
 ///     the cloud copy tracks the row instead of freezing at creation.
@@ -83,8 +83,6 @@ abstract final class SyncEntities {
   static const String voidRequest = 'void_request';
   static const String user = 'user';
   static const String product = 'product';
-  static const String financeCategory = 'finance_category';
-  static const String financeEntry = 'finance_entry';
   static const String picklist = 'picklist';
   static const String picklistItem = 'picklist_item';
   static const String store = 'store';
@@ -99,13 +97,45 @@ abstract final class SyncEntities {
   static const String posCustomer = 'pos_customer';
   static const String creditRepayment = 'credit_repayment';
 
+  /// F1 append-only collect-later ledger. Never mutable: a correction is a
+  /// new PICKUP/CANCEL row, not an edit of the old one.
+  static const String salePickup = 'sale_pickup';
+
+  /// Round 3: an immutable sale revision with its payment deltas and stock
+  /// operation payload. Never mutable — corrections are new revisions.
+  static const String saleEdit = 'sale_edit';
+
+  /// Round 4 G1: an immutable purchase revision behind "Edit purchase".
+  /// Never mutable — corrections are new revisions; the device-generated
+  /// revision id is the idempotent-replay key.
+  static const String purchaseEdit = 'purchase_edit';
+
+  /// Round 4 H1: the append-only workers' pay ledger. Earned = positive,
+  /// paid = negative; the balance is the SUM.
+  static const String workersPayEntry = 'workers_pay_entry';
+
+  /// Round 4 I1: the owner's bulk-order customer list and their fixed
+  /// per-product prices. Mutable master data, owner-only writes.
+  static const String bulkCustomer = 'bulk_customer';
+  static const String bulkCustomerPrice = 'bulk_customer_price';
+  static const String fakturCity = 'faktur_city';
+
+  /// F2 bulk orders. The order itself is mutable (owner edits, check,
+  /// release, cancel re-stage newest-wins); takes and payments are
+  /// append-only ledger rows like [salePickup].
+  static const String bulkOrder = 'bulk_order';
+  static const String bulkOrderTake = 'bulk_order_take';
+  static const String bulkOrderReserve = 'bulk_order_reserve';
+  static const String bulkOrderPayment = 'bulk_order_payment';
+
+  /// F3 shop print header (schema v49). One mutable row, id `shop`.
+  static const String shopProfile = 'shop_profile';
+
   /// Master data: the newest payload wins, so a later edit of the same id must
   /// replace what is already staged rather than be dropped as a duplicate.
   static const Set<String> mutable = {
     user,
     product,
-    financeCategory,
-    financeEntry,
     // A picklist's status and its items' taken quantities change over time as
     // warehouse workers tick stock off, so both are re-staged on every edit.
     picklist,
@@ -130,6 +160,15 @@ abstract final class SyncEntities {
     // A credit customer's name/phone/notes are edited in place; the newest
     // payload wins. Deletes arrive as soft-deletes inside the same payload.
     posCustomer,
+    // A bulk order's lines, prices and check/release/cancel stamps change
+    // in place; the newest payload wins.
+    bulkOrder,
+    // The bulk-order list, its price list and faktur cities are edited in place.
+    bulkCustomer,
+    bulkCustomerPrice,
+    fakturCity,
+    // The owner edits the shop header in place; newest payload wins.
+    shopProfile,
   };
 
   /// Payload key each entity type is filed under, so the gateway and the
@@ -141,8 +180,6 @@ abstract final class SyncEntities {
     voidRequest: 'void_request',
     user: 'user',
     product: 'product',
-    financeCategory: 'finance_category',
-    financeEntry: 'finance_entry',
     picklist: 'picklist',
     picklistItem: 'picklist_item',
     store: 'store',
@@ -156,6 +193,17 @@ abstract final class SyncEntities {
     productCategory: 'product_category',
     posCustomer: 'pos_customer',
     creditRepayment: 'credit_repayment',
+    salePickup: 'sale_pickup',
+    bulkOrder: 'bulk_order',
+    bulkOrderTake: 'bulk_order_take',
+    bulkOrderReserve: 'bulk_order_reserve',
+    bulkOrderPayment: 'bulk_order_payment',
+    shopProfile: 'shop_profile',
+    purchaseEdit: 'purchase_edit',
+    workersPayEntry: 'workers_pay_entry',
+    bulkCustomer: 'bulk_customer',
+    bulkCustomerPrice: 'bulk_customer_price',
+    fakturCity: 'faktur_city',
   };
 }
 

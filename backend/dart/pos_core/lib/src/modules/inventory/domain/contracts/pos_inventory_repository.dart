@@ -4,7 +4,15 @@ class PosSellableStore {
   final String id;
   final String name;
 
-  const PosSellableStore({required this.id, required this.name});
+  /// F1: sales drawn from this store are collect-later with take-now 0 —
+  /// the warehouse picks first and ticking the picklist records the PICKUP.
+  final bool autoPicklist;
+
+  const PosSellableStore({
+    required this.id,
+    required this.name,
+    this.autoPicklist = false,
+  });
 }
 
 class PosInventoryProductMatch {

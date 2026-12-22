@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/users/user_management_screen.dart';
 
 // The Users screen must advertise the permanent training account with a Demo
@@ -66,9 +67,9 @@ void main() {
     Finder menuOf(String username) => find.descendant(
       of: find.ancestor(
         of: find.text(username),
-        matching: find.byType(ListTile),
+        matching: find.byType(InkWell),
       ),
-      matching: find.byType(PopupMenuButton<String>),
+      matching: find.byType(MoreMenu),
     );
 
     await tester.runAsync(() async {
@@ -84,17 +85,17 @@ void main() {
 
       // The demo row is labelled...
       expect(find.text('demo'), findsOneWidget);
-      expect(find.widgetWithText(Chip, 'Demo'), findsOneWidget);
+      expect(find.text('Demo'), findsOneWidget);
 
-      // ...and its menu keeps Reset Password / Permissions but has no
-      // Deactivate item.
+      // ...and its menu keeps Reset password but has no Deactivate or
+      // Change phone number item (permissions open on card tap / inline).
       await tester.tap(menuOf('demo'));
       await pumpFrames(3);
-      expect(find.text('Reset Password'), findsOneWidget);
-      expect(find.text('Permissions'), findsOneWidget);
+      expect(find.text('Reset password'), findsOneWidget);
+      expect(find.text('Permissions'), findsNothing);
       expect(find.text('Deactivate'), findsNothing);
       // The demo login is pinned, so it cannot be moved to a phone number.
-      expect(find.text('Edit phone'), findsNothing);
+      expect(find.text('Change phone number'), findsNothing);
 
       // Close the menu and confirm an ordinary staff row still offers both.
       await tester.tapAt(const Offset(4, 4));
@@ -102,12 +103,12 @@ void main() {
       await tester.tap(menuOf('alice'));
       await pumpFrames(3);
       expect(find.text('Deactivate'), findsOneWidget);
-      expect(find.text('Edit phone'), findsOneWidget);
+      expect(find.text('Change phone number'), findsOneWidget);
       // Deleting is only offered once the account is disabled.
-      expect(find.text('Delete Account'), findsNothing);
+      expect(find.text('Delete account'), findsNothing);
 
-      // Edit phone opens the rename dialog prefilled with the current value.
-      await tester.tap(find.text('Edit phone'));
+      // Change phone number opens the rename dialog prefilled with the current value.
+      await tester.tap(find.text('Change phone number'));
       await pumpFrames(3);
       expect(find.text('Change Phone Number'), findsOneWidget);
       expect(
@@ -157,9 +158,9 @@ void main() {
     Finder menuOf(String username) => find.descendant(
       of: find.ancestor(
         of: find.text(username),
-        matching: find.byType(ListTile),
+        matching: find.byType(InkWell),
       ),
-      matching: find.byType(PopupMenuButton<String>),
+      matching: find.byType(MoreMenu),
     );
 
     await tester.pumpWidget(
@@ -175,7 +176,7 @@ void main() {
     await tester.tap(menuOf('bob'));
     await tester.pumpAndSettle();
     expect(find.text('Activate'), findsOneWidget);
-    await tester.tap(find.text('Delete Account'));
+    await tester.tap(find.text('Delete account'));
     await tester.pumpAndSettle();
     expect(find.text('Delete Account?'), findsOneWidget);
     expect(find.textContaining('can no longer sign in'), findsOneWidget);

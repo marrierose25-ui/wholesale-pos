@@ -153,6 +153,19 @@ export async function audit(
   }
 }
 
+// Task 1.3: cost fields are owner/cost_profit-only. Hiding them in the UI
+// is not enough — every read path strips them here when the actor lacks
+// the tick. avg_cost_mm lives on product rows, unit_cost_mm on sale items
+// and stock movements.
+export function stripCostFields<T>(row: T): T {
+  if (row && typeof row === "object") {
+    const r = row as Record<string, unknown>;
+    delete r.avg_cost_mm;
+    delete r.unit_cost_mm;
+  }
+  return row;
+}
+
 export async function hydrateItems(db: any, ctx: Ctx, sales: any[]) {
   if (!sales.length) return;
   const ids = sales.map((s) => s.id);
@@ -164,7 +177,10 @@ export async function hydrateItems(db: any, ctx: Ctx, sales: any[]) {
     const { data: items, error } = await db.from("sale_items").select("*")
       .eq("customer_id", ctx.customerId).in("sale_id", chunk);
     if (error) throw new Error(`hydrateItems: ${error.message}`);
-    for (const it of strip(items)) (bySale[it.sale_id] ??= []).push(it);
+    for (const it of strip(items)) {
+      if (!ctx.canSeeCosts) stripCostFields(it);
+      (bySale[it.sale_id] ??= []).push(it);
+    }
     // Mixed-payment tenders ride along so the client can show the cash /
     // bank / loan split. Sales without rows keep the legacy header shape.
     const { data: payments, error: payErr } = await db

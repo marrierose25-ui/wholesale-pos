@@ -15,17 +15,25 @@ production entry point; see "Production request path" below.
 | ---------- | --------- | -------- |
 | Auth (unauthenticated) | 4 | shared/auth |
 | Auth (authenticated) | 1 | modules/auth |
-| Products / Catalog | 12 | modules/catalog |
+| Products / Catalog | 5 | modules/catalog |
 | Inventory / POS lookup / conflicts / images / categories / stock operations | 25 | modules/inventory |
-| Sales | 8 | modules/sales |
+| Sales | 9 | modules/sales |
 | Register / Shifts | 9 | modules/register |
 | Finance | 14 | modules/finance |
 | Warehouse / Picklists | 10 | modules/warehouse |
-| Reporting | 4 | modules/reporting |
+| Pickups / Collect later (F1) | 7 | modules/pickups |
+| Bulk Orders (F2) | 12 | modules/bulk_orders |
+| Settings / Shop profile (F3) | 2 | modules/settings |
+| Reporting | 9 | modules/reporting |
 | Users | 7 | modules/users |
-| Devices / Licensing | 2 | modules/licensing |
-| Procurement (suppliers, purchase orders, receipts, direct purchases) | 14 | modules/procurement |
-| **Total** | **110** | |
+| Devices / Licensing | 3 | modules/licensing |
+| Procurement (suppliers, purchase orders, receipts, direct purchases) | 15 | modules/procurement |
+| **Total** | **139** | |
+
+> Counts match the `ACTIONS` dispatch table and `PUBLIC_ACTIONS` in
+> `index.ts`: 4 public + 107 feature/self-service + 28 owner-only = 139.
+> `docs/api/pos-api.md` carries the same totals and the per-module action
+> tables.
 
 ## Production request path (Stage 2)
 
@@ -149,7 +157,7 @@ name, identifier, balance, or other heuristic is treated as store type.
 
 | Action | Signature | Description |
 | -------- | ----------- | ------------- |
-| `list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase` | `(db, ctx, body) → Response` | Tenant-scoped reads matching the native repositories. Requires `inventory` or `purchased`. |
+| `list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase`, `last_purchase_cost` | `(db, ctx, body) → Response` | Tenant-scoped reads matching the native repositories. Requires `inventory` or `purchased`. |
 | `save_supplier`, `set_supplier_archived` | `(db, ctx, body) → Response` | `pos_web_save_supplier` / `pos_web_set_supplier_archived` (20270112). Requires `inventory`. Audit: `SUPPLIER_CREATED` / `SUPPLIER_UPDATED` / `SUPPLIER_ARCHIVED` / `SUPPLIER_UNARCHIVED`. |
 | `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order` | `(db, ctx, body) → Response` | `pos_web_save_purchase_order` / `pos_web_transition_purchase_order` (20270112). Requires `inventory`. Audit: `PO_CREATED` / `PO_UPDATED` / `PO_SUBMITTED` / `PO_CANCELLED`. |
 | `post_purchase_receipt`, `create_direct_purchase` | `(db, ctx, body) → Response` | Build the native aggregate and post it via `pos_apply_purchase_receipt` / `pos_apply_direct_purchase` (the sync apply functions). Requires `inventory`. |
@@ -220,6 +228,52 @@ must not be presented as successfully synchronized.
 | `addCustomer` | `(db, ctx, body) → Response` | Create new supplier/customer record. Deduplicates by normalized name. Audit: `CUSTOMER_ADDED`. |
 | `togglePicklistItem` | `(db, ctx, body) → Response` | Toggle item taken/completed status. Updates `taken_qty` and recalculates picklist status. Audit: `PICKLIST_UPDATED`. |
 
+### pickups — Collect later (F1)
+
+Thin wrappers over the `SECURITY DEFINER` RPCs in migration
+`20270116000000_collect_later.sql`; all money/quantity math runs inside
+Postgres in one transaction.
+
+| Action | Signature | Description |
+| -------- | ----------- | ------------- |
+| `listWaitingPickups` | `(db, ctx, body) → Response` | `pickups` gate. Waiting collect-later sales with per-line Ordered/Collected/Cancelled/Waiting (smallest-unit milliunits) via `pos_list_waiting_pickups`. |
+| `recordPickup` | `(db, ctx, body) → Response` | `pickups` gate. Appends PICKUP rows via `pos_record_pickup`; no stock movement. |
+| `pickupHistory` | `(db, ctx, body) → Response` | `pickups` gate. Append-only history for one sale; resolves actor display names. |
+| `cancelPickupRemainder` | `(db, ctx, body) → Response` | OWNER_ONLY (+ `pickups` inside the RPC). `pos_cancel_pickup_remainder` returns `{refund_minor}`; stock returns via a `PICKUP_CANCEL` operation. |
+| `swapCollectLater` | `(db, ctx, body) → Response` | OWNER_ONLY (+ `pickups` inside the RPC). `pos_swap_collect_later` cancels the waiting remainder (CASH, note `SWAP:<new receipt>`) and books the replacement collect-later sale atomically; returns `{refund_minor, new_sale_id, new_receipt_number}`. |
+
+### bulk_orders — Bulk orders (F2)
+
+Thin wrappers over the `SECURITY DEFINER` RPCs in migration
+`20270118000000_bulk_orders.sql`; the tenant comes from the verified caller
+and EXECUTE is revoked from PUBLIC/anon/authenticated.
+
+| Action | Signature | Description |
+| -------- | ----------- | ------------- |
+| `list_bulk_orders` | `(db, ctx, body) → Response` | Feature-gated (`bulk_orders` or `bulk_orders_take`): paginated orders with items/workers paid and balance. |
+| `get_bulk_order` | `(db, ctx, body) → Response` | Feature-gated (`bulk_orders` or `bulk_orders_take`): one order with lines, takes, payments and `pos_bulk_order_json` totals. |
+| `save_bulk_order` | `(db, ctx, body) → Response` | Requires `bulk_orders`: create or edit an order and its lines; lines get `unit_cost_mm` when checked. |
+| `check_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: freeze the order and stamp costs on lines. |
+| `uncheck_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: unfreeze the order and clear cost stamps. |
+| `release_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: make the order takable and payments allowed. |
+| `unrelease_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: stop takes and block payments. |
+| `take_bulk_order_line` | `(db, ctx, body) → Response` | Requires `bulk_orders_take`: append a TAKE row and post the `BULK_ORDER_TAKE` stock operation. |
+| `untake_bulk_order_line` | `(db, ctx, body) → Response` | OWNER_ONLY: append a RETURN row and post the cost-bearing `BULK_ORDER_RETURN` stock operation. |
+| `pay_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: record a payment or refund split into items/workers parts; CASH needs an open shift. |
+| `cancel_bulk_order_lines` | `(db, ctx, body) → Response` | OWNER_ONLY: cancel selected lines and refund the paid portion. |
+| `bulk_orders_report` | `(db, ctx, body) → Response` | Requires `reports`: bulk-order revenue lines for a date range. |
+
+### settings — Shop profile (F3 printing)
+
+Thin wrappers over `pos_get_shop_profile` / `pos_save_shop_profile` in
+migration `20270119000000_shop_profile.sql`; `get_shop_profile` is readable
+by any signed-in user (empty feature list), `save_shop_profile` is OWNER_ONLY.
+
+| Action | Signature | Description |
+| -------- | ----------- | ------------- |
+| `get_shop_profile` | `(db, ctx, body) → Response` | Read the tenant's optional printed shop header (single `shop_profile` row). |
+| `save_shop_profile` | `(db, ctx, body) → Response` | OWNER_ONLY: save the shop header (name, phone, address, TIN, footer note, logo PNG). |
+
 ### reporting — Dashboards & Audit
 
 | Action | Signature | Description |
@@ -264,10 +318,18 @@ must not be presented as successfully synchronized.
 | `finance_*` | `finance` |
 | `list_picklists`, `get_picklist_items`, `create_picklist`, `update_picklist_items`, `update_picklist_item`, `toggle_picklist_item` | `warehouse`, `warehouse_fill` |
 | `delete_picklist_item`, `delete_picklist`, `get_customers`, `add_customer` | `warehouse`, `warehouse_fill` |
+| `list_waiting_pickups`, `record_pickup`, `pickup_history` | `pickups` |
+| `cancel_pickup_remainder`, `swap_collect_later` | OWNER_ONLY |
 | `search_sales` | `history`, `register_history` |
 | `request_void` | `pos`, `history`, `register_history` |
 | `report_summary` | `reports` |
-| Procurement reads (`list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase`) | `inventory`, `purchased` |
+| `report_profit_summary`, `report_profit_by_day`, `report_item_profit`, `report_inventory_value`, `report_stock_losses` | `reports` **and** `cost_profit` (the `COST_REPORTS` policy — every other gate unlocks on ANY listed tick) |
+| `list_bulk_orders`, `get_bulk_order` | `bulk_orders`, `bulk_orders_take` |
+| `save_bulk_order` | `bulk_orders` |
+| `take_bulk_order_line` | `bulk_orders_take` |
+| `bulk_orders_report` | `reports` |
+| `get_shop_profile` | none (empty list: any signed-in user) |
+| Procurement reads (`list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase`, `last_purchase_cost`) | `inventory`, `purchased` |
 | Procurement writes (`save_supplier`, `set_supplier_archived`, `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order`, `post_purchase_receipt`, `create_direct_purchase`) | `inventory` |
 | `list_users` | `users` |
 | `list_audit` | `audit` |
@@ -275,12 +337,16 @@ must not be presented as successfully synchronized.
 
 ### Owner-Only Actions (`OWNER_ONLY`)
 
-These 14 actions reject any non-owner role with HTTP 403 regardless of feature permissions:
+These 28 actions reject any non-owner role with HTTP 403 regardless of feature permissions:
 
 - `void_sale`, `approve_void`, `reject_void`, `list_void_requests`
-- `list_inventory_conflicts`, `resolve_inventory_conflict`
+- `list_inventory_conflicts`, `resolve_inventory_conflict`, `set_store_pos_deduction`, `set_store_auto_picklist`
 - `reset_password`, `set_user_active`, `create_user`, `set_user_permissions`, `set_user_phone`, `delete_user`
+- `delete_credit_customer`
 - `list_devices`, `deactivate_device`, `reactivate_device`
+- `cancel_pickup_remainder`, `swap_collect_later`
+- `check_bulk_order`, `uncheck_bulk_order`, `release_bulk_order`, `unrelease_bulk_order`, `untake_bulk_order_line`, `pay_bulk_order`, `cancel_bulk_order_lines`
+- `save_shop_profile`
 
 ---
 
@@ -371,3 +437,15 @@ All write operations emit audit records to `audit_log` table via `audit(db, cust
 - 28 new files under `supabase/functions/pos-api/`
 - Original `index.ts` rewritten (not deleted) to act as router
 - No git history loss — all original code preserved in new locations
+
+## Round 3 additions (schema v50)
+
+| Action | Feature gate | Owner only | SQL core |
+| --- | --- | --- | --- |
+| `edit_sale` | `pos` | no | `pos_sale_edit_apply_core` |
+| `request_cash_void` | `register` | no | `pos_cash_movement_void_request` |
+| `approve_cash_void` | `register` | yes | `pos_cash_movement_void_approve` |
+| `reject_cash_void` | `register` | yes | `pos_cash_movement_void_reject` |
+
+`mark_bulk_order_paid_step` is the zero-cash companion to `pay_bulk_order`;
+it is owner-gated by the shared bulk-order rule and backs the Paid step.

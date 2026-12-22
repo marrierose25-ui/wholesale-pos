@@ -70,4 +70,40 @@ abstract class DirectPurchaseRepository {
 
   /// Purchase lines for one purchase, in line order.
   Future<List<DirectPurchaseLine>> getPurchaseLines(String purchaseId);
+
+  /// Cost per ONE smallest stock unit, in cost_mm, of the most recent
+  /// purchase line for [productId] across direct purchases (newest by
+  /// `purchased_at`, then `created_at`) and posted purchase receipts
+  /// (receipt lines always bill the biggest unit; a NULL
+  /// `unit_factor_milliunits` means the same). An exact timestamp tie
+  /// resolves to the direct purchase. Returns null when the product has
+  /// no purchase history. Used to pre-fill purchase prices.
+  Future<int?> lastUnitCostPerSmallestUnitMm(String productId);
+
+  /// Round 4 G1: corrects a mis-entered purchase. Owner rules: an edit that
+  /// would make stock negative is BLOCKED; the whole edit commits in one
+  /// transaction (stock deltas, average cost, replaced lines, revision row,
+  /// workers' pay adjustment, outbox entry — all or nothing).
+  ///
+  /// [expectedEditCount] is the stale-edit guard: when the purchase's
+  /// `edit_count` differs (another device edited it first) the call is
+  /// refused. The permission is exactly the one [createPurchase] uses.
+  ///
+  /// [storeId] moves the purchase to another store when given (old stock
+  /// out at the old store, new stock in at the new one); null keeps it.
+  /// [notes] replaces the header notes when given. The lines REPLACE the
+  /// purchase's lines entirely — new line ids are generated on the device
+  /// and travel in the outbox payload.
+  Future<DirectPurchase> editPurchase({
+    required String purchaseId,
+    required List<DirectPurchaseLineInput> lines,
+    String? storeId,
+    String? notes,
+    required int expectedEditCount,
+    required String userId,
+  });
+
+  /// Purchase-edit revisions of one purchase, oldest first — the
+  /// "Changes" tab of the purchase preview.
+  Future<List<PurchaseRevision>> getPurchaseRevisions(String purchaseId);
 }

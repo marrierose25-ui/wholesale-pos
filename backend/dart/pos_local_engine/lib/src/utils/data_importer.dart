@@ -60,14 +60,8 @@ class DataImporter {
         throw Exception('Backup is missing the $table table.');
       }
     }
-    // The finance tables were introduced in schema 7 and void_requests in
-    // schema 8; older backups simply start with none.
-    final financeCategories = data['finance_categories'] is List
-        ? data['finance_categories'] as List
-        : <dynamic>[];
-    final financeEntries = data['finance_entries'] is List
-        ? data['finance_entries'] as List
-        : <dynamic>[];
+    // void_requests arrived in schema 8; older backups start with none.
+    // Legacy finance keys in old backups are silently ignored.
     final voidRequests = data['void_requests'] is List
         ? data['void_requests'] as List
         : <dynamic>[];
@@ -279,31 +273,6 @@ class DataImporter {
         }
       }
     }
-    const financeRequiredFields = <String, List<String>>{
-      'finance_categories': ['id', 'name', 'created_at', 'updated_at'],
-      'finance_entries': [
-        'id',
-        'category_id',
-        'source',
-        'amount_minor_units',
-        'status',
-        'entry_date',
-        'created_at',
-        'created_by',
-        'updated_at',
-      ],
-    };
-    for (final entry in financeRequiredFields.entries) {
-      final rows = entry.key == 'finance_categories'
-          ? financeCategories
-          : financeEntries;
-      for (final row in rows) {
-        if (row is! Map ||
-            entry.value.any((field) => !row.containsKey(field))) {
-          throw Exception('Backup has an invalid ${entry.key} record.');
-        }
-      }
-    }
     const stockMovementRequired = [
       'id',
       'sale_id',
@@ -432,6 +401,34 @@ class DataImporter {
     final salePayments = data['sale_payments'] is List
         ? data['sale_payments'] as List
         : <dynamic>[];
+    // v50 sale-edit ledger. Optional in backups taken before schema v50.
+    final saleRevisions = data['sale_revisions'] is List
+        ? data['sale_revisions'] as List
+        : <dynamic>[];
+    final salePaymentChanges = data['sale_payment_changes'] is List
+        ? data['sale_payment_changes'] as List
+        : <dynamic>[];
+    // F1 collect-later ledger. Optional in backups taken before schema v46.
+    final salePickups = data['sale_pickups'] is List
+        ? data['sale_pickups'] as List
+        : <dynamic>[];
+    // v48 bulk orders. Optional in backups taken before schema v48.
+    final bulkOrders = data['bulk_orders'] is List
+        ? data['bulk_orders'] as List
+        : <dynamic>[];
+    final bulkOrderLines = data['bulk_order_lines'] is List
+        ? data['bulk_order_lines'] as List
+        : <dynamic>[];
+    final bulkOrderTakes = data['bulk_order_takes'] is List
+        ? data['bulk_order_takes'] as List
+        : <dynamic>[];
+    final bulkOrderPayments = data['bulk_order_payments'] is List
+        ? data['bulk_order_payments'] as List
+        : <dynamic>[];
+    // v49 shop print header. Optional in pre-v49 backups.
+    final shopProfile = data['shop_profile'] is List
+        ? data['shop_profile'] as List
+        : <dynamic>[];
     // v36 customer credit tables. Optional: backups taken before the credit
     // domain existed restore with an empty directory and ledger.
     final posCustomers = data['pos_customers'] is List
@@ -439,6 +436,25 @@ class DataImporter {
         : <dynamic>[];
     final creditRepayments = data['credit_repayments'] is List
         ? data['credit_repayments'] as List
+        : <dynamic>[];
+    // v51 Round 4 tables. Optional: pre-v51 backups carry neither the
+    // workers' pay ledger (H1) nor the purchase edit revisions (G1), and
+    // restoring without them loses no business state — the ledger balance
+    // and the edits' history simply start from what the backup holds.
+    final workersPayEntries = data['workers_pay_entries'] is List
+        ? data['workers_pay_entries'] as List
+        : <dynamic>[];
+    final purchaseRevisions = data['purchase_revisions'] is List
+        ? data['purchase_revisions'] as List
+        : <dynamic>[];
+    final bulkCustomers = data['bulk_customers'] is List
+        ? data['bulk_customers'] as List
+        : <dynamic>[];
+    final bulkCustomerPrices = data['bulk_customer_prices'] is List
+        ? data['bulk_customer_prices'] as List
+        : <dynamic>[];
+    final fakturCities = data['faktur_cities'] is List
+        ? data['faktur_cities'] as List
         : <dynamic>[];
 
     final users = data['users'] as List;
@@ -535,18 +551,31 @@ class DataImporter {
       // these tables, so they restore empty like every other replaced
       // business table.
       await txn.delete('direct_purchase_lines');
+      await txn.delete('purchase_revisions');
       await txn.delete('direct_purchases');
+      await txn.delete('workers_pay_entries');
       await txn.delete('stocktake_lines');
       await txn.delete('stock_operations');
       await txn.delete('sale_payments');
+      await txn.delete('sale_payment_changes');
+      await txn.delete('sale_revisions');
+      await txn.delete('sale_pickups');
+      // v48 bulk orders: children (takes, payments, lines) before the
+      // order headers they reference.
+      await txn.delete('bulk_order_takes');
+      await txn.delete('bulk_order_payments');
+      await txn.delete('shop_profile');
+      await txn.delete('bulk_order_lines');
+      await txn.delete('bulk_orders');
       await txn.delete('sale_items');
       await txn.delete('sales');
       // Credit children before their customer parents.
+      await txn.delete('bulk_customer_prices');
+      await txn.delete('bulk_customers');
+      await txn.delete('faktur_cities');
       await txn.delete('credit_repayments');
       await txn.delete('pos_customers');
       await txn.delete('shifts');
-      await txn.delete('finance_entries');
-      await txn.delete('finance_categories');
       // Backups captured before the picklist-export fix contain no
       // warehouse keys. Preserve the target's existing warehouse rows rather
       // than silently destroying them; pre-v20 backups explicitly predate
@@ -564,7 +593,6 @@ class DataImporter {
       await txn.delete('products');
       await txn.delete('settings');
       await txn.delete('counters');
-      await txn.delete('sync_outbox');
       await txn.delete('users');
 
       // Insert new data
@@ -743,15 +771,92 @@ class DataImporter {
           Map<String, dynamic>.from(row as Map),
         );
       }
+      for (var row in saleRevisions) {
+        await txn.insert(
+          'sale_revisions',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in salePaymentChanges) {
+        await txn.insert(
+          'sale_payment_changes',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in salePickups) {
+        await txn.insert('sale_pickups', Map<String, dynamic>.from(row as Map));
+      }
+      for (var row in shopProfile) {
+        await txn.insert('shop_profile', Map<String, dynamic>.from(row as Map));
+      }
       for (var row in posCustomers) {
         await txn.insert(
           'pos_customers',
           Map<String, dynamic>.from(row as Map),
         );
       }
+      // Berari has a fixed name and always exists, whatever the backup holds.
+      await LocalDatabase.ensureBerari(txn);
+      // A restored till starts with an empty queue, Berari's row included.
+      await txn.delete('sync_outbox');
       for (var row in creditRepayments) {
         await txn.insert(
           'credit_repayments',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in fakturCities) {
+        await txn.insert(
+          'faktur_cities',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in bulkCustomers) {
+        await txn.insert(
+          'bulk_customers',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in bulkCustomerPrices) {
+        await txn.insert(
+          'bulk_customer_prices',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      // Round 4 (v51): purchase edit revisions and the workers' pay
+      // ledger land after their referenced tables are restored.
+      for (var row in purchaseRevisions) {
+        await txn.insert(
+          'purchase_revisions',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in workersPayEntries) {
+        await txn.insert(
+          'workers_pay_entries',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      // Bulk orders land after their customers, stores, products, users and
+      // shifts — every foreign key they carry is already restored.
+      for (var row in bulkOrders) {
+        await txn.insert('bulk_orders', Map<String, dynamic>.from(row as Map));
+      }
+      for (var row in bulkOrderLines) {
+        await txn.insert(
+          'bulk_order_lines',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in bulkOrderTakes) {
+        await txn.insert(
+          'bulk_order_takes',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in bulkOrderPayments) {
+        await txn.insert(
+          'bulk_order_payments',
           Map<String, dynamic>.from(row as Map),
         );
       }
@@ -795,13 +900,9 @@ class DataImporter {
         await txn.insert('void_requests', Map<String, dynamic>.from(row));
       }
       for (var row in (data['cash_movements'] as List)) {
-        await txn.insert('cash_movements', Map<String, dynamic>.from(row));
-      }
-      for (var row in financeCategories) {
-        await txn.insert('finance_categories', Map<String, dynamic>.from(row));
-      }
-      for (var row in financeEntries) {
-        await txn.insert('finance_entries', Map<String, dynamic>.from(row));
+        final movement = Map<String, dynamic>.from(row as Map);
+        movement.remove('source_finance_entry_id');
+        await txn.insert('cash_movements', movement);
       }
       if (replacePicklistTables) {
         for (var row in picklistCustomers) {
@@ -826,6 +927,16 @@ class DataImporter {
       for (var row in (data['settings'] as List)) {
         await txn.insert('settings', Map<String, dynamic>.from(row));
       }
+      // Cost foundation: a pre-v45 backup carries no avg_cost_mm or
+      // profit_tracking_started_at, so rebuild the average from the
+      // restored purchase history and stamp the marker once.
+      if (backupVersion < 45) {
+        await LocalDatabase.reseedAverageCosts(txn);
+      }
+      await txn.insert('settings', {
+        'key': 'profit_tracking_started_at',
+        'value': DateTime.now().toUtc().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
       // Restoring brings back the backup's sync cursors, which would point the
       // next pull at stale positions and risk missing rows. Drop them so the
       // restored till re-syncs from scratch on the next drain.

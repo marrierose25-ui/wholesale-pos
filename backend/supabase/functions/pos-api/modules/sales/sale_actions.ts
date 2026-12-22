@@ -18,6 +18,42 @@ import { createAutoPicklistForSale } from "./auto_picklist.ts";
 
 export { shopDay } from "../../shared/helpers.ts";
 
+export async function editSale(db: any, ctx: Ctx, body: any) {
+  // The core recomputes every figure from lines + payments and never trusts
+  // client totals, so the envelope only carries what the edit means: the
+  // sale, the revision it was opened at, and the new lines and payments.
+  const payments = Array.isArray(body?.payments) ? body.payments : [
+    {
+      method: "CASH",
+      amount_minor_units: Number(body?.payments?.cash ?? 0),
+    },
+    {
+      method: "BANK",
+      amount_minor_units: Number(body?.payments?.bank ?? 0),
+    },
+    {
+      method: "LOAN",
+      amount_minor_units: Number(body?.payments?.loan ?? 0),
+    },
+  ];
+  const payload = {
+    sale_id: String(body?.sale_id ?? ""),
+    expected_revision: Number(body?.expected_revision ?? 0),
+    kind: String(body?.kind ?? "ITEMS"),
+    note: body?.note ?? null,
+    lines: Array.isArray(body?.lines) ? body.lines : [],
+    payments,
+    actor: ctx.userId,
+  };
+  const { error } = await db.rpc("pos_sale_edit_apply_core", {
+    p_customer: ctx.customerId,
+    p_user: ctx.userId,
+    p_payload: payload,
+  });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true });
+}
+
 export async function insertSale(db: any, ctx: Ctx, body: any) {
   const sale = body.sale ?? {};
   const items = Array.isArray(body.items) ? body.items : [];
@@ -48,6 +84,41 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
       }
     }
   }
+  // F1 collect-later checkout. The RPC recomputes and validates every line;
+  // the API only checks the envelope shape, as it does for payments.
+  const collectLater = sale.collect_later === true || sale.collect_later === 1;
+  const initialPickups = collectLater && Array.isArray(body.initial_pickups)
+    ? body.initial_pickups
+    : [];
+  for (const pickup of initialPickups) {
+    if (
+      pickup == null || typeof pickup !== "object" ||
+      !str(pickup.sale_item_id) ||
+      !Number.isFinite(Number(pickup.quantity_milliunits)) ||
+      Number(pickup.quantity_milliunits) <= 0
+    ) {
+      return json({ ok: false, error: "Invalid initial pickup." }, 400);
+    }
+  }
+  // Round 5 B1: Berari (walk-in) pays in full; never on credit.
+  const customerId = sale.customer_id == null ? "" : str(sale.customer_id);
+  let loanMinor = 0;
+  if (payments !== null && payments.length > 0) {
+    for (const p of payments) {
+      if (str(p.method).toUpperCase() === "LOAN") {
+        loanMinor += Number(p.amount_minor_units ?? 0);
+      }
+    }
+  } else if (payment === "LOAN") {
+    loanMinor = Number(sale.total_minor_units ?? 0);
+  }
+  if (loanMinor > 0 && customerId === "walk-in") {
+    return json({
+      ok: false,
+      error:
+        "Berari pays in full. Pick a saved customer to leave money on credit.",
+    }, 400);
+  }
   const { data, error } = await db.rpc("pos_create_sale", {
     p_customer: ctx.customerId,
     p_cashier: ctx.userId,
@@ -66,6 +137,8 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
     p_credit_customer_id: sale.customer_id == null
       ? null
       : str(sale.customer_id) || null,
+    p_collect_later: collectLater,
+    p_initial_pickups: collectLater ? initialPickups : null,
   });
   if (error) return rpcFailure(error.message);
   const res = typeof data === "string" ? JSON.parse(data) : (data ?? {});
@@ -126,6 +199,40 @@ export async function getSale(db: any, ctx: Ctx, body: any) {
     receipt_number: row.receipt_number,
     status: row.status,
   });
+}
+
+/**
+ * R3: the immutable edit history of one sale for the Changes tab. Only the
+ * owner or the sale's own cashier may read it; the tenant always comes from
+ * the JWT. `edited_by_name` mirrors the local query's join on users.username.
+ */
+export async function getSaleRevisions(db: any, ctx: Ctx, body: any) {
+  const saleId = str(body.sale_id);
+  if (!saleId) return json({ ok: false, error: "Sale id required." }, 400);
+  const { data: saleRows, error: saleErr } = await db.from("sales")
+    .select("id, cashier_id")
+    .eq("customer_id", ctx.customerId)
+    .eq("id", saleId)
+    .limit(1);
+  if (saleErr) return rpcFailure(saleErr.message);
+  const sale = Array.isArray(saleRows) ? saleRows[0] : null;
+  if (!sale) return json({ ok: false, error: "Sale not found." }, 404);
+  if (ctx.role !== "OWNER" && sale.cashier_id !== ctx.userId) {
+    return json({ ok: false, error: "Owner access required." }, 403);
+  }
+  const { data, error } = await db.from("sale_revisions")
+    .select("*")
+    .eq("customer_id", ctx.customerId)
+    .eq("sale_id", saleId)
+    .order("revision_no", { ascending: true });
+  if (error) return rpcFailure(error.message);
+  const rows = strip(data);
+  const names = await usernamesById(db, ctx, rows.map((r: any) => r.edited_by));
+  const revisions = rows.map((r: any) => ({
+    ...r,
+    edited_by_name: names[r.edited_by] ?? null,
+  }));
+  return json({ ok: true, revisions });
 }
 
 export async function searchSales(db: any, ctx: Ctx, body: any) {

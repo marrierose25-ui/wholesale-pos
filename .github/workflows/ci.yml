@@ -149,6 +149,27 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: bash backend/supabase/scripts/replay_migrations.sh
+      - name: Round 3 data SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/round3_test.sql
+      - name: Round 4 data SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/round4_test.sql
+      - name: Round 5 SQL test
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/round5_test.sql
       # Every SQL gate runs with ON_ERROR_STOP=1 and explicit assertions —
       # no || true masking. Any unexpected error or failed assertion exits
       # non-zero and fails this job.
@@ -208,25 +229,6 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: bash backend/supabase/tests/request3_acceptance/concurrency.sh
-      # Request 3 financial integrity: atomic cash-leg dedup (one
-      # deposit + one withdrawal per collection), safe legacy-reversal
-      # reconciliation, and ambiguity deferral — all asserted in SQL.
-      - name: Request 3 financial integrity SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/request3_financial_integrity/request3_financial_integrity_test.sql
-      # Two real sessions race different movement ids for the same
-      # collection leg: exactly one deposit and one withdrawal may exist.
-      - name: Request 3 cash-movement concurrency
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: bash backend/supabase/tests/request3_financial_integrity/concurrency.sh
       # Inventory foundation: atomic product+stock+image creation, store
       # tenant isolation, upsert convergence/newest-wins, missing-parent
       # deferral, tombstones, image persistence and feature authorization.
@@ -365,3 +367,67 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/business_time/business_time_test.sql
+      # Task 2.1 (F4 reporting): profit, per-day, per-item, inventory value and
+      # stock losses — the same fixture and numbers as the Dart suite.
+      - name: Reporting profit SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/reporting_pnl/reporting_pnl_test.sql
+      - name: Cost foundation SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/cost_foundation/cost_foundation_test.sql
+      # F1 collect-later: pushed sale_pickup apply, record/cancel/swap RPCs,
+      # owner/tenant/feature refusals, D-LOAN/D-VOID/D-SWAP/D-REPORT numbers.
+      - name: Collect-later SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/collect_later/collect_later_test.sql
+      # Phase 4B: exact pickup quantity/store, send-to-warehouse, at-warehouse
+      # free quantity, warehouse tick transfer; customer numbers trigger/unique.
+      - name: Collect-later review fixes SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/collect_later/review_fixes_test.sql
+      - name: Customer numbers SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/credit/customer_numbers_test.sql
+      - name: Customer numbers concurrency
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: bash backend/supabase/tests/credit/customer_numbers_concurrency.sh
+      - name: Bulk orders SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/bulk_orders/bulk_orders_test.sql
+      # Phase 6 F3: shop profile get/save RPCs, owner-only save, sync apply
+      # owner gate (OWNER_AUTH_REQUIRED) and newest-wins.
+      - name: Shop profile SQL tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/shop_profile/shop_profile_test.sql

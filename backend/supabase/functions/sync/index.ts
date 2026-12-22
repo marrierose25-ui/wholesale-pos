@@ -119,7 +119,7 @@ export const PULL_TABLES: Record<
   products: {
     from: "pos_products",
     select:
-      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, bought_price_minor_units, is_active, created_at, updated_at, received_at",
+      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, bought_price_minor_units, workers_price_minor_units, avg_cost_mm, is_active, created_at, updated_at, received_at",
   },
   // Inventory foundation: stores and per-store stock. Both are mutable
   // master data, read straight through like the picklist tables.
@@ -144,12 +144,25 @@ export const PULL_TABLES: Record<
   // Mixed-payment tenders (cash/bank collected, loan outstanding). Children
   // of the sale aggregate; pushed inside the sale payload, pulled as rows.
   sale_payments: { from: "sale_payments", select: "*" },
+  // F1 collect-later ledger: append-only PICKUP/CANCEL rows against a sale
+  // line. CANCEL rows carry the refund that actually left (cash/bank) or the
+  // debt credit (loan); they are never updated or deleted.
+  sale_pickups: { from: "sale_pickups", select: "*" },
+  // F2 bulk orders: the mutable order header, its lines (children of the
+  // order aggregate, pulled so consumers see the same shape), and the
+  // append-only take/payment ledgers.
+  bulk_orders: { from: "bulk_orders", select: "*" },
+  bulk_order_lines: { from: "bulk_order_lines", select: "*" },
+  bulk_order_takes: { from: "bulk_order_takes", select: "*" },
+  bulk_order_payments: { from: "bulk_order_payments", select: "*" },
+  // F3 shop print header: one mutable row per tenant.
+  shop_profile: { from: "shop_profile", select: "*" },
   // Applied movements are the authoritative cross-device stock feed. Rejected
   // deductions stay in the owner conflict queue and never move a balance.
   stock_movements: {
     from: "stock_movements",
     select:
-      "id, sale_id, sale_item_id, operation_id, kind, store_id, product_id, quantity_milliunits, occurred_at, created_at, created_by, cloud_seq, status, received_at",
+      "id, sale_id, sale_item_id, operation_id, kind, store_id, product_id, quantity_milliunits, unit_cost_mm, occurred_at, created_at, created_by, cloud_seq, status, received_at",
   },
   // Non-sale stock operations (adjustments, transfers, stocktakes) and the
   // count lines a stocktake captured. Operation headers are mutable across
@@ -186,16 +199,6 @@ export const PULL_TABLES: Record<
   },
   cash_movements: { from: "cash_movements", select: "*" },
   void_requests: { from: "void_requests", select: "*" },
-  finance_categories: {
-    from: "pos_finance_categories",
-    select: "id, name, created_at, updated_at, deleted_at, received_at",
-  },
-  finance_entries: {
-    from: "pos_finance_entries",
-    select:
-      "id, category_id, source, amount_minor_units, description, status, entry_date, " +
-      "created_at, created_by, completed_at, completed_by, updated_at, payment_method, received_at",
-  },
   // Warehouse Picklists (Digital Fulfillment): independent of the ledger, so
   // their own mirror tables read straight through with no column masking.
   picklists: { from: "picklists", select: "*" },
@@ -204,6 +207,19 @@ export const PULL_TABLES: Record<
   // append-only repayment ledger.
   pos_customers: { from: "pos_customers", select: "*" },
   credit_repayments: { from: "credit_repayments", select: "*" },
+  // Round 3 sale-edit ledger: the immutable revisions and the signed
+  // payment deltas, so every till keeps the old sale version viewable.
+  sale_revisions: { from: "sale_revisions", select: "*" },
+  sale_payment_changes: { from: "sale_payment_changes", select: "*" },
+  // Round 4 G1/H1: purchase-edit revisions and the workers' pay ledger pull
+  // as plain rows, same shape as sale_revisions / credit_repayments.
+  purchase_revisions: { from: "purchase_revisions", select: "*" },
+  workers_pay_entries: { from: "workers_pay_entries", select: "*" },
+  // Round 4 I1: the owner's bulk-order customer list and fixed prices pull
+  // as plain rows like pos_customers.
+  bulk_customers: { from: "bulk_customers", select: "*" },
+  bulk_customer_prices: { from: "bulk_customer_prices", select: "*" },
+  faktur_cities: { from: "faktur_cities", select: "*" },
 };
 const TABLES = Object.keys(PULL_TABLES);
 
@@ -217,6 +233,22 @@ const ENTITY_ALIAS: Record<string, string> = {
   cash_movements: "cash_movement",
   void_requests: "void_request",
   sale: "sale",
+  sale_edit: "sale_edit",
+  sale_revisions: "sale_edit",
+  sale_payment_changes: "sale_edit",
+  purchase_edit: "purchase_edit",
+  purchase_revisions: "purchase_edit",
+  workers_pay_entry: "workers_pay_entry",
+  workers_pay_entries: "workers_pay_entry",
+  bulk_customers: "bulk_customer",
+  bulk_customer: "bulk_customer",
+  bulkCustomer: "bulk_customer",
+  bulk_customer_prices: "bulk_customer_price",
+  bulk_customer_price: "bulk_customer_price",
+  bulkCustomerPrices: "bulk_customer_price",
+  faktur_cities: "faktur_city",
+  faktur_city: "faktur_city",
+  fakturCities: "faktur_city",
   shift: "shift",
   cash_movement: "cash_movement",
   void_request: "void_request",
@@ -224,10 +256,6 @@ const ENTITY_ALIAS: Record<string, string> = {
   user: "user",
   products: "product",
   product: "product",
-  finance_categories: "finance_category",
-  finance_category: "finance_category",
-  finance_entries: "finance_entry",
-  finance_entry: "finance_entry",
   picklists: "picklist",
   picklist: "picklist",
   picklist_items: "picklist_item",
@@ -262,6 +290,23 @@ const ENTITY_ALIAS: Record<string, string> = {
   credit_repayments: "credit_repayment",
   credit_repayment: "credit_repayment",
   creditRepayment: "credit_repayment",
+  sale_pickups: "sale_pickup",
+  sale_pickup: "sale_pickup",
+  salePickup: "sale_pickup",
+  bulk_orders: "bulk_order",
+  bulk_order: "bulk_order",
+  bulkOrders: "bulk_order",
+  bulk_order_takes: "bulk_order_take",
+  bulk_order_take: "bulk_order_take",
+  bulkOrderTakes: "bulk_order_take",
+  bulk_order_reserve: "bulk_order_reserve",
+  bulkOrderReserve: "bulk_order_reserve",
+  bulkOrderReserves: "bulk_order_reserve",
+  bulk_order_payments: "bulk_order_payment",
+  bulk_order_payment: "bulk_order_payment",
+  bulkOrderPayments: "bulk_order_payment",
+  shop_profile: "shop_profile",
+  shopProfile: "shop_profile",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is
@@ -274,8 +319,6 @@ const ENTITY_ALIAS: Record<string, string> = {
 const MUTABLE_ENTITIES = new Set([
   "user",
   "product",
-  "finance_category",
-  "finance_entry",
   // A picklist's status and its items' taken quantities change as workers tick
   // stock, so a later edit must replace the earlier mirror copy, not freeze.
   "picklist",
@@ -309,6 +352,17 @@ const MUTABLE_ENTITIES = new Set([
   // the device was told APPLIED and dropped its outbox row while the cloud kept
   // the older copy forever.
   "pos_customer",
+  // F2: a bulk order is edited, checked, released and cancelled after
+  // creation, so a later payload must replace the mirror copy. Takes and
+  // payments stay immutable ledger rows.
+  "bulk_order",
+  // F3: the owner edits the shop header in place.
+  "shop_profile",
+  // Round 4 I1: list membership and fixed prices are edited in place.
+  "bulk_customer",
+  "bulk_customer_price",
+  // Round 5 C3: faktur cities are renamed in place.
+  "faktur_city",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).
@@ -586,7 +640,7 @@ async function push(
     }
     const actorGrantHash = grant ? await sha256Hex(grant) : null;
 
-    // Per-actor grants (Request 3 acceptance): a finance entry can name a
+    // Per-actor grants (Request 3 acceptance): a business record can name a
     // creator AND a completer/deleter who are different people. The client
     // sends `actorGrants` as a map of claimed-actor-id -> raw grant token;
     // only SHA-256 digests are staged, keyed the same way, so
@@ -784,7 +838,7 @@ async function push(
 // pos_sync_recover to re-queue ONLY still-REJECTED rows and re-run them through
 // pos_sync_apply — the same validation path as a fresh push — so grants,
 // permissions and payloads are genuinely re-checked. APPLIED rows are never
-// touched, the apply RPCs' idempotency prevents duplicate financial
+// touched, the apply RPCs' idempotency prevents duplicate money
 // transactions, and every recovery is audit-logged server-side.
 //
 //   { action: 'recover', license: '<licenseCode>',

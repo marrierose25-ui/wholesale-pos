@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
+import 'package:pos_core/reporting.dart';
 import 'package:wholesale_pos_app/app_shell.dart';
 import 'package:wholesale_pos_app/core/backend/app_backend.dart';
 
@@ -35,7 +36,6 @@ class _FakeBackend extends AppBackend {
   ShiftRepository get shifts => _StubShifts();
 
   @override
-  FinanceRepository get finance => _StubFinance();
 
   @override
   SessionStore get session => _session;
@@ -119,12 +119,6 @@ class _StubShifts implements ShiftRepository {
       throw UnimplementedError('data screen reached in auth-gate test');
 }
 
-class _StubFinance implements FinanceRepository {
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('data screen reached in auth-gate test');
-}
-
 class _StubReporting implements ReportingRepository {
   @override
   Future<List<Map<String, dynamic>>> getRevenueTrend(
@@ -158,6 +152,61 @@ class _StubReporting implements ReportingRepository {
     String? userId,
     DateRange? period,
   }) async => [];
+
+  // F4 reporting (Task 2.1): the shell in this test never opens a profit
+  // report, so the stubs only satisfy the contract.
+  @override
+  Future<ProfitSummary> profitSummary({
+    required DateTime from,
+    required DateTime to,
+    String? productId,
+    String? userId,
+  }) async => const ProfitSummary(
+    revenueMinor: 0,
+    costMinor: null,
+    grossProfitMinor: null,
+    stockLossMinor: 0,
+    netProfitMinor: null,
+    marginBasisPoints: null,
+    salesCount: 0,
+    missingCostLines: 0,
+    trackingStartedAt: null,
+  );
+
+  @override
+  Future<List<DailyProfit>> profitByDay({
+    required DateTime from,
+    required DateTime to,
+    String? productId,
+    String? userId,
+  }) async => const [];
+
+  @override
+  Future<List<ItemProfit>> itemProfit({
+    required DateTime from,
+    required DateTime to,
+    required int limit,
+    required ItemProfitSort sort,
+    String? productId,
+    String? userId,
+  }) async => const [];
+
+  @override
+  Future<InventoryValue> inventoryValue({
+    String? storeId,
+    String? userId,
+  }) async => const InventoryValue(
+    totalValueMinor: 0,
+    itemCount: 0,
+    missingCostItems: 0,
+  );
+
+  @override
+  Future<List<StockLossRow>> stockLosses({
+    required DateTime from,
+    required DateTime to,
+    String? userId,
+  }) async => const [];
 }
 
 void main() {
@@ -171,7 +220,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('ACTIVATION_GATE'), findsOneWidget);
-    expect(find.text('Welcome back'), findsNothing);
+    expect(find.text('Sign in'), findsNothing);
   });
 
   testWidgets(
@@ -184,7 +233,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('ACTIVATION_GATE'), findsNothing);
-      expect(find.text('Welcome back'), findsOneWidget);
+      expect(find.text('Sign in'), findsWidgets);
     },
   );
 
@@ -212,7 +261,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Resumed straight into the shell — no login screen.
-      expect(find.text('Welcome back'), findsNothing);
+      expect(find.text('Sign in'), findsNothing);
       // Settings survives the feature filter (logout / theme always reachable).
       expect(find.text('Settings'), findsWidgets);
       // Every un-ticked destination is absent from the nav.
@@ -240,12 +289,12 @@ void main() {
 
     await tester.pumpWidget(PosRoot(backend: backend, initialDarkMode: true));
     await tester.pumpAndSettle();
-    expect(find.text('Welcome back'), findsNothing);
+    expect(find.text('Sign in'), findsNothing);
 
     backend.invalidated.value++;
     await tester.pumpAndSettle();
 
-    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.text('Sign in'), findsWidgets);
     expect(await backend.session.load(), isNull);
   });
 }

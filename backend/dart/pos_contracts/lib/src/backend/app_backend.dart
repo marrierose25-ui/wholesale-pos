@@ -1,7 +1,6 @@
 import 'package:pos_core/inventory.dart';
 
 import '../auth/session_store.dart';
-import '../repositories/finance_repository.dart';
 import '../repositories/inventory_repository.dart';
 import '../repositories/picklist_repository.dart';
 import '../repositories/product_repository.dart';
@@ -13,9 +12,13 @@ import '../repositories/purchase_receipt_repository.dart';
 import '../repositories/supplier_repository.dart';
 import '../repositories/reporting_repository.dart';
 import '../repositories/sale_repository.dart';
+import '../repositories/shop_profile_repository.dart';
+import '../repositories/pickup_repository.dart';
+import '../repositories/bulk_order_repository.dart';
 import '../repositories/stock_operations_repository.dart';
 import '../repositories/shift_repository.dart';
 import '../repositories/user_repository.dart';
+import '../repositories/workers_pay_repository.dart';
 
 /// The storage + platform seam every shell widget talks to instead of a raw
 /// `Database`.
@@ -35,6 +38,18 @@ abstract class AppBackend {
   ProductImageRepository? get productImages => null;
   SaleRepository get sales;
 
+  /// F1 collect-later ledger. Null on backends that do not expose pickups;
+  /// the Pickups navigation entry is gated on both the backend and the tick.
+  PickupRepository? get pickups => null;
+
+  /// Bulk orders (F2): large sales paid later. Null on backends that do
+  /// not expose them; the navigation entry is gated on the backend and the
+  /// `bulk_orders`/`bulk_orders_take` ticks.
+  BulkOrderRepository? get bulkOrders => null;
+
+  /// Owner-set shop print header (schema v49). Null when the backend has none.
+  ShopProfileRepository? get shopProfile => null;
+
   /// Read-only reporting capability (dashboard stats, revenue trend, audit
   /// log, product summary, cashier performance). Separated from
   /// [SaleRepository] in Stage 4; [SaleRepository] still exposes the same
@@ -45,7 +60,6 @@ abstract class AppBackend {
   ReportingRepository? get reporting => null;
   UserRepository get users;
   ShiftRepository get shifts;
-  FinanceRepository get finance;
 
   /// Warehouse Picklists (Digital Fulfillment). Null by default: the browser
   /// build reads everything through `pos-api`, which has no picklist endpoints,
@@ -86,6 +100,10 @@ abstract class AppBackend {
   /// a backend without the feature exposes no credit UI and loan sales
   /// keep their free-text customer name.
   CreditRepository? get credit => null;
+
+  /// Round 4 H1: the workers' pay ledger. Null by default — a backend
+  /// without the feature exposes no workers'-pay pill in Register.
+  WorkersPayRepository? get workersPay => null;
 
   /// Persists the opaque "stay signed in" session.
   SessionStore get session;

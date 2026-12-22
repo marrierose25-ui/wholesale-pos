@@ -35,6 +35,7 @@ class CloudInventoryRepository
         PosSellableStore(
           id: (row as Map)['id'] as String,
           name: row['name'] as String,
+          autoPicklist: row['auto_picklist'] == true,
         ),
     ];
   }
@@ -66,6 +67,11 @@ class CloudInventoryRepository
   @override
   Future<void> createStore(String name) async {
     await _api.call('create_store', {'name': name});
+  }
+
+  @override
+  Future<void> renameStore(String id, String name) async {
+    await _api.call('rename_store', {'id': id, 'name': name});
   }
 
   @override

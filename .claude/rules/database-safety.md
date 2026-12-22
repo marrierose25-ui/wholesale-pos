@@ -7,7 +7,7 @@ Authoritative source: `docs/DATABASE.md`,
 
 ## Rules
 
-- `LocalDatabase.schemaVersion = 44` is the ONLY schema version definition.
+- `LocalDatabase.schemaVersion = 52` is the ONLY schema version definition.
 - Schema changes happen exclusively through `_onUpgrade` migrations in
   `local_database.dart` — additive, guarded (`PRAGMA table_info` checks), and
   atomic (the whole upgrade runs in one transaction and rolls back cleanly).
@@ -20,6 +20,10 @@ Authoritative source: `docs/DATABASE.md`,
 - Tests proving this live in `frontend/test/core/database/` with real fixture
   databases under `frontend/test/fixtures/database/` — extend them, don't
   bypass them.
+- Whenever `schemaVersion` changes, refresh the demo seed:
+  `UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart`
+  (PowerShell: `$env:UPDATE_DEMO_SEED="1"; flutter test test/tools/generate_demo_seed_test.dart; Remove-Item Env:UPDATE_DEMO_SEED`)
+  and keep the regenerated `docs/demo/demo_seed.json` in the same diff.
 
 ## Known limitations (documented, do not silently "fix")
 

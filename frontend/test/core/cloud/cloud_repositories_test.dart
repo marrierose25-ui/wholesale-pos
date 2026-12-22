@@ -835,100 +835,6 @@ void main() {
     );
   });
 
-  group('CloudFinanceRepository', () {
-    test('getCategories maps FinanceCategory rows', () async {
-      final rec = _Recorder()
-        ..reply = (_) => http.Response(
-          jsonEncode({
-            'ok': true,
-            'categories': [
-              {
-                'id': 'c1',
-                'name': 'Bank X',
-                'created_at': '2026-01-01T00:00:00.000',
-                'updated_at': '2026-01-01T00:00:00.000',
-              },
-            ],
-          }),
-          200,
-        );
-      final repo = CloudFinanceRepository(_clientWith(rec));
-      final cats = await repo.getCategories('u1');
-      expect(cats, hasLength(1));
-      expect(cats.first.name, 'Bank X');
-      expect(rec.body!['action'], 'finance_categories');
-    });
-
-    test('addEntry returns the hydrated FinanceEntry', () async {
-      final rec = _Recorder()
-        ..reply = (_) => http.Response(
-          jsonEncode({
-            'ok': true,
-            'entry': {
-              'id': 'e1',
-              'category_id': 'c1',
-              'source': 'Bank X',
-              'amount_minor_units': 50000,
-              'description': 'Draw',
-              'status': 'PENDING',
-              'entry_date': '2026-01-01T00:00:00.000',
-              'created_at': '2026-01-01T00:00:00.000',
-              'created_by': 'u1',
-              'completed_at': null,
-              'completed_by': null,
-              'updated_at': '2026-01-01T00:00:00.000',
-              'category_name': 'Bank X',
-            },
-          }),
-          200,
-        );
-      final repo = CloudFinanceRepository(_clientWith(rec));
-      final entry = await repo.addEntry(
-        ownerId: 'u1',
-        categoryId: 'c1',
-        source: 'Bank X',
-        amountMinorUnits: 50000,
-        description: 'Draw',
-      );
-      expect(entry.id, 'e1');
-      expect(entry.amountMinorUnits, 50000);
-      expect(entry.isCompleted, isFalse);
-      expect(entry.categoryName, 'Bank X');
-      expect(rec.body!['action'], 'finance_add_entry');
-      expect(rec.body!['amount_minor_units'], 50000);
-    });
-
-    test('searchEntries forwards only the filters that are set', () async {
-      final rec = _Recorder()
-        ..reply = (_) => http.Response('{"ok":true,"entries":[]}', 200);
-      final repo = CloudFinanceRepository(_clientWith(rec));
-      await repo.searchEntries(
-        ownerId: 'u1',
-        categoryId: 'c1',
-        status: 'ALL',
-        searchQuery: '  ',
-      );
-      expect(rec.body!['action'], 'finance_search_entries');
-      expect(rec.body!['category_id'], 'c1');
-      expect(rec.body!.containsKey('status'), isFalse);
-      expect(rec.body!.containsKey('search_query'), isFalse);
-    });
-
-    test('getPersonTotals maps the server totals keys', () async {
-      final rec = _Recorder()
-        ..reply = (_) => http.Response(
-          jsonEncode({
-            'ok': true,
-            'totals': {'pending_total': 100, 'completed_total': 200},
-          }),
-          200,
-        );
-      final repo = CloudFinanceRepository(_clientWith(rec));
-      final totals = await repo.getPersonTotals('u1', 'c1');
-      expect(totals['pending_total'], 100);
-      expect(totals['completed_total'], 200);
-    });
-  });
 
   group('CloudInventoryRepository', () {
     test(
@@ -1334,6 +1240,26 @@ void main() {
       expect(purchase.totalMinorUnits, 2000);
       final recovery = await purchases.recoverPendingPurchases();
       expect(recovery.pending, isEmpty);
+    });
+
+    test('lastUnitCostPerSmallestUnitMm parses the cost_mm action',
+        () async {
+      final rec = _Recorder()
+        ..reply = (body) => http.Response(
+          jsonEncode({
+            'ok': true,
+            'cost_mm': body['product_id'] == 'p-none' ? null : 10833333,
+          }),
+          200,
+        );
+      final repo = CloudDirectPurchaseRepository(_clientWith(rec));
+
+      expect(await repo.lastUnitCostPerSmallestUnitMm('p1'), 10833333);
+      expect(rec.body!['action'], 'last_purchase_cost');
+      expect(rec.body!['product_id'], 'p1');
+
+      expect(await repo.lastUnitCostPerSmallestUnitMm('p-none'), isNull);
+      expect(rec.body!['product_id'], 'p-none');
     });
   });
 }

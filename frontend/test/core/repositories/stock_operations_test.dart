@@ -308,6 +308,38 @@ void main() {
       expect(signed, 50);
     });
 
+    test('getMovements orders purchases (UTC) and sales (local) by moment',
+        () async {
+      final noon = DateTime(2026, 12, 20, 12);
+      for (final (id, at) in [
+        ('sale-noon', noon.toIso8601String()),
+        ('buy-1pm',
+            noon.add(const Duration(hours: 1)).toUtc().toIso8601String()),
+        ('sale-2pm', noon.add(const Duration(hours: 2)).toIso8601String()),
+        ('buy-11am',
+            noon.subtract(const Duration(hours: 1)).toUtc().toIso8601String()),
+      ]) {
+        await db.insert('stock_movements', {
+          'id': id,
+          'kind': 'ADJUSTMENT_IN',
+          'store_id': 'store-a',
+          'product_id': 'prod-1',
+          'quantity_milliunits': 1000,
+          'occurred_at': at,
+          'created_at': at,
+        });
+      }
+      final all = await repo.getMovements();
+      expect(all.map((m) => m.id), [
+        'sale-2pm',
+        'buy-1pm',
+        'sale-noon',
+        'buy-11am',
+      ]);
+      final fromNoon = await repo.getMovements(from: noon);
+      expect(fromNoon.map((m) => m.id), ['sale-2pm', 'buy-1pm', 'sale-noon']);
+    });
+
     test('getMovements hydrates sale partner and line pricing', () async {
       final now = DateTime.now().toIso8601String();
       await db.insert('devices', {

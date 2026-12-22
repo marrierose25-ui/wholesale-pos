@@ -22,7 +22,6 @@ void main() {
   late Database db;
   late SaleRepository sales;
   late ShiftRepository shifts;
-  late FinanceRepository finance;
   late SyncOutboxRepository outbox;
 
   final now = DateTime.now().toIso8601String();
@@ -51,9 +50,10 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
+    // Round 5 B1: a new database queues its Berari row; start empty.
+    await db.delete('sync_outbox');
     sales = SqfliteSaleRepository(db);
     shifts = SqfliteShiftRepository(db);
-    finance = SqfliteFinanceRepository(db);
     outbox = SqfliteSyncOutboxRepository(db);
 
     await insertUser('owner-1', 'owner', 'OWNER');
@@ -63,7 +63,7 @@ void main() {
       'demo',
       'CASHIER',
       isDemo: true,
-      permissions: ['pos', 'finance'],
+      permissions: ['pos'],
     );
     await db.insert('devices', {
       'id': 'device-1',
@@ -206,52 +206,7 @@ void main() {
       expect(open!.cashierId, 'demo-1');
     });
 
-    test('a collection the demo completes keeps both of its rows', () async {
-      final category = await finance.createCategory(
-        ownerId: 'demo-1',
-        name: 'Training Customer',
-      );
-      final entry = await finance.addEntry(
-        ownerId: 'demo-1',
-        categoryId: category.id,
-        source: 'Ato',
-        amountMinorUnits: 70000,
-        paymentMethod: 'CASH',
-      );
-      await finance.markCompleted(ownerId: 'demo-1', entryId: entry.id);
-
-      // Entry AND its deposit both stay: a completed collection with no
-      // deposit behind it is worse than a practice one nobody else sees.
-      expect(await queued(SyncEntities.financeEntry), isEmpty);
-      expect(await queued(SyncEntities.cashMovement), isEmpty);
-      // Master data is shared on purpose, so the person the trainee practised
-      // with does leave the device — the demo's own login row must too.
-      expect(await queued(SyncEntities.financeCategory), hasLength(1));
-    });
-
-    test('a real collection synced from the same till is untouched', () async {
-      final category = await finance.createCategory(
-        ownerId: 'owner-1',
-        name: 'Kebede',
-      );
-      final entry = await finance.addEntry(
-        ownerId: 'owner-1',
-        categoryId: category.id,
-        source: 'Ato',
-        amountMinorUnits: 70000,
-        paymentMethod: 'CASH',
-      );
-      await finance.markCompleted(ownerId: 'owner-1', entryId: entry.id);
-
-      // Two entries for the one collection: the outbox is append-only and the
-      // newer state wins, which is how the completed status reaches the cloud.
-      final entries = await queued(SyncEntities.financeEntry);
-      expect(entries, hasLength(2));
-      expect(entries.every((e) => e['entity_id'] == entry.id), isTrue);
-      expect(await queued(SyncEntities.cashMovement), hasLength(1));
-    });
   });
-
   group('real reports ignore the training account', () {
     setUp(() async {
       await seedSale('real-1', 3000, cashierId: 'cashier-1');

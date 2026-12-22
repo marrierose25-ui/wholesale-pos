@@ -12,6 +12,8 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
+    // Round 5 B1: a new database queues its Berari row; start empty.
+    await db.delete('sync_outbox');
     repository = SqfliteSaleRepository(db);
 
     await db.insert('users', {
@@ -289,9 +291,9 @@ void main() {
     final reporting = SqfliteReportingRepository(db);
     final stats = await reporting.getDashboardStats();
     // Cash collected = 2000 (mixed) + 5000 (legacy) = 7000.
-    // Collected revenue = cash + bank tenders only; the 3000 loan is credit.
+    // Round 4: A11 revenue includes credit; collected cash stays 7000.
     expect(stats['cash_revenue'], 7000);
-    expect(stats['revenue'], 7000);
+    expect(stats['revenue'], 10000);
     expect(stats['sales_count'], 2);
   });
 

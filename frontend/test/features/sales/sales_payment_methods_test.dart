@@ -1,10 +1,11 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
+import 'package:wholesale_pos_app/core/pickers/pickers.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
@@ -110,40 +111,51 @@ void main() {
     }
   }
 
-  /// Opens the checkout and fills it through the reason field, stopping
-  /// before the tender fields so each test chooses its own split.
+  /// Fills the embedded New sale form through store/item/qty, stopping
+  /// before the payment step so each test chooses its own split.
   Future<void> openFilledForm(WidgetTester tester) async {
-    await tester.tap(find.byIcon(CupertinoIcons.plus));
-    await pumpFrames(tester, 8);
     // Store.
-    await tester.tap(find.byIcon(CupertinoIcons.house).first);
+    await tester.tap(find.byKey(const Key('pos_store_select')));
     await pumpFrames(tester, 10);
     await tester.tap(find.text('Main Store').last);
     await pumpFrames(tester, 8);
     // Product: qty 2 at Br 500 -> Br 1,000.00 total.
-    await tester.tap(find.text('Select Item').first);
-    await pumpFrames(tester, 10);
-    await tester.tap(find.text('Sugar').last);
-    await pumpFrames(tester, 3);
     await tester.enterText(
-      find.widgetWithText(TextField, '0.0').first,
+      find.descendant(
+        of: find.byKey(const ValueKey('pos_search_store-1')),
+        matching: find.byType(TextField),
+      ),
+      'Sugar',
+    );
+    await pumpFrames(tester, 12);
+    await tester.tap(find.text('Sugar').last);
+    await pumpFrames(tester, 5);
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(QtyStepper),
+        matching: find.byType(TextField),
+      ),
       '2',
     );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Price').first,
-      '500',
-    );
     await tester.pump();
+    // Pick Walk-in customer so the form is complete (Round 4: no default).
+    await tester.enterText(
+      find.byKey(const Key('customer_search_field')),
+      'Berari',
+    );
+    await pumpFrames(tester, 5);
+    await tester.tap(find.text('Berari').last);
+    await pumpFrames(tester, 5);
   }
 
   /// Advances from step 1 (store/items/customer) to step 2 (payment).
   Future<void> nextStep(WidgetTester tester) async {
-    await tester.tap(find.text('Next'));
+    await tester.tap(find.text('Next: payment').last);
     await pumpFrames(tester, 5);
   }
 
   /// Enters cash/bank tender amounts (major units, e.g. '400' = Br 400),
-  /// fills the reason and taps Complete Sale, polling until the sale lands.
+  /// fills the note and taps Complete sale, polling until the sale lands.
   Future<void> tenderAndPost(
     WidgetTester tester, {
     String? cash,
@@ -152,24 +164,15 @@ void main() {
   }) async {
     await nextStep(tester);
     if (cash != null) {
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Cash received'),
-        cash,
-      );
+      await tester.enterText(find.byKey(const Key('pos_cash')), cash);
     }
     if (bank != null) {
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Bank transfer'),
-        bank,
-      );
+      await tester.enterText(find.byKey(const Key('pos_bank')), bank);
     }
     await tester.pump();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Why is this sale being recorded?'),
-      reason,
-    );
+    await tester.enterText(find.byKey(const Key('pos_note')), reason);
     await tester.pump();
-    await tester.tap(find.text('Complete Sale'));
+    await tester.tap(find.text('Complete sale').last);
     for (var i = 0; i < 60; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
       await tester.pump(const Duration(milliseconds: 20));
@@ -196,33 +199,24 @@ void main() {
       // Top edge of the keyboard.
       final keyboardTop = 844.0 - 320.0;
 
-      // The post bar is pinned above the keyboard; scroll the reason field
+      // The post bar is pinned above the keyboard; scroll the note field
       // into view and confirm it is not buried either.
-      await tester.ensureVisible(
-        find.widgetWithText(TextField, 'Why is this sale being recorded?'),
-      );
+      await tester.ensureVisible(find.byKey(const Key('pos_note')));
       await pumpFrames(tester, 3);
       expect(
-        tester
-            .getRect(
-              find.widgetWithText(
-                TextField,
-                'Why is this sale being recorded?',
-              ),
-            )
-            .bottom,
+        tester.getRect(find.byKey(const Key('pos_note'))).bottom,
         lessThanOrEqualTo(keyboardTop),
       );
       expect(
-        tester.getRect(find.text('Complete Sale')).bottom,
+        tester.getRect(find.text('Complete sale').last).bottom,
         lessThanOrEqualTo(keyboardTop),
       );
 
       // The split-tender fields are offered before posting: cash and bank
-      // inputs plus the computed loan remainder.
-      expect(find.text('Cash received'), findsOneWidget);
-      expect(find.text('Bank transfer'), findsOneWidget);
-      expect(find.text('Loan'), findsWidgets);
+      // inputs plus the computed credit remainder.
+      expect(find.byKey(const Key('pos_cash')), findsOneWidget);
+      expect(find.byKey(const Key('pos_bank')), findsOneWidget);
+      expect(find.text('On credit'), findsWidgets);
     });
 
     expect(tester.takeException(), isNull);
@@ -231,7 +225,9 @@ void main() {
   testWidgets('posting is blocked until a reason is entered', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 844);
+    // Wide layout renders the summary side card containing the blocker hint
+    // alongside Complete sale (on phone only bottomBar is rendered).
+    tester.view.physicalSize = const Size(960, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
@@ -241,22 +237,36 @@ void main() {
       await openFilledForm(tester);
       await nextStep(tester);
 
+      // Round 3: Note is optional, so posting is blocked when leaving money
+      // on credit for a walk-in customer (no saved customer selected).
+      await tester.enterText(find.byKey(const Key('pos_cash')), '0');
+      await tester.pump();
+
       expect(
         tester
-            .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Complete Sale'),
+            .widget<BusyButton>(
+              find.widgetWithText(BusyButton, 'Complete sale').last,
             )
             .onPressed,
         isNull,
       );
-      expect(find.text('Enter a reason for this sale.'), findsOneWidget);
+      final blocker = find.textContaining('Berari pays in full');
+      // The fixed caption under "On credit" plus the blocker itself.
+      expect(blocker, findsNWidgets(2));
 
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Why is this sale being recorded?'),
-        'reason',
-      );
+      // Cover the bill with cash to clear the blocker; the caption stays.
+      await tester.enterText(find.byKey(const Key('pos_cash')), '1000');
       await tester.pump();
-      expect(find.text('Enter a reason for this sale.'), findsNothing);
+      expect(blocker, findsOneWidget);
+      expect(find.byKey(const Key('pos_berari_caption')), findsOneWidget);
+      expect(
+        tester
+            .widget<BusyButton>(
+              find.widgetWithText(BusyButton, 'Complete sale').last,
+            )
+            .onPressed,
+        isNotNull,
+      );
     });
 
     expect(tester.takeException(), isNull);
@@ -278,6 +288,7 @@ void main() {
       await openFilledForm(tester);
       await tenderAndPost(
         tester,
+        cash: '0',
         bank: '1000',
         reason: 'Bank transfer receipt',
       );
@@ -314,14 +325,22 @@ void main() {
       await pumpFrames(tester);
       await openFilledForm(tester);
       // No tenders entered: the whole Br 1,000 becomes customer credit.
-      // Walk-in is preselected on step 1 — open the picker and switch to
-      // the named debtor before advancing to payment.
-      await tester.tap(find.text('Walk-in Customer'));
+      // Tap Change on CustomerTypeAhead to switch to the named debtor.
+      await tester.tap(find.byKey(const Key('customer_change')));
+      await pumpFrames(tester, 3);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(CustomerTypeAhead),
+          matching: find.byType(TextField),
+        ),
+        'Almaz',
+      );
       await pumpFrames(tester, 10);
       await tester.tap(find.text('Almaz Trading').last);
       await pumpFrames(tester, 5);
       await tenderAndPost(
         tester,
+        cash: '0',
         reason: 'Monthly customer account',
       );
 

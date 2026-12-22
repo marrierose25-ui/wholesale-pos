@@ -3,12 +3,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
 import '../../core/theme/app_design.dart';
+import '../../core/history/history.dart';
+import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
-import '../dashboard/sales_by_day_screen.dart';
+import '../../core/utils/plural.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
-/// Audit history grouped by day, newest first — the same two-level drill-down
-/// the Sales and Register histories use. Level 1 lists the days; tapping one
-/// opens that day's entries.
+/// Audit history on the shared day layout (Round 5 G1): the days on the left,
+/// the chosen day's entries on the right, category pills and search inside it.
 class AuditLogScreen extends StatefulWidget {
   final SaleRepository saleRepository;
   final User currentUser;
@@ -23,252 +26,366 @@ class AuditLogScreen extends StatefulWidget {
   State<AuditLogScreen> createState() => _AuditLogScreenState();
 }
 
-/// One calendar day of audit entries.
-class _AuditDay {
-  final DateTime day;
-  final List<Map<String, dynamic>> logs;
+enum _AuditCategory { sales, stock, money, users, settings }
 
-  _AuditDay(this.day, this.logs);
+const _auditFilters = [
+  HistoryFilter('sales', 'Sales'),
+  HistoryFilter('stock', 'Stock'),
+  HistoryFilter('money', 'Money'),
+  HistoryFilter('users', 'Users'),
+];
+
+// shortcut: only the newest 5,000 rows load (the web server caps it lower);
+// give the contract a period parameter when a shop outgrows this.
+const _auditLimit = 5000;
+
+_AuditCategory _categoryFor(String action) {
+  if (action.startsWith('VOID_CASH')) return _AuditCategory.money;
+  if (action.startsWith('SALE_') ||
+      action.startsWith('VOID') ||
+      action.startsWith('BULK_ORDER') ||
+      action.startsWith('PICKUP') ||
+      action == 'VOIDED_SALE_PICKLIST_RETURN') {
+    return _AuditCategory.sales;
+  }
+  if (action.startsWith('STOCK') ||
+      action.startsWith('DIRECT_PURCHASE') ||
+      action.startsWith('PO_') ||
+      action.startsWith('SUPPLIER_') ||
+      action.startsWith('PICKLIST')) {
+    return _AuditCategory.stock;
+  }
+  if (action.startsWith('CASH_') ||
+      action.startsWith('CREDIT_') ||
+      action.startsWith('SHIFT_') ||
+      action.startsWith('SHIFT_')) {
+    return _AuditCategory.money;
+  }
+  if (action.startsWith('USER_') ||
+      action.startsWith('OWNER_') ||
+      action.startsWith('LOGIN_') ||
+      action.startsWith('PASSWORD_') ||
+      action == 'DEMO_USER_SEEDED') {
+    return _AuditCategory.users;
+  }
+  return _AuditCategory.settings;
+}
+
+/// J1: old rows carry raw ids; show `#` + the first 6 characters upper-case.
+final _auditUuid = RegExp(
+  '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
+  caseSensitive: false,
+);
+
+String _scrubAuditIds(String text) => text.replaceAllMapped(
+  _auditUuid,
+  (m) => '#${m.group(0)!.substring(0, 6).toUpperCase()}',
+);
+
+/// Plain-language description of an existing audit action code plus its
+/// recorded details. No new logging, only a readable presentation. When the
+/// details already start with a capital-letter sentence, show them only (no
+/// repeated action prefix).
+String _plainAction(String action, String details) {
+  final trimmed = details.trim();
+  if (trimmed.isNotEmpty && RegExp(r'^[A-Z][a-z]').hasMatch(trimmed)) {
+    return _scrubAuditIds(trimmed);
+  }
+  return _scrubAuditIds(_plainActionLegacy(action, trimmed));
+}
+
+String _plainActionLegacy(String action, String details) {
+  final suffix = details.trim().isEmpty ? '' : ' ${details.trim()}';
+  switch (action) {
+    case 'SALE_COMPLETED':
+      return 'Completed sale$suffix';
+    case 'SALE_EDITED':
+      return 'Edited sale$suffix';
+    case 'SALE_RETURN':
+      return 'Returned items$suffix';
+    case 'VOID_CASH_REQUEST':
+      return 'Asked to void a cash entry$suffix';
+    case 'VOID_CASH_APPROVED':
+      return 'Approved cash entry void$suffix';
+    case 'VOID_CASH_REJECTED':
+      return 'Rejected cash entry void$suffix';
+    case 'BULK_ORDER_CREATED':
+      return 'Saved faktur$suffix';
+    case 'BULK_ORDER_CHECKED':
+      return 'Checked faktur$suffix';
+    case 'BULK_ORDER_EDITED':
+      return 'Edited faktur$suffix';
+    case 'BULK_ORDER_PAID_STEP':
+      return 'Marked faktur paid$suffix';
+    case 'BULK_ORDER_CANCELLED':
+      return 'Cancelled faktur lines$suffix';
+    case 'PICKUP_RECORDED':
+      return 'Handed over goods$suffix';
+    case 'PICKUP_CANCEL':
+      return 'Cancelled waiting goods$suffix';
+    case 'PICKUP_SWAP':
+      return 'Swapped waiting goods$suffix';
+    case 'PICKUP_TO_WAREHOUSE':
+      return 'Sent goods to warehouse$suffix';
+    case 'BULK_ORDER_PAID':
+      return 'Marked faktur paid$suffix';
+    case 'BULK_ORDER_RELEASED':
+      return 'Released faktur to workers$suffix';
+    case 'BULK_ORDER_TAKE':
+      return 'Workers took items$suffix';
+    case 'SALE_VOIDED':
+      return 'Voided sale$suffix';
+    case 'VOID_REQUESTED':
+      return 'Requested void$suffix';
+    case 'VOID_REQUEST_APPROVED':
+      return 'Approved void$suffix';
+    case 'VOID_REQUEST_REJECTED':
+      return 'Rejected void$suffix';
+    case 'VOIDED_SALE_PICKLIST_RETURN':
+      return 'Returned picklist stock$suffix';
+    case 'STOCK_ADJUSTMENT':
+      return 'Adjusted stock$suffix';
+    case 'STOCK_TRANSFER':
+      return 'Transferred stock$suffix';
+    case 'STOCK_UNIT_RESCALE':
+      return 'Rescaled stock$suffix';
+    case 'STOCKTAKE_CONFIRMED':
+      return 'Confirmed stocktake$suffix';
+    case 'STOCKTAKE_CANCELLED':
+      return 'Cancelled stocktake$suffix';
+    case 'CASH_MOVEMENT_ADDED':
+      return 'Recorded cash movement$suffix';
+    case 'CREDIT_REPAYMENT':
+      return 'Recorded credit repayment$suffix';
+    case 'CREDIT_REFUND':
+      return 'Refunded credit$suffix';
+    case 'SHIFT_OPENED':
+      return 'Opened shift$suffix';
+    case 'SHIFT_CLOSED':
+      return 'Closed shift$suffix';
+    case 'USER_CREATED':
+      return 'Created user$suffix';
+    case 'USER_ACTIVATED':
+      return 'Activated user$suffix';
+    case 'USER_DEACTIVATED':
+      return 'Deactivated user$suffix';
+    case 'USER_DELETED':
+      return 'Deleted user$suffix';
+    case 'USER_PERMISSIONS_SET':
+      return 'Changed permissions$suffix';
+    case 'USER_PHONE_CHANGED':
+      return 'Changed phone number$suffix';
+    case 'PASSWORD_CHANGED':
+      return 'Changed password$suffix';
+    case 'PASSWORD_RESET':
+      return 'Reset password$suffix';
+    case 'OWNER_CREATED':
+      return 'Created owner account$suffix';
+    case 'LOGIN_SUCCEEDED':
+      return 'Signed in$suffix';
+    case 'LOGIN_FAILED':
+      return 'Failed sign-in$suffix';
+    default:
+      final words = action
+          .split('_')
+          .where((word) => word.isNotEmpty)
+          .map((word) => word[0] + word.substring(1).toLowerCase())
+          .join(' ');
+      return '${words.isEmpty ? 'Event' : words}$suffix';
+  }
 }
 
 class _AuditLogScreenState extends State<AuditLogScreen> {
-  List<_AuditDay> _days = [];
+  List<Map<String, dynamic>> _logs = const [];
   bool _isLoading = true;
+  String? _error;
+  final PeriodController _period = PeriodController(
+    preset: DataPeriodPreset.thisWeek,
+  );
 
   @override
   void initState() {
     super.initState();
+    _period.addListener(_onPeriod);
     _loadLogs();
   }
 
+  void _onPeriod() => setState(() {});
+
+  @override
+  void dispose() {
+    _period.removeListener(_onPeriod);
+    _period.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadLogs() async {
-    setState(() => _isLoading = true);
-    final logs = await widget.saleRepository.getAuditLogs(
-      userId: widget.currentUser.id,
-    );
-    // Bucketed on the Addis Ababa clock so a day's card and its rows'
-    // displayed times always agree (display-side only — stored timestamps
-    // and queries are untouched).
-    final buckets = <DateTime, List<Map<String, dynamic>>>{};
-    for (final log in logs) {
-      final t = toAddisAbabaTime(DateTime.parse(log['created_at'] as String));
-      (buckets[DateTime(t.year, t.month, t.day)] ??= []).add(log);
-    }
-    final keys = buckets.keys.toList()..sort((a, b) => b.compareTo(a));
-    if (!mounted) return;
     setState(() {
-      _days = [for (final k in keys) _AuditDay(k, buckets[k]!)];
-      _isLoading = false;
+      _isLoading = _logs.isEmpty;
+      _error = null;
     });
-  }
-
-  void _openDay(_AuditDay group) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => AuditDayScreen(day: group.day, logs: group.logs),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_isLoading) return const Center(child: CircularProgressIndicator());
-
-    return Scaffold(
-      backgroundColor: AppDesign.bg,
-      body: AppBackground(
-        child: RefreshIndicator(
-          onRefresh: _loadLogs,
-          child: CustomScrollView(
-            slivers: [
-              IosLargeTitle.sliver(
-                context,
-                title: 'Audit Logs',
-                actions: [
-                  IconButton(
-                    icon: const Icon(CupertinoIcons.arrow_clockwise),
-                    onPressed: _loadLogs,
-                  ),
-                ],
-              ),
-              if (_days.isEmpty)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: Text(
-                      'No audit entries yet.',
-                      style: TextStyle(color: AppDesign.textLo),
-                    ),
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate((context, index) {
-                      final group = _days[index];
-                      return FadeSlideIn(
-                        delay: Duration(milliseconds: index.clamp(0, 8) * 30),
-                        child: _AuditDayCard(
-                          group: group,
-                          isFirst: index == 0,
-                          isLast: index == _days.length - 1,
-                          onTap: () => _openDay(group),
-                        ),
-                      );
-                    }, childCount: _days.length),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Level 1 row: the day and how many events it holds.
-class _AuditDayCard extends StatelessWidget {
-  final _AuditDay group;
-  final bool isFirst;
-  final bool isLast;
-  final VoidCallback onTap;
-
-  const _AuditDayCard({
-    required this.group,
-    required this.onTap,
-    this.isFirst = false,
-    this.isLast = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final count = group.logs.length;
-    return Pressable(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: AppDesign.card,
-          borderRadius: BorderRadius.vertical(
-            top: isFirst
-                ? const Radius.circular(AppDesign.radiusGrouped)
-                : Radius.zero,
-            bottom: isLast
-                ? const Radius.circular(AppDesign.radiusGrouped)
-                : Radius.zero,
-          ),
-          border: isLast
-              ? null
-              : Border(bottom: BorderSide(color: AppDesign.stroke, width: 0.5)),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                SalesByDayScreen.formatDay(group.day),
-                style: TextStyle(
-                  color: AppDesign.textHi,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: -0.2,
-                ),
-              ),
-            ),
-            Text(
-              '$count event${count == 1 ? '' : 's'}',
-              style: TextStyle(
-                color: AppDesign.textLo,
-                fontSize: 13,
-                fontWeight: FontWeight.w400,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              CupertinoIcons.chevron_right,
-              color: AppDesign.textFaint,
-              size: 18,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Level 2: everything logged on the tapped day, newest first.
-class AuditDayScreen extends StatelessWidget {
-  final DateTime day;
-  final List<Map<String, dynamic>> logs;
-
-  const AuditDayScreen({super.key, required this.day, required this.logs});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppDesign.bg,
-      appBar: AppBar(title: Text(SalesByDayScreen.formatDay(day))),
-      body: AppBackground(
-        child: ListView.builder(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          itemCount: logs.length,
-          itemBuilder: (context, index) => FadeSlideIn(
-            delay: Duration(milliseconds: index.clamp(0, 12) * 20),
-            duration: const Duration(milliseconds: 280),
-            child: _AuditEntryRow(log: logs[index]),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// One compact entry line: icon · ACTION by user · time · details.
-class _AuditEntryRow extends StatelessWidget {
-  final Map<String, dynamic> log;
-
-  const _AuditEntryRow({required this.log});
-
-  @override
-  Widget build(BuildContext context) {
-    final action = log['action'] as String;
-    final username = log['username'] as String? ?? 'System';
-    final details = log['details'] as String? ?? '';
-    final date = DateTime.parse(log['created_at'] as String);
-
-    Color iconColor = AppDesign.accent;
-    IconData icon = CupertinoIcons.info;
-
-    if (action == 'SALE_VOIDED') {
-      iconColor = AppDesign.danger;
-      icon = CupertinoIcons.xmark_circle;
-    } else if (action == 'SALE_COMPLETED') {
-      iconColor = AppDesign.success;
-      icon = CupertinoIcons.checkmark_circle_fill;
+    try {
+      final logs = await widget.saleRepository.getAuditLogs(
+        userId: widget.currentUser.id,
+        limit: _auditLimit,
+      );
+      if (!mounted) return;
+      setState(() {
+        _logs = logs;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = friendlyError(e);
+      });
     }
+  }
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
-      child: GlassCard(
-        padding: EdgeInsets.zero,
-        child: ListTile(
-          dense: true,
-          visualDensity: VisualDensity.compact,
-          leading: IconChip(icon: icon, size: 28, color: iconColor),
-          title: Text(
-            '$action by $username',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          // Day lives in the screen's app bar — the row only carries the
-          // time and the details on one compact ellipsized line.
-          subtitle: Text(
-            '${formatAddisTime(date)}  ·  $details',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+  List<HistoryEntry> _entries() {
+    final range = _period.range;
+    final result = <HistoryEntry>[];
+    for (final (i, log) in _logs.indexed) {
+      final parsed = DateTime.tryParse(log['created_at'] as String? ?? '');
+      if (parsed == null) continue;
+      final time = toAddisAbabaTime(parsed);
+      final day = DateTime(time.year, time.month, time.day);
+      if (day.isBefore(range.start) || !day.isBefore(range.end)) continue;
+      final action = log['action'] as String? ?? '';
+      final details = log['details'] as String? ?? '';
+      final user = log['username'] as String? ?? 'System';
+      final text = _plainAction(action, details);
+      final (label, tone) = _chipFor(action);
+      result.add(
+        HistoryEntry(
+          id: '$i',
+          partyName: user,
+          partyInitial: user.isEmpty ? '?' : user.characters.first.toUpperCase(),
+          partySub: '',
+          docNo: '',
+          time: time,
+          day: day,
+          lines: [HistoryLine(label: text, qtyText: '')],
+          chips: [StatusChipData(label, tone: tone)],
+          filterKeys: {_categoryFor(action).name},
+          searchText: '$text $action $details $user'.toLowerCase(),
         ),
+      );
+    }
+    return result;
+  }
+
+  Future<void> _open(HistoryEntry entry) => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => HistoryPreviewScaffold(
+        title: 'Audit log',
+        chips: entry.chips,
+        details: [
+          HistoryDetail('User', entry.partyName),
+          HistoryDetail('Date', _time(_logs[int.parse(entry.id)])),
+        ],
+        tabs: [
+          HistoryTab(
+            'Details',
+            (_) => KitCard(
+              child: SelectableText(
+                entry.lines.single.label,
+                style: TextStyle(color: AppDesign.textStrong, fontSize: 14),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: 'Audit logs',
+        showBack: Navigator.of(context).canPop(),
+        actions: [
+          PeriodButton(controller: _period),
+          MoreMenu(items: [MoreMenuItem(label: 'Refresh', onTap: _loadLogs)]),
+        ],
+      ),
+      body: AppBackground(
+        child: _isLoading
+            ? const Center(child: CupertinoActivityIndicator())
+            : _error != null && _logs.isEmpty
+            ? Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _error!,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppDesign.danger),
+                    ),
+                    TextButton(
+                      onPressed: _loadLogs,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              )
+            : HistoryDayLayout(
+                entries: _entries(),
+                filters: _auditFilters,
+                summarize: (entries) => HistorySummary([
+                  HistorySummaryItem(
+                    plural(entries.length, 'entry', 'entries'),
+                    '',
+                  ),
+                ]),
+                onOpen: _open,
+                emptyText: 'No audit entries in this period',
+                onRefresh: _loadLogs,
+              ),
       ),
     );
   }
+
+  static String _time(Map<String, dynamic> log) {
+    final parsed = DateTime.tryParse(log['created_at'] as String? ?? '');
+    if (parsed == null) return '—';
+    return formatAddisDateTime(parsed);
+  }
 }
+
+/// Action chip: SALE green, SALE EDITED amber, VOID red, DEBIT red,
+/// CREDIT green, STOCK grey, FAKTUR blue, USER purple.
+(String, StatusTone) _chipFor(String a) {
+  if (a.contains('VOID')) return ('VOID', StatusTone.red);
+  if (a == 'SALE_EDITED' || a.startsWith('SALE_EDIT') || a == 'SALE_RETURN') {
+    return ('SALE EDITED', StatusTone.amber);
+  }
+  if (a.startsWith('SALE_')) return ('SALE', StatusTone.green);
+  if (a.startsWith('BULK_ORDER')) return ('FAKTUR', StatusTone.blue);
+  if (a.startsWith('PICKUP') || a.startsWith('COLLECT')) {
+    return ('PICKUP', StatusTone.blue);
+  }
+  if (a.startsWith('CASH_')) {
+    final debit = a.contains('OUT') || a.contains('DEBIT') ||
+        a.contains('WITHDRAW');
+    return debit ? ('DEBIT', StatusTone.red) : ('CREDIT', StatusTone.green);
+  }
+  if (a.startsWith('CREDIT_')) return ('CREDIT', StatusTone.green);
+  if (a.startsWith('SHIFT_')) {
+    return ('MONEY', StatusTone.green);
+  }
+  if (a.startsWith('STOCK') ||
+      a.startsWith('DIRECT_PURCHASE') ||
+      a.startsWith('PICKLIST') ||
+      a.startsWith('PRODUCT')) {
+    return ('STOCK', StatusTone.grey);
+  }
+  if (_categoryFor(a) == _AuditCategory.users) {
+    return ('USER', StatusTone.purple);
+  }
+  return ('SETTINGS', StatusTone.grey);
+}
+

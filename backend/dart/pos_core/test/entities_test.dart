@@ -529,10 +529,10 @@ void main() {
         role: 'CASHIER',
         permissions: const ['pos', 'register'],
       );
-      expect(owner.can('finance'), isTrue);
+      expect(owner.can('reports'), isTrue);
       expect(owner.can('anything'), isTrue);
       expect(cashier.can('pos'), isTrue);
-      expect(cashier.can('finance'), isFalse);
+      expect(cashier.can('reports'), isFalse);
     });
 
     test('decodePermissions tolerates list, JSON string, and null', () {
@@ -561,47 +561,6 @@ void main() {
       expect(restored.username, '0912345678');
       expect(restored.permissions, ['pos']);
       expect(restored.isDemo, isTrue);
-    });
-  });
-
-  group('FinanceCategory', () {
-    test('isDeleted reflects deletedAt', () {
-      final active = FinanceCategory(
-        id: 'c',
-        name: 'Abebe',
-        createdAt: DateTime(2026),
-        updatedAt: DateTime(2026),
-      );
-      final deleted = FinanceCategory(
-        id: 'c2',
-        name: 'Kebede',
-        createdAt: DateTime(2026),
-        updatedAt: DateTime(2026),
-        deletedAt: DateTime(2026, 11),
-      );
-      expect(active.isDeleted, isFalse);
-      expect(deleted.isDeleted, isTrue);
-    });
-  });
-
-  group('FinanceEntry', () {
-    test('status helpers and cash detection', () {
-      FinanceEntry entry(String status, String? method) => FinanceEntry(
-        id: 'e',
-        categoryId: 'c',
-        source: 'Bank',
-        amountMinorUnits: 50000,
-        status: status,
-        entryDate: DateTime(2026),
-        createdAt: DateTime(2026),
-        createdBy: 'u',
-        updatedAt: DateTime(2026),
-        paymentMethod: method,
-      );
-      expect(entry(FinanceEntry.statusCompleted, 'CASH').isCompleted, isTrue);
-      expect(entry(FinanceEntry.statusDeleted, null).isDeleted, isTrue);
-      expect(entry(FinanceEntry.statusPending, 'CASH').isCash, isTrue);
-      expect(entry(FinanceEntry.statusPending, 'BANK').isCash, isFalse);
     });
   });
 
@@ -653,6 +612,33 @@ void main() {
       expect(c.name, 'Abebe');
       expect(c.phone, '0912345678');
       expect(c.createdAt, isNotNull);
+    });
+  });
+
+  group('PosCustomer', () {
+    PosCustomer customer(int? no) => PosCustomer(
+      id: 'c1',
+      name: 'Abebe',
+      customerNo: no,
+      createdAt: DateTime.utc(2026),
+    );
+
+    test('numberLabel pads to 4 digits and grows above 9999', () {
+      expect(customer(null).numberLabel, '—'); // Round 4: A15
+      expect(customer(1).numberLabel, 'C-0001');
+      expect(customer(5).numberLabel, 'C-0005');
+      expect(customer(9999).numberLabel, 'C-9999');
+      expect(customer(12345).numberLabel, 'C-12345');
+    });
+
+    test('number search accepts label, padded digits and plain digits', () {
+      final c = customer(5);
+      expect(c.matchesNumberQuery('C-0005'), isTrue);
+      expect(c.matchesNumberQuery('c-0005'), isTrue);
+      expect(c.matchesNumberQuery('0005'), isTrue);
+      expect(c.matchesNumberQuery('5'), isTrue);
+      expect(c.matchesNumberQuery('6'), isFalse);
+      expect(customer(null).matchesNumberQuery('—'), isTrue); // Round 4: A15
     });
   });
 

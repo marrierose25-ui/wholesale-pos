@@ -1,0 +1,932 @@
+import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
+
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/pos_core.dart';
+
+import '../sync/sync_outbox.dart';
+import 'feature_gate.dart';
+import 'sqflite_sale_repository.dart';
+import 'stock_posting.dart';
+
+/// SQLite implementation of the F1 collect-later ledger.
+///
+/// Every write runs append-only: a correction is another PICKUP/CANCEL row.
+/// Stock already left the till at sale time, so a PICKUP moves no stock; a
+/// CANCEL posts an ADJUSTMENT_IN at the line's frozen cost and refunds the
+/// customer by the method the owner chose.
+class SqflitePickupRepository implements PickupRepository {
+  static const _uuid = Uuid();
+  final Database _db;
+  final StockPosting _posting = StockPosting();
+
+  SqflitePickupRepository(this._db);
+
+  Future<void> _requireOwner(DatabaseExecutor txn, String userId) async {
+    final rows = await txn.query(
+      'users',
+      columns: ['role', 'is_active'],
+      where: 'id = ? AND deleted_at IS NULL',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (rows.isEmpty ||
+        rows.first['role'] != 'OWNER' ||
+        rows.first['is_active'] != 1) {
+      throw Exception('Only an active owner can do this.');
+    }
+  }
+
+  /// The caller's own open shift. Never somebody else's: a cash refund comes
+  /// out of the drawer the caller is responsible for.
+  Future<Map<String, Object?>> _callerOpenShift(
+    DatabaseExecutor txn,
+    String userId,
+  ) async {
+    final rows = await txn.query(
+      'shifts',
+      where: "cashier_id = ? AND status = 'OPEN'",
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw Exception('Open a shift first: the refund comes from the drawer.');
+    }
+    return rows.first;
+  }
+
+  int _int(Object? value) => (value as num?)?.toInt() ?? 0;
+
+  Future<Map<String, int>> _pickupTotals(
+    DatabaseExecutor txn,
+    String saleId,
+  ) async {
+    final rows = await txn.rawQuery(
+      '''
+      SELECT sale_item_id, kind, SUM(quantity_milliunits) AS qty
+      FROM sale_pickups WHERE sale_id = ? GROUP BY sale_item_id, kind
+      ''',
+      [saleId],
+    );
+    final totals = <String, int>{};
+    for (final row in rows) {
+      final key = '${row['sale_item_id']}:${row['kind']}';
+      totals[key] = _int(row['qty']);
+    }
+    return totals;
+  }
+
+  Future<int> _atWarehouseMilliunits(
+    DatabaseExecutor txn,
+    String saleItemId,
+  ) async {
+    final rows = await txn.rawQuery(
+      '''
+      SELECT COALESCE(SUM(pi.pickup_milliunits - CASE WHEN pi.taken_qty >= pi.requested_qty THEN pi.pickup_milliunits ELSE pi.pickup_milliunits * pi.taken_qty / pi.requested_qty END), 0) AS qty
+      FROM picklist_items pi JOIN picklists p ON p.id = pi.picklist_id
+      WHERE pi.sale_item_id = ? AND pi.deleted_at IS NULL AND p.deleted_at IS NULL AND pi.pickup_milliunits > 0 AND pi.requested_qty > 0
+      ''',
+      [saleItemId],
+    );
+    return _int(rows.first['qty']);
+  }
+
+  /// R3-G4: takes [extra] milliunits out of the untaken warehouse picklist
+  /// lines for [saleItemId] inside the caller's transaction, so cancelling
+  /// (or swapping) quantity already sent to the warehouse reduces that
+  /// picklist line atomically with the CANCEL row. A line that reaches zero
+  /// is tombstoned; both the line and its header are re-enqueued for sync.
+  Future<void> _releaseAtWarehouse(
+    DatabaseExecutor txn,
+    String saleItemId,
+    int extra,
+    DateTime now,
+  ) async {
+    if (extra <= 0) return;
+    final rows = await txn.rawQuery(
+      '''
+      SELECT pi.id, pi.picklist_id, pi.pickup_milliunits
+      FROM picklist_items pi
+      JOIN picklists p ON p.id = pi.picklist_id
+      WHERE pi.sale_item_id = ? AND pi.deleted_at IS NULL
+        AND p.deleted_at IS NULL AND pi.taken_qty = 0
+        AND pi.pickup_milliunits IS NOT NULL AND pi.pickup_milliunits > 0
+      ORDER BY pi.updated_at ASC, pi.id ASC
+      ''',
+      [saleItemId],
+    );
+    var left = extra;
+    final nowText = now.toIso8601String();
+    for (final row in rows) {
+      if (left <= 0) break;
+      final id = row['id'] as String;
+      final picklistId = row['picklist_id'] as String;
+      final have = _int(row['pickup_milliunits']);
+      final take = have < left ? have : left;
+      final remain = have - take;
+      await txn.update(
+        'picklist_items',
+        {
+          'pickup_milliunits': remain,
+          if (remain == 0) 'deleted_at': nowText,
+          'updated_at': nowText,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      final updated = await txn.query(
+        'picklist_items',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (updated.isNotEmpty) {
+        await SyncOutbox.upsertRow(
+          txn,
+          entityType: SyncEntities.picklistItem,
+          entityId: id,
+          row: updated.first,
+        );
+      }
+      await txn.update(
+        'picklists',
+        {'updated_at': nowText},
+        where: 'id = ?',
+        whereArgs: [picklistId],
+      );
+      final header = await txn.query(
+        'picklists',
+        where: 'id = ?',
+        whereArgs: [picklistId],
+        limit: 1,
+      );
+      if (header.isNotEmpty) {
+        await SyncOutbox.upsertRow(
+          txn,
+          entityType: SyncEntities.picklist,
+          entityId: picklistId,
+          row: header.first,
+        );
+      }
+      left -= take;
+    }
+    if (left > 0) {
+      throw Exception('Cancellation exceeds the waiting quantity.');
+    }
+  }
+
+  @override
+  Future<List<WaitingPickupOrder>> listWaiting({String? search}) =>
+      _loadOrders(search: search, done: false);
+
+  @override
+  Future<List<WaitingPickupOrder>> listDone({String? search, DateTime? from}) =>
+      _loadOrders(search: search, done: true, from: from);
+
+  /// Shared loader behind [listWaiting] and [listDone] (Round 4 F2). Waiting
+  /// keeps only sales with at least one line still waiting; Done keeps the
+  /// fully resolved collect-later sales since [from] (default: the last 30
+  /// days) and reports every
+  /// line's final split.
+  Future<List<WaitingPickupOrder>> _loadOrders({
+    String? search,
+    required bool done,
+    DateTime? from,
+  }) async {
+    final term = search?.trim().toLowerCase() ?? '';
+    final cutoff = from ?? DateTime.now().subtract(const Duration(days: 30));
+    final sales = await _db.query(
+      'sales',
+      where: "collect_later = 1 AND status = 'COMPLETED'",
+      orderBy: 'created_at DESC',
+    );
+    final result = <WaitingPickupOrder>[];
+    for (final sale in sales) {
+      final saleId = sale['id'] as String;
+      final customer = (sale['customer_name'] as String?)?.trim();
+      final receipt = sale['receipt_number'] as String;
+      if (term.isNotEmpty &&
+          !(customer ?? '').toLowerCase().contains(term) &&
+          !receipt.toLowerCase().contains(term)) {
+        continue;
+      }
+      if (done) {
+        final created = DateTime.parse(sale['created_at'] as String);
+        if (created.isBefore(cutoff)) continue;
+      }
+      String? phone;
+      final customerId = sale['customer_id'] as String?;
+      if (customerId != null && customerId.isNotEmpty) {
+        final customerRows = await _db.query(
+          'pos_customers',
+          columns: ['phone'],
+          where: 'id = ? AND deleted_at IS NULL',
+          whereArgs: [customerId],
+          limit: 1,
+        );
+        phone = (customerRows.firstOrNull?['phone'] as String?)?.trim();
+        if (phone != null && phone.isEmpty) phone = null;
+      }
+      final totals = await _pickupTotals(_db, saleId);
+      final items = await _db.query(
+        'sale_items',
+        where: 'sale_id = ?',
+        whereArgs: [saleId],
+        orderBy: 'rowid ASC',
+      );
+      // Each waiting line carries its revenue after the header-discount
+      // share so the detail screen can preview the exact D-REFUND refund.
+      // DiscountAllocation wants the shares computed over every line in
+      // sale_item_id order — the same order the cancel path uses.
+      final byId = [...items]
+        ..sort((a, b) => (a['id'] as String).compareTo(b['id'] as String));
+      final discountShares = DiscountAllocation.share(
+        lineTotalsMinor: [
+          for (final item in byId) _int(item['line_total_minor_units']),
+        ],
+        discountMinor: _int(sale['discount_minor_units']),
+      );
+      final revenueByItemId = <String, int>{
+        for (var i = 0; i < byId.length; i++)
+          byId[i]['id'] as String:
+              _int(byId[i]['line_total_minor_units']) - discountShares[i],
+      };
+      final lines = <WaitingPickupLine>[];
+      var waitingCount = 0;
+      for (final item in items) {
+        final itemId = item['id'] as String;
+        final ordered = CollectLaterMath.lineOutMilliunits(
+          billingQuantityMilliunits: item['billing_quantity_milliunits'] as int?,
+          unitFactorMilliunits: item['unit_factor_milliunits'] as int?,
+        );
+        final collected = totals['$itemId:PICKUP'] ?? 0;
+        final cancelled = totals['$itemId:CANCEL'] ?? 0;
+        final waiting = CollectLaterMath.waitingMilliunits(
+          lineOutMilliunits: ordered,
+          collectedMilliunits: collected,
+          cancelledMilliunits: cancelled,
+        );
+        if (waiting > 0) waitingCount++;
+        if (done ? waiting > 0 : waiting <= 0) continue;
+        final atWarehouse = waiting <= 0 ? 0 : await _atWarehouseMilliunits(_db, itemId);
+        lines.add(WaitingPickupLine(
+          saleItemId: itemId,
+          productName: item['product_name_snapshot'] as String,
+          orderedMilliunits: ordered,
+          collectedMilliunits: collected,
+          cancelledMilliunits: cancelled,
+          waitingMilliunits: waiting,
+          atWarehouseMilliunits: atWarehouse,
+          unitFactorMilliunits: item['unit_factor_milliunits'] as int?,
+          revenueMinorUnits: revenueByItemId[itemId] ?? 0,
+        ));
+      }
+      // Waiting needs something still open; Done needs nothing left waiting.
+      if (done ? waitingCount > 0 : lines.isEmpty) continue;
+      // F3: the sale's stock store decides the detail screen's default
+      // action — the first non-null stock store across the sale's items.
+      String? saleStoreId;
+      for (final item in items) {
+        final sid = (item['stock_store_id'] as String?)?.trim();
+        if (sid != null && sid.isNotEmpty) {
+          saleStoreId = sid;
+          break;
+        }
+      }
+      var fromWarehouseStore = false;
+      if (saleStoreId != null) {
+        final storeRows = await _db.query(
+          'stores',
+          columns: ['auto_picklist'],
+          where: 'id = ? AND deleted_at IS NULL',
+          whereArgs: [saleStoreId],
+          limit: 1,
+        );
+        fromWarehouseStore = _int(storeRows.firstOrNull?['auto_picklist']) == 1;
+      }
+      result.add(WaitingPickupOrder(
+        saleId: saleId,
+        receiptNumber: receipt,
+        customerName: customer ?? 'Walk-in customer',
+        customerId: customerId,
+        customerPhone: phone,
+        saleStoreId: saleStoreId,
+        saleFromWarehouseStore: fromWarehouseStore,
+        saleDate: DateTime.parse(sale['created_at'] as String),
+        lines: lines,
+        waitingItemCount: done ? 0 : waitingCount,
+      ));
+    }
+    return result;
+  }
+
+  @override
+  Future<List<PickupHistoryRow>> listHistory({required String saleId}) async {
+    final rows = await _db.rawQuery(
+      '''
+      SELECT sp.id, sp.sale_item_id, sp.kind, sp.quantity_milliunits,
+             sp.refund_minor_units, sp.refund_method, sp.created_by,
+             u.username AS actor_name, sp.created_at, sp.note
+      FROM sale_pickups sp
+      LEFT JOIN users u ON u.id = sp.created_by
+      WHERE sp.sale_id = ?
+      ORDER BY sp.created_at ASC, sp.id ASC
+      ''',
+      [saleId],
+    );
+    return [
+      for (final row in rows)
+        PickupHistoryRow(
+          id: row['id'] as String,
+          saleItemId: row['sale_item_id'] as String,
+          kind: row['kind'] as String,
+          quantityMilliunits: _int(row['quantity_milliunits']),
+          refundMinorUnits: _int(row['refund_minor_units']),
+          refundMethod: row['refund_method'] as String?,
+          createdBy: row['created_by'] as String,
+          actorName: row['actor_name'] as String?,
+          createdAt: DateTime.parse(row['created_at'] as String),
+          note: row['note'] as String?,
+        ),
+    ];
+  }
+
+  Future<void> _enqueuePickup(Transaction txn, String pickupId) async {
+    final rows = await txn.query(
+      'sale_pickups',
+      where: 'id = ?',
+      whereArgs: [pickupId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    await SyncOutbox.upsertRow(
+      txn,
+      entityType: SyncEntities.salePickup,
+      entityId: pickupId,
+      row: rows.first,
+    );
+  }
+
+  @override
+  Future<void> recordPickup({
+    required String saleId,
+    required Map<String, int> quantitiesMilliunits,
+    required String userId,
+  }) async {
+    await requireFeature(_db, userId, feature: 'pickups');
+    await _db.transaction((txn) async {
+      final sale = await txn.query(
+        'sales',
+        where: "id = ? AND collect_later = 1 AND status = 'COMPLETED'",
+        whereArgs: [saleId],
+        limit: 1,
+      );
+      if (sale.isEmpty) throw Exception('Waiting sale not found.');
+      final totals = await _pickupTotals(txn, saleId);
+      final items = await txn.query(
+        'sale_items',
+        where: 'sale_id = ?',
+        whereArgs: [saleId],
+      );
+      final byId = {for (final item in items) item['id'] as String: item};
+      final now = DateTime.now();
+      for (final entry in quantitiesMilliunits.entries) {
+        final item = byId[entry.key];
+        if (item == null) throw Exception('Sale line not found.');
+        // The API speaks the line's smallest unit — the same unit
+        // listWaiting reports and sale_pickups stores.
+        final qtySmallest = entry.value;
+        if (qtySmallest <= 0) {
+          throw Exception('Pickup quantity must be positive.');
+        }
+        final ordered = CollectLaterMath.lineOutMilliunits(
+          billingQuantityMilliunits: item['billing_quantity_milliunits'] as int?,
+          unitFactorMilliunits: item['unit_factor_milliunits'] as int?,
+        );
+        final used = (totals['${entry.key}:PICKUP'] ?? 0) +
+            (totals['${entry.key}:CANCEL'] ?? 0);
+        final waiting = CollectLaterMath.waitingMilliunits(
+          lineOutMilliunits: ordered,
+          collectedMilliunits: used,
+          cancelledMilliunits: 0,
+        );
+        final atWarehouse = await _atWarehouseMilliunits(txn, entry.key);
+        final free = waiting - atWarehouse;
+        if (qtySmallest > (free > 0 ? free : 0)) {
+          throw Exception('Pickup exceeds the waiting quantity.');
+        }
+        final pickupId = _uuid.v4();
+        await txn.insert('sale_pickups', SalePickup(
+          id: pickupId,
+          saleId: saleId,
+          saleItemId: entry.key,
+          kind: 'PICKUP',
+          quantityMilliunits: qtySmallest,
+          createdBy: userId,
+          createdAt: now,
+        ).toMap());
+        await _enqueuePickup(txn, pickupId);
+      }
+      await _posting.audit(
+        txn,
+        userId,
+        'PICKUP_RECORDED',
+        'Recorded ${quantitiesMilliunits.length} pickup line(s) for sale $saleId.',
+      );
+    });
+  }
+
+  /// The loan part of one sale: its LOAN tender rows when the split is
+  /// recorded, otherwise the whole total for a legacy LOAN sale.
+  static Future<int> _saleLoanMinorUnits(
+    DatabaseExecutor txn,
+    Map<String, Object?> sale,
+  ) async {
+    final payments = await txn.query(
+      'sale_payments',
+      columns: ['amount_minor_units'],
+      where: "sale_id = ? AND method = 'LOAN'",
+      whereArgs: [sale['id']],
+    );
+    if (payments.isNotEmpty) {
+      return payments.fold<int>(
+        0,
+        (sum, row) => sum + ((row['amount_minor_units'] as num?)?.toInt() ?? 0),
+      );
+    }
+    return sale['payment_method'] == 'LOAN'
+        ? ((sale['total_minor_units'] as num?)?.toInt() ?? 0)
+        : 0;
+  }
+
+  /// What this sale's earlier LOAN CANCEL rows already credited (D-LOAN).
+  Future<int> _loanCancelRefunds(
+    DatabaseExecutor txn,
+    String saleId,
+  ) async {
+    final rows = await txn.rawQuery(
+      "SELECT COALESCE(SUM(refund_minor_units), 0) AS credited "
+      "FROM sale_pickups WHERE sale_id = ? AND kind = 'CANCEL' "
+      "AND refund_method = 'LOAN'",
+      [saleId],
+    );
+    return _int(rows.first['credited']);
+  }
+
+  Future<int> _cancelInTransaction(
+    Transaction txn, {
+    required String saleId,
+    required Map<String, int> cancelMilliunits,
+    required String refundMethod,
+    required String userId,
+    String? note,
+  }) async {
+    await _requireOwner(txn, userId);
+    await requireFeature(txn, userId, feature: 'pickups');
+    if (!{'CASH', 'BANK', 'LOAN'}.contains(refundMethod)) {
+      throw Exception('Invalid refund method.');
+    }
+    final saleRows = await txn.query(
+      'sales',
+      where: "id = ? AND collect_later = 1 AND status = 'COMPLETED'",
+      whereArgs: [saleId],
+      limit: 1,
+    );
+    if (saleRows.isEmpty) throw Exception('Waiting sale not found.');
+    final sale = saleRows.first;
+    final items = await txn.query(
+      'sale_items',
+      where: 'sale_id = ?',
+      whereArgs: [saleId],
+      orderBy: 'id ASC',
+    );
+    if (items.isEmpty) return 0;
+    final discount = _int(sale['discount_minor_units']);
+    final discountShares = DiscountAllocation.share(
+      lineTotalsMinor: [for (final item in items) _int(item['line_total_minor_units'])],
+      discountMinor: discount,
+    );
+    final totals = await _pickupTotals(txn, saleId);
+
+    final selected = <Map<String, dynamic>>[];
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      final itemId = item['id'] as String;
+      final billedQty = cancelMilliunits[itemId] ?? 0;
+      if (billedQty <= 0) continue;
+      // The API speaks the line's smallest unit — the same unit listWaiting
+      // reports and sale_pickups stores.
+      final qty = billedQty;
+      if (qty <= 0) continue;
+      final ordered = CollectLaterMath.lineOutMilliunits(
+        billingQuantityMilliunits: item['billing_quantity_milliunits'] as int?,
+        unitFactorMilliunits: item['unit_factor_milliunits'] as int?,
+      );
+      final used = (totals['$itemId:PICKUP'] ?? 0) +
+          (totals['$itemId:CANCEL'] ?? 0);
+      final waiting = CollectLaterMath.waitingMilliunits(
+        lineOutMilliunits: ordered,
+        collectedMilliunits: used,
+        cancelledMilliunits: 0,
+      );
+      final atWarehouse = await _atWarehouseMilliunits(txn, itemId);
+      final free = waiting - atWarehouse;
+      // R3-G4: the dialog allows up to the whole waiting quantity. Anything
+      // above the free part is taken out of the untaken warehouse list.
+      if (qty > waiting) {
+        throw Exception('Cancellation exceeds the waiting quantity.');
+      }
+      final freeQty = free > 0 ? free : 0;
+      final fromWarehouse = qty > freeQty ? qty - freeQty : 0;
+      final revenue = _int(item['line_total_minor_units']) - discountShares[i];
+      selected.add({
+        'item': item,
+        'itemId': itemId,
+        'qty': qty,
+        'revenue': revenue,
+        'ordered': ordered,
+        'fromWarehouse': fromWarehouse,
+      });
+    }
+    if (selected.isEmpty) return 0;
+
+    // D-REFUND: refund_minor_units always equals the cancelled quantity's
+    // revenue share — no clamping. The shares are exact rationals split by
+    // largest remainder across the lines of this one call.
+    final shares = CollectLaterMath.cancelRefundShares([
+      for (final row in selected)
+        (
+          revenueMinor: row['revenue'] as int,
+          qtyMilliunits: row['qty'] as int,
+          orderedMilliunits: row['ordered'] as int,
+        ),
+    ]);
+    for (var i = 0; i < selected.length; i++) {
+      selected[i]['refund'] = shares[i];
+    }
+    final totalRefund = shares.fold<int>(0, (a, b) => a + b);
+
+    // The drawer/bank/debt leg is validated BEFORE any row is written, so a
+    // refused method leaves nothing behind (the transaction would roll back
+    // anyway, but failing fast keeps the error message precise).
+    String? refundShiftId;
+    if (refundMethod == 'CASH') {
+      final shift = await _callerOpenShift(txn, userId);
+      refundShiftId = shift['id'] as String;
+    } else if (refundMethod == 'BANK') {
+      // A bank refund is recorded against the shift that collected the sale's
+      // bank tender, so the shift's bank takings net out.
+      refundShiftId = sale['shift_id'] as String?;
+    } else {
+      // D-LOAN: a LOAN cancel credits the customer's debt — it pays nothing
+      // back and writes no credit_repayments row. It is refused when the
+      // credit would exceed what this sale's loan can carry or what the
+      // customer still owes; the owner is told to use CASH or BANK for the
+      // rest. share == refunded always, so the whole call is refused.
+      final customerId = sale['customer_id'] as String?;
+      if (customerId == null || customerId.isEmpty) {
+        throw Exception('A loan refund needs the sale customer.');
+      }
+      final saleLoan = await _saleLoanMinorUnits(txn, sale);
+      final earlierCancels = await _loanCancelRefunds(txn, saleId);
+      final loanHeadroom = saleLoan - earlierCancels;
+      if (totalRefund > loanHeadroom) {
+        throw Exception(
+          'The loan tender on this sale cannot cover the refund. '
+          'Cancel with CASH or BANK instead.',
+        );
+      }
+      final outstanding =
+          await SqfliteSaleRepository.customerOutstandingMinorUnits(
+        txn,
+        customerId,
+      );
+      if (totalRefund > outstanding) {
+        throw Exception(
+          'The customer owes less than the refund. '
+          'Cancel with CASH or BANK instead.',
+        );
+      }
+    }
+
+    final now = DateTime.now();
+    final operationId = _uuid.v4();
+    final firstCancelId = _uuid.v4();
+    var seq = 0;
+    String? operationStoreId;
+    // The operation header must exist before its movements (foreign key).
+    final firstItemId = selected.first['itemId'] as String;
+    final firstDeduction = await txn.query(
+      'stock_movements',
+      columns: ['store_id'],
+      where: "sale_id = ? AND sale_item_id = ? AND kind = 'SALE_DEDUCTION'",
+      whereArgs: [saleId, firstItemId],
+      limit: 1,
+    );
+    if (firstDeduction.isNotEmpty) {
+      operationStoreId = firstDeduction.first['store_id'] as String;
+      await txn.insert('stock_operations', {
+        'id': operationId,
+        'kind': 'ADJUSTMENT',
+        'status': 'POSTED',
+        'store_id': operationStoreId,
+        'notes': 'PICKUP_CANCEL',
+        'created_by': userId,
+        'created_at': now.toIso8601String(),
+        'posted_at': now.toIso8601String(),
+        'source_kind': 'PICKUP_CANCEL',
+        'source_id': firstCancelId,
+      });
+    }
+    for (final row in selected) {
+      final item = row['item'] as Map<String, Object?>;
+      final itemId = row['itemId'] as String;
+      final qty = row['qty'] as int;
+      final refund = row['refund'] as int;
+      final pickupId = seq == 0 ? firstCancelId : _uuid.v4();
+      await txn.insert('sale_pickups', SalePickup(
+        id: pickupId,
+        saleId: saleId,
+        saleItemId: itemId,
+        kind: 'CANCEL',
+        quantityMilliunits: qty,
+        refundMinorUnits: refund,
+        refundMethod: refundMethod,
+        shiftId: refundShiftId,
+        createdBy: userId,
+        createdAt: now,
+        note: note,
+      ).toMap());
+      await _enqueuePickup(txn, pickupId);
+      await _releaseAtWarehouse(
+        txn,
+        itemId,
+        row['fromWarehouse'] as int,
+        now,
+      );
+
+      // D-STOCK: only a CANCEL moves stock — an ADJUSTMENT_IN at the line's
+      // frozen cost. PICKUP_CANCEL is never stock loss in the Task 2.1
+      // reports.
+      final deductions = await txn.query(
+        'stock_movements',
+        columns: ['store_id'],
+        where: "sale_id = ? AND sale_item_id = ? AND kind = 'SALE_DEDUCTION'",
+        whereArgs: [saleId, itemId],
+        limit: 1,
+      );
+      if (deductions.isEmpty) continue;
+      final storeId = deductions.first['store_id'] as String;
+      operationStoreId ??= storeId;
+      final productId = item['product_id'] as String;
+      final stock = await _posting.stockRow(txn, storeId, productId);
+      await _posting.applyBalanceDelta(
+        txn,
+        stock: stock,
+        deltaMilliunits: qty,
+        kind: 'ADJUSTMENT_IN',
+        quantityMilliunits: qty,
+        operationId: operationId,
+        seq: ++seq,
+        userId: userId,
+        occurredAt: now,
+        saleId: saleId,
+        saleItemId: itemId,
+        inboundUnitCostMm: (item['unit_cost_mm'] as num?)?.toInt(),
+      );
+    }
+
+    if (operationStoreId != null) {
+      await _posting.enqueueOperation(txn, operationId);
+    }
+
+    await _posting.audit(
+      txn,
+      userId,
+      'PICKUP_CANCEL',
+      'Cancelled ${selected.length} collect-later line(s) for sale $saleId, '
+      'refund ${MoneyUtils.formatBr(totalRefund)} by $refundMethod.',
+    );
+    return totalRefund;
+  }
+
+  @override
+  Future<int> cancelRemainder({
+    required String saleId,
+    required Map<String, int> cancelMilliunits,
+    required String refundMethod,
+    required String userId,
+  }) =>
+      _db.transaction((txn) => _cancelInTransaction(
+        txn,
+        saleId: saleId,
+        cancelMilliunits: cancelMilliunits,
+        refundMethod: refundMethod,
+        userId: userId,
+      ));
+
+  @override
+  Future<SwapResult> swap({
+    required String saleId,
+    required Map<String, int> cancelMilliunits,
+    required Sale newSale,
+    required String userId,
+  }) async {
+    await _requireOwner(_db, userId);
+    if (!newSale.collectLater) {
+      throw Exception('A swap replacement must be collect-later.');
+    }
+    return _db.transaction((txn) async {
+      final old = await txn.query(
+        'sales',
+        where: "id = ? AND collect_later = 1 AND status = 'COMPLETED'",
+        whereArgs: [saleId],
+        limit: 1,
+      );
+      if (old.isEmpty) throw Exception('Waiting sale not found.');
+      if (newSale.customerId != old.first['customer_id'] ||
+          (newSale.customerName ?? '') !=
+              (old.first['customer_name'] as String? ?? '')) {
+        throw Exception('A swap must keep the same customer.');
+      }
+      final shift = await _callerOpenShift(txn, userId);
+      if (newSale.shiftId != shift['id']) {
+        throw Exception('A swap replacement uses the caller’s open shift.');
+      }
+      final refund = await _cancelInTransaction(
+        txn,
+        saleId: saleId,
+        cancelMilliunits: cancelMilliunits,
+        refundMethod: 'CASH',
+        userId: userId,
+        note: 'SWAP:${newSale.receiptNumber}',
+      );
+      await SqfliteSaleRepository.saveSaleInTransaction(txn, newSale);
+      await _posting.audit(
+        txn,
+        userId,
+        'PICKUP_SWAP',
+        'Swapped ${old.first['receipt_number']} -> '
+        '${newSale.receiptNumber}, refund ${MoneyUtils.formatBr(refund)}.',
+      );
+      return SwapResult(
+        refundMinor: refund,
+        newSaleId: newSale.id,
+        newReceiptNumber: newSale.receiptNumber,
+      );
+    });
+  }
+
+  @override
+  Future<List<PickupWarehouseStore>> listWarehouseStores() async {
+    final rows = await _db.query(
+      'stores',
+      columns: ['id', 'name'],
+      where: 'deleted_at IS NULL AND pos_direct_deduction = 1 '
+          'AND auto_picklist = 1',
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    return [
+      for (final row in rows)
+        PickupWarehouseStore(
+          id: row['id'] as String,
+          name: row['name'] as String,
+        ),
+    ];
+  }
+
+  @override
+  Future<void> sendToWarehouse({
+    required String saleId,
+    required Map<String, int> quantitiesMilliunits,
+    required String warehouseStoreId,
+    required String userId,
+  }) async {
+    await requireFeature(_db, userId, feature: 'pickups');
+    if (quantitiesMilliunits.isEmpty) {
+      throw Exception('Enter a quantity to send.');
+    }
+    await _db.transaction((txn) async {
+      final saleRows = await txn.query(
+        'sales',
+        where: "id = ? AND collect_later = 1 AND status = 'COMPLETED'",
+        whereArgs: [saleId],
+        limit: 1,
+      );
+      if (saleRows.isEmpty) throw Exception('Waiting sale not found.');
+      final sale = saleRows.first;
+      final storeRows = await txn.query(
+        'stores',
+        columns: ['id'],
+        where: 'id = ? AND deleted_at IS NULL '
+            'AND pos_direct_deduction = 1 AND auto_picklist = 1',
+        whereArgs: [warehouseStoreId],
+        limit: 1,
+      );
+      if (storeRows.isEmpty) {
+        throw Exception('Choose a warehouse store.');
+      }
+      final totals = await _pickupTotals(txn, saleId);
+      final itemRows = await txn.query(
+        'sale_items',
+        where: 'sale_id = ?',
+        whereArgs: [saleId],
+      );
+      final byId = {for (final item in itemRows) item['id'] as String: item};
+      final now = DateTime.now();
+      final nowText = now.toIso8601String();
+      final picklistId = _uuid.v4();
+      final pending = <Map<String, Object?>>[];
+      for (final entry in quantitiesMilliunits.entries) {
+        final item = byId[entry.key];
+        if (item == null) throw Exception('Sale line not found.');
+        final qty = entry.value;
+        if (qty <= 0) throw Exception('Send quantity must be positive.');
+        final ordered = CollectLaterMath.lineOutMilliunits(
+          billingQuantityMilliunits:
+              (item['billing_quantity_milliunits'] as num?)?.toInt(),
+          unitFactorMilliunits:
+              (item['unit_factor_milliunits'] as num?)?.toInt(),
+        );
+        final used = (totals[entry.key + ':PICKUP'] ?? 0) +
+            (totals[entry.key + ':CANCEL'] ?? 0);
+        final waiting = CollectLaterMath.waitingMilliunits(
+          lineOutMilliunits: ordered,
+          collectedMilliunits: used,
+          cancelledMilliunits: 0,
+        );
+        final atWarehouse = await _atWarehouseMilliunits(txn, entry.key);
+        final free = waiting - atWarehouse;
+        if (qty > (free > 0 ? free : 0)) {
+          throw Exception('Send exceeds the free waiting quantity.');
+        }
+        final billing = (item['billing_quantity_milliunits'] as num?)?.toInt();
+        var requested = qty;
+        if (billing != null && billing > 0 && ordered > 0) {
+          requested = ((billing * qty + ordered - 1) ~/ ordered + 999) ~/ 1000;
+          if (requested < 1) requested = 1;
+        }
+        final quantityText = item['quantity_text'] as String? ?? '';
+        final unit = quantityText.contains(' ')
+            ? quantityText.substring(quantityText.indexOf(' ') + 1).trim()
+            : null;
+        final price = _int(item['unit_price_snapshot_minor_units']);
+        pending.add({
+          'id': _uuid.v4(),
+          'picklist_id': picklistId,
+          'sale_item_id': entry.key,
+          'product_name': item['product_name_snapshot'] as String,
+          'requested_qty': requested,
+          'taken_qty': 0,
+          'unit': unit,
+          'unit_price_minor_units': price,
+          'line_total_minor_units': price * requested,
+          'pickup_milliunits': qty,
+          'pickup_store_id': warehouseStoreId,
+          'updated_at': nowText,
+          'deleted_at': null,
+        });
+      }
+      if (pending.isEmpty) return;
+      final customer = (sale['customer_name'] as String?)?.trim();
+      await txn.insert('picklists', {
+        'id': picklistId,
+        'customer_name': (customer == null || customer.isEmpty)
+            ? 'Walk-in customer'
+            : customer,
+        'status': Picklist.statusPending,
+        'created_by': userId,
+        'sale_id': saleId,
+        'created_at': nowText,
+        'updated_at': nowText,
+        'deleted_at': null,
+      });
+      await SyncOutbox.upsertRow(
+        txn,
+        entityType: SyncEntities.picklist,
+        entityId: picklistId,
+        row: (await txn.query(
+          'picklists',
+          where: 'id = ?',
+          whereArgs: [picklistId],
+          limit: 1,
+        )).single,
+      );
+      for (final row in pending) {
+        await txn.insert('picklist_items', row);
+        final itemId = row['id'] as String;
+        await SyncOutbox.upsertRow(
+          txn,
+          entityType: SyncEntities.picklistItem,
+          entityId: itemId,
+          row: (await txn.query(
+            'picklist_items',
+            where: 'id = ?',
+            whereArgs: [itemId],
+            limit: 1,
+          )).single,
+        );
+      }
+    });
+  }
+}

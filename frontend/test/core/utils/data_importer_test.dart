@@ -161,9 +161,6 @@ void main() {
       )).single;
       expect(sale['total_minor_units'], 6000);
 
-      // V6 backups simply start with no finance records.
-      expect(await db.query('finance_categories'), isEmpty);
-      expect(await db.query('finance_entries'), isEmpty);
     },
   );
 
@@ -193,37 +190,6 @@ void main() {
     expect(await db.query('sales'), isEmpty);
   });
 
-  test('restores finance tables from a v7 backup', () async {
-    final now = DateTime.now().toIso8601String();
-    final data = buildBackup(version: 7)
-      ..['finance_categories'] = [
-        {'id': 'cat-1', 'name': 'Alem', 'created_at': now, 'updated_at': now},
-      ]
-      ..['finance_entries'] = [
-        {
-          'id': 'entry-1',
-          'category_id': 'cat-1',
-          'source': 'CBE Birr',
-          'amount_minor_units': 500000,
-          'description': null,
-          'status': 'PENDING',
-          'entry_date': now,
-          'created_at': now,
-          'created_by': 'owner-1',
-          'completed_at': null,
-          'completed_by': null,
-          'updated_at': now,
-        },
-      ];
-    final path = await writeBackup(data);
-
-    await DataImporter.importFromJson(db, path, requestingUserId: 'owner-1');
-
-    expect((await db.query('finance_categories')).length, 1);
-    final entry = (await db.query('finance_entries')).single;
-    expect(entry['source'], 'CBE Birr');
-    expect(entry['status'], 'PENDING');
-  });
 
   test(
     'warehouse picklists and tombstones round-trip through export and restore',
@@ -590,7 +556,7 @@ void main() {
       'salt': 'x',
       'role': 'CASHIER',
       'is_active': 1,
-      'permissions': jsonEncode(['pos', 'finance']),
+      'permissions': jsonEncode(['pos']),
       'created_at': now,
     });
 
@@ -603,7 +569,7 @@ void main() {
     final exported = (data['users'] as List).firstWhere(
       (u) => (u as Map)['id'] == 'cashier-1',
     ) as Map<String, dynamic>;
-    expect(exported['permissions'], jsonEncode(['pos', 'finance']));
+    expect(exported['permissions'], jsonEncode(['pos']));
 
     await DataImporter.importFromJson(db, path, requestingUserId: 'owner-1');
 
@@ -612,7 +578,7 @@ void main() {
       where: 'id = ?',
       whereArgs: ['cashier-1'],
     )).single;
-    expect(cashier['permissions'], jsonEncode(['pos', 'finance']));
+    expect(cashier['permissions'], jsonEncode(['pos']));
   });
 
   test(

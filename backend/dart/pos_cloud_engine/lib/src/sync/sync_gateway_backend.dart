@@ -33,7 +33,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
   /// Supplies the per-entry actor grants. The licence authenticates the device;
   /// these delegated credentials say which signed-in users are responsible for
   /// a queued row — one primary grant plus one per actor the payload names
-  /// (a finance entry's creator and completer can differ). Looked up per entry
+  /// (a money entry's creator and completer can differ). Looked up per entry
   /// so an owner's queued edit still resolves after a cashier logs in, and
   /// never stored in the outbox payload itself.
   final SyncGrantProvider? _grantProvider;

@@ -16,7 +16,7 @@ void main() {
       ),
     );
 
-    expect(find.text('License Activation'), findsOneWidget);
+    expect(find.text('Activate this device'), findsOneWidget);
     expect(find.text('Your Device Hardware ID:'), findsOneWidget);
     expect(find.text('license.key not found.'), findsOneWidget);
     expect(find.text('Retry Activation'), findsOneWidget);

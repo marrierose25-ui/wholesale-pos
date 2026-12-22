@@ -38,6 +38,27 @@ class CloudSaleRepository implements SaleRepository {
         'sale': sale.toMap(),
         'items': sale.items.map((item) => item.toMap()).toList(),
         'payments': sale.payments.map((p) => p.toMap()).toList(),
+        // F1: initial take-now quantities ride with create_sale so the sale,
+        // stock deduction and pickup ledger commit in one server transaction.
+        'initial_pickups': sale.collectLater
+            ? [
+                for (final item in sale.items)
+                  if ((item.takeNowBillingMilliunits ??
+                          item.billingQuantityMilliunits ??
+                          0) >
+                      0)
+                    {
+                      'sale_item_id': item.id,
+                      'quantity_milliunits': CollectLaterMath.takeNowMilliunits(
+                        takeNowBillingMilliunits:
+                            item.takeNowBillingMilliunits ??
+                            item.billingQuantityMilliunits ??
+                            0,
+                        unitFactorMilliunits: item.unitFactorMilliunits,
+                      ),
+                    },
+              ]
+            : const [],
       });
     } on CloudApiTimeoutException {
       // The server may have booked the sale before the connection dropped.
@@ -74,6 +95,30 @@ class CloudSaleRepository implements SaleRepository {
     }
   }
 
+  @override
+  Future<void> editSale(SaleEdit edit, {String? userId}) => _api
+      .call('edit_sale', {
+        'sale_id': edit.saleId,
+        'expected_revision': edit.expectedRevision,
+        'kind': edit.kind,
+        'note': ?edit.note,
+        'lines': [
+          for (final line in edit.newLines)
+            {
+              'product_id': line.productId,
+              'unit_index': line.unitIndex,
+              'quantity_milliunits': line.quantityMilliunits,
+              'unit_price_minor_units': line.unitPriceMinorUnits,
+            },
+        ],
+        'payments': {
+          'cash': edit.newPayments.cash,
+          'bank': edit.newPayments.bank,
+          'loan': edit.newPayments.loan,
+        },
+      })
+      .then((_) {});
+
   Future<bool> _saleWasRecorded(String saleId) async {
     try {
       final json = await _api.call('get_sale', {'sale_id': saleId});
@@ -94,6 +139,22 @@ class CloudSaleRepository implements SaleRepository {
   Future<String> nextReceiptNumber({String? userId}) async {
     final json = await _api.call('next_receipt_number');
     return json['receipt_number'] as String;
+  }
+
+  /// R3: needs the pos-api `get_sale_revisions` action (tenant-scoped read
+  /// of `sale_revisions` joined to `users.username AS edited_by_name`).
+  @override
+  Future<List<SaleRevision>> getSaleRevisions(
+    String saleId, {
+    String? userId,
+  }) async {
+    final json = await _api.call('get_sale_revisions', {'sale_id': saleId});
+    final rows = json['revisions'];
+    if (rows is! List) return const [];
+    return rows
+        .whereType<Map<String, dynamic>>()
+        .map(SaleRevision.fromMap)
+        .toList();
   }
 
   @override
@@ -295,6 +356,10 @@ class CloudSaleRepository implements SaleRepository {
           : DateTime.parse(row['synced_at'] as String),
       cashierName: row['cashier_name'] as String?,
       hasPendingVoidRequest: row['has_pending_void_request'] == true,
+      editCount: _asInt(row['edit_count']),
+      editedAt: row['edited_at'] == null
+          ? null
+          : DateTime.tryParse(row['edited_at'] as String),
       items: items is List
           ? items
                 .whereType<Map<String, dynamic>>()

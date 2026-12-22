@@ -140,7 +140,7 @@ void main() {
     await db.close();
   });
 
-  test('Upgrades a v6 database to v7, preserving sale items and adding finance tables', () async {
+  test('Upgrades a v6 database to v7, preserving sale items', () async {
     var db = await LocalDatabase.openAt(dbPath);
     final now = DateTime.now().toIso8601String();
     await db.insert('users', {
@@ -231,22 +231,12 @@ void main() {
     );
     expect(columns.map((row) => row['name']), isNot(contains('quantity')));
 
-    // The finance tables and their indexes exist after the upgrade.
+    // Round 4 v51 removed money tracking: the v7 finance tables are gone at the current version.
     final tables = (await db.rawQuery(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
     )).map((row) => row['name'] as String).toSet();
-    expect(tables, containsAll(['finance_categories', 'finance_entries']));
-    final indexes = (await db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'index'",
-    )).map((row) => row['name'] as String).toSet();
-    expect(
-      indexes,
-      containsAll([
-        'finance_entries_category_id',
-        'finance_entries_status',
-        'finance_entries_entry_date',
-      ]),
-    );
+    expect(tables, isNot(contains('finance_categories')));
+    expect(tables, isNot(contains('finance_entries')));
 
     // The sale itself survived untouched.
     final sale = (await db.query(
@@ -419,7 +409,7 @@ void main() {
   });
 
   test(
-    'Upgrades a v9 database to v10, adding deleted_at + payment_method',
+    'Upgrades a v9 database with finance rows to the current version, dropping money tracking',
     () async {
       var db = await LocalDatabase.openAt(dbPath);
       final now = DateTime.now().toIso8601String();
@@ -490,29 +480,15 @@ void main() {
       final version = await db.rawQuery('PRAGMA user_version');
       expect(version.first.values.first, LocalDatabase.schemaVersion);
 
-      final catCols = (await db.rawQuery(
-        'PRAGMA table_info(finance_categories)',
-      )).map((row) => row['name']);
-      expect(catCols, contains('deleted_at'));
-
-      final entryCols = (await db.rawQuery(
-        'PRAGMA table_info(finance_entries)',
-      )).map((row) => row['name']);
-      expect(entryCols, contains('payment_method'));
-
-      final category = (await db.query(
-        'finance_categories',
-        where: 'id = ?',
-        whereArgs: ['cat-1'],
-      )).single;
-      expect(category['deleted_at'], isNull);
-
-      final entry = (await db.query(
-        'finance_entries',
-        where: 'id = ?',
-        whereArgs: ['entry-1'],
-      )).single;
-      expect(entry['payment_method'], isNull);
+      final tables = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table'",
+      )).map((row) => row['name'] as String).toSet();
+      expect(tables, isNot(contains('finance_categories')));
+      expect(tables, isNot(contains('finance_entries')));
+      expect(
+        await db.query('users', where: 'id = ?', whereArgs: ['user-1']),
+        hasLength(1),
+      );
 
       await db.close();
     },
@@ -710,7 +686,7 @@ void main() {
   );
 
   test(
-    'Upgrades a v16 database to v17, recording which collection paid a deposit',
+    'A v16 deposit survives to the current version without a finance link',
     () async {
       var db = await LocalDatabase.openAt(dbPath);
       final now = DateTime.now().toIso8601String();
@@ -739,9 +715,6 @@ void main() {
         'reason': 'Collected from Alem',
         'created_at': now,
       });
-      await db.execute(
-        'ALTER TABLE cash_movements DROP COLUMN source_finance_entry_id',
-      );
       await db.execute('PRAGMA user_version = 16');
       await db.close();
 
@@ -752,19 +725,15 @@ void main() {
       final columns = await db.rawQuery('PRAGMA table_info(cash_movements)');
       expect(
         columns.map((c) => c['name']),
-        contains('source_finance_entry_id'),
-        reason:
-            'the ledger needs a key that survives two devices choosing '
-            'different uuids for one collection',
+        isNot(contains('source_finance_entry_id')),
       );
-      // History is not rewritten: an old deposit stays unattributed rather than
-      // being guessed at, and the money it represents is untouched.
+      // History is not rewritten: an old deposit stays unattributed rather
+      // than being guessed at, and the money it represents is untouched.
       final movement = (await db.query(
         'cash_movements',
         where: 'id = ?',
         whereArgs: ['movement-1'],
       )).single;
-      expect(movement['source_finance_entry_id'], isNull);
       expect(movement['amount_minor_units'], 10000);
 
       await db.close();

@@ -5,8 +5,9 @@ class CustomerCredit {
   final PosCustomer customer;
 
   /// Outstanding loan balance in minor units: loan tenders on completed
-  /// sales minus recorded repayments. Negative means the shop owes the
-  /// customer a refund/credit.
+  /// sales minus LOAN collect-later cancel credits minus recorded
+  /// repayments. Negative means the shop owes the customer a
+  /// refund/credit.
   final int outstandingMinorUnits;
 
   const CustomerCredit({
@@ -19,9 +20,12 @@ class CustomerCredit {
 /// money on loan sales, plus the repayment ledger that collects it.
 ///
 /// A customer's balance is derived, never stored: it is always
-/// `SUM(LOAN sale_payments on COMPLETED sales) - SUM(credit_repayments)`.
-/// Voided sales drop out of the first term automatically; append-only
-/// repayments keep the second auditable.
+/// `SUM(LOAN sale_payments on COMPLETED sales) - SUM(LOAN collect-later
+/// cancel credits on COMPLETED sales) - SUM(credit_repayments)
+/// + SUM(itemsBalance of the customer's CHECKED bulk orders)`.
+/// Voided sales and their CANCEL rows drop out of the first two terms
+/// automatically; append-only repayments keep the third auditable; a bulk
+/// order's workers' price is never part of the debt.
 abstract class CreditRepository {
   /// Active (non-deleted) customers, alphabetical.
   Future<List<PosCustomer>> listCustomers();
@@ -46,8 +50,8 @@ abstract class CreditRepository {
     required String actorUserId,
   });
 
-  /// Loan tenders booked against [customerId] on completed sales,
-  /// in minor units.
+  /// Net loan debt booked against [customerId] on completed sales — loan
+  /// tenders minus LOAN collect-later cancel credits — in minor units.
   Future<int> customerDebtMinorUnits(String customerId);
 
   /// Total repaid by [customerId], in minor units.
@@ -55,6 +59,11 @@ abstract class CreditRepository {
 
   /// Outstanding = debt - repaid. Negative means overpaid.
   Future<int> customerOutstandingMinorUnits(String customerId);
+
+  /// LOAN collect-later cancel credits per credit sale for [customerId]:
+  /// sale id -> sum of refund_minor_units of its CANCEL rows with
+  /// refund_method 'LOAN'.
+  Future<Map<String, int>> loanCancelCredits(String customerId);
 
   /// Repayment history for [customerId], newest first. Null lists every
   /// customer's repayments.

@@ -405,7 +405,7 @@ class SyncService {
     // Mark synced only what the server confirmed APPLIED; deferred,
     // retryable and still-stored rows stay queued, and permanent refusals
     // move to durable quarantine with their payload and server reason —
-    // a rejected financial record is never acked, never pruned, never lost
+    // a rejected business record is never acked, never pruned, never lost
     // (Request 3 acceptance).
     final outcome = await _backend.push(batch);
     await _outbox.markSynced(outcome.acked.toList());

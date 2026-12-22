@@ -21,7 +21,6 @@ class SyncMatrixConfig {
   final String password;
 
   /// The production Supabase project ref. The matrix WRITES to its tenant
-  /// (users, products, sales, voids, finance), so any URL pointing here is
   /// refused before a single network call is made.
   static const productionRef = 'trcthxyyuapwavzeisvm';
 

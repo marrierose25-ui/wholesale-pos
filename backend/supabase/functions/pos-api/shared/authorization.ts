@@ -6,7 +6,6 @@ const FEATURE_KEYS = new Set([
   "dashboard",
   "pos",
   "register",
-  "finance",
   "warehouse",
   "warehouse_fill",
   "history",
@@ -16,6 +15,14 @@ const FEATURE_KEYS = new Set([
   "register_history",
   "inventory",
   "purchased",
+  // Cost/profit visibility inside inventory surfaces — a data-visibility
+  // tick, never an action gate and never a nav destination.
+  "cost_profit",
+  // F1 collect-later ledger and Pickups screen.
+  "pickups",
+  // F2 bulk orders: entry/edit vs the worker take tick.
+  "bulk_orders",
+  "bulk_orders_take",
 ]);
 
 // Permanently owner-only: a feature tick NEVER grants these. Money-integrity
@@ -51,6 +58,41 @@ const OWNER_ONLY = new Set([
   "list_devices",
   "deactivate_device",
   "reactivate_device",
+  // F1: cancelling and swapping collect-later sales moves stock and money.
+  "cancel_pickup_remainder",
+  "swap_collect_later",
+  // F2: check/release/paid/cancel move revenue, stock release and money.
+  "release_bulk_order",
+  "unrelease_bulk_order",
+  "untake_bulk_order_line",
+  "pay_bulk_order",
+  "cancel_bulk_order_lines",
+  // Round 4 I1: only the owner edits the bulk-order customer list/prices.
+  "save_bulk_customer",
+  "remove_bulk_customer",
+  "save_bulk_customer_prices",
+  // Round 5 C3/C7: faktur cities and faktur payments are owner-only.
+  "save_faktur_city",
+  "delete_faktur_city",
+  "move_bulk_customer",
+  "faktur_pay",
+  // F3: the shop print header is an owner setting.
+  "save_shop_profile",
+  // R3-B: only the owner decides cash-movement void requests.
+  "approve_cash_void",
+  "reject_cash_void",
+]);
+
+// The cost_profit reports need BOTH ticks, which no OTHER entry can express:
+// `ACTION_FEATURES` unlocks on ANY listed feature. `reports` reaches the
+// screen; `cost_profit` is the money-visibility tick. A caller holding only
+// one of them is refused, and the SQL functions repeat the same check.
+const COST_REPORTS = new Set([
+  "report_profit_summary",
+  "report_profit_by_day",
+  "report_item_profit",
+  "report_inventory_value",
+  "report_stock_losses",
 ]);
 
 // Feature-gated actions: allowed when the actor is an OWNER or holds ANY of the
@@ -70,6 +112,38 @@ const ACTION_FEATURES: Record<string, string[]> = {
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
   get_sale: ["pos"],
+  // R3-B: editing a finished sale is a POS action (no owner approval).
+  edit_sale: ["pos"],
+  // R3: the sale's own cashier or the owner (checked in the handler).
+  get_sale_revisions: ["pos"],
+  mark_bulk_order_paid_step: ["bulk_orders"],
+  request_cash_void: ["register"],
+  // R3: the Register screen reads these with the `register` tick, so it is
+  // accepted alongside the dedicated Register History tick.
+  register_day: ["register_history", "register"],
+  register_days: ["register_history", "register"],
+  // F1 collect-later ledger: cashiers with the Pickups tick may record what
+  // a customer collected; cancellation/swap are owner-only above.
+  list_waiting_pickups: ["pickups"],
+  list_done_pickups: ["pickups"],
+  record_pickup: ["pickups"],
+  list_warehouse_stores: ["pickups"],
+  send_pickup_to_warehouse: ["pickups"],
+  pickup_history: ["pickups"],
+  // F2 bulk orders: readers see the list/detail with either tick; the entry
+  // tick edits, the take tick only ticks released rows. The owner-only money
+  // and lifecycle actions sit in OWNER_ONLY above.
+  list_bulk_orders: ["bulk_orders", "bulk_orders_take"],
+  get_bulk_order: ["bulk_orders", "bulk_orders_take"],
+  save_bulk_order: ["bulk_orders"],
+  take_bulk_order_line: ["bulk_orders_take"],
+  bulk_order_leave_for_pickup: ["bulk_orders_take"],
+  bulk_orders_report: ["reports"],
+  list_bulk_customers: ["bulk_orders"],
+  list_faktur_cities: ["bulk_orders"],
+  // F3 shop profile: readable by any signed-in user (printed on documents);
+  // an empty feature list means "no feature tick needed". Saving is OWNER_ONLY.
+  get_shop_profile: [],
   // Customer credit: the directory and the repayment ledger ride the same
   // till permission as the loan sales that create the debt.
   list_credit_customers: ["pos"],
@@ -77,6 +151,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   credit_customer_balance: ["pos"],
   save_credit_customer: ["pos"],
   list_credit_repayments: ["pos"],
+  loan_cancel_credits: ["pos"],
   record_credit_repayment: ["pos"],
   list_sellable_stores: ["pos"],
   search_pos_products: ["pos"],
@@ -87,29 +162,14 @@ const ACTION_FEATURES: Record<string, string[]> = {
   open_shift: ["register"],
   close_shift: ["register"],
   add_cash_movement: ["register"],
+  // H1: the workers' pay pill is visible to register users; paying is
+  // owner-only, enforced inside pos_pay_workers itself.
+  get_workers_pay: ["register"],
+  pay_workers: ["register"],
   // The close-drawer dialog summarizes the shift the cashier is closing, which
   // is always the OPEN one; shiftSummary() refuses any other shift for a
   // non-owner so this tick cannot be used to browse past sessions.
   shift_summary: ["register"],
-  // Money Tracking: one tickable feature, all of it. The native repository
-  // checks the same tick inside every method (reads included), so a staff
-  // account reaches this area only when the owner ticked it for that account —
-  // and loses it the moment the tick is removed, because the sync pull applies
-  // the permission change to the till's own user row.
-  finance_categories: ["finance"],
-  finance_deleted_categories: ["finance"],
-  finance_summaries: ["finance"],
-  finance_create_category: ["finance"],
-  finance_rename_category: ["finance"],
-  finance_delete_category: ["finance"],
-  finance_restore_category: ["finance"],
-  finance_permanently_delete_category: ["finance"],
-  finance_add_entry: ["finance"],
-  finance_update_entry: ["finance"],
-  finance_mark_completed: ["finance"],
-  finance_delete_entry: ["finance"],
-  finance_search_entries: ["finance"],
-  finance_person_totals: ["finance"],
   // Warehouse picklists: two separate ticks. `warehouse` is the shop worker
   // creating lists and customers; `warehouse_fill` is the picker reading the
   // queue and ticking items off. Both may read the queue and toggle taken
@@ -141,10 +201,11 @@ const ACTION_FEATURES: Record<string, string[]> = {
   // Audit
   list_audit: ["audit"],
   // Register History (cross-shift ledger browsing)
-  shift_history: ["register_history"],
-  list_cash_movements: ["register_history"],
+  shift_history: ["register_history", "register"],
+  list_cash_movements: ["register_history", "register"],
   list_stores: ["inventory"],
   create_store: ["inventory"],
+  rename_store: ["inventory"],
   delete_store: ["inventory"],
   list_inventory: ["inventory"],
   list_product_images: ["inventory"],
@@ -176,6 +237,9 @@ const ACTION_FEATURES: Record<string, string[]> = {
   create_direct_purchase: ["inventory"],
   list_direct_purchases: ["inventory", "purchased"],
   get_direct_purchase: ["inventory", "purchased"],
+  last_purchase_cost: ["inventory", "purchased"],
+  edit_purchase: ["inventory"],
+  list_purchase_revisions: ["inventory", "purchased"],
 };
 
 async function checkAuthorization(
@@ -192,9 +256,16 @@ async function checkAuthorization(
   if (OWNER_ONLY.has(action) && actor.role !== OWNER) {
     return { error: "Owner access required.", status: 403 };
   }
+  if (
+    COST_REPORTS.has(action) && actor.role !== OWNER &&
+    !(actor.permissions.includes("reports") &&
+      actor.permissions.includes("cost_profit"))
+  ) {
+    return { error: "Not permitted for this account.", status: 403 };
+  }
   const gated = ACTION_FEATURES[action];
   if (
-    gated && actor.role !== OWNER &&
+    gated && gated.length > 0 && actor.role !== OWNER &&
     !gated.some((f) => actor.permissions.includes(f))
   ) {
     return { error: "Not permitted for this account.", status: 403 };
@@ -209,6 +280,8 @@ async function checkAuthorization(
         actor.permissions.includes("warehouse_fill"),
       canSeePurchasePrice: actor.role === OWNER ||
         actor.permissions.includes("inventory"),
+      canSeeCosts: actor.role === OWNER ||
+        actor.permissions.includes("cost_profit"),
       deviceId: null, // set by caller
     },
   };
@@ -217,6 +290,7 @@ async function checkAuthorization(
 export {
   ACTION_FEATURES,
   checkAuthorization,
+  COST_REPORTS,
   FEATURE_KEYS,
   loadActiveUser,
   OWNER,

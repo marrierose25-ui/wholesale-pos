@@ -6,6 +6,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../sync/sync_outbox.dart';
+import 'sql_time.dart';
 import 'stock_posting.dart';
 import 'feature_gate.dart';
 
@@ -370,11 +371,11 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
       args.add(kind);
     }
     if (from != null) {
-      where.add('occurred_at >= ?');
-      args.add(from.toIso8601String());
+      where.add('${localTimeSql('occurred_at')} >= ?');
+      args.add(localTimeFrom(from));
     }
     if (to != null) {
-      where.add('occurred_at <= ?');
+      where.add('${localTimeSql('occurred_at')} <= ?');
       args.add(
         DateTime(to.year, to.month, to.day, 23, 59, 59)
             .toIso8601String(),
@@ -384,7 +385,7 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
       'stock_movements',
       where: where.isEmpty ? null : where.join(' AND '),
       whereArgs: args.isEmpty ? null : args,
-      orderBy: 'occurred_at DESC, rowid DESC',
+      orderBy: '${localTimeSql('occurred_at')} DESC, rowid DESC',
       limit: limit,
       offset: offset < 0 ? 0 : offset,
     );

@@ -1,0 +1,661 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
+import 'package:pos_core/pos_core.dart';
+
+import '../../../core/feedback/feedback.dart';
+import '../../../core/theme/app_design.dart';
+import '../../../core/theme/ui_kit/ui_kit.dart';
+import '../void_refund_flow.dart';
+import 'sale_history_source.dart';
+
+/// The current tender split of [sale] (cash / bank / credit).
+SalePaymentSplit saleSplit(Sale sale) => SalePaymentSplit(
+  cash: salePaidBy(sale, 'CASH'),
+  bank: salePaidBy(sale, 'BANK'),
+  loan: sale.loanMinorUnits,
+);
+
+/// One sale line with its product resolved (unit chain + stock).
+class ResolvedSaleLine {
+  final SaleItem item;
+  final PosInventoryProductMatch match;
+  final int unitIndex;
+
+  const ResolvedSaleLine({
+    required this.item,
+    required this.match,
+    required this.unitIndex,
+  });
+
+  SaleEditLine toEditLine({int? quantityMilliunits, int? unitPrice}) =>
+      SaleEditLine(
+        productId: item.productId,
+        unitIndex: unitIndex,
+        quantityMilliunits:
+            quantityMilliunits ?? item.billingQuantityMilliunits ?? 0,
+        unitPriceMinorUnits: unitPrice ?? item.unitPriceSnapshotMinorUnits,
+      );
+}
+
+/// Looks every line's product up in its store so edits keep the billed unit.
+/// Throws a plain-sentence exception when an item can no longer be found.
+Future<List<ResolvedSaleLine>> resolveSaleLines(
+  PosInventoryRepository inventory,
+  Sale sale,
+) async {
+  final result = <ResolvedSaleLine>[];
+  for (final item in sale.items) {
+    final storeId = item.stockStoreId;
+    if (storeId == null) {
+      throw Exception('${item.productNameSnapshot} has no store on this sale.');
+    }
+    final matches = await inventory.searchProducts(
+      storeId: storeId,
+      query: item.productNameSnapshot,
+      limit: 50,
+    );
+    PosInventoryProductMatch? match;
+    for (final m in matches) {
+      if (m.product.id == item.productId) match = m;
+    }
+    if (match == null) {
+      throw Exception(
+        '${item.productNameSnapshot} could not be found in its store.',
+      );
+    }
+    final product = match.product;
+    var unitIndex = -1;
+    for (var i = 0; i < product.unitOptionCount; i++) {
+      if (product.unitFactorMilliunitsAt(i) == item.unitFactorMilliunits) {
+        unitIndex = i;
+        break;
+      }
+    }
+    if (unitIndex < 0) {
+      throw Exception(
+        'The units of ${product.name} changed after this sale, so it can '
+        'not be edited here.',
+      );
+    }
+    result.add(
+      ResolvedSaleLine(item: item, match: match, unitIndex: unitIndex),
+    );
+  }
+  return result;
+}
+
+String _splitText(SalePaymentSplit s) {
+  final parts = <String>[
+    if (s.cash > 0) 'cash ${formatMoney(s.cash)}',
+    if (s.bank > 0) 'bank ${formatMoney(s.bank)}',
+    if (s.loan > 0) 'credit ${formatMoney(s.loan)}',
+  ];
+  return parts.isEmpty ? 'nothing paid' : parts.join(' · ');
+}
+
+/// Moves the split from [oldTotal] to [newTotal]: extra money defaults to
+/// Cash; less money comes back from Cash first, then Bank, then credit.
+SalePaymentSplit adjustSplit(SalePaymentSplit old, int newTotal) {
+  final diff = newTotal - old.total;
+  if (diff >= 0) {
+    return SalePaymentSplit(
+      cash: old.cash + diff,
+      bank: old.bank,
+      loan: old.loan,
+    );
+  }
+  var less = -diff;
+  final cash = old.cash >= less ? old.cash - less : 0;
+  less -= old.cash - cash;
+  final bank = old.bank >= less ? old.bank - less : 0;
+  less -= old.bank - bank;
+  final loan = old.loan - less;
+  return SalePaymentSplit(cash: cash, bank: bank, loan: loan < 0 ? 0 : loan);
+}
+
+/// Edit payments dialog (mockup 12 left). With [newLines] it finishes an
+/// Edit items change (kind ITEMS) as ONE editSale call; without, it only
+/// moves money between cash / bank / credit (kind PAYMENTS).
+/// Returns true when the sale was saved.
+Future<bool> showEditPaymentsDialog(
+  BuildContext context, {
+  required SaleScreensDeps deps,
+  required Sale sale,
+  List<SaleEditLine>? newLines,
+  int? newTotal,
+  String kind = 'PAYMENTS',
+}) async {
+  final lines = newLines ?? await _currentLinesOrNull(context, deps, sale);
+  if (lines == null || !context.mounted) return false;
+  final total = newTotal ?? sale.totalMinorUnits;
+  final before = saleSplit(sale);
+  final start = newTotal == null ? before : adjustSplit(before, total);
+  final cash = TextEditingController(
+    text: MoneyUtils.minorUnitsToString(start.cash),
+  );
+  final bank = TextEditingController(
+    text: MoneyUtils.minorUnitsToString(start.bank),
+  );
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setLocal) {
+        final c = MoneyUtils.stringToMinorUnits(cash.text.trim()) ?? -1;
+        final b = MoneyUtils.stringToMinorUnits(bank.text.trim()) ?? -1;
+        final loan = total - c - b;
+        final walkIn = sale.customerId == null || sale.customerId == 'walk-in';
+        String? problem;
+        if (c < 0 || b < 0) {
+          problem = 'Enter amounts like 1500 or 1500.50.';
+        } else if (loan < 0) {
+          problem = 'Cash + bank can not be more than the sale total.';
+        } else if (loan > 0 && walkIn) {
+          problem = 'Pick a saved customer to leave money on credit.';
+        }
+        return KitDialog(
+          title: 'Edit payments',
+          badge: StatusChip(sale.receiptNumber, tone: StatusTone.blue),
+          body: [
+            SummaryRow('Sale total', formatMoney(total), bold: true),
+            const SizedBox(height: 8),
+            const KitLabel('Cash'),
+            KitTextField(
+              fieldKey: const Key('edit_pay_cash'),
+              controller: cash,
+              numeric: true,
+              onChanged: (_) => setLocal(() {}),
+            ),
+            const SizedBox(height: 10),
+            const KitLabel('Bank transfer'),
+            KitTextField(
+              fieldKey: const Key('edit_pay_bank'),
+              controller: bank,
+              numeric: true,
+              onChanged: (_) => setLocal(() {}),
+            ),
+            const SizedBox(height: 8),
+            SummaryRow(
+              'Left on credit',
+              loan < 0 ? '—' : formatMoney(loan),
+              bold: true,
+              tone: loan > 0 ? SummaryTone.amber : SummaryTone.normal,
+            ),
+            Text(
+              'Before: ${_splitText(before)}',
+              style: TextStyle(
+                color: AppDesign.textMuted,
+                fontSize: 11.5,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
+            if (problem != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                problem,
+                style: TextStyle(
+                  color: AppDesign.amountAmber,
+                  fontSize: 12,
+                  fontFamily: AppDesign.fontBody,
+                ),
+              ),
+            ],
+          ],
+          actions: [
+            BusyButton(
+              label: 'Cancel',
+              style: BusyButtonStyle.outline,
+              onPressed: () async => Navigator.of(dialogContext).pop(false),
+            ),
+            BusyButton(
+              key: const Key('edit_pay_save'),
+              label: 'Save payments',
+              onPressed: problem != null
+                  ? null
+                  : () async {
+                      final ok = await runAction<bool>(
+                        dialogContext,
+                        action: () async {
+                          await deps.sales.editSale(
+                            SaleEdit(
+                              saleId: sale.id,
+                              expectedRevision: sale.editCount,
+                              newLines: lines,
+                              newPayments: SalePaymentSplit(
+                                cash: c,
+                                bank: b,
+                                loan: loan,
+                              ),
+                              kind: kind,
+                            ),
+                            userId: deps.currentUser.id,
+                          );
+                          return true;
+                        },
+                        successTitle: 'Sale updated',
+                        successDetail: (_) =>
+                            '${sale.receiptNumber} · ${MoneyUtils.formatBr(total)}',
+                        failTitle: 'Sale not updated',
+                      );
+                      if (ok == true && dialogContext.mounted) {
+                        Navigator.of(dialogContext).pop(true);
+                      }
+                    },
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  cash.dispose();
+  bank.dispose();
+  if (saved == true) deps.onChanged?.call();
+  return saved == true;
+}
+
+Future<List<SaleEditLine>?> _currentLinesOrNull(
+  BuildContext context,
+  SaleScreensDeps deps,
+  Sale sale,
+) async {
+  final inventory = deps.inventory;
+  if (inventory == null) return null;
+  try {
+    final resolved = await resolveSaleLines(inventory, sale);
+    return [for (final r in resolved) r.toEditLine()];
+  } catch (error) {
+    if (context.mounted) {
+      await showResult(
+        context,
+        ok: false,
+        title: 'Can not edit this sale',
+        detail: friendlyError(error),
+      );
+    }
+    return null;
+  }
+}
+
+/// Return items dialog (mockup 12 right): per line − / + (0..bought), the
+/// refund amount and where it comes from. Saves ONE editSale(kind RETURN).
+Future<bool> showReturnItemsDialog(
+  BuildContext context, {
+  required SaleScreensDeps deps,
+  required Sale sale,
+}) async {
+  final inventory = deps.inventory;
+  if (inventory == null) return false;
+  List<ResolvedSaleLine> resolved;
+  try {
+    resolved = await resolveSaleLines(inventory, sale);
+  } catch (error) {
+    if (context.mounted) {
+      await showResult(
+        context,
+        ok: false,
+        title: 'Can not return items',
+        detail: friendlyError(error),
+      );
+    }
+    return false;
+  }
+  if (!context.mounted) return false;
+  final split = saleSplit(sale);
+  final controllers = [
+    for (final _ in resolved) TextEditingController(text: '0'),
+  ];
+  var source = split.cash > 0
+      ? 'CASH'
+      : split.bank > 0
+      ? 'BANK'
+      : 'LOAN';
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setLocal) {
+        var refund = 0;
+        var returnedLines = 0;
+        var allReturned = true;
+        final newLines = <SaleEditLine>[];
+        for (var i = 0; i < resolved.length; i++) {
+          final r = resolved[i];
+          final bought = r.item.billingQuantityMilliunits ?? 0;
+          final back =
+              (MoneyUtils.stringToMilliunits(controllers[i].text.trim()) ?? 0)
+                  .clamp(0, bought);
+          if (back > 0) returnedLines++;
+          final keep = bought - back;
+          if (keep > 0) {
+            allReturned = false;
+            newLines.add(r.toEditLine(quantityMilliunits: keep));
+          }
+          final oldTotal = r.item.lineTotalMinorUnits;
+          final newTotal = keep == 0
+              ? 0
+              : MoneyUtils.tryLineTotalMinorUnits(
+                      r.item.unitPriceSnapshotMinorUnits,
+                      keep,
+                    ) ??
+                    oldTotal;
+          refund += oldTotal - newTotal;
+        }
+        final available = switch (source) {
+          'CASH' => split.cash,
+          'BANK' => split.bank,
+          _ => split.loan,
+        };
+        String? problem;
+        if (returnedLines == 0) {
+          problem = null;
+        } else if (allReturned) {
+          problem = 'Everything is returned: void the sale instead.';
+        } else if (refund > available) {
+          problem =
+              'Only ${formatMoney(available)} was paid that way. '
+              'Pick another refund source.';
+        }
+        final newSplit = SalePaymentSplit(
+          cash: source == 'CASH' ? split.cash - refund : split.cash,
+          bank: source == 'BANK' ? split.bank - refund : split.bank,
+          loan: source == 'LOAN' ? split.loan - refund : split.loan,
+        );
+        return KitDialog(
+          title: 'Return items',
+          body: [
+            for (var i = 0; i < resolved.length; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            resolved[i].item.productNameSnapshot,
+                            softWrap: true,
+                            style: TextStyle(
+                              color: AppDesign.textStrong,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: AppDesign.fontBody,
+                            ),
+                          ),
+                          Text(
+                            'bought ${resolved[i].item.quantityText}',
+                            style: TextStyle(
+                              color: AppDesign.textMuted,
+                              fontSize: 11.5,
+                              fontFamily: AppDesign.fontBody,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    QtyStepper(
+                      fieldKey: Key('return_qty_$i'),
+                      controller: controllers[i],
+                      max: resolved[i].item.billingQuantityMilliunits ?? 0,
+                      fieldWidth: 56,
+                      onChanged: (_) => setLocal(() {}),
+                    ),
+                  ],
+                ),
+              ),
+            const KitDivider(),
+            SummaryRow(
+              'Refund',
+              MoneyUtils.formatBr(refund),
+              bold: true,
+              tone: SummaryTone.amber,
+            ),
+            const SizedBox(height: 6),
+            const KitLabel('Refund from'),
+            KitSelect<String>(
+              value: source,
+              options: [
+                if (split.cash > 0) const KitOption('CASH', 'Cash drawer'),
+                if (split.bank > 0) const KitOption('BANK', 'Bank'),
+                if (split.loan > 0) const KitOption('LOAN', 'Reduce credit'),
+              ],
+              onChanged: (v) => setLocal(() => source = v),
+            ),
+            if (problem != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                problem,
+                style: TextStyle(
+                  color: AppDesign.amountAmber,
+                  fontSize: 12,
+                  fontFamily: AppDesign.fontBody,
+                ),
+              ),
+            ],
+          ],
+          actions: [
+            BusyButton(
+              label: 'Cancel',
+              style: BusyButtonStyle.outline,
+              onPressed: () async => Navigator.of(dialogContext).pop(false),
+            ),
+            BusyButton(
+              key: const Key('return_save'),
+              label: returnedLines == 0
+                  ? 'Return items'
+                  : 'Return $returnedLines ${returnedLines == 1 ? 'item' : 'items'}',
+              onPressed: returnedLines == 0 || problem != null
+                  ? null
+                  : () async {
+                      final ok = await runAction<bool>(
+                        dialogContext,
+                        action: () async {
+                          await deps.sales.editSale(
+                            SaleEdit(
+                              saleId: sale.id,
+                              expectedRevision: sale.editCount,
+                              newLines: newLines,
+                              newPayments: newSplit,
+                              kind: 'RETURN',
+                            ),
+                            userId: deps.currentUser.id,
+                          );
+                          return true;
+                        },
+                        successTitle: 'Items returned',
+                        successDetail: (_) =>
+                            'Refund ${MoneyUtils.formatBr(refund)}',
+                        failTitle: 'Items not returned',
+                      );
+                      if (ok == true && dialogContext.mounted) {
+                        Navigator.of(dialogContext).pop(true);
+                      }
+                    },
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  for (final c in controllers) {
+    c.dispose();
+  }
+  if (saved == true) deps.onChanged?.call();
+  return saved == true;
+}
+
+/// Void dialog (mockup 12 middle). Cashier → request to the owner; owner →
+/// immediate void (with the refund confirmation when credit was repaid).
+Future<bool> showVoidSaleDialog(
+  BuildContext context, {
+  required SaleScreensDeps deps,
+  required Sale sale,
+}) async {
+  final reason = TextEditingController();
+  final owner = deps.isOwner;
+  final stores = sale.items
+      .map((i) => i.stockStoreId)
+      .whereType<String>()
+      .toSet();
+  final split = saleSplit(sale);
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setLocal) => KitDialog(
+        title: 'Void sale',
+        badge: owner
+            ? null
+            : const StatusChip('Owner approves', tone: StatusTone.amber),
+        body: [
+          Text(
+            owner
+                ? 'Stock returns to its store and the money paid is taken '
+                      'out of today.'
+                : 'Stock returns to its store. Refund happens when the owner '
+                      'approves.',
+            style: TextStyle(
+              color: AppDesign.textSecondary,
+              fontSize: 13.5,
+              fontFamily: AppDesign.fontBody,
+            ),
+          ),
+          if (stores.isEmpty) const SizedBox.shrink(),
+          const SizedBox(height: 12),
+          const KitLabel('Reason (required)'),
+          KitTextField(
+            fieldKey: const Key('void_reason'),
+            controller: reason,
+            maxLines: 3,
+            autofocus: true,
+            onChanged: (_) => setLocal(() {}),
+          ),
+          const SizedBox(height: 10),
+          const KitLabel('Refund as'),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppDesign.fieldFill,
+              borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
+              border: Border.all(color: AppDesign.fieldBorder),
+            ),
+            child: Text(
+              _splitText(split),
+              style: AppDesign.data(
+                fontSize: 13,
+                weight: FontWeight.w500,
+                color: AppDesign.textStrong,
+              ),
+            ),
+          ),
+        ],
+        actions: [
+          BusyButton(
+            label: 'Cancel',
+            style: BusyButtonStyle.outline,
+            onPressed: () async => Navigator.of(dialogContext).pop(false),
+          ),
+          BusyButton(
+            key: const Key('void_send'),
+            label: owner ? 'Void sale' : 'Send to owner',
+            style: BusyButtonStyle.danger,
+            onPressed: reason.text.trim().isEmpty
+                ? null
+                : () async {
+                    final text = reason.text.trim();
+                    if (owner) {
+                      try {
+                        final done = await runVoidWithRefundConfirmation(
+                          dialogContext,
+                          (refundConfirmed) => deps.sales.voidSale(
+                            sale.id,
+                            deps.currentUser.id,
+                            text,
+                            refundConfirmed: refundConfirmed,
+                          ),
+                        );
+                        if (!done || !dialogContext.mounted) return;
+                        await showResult(
+                          dialogContext,
+                          ok: true,
+                          title: 'Sale voided',
+                          detail: sale.receiptNumber,
+                        );
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop(true);
+                        }
+                      } catch (error) {
+                        if (dialogContext.mounted) {
+                          await showResult(
+                            dialogContext,
+                            ok: false,
+                            title: 'Sale not voided',
+                            detail: friendlyError(error),
+                          );
+                        }
+                      }
+                      return;
+                    }
+                    final ok = await runAction<bool>(
+                      dialogContext,
+                      action: () async {
+                        await deps.sales.requestVoid(
+                          sale.id,
+                          deps.currentUser.id,
+                          text,
+                        );
+                        return true;
+                      },
+                      successTitle: 'Void sent to owner',
+                      successDetail: (_) => sale.receiptNumber,
+                      failTitle: 'Void not sent',
+                    );
+                    if (ok == true && dialogContext.mounted) {
+                      Navigator.of(dialogContext).pop(true);
+                    }
+                  },
+          ),
+        ],
+      ),
+    ),
+  );
+  reason.dispose();
+  if (saved == true) deps.onChanged?.call();
+  return saved == true;
+}
+
+/// Owner approves a pending void request (with the refund confirmation).
+Future<bool> approveSaleVoid(
+  BuildContext context, {
+  required SaleScreensDeps deps,
+  required String requestId,
+  required String receiptNumber,
+}) async {
+  try {
+    final done = await runVoidWithRefundConfirmation(
+      context,
+      (refundConfirmed) => deps.sales.approveVoidRequest(
+        requestId,
+        deps.currentUser.id,
+        refundConfirmed: refundConfirmed,
+      ),
+    );
+    if (!done || !context.mounted) return false;
+    await showResult(
+      context,
+      ok: true,
+      title: 'Sale voided',
+      detail: receiptNumber,
+    );
+    deps.onChanged?.call();
+    return true;
+  } catch (error) {
+    if (context.mounted) {
+      await showResult(
+        context,
+        ok: false,
+        title: 'Void not approved',
+        detail: friendlyError(error),
+      );
+    }
+    return false;
+  }
+}

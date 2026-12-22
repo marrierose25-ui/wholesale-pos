@@ -4,7 +4,7 @@
 Supabase CLI applies every `*.sql` here, in filename order, and records each
 in `supabase_migrations.schema_migrations`.
 
-## Active chain (in order — 36 files)
+## Active chain (in order — 57 files)
 
 | File | Represents |
 | --- | --- |
@@ -58,7 +58,23 @@ in `supabase_migrations.schema_migrations`.
 | `20270111000000_web_stock_operations.sql` | Web stock operations (web/app parity, 2026-12-13) — `pos_confirm_stocktake` posts a DRAFT stocktake for pos-api with the native stale-count guard under row locks; idempotent on a posted stocktake |
 | `20270112000000_web_procurement.sql` | Web procurement (web/app parity, 2026-12-13) — `pos_web_save_supplier`, `pos_web_set_supplier_archived`, `pos_web_save_purchase_order`, `pos_web_transition_purchase_order` hold the native supplier/PO rules for pos-api; `pos_sync_apply_inventory_base` now drops a draft's lines that a native push no longer carries before upserting, so re-editing a synced draft no longer fails on the one-line-per-product key |
 
-The latest active migration is `20270112000000_web_procurement.sql`.
+| `20270113000000_cost_foundation.sql` | Cost foundation (Phase 1, Task 1.2) — `pos_products.avg_cost_mm`, `sale_items.unit_cost_mm`, `stock_movements.unit_cost_mm`, `stock_operations.source_kind`/`source_id`; server-authoritative average cost, sale snapshot and movement stamp |
+| `20270114000000_cost_visibility.sql` | Cost visibility (Phase 1 follow-up F1) — `bought_price_minor_units` is a cost field: product creation/update and the sync base force it to 0 (or keep it) for an actor without `cost_profit` |
+| `20270115000000_reporting_pnl.sql` | F4 core reporting (Task 2.1) — `pos_cost_tracking` (one row, stamped when the migration ran), `pos_cost_value_minor`, the named revenue source `pos_report_sale_revenue_lines` (header discount split by largest remainder) and `pos_report_stock_loss_totals`, plus `pos_report_profit_summary`, `pos_report_profit_by_day`, `pos_report_item_profit`, `pos_report_inventory_value` and `pos_report_stock_losses` — each requiring `reports` AND `cost_profit` |
+
+| `20270116000000_collect_later.sql` | Collect later (Phase 4, F1) — `sales.collect_later`, append-only `sale_pickups` (PICKUP/CANCEL ledger, tenant-scoped composite keys, `sale_pickup` sync payload key), take-now PICKUP rows via `pos_create_sale`'s `p_initial_pickups`, and the SECURITY DEFINER RPCs `pos_list_waiting_pickups`, `pos_record_pickup`, `pos_cancel_pickup_remainder` (shared `pos_pickup_cancel_core`), `pos_swap_collect_later`, `pos_pickup_history`; D-LOAN balances, D-VOID refund/stock netting, D-REPORT revenue lines, and drawer functions that net CASH pickup refunds |
+
+| `20270117000000_review_fixes.sql` | Phase 4B review fixes — exact `picklist_items.pickup_milliunits`/`pickup_store_id`, pickup send-to-warehouse and tick RPCs, `pos_customers.customer_no` trigger/backfill, and name/id inventory keyset paging. |
+| `20270118000000_bulk_orders.sql` | Bulk orders (Phase 5, F2) — **UNAPPLIED** (not yet applied to production; apply to staging first): `bulk_orders`, `bulk_order_lines`, append-only `bulk_order_takes` / `bulk_order_payments`, RLS, grants, triggers and the SECURITY DEFINER RPCs `pos_bulk_order_save_core`, `pos_bulk_order_check`, `pos_bulk_order_uncheck`, `pos_bulk_order_release`, `pos_bulk_order_unrelease`, `pos_bulk_order_take_core`, `pos_bulk_order_pay_core`, `pos_bulk_order_cancel_lines`, `pos_list_bulk_orders`, `pos_get_bulk_order`, `pos_report_bulk_orders`. |
+| `20270119000000_shop_profile.sql` | Shop profile (Phase 6, F3 printing) — **UNAPPLIED** (not yet applied to production; apply to staging first): `shop_profile` table, RLS, grants, `pos_get_shop_profile` / `pos_save_shop_profile`, and `pos_sync_apply_inventory_base` with the priority-2 OWNER-only `shop_profile` branch. |
+| `20270120000000_round3.sql` | Round 3 data (schema v50) — **UNAPPLIED**: workers' price, paid step, cash-movement void columns, sale-edit columns and the `sale_revisions` / `sale_payment_changes` ledgers; register and bulk release-guard functions. |
+| `20270121000000_round4.sql` | Round 4 — **UNAPPLIED and DESTRUCTIVE to money-tracking data**: removes finance (E2), adds picklist-take/picklist profit and reporting functions, purchase edit core (G1), workers' pay ledger and `pos_pay_workers` (H1), register/shift updates (H2), bulk-order customer list and price list (I1), Paid-step-only bulk flow (I2) and readable audit text (J1). **APPLYING THIS FILE DELETES ALL MONEY-TRACKING DATA ON THE SERVER IT RUNS ON.** |
+
+All migrations `20270113` through `20270121` are **UNAPPLIED** to
+production: apply them to staging first, verify there, and apply to
+production only after explicit owner approval and a fresh
+`supabase migration list --linked` reconciliation. The latest active
+migration is `20270121000000_round4.sql`.
 
 ## Deployment and ordering safeguards
 
@@ -116,3 +132,76 @@ legitimately changes an asserted signature.
 
 CI runs the same replay plus object/security assertions — see
 `.github/workflows/ci.yml` (`supabase-replay` job).
+
+### 20270120000000_round3.sql
+
+Adds schema v50: `workers_price_minor_units` on `pos_products`; `paid_step_at`
+and `paid_step_by` on `bulk_orders`; cash-movement void columns; `edited_at`
+and `edit_count` on `sales`; and the `sale_revisions` /
+`sale_payment_changes` ledgers.
+
+Privileged functions: `pos_bulk_order_mark_paid_step`,
+`pos_cash_movement_void_request`, `pos_cash_movement_void_approve`,
+`pos_cash_movement_void_reject`, `pos_sale_edit_apply_core`,
+`pos_register_day` and `pos_register_days`. The release guard trigger
+`pos_round3_bulk_release_guard` refuses Release before Check + Paid. All new
+functions revoke EXECUTE from `anon` and `authenticated` and grant only
+`service_role`/`postgres`.
+
+### 20270121000000_round4.sql
+
+Round 4 server changes (schema v51, local engine):
+
+- E2 removes money tracking completely: finance tables (`finance_entries`,
+  `finance_categories`, `pos_finance_*`), finance functions, finance columns,
+  finance sync branches and finance permissions. **APPLYING THIS MIGRATION
+  DELETES ALL MONEY-TRACKING DATA ON THE SERVER IT RUNS ON.**
+- A7 `pos_take_picklist_pickup_item` writes `sale_pickups`; A10 profit
+  reports; A11 sales totals/revenue trend; B2 `pos_credit_customer_balances`.
+- G1 purchase edit core (`purchase_revisions`, edit columns,
+  `pos_purchase_edit_core`).
+- H1 workers' pay ledger (`workers_pay_entries`), purchase/workers ledger
+  writes and `pos_pay_workers`; H2 register/shift support and `purpose`
+  cash movements.
+- I1 `bulk_customers` / `bulk_customer_prices`, `pos_bulk_line_price`, the
+  bulk-list rule and the forced cashier price. I2 drops
+  `pos_bulk_order_check` / `pos_bulk_order_uncheck`; `mark_paid_step` stamps
+  `checked_at` and line cost. J1 readable audit text in server functions.
+
+All new functions revoke EXECUTE from `anon` and `authenticated` and grant
+only `service_role`/`postgres`.
+
+### 20270122000000_round5.sql
+
+Round 5 server changes (schema v52, local engine). Not applied anywhere yet;
+staging first.
+
+- A4 `pos_purchase_edit_core`: an edit checks only its own stock change and
+  never lets stock go below zero.
+- A14 `pos_sales_totals`, `pos_revenue_trend`, `pos_product_summary`: sales and
+  fakturs in one total, each counted once; workers' price is never revenue.
+- B1 seeds Berari (`pos_customers.id = 'walk-in'`) for every tenant.
+- C3 `faktur_cities` and `bulk_customers.city_id`.
+- C4 `bulk_order_takes` allows `LATER` and a null `stock_operation_id`;
+  `pos_bulk_order_reserve_core`, `pos_bulk_order_reserved`,
+  `pos_bulk_order_reserve_web`, `pos_bulk_order_line_taken`,
+  `pos_bulk_order_take_core`.
+- C5 `pos_bulk_order_save_core`, `pos_bulk_order_cancel_lines`: stock leaves on
+  create, and an edit or cancel moves the difference.
+- C6 `pos_bulk_order_release` no longer needs payment; the trigger
+  `pos_round3_bulk_release_guard` is dropped.
+- C7 `bulk_order_payments.group_id`, `pos_bulk_order_pay_core`,
+  `pos_faktur_pay` (oldest faktur first), `pos_bulk_order_json`.
+- SYNC `pos_sync_apply_inventory_base` with every Round 5 branch.
+- C10 `pos_credit_customer_balances` without faktur debt.
+- Edited sales: `pos_sale_edit_apply_core` moves stock for added and dropped
+  products too, keeps every line's own unit and identity, and refuses to edit
+  away goods already handed over; `pos_void_edit_stock` (new) and the two void
+  base functions put exactly the edited quantities back.
+- `pos_purchase_edit_core` also moves the average cost for a price-only edit,
+  in the app's cost scale (it was 1000 times too small), and accepts an edit
+  in a smaller unit.
+- `pos_create_sale` adds up take-now rows of one line; `pos_bulk_line_price`
+  uses a smaller unit's configured price.
+
+Tests: `backend/supabase/tests/round5_test.sql`.

@@ -7,16 +7,27 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
+import 'package:pos_core/reporting.dart';
 
+import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/data_kit.dart';
+import '../../core/history/history.dart';
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/print_table.dart';
+import '../../core/utils/plural.dart';
+import '../../core/feedback/feedback.dart';
 import 'product_wizard_v2.dart';
+import 'stock_operations_screen.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import '../../core/utils/date_formatter.dart';
 
 /// Inventory Item Detail screen per the reference UI spec.
 ///
 /// Three tabs:
 /// - General: Item Detail card (SKU, name, unit, weight, buy/sell price),
-///   Description box, Quantity in Warehouse card (per-store + totals +
-///   Future Quantity / Quantity on hand)
+///   Description box and Quantity in Warehouse card (per-store + totals)
 /// - Sold Items: horizontally scrollable ledger table (No., Partner, Type, Date,
 ///   Before, Qty, After, Price, Total) with transaction type filter
 /// - Profit And Loss: placeholder (not shown in reference recordings)
@@ -27,14 +38,13 @@ class ItemDetailScreen extends StatefulWidget {
   final ProductRepository? productRepository;
   final ProductImageRepository? productImageRepository;
 
-  /// Optional: open purchase orders feed the "Future Quantity" row
-  /// (on-hand + outstanding ordered quantities). Null shows '—'.
+  /// Retained for composition compatibility with inventory navigation.
   final PurchaseOrderRepository? purchaseOrderRepository;
 
-  /// Optional: posted receipts and direct purchases feed the Buying Price
-  /// row — a FIFO-ish estimate of the cost basis still on the shelf.
-  final PurchaseReceiptRepository? purchaseReceiptRepository;
+  /// Last purchase history feeds the cost_profit "Last purchase price" row
+  /// via [lastUnitCostPerSmallestUnitMm].
   final DirectPurchaseRepository? directPurchaseRepository;
+  final ReportingRepository? reporting;
   final User? currentUser;
   final VoidCallback? onDataChanged;
 
@@ -46,8 +56,8 @@ class ItemDetailScreen extends StatefulWidget {
     this.productRepository,
     this.productImageRepository,
     this.purchaseOrderRepository,
-    this.purchaseReceiptRepository,
     this.directPurchaseRepository,
+    this.reporting,
     this.currentUser,
     this.onDataChanged,
   });
@@ -67,7 +77,14 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   bool _isLoadingLedger = false;
   final List<StockMovementEntry> _ledger = [];
   bool _hasMoreLedger = true;
-  static const _ledgerPageSize = 20;
+  static const _ledgerPageSize = 100;
+
+  /// Per [_ledger] row: the summed change of every newer movement.
+  final List<int> _ledgerNewer = [];
+  int _ledgerScanned = 0;
+  int _ledgerScannedDelta = 0;
+  int _ledgerToken = 0;
+  DateTime? _ledgerOldestDay;
   final ScrollController _scrollController = ScrollController();
 
   /// Live copy of the product — refreshed after an edit so the General tab
@@ -76,14 +93,21 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   List<StoreStock> _storeStocks = const [];
   List<ProductImage> _productImages = const [];
   Map<String, String> _storeNames = {};
-  int? _futureQuantityMilliunits;
 
-  /// Quantity-weighted average unit cost computed from the posted purchase
-  /// history. Null when there is no history (or the repository is
-  /// unavailable) — the card then falls back to the product's stored
-  /// bought price. Selling Price intentionally stays the editable catalog
-  /// price so edits are visible immediately.
-  int? _averageBuyPriceMinorUnits;
+  /// Cost & profit figures are gated by the `cost_profit` tick (the owner
+  /// always passes). [_costUnitIndex] re-expresses the average cost per
+  /// sellable unit; 0 is the biggest unit catalog prices are quoted in.
+  /// [_lastPurchaseCostMm] is the Task-1.1 last-purchase cost per smallest
+  /// unit, null when there is no purchase history.
+  bool get _canSeeCosts => canSeeCosts(widget.currentUser);
+  int _costUnitIndex = 0;
+  int? _lastPurchaseCostMm;
+  final TextEditingController _targetMarginController = TextEditingController();
+  final PeriodController _profitPeriod = PeriodController();
+  ProfitSummary? _profitSummary;
+  List<DailyProfit> _profitDays = const [];
+  ItemProfit? _itemProfit;
+  bool _profitLoading = false;
 
   @override
   void initState() {
@@ -92,15 +116,17 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     _loadStoreNames();
     _loadStoreStocks();
     _loadProductImages();
-    _loadFutureQuantity();
-    _loadBuyPriceAverage();
+    if (_canSeeCosts) _loadLastPurchaseCost();
     _loadLedger();
+    _profitPeriod.addListener(_loadProfit);
     _scrollController.addListener(_onScroll);
   }
 
   @override
   void dispose() {
     _scrollController.dispose();
+    _targetMarginController.dispose();
+    _profitPeriod.dispose();
     super.dispose();
   }
 
@@ -119,38 +145,69 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   Future<void> _loadLedger({bool refresh = false}) async {
     if (refresh) {
       _ledger.clear();
+      _ledgerNewer.clear();
+      _ledgerScanned = 0;
+      _ledgerScannedDelta = 0;
+      _ledgerOldestDay = null;
       _hasMoreLedger = true;
+      _ledgerToken++;
+    } else if (_isLoadingLedger || !_hasMoreLedger) {
+      return;
     }
-    if (_isLoadingLedger || !_hasMoreLedger) return;
-
+    final token = _ledgerToken;
+    final repo = widget.stockOperationsRepository;
+    if (repo == null) {
+      setState(() => _hasMoreLedger = false);
+      return;
+    }
     setState(() => _isLoadingLedger = true);
 
+    final kind = _filterKind;
+    final to = _ledgerTo;
+    final end = to == null ? null : DateTime(to.year, to.month, to.day + 1);
+    final shownBefore = _shownLedger.length;
     try {
-      final repo = widget.stockOperationsRepository;
-      // shortcut: the filter maps to one movement kind; a multi-kind
-      // filter (e.g. all adjustments) needs a contract-level `kinds` param.
-      final movements = repo == null
-          ? <StockMovementEntry>[]
-          : await repo.getMovements(
-              productId: _product.id,
-              kind: _filterKind,
-              from: _ledgerFrom,
-              to: _ledgerTo,
-              offset: _ledger.length,
-              limit: _ledgerPageSize,
-            );
-
-      if (!mounted) return;
-      setState(() {
-        _ledger.addAll(movements);
-        _hasMoreLedger = movements.length >= _ledgerPageSize;
-        _isLoadingLedger = false;
-      });
+      // The kind and end-date filters run here, not in the query: Before and
+      // After need every newer movement, also the ones the filter hides. Pages
+      // load until at least one more complete day can be shown.
+      do {
+        final page = await repo.getMovements(
+          productId: _product.id,
+          from: _ledgerFrom,
+          offset: _ledgerScanned,
+          limit: _ledgerPageSize,
+        );
+        if (!mounted || token != _ledgerToken) return;
+        for (final m in page) {
+          if ((kind == null || m.kind == kind) &&
+              (end == null || m.occurredAt.isBefore(end))) {
+            _ledger.add(m);
+            _ledgerNewer.add(_ledgerScannedDelta);
+          }
+          _ledgerScannedDelta += m.signedDeltaMilliunits;
+          _ledgerOldestDay = _ledgerDay(m);
+        }
+        _ledgerScanned += page.length;
+        _hasMoreLedger = page.length >= _ledgerPageSize;
+      } while (_hasMoreLedger && _shownLedger.length == shownBefore);
+      setState(() => _isLoadingLedger = false);
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || token != _ledgerToken) return;
       setState(() => _isLoadingLedger = false);
     }
   }
+
+  static DateTime _ledgerDay(StockMovementEntry m) {
+    final t = toAddisAbabaTime(m.occurredAt);
+    return DateTime(t.year, t.month, t.day);
+  }
+
+  /// Rows of complete days only: while more pages remain, the oldest loaded
+  /// day may be cut in half and its entry count would be wrong.
+  List<int> get _shownLedger => [
+    for (var i = 0; i < _ledger.length; i++)
+      if (!_hasMoreLedger || _ledgerDay(_ledger[i]) != _ledgerOldestDay) i,
+  ];
 
   String? get _filterKind => switch (_transactionFilter) {
     'Sales' => 'SALE_DEDUCTION',
@@ -162,6 +219,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   String _kindLabel(String kind) => switch (kind) {
     'SALE_DEDUCTION' => 'Sale',
     'VOID_RESTORATION' => 'Void',
+    'SALE_RETURN' => 'Return',
     'PURCHASE_RECEIPT' => 'Purchase',
     'TRANSFER_IN' => 'Transfer In',
     'TRANSFER_OUT' => 'Transfer Out',
@@ -208,124 +266,27 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     await _loadProductImages();
   }
 
-  /// "Future Quantity" = on-hand + outstanding quantities on open purchase
-  /// orders (ordered minus received, drafts and cancelled excluded).
-  Future<void> _loadFutureQuantity() async {
-    final repo = widget.purchaseOrderRepository;
+  /// Last purchase price = the most recent purchase line's cost per
+  /// smallest unit (Task 1.1's `lastUnitCostPerSmallestUnitMm`), displayed
+  /// per the biggest unit like every other catalog price.
+  Future<void> _loadLastPurchaseCost() async {
+    final repo = widget.directPurchaseRepository;
     if (repo == null) return;
     try {
-      final orders = await repo.getOrders();
-      var outstanding = 0;
-      for (final order in orders) {
-        if (order.status == PurchaseOrderStatus.draft ||
-            order.status == PurchaseOrderStatus.cancelled) {
-          continue;
-        }
-        for (final line in order.lines) {
-          if (line.productId == _product.id) {
-            outstanding += line.outstandingMilliunits;
-          }
-        }
-      }
+      final costMm = await repo.lastUnitCostPerSmallestUnitMm(_product.id);
       if (!mounted) return;
-      setState(() => _futureQuantityMilliunits = _totalOnHand + outstanding);
+      setState(() => _lastPurchaseCostMm = costMm);
     } catch (_) {
-      // Future quantity is informational; the card stays usable without it.
+      // The cost rows degrade to '—' rather than failing the screen.
     }
-  }
-
-  /// Buying Price = quantity-weighted average unit cost across every posted
-  /// purchase: received receipt lines and direct-purchase lines, each with
-  /// its snapshotted cost. Sales and stock movements do not affect it —
-  /// it answers "what do we pay per unit on average", not "what does the
-  /// remaining stock cost". The result is quoted per the product's biggest
-  /// unit so it sits on the same basis as the catalog bought/selling
-  /// prices. With no purchase history the product's stored bought price
-  /// is kept.
-  Future<void> _loadBuyPriceAverage() async {
-    // Weighted average per smallest stock unit. Each line's quantity is
-    // billed in its own unit, so the numerator stays in billed
-    // qty × billed cost while the denominator converts every line to
-    // stock milliunits through its snapshotted unit factor — algebraically
-    // identical to averaging cost per stock unit without lossy per-line
-    // cost division. The per-stock-unit result is then scaled by the
-    // biggest unit's factor so the displayed price matches the catalog
-    // price basis (per biggest unit).
-    var purchasesWeighted = 0;
-    var purchasesQty = 0;
-    final biggestFactor = _product.unitFactorMilliunitsAt(0);
-    void addPurchase(int qtyMilli, int unitCost, int unitFactor) {
-      if (qtyMilli <= 0) return;
-      purchasesWeighted += qtyMilli * unitCost;
-      purchasesQty += (qtyMilli * unitFactor + 500) ~/ 1000;
-    }
-
-    // Each source is guarded independently: a missing repository or a
-    // missing feature tick must not discard the others' history.
-    final receiptRepo = widget.purchaseReceiptRepository;
-    if (receiptRepo != null) {
-      try {
-        for (final receipt in await receiptRepo.getReceipts(limit: 500)) {
-          for (final line in receipt.lines) {
-            if (line.productId == _product.id) {
-              // Receipt lines are always billed in the biggest unit.
-              addPurchase(
-                line.quantityMilliunits,
-                line.unitCostMinorUnits,
-                biggestFactor,
-              );
-            }
-          }
-        }
-      } catch (_) {}
-    }
-    final purchaseRepo = widget.directPurchaseRepository;
-    if (purchaseRepo != null) {
-      try {
-        for (final purchase in await purchaseRepo.getPurchases(limit: 500)) {
-          for (final line in await purchaseRepo.getPurchaseLines(purchase.id)) {
-            if (line.productId == _product.id) {
-              addPurchase(
-                line.quantityMilliunits,
-                line.unitCostMinorUnits,
-                // NULL factor = pre-multi-unit row billed in the
-                // biggest unit.
-                line.unitFactorMilliunits ?? biggestFactor,
-              );
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (!mounted) return;
-    setState(() {
-      if (purchasesQty > 0) {
-        // Minor units per smallest stock unit → per biggest unit.
-        final perStockUnit =
-            (purchasesWeighted + purchasesQty ~/ 2) ~/ purchasesQty;
-        _averageBuyPriceMinorUnits =
-            (perStockUnit * biggestFactor + 500) ~/ 1000;
-      } else {
-        _averageBuyPriceMinorUnits = null;
-      }
-    });
   }
 
   int get _totalOnHand =>
       _storeStocks.fold<int>(0, (sum, s) => sum + s.onHandMilliunits);
 
   /// Balance after [Ledger] entry [i] (list is newest-first).
-  /// Start with current total, subtract deltas of newer entries (0 to i-1)
-  /// to get the balance after this entry was applied.
-  int _afterBalance(int i) {
-    var balance = _totalOnHand;
-    // Subtract deltas of all entries newer than i (0 to i-1)
-    for (int j = 0; j < i; j++) {
-      balance -= _ledger[j].signedDeltaMilliunits;
-    }
-    return balance;
-  }
+  /// The current total minus every newer movement, filtered out or not.
+  int _afterBalance(int i) => _totalOnHand - _ledgerNewer[i];
 
   /// Balance before [Ledger] entry [i]: After minus this entry's delta.
   int _beforeBalance(int i) {
@@ -338,107 +299,6 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         _scrollController.position.maxScrollExtent - 200) {
       _loadLedger();
     }
-  }
-
-  void _showOverflowMenu(BuildContext anchorContext) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppDesign.card,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (sheetContext) {
-        Widget action(
-          IconData icon,
-          Color color,
-          String label,
-          VoidCallback onTap,
-        ) {
-          return ListTile(
-            leading: Icon(icon, color: color, size: 22),
-            title: Text(
-              label,
-              style: TextStyle(
-                color: AppDesign.textHi,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              onTap();
-            },
-          );
-        }
-
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 8),
-              Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppDesign.stroke,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Actions',
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.4,
-                    ),
-                  ),
-                ),
-              ),
-              action(
-                CupertinoIcons.calendar,
-                AppDesign.success,
-                'Filter By Date',
-                () => _showFilterByDate(anchorContext),
-              ),
-              action(
-                CupertinoIcons.pencil,
-                AppDesign.accent,
-                'Edit',
-                _openEditWizard,
-              ),
-              action(
-                _product.isActive
-                    ? CupertinoIcons.trash
-                    : CupertinoIcons.arrow_counterclockwise_circle,
-                _product.isActive ? AppDesign.danger : AppDesign.success,
-                _product.isActive ? 'Delete' : 'Restore',
-                _confirmToggleActive,
-              ),
-              action(CupertinoIcons.printer, AppDesign.textLo, 'Print', () {}),
-              const Divider(height: 1),
-              ListTile(
-                title: Text(
-                  'Cancel',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: AppDesign.textLo,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                onTap: () => Navigator.pop(sheetContext),
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-      },
-    );
   }
 
   /// "Filter By Date" on the Sold Items ledger: presets plus a custom
@@ -528,15 +388,17 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     _loadLedger(refresh: true);
   }
 
-  static String _shortDate(DateTime d) =>
-      '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+  static String _shortDate(DateTime d) => formatAddisDate(d);
 
   Future<void> _openEditWizard() async {
     final wizardContext = context;
     final productRepository = widget.productRepository;
     if (productRepository == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Product editing is unavailable.')),
+      await showResult(
+        context,
+        ok: false,
+        title: 'Cannot edit item',
+        detail: 'Product editing is unavailable.',
       );
       return;
     }
@@ -556,118 +418,115 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       productImageRepository: widget.productImageRepository,
       stockOperationsRepository: widget.stockOperationsRepository,
       actorUserId: widget.currentUser?.id,
+      currentUser: widget.currentUser,
     );
     if (changed == true) {
       await _refreshAfterEdit();
       widget.onDataChanged?.call();
       if (mounted) {
         // Spec: finish returns to the detail page with a confirmation.
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Inventory updated!')));
+        await showResult(context, ok: true, title: 'Item saved');
       }
     }
   }
 
-  void _confirmToggleActive() {
+  Future<void> _confirmToggleActive() async {
     final repository = widget.productRepository;
     if (repository == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Product management is unavailable.')),
+      await showResult(
+        context,
+        ok: false,
+        title: 'Not available',
+        detail: 'Product management is unavailable on this device.',
       );
       return;
     }
     final wasActive = _product.isActive;
-    final action = wasActive ? 'Delete' : 'Restore';
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('$action Item'),
-        content: Text(
-          wasActive
-              ? 'Delete "${_product.name}"? The item is hidden from inventory '
-                    'and sales; existing sales and stock history are preserved.'
-              : 'Restore "${_product.name}"?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(dialogContext);
-              try {
-                if (wasActive) {
-                  await repository.deactivate(_product.id);
-                } else {
-                  await repository.reactivate(_product.id);
-                }
-                final refreshed = await repository.getById(_product.id);
-                if (!mounted) return;
-                if (refreshed != null) setState(() => _product = refreshed);
-                widget.onDataChanged?.call();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      wasActive
-                          ? 'Item deleted successfully.'
-                          : 'Item restored successfully.',
-                    ),
-                  ),
-                );
-              } catch (error) {
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Could not $action item: $error')),
-                );
-              }
-            },
-            child: Text(
-              action,
-              style: TextStyle(
-                color: wasActive ? AppDesign.danger : AppDesign.success,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
+    final ok = await confirmAction(
+      context,
+      title: wasActive ? 'Delete this item?' : 'Restore this item?',
+      message: wasActive
+          ? '"${_product.name}" is hidden from inventory and sales. Sales '
+                'and stock history stay.'
+          : '"${_product.name}" comes back to inventory and sales.',
+      confirmLabel: wasActive ? 'Delete item' : 'Restore item',
+      danger: wasActive,
     );
+    if (!ok || !mounted) return;
+    final done = await runAction<bool>(
+      context,
+      action: () async {
+        if (wasActive) {
+          await repository.deactivate(_product.id);
+        } else {
+          await repository.reactivate(_product.id);
+        }
+        return true;
+      },
+      successTitle: wasActive ? 'Item deleted' : 'Item restored',
+      successDetail: (_) => _product.name,
+      failTitle: wasActive ? 'Item not deleted' : 'Item not restored',
+    );
+    if (done != true) return;
+    final refreshed = await repository.getById(_product.id);
+    if (!mounted) return;
+    if (refreshed != null) setState(() => _product = refreshed);
+    widget.onDataChanged?.call();
+  }
+
+  void _openStockOperations() {
+    final repo = widget.stockOperationsRepository;
+    final user = widget.currentUser;
+    if (repo == null || user == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => StockOperationsScreen(
+          repository: repo,
+          inventoryRepository: widget.repository,
+          currentUser: user,
+          onDataChanged: widget.onDataChanged,
+        ),
+      ),
+    ).then((_) {
+      if (mounted) _refreshAfterEdit();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final tabs = ['General', 'Profit And Loss', 'Sold Items'];
+    final tabs = _canSeeCosts
+        ? ['General', 'Profit & loss', 'Sold items']
+        : ['General', 'Sold items'];
 
     return Scaffold(
-      backgroundColor: AppDesign.bg,
-      appBar: AppBar(
-        backgroundColor: AppDesign.appBar,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(CupertinoIcons.back, color: AppDesign.textHi, size: 24),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text(
-          'Inventory',
-          style: TextStyle(
-            color: AppDesign.textHi,
-            fontSize: 16.5,
-            fontWeight: FontWeight.w600,
-            fontFamily: AppDesign.fontBody,
-          ),
-        ),
-        centerTitle: true,
+      backgroundColor: AppDesign.screenBg,
+      appBar: AppTopBar(
+        title: _product.name,
+        chips: [
+          _product.isActive
+              ? const StatusChip('Active', tone: StatusTone.green)
+              : const StatusChip('Inactive', tone: StatusTone.grey),
+        ],
         actions: [
-          Builder(
-            builder: (anchorContext) => IconButton(
-              icon: Icon(
-                CupertinoIcons.ellipsis,
-                color: AppDesign.textLo,
-                size: 22,
+          MoreMenu(
+            items: [
+              MoreMenuItem(label: 'Edit item', onTap: _openEditWizard),
+              if (widget.stockOperationsRepository != null &&
+                  widget.currentUser != null)
+                MoreMenuItem(
+                  label: 'Stock operations',
+                  onTap: _openStockOperations,
+                ),
+              MoreMenuItem(
+                label: 'Filter by date',
+                onTap: () => _showFilterByDate(context),
               ),
-              onPressed: () => _showOverflowMenu(anchorContext),
-            ),
+              MoreMenuItem(
+                label: _product.isActive ? 'Delete item' : 'Restore item',
+                onTap: _confirmToggleActive,
+                danger: _product.isActive,
+              ),
+            ],
           ),
         ],
       ),
@@ -677,17 +536,20 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             // Segmented tab control (full-width pill)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: _SegmentedPillTabs(
-                tabs: tabs,
-                selectedIndex: _selectedTab,
-                onChanged: (i) => setState(() => _selectedTab = i),
+              child: Center(
+                child: AppSegmented(
+                  key: const Key('item_detail_tabs'),
+                  tabs: tabs,
+                  selectedIndex: _selectedTab,
+                  onSelect: (i) => setState(() => _selectedTab = i),
+                ),
               ),
             ),
             // Tab content
             Expanded(
               child: _selectedTab == 0
                   ? _buildGeneralTab()
-                  : _selectedTab == 1
+                  : (_canSeeCosts && _selectedTab == 1)
                   ? _buildProfitAndLossTab()
                   : _buildSoldItemsTab(),
             ),
@@ -783,19 +645,203 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                     '${_product.packUnits[i].priceMinorUnits == null ? '' : ' · ${_formatPrice(_product.packUnits[i].priceMinorUnits!)}'}',
             ].join(', '),
           ),
+        if (_canSeeCosts) ..._buildCostRows(),
         _LabelValueRow(
-          label: 'Buying Price',
-          value: _formatPrice(
-            _averageBuyPriceMinorUnits ?? _product.boughtPriceMinorUnits,
-          ),
+          label: "Workers' price",
+          value: _product.workersPriceMinorUnits > 0
+              ? '${_formatPrice(_product.workersPriceMinorUnits)} per ${_product.unit}'
+              : '—',
         ),
         _LabelValueRow(
           label: 'Selling Price',
           value: _formatPrice(_product.sellingPriceMinorUnits),
+          showDivider: _showMarginRows,
         ),
+        if (_showMarginRows) ..._buildMarginRows(),
       ],
     );
   }
+
+  /// Cost rows visible only with the `cost_profit` tick. Average cost is
+  /// the server-maintained weighted average per smallest unit
+  /// (`products.avg_cost_mm`), re-expressed per sellable unit; Stock value
+  /// prices everything on hand across all stores at that average; Last
+  /// purchase price is the newest purchase line's cost. A NULL average
+  /// shows '—' and the margin rows below are skipped entirely.
+  List<Widget> _buildCostRows() {
+    final avgMm = _product.avgCostMm;
+    final biggestFactor = _product.unitFactorMilliunitsAt(0);
+    return [
+      _LabelValueRow.widget(
+        label: 'Average cost',
+        valueWidget: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              avgMm == null
+                  ? '—'
+                  : '${_formatPrice(CostMath.priceForUnitMinor(avgMm, _product.unitFactorMilliunitsAt(_costUnitIndex)))}'
+                        ' / ${_product.unitLabelAt(_costUnitIndex)}',
+              style: _valueStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (_product.unitOptionCount > 1) ...[
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 4,
+                children: [
+                  for (var i = 0; i < _product.unitOptionCount; i++)
+                    GestureDetector(
+                      onTap: () => setState(() => _costUnitIndex = i),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: i == _costUnitIndex
+                              ? AppDesign.accent
+                              : AppDesign.chipFill,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: i == _costUnitIndex
+                                ? AppDesign.accent
+                                : AppDesign.chipEdge,
+                          ),
+                        ),
+                        child: Text(
+                          _product.unitLabelAt(i),
+                          style: TextStyle(
+                            color: i == _costUnitIndex
+                                ? Colors.white
+                                : AppDesign.chipText,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+      _LabelValueRow(
+        label: 'Stock value',
+        value: avgMm == null
+            ? '—'
+            : _formatPrice(CostMath.valueMinor(_totalOnHand, avgMm)),
+      ),
+      _LabelValueRow(
+        label: 'Last purchase price',
+        value: _lastPurchaseCostMm == null
+            ? '—'
+            : '${_formatPrice(CostMath.priceForUnitMinor(_lastPurchaseCostMm!, biggestFactor))}'
+                  ' / ${_product.unit}',
+      ),
+    ];
+  }
+
+  /// Margin rows render only for accounts that may see costs and only when
+  /// the margin is computable (known average, positive selling price).
+  bool get _showMarginRows => _canSeeCosts && _marginPercent != null;
+
+  /// Margin % = (selling − average) / selling, both quoted per the biggest
+  /// unit. Null when the average is unknown or the selling price is zero —
+  /// the margin rows are then skipped.
+  double? get _marginPercent {
+    final avgMm = _product.avgCostMm;
+    final selling = _product.sellingPriceMinorUnits;
+    if (avgMm == null || selling <= 0) return null;
+    final avgMinor = CostMath.priceForUnitMinor(
+      avgMm,
+      _product.unitFactorMilliunitsAt(0),
+    );
+    return (selling - avgMinor) / selling * 100;
+  }
+
+  /// Margin % and the what-if "Target margin %" row. The target field is a
+  /// calculator only: typing a margin shows the selling price that would
+  /// yield it (price = average / (1 − m)) and never writes to the product.
+  List<Widget> _buildMarginRows() {
+    final margin = _marginPercent;
+    return [
+      _LabelValueRow(
+        label: 'Margin %',
+        value: margin == null ? '—' : '${margin.toStringAsFixed(1)}%',
+      ),
+      _LabelValueRow.widget(
+        label: 'Target margin %',
+        showDivider: false,
+        valueWidget: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 72,
+              child: TextField(
+                controller: _targetMarginController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                onChanged: (_) => setState(() {}),
+                style: _valueStyle,
+                decoration: InputDecoration(
+                  isDense: true,
+                  suffixText: '%',
+                  suffixStyle: TextStyle(color: AppDesign.textLo, fontSize: 11),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: AppDesign.stroke),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: AppDesign.stroke),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                _targetMarginPrice(),
+                style: _valueStyle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  /// The selling price a typed target margin implies: average / (1 − m),
+  /// per biggest unit. '—' for blank, invalid or ≥100% margins.
+  String _targetMarginPrice() {
+    final avgMm = _product.avgCostMm;
+    if (avgMm == null) return '—';
+    final text = _targetMarginController.text.trim().replaceAll('%', '');
+    final pct = double.tryParse(text);
+    if (pct == null || pct < 0 || pct >= 100) return '—';
+    final avgMinor = CostMath.priceForUnitMinor(
+      avgMm,
+      _product.unitFactorMilliunitsAt(0),
+    );
+    return _formatPrice((avgMinor / (1 - pct / 100)).round());
+  }
+
+  static final TextStyle _valueStyle = TextStyle(
+    color: AppDesign.textHi,
+    fontSize: 13,
+    fontWeight: FontWeight.w500,
+    fontFamily: AppDesign.fontBody,
+  );
 
   Widget _buildDescriptionBox() {
     return Container(
@@ -862,96 +908,141 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         isTotal: true,
       ),
     );
-    // Spec: a two-column row under the totals — Future Quantity (on-hand +
-    // open purchase-order outstanding) beside Quantity on hand.
-    rows.add(
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Future Quantity',
-                    style: TextStyle(color: AppDesign.textLo, fontSize: 11),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _futureQuantityMilliunits == null
-                        ? '—'
-                        : _product.formatStockBreakdown(
-                            _futureQuantityMilliunits!,
-                          ),
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    'Quantity on hand',
-                    style: TextStyle(color: AppDesign.textLo, fontSize: 11),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _product.formatStockBreakdown(_totalOnHand),
-                    style: TextStyle(
-                      color: AppDesign.textHi,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
     return _SectionCard(title: 'Quantity in Warehouse', children: rows);
   }
 
   Widget _buildProfitAndLossTab() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            CupertinoIcons.chart_bar_square,
-            color: AppDesign.textFaint,
-            size: 56,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Profit And Loss',
-            style: TextStyle(
-              color: AppDesign.textHi,
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              fontFamily: AppDesign.fontBody,
+    if (!_canSeeCosts || widget.reporting == null) {
+      return const SizedBox.shrink();
+    }
+    if (_profitSummary == null && !_profitLoading) _loadProfit();
+    final summary = _profitSummary;
+    final dash = '—';
+    String money(int? value) =>
+        value == null ? dash : MoneyUtils.formatBr(value);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Profit And Loss',
+              style: TextStyle(
+                color: AppDesign.textHi,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            PeriodButton(controller: _profitPeriod),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (_profitLoading) const LinearProgressIndicator(),
+        KpiGrid(
+          children: [
+            KpiTile(
+              label: 'Revenue',
+              value: money(summary?.revenueMinor),
+              icon: CupertinoIcons.money_dollar_circle,
+            ),
+            KpiTile(
+              label: 'Cost',
+              value: money(summary?.costMinor),
+              icon: CupertinoIcons.arrow_down_circle,
+            ),
+            KpiTile(
+              label: 'Net profit',
+              value: money(summary?.netProfitMinor),
+              icon: CupertinoIcons.chart_bar,
+            ),
+            KpiTile(
+              label: 'Margin %',
+              value: summary?.marginBasisPoints == null
+                  ? dash
+                  : '${(summary!.marginBasisPoints! / 100).toStringAsFixed(1)}%',
+              icon: CupertinoIcons.percent,
+            ),
+            KpiTile(
+              label: 'Qty sold',
+              value: _itemProfit == null
+                  ? dash
+                  : MoneyUtils.milliunitsToString(_itemProfit!.qtyMilliunits),
+              icon: CupertinoIcons.cube_box,
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        SectionCard(
+          title: 'Per day',
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: DataTable(
+              columns: const [
+                DataColumn(label: Text('Date')),
+                DataColumn(label: Text('Revenue')),
+                DataColumn(label: Text('Profit')),
+              ],
+              rows: [
+                for (final day in _profitDays)
+                  DataRow(
+                    cells: [
+                      DataCell(
+                        Text('${day.day.day}/${day.day.month}/${day.day.year}'),
+                      ),
+                      DataCell(Text(MoneyUtils.formatBr(day.revenueMinor))),
+                      DataCell(Text(money(day.netProfitMinor))),
+                    ],
+                  ),
+              ],
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            'Coming soon',
-            style: TextStyle(
-              color: AppDesign.textLo,
-              fontSize: 13,
-              fontFamily: AppDesign.fontBody,
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
+  }
+
+  Future<void> _loadProfit() async {
+    final repo = widget.reporting;
+    if (!_canSeeCosts || repo == null || _profitLoading) return;
+    setState(() => _profitLoading = true);
+    final range = _profitPeriod.range;
+    try {
+      final results = await Future.wait([
+        repo.profitSummary(
+          from: range.start,
+          to: range.end,
+          productId: _product.id,
+          userId: widget.currentUser?.id,
+        ),
+        repo.profitByDay(
+          from: range.start,
+          to: range.end,
+          productId: _product.id,
+          userId: widget.currentUser?.id,
+        ),
+        repo.itemProfit(
+          from: range.start,
+          to: range.end,
+          limit: 1,
+          sort: ItemProfitSort.profit,
+          productId: _product.id,
+          userId: widget.currentUser?.id,
+        ),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _profitSummary = results[0] as ProfitSummary;
+        _profitDays = results[1] as List<DailyProfit>;
+        final rows = results[2] as List<ItemProfit>;
+        _itemProfit = rows
+            .where((row) => row.productId == _product.id)
+            .firstOrNull;
+        _profitLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _profitLoading = false);
+    }
   }
 
   Widget _buildSoldItemsTab() {
@@ -1068,244 +1159,130 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                   height: 200,
                   child: Center(child: CupertinoActivityIndicator()),
                 )
-              : _ledger.isEmpty
+              : _shownLedger.isEmpty && !_hasMoreLedger
               ? _buildEmptyLedger()
-              : SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: _buildLedgerTable(),
-                ),
+              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Align(alignment: Alignment.centerRight, child: _ledgerPrint()),
+                  HistoryDayLayout(
+                    embedded: true,
+                    entries: _ledgerHistory(),
+                    filters: const [],
+                    summarize: (entries) => HistorySummary([
+                      HistorySummaryItem(plural(entries.length, 'entry', 'entries'), ''),
+                    ]),
+                    onOpen: _openLedgerEntry,
+                  ),
+                  if (_hasMoreLedger)
+                    Center(
+                      child: TextButton(
+                        onPressed: _isLoadingLedger ? null : _loadLedger,
+                        child: const Text('Show older days'),
+                      ),
+                    ),
+                ]),
         ],
       ),
     );
   }
 
   Widget _buildEmptyLedger() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(CupertinoIcons.doc_text, color: AppDesign.textFaint, size: 48),
-            const SizedBox(height: 12),
-            Text(
-              'No transactions yet',
-              style: TextStyle(
-                color: AppDesign.textHi,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                fontFamily: AppDesign.fontBody,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Stock movements will appear here',
-              style: TextStyle(color: AppDesign.textLo, fontSize: 12),
-            ),
-          ],
-        ),
-      ),
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 24),
+      child: EmptyState('No transactions yet'),
     );
   }
 
-  Widget _buildLedgerTable() {
-    const columns = [
-      ('No.', 50.0),
-      ('Partner', 140.0),
-      ('Type', 80.0),
-      ('Date', 100.0),
-      ('Before', 70.0),
-      ('Qty', 70.0),
-      ('After', 80.0),
-      ('Price', 90.0),
-      ('Total', 100.0),
-    ];
+  static const _ledgerColumns = [
+    'No.', 'Partner', 'Type', 'Date', 'Before', 'Qty', 'After', 'Price', 'Total',
+  ];
 
-    return SizedBox(
-      width: columns.fold<double>(0.0, (sum, c) => sum + c.$2),
-      child: Column(
-        children: [
-          // Header row
-          Container(
-            color: AppDesign.panel,
-            child: Row(
-              children: columns.map((c) {
-                return SizedBox(
-                  width: c.$2,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 10,
-                    ),
-                    child: Text(
-                      c.$1,
-                      style: TextStyle(
-                        color: AppDesign.textHi,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        fontFamily: AppDesign.fontBody,
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
+  String _ledgerPartner(int i) => _ledger[i].partnerName ??
+      (_ledger[i].saleId != null
+          ? 'Berari'
+          : (_storeNames[_ledger[i].storeId] ?? _ledger[i].storeId));
+
+  /// Signed and in the same units as Before/After, so the three add up.
+  String _ledgerQty(int i) {
+    final delta = _ledger[i].signedDeltaMilliunits;
+    return '${delta < 0 ? '−' : '+'}'
+        '${_product.formatStockBreakdown(delta.abs())}';
+  }
+
+  List<HistoryEntry> _ledgerHistory() => [
+    for (final i in _shownLedger) _ledgerHistoryEntry(i),
+  ];
+
+  HistoryEntry _ledgerHistoryEntry(int i) {
+    final row = _ledger[i];
+    final time = toAddisAbabaTime(row.occurredAt);
+    final partner = _ledgerPartner(i);
+    final type = _kindLabel(row.kind);
+    return HistoryEntry(
+      id: 'ledger:$i',
+      partyName: partner,
+      partyInitial: partner.isEmpty ? '?' : partner[0].toUpperCase(),
+      partySub: '',
+      maxLines: 4,
+      docNo: type,
+      time: time,
+      day: DateTime(time.year, time.month, time.day),
+      searchText: '$partner $type'.toLowerCase(),
+      lines: [
+        HistoryLine(label: 'Qty', qtyText: _ledgerQty(i)),
+        HistoryLine(label: 'Stock before', qtyText: _product.formatStockBreakdown(_beforeBalance(i))),
+        HistoryLine(label: 'Stock after', qtyText: _product.formatStockBreakdown(_afterBalance(i))),
+        if (row.unitPriceMinorUnits != null)
+          HistoryLine(
+            label: 'Price',
+            qtyText: _formatPrice(row.unitPriceMinorUnits!),
           ),
-          // Data rows
-          ...List.generate(_ledger.length, (i) {
-            final m = _ledger[i];
-            final rowColor = i % 2 == 0 ? AppDesign.card : AppDesign.cardSoft;
-            return Container(
-              color: rowColor,
-              child: Column(
-                children: [
-                  Row(
-                    children: columns.map((c) {
-                      String value;
-                      switch (c.$1) {
-                        case 'No.':
-                          value = '${i + 1}';
-                          break;
-                        case 'Partner':
-                          value = m.partnerName ??
-                              (m.saleId != null
-                                  ? 'Walk-in customer'
-                                  : (_storeNames[m.storeId] ?? m.storeId));
-                          break;
-                        case 'Type':
-                          value = _kindLabel(m.kind);
-                          break;
-                        case 'Date':
-                          value = m.occurredAt
-                              .toIso8601String()
-                              .split('T')
-                              .first;
-                          break;
-                        case 'Before':
-                          value = _product.formatStockBreakdown(
-                            _beforeBalance(i),
-                          );
-                          break;
-                        case 'Qty':
-                          value = m.quantityText ??
-                              _product.formatStockBreakdown(
-                                m.signedDeltaMilliunits,
-                              );
-                          break;
-                        case 'After':
-                          value = _product.formatStockBreakdown(
-                            _afterBalance(i),
-                          );
-                          break;
-                        case 'Price':
-                          value = m.unitPriceMinorUnits != null
-                              ? _formatPrice(m.unitPriceMinorUnits!)
-                              : '—';
-                          break;
-                        case 'Total':
-                          value = m.lineTotalMinorUnits != null
-                              ? _formatPrice(m.lineTotalMinorUnits!)
-                              : '—';
-                          break;
-                        default:
-                          value = '';
-                      }
-                      return SizedBox(
-                        width: c.$2,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 8,
-                          ),
-                          child: Text(
-                            value,
-                            style: TextStyle(
-                              color: AppDesign.textHi,
-                              fontSize: 11,
-                              fontFamily: AppDesign.fontBody,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  if (i < _ledger.length - 1)
-                    Divider(height: 1, color: AppDesign.stroke),
-                ],
-              ),
-            );
-          }),
-          // Load more indicator
-          if (_hasMoreLedger && !_isLoadingLedger)
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Center(child: CupertinoActivityIndicator()),
-            ),
+      ],
+      totalMinor: row.lineTotalMinorUnits,
+    );
+  }
+
+  Future<void> _openLedgerEntry(HistoryEntry entry) async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+      HistoryPreviewScaffold(
+        title: entry.docNo,
+        details: [
+          HistoryDetail('Partner', entry.partyName),
+          HistoryDetail('Type', entry.docNo),
+          HistoryDetail('Date', formatAddisDateTime(_ledger[int.parse(entry.id.substring(7))].occurredAt)),
+          for (final line in entry.lines) HistoryDetail(line.label, line.qtyText),
+          if (entry.totalMinor != null) HistoryDetail('Total', formatMoney(entry.totalMinor!)),
         ],
+        tabs: const [],
+      )));
+  }
+
+  Widget _ledgerPrint() {
+    final title = '${_product.name} — Sold items';
+    final rows = [
+      for (final (n, i) in _shownLedger.indexed)
+        [
+          '${n + 1}', _ledgerPartner(i), _kindLabel(_ledger[i].kind),
+          formatAddisDate(_ledger[i].occurredAt),
+          _product.formatStockBreakdown(_beforeBalance(i)), _ledgerQty(i),
+          _product.formatStockBreakdown(_afterBalance(i)),
+          _ledger[i].unitPriceMinorUnits == null ? '—' : _formatPrice(_ledger[i].unitPriceMinorUnits!),
+          _ledger[i].lineTotalMinorUnits == null ? '—' : _formatPrice(_ledger[i].lineTotalMinorUnits!),
+        ],
+    ];
+    return PrintActions(
+      fileName: printFileName(title, 'table'),
+      buildDocument: () async => buildTablePrint(
+        title: title, header: await loadPrintHeader(), headers: _ledgerColumns, rows: rows,
       ),
     );
   }
 
   String _formatPrice(int minorUnits) {
-    return 'Birr ${MoneyUtils.minorUnitsToString(minorUnits)}';
+    return formatMoney(minorUnits);
   }
 }
 
 // Supporting widgets
-
-class _SegmentedPillTabs extends StatelessWidget {
-  final List<String> tabs;
-  final int selectedIndex;
-  final ValueChanged<int> onChanged;
-
-  const _SegmentedPillTabs({
-    required this.tabs,
-    required this.selectedIndex,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 40,
-      decoration: BoxDecoration(
-        color: AppDesign.tabTrack, // Pale track
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        children: List.generate(tabs.length, (i) {
-          final selected = i == selectedIndex;
-          return Expanded(
-            child: GestureDetector(
-              onTap: () => onChanged(i),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 150),
-                curve: Curves.easeOut,
-                margin: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: selected ? AppDesign.accent : Colors.transparent,
-                  borderRadius: BorderRadius.circular(17),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  tabs[i],
-                  style: TextStyle(
-                    color: selected ? Colors.white : AppDesign.textHi,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-              ),
-            ),
-          );
-        }),
-      ),
-    );
-  }
-}
 
 class _SectionCard extends StatelessWidget {
   final String title;
@@ -1346,9 +1323,21 @@ class _SectionCard extends StatelessWidget {
 
 class _LabelValueRow extends StatelessWidget {
   final String label;
-  final String value;
+  final String? value;
+  final Widget? valueWidget;
+  final bool showDivider;
 
-  const _LabelValueRow({required this.label, required this.value});
+  const _LabelValueRow({
+    required this.label,
+    required this.value,
+    this.showDivider = true,
+  }) : valueWidget = null;
+
+  const _LabelValueRow.widget({
+    required this.label,
+    required Widget this.valueWidget,
+    this.showDivider = true,
+  }) : value = null;
 
   @override
   Widget build(BuildContext context) {
@@ -1381,23 +1370,25 @@ class _LabelValueRow extends StatelessWidget {
                   horizontal: 16,
                   vertical: 8,
                 ),
-                child: Text(
-                  value,
-                  style: TextStyle(
-                    color: AppDesign.textHi,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                child:
+                    valueWidget ??
+                    Text(
+                      value!,
+                      style: TextStyle(
+                        color: AppDesign.textHi,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.right,
+                    ),
               ),
             ),
           ],
         ),
-        if (label != 'Selling Price')
-          Divider(height: 1, color: AppDesign.stroke),
+        if (showDivider) Divider(height: 1, color: AppDesign.stroke),
       ],
     );
   }

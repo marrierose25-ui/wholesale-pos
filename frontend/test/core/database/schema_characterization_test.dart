@@ -47,7 +47,7 @@ void main() {
       );
 
       final tables = (fresh['tables'] as Map).keys.toSet();
-      expect(tables, hasLength(37));
+      expect(tables, hasLength(48)); // Round 5: C3 (faktur_cities)
       expect(
         tables,
         containsAll([
@@ -59,11 +59,22 @@ void main() {
           'cash_movement_photos',
           'sales',
           'sale_items',
+          'sale_pickups',
           'sale_payments',
+          'bulk_orders',
+          'bulk_order_lines',
+          'bulk_order_takes',
+          'bulk_order_payments',
+          'sale_revisions',
+          'sale_payment_changes',
+          'purchase_revisions',
+          'workers_pay_entries',
+          'bulk_customers',
+          'bulk_customer_prices',
+          'faktur_cities',
           'pos_customers',
+          'shop_profile',
           'credit_repayments',
-          'finance_categories',
-          'finance_entries',
           'void_requests',
           'picklists',
           'picklist_items',

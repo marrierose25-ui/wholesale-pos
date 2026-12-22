@@ -6,7 +6,6 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
-import 'package:wholesale_pos_app/features/finance/finance_person_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_screen.dart';
 
 // Small-phone (320x568) dialog guard in both themes: the Money Tracking entry
@@ -33,23 +32,6 @@ void main() {
       'role': 'OWNER',
       'created_at': now,
     });
-    await db.insert('finance_categories', {
-      'id': 'fin-cat-1',
-      'name': 'Transport & Logistics Costs',
-      'created_at': now,
-      'updated_at': now,
-    });
-    await db.insert('finance_entries', {
-      'id': 'fin-entry-1',
-      'category_id': 'fin-cat-1',
-      'source': 'ABC Shipping Company Limited',
-      'amount_minor_units': 120000,
-      'status': 'PENDING',
-      'entry_date': now,
-      'created_at': now,
-      'created_by': 'u-owner',
-      'updated_at': now,
-    });
   });
 
   tearDown(() async {
@@ -67,63 +49,6 @@ void main() {
   for (final brightness in [Brightness.light, Brightness.dark]) {
     final mode = brightness == Brightness.dark ? 'dark' : 'light';
 
-    testWidgets('Money Tracking entry fits 320px with keyboard ($mode)', (
-      tester,
-    ) async {
-      const keyboardTop = 568.0 - 260.0;
-      tester.view.physicalSize = const Size(320, 568);
-      tester.view.devicePixelRatio = 1.0;
-      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
-      addTearDown(tester.view.reset);
-      AppDesign.setMode(brightness);
-
-      await tester.runAsync(() async {
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: brightness == Brightness.dark
-                ? AppTheme.dark()
-                : AppTheme.light(),
-            home: FinancePersonScreen(
-              financeRepository: SqfliteFinanceRepository(db),
-              currentUser: owner,
-              categoryId: 'fin-cat-1',
-              personName: 'ABC Shipping Company Limited',
-            ),
-          ),
-        );
-        await pumpFrames(tester);
-
-        await tester.tap(find.text('Add Entry'));
-        await pumpFrames(tester);
-        expect(find.text('Add Entry (1/2)'), findsOneWidget);
-
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Amount (Br)'),
-          '1200',
-        );
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Source (e.g., CBE Bank)'),
-          'CBE Head Office Branch',
-        );
-        await tester.pump();
-        expect(
-          tester.getRect(find.text('Next')).bottom,
-          lessThanOrEqualTo(keyboardTop),
-          reason: 'Next is behind the keyboard ($mode)',
-        );
-
-        await tester.tap(find.text('Next'));
-        await pumpFrames(tester);
-        expect(find.text('Select Payment (2/2)'), findsOneWidget);
-        expect(
-          tester.getRect(find.text('Complete')).bottom,
-          lessThanOrEqualTo(keyboardTop),
-          reason: 'Complete is behind the keyboard ($mode)',
-        );
-      });
-
-      expect(tester.takeException(), isNull, reason: 'overflow ($mode)');
-    });
 
     testWidgets('Register withdrawal fits 320px with keyboard ($mode)', (
       tester,
@@ -151,27 +76,26 @@ void main() {
         );
         await pumpFrames(tester);
 
-        // With the keyboard open the body viewport is only the top half of the
-        // screen, so scroll the debits card into view before tapping it.
-        await tester.ensureVisible(find.text('Today Debits'));
+        // Tap the − Cash out top-bar pill to open the New cash out dialog.
+        await tester.ensureVisible(find.text('− Cash out'));
         await pumpFrames(tester, 2);
-        await tester.tap(find.text('Today Debits'));
+        await tester.tap(find.text('− Cash out'));
         await pumpFrames(tester);
-        expect(find.text('Debit (Withdrawal)'), findsOneWidget);
+        expect(find.text('Cash out'), findsWidgets);
 
         await tester.enterText(
-          find.widgetWithText(TextField, 'Amount (Br)'),
+          find.byKey(const Key('movement_amount')),
           '200',
         );
         await tester.enterText(
-          find.widgetWithText(TextField, 'Reason / Reference'),
+          find.byKey(const Key('movement_reason')),
           'Shop rent and utilities',
         );
         await tester.pump();
         expect(
-          tester.getRect(find.text('Save')).bottom,
+          tester.getRect(find.text('Save cash out')).bottom,
           lessThanOrEqualTo(keyboardTop),
-          reason: 'Save is behind the keyboard ($mode)',
+          reason: 'Save cash out is behind the keyboard ($mode)',
         );
       });
 

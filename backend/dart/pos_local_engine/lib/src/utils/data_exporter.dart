@@ -62,6 +62,42 @@ class DataExporter {
     final salePayments = salePaymentsTable.isEmpty
         ? const <Map<String, dynamic>>[]
         : await db.query('sale_payments');
+    // F1 append-only collect-later ledger. Optional in pre-v46 backups.
+    final pickupTable = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'sale_pickups'",
+    );
+    final salePickups = pickupTable.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : await db.query('sale_pickups');
+    // v48 bulk orders: the order, its lines (with tombstones) and the
+    // append-only take/payment ledgers. Optional in pre-v48 backups.
+    final bulkTables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('bulk_orders', 'bulk_order_lines', "
+      "'bulk_order_takes', 'bulk_order_payments')",
+    );
+    final bulkTableNames = bulkTables.map((r) => r['name'] as String).toSet();
+    final bulkOrders = bulkTableNames.contains('bulk_orders')
+        ? await db.query('bulk_orders')
+        : const <Map<String, dynamic>>[];
+    final bulkOrderLines = bulkTableNames.contains('bulk_order_lines')
+        ? await db.query('bulk_order_lines')
+        : const <Map<String, dynamic>>[];
+    final bulkOrderTakes = bulkTableNames.contains('bulk_order_takes')
+        ? await db.query('bulk_order_takes')
+        : const <Map<String, dynamic>>[];
+    final bulkOrderPayments = bulkTableNames.contains('bulk_order_payments')
+        ? await db.query('bulk_order_payments')
+        : const <Map<String, dynamic>>[];
+    // v49 shop print header. Optional in pre-v49 backups.
+    final shopProfileTable = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'shop_profile'",
+    );
+    final shopProfile = shopProfileTable.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : await db.query('shop_profile');
     final voidRequests = await db.query('void_requests');
     final shifts = await db.query('shifts');
     final cashMovements = await db.query('cash_movements');
@@ -104,8 +140,6 @@ class DataExporter {
     final settings = allSettings
         .where((row) => !secretSettingKeys.contains(row['key']))
         .toList();
-    final financeCategories = await db.query('finance_categories');
-    final financeEntries = await db.query('finance_entries');
     // Warehouse picklists are business records too. Preserve both the lists
     // and their item rows (including soft-delete tombstones), plus the reusable
     // customer directory, so a restore is a complete operational snapshot.
@@ -183,18 +217,61 @@ class DataExporter {
     final purchaseOrders = purchasingTableNames.contains('purchase_orders')
         ? await db.query('purchase_orders')
         : const <Map<String, dynamic>>[];
-    final purchaseOrderLines = purchasingTableNames.contains(
-      'purchase_order_lines',
-    )
+    final purchaseOrderLines =
+        purchasingTableNames.contains('purchase_order_lines')
         ? await db.query('purchase_order_lines')
         : const <Map<String, dynamic>>[];
     final purchaseReceipts = purchasingTableNames.contains('purchase_receipts')
         ? await db.query('purchase_receipts')
         : const <Map<String, dynamic>>[];
-    final purchaseReceiptLines = purchasingTableNames.contains(
-      'purchase_receipt_lines',
-    )
+    final purchaseReceiptLines =
+        purchasingTableNames.contains('purchase_receipt_lines')
         ? await db.query('purchase_receipt_lines')
+        : const <Map<String, dynamic>>[];
+
+    // v50 sale-edit ledger: the immutable revisions and the signed payment
+    // deltas. Optional like the other late tables — a pre-v50 backup has
+    // neither.
+    final saleEditTables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('sale_revisions', 'sale_payment_changes')",
+    );
+    final saleEditTableNames = saleEditTables
+        .map((r) => r['name'] as String)
+        .toSet();
+    final saleRevisions = saleEditTableNames.contains('sale_revisions')
+        ? await db.query('sale_revisions')
+        : const <Map<String, dynamic>>[];
+    final salePaymentChanges =
+        saleEditTableNames.contains('sale_payment_changes')
+        ? await db.query('sale_payment_changes')
+        : const <Map<String, dynamic>>[];
+
+    // v51 Round 4 tables: the workers' pay ledger (H1) and the purchase
+    // edit revisions (G1). Optional like the other late tables — a
+    // pre-v51 backup carries neither.
+    final round4Tables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('workers_pay_entries', 'purchase_revisions', "
+      "'bulk_customers', 'bulk_customer_prices', 'faktur_cities')",
+    );
+    final round4TableNames = round4Tables
+        .map((r) => r['name'] as String)
+        .toSet();
+    final workersPayEntries = round4TableNames.contains('workers_pay_entries')
+        ? await db.query('workers_pay_entries')
+        : const <Map<String, dynamic>>[];
+    final purchaseRevisions = round4TableNames.contains('purchase_revisions')
+        ? await db.query('purchase_revisions')
+        : const <Map<String, dynamic>>[];
+    final bulkCustomers = round4TableNames.contains('bulk_customers')
+        ? await db.query('bulk_customers')
+        : const <Map<String, dynamic>>[];
+    final bulkCustomerPrices = round4TableNames.contains('bulk_customer_prices')
+        ? await db.query('bulk_customer_prices')
+        : const <Map<String, dynamic>>[];
+    final fakturCities = round4TableNames.contains('faktur_cities')
+        ? await db.query('faktur_cities')
         : const <Map<String, dynamic>>[];
 
     final exportData = {
@@ -205,6 +282,14 @@ class DataExporter {
       'sales': sales,
       'sale_items': saleItems,
       'sale_payments': salePayments,
+      'sale_revisions': saleRevisions,
+      'sale_payment_changes': salePaymentChanges,
+      'sale_pickups': salePickups,
+      'bulk_orders': bulkOrders,
+      'bulk_order_lines': bulkOrderLines,
+      'bulk_order_takes': bulkOrderTakes,
+      'bulk_order_payments': bulkOrderPayments,
+      'shop_profile': shopProfile,
       'void_requests': voidRequests,
       'shifts': shifts,
       'cash_movements': cashMovementsWithPhotos,
@@ -212,8 +297,6 @@ class DataExporter {
       'devices': devices,
       'counters': counters,
       'settings': settings,
-      'finance_categories': financeCategories,
-      'finance_entries': financeEntries,
       'picklists': picklists,
       'picklist_items': picklistItems,
       'picklist_customers': picklistCustomers,
@@ -226,6 +309,11 @@ class DataExporter {
       'stocktake_lines': stocktakeLines,
       'direct_purchases': directPurchases,
       'direct_purchase_lines': directPurchaseLines,
+      'purchase_revisions': purchaseRevisions,
+      'workers_pay_entries': workersPayEntries,
+      'bulk_customers': bulkCustomers,
+      'bulk_customer_prices': bulkCustomerPrices,
+      'faktur_cities': fakturCities,
       'product_images': productImages,
       'product_categories': productCategories,
       'pos_customers': posCustomers,

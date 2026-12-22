@@ -1,8 +1,10 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 
 import '../../core/theme/app_design.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import '../auth/auth_frame.dart';
 
 class ActivationScreen extends StatefulWidget {
   final VoidCallback onActivated;
@@ -61,141 +63,72 @@ class _ActivationScreenState extends State<ActivationScreen> {
     if (!mounted) return;
     setState(() {
       _submitting = false;
-      _submitError = error;
+      _submitError = null;
     });
+    if (error != null) {
+      await showResult(
+        context,
+        ok: false,
+        title: 'Activation failed',
+        detail: error,
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final displayError = _submitError ?? widget.errorMessage;
-    return Scaffold(
-      body: AppBackground(
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              // ConstrainedBox (not a fixed width) so the card shrinks to fit a
-              // phone instead of overflowing at narrow widths.
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 500),
-                child: GlassCard(
-                  padding: const EdgeInsets.all(32),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 84,
-                        height: 84,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: AppDesign.buttonGradient,
-                          boxShadow: [AppDesign.blueGlow()],
-                        ),
-                        child: const Icon(
-                          CupertinoIcons.lock_shield,
-                          size: 42,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 22),
-                      Text(
-                        'License Activation',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppDesign.textHi,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.4,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'This software requires a valid license to run.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppDesign.textLo),
-                      ),
-                      if (displayError != null) ...[
-                        const SizedBox(height: 16),
-                        Text(
-                          displayError,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: AppDesign.danger,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 24),
-                      if (widget.showCodeEntry)
-                        ..._buildCodeEntry(context)
-                      else
-                        ..._buildDesktopInstructions(context),
-                    ],
-                  ),
-                ),
+    return AuthFrame(
+      title: 'Activate this device',
+      tagline: 'One activation code per shop. This device joins it once.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'This software requires a valid license to run.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppDesign.textSecondary, fontSize: 13),
+          ),
+          if (displayError != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              displayError,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppDesign.danger,
+                fontWeight: FontWeight.w600,
               ),
             ),
-          ),
-        ),
+          ],
+          const SizedBox(height: 18),
+          if (widget.showCodeEntry)
+            ..._buildCodeEntry(context)
+          else
+            ..._buildDesktopInstructions(context),
+        ],
       ),
     );
   }
 
   List<Widget> _buildCodeEntry(BuildContext context) {
     return [
-      Align(
-        alignment: Alignment.centerLeft,
-        child: Text(
-          'Enter your activation code:',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            color: AppDesign.textHi,
-          ),
-        ),
-      ),
-      const SizedBox(height: 8),
-      TextField(
+      const KitLabel('Enter your activation code:'),
+      KitTextField(
         controller: _codeController,
-        minLines: 2,
-        maxLines: 4,
-        autocorrect: false,
+        hint:
+            'Your provider sends this code once per shop, e.g. '
+            'MERCA-7Q2F-9K3X-4D8M-BN',
+        maxLines: 3,
         enabled: !_submitting,
-        decoration: const InputDecoration(
-          hintText:
-              'Your provider sends this code once per shop, e.g.\n'
-              'MERCA-7Q2F-9K3X-4D8M-BN',
-        ),
-        style: TextStyle(
-          fontFamily: 'monospace',
-          fontSize: 13,
-          color: AppDesign.textHi,
-        ),
+        fieldKey: const ValueKey('activation_code'),
       ),
       const SizedBox(height: 16),
-      if (_submitting)
-        const SizedBox(
-          height: 52,
-          child: Center(
-            child: SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2.4),
-            ),
-          ),
-        )
-      else
-        GlowButton(
-          label: 'Activate',
-          icon: CupertinoIcons.bolt_fill,
-          onPressed: _submit,
-        ),
-      const SizedBox(height: 16),
-      Text(
-        'One code covers your whole business — activate as many devices as '
-        'you need. If you change device, deactivate the old one under '
-        'Settings → Devices — no need to contact your provider.',
-        textAlign: TextAlign.center,
-        style: TextStyle(fontSize: 12, color: AppDesign.textLo),
+      BusyButton(
+        key: const ValueKey('activation_submit'),
+        label: 'Activate',
+        big: true,
+        onPressed: _submit,
       ),
     ];
   }

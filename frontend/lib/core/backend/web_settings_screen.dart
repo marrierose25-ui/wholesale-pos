@@ -5,6 +5,8 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'app_backend.dart';
 import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
 /// The web/PWA Settings screen.
 ///
@@ -70,8 +72,11 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
       ),
     );
     if (changed == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password changed successfully.')),
+      await showResult(
+        context,
+        ok: true,
+        title: 'Password changed',
+        detail: 'Password changed successfully.',
       );
     }
   }
@@ -80,7 +85,7 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: const AppTopBar(title: 'Settings'),
       body: AppBackground(
         child: ListView(
           padding: const EdgeInsets.all(24),
@@ -146,7 +151,6 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
                   ListTile(
                     leading: const Icon(CupertinoIcons.lock_rotation_open),
                     title: const Text('Change Password'),
-                    subtitle: const Text('Update your sign-in password'),
                     trailing: const Icon(CupertinoIcons.chevron_right),
                     onTap: _changePassword,
                   ),
@@ -154,11 +158,6 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
                   SwitchListTile(
                     secondary: const Icon(CupertinoIcons.square_arrow_right),
                     title: const Text('Stay signed in in this browser'),
-                    subtitle: const Text(
-                      'Reopen the app straight to the register without '
-                      're-entering the password for 12 hours. Off by default '
-                      'for shared tills.',
-                    ),
                     value: _rememberLogin,
                     onChanged: _toggleRemember,
                   ),
@@ -248,7 +247,7 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }

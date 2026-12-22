@@ -16,7 +16,6 @@ const List<String> kFeatureOrder = [
   'dashboard',
   'pos',
   'register',
-  'finance',
   'warehouse',
   'warehouse_fill',
   'reports',
@@ -24,6 +23,8 @@ const List<String> kFeatureOrder = [
   'audit',
   'register_history',
   'history',
+  // Cost/profit visibility inside inventory surfaces — a tick, never a tab.
+  'cost_profit',
 ];
 
 /// The features a brand-new staff account receives when the owner adds it

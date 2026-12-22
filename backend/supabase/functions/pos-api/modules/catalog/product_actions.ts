@@ -13,9 +13,13 @@ export async function saveProduct(db: any, ctx: Ctx, body: any) {
   const row = tenantRow(ctx, p, {
     ...(pack.present ? { pack_units_json: pack.value } : {}),
     id: p.id ?? crypto.randomUUID(),
+    workers_price_minor_units: p.workers_price_minor_units ?? 0,
     is_active: 1,
     created_at: p.created_at ?? new Date().toISOString(),
   });
+  // F1: bought price is a cost field — without cost_profit the caller's
+  // value is ignored and the column default (0) is stored.
+  if (!ctx.canSeeCosts) delete row.bought_price_minor_units;
   const ins = await db.from("pos_products").insert(row);
   if (ins.error) {
     if (/duplicate key|unique/i.test(ins.error.message)) {
@@ -23,7 +27,11 @@ export async function saveProduct(db: any, ctx: Ctx, body: any) {
     }
     throw new Error(ins.error.message);
   }
-  return json({ ok: true, id: row.id });
+  return json({
+    ok: true,
+    id: row.id,
+    workers_price_minor_units: Number(row.workers_price_minor_units ?? 0),
+  });
 }
 
 export async function updateProduct(db: any, ctx: Ctx, body: any) {
@@ -44,6 +52,7 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
     category: p.category ?? null,
     unit: p.unit ?? null,
     selling_price_minor_units: p.selling_price_minor_units ?? 0,
+    workers_price_minor_units: p.workers_price_minor_units ?? 0,
     is_active: p.is_active ?? 1,
     updated_at: new Date().toISOString(),
   };
@@ -79,10 +88,15 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
     }
     throw new Error(up.error.message);
   }
+  const workersPrice = Number(p.workers_price_minor_units ?? 0);
   if (adjustedStores !== null) {
-    return json({ ok: true, adjusted_stores: adjustedStores });
+    return json({
+      ok: true,
+      adjusted_stores: adjustedStores,
+      workers_price_minor_units: workersPrice,
+    });
   }
-  return json({ ok: true });
+  return json({ ok: true, workers_price_minor_units: workersPrice });
 }
 
 export async function setProductActive(
@@ -108,6 +122,13 @@ function validateProduct(p: any): string | null {
     const n = Number(price);
     if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
       return "Selling price must be a non-negative whole number.";
+    }
+  }
+  const workers = p.workers_price_minor_units;
+  if (workers != null) {
+    const n = Number(workers);
+    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
+      return "Workers' price must be a non-negative whole number.";
     }
   }
   return null;

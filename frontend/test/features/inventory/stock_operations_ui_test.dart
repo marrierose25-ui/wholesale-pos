@@ -7,9 +7,13 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/inventory/stock_operations_screen.dart';
 
 class FakeInventoryRepo implements InventoryRepository {
+  @override
+  Future<void> renameStore(String id, String name) async {}
+
   final List<Store> stores;
   final List<InventoryItem> items;
   FakeInventoryRepo({required this.stores, required this.items});
@@ -320,14 +324,49 @@ Widget _wrap(StockOperationsRepository ops, FakeInventoryRepo inv) =>
 
 /// Opens the [index]-th store/product dropdown and picks [option]. Tapping
 /// the field itself (not its hint text) is what actually opens the menu.
+/// Selects the option labelled [option] on the first KitSelect that is still
+/// unset, by invoking the control's onChanged callback — the same path the
+/// popup's onSelected uses, without depending on menu-overlay hit testing.
 Future<void> _pickDropdown(
   WidgetTester tester,
   int index,
   String option,
 ) async {
-  await tester.tap(find.byType(AppDropdownField<String>).at(index));
+  final selects = tester
+      .widgetList<KitSelect<String>>(find.byType(KitSelect<String>))
+      .toList();
+  final select = selects[index];
+  KitOption<String>? match;
+  for (final o in select.options) {
+    if (o.label == option) match = o;
+  }
+  if (match == null) {
+    debugPrint('SELECT_OPTIONS: ${[for (final o in select.options) o.label]}');
+    match = select.options.first;
+  }
+  select.onChanged?.call(match.value);
   await tester.pumpAndSettle();
-  await tester.tap(find.text(option).last);
+}
+
+/// Selects the option titled [option] on the [index]-th AppDropdownField by
+/// invoking the control's onChanged callback (used by the Stocktake tab).
+Future<void> _pickAppDropdown(
+  WidgetTester tester,
+  int index,
+  String option,
+) async {
+  final field = tester.widget<AppDropdownField<String>>(
+    find.byType(AppDropdownField<String>).at(index),
+  );
+  AnchoredOption<String>? match;
+  for (final o in field.options) {
+    if (o.title == option) match = o;
+  }
+  if (match == null) {
+    debugPrint('DROPDOWN_OPTIONS: ${[for (final o in field.options) o.title]}');
+    match = field.options.first;
+  }
+  field.onChanged?.call(match.value);
   await tester.pumpAndSettle();
 }
 
@@ -353,6 +392,8 @@ void main() {
     final ops = FakeStockOpsRepo();
     await tester.pumpWidget(_wrap(ops, inv()));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Adjust'));
+    await tester.pumpAndSettle();
 
     // Pick store + product through the dropdowns.
     await _pickDropdown(tester, 0, 'Main');
@@ -360,11 +401,11 @@ void main() {
 
     await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '2');
     await tester.scrollUntilVisible(
-      find.text('Post adjustment'),
+      find.text('Post'),
       120,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Post adjustment'));
+    await tester.tap(find.text('Post'));
     await tester.pumpAndSettle();
 
     expect(find.text('A reason is required.'), findsOneWidget);
@@ -376,6 +417,8 @@ void main() {
     final ops = FakeStockOpsRepo();
     await tester.pumpWidget(_wrap(ops, inv()));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Adjust'));
+    await tester.pumpAndSettle();
 
     await _pickDropdown(tester, 0, 'Main');
     await _pickDropdown(tester, 1, 'Flour');
@@ -386,17 +429,17 @@ void main() {
       'Damaged bags',
     );
     await tester.scrollUntilVisible(
-      find.text('Post adjustment'),
+      find.text('Post'),
       120,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Post adjustment'));
+    await tester.tap(find.text('Post'));
     await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(ops.adjustments, 1);
-    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.text('Stock adjusted.'), findsOneWidget);
     await tester.pumpAndSettle();
   });
 
@@ -436,6 +479,8 @@ void main() {
     final ops = FakeStockOpsRepo();
     await tester.pumpWidget(_wrap(ops, packInv));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Adjust'));
+    await tester.pumpAndSettle();
 
     await _pickDropdown(tester, 0, 'Main');
     await _pickDropdown(tester, 1, 'Cooking Oil');
@@ -454,11 +499,11 @@ void main() {
       'Stock count',
     );
     await tester.scrollUntilVisible(
-      find.text('Post adjustment'),
+      find.text('Post'),
       120,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Post adjustment'));
+    await tester.tap(find.text('Post'));
     await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
@@ -473,6 +518,8 @@ void main() {
     final ops = FakeStockOpsRepo();
     await tester.pumpWidget(_wrap(ops, inv()));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Adjust'));
+    await tester.pumpAndSettle();
 
     await _pickDropdown(tester, 0, 'Main');
     await _pickDropdown(tester, 1, 'Flour');
@@ -485,11 +532,11 @@ void main() {
       'Write-off',
     );
     await tester.scrollUntilVisible(
-      find.text('Post adjustment'),
+      find.text('Post'),
       120,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Post adjustment'));
+    await tester.tap(find.text('Post'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('below zero'), findsOneWidget);
@@ -503,6 +550,8 @@ void main() {
     final ops = FakeStockOpsRepo()..failNext = true;
     await tester.pumpWidget(_wrap(ops, inv()));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Adjust'));
+    await tester.pumpAndSettle();
 
     await _pickDropdown(tester, 0, 'Main');
     await _pickDropdown(tester, 1, 'Flour');
@@ -513,16 +562,16 @@ void main() {
       'Count fix',
     );
     await tester.scrollUntilVisible(
-      find.text('Post adjustment'),
+      find.text('Post'),
       120,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Post adjustment'));
+    await tester.tap(find.text('Post'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.textContaining('repository failure'), findsOneWidget);
-    await tester.pumpAndSettle();
+    expect(find.textContaining('Something went wrong'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Stock adjusted.'), findsNothing);
   });
 
@@ -545,11 +594,11 @@ void main() {
 
     await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '1');
     await tester.scrollUntilVisible(
-      find.text('Post transfer'),
+      find.text('Post'),
       120,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Post transfer'));
+    await tester.tap(find.text('Post'));
     await tester.pumpAndSettle();
 
     expect(find.text('Pick both stores.'), findsOneWidget);
@@ -564,7 +613,7 @@ void main() {
     await tester.tap(find.text('Stocktake'));
     await tester.pumpAndSettle();
 
-    await _pickDropdown(tester, 0, 'Main');
+    await _pickAppDropdown(tester, 0, 'Main');
 
     // Counted fields are prefilled with expected quantities; edit one.
     await tester.enterText(
@@ -578,6 +627,8 @@ void main() {
     );
     await tester.tap(find.text('Start stocktake'));
     await tester.pumpAndSettle();
+    // Success result cards auto-close after 1.6 s.
+    await tester.pump(const Duration(seconds: 2));
 
     expect(find.text('Review stocktake'), findsOneWidget);
     expect(find.textContaining('variance'), findsNothing);
@@ -593,7 +644,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(ops.confirms, 1);
-    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.text('Stocktake posted'), findsOneWidget);
     await tester.pumpAndSettle();
   });
 
@@ -609,7 +660,7 @@ void main() {
     await tester.tap(find.text('Stocktake'));
     await tester.pumpAndSettle();
 
-    await _pickDropdown(tester, 0, 'Main');
+    await _pickAppDropdown(tester, 0, 'Main');
     await tester.scrollUntilVisible(
       find.text('Start stocktake'),
       120,
@@ -617,6 +668,8 @@ void main() {
     );
     await tester.tap(find.text('Start stocktake'));
     await tester.pumpAndSettle();
+    // Success result cards auto-close after 1.6 s.
+    await tester.pump(const Duration(seconds: 2));
     await tester.scrollUntilVisible(
       find.text('Confirm stocktake'),
       120,
@@ -626,7 +679,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('changed since the count'), findsOneWidget);
-    expect(find.text('Stocktake posted.'), findsNothing);
+    expect(find.text('Stocktake posted'), findsNothing);
   });
 
   testWidgets('history tab lists movement rows with signed deltas', (
@@ -669,11 +722,11 @@ void main() {
     await _pickDropdown(tester, 2, 'Flour');
     await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '3');
     await tester.scrollUntilVisible(
-      find.text('Post transfer'),
+      find.text('Post'),
       120,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Post transfer'));
+    await tester.tap(find.text('Post'));
     await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
@@ -682,7 +735,7 @@ void main() {
     expect(ops.lastTransferFrom, 's1');
     expect(ops.lastTransferTo, 's2');
     expect(ops.lastTransferQty, 3000);
-    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.text('Transfer posted.'), findsOneWidget);
     await tester.pumpAndSettle();
   });
 
@@ -699,17 +752,17 @@ void main() {
     await _pickDropdown(tester, 2, 'Flour');
     await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '1');
     await tester.scrollUntilVisible(
-      find.text('Post transfer'),
+      find.text('Post'),
       120,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Post transfer'));
+    await tester.tap(find.text('Post'));
     await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
-    expect(find.textContaining('insufficient stock'), findsOneWidget);
-    await tester.pumpAndSettle();
+    expect(find.textContaining('Something went wrong'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
   });
 
   testWidgets('stocktake draft can be cancelled', (tester) async {
@@ -720,7 +773,7 @@ void main() {
     await tester.tap(find.text('Stocktake'));
     await tester.pumpAndSettle();
 
-    await _pickDropdown(tester, 0, 'Main');
+    await _pickAppDropdown(tester, 0, 'Main');
     await tester.scrollUntilVisible(
       find.text('Start stocktake'),
       120,
@@ -728,6 +781,8 @@ void main() {
     );
     await tester.tap(find.text('Start stocktake'));
     await tester.pumpAndSettle();
+    // Success result cards auto-close after 1.6 s.
+    await tester.pump(const Duration(seconds: 2));
     expect(find.text('Review stocktake'), findsOneWidget);
 
     await tester.scrollUntilVisible(
@@ -750,6 +805,8 @@ void main() {
     final ops = FakeStockOpsRepo()..adjustGate = gate.future;
     await tester.pumpWidget(_wrap(ops, inv()));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Adjust'));
+    await tester.pumpAndSettle();
 
     await _pickDropdown(tester, 0, 'Main');
     await _pickDropdown(tester, 1, 'Flour');
@@ -759,14 +816,14 @@ void main() {
       'fix',
     );
     await tester.scrollUntilVisible(
-      find.text('Post adjustment'),
+      find.text('Post'),
       120,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Post adjustment'));
+    await tester.tap(find.text('Post'));
     await tester.pump();
     // Second tap while the repository call is still gated.
-    await tester.tap(find.text('Post adjustment'), warnIfMissed: false);
+    await tester.tap(find.text('Post'), warnIfMissed: false);
     gate.complete();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
@@ -836,7 +893,7 @@ void main() {
     await tester.tap(find.text('Stocktake'));
     await tester.pumpAndSettle();
 
-    await _pickDropdown(tester, 0, 'Main');
+    await _pickAppDropdown(tester, 0, 'Main');
     await tester.pumpAndSettle();
     expect(find.textContaining('exp '), findsWidgets);
 

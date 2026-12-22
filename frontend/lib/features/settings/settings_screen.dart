@@ -13,7 +13,13 @@ import '../../core/theme/app_theme.dart';
 import '../../core/sync/sync_runtime.dart';
 import '../../core/sync/sync_service.dart';
 import '../../core/sync/sync_status.dart';
+import '../audit/audit_log_screen.dart';
+import '../users/user_management_screen.dart';
 import 'devices_screen.dart';
+import 'shop_details_section.dart';
+
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
 class SettingsScreen extends StatefulWidget {
   final User currentUser;
@@ -107,12 +113,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final reconciler = await backend.ownerActionReconciler();
     if (!mounted) return;
     if (reconciler == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'This build cannot reach the cloud authorization service.',
-          ),
-        ),
+      await showResult(
+        context,
+        ok: false,
+        title: 'Not available',
+        detail: 'This build cannot reach the cloud authorization service.',
       );
       return;
     }
@@ -163,20 +168,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       passwordController.clear();
       usernameController.clear();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
+      await showResult(
+        context,
+        ok: result.error == null,
+        title: result.error == null
+            ? 'Owner actions authorized'
+            : 'Authorization not completed',
+        detail:
             result.error ??
-                '${result.confirmed} pending void'
-                    '${result.confirmed == 1 ? '' : 's'} authorized.'
-                    '${result.conflicts > 0 ? ' ${result.conflicts} conflict(s) need review.' : ''}',
-          ),
-        ),
+            '${result.confirmed} pending void'
+                '${result.confirmed == 1 ? '' : 's'} authorized.'
+                '${result.conflicts > 0 ? ' ${result.conflicts} conflict(s) need review.' : ''}',
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Authorization failed: $e')));
+        await showResult(
+          context,
+          ok: false,
+          title: 'Authorization failed',
+          detail: friendlyError(e),
+        );
       }
     } finally {
       passwordController.dispose();
@@ -212,17 +223,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final localData = (widget.backend as LocalDataOpsProvider).localDataOps;
       final path = await localData.exportBackup(userId: widget.currentUser.id);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Backup saved to: $path'),
-            duration: const Duration(seconds: 5),
-          ),
+        await showResult(
+          context,
+          ok: true,
+          title: 'Backup saved',
+          detail: 'Backup saved to: $path',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+        await showResult(
+          context,
+          ok: false,
+          title: 'Backup not saved',
+          detail: friendlyError(e),
         );
       }
     } finally {
@@ -279,8 +293,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+        await showResult(
+          context,
+          ok: false,
+          title: 'Restore not completed',
+          detail: friendlyError(e),
         );
       }
     } finally {
@@ -317,12 +334,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final result = await runtime.service.syncNow(forcePull: true);
       if (!mounted) return;
       final status = runtime.service.status.value;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.ok ? status.summary : result.error ?? 'Sync failed.',
-          ),
-        ),
+      await showResult(
+        context,
+        ok: result.ok,
+        title: result.ok ? 'Sync complete' : 'Sync failed',
+        detail: result.ok ? status.summary : result.error ?? 'Sync failed.',
       );
     } finally {
       if (mounted) setState(() => _isSyncing = false);
@@ -346,8 +362,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final result = await localData.redeemActivationCode(code);
       if (!mounted) return;
       if (!result.ok) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(result.error ?? 'Activation failed.')),
+        await showResult(
+          context,
+          ok: false,
+          title: 'Activation failed',
+          detail: result.error ?? 'Activation failed.',
         );
         return;
       }
@@ -358,15 +377,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           : await runtime.service.syncNow(forcePull: true);
       if (!mounted) return;
       final applied = sync?.applied ?? 0;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            applied > 0
-                ? 'This device is activated · $applied record(s) downloaded from your other devices.'
-                : 'This device is activated for cloud sync.',
-          ),
-          duration: const Duration(seconds: 5),
-        ),
+      await showResult(
+        context,
+        ok: true,
+        title: 'Device activated',
+        detail: applied > 0
+            ? 'This device is activated · $applied record(s) downloaded from your other devices.'
+            : 'This device is activated for cloud sync.',
       );
     } finally {
       if (mounted) setState(() => _isSyncing = false);
@@ -481,285 +498,327 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (changed == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password changed successfully.')),
+      await showResult(
+        context,
+        ok: true,
+        title: 'Password changed',
+        detail: 'Password changed successfully.',
       );
     }
   }
 
+  Widget _sectionCard(String title, Widget child, {Key? key}) {
+    return KitCard(
+      key: key,
+      padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: KitCardTitle(title),
+          ),
+          const SizedBox(height: 6),
+          Material(type: MaterialType.transparency, child: child),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      body: AppBackground(
-        child: CustomScrollView(
-          slivers: [
-            IosLargeTitle.sliver(context, title: 'Settings'),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  GlassCard(
-                    padding: EdgeInsets.zero,
-                    child: ListTile(
-                      leading: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: AppDesign.buttonGradient,
-                        ),
-                        child: Center(
-                          child: Text(
-                            widget.currentUser.username.isEmpty
-                                ? '?'
-                                : widget.currentUser.username[0].toUpperCase(),
-                            style: const TextStyle(
-                              color: AppDesign.onBlue,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                      title: Text(
-                        widget.currentUser.username,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      subtitle: Text('Role: ${widget.currentUser.role}'),
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  // iOS grouped-list section label: small, secondary, quiet.
-                  Text(
-                    'Appearance',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                      color: AppDesign.textLo,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  GlassCard(
-                    padding: EdgeInsets.zero,
-                    child: SwitchListTile(
-                      secondary: Icon(
-                        widget.isDarkMode
-                            ? CupertinoIcons.moon
-                            : CupertinoIcons.sun_max,
-                      ),
-                      title: const Text('Dark Mode'),
-                      value: widget.isDarkMode,
-                      onChanged: (value) => widget.onToggleTheme(),
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Text(
-                    'Account',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                      color: AppDesign.textLo,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  GlassCard(
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      children: [
-                        ListTile(
-                          leading: const Icon(
-                            CupertinoIcons.lock_rotation_open,
-                          ),
-                          title: const Text('Change Password'),
-                          subtitle: const Text('Update your sign-in password'),
-                          trailing: const Icon(CupertinoIcons.chevron_right),
-                          onTap: _changePassword,
-                        ),
-                        if (_isOwner) ...[
-                          const Divider(height: 1, indent: 56),
-                          ListTile(
-                            leading: const Icon(CupertinoIcons.desktopcomputer),
-                            title: const Text('My devices'),
-                            subtitle: const Text(
-                              'See which devices use your activation code '
-                              'and deactivate a lost one. Unlimited devices '
-                              'per code — owner sign-in required.',
-                            ),
-                            trailing: const Icon(CupertinoIcons.chevron_right),
-                            onTap: _isSyncing ? null : _openDevicesScreen,
-                          ),
-                        ],
-                        const Divider(height: 1, indent: 56),
-                        SwitchListTile(
-                          secondary: const Icon(
-                            CupertinoIcons.square_arrow_right,
-                          ),
-                          title: const Text('Stay signed in on this PC'),
-                          subtitle: const Text(
-                            'Reopen the app straight to the register without '
-                            're-entering the password for 12 hours. Off by default '
-                            'for shared tills.',
-                          ),
-                          value: _rememberLogin,
-                          onChanged: _toggleRemember,
-                        ),
-                        const Divider(height: 1, indent: 56),
-                        ListTile(
-                          leading: const Icon(
-                            CupertinoIcons.arrow_right_to_line,
-                            color: AppTheme.danger,
-                          ),
-                          title: const Text(
-                            'Logout',
-                            style: TextStyle(color: AppTheme.danger),
-                          ),
-                          onTap: widget.onLogout,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (widget.syncRuntime != null) ...[
-                    const SizedBox(height: 24),
-                    Text(
-                      'Cloud Sync',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                        color: AppDesign.textLo,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    ValueListenableBuilder<SyncStatus>(
-                      valueListenable: widget.syncRuntime!.service.status,
-                      builder: (context, status, _) => _syncCard(status),
-                    ),
-                  ],
-                  if (_isOwner) ...[
-                    const SizedBox(height: 24),
-                    Text(
-                      'Data Management',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                        color: AppDesign.textLo,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    GlassCard(
-                      padding: EdgeInsets.zero,
-                      child: Column(
-                        children: [
-                          // Stage 4.1.4: persistent owner recovery for voids
-                          // recorded offline. Owner-gated by the enclosing
-                          // `_isOwner` block; the server re-verifies anyway.
-                          ListTile(
-                            leading: Icon(
-                              _pendingStoreCorrupt
-                                  ? CupertinoIcons.exclamationmark_triangle
-                                  : CupertinoIcons.checkmark_seal,
-                              color:
-                                  _pendingStoreCorrupt ||
-                                      _pendingOwnerActions != 0
-                                  ? AppDesign.warning
-                                  : AppDesign.accent,
-                            ),
-                            title: const Text('Pending Owner Approvals'),
-                            subtitle: Text(
-                              _pendingStoreCorrupt
-                                  ? 'Recovery record needs attention — '
-                                        'raw data preserved.'
-                                  : _pendingOwnerActions > 0
-                                  ? '$_pendingOwnerActions offline void'
-                                        '${_pendingOwnerActions == 1 ? '' : 's'} '
-                                        'waiting for cloud authorization.'
-                                  : _pendingOwnerActions == 0
-                                  ? 'No pending owner actions.'
-                                  : 'Checking…',
-                            ),
-                            trailing: _isReconcilingOwnerActions
-                                ? const SizedBox(
-                                    width: 24,
-                                    height: 24,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : (_pendingOwnerActions != 0 ||
-                                      _pendingStoreCorrupt)
-                                ? const Icon(CupertinoIcons.chevron_right)
-                                : null,
-                            onTap:
-                                (_pendingOwnerActions != 0 ||
-                                        _pendingStoreCorrupt) &&
-                                    !_isReconcilingOwnerActions
-                                ? _authorizePendingOwnerActions
-                                : null,
-                          ),
-                          const Divider(height: 1, indent: 56),
-                          ListTile(
-                            leading: Icon(
-                              CupertinoIcons.square_arrow_down,
-                              color: AppDesign.accent,
-                            ),
-                            title: const Text('Export Data (Backup)'),
-                            subtitle: const Text(
-                              'Owner only. The backup includes password hashes, so '
-                              'store it securely.',
-                            ),
-                            trailing: _isExporting
-                                ? const SizedBox(
-                                    width: 24,
-                                    height: 24,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(CupertinoIcons.chevron_right),
-                            onTap: _isExporting ? null : _exportData,
-                          ),
-                          const Divider(height: 1, indent: 56),
-                          ListTile(
-                            leading: const Icon(
-                              CupertinoIcons.square_arrow_up,
-                              color: AppDesign.warning,
-                            ),
-                            title: const Text('Restore Data (Import)'),
-                            subtitle: const Text(
-                              'Restore from a previous JSON backup',
-                            ),
-                            trailing: _isImporting
-                                ? const SizedBox(
-                                    width: 24,
-                                    height: 24,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(CupertinoIcons.chevron_right),
-                            onTap: _isImporting ? null : _importData,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  if (_supportsLocalDataOps) ...[
-                    const SizedBox(height: 24),
-                    Center(
-                      child: Text(
-                        'Wholesale POS • Database schema v${(widget.backend as LocalDataOpsProvider).localDataOps.schemaVersion}',
-                        style: TextStyle(color: AppTheme.muted, fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ]),
+    final account = _sectionCard(
+      'Account',
+      Column(
+        children: [
+          ListTile(
+            leading: Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: AppDesign.accent.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Text(
+                widget.currentUser.username.isEmpty
+                    ? '?'
+                    : widget.currentUser.username[0].toUpperCase(),
+                style: TextStyle(
+                  color: AppDesign.accent,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
+            title: Text(
+              widget.currentUser.username,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            trailing: StatusChip(
+              widget.currentUser.role,
+              tone: _isOwner ? StatusTone.purple : StatusTone.grey,
+            ),
+          ),
+          const Divider(height: 1, indent: 56),
+          ListTile(
+            leading: const Icon(CupertinoIcons.lock_rotation_open),
+            title: const Text('Change Password'),
+            trailing: const Icon(CupertinoIcons.chevron_right),
+            onTap: _changePassword,
+          ),
+          if (_isOwner) ...[
+            const Divider(height: 1, indent: 56),
+            ListTile(
+              leading: const Icon(CupertinoIcons.desktopcomputer),
+              title: const Text('My devices'),
+              trailing: const Icon(CupertinoIcons.chevron_right),
+              onTap: _isSyncing ? null : _openDevicesScreen,
+            ),
           ],
+          const Divider(height: 1, indent: 56),
+          SwitchListTile(
+            secondary: const Icon(CupertinoIcons.square_arrow_right),
+            title: const Text('Stay signed in on this PC'),
+            value: _rememberLogin,
+            onChanged: _toggleRemember,
+          ),
+          const Divider(height: 1, indent: 56),
+          ListTile(
+            leading: const Icon(
+              CupertinoIcons.arrow_right_to_line,
+              color: AppTheme.danger,
+            ),
+            title: const Text(
+              'Logout',
+              style: TextStyle(color: AppTheme.danger),
+            ),
+            onTap: widget.onLogout,
+          ),
+        ],
+      ),
+      key: const ValueKey('settings_account'),
+    );
+    final appearance = _sectionCard(
+      'Appearance',
+      SwitchListTile(
+        secondary: Icon(
+          widget.isDarkMode ? CupertinoIcons.moon : CupertinoIcons.sun_max,
         ),
+        title: const Text('Dark Mode'),
+        value: widget.isDarkMode,
+        onChanged: (value) => widget.onToggleTheme(),
+      ),
+      key: const ValueKey('settings_appearance'),
+    );
+    final canUsers = widget.currentUser.can('users');
+    final canAudit = widget.currentUser.can('audit');
+    final people = _sectionCard(
+      'People and records',
+      Column(
+        children: [
+          if (canUsers)
+            ListTile(
+              key: const ValueKey('settings_users'),
+              leading: const Icon(CupertinoIcons.person_2),
+              title: const Text('Users'),
+              trailing: const Icon(CupertinoIcons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => UserManagementScreen(
+                    userRepository: widget.backend.users,
+                    currentUser: widget.currentUser,
+                  ),
+                ),
+              ),
+            ),
+          if (canUsers && canAudit) const Divider(height: 1, indent: 56),
+          if (canAudit)
+            ListTile(
+              key: const ValueKey('settings_audit'),
+              leading: const Icon(CupertinoIcons.doc_text),
+              title: const Text('Audit log'),
+              trailing: const Icon(CupertinoIcons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => AuditLogScreen(
+                    saleRepository: widget.backend.sales,
+                    currentUser: widget.currentUser,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+      key: const ValueKey('settings_people'),
+    );
+    final sections = <Widget>[
+      if (_isOwner && widget.backend.shopProfile != null)
+        _sectionCard(
+          'Shop details',
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+            child: ShopDetailsSection(
+              backend: widget.backend,
+              userId: widget.currentUser.id,
+            ),
+          ),
+          key: const ValueKey('settings_shop'),
+        ),
+      account,
+      if (canUsers || canAudit) people,
+      if (widget.syncRuntime != null)
+        _sectionCard(
+          'Cloud sync',
+          ValueListenableBuilder<SyncStatus>(
+            valueListenable: widget.syncRuntime!.service.status,
+            builder: (context, status, _) => _syncCard(status),
+          ),
+          key: const ValueKey('settings_sync'),
+        ),
+      if (_isOwner)
+        _sectionCard(
+          'Waiting for you and data',
+          Column(
+            children: [
+              // Stage 4.1.4: persistent owner recovery for voids
+              // recorded offline. Owner-gated by the enclosing
+              // `_isOwner` block; the server re-verifies anyway.
+              ListTile(
+                leading: Icon(
+                  _pendingStoreCorrupt
+                      ? CupertinoIcons.exclamationmark_triangle
+                      : CupertinoIcons.checkmark_seal,
+                  color: _pendingStoreCorrupt || _pendingOwnerActions != 0
+                      ? AppDesign.warning
+                      : AppDesign.accent,
+                ),
+                title: const Text('Pending Owner Approvals'),
+                subtitle: Text(
+                  _pendingStoreCorrupt
+                      ? 'Recovery record needs attention — '
+                            'raw data preserved.'
+                      : _pendingOwnerActions > 0
+                      ? '$_pendingOwnerActions offline void'
+                            '${_pendingOwnerActions == 1 ? '' : 's'} '
+                            'waiting for cloud authorization.'
+                      : _pendingOwnerActions == 0
+                      ? 'No pending owner actions.'
+                      : 'Checking…',
+                ),
+                trailing: _isReconcilingOwnerActions
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : (_pendingOwnerActions != 0 || _pendingStoreCorrupt)
+                    ? const Icon(CupertinoIcons.chevron_right)
+                    : null,
+                onTap:
+                    (_pendingOwnerActions != 0 || _pendingStoreCorrupt) &&
+                        !_isReconcilingOwnerActions
+                    ? _authorizePendingOwnerActions
+                    : null,
+              ),
+              const Divider(height: 1, indent: 56),
+              ListTile(
+                leading: Icon(
+                  CupertinoIcons.square_arrow_down,
+                  color: AppDesign.accent,
+                ),
+                title: const Text('Export Data (Backup)'),
+                subtitle: const Text(
+                  'Owner only. The backup includes password hashes, so '
+                  'store it securely.',
+                ),
+                trailing: _isExporting
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(CupertinoIcons.chevron_right),
+                onTap: _isExporting ? null : _exportData,
+              ),
+              const Divider(height: 1, indent: 56),
+              ListTile(
+                leading: const Icon(
+                  CupertinoIcons.square_arrow_up,
+                  color: AppDesign.warning,
+                ),
+                title: const Text('Restore Data (Import)'),
+                trailing: _isImporting
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(CupertinoIcons.chevron_right),
+                onTap: _isImporting ? null : _importData,
+              ),
+            ],
+          ),
+          key: const ValueKey('settings_data'),
+        ),
+      appearance,
+    ];
+    return Scaffold(
+      backgroundColor: AppDesign.screenBg,
+      appBar: const AppTopBar(title: 'Settings', showBack: false),
+      body: LayoutBuilder(
+        builder: (context, c) {
+          final pad = c.maxWidth < 600 ? 12.0 : 24.0;
+          final footer = _supportsLocalDataOps
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 18),
+                  child: Center(
+                    child: Text(
+                      'Wholesale POS • Database schema v${(widget.backend as LocalDataOpsProvider).localDataOps.schemaVersion}',
+                      style: TextStyle(color: AppTheme.muted, fontSize: 12),
+                    ),
+                  ),
+                )
+              : const SizedBox.shrink();
+          if (c.maxWidth < 900) {
+            return ListView(
+              padding: EdgeInsets.fromLTRB(pad, 16, pad, 28),
+              children: [
+                for (var i = 0; i < sections.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 14),
+                  sections[i],
+                ],
+                footer,
+              ],
+            );
+          }
+          final left = <Widget>[];
+          final right = <Widget>[];
+          for (var i = 0; i < sections.length; i++) {
+            (i.isEven ? left : right).add(sections[i]);
+          }
+          List<Widget> spaced(List<Widget> xs) => [
+            for (var i = 0; i < xs.length; i++) ...[
+              if (i > 0) const SizedBox(height: 14),
+              xs[i],
+            ],
+          ];
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(pad, 16, pad, 28),
+            child: Column(
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: Column(children: spaced(left))),
+                    const SizedBox(width: 16),
+                    Expanded(child: Column(children: spaced(right))),
+                  ],
+                ),
+                footer,
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -901,7 +960,7 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString().replaceAll('Exception: ', ''));
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -1036,8 +1095,12 @@ class _QuarantineReviewDialogState extends State<_QuarantineReviewDialog> {
     } else {
       message = 'The cloud refused it again — see the reason below.';
     }
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    await showResult(
+      context,
+      ok: report.applied > 0 || report.requeued > 0,
+      title: 'Retry finished',
+      detail: message,
+    );
     await _reload();
   }
 

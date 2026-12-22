@@ -118,7 +118,6 @@ class _FakeBackend extends AppBackend {
   @override
   ShiftRepository get shifts => _StubShifts();
   @override
-  FinanceRepository get finance => _StubFinance();
 
   @override
   SessionStore get session => _session;
@@ -165,11 +164,6 @@ class _StubShifts implements ShiftRepository {
       throw UnimplementedError('unused in web settings dialog test');
 }
 
-class _StubFinance implements FinanceRepository {
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('unused in web settings dialog test');
-}
 
 class _MemorySession implements SessionStore {
   SessionData? _data;

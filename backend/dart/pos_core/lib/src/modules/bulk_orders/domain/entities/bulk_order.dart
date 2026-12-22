@@ -1,0 +1,424 @@
+import '../bulk_order_math.dart';
+import '../../../credit/domain/entities/pos_customer.dart';
+
+/// Owner-facing progress of a bulk order. `paid` means the owner pressed
+/// Paid and confirmed the method, even when nothing was paid in cash.
+enum BulkOrderStep { created, checked, paid, released, finished, cancelled }
+
+/// A bulk order: a large sale paid later. The owner checks it (it then
+/// counts as revenue on the check day), releases it (workers may tick rows
+/// taken), and records payments. Workers' price is collected outside the
+/// app — it is never revenue, drawer cash or customer credit.
+class BulkOrder {
+  final String id;
+
+  /// Server-assigned per-tenant serial; null until the first pull brings it.
+  final int? orderNo;
+  final String customerId;
+  final String storeId;
+
+  /// OPEN or CANCELLED.
+  final String status;
+  final String? note;
+  final String createdBy;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime? checkedAt;
+  final String? checkedBy;
+  final DateTime? paidStepAt;
+  final String? paidStepBy;
+  final DateTime? releasedAt;
+  final String? releasedBy;
+  final DateTime? cancelledAt;
+  final String? cancelledBy;
+
+  /// Display name of the customer, joined by the repository — never stored.
+  final String? customerName;
+
+  /// Populated by [BulkOrderRepository.get]; empty for header-only rows.
+  final List<BulkOrderLine> lines;
+  final List<BulkOrderTake> takes;
+  final List<BulkOrderPayment> payments;
+
+  const BulkOrder({
+    required this.id,
+    this.orderNo,
+    required this.customerId,
+    required this.storeId,
+    this.status = 'OPEN',
+    this.note,
+    required this.createdBy,
+    required this.createdAt,
+    required this.updatedAt,
+    this.checkedAt,
+    this.checkedBy,
+    this.paidStepAt,
+    this.paidStepBy,
+    this.releasedAt,
+    this.releasedBy,
+    this.cancelledAt,
+    this.cancelledBy,
+    this.customerName,
+    this.lines = const [],
+    this.takes = const [],
+    this.payments = const [],
+  });
+
+  bool get isOpen => status == 'OPEN';
+  bool get isChecked => checkedAt != null;
+  bool get isReleased => releasedAt != null;
+  bool get isPaidStep => paidStepAt != null;
+  bool get isCancelled => status == 'CANCELLED';
+
+  /// Created → Released → Loading → Finished. Cancelled wins over
+  /// every other step; Finished is derived from the take ledger (M8/M9).
+  BulkOrderStep get step {
+    if (isCancelled) return BulkOrderStep.cancelled;
+    if (isReleased &&
+        lines.isNotEmpty &&
+        BulkOrderMath.fulfilment(this) == 'TAKEN') {
+      return BulkOrderStep.finished;
+    }
+    if (isReleased) return BulkOrderStep.released;
+    if (isPaidStep) return BulkOrderStep.paid;
+    if (isChecked) return BulkOrderStep.checked;
+    return BulkOrderStep.created;
+  }
+
+  /// Any live line whose rest was left for pickup (M9).
+  bool get hasPickupLeft => lines.any((line) =>
+      !line.isDeleted && BulkOrderMath.leftForPickup(line, takes) > 0);
+
+  /// `F-00012` once the server number arrives, else a provisional
+  /// `F-<first 6 of id>` label that the pull replaces.
+  String get numberLabel => orderNo != null
+      ? 'F-${orderNo!.toString().padLeft(5, '0')}'
+      : 'F-${(id.length <= 6 ? id : id.substring(0, 6)).toUpperCase()}';
+
+  BulkOrderTotals get totals => BulkOrderMath.totals(this);
+  int get itemsTotal => totals.itemsTotal;
+  int get workersTotal => totals.workersTotal;
+  int get grandTotal => totals.grandTotal;
+  int get itemsPaid => totals.itemsPaid;
+  int get workersPaid => totals.workersPaid;
+  int get itemsBalance => totals.itemsBalance;
+  int get workersBalance => totals.workersBalance;
+
+  /// `itemsBalance + workersBalance` — the unpaid part shown as credit.
+  int get balance => itemsBalance + workersBalance;
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'order_no': orderNo,
+    'customer_id': customerId,
+    'store_id': storeId,
+    'status': status,
+    'note': note,
+    'created_by': createdBy,
+    'created_at': createdAt.toIso8601String(),
+    'updated_at': updatedAt.toIso8601String(),
+    'checked_at': checkedAt?.toIso8601String(),
+    'checked_by': checkedBy,
+    'paid_step_at': paidStepAt?.toIso8601String(),
+    'paid_step_by': paidStepBy,
+    'released_at': releasedAt?.toIso8601String(),
+    'released_by': releasedBy,
+    'cancelled_at': cancelledAt?.toIso8601String(),
+    'cancelled_by': cancelledBy,
+  };
+
+  factory BulkOrder.fromMap(Map<String, dynamic> map) => BulkOrder(
+    id: map['id'] as String,
+    orderNo: (map['order_no'] as num?)?.toInt(),
+    customerId: map['customer_id'] as String,
+    storeId: map['store_id'] as String,
+    status: map['status'] as String? ?? 'OPEN',
+    note: map['note'] as String?,
+    createdBy: map['created_by'] as String,
+    createdAt: DateTime.parse(map['created_at'] as String),
+    updatedAt: DateTime.parse(map['updated_at'] as String),
+    checkedAt: map['checked_at'] == null
+        ? null
+        : DateTime.parse(map['checked_at'] as String),
+    checkedBy: map['checked_by'] as String?,
+    paidStepAt: map['paid_step_at'] == null
+        ? null
+        : DateTime.parse(map['paid_step_at'] as String),
+    paidStepBy: map['paid_step_by'] as String?,
+    releasedAt: map['released_at'] == null
+        ? null
+        : DateTime.parse(map['released_at'] as String),
+    releasedBy: map['released_by'] as String?,
+    cancelledAt: map['cancelled_at'] == null
+        ? null
+        : DateTime.parse(map['cancelled_at'] as String),
+    cancelledBy: map['cancelled_by'] as String?,
+  );
+}
+
+/// One row of a bulk order. Quantities are billed-unit milliunits; prices
+/// are minor units per billed unit. [unitCostMm] is the cost snapshot the
+/// server stamps at CHECK (client values are ignored).
+class BulkOrderLine {
+  final String id;
+  final String orderId;
+  final int lineNo;
+  final String productId;
+  final String productNameSnapshot;
+
+  /// e.g. 'carton'; null = base unit.
+  final String? unitLabel;
+
+  /// Same meaning as `sale_items.unit_factor_milliunits`.
+  final int unitFactorMilliunits;
+  final int quantityMilliunits;
+  final int listPriceMinorUnits;
+  final int unitPriceMinorUnits;
+
+  /// Workers' price per billed unit; collected outside the app.
+  final int workersPriceMinorUnits;
+  final int? unitCostMm;
+  final int cancelledMilliunits;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime? deletedAt;
+
+  const BulkOrderLine({
+    required this.id,
+    required this.orderId,
+    required this.lineNo,
+    required this.productId,
+    required this.productNameSnapshot,
+    this.unitLabel,
+    this.unitFactorMilliunits = 1000,
+    required this.quantityMilliunits,
+    required this.listPriceMinorUnits,
+    required this.unitPriceMinorUnits,
+    this.workersPriceMinorUnits = 0,
+    this.unitCostMm,
+    this.cancelledMilliunits = 0,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+  });
+
+  bool get isDeleted => deletedAt != null;
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'order_id': orderId,
+    'line_no': lineNo,
+    'product_id': productId,
+    'product_name_snapshot': productNameSnapshot,
+    'unit_label': unitLabel,
+    'unit_factor_milliunits': unitFactorMilliunits,
+    'quantity_milliunits': quantityMilliunits,
+    'list_price_minor_units': listPriceMinorUnits,
+    'unit_price_minor_units': unitPriceMinorUnits,
+    'workers_price_minor_units': workersPriceMinorUnits,
+    'unit_cost_mm': unitCostMm,
+    'cancelled_milliunits': cancelledMilliunits,
+    'created_at': createdAt.toIso8601String(),
+    'updated_at': updatedAt.toIso8601String(),
+    'deleted_at': deletedAt?.toIso8601String(),
+  };
+
+  factory BulkOrderLine.fromMap(Map<String, dynamic> map) => BulkOrderLine(
+    id: map['id'] as String,
+    orderId: map['order_id'] as String,
+    lineNo: (map['line_no'] as num).toInt(),
+    productId: map['product_id'] as String,
+    productNameSnapshot: map['product_name_snapshot'] as String,
+    unitLabel: map['unit_label'] as String?,
+    unitFactorMilliunits:
+        (map['unit_factor_milliunits'] as num?)?.toInt() ?? 1000,
+    quantityMilliunits: (map['quantity_milliunits'] as num).toInt(),
+    listPriceMinorUnits: (map['list_price_minor_units'] as num).toInt(),
+    unitPriceMinorUnits: (map['unit_price_minor_units'] as num).toInt(),
+    workersPriceMinorUnits:
+        (map['workers_price_minor_units'] as num?)?.toInt() ?? 0,
+    unitCostMm: (map['unit_cost_mm'] as num?)?.toInt(),
+    cancelledMilliunits: (map['cancelled_milliunits'] as num?)?.toInt() ?? 0,
+    createdAt: DateTime.parse(map['created_at'] as String),
+    updatedAt: DateTime.parse(map['updated_at'] as String),
+    deletedAt: map['deleted_at'] == null
+        ? null
+        : DateTime.parse(map['deleted_at'] as String),
+  );
+}
+
+/// One append-only take/return row. Stock moves only through these.
+class BulkOrderTake {
+  final String id;
+  final String orderId;
+  final String lineId;
+
+  /// TAKE (worker/customer took goods), RETURN (owner put them back) or
+  /// LATER (customer takes the rest later; M9).
+  final String kind;
+  final int quantityMilliunits;
+  final String? stockOperationId;
+  final String createdBy;
+  final String? createdByName;
+  final DateTime createdAt;
+
+  const BulkOrderTake({
+    required this.id,
+    required this.orderId,
+    required this.lineId,
+    required this.kind,
+    required this.quantityMilliunits,
+    this.stockOperationId,
+    required this.createdBy,
+    this.createdByName,
+    required this.createdAt,
+  });
+
+  bool get isTake => kind == 'TAKE';
+  bool get isReturn => kind == 'RETURN';
+  bool get isLater => kind == 'LATER';
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'order_id': orderId,
+    'line_id': lineId,
+    'kind': kind,
+    'quantity_milliunits': quantityMilliunits,
+    'stock_operation_id': stockOperationId,
+    'created_by': createdBy,
+    'created_at': createdAt.toIso8601String(),
+  };
+
+  factory BulkOrderTake.fromMap(Map<String, dynamic> map) => BulkOrderTake(
+    id: map['id'] as String,
+    orderId: map['order_id'] as String,
+    lineId: map['line_id'] as String,
+    kind: map['kind'] as String,
+    quantityMilliunits: (map['quantity_milliunits'] as num).toInt(),
+    stockOperationId: map['stock_operation_id'] as String?,
+    createdBy: map['created_by'] as String,
+    createdByName: map['created_by_name'] as String?,
+    createdAt: DateTime.parse(map['created_at'] as String),
+  );
+}
+
+/// One append-only payment or refund row. A split cash+bank payment is two
+/// rows written in one transaction; `itemsPart + workersPart = amount`.
+class BulkOrderPayment {
+  final String id;
+  final String orderId;
+
+  /// PAYMENT or REFUND.
+  final String kind;
+
+  /// CASH or BANK.
+  final String method;
+  final int amountMinorUnits;
+  final int itemsPartMinorUnits;
+  final int workersPartMinorUnits;
+  final String? shiftId;
+  final String? groupId;
+  final String createdBy;
+  final DateTime createdAt;
+
+  const BulkOrderPayment({
+    required this.id,
+    required this.orderId,
+    required this.kind,
+    required this.method,
+    required this.amountMinorUnits,
+    required this.itemsPartMinorUnits,
+    required this.workersPartMinorUnits,
+    this.shiftId,
+    this.groupId,
+    required this.createdBy,
+    required this.createdAt,
+  });
+
+  bool get isPayment => kind == 'PAYMENT';
+  bool get isRefund => kind == 'REFUND';
+  bool get isCash => method == 'CASH';
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'order_id': orderId,
+    'kind': kind,
+    'method': method,
+    'amount_minor_units': amountMinorUnits,
+    'items_part_minor_units': itemsPartMinorUnits,
+    'workers_part_minor_units': workersPartMinorUnits,
+    'shift_id': shiftId,
+    'group_id': groupId,
+    'created_by': createdBy,
+    'created_at': createdAt.toIso8601String(),
+  };
+
+  factory BulkOrderPayment.fromMap(Map<String, dynamic> map) =>
+      BulkOrderPayment(
+        id: map['id'] as String,
+        orderId: map['order_id'] as String,
+        kind: map['kind'] as String,
+        method: map['method'] as String,
+        amountMinorUnits: (map['amount_minor_units'] as num).toInt(),
+        itemsPartMinorUnits: (map['items_part_minor_units'] as num).toInt(),
+        workersPartMinorUnits: (map['workers_part_minor_units'] as num).toInt(),
+        shiftId: map['shift_id'] as String?,
+        groupId: map['group_id'] as String?,
+        createdBy: map['created_by'] as String,
+        createdAt: DateTime.parse(map['created_at'] as String),
+      );
+}
+
+/// One customer on the owner's bulk-order list (I1), with the derived
+/// figures the list screen shows: open orders and what the customer owes.
+class BulkCustomer {
+  final PosCustomer customer;
+  final String? cityId;
+  final int openOrders;
+  final int owed;
+
+  const BulkCustomer({
+    required this.customer,
+    this.cityId,
+    this.openOrders = 0,
+    this.owed = 0,
+  });
+}
+
+/// A city on the faktur list (Round 5 C3): like product categories, the
+/// owner adds, renames and deletes them; each faktur customer belongs to one.
+class FakturCity {
+  final String id;
+  final String name;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime? deletedAt;
+
+  const FakturCity({
+    required this.id,
+    required this.name,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+  });
+
+  bool get isDeleted => deletedAt != null;
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'name': name,
+    'created_at': createdAt.toIso8601String(),
+    'updated_at': updatedAt.toIso8601String(),
+    'deleted_at': deletedAt?.toIso8601String(),
+  };
+
+  factory FakturCity.fromMap(Map<String, dynamic> map) => FakturCity(
+    id: map['id'] as String,
+    name: map['name'] as String,
+    createdAt: DateTime.parse(map['created_at'] as String),
+    updatedAt: DateTime.parse(map['updated_at'] as String),
+    deletedAt: map['deleted_at'] == null
+        ? null
+        : DateTime.parse(map['deleted_at'] as String),
+  );
+}

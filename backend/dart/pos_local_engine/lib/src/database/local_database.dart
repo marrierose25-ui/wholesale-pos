@@ -7,6 +7,10 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart' as ffi;
 import 'package:uuid/uuid.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/catalog.dart';
+import 'package:pos_core/inventory.dart';
+
+import '../sync/sync_outbox.dart';
 
 /// Thrown when the on-disk database carries a `user_version` newer than
 /// [LocalDatabase.schemaVersion] — it was last written by a newer build of
@@ -42,7 +46,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 44;
+  static const int schemaVersion = 52;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -442,16 +446,20 @@ class LocalDatabase {
       // Money tracking gains a recycle bin (soft delete on people) and a
       // payment method on entries so cash collections can deposit to the
       // register. Both are additive ALTERs, guarded so a re-run is a no-op.
+      // Round 4: E2 - the finance tables are gone from fresh v51 installs,
+      // so a test/rewind from v51 must not fail when they are absent.
       final catCols = await db.rawQuery(
         'PRAGMA table_info(finance_categories)',
       );
-      if (!catCols.any((column) => column['name'] == 'deleted_at')) {
+      if (catCols.isNotEmpty &&
+          !catCols.any((column) => column['name'] == 'deleted_at')) {
         await db.execute(
           'ALTER TABLE finance_categories ADD COLUMN deleted_at TEXT',
         );
       }
       final entryCols = await db.rawQuery('PRAGMA table_info(finance_entries)');
-      if (!entryCols.any((column) => column['name'] == 'payment_method')) {
+      if (entryCols.isNotEmpty &&
+          !entryCols.any((column) => column['name'] == 'payment_method')) {
         await db.execute(
           "ALTER TABLE finance_entries ADD COLUMN payment_method TEXT",
         );
@@ -712,7 +720,8 @@ class LocalDatabase {
         "ON sync_outbox(status) WHERE status = 'quarantined'",
       );
       final entryCols = await db.rawQuery('PRAGMA table_info(finance_entries)');
-      if (!entryCols.any((column) => column['name'] == 'deleted_by')) {
+      if (entryCols.isNotEmpty &&
+          !entryCols.any((column) => column['name'] == 'deleted_by')) {
         await db.execute(
           'ALTER TABLE finance_entries ADD COLUMN deleted_by TEXT',
         );
@@ -978,6 +987,7 @@ class LocalDatabase {
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
           phone TEXT,
+          customer_no INTEGER,
           notes TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT,
@@ -988,8 +998,8 @@ class LocalDatabase {
         CREATE TABLE IF NOT EXISTS credit_repayments (
           id TEXT PRIMARY KEY,
           customer_id TEXT NOT NULL,
-          cash_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_units >= 0),
-          bank_minor_units INTEGER NOT NULL DEFAULT 0 CHECK (bank_minor_units >= 0),
+          cash_minor_units INTEGER NOT NULL DEFAULT 0,
+          bank_minor_units INTEGER NOT NULL DEFAULT 0,
           note TEXT,
           shift_id TEXT,
           created_by TEXT NOT NULL,
@@ -1004,6 +1014,10 @@ class LocalDatabase {
         'CREATE INDEX IF NOT EXISTS credit_repayments_customer_id '
         'ON credit_repayments(customer_id)',
       );
+      // v46-fix: a fresh install ran the v36 DDL above (positive-only CHECK)
+      // and never reached the v44 rebuild; bring it to the refund-aware
+      // shape so 'refund:%' rows can be written on a new database too.
+      await _rebuildCreditRepaymentsForRefunds(db);
     }
     if (oldVersion < 37) {
       // Schema v37: sellable pack units. `products.pack_units_json` holds a
@@ -1148,6 +1162,41 @@ class LocalDatabase {
       // so the table is rebuilt with the fresh-install DDL.
       await _rebuildCreditRepaymentsForRefunds(db);
     }
+    if (oldVersion < 45) {
+      // Schema v45 (cost foundation): weighted-average cost columns on
+      // products/sale_items/stock_movements, source linkage on
+      // stock_operations (used from Phase 4), the one-time
+      // profit_tracking_started_at marker and the avg_cost_mm seed.
+      await _applyCostFoundation(db);
+    }
+    if (oldVersion < 46) {
+      // Schema v46 (F1 collect later): sales.collect_later, the append-only
+      // sale_pickups ledger and the sale_item link on picklist_items.
+      await _applyCollectLater(db);
+    }
+    if (oldVersion < 47) {
+      await _applyReviewFixes(db);
+    }
+    if (oldVersion < 48) {
+      // Schema v48 (F2 bulk orders): orders, lines, append-only takes and
+      // payments.
+      await _applyBulkOrders(db);
+    }
+    if (oldVersion < 49) {
+      // Schema v49 (F3 printing): owner-set shop header for printed documents.
+      await _applyShopProfile(db);
+    }
+    if (oldVersion < 50) {
+      // Schema v50 (Round 3 data): workers' price, paid step, cash voids
+      // and sale-edit revisions.
+      await _applyRound3(db);
+    }
+    if (oldVersion < 51) {
+      await _applyRound4(db);
+    }
+    if (oldVersion < 52) {
+      await _applyRound5(db);
+    }
     if (pause != null) await pause('late');
   }
 
@@ -1245,6 +1294,394 @@ class LocalDatabase {
   /// Product photos are BLOBs in their own table, mirroring
   /// `cash_movement_photos` (schema 16): the product row stays slim so catalog
   /// and sync payloads never carry image bytes.
+  /// Round 4 v51: remove the money-tracking tables, repair take-now picklist
+  /// line totals, and add the purchase-edit / workers-pay / bulk-customer
+  /// tables. All statements run in one sqflite migration transaction.
+  static Future<void> _applyRound4(Database db) async {
+    // A partial/rewound legacy schema may not have the outbox yet.
+    final outboxExists = await db.rawQuery(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'sync_outbox'",
+    );
+    if (outboxExists.isNotEmpty) {
+      await db.execute(
+        "DELETE FROM sync_outbox WHERE entity_type LIKE 'finance%'",
+      );
+    }
+    await db.execute('DROP INDEX IF EXISTS finance_entries_category_id');
+    await db.execute('DROP INDEX IF EXISTS finance_entries_status');
+    await db.execute('DROP INDEX IF EXISTS finance_entries_entry_date');
+    await db.execute('DROP TABLE IF EXISTS finance_entries');
+    await db.execute('DROP TABLE IF EXISTS finance_categories');
+    final movementColumns = await db.rawQuery('PRAGMA table_info(cash_movements)');
+    if (movementColumns.any(
+      (row) => row['name'] == 'source_finance_entry_id',
+    )) {
+      await db.execute(
+        'UPDATE cash_movements SET source_finance_entry_id = NULL',
+      );
+    }
+    final versionRows = await db.rawQuery('SELECT sqlite_version() AS v');
+    final version = (versionRows.first['v'] as String).split('.').map(
+      (part) => int.tryParse(part) ?? 0,
+    ).toList();
+    final atLeast335 = version.length >= 3 &&
+        (version[0] > 3 ||
+            (version[0] == 3 && version[1] > 35) ||
+            (version[0] == 3 && version[1] == 35 && version[2] >= 0));
+    if (atLeast335 &&
+        movementColumns.any((row) => row['name'] == 'source_finance_entry_id')) {
+      await db.execute(
+        'ALTER TABLE cash_movements DROP COLUMN source_finance_entry_id',
+      );
+    }
+    // Partial/legacy schemas may not carry the picklist/sale tables yet.
+    final repairTables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name IN ('picklist_items', 'sale_items')",
+    );
+    if (repairTables.length == 2) {
+      await db.execute(
+        'UPDATE picklist_items SET line_total_minor_units = '
+        'CAST(ROUND(si.line_total_minor_units * picklist_items.pickup_milliunits '
+        '* 1.0 / (si.billing_quantity_milliunits * '
+        'si.unit_factor_milliunits / 1000.0)) AS INTEGER) '
+        'FROM sale_items si WHERE si.id = picklist_items.sale_item_id '
+        'AND picklist_items.pickup_milliunits > 0 '
+        'AND si.billing_quantity_milliunits > 0 '
+        'AND si.unit_factor_milliunits > 0',
+      );
+    }
+    await _applyRound4PurchaseEdit(db);
+    await _applyRound4BulkCustomers(db);
+  }
+
+  /// Round 5 v52: Berari seed, customer numbers, faktur cities and city_id,
+  /// the faktur takes rebuild and payment group ids. Every step is guarded so
+  /// a fresh install and an upgrade converge.
+  static Future<void> _applyRound5(Database db) async {
+    await ensureBerari(db);
+    await _applyRound5C3(db);
+    await _applyRound5C4(db);
+    await _applyRound5C7(db);
+  }
+
+  /// Round 5 B1: puts the fixed walk-in customer back to its one valid state
+  /// (named "Berari", live, no phone, numbered). Also run after a JSON
+  /// restore, because an older backup can hold the old name or no row.
+  static Future<void> ensureBerari(DatabaseExecutor db) async {
+    await _applyRound5Berari(db);
+    await _applyRound5CustomerNumbers(db);
+  }
+
+  /// Round 5 B1: the fixed walk-in customer "Berari" (id 'walk-in').
+  static Future<void> _applyRound5Berari(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(pos_customers)');
+    if (cols.isEmpty) return;
+    final rows = await db.query(
+      'pos_customers',
+      columns: ['id', 'name', 'phone', 'deleted_at'],
+      where: "id = 'walk-in'",
+      limit: 1,
+    );
+    final now = DateTime.now().toIso8601String();
+    var changed = false;
+    if (rows.isEmpty) {
+      await db.insert(
+        'pos_customers',
+        {
+          'id': 'walk-in',
+          'name': 'Berari',
+          'phone': null,
+          'created_at': now,
+          'updated_at': now,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      changed = true;
+    } else {
+      final row = rows.first;
+      final updates = <String, Object?>{};
+      if (row['name'] != 'Berari') updates['name'] = 'Berari';
+      if (row['phone'] != null) updates['phone'] = null;
+      if (row['deleted_at'] != null) updates['deleted_at'] = null;
+      if (updates.isNotEmpty) {
+        updates['updated_at'] = now;
+        await db.update(
+          'pos_customers',
+          updates,
+          where: "id = 'walk-in'",
+        );
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    final outbox = await db.rawQuery(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'sync_outbox'",
+    );
+    if (outbox.isEmpty) return;
+    final fresh = await db.query(
+      'pos_customers',
+      where: "id = 'walk-in'",
+      limit: 1,
+    );
+    if (fresh.isEmpty) return;
+    await SyncOutbox.upsert(
+      db,
+      entityType: SyncEntities.posCustomer,
+      entityId: 'walk-in',
+      payload: {'customer': fresh.first},
+    );
+  }
+
+  /// Round 5 A10: give every customer without a number the next one, walk-in
+  /// first, then by created_at and id.
+  static Future<void> _applyRound5CustomerNumbers(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(pos_customers)');
+    if (cols.isEmpty) return;
+    final maxRows = await db.rawQuery(
+      'SELECT COALESCE(MAX(customer_no), 0) AS m FROM pos_customers',
+    );
+    var next = ((maxRows.first['m'] as num?)?.toInt() ?? 0) + 1;
+    final rows = await db.rawQuery(
+      'SELECT id FROM pos_customers WHERE customer_no IS NULL '
+      "ORDER BY CASE WHEN id = 'walk-in' THEN 0 ELSE 1 END, "
+      'created_at ASC, id ASC',
+    );
+    for (final r in rows) {
+      await db.update(
+        'pos_customers',
+        {'customer_no': next++},
+        where: 'id = ?',
+        whereArgs: [r['id']],
+      );
+    }
+  }
+
+  /// Round 5 C3: faktur cities and the city_id column on bulk_customers.
+  static Future<void> _applyRound5C3(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS faktur_cities (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )
+    ''');
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS faktur_cities_live_name '
+      'ON faktur_cities(lower(name)) WHERE deleted_at IS NULL',
+    );
+    final bcCols = await db.rawQuery('PRAGMA table_info(bulk_customers)');
+    if (bcCols.isNotEmpty &&
+        !bcCols.any((c) => c['name'] == 'city_id')) {
+      await db.execute('ALTER TABLE bulk_customers ADD COLUMN city_id TEXT');
+    }
+  }
+
+  /// Round 5 C4: bulk_order_takes rebuild so stock_operation_id is nullable
+  /// and kind allows 'LATER' (M3, M9).
+  static Future<void> _applyRound5C4(DatabaseExecutor db) async {
+    final tables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'bulk_order_takes'",
+    );
+    if (tables.isEmpty) return;
+    await db.execute('''
+      CREATE TABLE bulk_order_takes_new (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES bulk_orders(id),
+        line_id TEXT NOT NULL REFERENCES bulk_order_lines(id),
+        kind TEXT NOT NULL CHECK (kind IN ('TAKE', 'RETURN', 'LATER')),
+        quantity_milliunits INTEGER NOT NULL
+          CHECK (quantity_milliunits > 0),
+        stock_operation_id TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      INSERT INTO bulk_order_takes_new
+        (id, order_id, line_id, kind, quantity_milliunits,
+         stock_operation_id, created_by, created_at)
+      SELECT id, order_id, line_id, kind, quantity_milliunits,
+             stock_operation_id, created_by, created_at
+        FROM bulk_order_takes
+    ''');
+    await db.execute('DROP TABLE bulk_order_takes');
+    await db.execute('ALTER TABLE bulk_order_takes_new RENAME TO bulk_order_takes');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_order_takes_line_id '
+      'ON bulk_order_takes(line_id)',
+    );
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_takes_no_update
+      BEFORE UPDATE ON bulk_order_takes
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_takes is append-only');
+      END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_takes_no_delete
+      BEFORE DELETE ON bulk_order_takes
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_takes is append-only');
+      END
+    ''');
+  }
+
+  /// Round 5 C7: bulk_order_payments.group_id (M6).
+  static Future<void> _applyRound5C7(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(bulk_order_payments)');
+    if (cols.isEmpty) return;
+    if (!cols.any((c) => c['name'] == 'group_id')) {
+      await db.execute(
+        'ALTER TABLE bulk_order_payments ADD COLUMN group_id TEXT',
+      );
+    }
+  }
+
+  /// Round 4 v51 (I1 bulk-order customer list + price list): the owner's
+  /// list of bulk-order customers and their fixed per-product prices. The
+  /// upgrade seeds the list from the customers of existing bulk orders
+  /// (except walk-in) and enqueues one `bulk_customer` outbox row per
+  /// inserted row in the same v51 transaction.
+  static Future<void> _applyRound4BulkCustomers(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bulk_customers (
+        id TEXT PRIMARY KEY,
+        customer_id TEXT NOT NULL,
+        added_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )
+    ''');
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS bulk_customers_customer '
+      'ON bulk_customers(customer_id) WHERE deleted_at IS NULL',
+    );
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bulk_customer_prices (
+        id TEXT PRIMARY KEY,
+        customer_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        price_minor_units INTEGER NOT NULL CHECK (price_minor_units >= 0),
+        updated_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )
+    ''');
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS bulk_customer_prices_pair '
+      'ON bulk_customer_prices(customer_id, product_id) '
+      'WHERE deleted_at IS NULL',
+    );
+    final bulkExists = await db.rawQuery(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'bulk_orders'",
+    );
+    if (bulkExists.isEmpty) return;
+    final rows = await db.rawQuery('''
+      SELECT bo.customer_id AS customer_id,
+             MIN(bo.created_by) AS added_by,
+             MIN(bo.created_at) AS created_at,
+             MAX(bo.updated_at) AS updated_at
+      FROM bulk_orders bo
+      WHERE bo.customer_id <> 'walk-in'
+        AND NOT EXISTS (
+          SELECT 1 FROM bulk_customers bc
+          WHERE bc.customer_id = bo.customer_id AND bc.deleted_at IS NULL)
+      GROUP BY bo.customer_id
+    ''');
+    for (final row in rows) {
+      final id = 'bc:${row['customer_id']}';
+      final inserted = <String, Object?>{
+        'id': id,
+        'customer_id': row['customer_id'],
+        'added_by': row['added_by'],
+        'created_at': row['created_at'],
+        'updated_at': row['updated_at'],
+        'deleted_at': null,
+      };
+      await db.insert('bulk_customers', inserted);
+    }
+  }
+
+  /// Round 4 v51 (G1 purchase edit + H1 workers' pay): the revision ledger
+  /// behind "Edit purchase", the purchase/line columns the editor and the
+  /// sync pull need, the append-only workers' pay entries and the cash
+  /// purpose tag for payouts. Shared by fresh installs and the v51 upgrade;
+  /// every step is guarded so re-runs converge.
+  static Future<void> _applyRound4PurchaseEdit(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS purchase_revisions (
+        id TEXT PRIMARY KEY,
+        purchase_id TEXT NOT NULL,
+        revision_no INTEGER NOT NULL,
+        old_lines_json TEXT NOT NULL,
+        new_lines_json TEXT NOT NULL,
+        old_store_id TEXT,
+        new_store_id TEXT,
+        edited_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (purchase_id, revision_no)
+      )
+    ''');
+    Future<void> addColumnIfMissing(
+      String table,
+      String column,
+      String ddl,
+    ) async {
+      final tableExists = await db.rawQuery(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        [table],
+      );
+      if (tableExists.isEmpty) return;
+      final cols = await db.rawQuery('PRAGMA table_info($table)');
+      if (cols.any((c) => c['name'] == column)) return;
+      await db.execute('ALTER TABLE $table ADD COLUMN $ddl');
+    }
+
+    await addColumnIfMissing(
+      'direct_purchases',
+      'edited_at',
+      'edited_at TEXT',
+    );
+    await addColumnIfMissing(
+      'direct_purchases',
+      'edit_count',
+      'edit_count INTEGER NOT NULL DEFAULT 0',
+    );
+    await addColumnIfMissing(
+      'direct_purchase_lines',
+      'workers_price_minor_units',
+      'workers_price_minor_units INTEGER',
+    );
+    await addColumnIfMissing('cash_movements', 'purpose', 'purpose TEXT');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS workers_pay_entries (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN
+          ('PURCHASE', 'PURCHASE_EDIT', 'BULK_LOAD', 'BULK_RETURN',
+           'PAYOUT', 'PAYOUT_VOID')),
+        source_id TEXT,
+        amount_minor_units INTEGER NOT NULL,
+        note TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS workers_pay_entries_created '
+      'ON workers_pay_entries(created_at)',
+    );
+  }
+
   static Future<void> _createProductImagesTable(DatabaseExecutor db) async {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS product_images (
@@ -1879,21 +2316,6 @@ class LocalDatabase {
           'ON cash_movements(shift_id)',
     );
     await indexOn(
-      'finance_entries',
-      'CREATE INDEX IF NOT EXISTS finance_entries_category_id '
-          'ON finance_entries(category_id)',
-    );
-    await indexOn(
-      'finance_entries',
-      'CREATE INDEX IF NOT EXISTS finance_entries_status '
-          'ON finance_entries(status)',
-    );
-    await indexOn(
-      'finance_entries',
-      'CREATE INDEX IF NOT EXISTS finance_entries_entry_date '
-          'ON finance_entries(entry_date)',
-    );
-    await indexOn(
       'void_requests',
       'CREATE INDEX IF NOT EXISTS void_requests_sale_id '
           'ON void_requests(sale_id)',
@@ -1991,6 +2413,8 @@ class LocalDatabase {
         unit TEXT NOT NULL,
         selling_price_minor_units INTEGER NOT NULL,
         bought_price_minor_units INTEGER NOT NULL DEFAULT 0,
+        workers_price_minor_units INTEGER NOT NULL DEFAULT 0
+          CHECK (workers_price_minor_units >= 0),
         weight_text TEXT,
         description_text TEXT,
         image_id TEXT,
@@ -2034,7 +2458,6 @@ class LocalDatabase {
         created_at TEXT NOT NULL,
         user_id TEXT,
         photo TEXT,
-        source_finance_entry_id TEXT,
         FOREIGN KEY(shift_id) REFERENCES shifts(id),
         FOREIGN KEY(user_id) REFERENCES users(id)
       )
@@ -2114,6 +2537,7 @@ class LocalDatabase {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         phone TEXT,
+        customer_no INTEGER,
         notes TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT,
@@ -2126,38 +2550,6 @@ class LocalDatabase {
       'CREATE INDEX IF NOT EXISTS credit_repayments_customer_id '
       'ON credit_repayments(customer_id)',
     );
-
-    batch.execute('''
-      CREATE TABLE finance_categories (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        deleted_at TEXT
-      )
-    ''');
-
-    batch.execute('''
-      CREATE TABLE finance_entries (
-        id TEXT PRIMARY KEY,
-        category_id TEXT NOT NULL,
-        source TEXT NOT NULL,
-        amount_minor_units INTEGER NOT NULL,
-        description TEXT,
-        status TEXT NOT NULL DEFAULT 'PENDING',
-        entry_date TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        created_by TEXT NOT NULL,
-        completed_at TEXT,
-        completed_by TEXT,
-        updated_at TEXT NOT NULL,
-        payment_method TEXT,
-        deleted_by TEXT,
-        FOREIGN KEY(category_id) REFERENCES finance_categories(id),
-        FOREIGN KEY(created_by) REFERENCES users(id),
-        FOREIGN KEY(completed_by) REFERENCES users(id)
-      )
-    ''');
 
     batch.execute('''
       CREATE TABLE void_requests (
@@ -2205,6 +2597,8 @@ class LocalDatabase {
         unit TEXT,
         unit_price_minor_units INTEGER NOT NULL DEFAULT 0,
         line_total_minor_units INTEGER NOT NULL DEFAULT 0,
+        pickup_milliunits INTEGER,
+        pickup_store_id TEXT,
         updated_at TEXT NOT NULL,
         deleted_at TEXT,
         FOREIGN KEY(picklist_id) REFERENCES picklists(id) ON DELETE CASCADE
@@ -2323,6 +2717,548 @@ class LocalDatabase {
     await _createStockOperationsSchema(db);
     await _createProcurementSchema(db);
     await _createDirectPurchaseSchema(db);
+    await _applyCostFoundation(db);
+    await _applyCollectLater(db);
+    await _applyBulkOrders(db);
+    await _applyShopProfile(db);
+    await _applyRound3(db);
+    await _applyRound4PurchaseEdit(db);
+    await _applyRound4BulkCustomers(db);
+    await _applyRound5(db);
+  }
+
+  /// Schema v46 (F1): collect-later header flag, append-only pickup ledger and
+  /// the sale-item link used by auto-picklists. Every step is guarded so a
+  /// fresh install (which creates the base tables without these columns), a
+  /// v45 upgrade, and a partly-migrated database all converge.
+  static Future<void> _applyCollectLater(DatabaseExecutor db) async {
+    Future<void> addColumnIfMissing(
+      String table,
+      String column,
+      String ddl,
+    ) async {
+      final tableExists = await db.rawQuery(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        [table],
+      );
+      if (tableExists.isEmpty) return;
+      final cols = await db.rawQuery('PRAGMA table_info($table)');
+      if (cols.any((c) => c['name'] == column)) return;
+      await db.execute('ALTER TABLE $table ADD COLUMN $ddl');
+    }
+
+    await addColumnIfMissing(
+      'sales',
+      'collect_later',
+      'collect_later INTEGER NOT NULL DEFAULT 0 CHECK (collect_later IN (0,1))',
+    );
+    await addColumnIfMissing(
+      'picklist_items',
+      'sale_item_id',
+      'sale_item_id TEXT',
+    );
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sale_pickups (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL,
+        sale_item_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('PICKUP', 'CANCEL')),
+        quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+        refund_minor_units INTEGER NOT NULL DEFAULT 0
+          CHECK (refund_minor_units >= 0),
+        refund_method TEXT CHECK (refund_method IN ('CASH', 'BANK', 'LOAN')),
+        shift_id TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        note TEXT,
+        FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+        FOREIGN KEY(sale_item_id) REFERENCES sale_items(id) ON DELETE CASCADE,
+        FOREIGN KEY(shift_id) REFERENCES shifts(id)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS sale_pickups_sale_id '
+      'ON sale_pickups(sale_id, created_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS sale_pickups_sale_item_id '
+      'ON sale_pickups(sale_item_id, kind)',
+    );
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS sale_pickups_no_update
+      BEFORE UPDATE ON sale_pickups
+      BEGIN
+        SELECT RAISE(ABORT, 'sale_pickups is append-only');
+      END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS sale_pickups_no_delete
+      BEFORE DELETE ON sale_pickups
+      BEGIN
+        SELECT RAISE(ABORT, 'sale_pickups is append-only');
+      END
+    ''');
+    // v46 also relaxes the void-restoration trigger for collect-later lines:
+    // a void after a partial cancellation restores only the remainder of the
+    // original deduction (the cancelled part came back via PICKUP_CANCEL).
+    // An older v45 database still carries the strict trigger, so replace it
+    // once when its SQL lacks the CANCEL-aware branch.
+    final restoreTriggers = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'trigger' "
+      "AND name = 'stock_movements_restore_requires_deduction'",
+    );
+    final restoreSql = restoreTriggers.isEmpty
+        ? ''
+        : ((restoreTriggers.single['sql'] as String?) ?? '');
+    if (restoreSql.isNotEmpty && !restoreSql.contains("'CANCEL'")) {
+      await db.execute(
+        'DROP TRIGGER IF EXISTS stock_movements_restore_requires_deduction',
+      );
+      await db.execute('''
+        CREATE TRIGGER stock_movements_restore_requires_deduction
+        BEFORE INSERT ON stock_movements
+        WHEN NEW.kind = 'VOID_RESTORATION'
+          AND NOT EXISTS (
+          SELECT 1 FROM stock_movements deduction
+          WHERE deduction.sale_item_id = NEW.sale_item_id
+            AND deduction.kind = 'SALE_DEDUCTION'
+            AND deduction.sale_id = NEW.sale_id
+            AND deduction.store_id = NEW.store_id
+            AND deduction.product_id = NEW.product_id
+            AND (
+              deduction.quantity_milliunits = NEW.quantity_milliunits
+              OR deduction.quantity_milliunits = NEW.quantity_milliunits
+                + COALESCE((
+                  SELECT SUM(c.quantity_milliunits) FROM sale_pickups c
+                  WHERE c.sale_item_id = NEW.sale_item_id
+                    AND c.kind = 'CANCEL'
+                ), 0)
+            )
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'A void restoration requires its original deduction.');
+        END
+      ''');
+    }
+  }
+
+  static Future<void> _applyReviewFixes(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(picklist_items)');
+    if (cols.isNotEmpty &&
+        !cols.any((row) => row['name'] == 'pickup_milliunits')) {
+      await db.execute(
+        'ALTER TABLE picklist_items ADD COLUMN pickup_milliunits INTEGER',
+      );
+    }
+    if (cols.isNotEmpty &&
+        !cols.any((row) => row['name'] == 'pickup_store_id')) {
+      await db.execute(
+        'ALTER TABLE picklist_items ADD COLUMN pickup_store_id TEXT',
+      );
+    }
+    final customerCols = await db.rawQuery('PRAGMA table_info(pos_customers)');
+    if (!customerCols.any((row) => row['name'] == 'customer_no')) {
+      await db.execute(
+        'ALTER TABLE pos_customers ADD COLUMN customer_no INTEGER',
+      );
+    }
+  }
+
+  /// Schema v49 (F3 printing): the owner's optional shop header. One row at
+  /// most (`id = 'shop'`). Shared by fresh installs and the v48 upgrade.
+  static Future<void> _applyShopProfile(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS shop_profile (
+        id TEXT PRIMARY KEY CHECK (id = 'shop'),
+        name TEXT,
+        phone TEXT,
+        address TEXT,
+        tin TEXT,
+        footer_note TEXT,
+        logo_base64 TEXT,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT
+      )
+    ''');
+  }
+
+  /// Schema v50 (Round 3 data). Additive only: new columns are guarded so
+  /// fresh installs (where some are already in the CREATE TABLE) and v49
+  /// upgrades converge on the same schema.
+  static Future<void> _applyRound3(DatabaseExecutor db) async {
+    Future<void> addColumn(String table, String column, String ddl) async {
+      final cols = await db.rawQuery('PRAGMA table_info($table)');
+      // Minimal historical fixtures may not carry every table yet; the
+      // column is added when its table exists.
+      if (cols.isEmpty) return;
+      if (cols.any((c) => c['name'] == column)) return;
+      await db.execute('ALTER TABLE $table ADD COLUMN $ddl');
+    }
+
+    await addColumn(
+      'products',
+      'workers_price_minor_units',
+      'workers_price_minor_units INTEGER NOT NULL DEFAULT 0 '
+          'CHECK (workers_price_minor_units >= 0)',
+    );
+    await addColumn('bulk_orders', 'paid_step_at', 'paid_step_at TEXT');
+    await addColumn('bulk_orders', 'paid_step_by', 'paid_step_by TEXT');
+
+    await addColumn(
+      'cash_movements',
+      'void_status',
+      "void_status TEXT CHECK (void_status IN ('PENDING', 'APPROVED', "
+          "'REJECTED'))",
+    );
+    await addColumn('cash_movements', 'void_reason', 'void_reason TEXT');
+    await addColumn(
+      'cash_movements',
+      'void_requested_by',
+      'void_requested_by TEXT',
+    );
+    await addColumn(
+      'cash_movements',
+      'void_requested_at',
+      'void_requested_at TEXT',
+    );
+    await addColumn('cash_movements', 'voided_by', 'voided_by TEXT');
+    await addColumn('cash_movements', 'voided_at', 'voided_at TEXT');
+
+    await addColumn('sales', 'edited_at', 'edited_at TEXT');
+    await addColumn(
+      'sales',
+      'edit_count',
+      'edit_count INTEGER NOT NULL DEFAULT 0',
+    );
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sale_revisions (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL,
+        revision_no INTEGER NOT NULL,
+        edited_by TEXT NOT NULL,
+        edited_at TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('ITEMS', 'PAYMENTS', 'RETURN')),
+        before_json TEXT NOT NULL,
+        after_json TEXT NOT NULL,
+        note TEXT,
+        UNIQUE (sale_id, revision_no)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sale_payment_changes (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL,
+        revision_id TEXT NOT NULL,
+        method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK', 'LOAN')),
+        delta_minor_units INTEGER NOT NULL CHECK (delta_minor_units <> 0),
+        created_at TEXT NOT NULL,
+        user_id TEXT NOT NULL
+      )
+    ''');
+  }
+
+  /// Schema v48 (F2 bulk orders): a big sale paid later. Orders and lines
+  /// are mutable (owner edits, check/release/cancel stamps); takes and
+  /// payments are append-only ledgers like `sale_pickups`. Every statement
+  /// is IF NOT EXISTS / guarded so fresh installs, v47 upgrades and
+  /// re-runs all converge.
+  static Future<void> _applyBulkOrders(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bulk_orders (
+        id TEXT PRIMARY KEY,
+        order_no INTEGER,
+        customer_id TEXT NOT NULL REFERENCES pos_customers(id),
+        store_id TEXT NOT NULL REFERENCES stores(id),
+        status TEXT NOT NULL DEFAULT 'OPEN'
+          CHECK (status IN ('OPEN', 'CANCELLED')),
+        note TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        checked_at TEXT,
+        checked_by TEXT,
+        released_at TEXT,
+        released_by TEXT,
+        cancelled_at TEXT,
+        cancelled_by TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bulk_order_lines (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES bulk_orders(id) ON DELETE CASCADE,
+        line_no INTEGER NOT NULL,
+        product_id TEXT NOT NULL REFERENCES products(id),
+        product_name_snapshot TEXT NOT NULL,
+        unit_label TEXT,
+        unit_factor_milliunits INTEGER NOT NULL,
+        quantity_milliunits INTEGER NOT NULL
+          CHECK (quantity_milliunits > 0),
+        list_price_minor_units INTEGER NOT NULL
+          CHECK (list_price_minor_units >= 0),
+        unit_price_minor_units INTEGER NOT NULL
+          CHECK (unit_price_minor_units >= 0),
+        workers_price_minor_units INTEGER NOT NULL DEFAULT 0
+          CHECK (workers_price_minor_units >= 0),
+        unit_cost_mm INTEGER,
+        cancelled_milliunits INTEGER NOT NULL DEFAULT 0
+          CHECK (cancelled_milliunits >= 0),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bulk_order_takes (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES bulk_orders(id),
+        line_id TEXT NOT NULL REFERENCES bulk_order_lines(id),
+        kind TEXT NOT NULL CHECK (kind IN ('TAKE', 'RETURN', 'LATER')),
+        quantity_milliunits INTEGER NOT NULL
+          CHECK (quantity_milliunits > 0),
+        stock_operation_id TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS bulk_order_payments (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES bulk_orders(id),
+        kind TEXT NOT NULL CHECK (kind IN ('PAYMENT', 'REFUND')),
+        method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK')),
+        amount_minor_units INTEGER NOT NULL
+          CHECK (amount_minor_units > 0),
+        items_part_minor_units INTEGER NOT NULL
+          CHECK (items_part_minor_units >= 0),
+        workers_part_minor_units INTEGER NOT NULL
+          CHECK (workers_part_minor_units >= 0),
+        shift_id TEXT,
+        group_id TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        CHECK (
+          items_part_minor_units + workers_part_minor_units
+            = amount_minor_units
+        )
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_orders_customer_id '
+      'ON bulk_orders(customer_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_orders_status_checked '
+      'ON bulk_orders(status, checked_at)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_order_lines_order_id '
+      'ON bulk_order_lines(order_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_order_takes_line_id '
+      'ON bulk_order_takes(line_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_order_payments_order_id '
+      'ON bulk_order_payments(order_id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_order_payments_shift_id '
+      'ON bulk_order_payments(shift_id)',
+    );
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_takes_no_update
+      BEFORE UPDATE ON bulk_order_takes
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_takes is append-only');
+      END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_takes_no_delete
+      BEFORE DELETE ON bulk_order_takes
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_takes is append-only');
+      END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_payments_no_update
+      BEFORE UPDATE ON bulk_order_payments
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_payments is append-only');
+      END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_payments_no_delete
+      BEFORE DELETE ON bulk_order_payments
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_payments is append-only');
+      END
+    ''');
+  }
+
+  /// Schema v45 (cost foundation): additive cost columns plus the one-time
+  /// average-cost seed. Every step is guarded so it is safe on a fresh
+  /// install (where the CREATE TABLEs already ran without these columns),
+  /// on a v44 upgrade, and on a database that somehow carries some of the
+  /// columns already.
+  ///
+  /// Columns:
+  ///  * `products.avg_cost_mm` — weighted-average cost per smallest unit,
+  ///    in milli-minor units (CostMath.costMm scale). Server is the
+  ///    authority once synced; locally maintained by the posting paths.
+  ///  * `sale_items.unit_cost_mm` — the product's average cost snapshot at
+  ///    sale time. NULL = unknown (pre-v45 rows).
+  ///  * `stock_movements.unit_cost_mm` — the cost the movement carried.
+  ///  * `stock_operations.source_kind`/`source_id` — reserved for the
+  ///    Phase-4 source linkage; added now so v45 is the only stock-table
+  ///    change.
+  ///  * settings `profit_tracking_started_at` — written once, marks the
+  ///    moment cost-aware profit reporting begins.
+  static Future<void> _applyCostFoundation(DatabaseExecutor db) async {
+    Future<void> addColumnIfMissing(
+      String table,
+      String column,
+      String ddl,
+    ) async {
+      final cols = await db.rawQuery('PRAGMA table_info($table)');
+      if (cols.any((c) => c['name'] == column)) return;
+      await db.execute('ALTER TABLE $table ADD COLUMN $ddl');
+    }
+
+    await addColumnIfMissing('products', 'avg_cost_mm', 'avg_cost_mm INTEGER');
+    await addColumnIfMissing(
+      'sale_items',
+      'unit_cost_mm',
+      'unit_cost_mm INTEGER',
+    );
+    await addColumnIfMissing(
+      'stock_movements',
+      'unit_cost_mm',
+      'unit_cost_mm INTEGER',
+    );
+    await addColumnIfMissing(
+      'stock_operations',
+      'source_kind',
+      'source_kind TEXT',
+    );
+    await addColumnIfMissing('stock_operations', 'source_id', 'source_id TEXT');
+
+    await _seedAverageCosts(db);
+    // Hand-built minimal fixtures (e.g. the stock-operations migration
+    // test) skip the early schema steps that create `settings`; a real
+    // database at v44 always has it.
+    final settingsTable = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'settings'",
+    );
+    if (settingsTable.isNotEmpty) {
+      await db.insert('settings', {
+        'key': 'profit_tracking_started_at',
+        'value': DateTime.now().toUtc().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+  }
+
+  /// Re-runs the v45 average-cost seed. Backup restore calls this for
+  /// pre-v45 backups whose product rows carry no `avg_cost_mm`.
+  static Future<void> reseedAverageCosts(DatabaseExecutor db) =>
+      _seedAverageCosts(db);
+
+  /// Seeds `products.avg_cost_mm` for every product: the newest purchase
+  /// line's cost (direct purchases and posted receipts, same ordering and
+  /// direct-purchase tie rule as
+  /// [DirectPurchaseRepository.lastUnitCostPerSmallestUnitMm]), else the
+  /// bought price converted through the biggest-unit factor, else NULL
+  /// (a bought price of 0 means unknown, not free).
+  static Future<void> _seedAverageCosts(DatabaseExecutor db) async {
+    final products = await db.query(
+      'products',
+      columns: ['id', 'pack_units_json', 'bought_price_minor_units'],
+    );
+    for (final product in products) {
+      final productId = product['id'] as String;
+      final packs = Product.packUnitsFromJson(product['pack_units_json']);
+      final biggestFactor = Product.unitFactorMilliunitsForChain(0, packs);
+
+      int? costMm;
+      final direct = await db.rawQuery(
+        'SELECT l.unit_cost_minor_units AS cost, '
+        'l.unit_factor_milliunits AS factor, '
+        'p.purchased_at AS occurred_at, p.created_at AS created_at '
+        'FROM direct_purchase_lines l '
+        'JOIN direct_purchases p ON p.id = l.purchase_id '
+        'WHERE l.product_id = ? '
+        'ORDER BY p.purchased_at DESC, p.created_at DESC, l.line_no DESC '
+        'LIMIT 1',
+        [productId],
+      );
+      final receipts = await db.rawQuery(
+        'SELECT l.unit_cost_minor_units AS cost, '
+        'r.received_at AS occurred_at, r.created_at AS created_at '
+        'FROM purchase_receipt_lines l '
+        'JOIN purchase_receipts r ON r.id = l.receipt_id '
+        'WHERE l.product_id = ? '
+        'ORDER BY r.received_at DESC, r.created_at DESC, l.rowid DESC '
+        'LIMIT 1',
+        [productId],
+      );
+
+      Map<String, Object?>? best;
+      var bestOccurred = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+      var bestCreated = bestOccurred;
+      for (final row in [
+        if (direct.isNotEmpty) {...direct.first, 'is_direct': true},
+        if (receipts.isNotEmpty) {...receipts.first, 'is_direct': false},
+      ]) {
+        final occurred =
+            DateTime.tryParse(row['occurred_at'] as String? ?? '')?.toUtc() ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+        final created =
+            DateTime.tryParse(row['created_at'] as String? ?? '')?.toUtc() ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+        final newer =
+            best == null ||
+            occurred.isAfter(bestOccurred) ||
+            (occurred.isAtSameMomentAs(bestOccurred) &&
+                created.isAfter(bestCreated));
+        if (newer) {
+          best = row;
+          bestOccurred = occurred;
+          bestCreated = created;
+        }
+      }
+      if (best != null) {
+        var factor = best['factor'] == null
+            ? null
+            : (best['factor'] as num).toInt();
+        if (factor == null || !(best['is_direct'] as bool)) {
+          factor = biggestFactor;
+        }
+        if (factor > 0) {
+          costMm = CostMath.costMmFromBilled(
+            (best['cost'] as num).toInt(),
+            factor,
+          );
+        }
+      }
+      if (costMm == null) {
+        final bought =
+            (product['bought_price_minor_units'] as num?)?.toInt() ?? 0;
+        if (bought > 0 && biggestFactor > 0) {
+          costMm = CostMath.costMmFromBilled(bought, biggestFactor);
+        }
+      }
+      if (costMm != null) {
+        await db.update(
+          'products',
+          {'avg_cost_mm': costMm},
+          where: 'id = ?',
+          whereArgs: [productId],
+        );
+      }
+    }
   }
 
   /// Schema v32: procurement — suppliers, purchase orders with immutable

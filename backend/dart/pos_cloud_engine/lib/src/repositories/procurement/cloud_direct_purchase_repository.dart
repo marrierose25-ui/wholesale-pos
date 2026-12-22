@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:uuid/uuid.dart';
@@ -69,4 +71,68 @@ class CloudDirectPurchaseRepository implements DirectPurchaseRepository {
   @override
   Future<List<DirectPurchaseLine>> getPurchaseLines(String purchaseId) async =>
       (await getPurchase(purchaseId))?.lines ?? const [];
+
+  @override
+  Future<int?> lastUnitCostPerSmallestUnitMm(String productId) async {
+    final res = await _api.call('last_purchase_cost', {
+      'product_id': productId,
+    });
+    final raw = res['cost_mm'];
+    return raw == null ? null : (raw as num).toInt();
+  }
+
+  @override
+  Future<DirectPurchase> editPurchase({
+    required String purchaseId,
+    required List<DirectPurchaseLineInput> lines,
+    String? storeId,
+    String? notes,
+    required int expectedEditCount,
+    required String userId,
+  }) async {
+    if (lines.isEmpty) throw Exception('A purchase needs at least one line.');
+    // The revision id is generated HERE (device-side) and is the server's
+    // idempotent-replay key: a retry after a lost response replays the same
+    // revision instead of applying the edit twice.
+    final revisionId = _uuid.v4();
+    await _api.call('edit_purchase', {
+      'revision_id': revisionId,
+      'purchase_id': purchaseId,
+      'revision_no': expectedEditCount + 1,
+      'store_id': ?storeId,
+      'notes': ?notes,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+      'lines': [for (final l in lines) l.toJson()],
+    });
+    // The core committed everything in one transaction; re-read the
+    // purchase so the caller gets the post-edit aggregate.
+    final updated = await getPurchase(purchaseId);
+    if (updated == null) throw Exception('Purchase not found.');
+    return updated;
+  }
+
+  @override
+  Future<List<PurchaseRevision>> getPurchaseRevisions(
+    String purchaseId,
+  ) async {
+    final res = await _api.call('list_purchase_revisions', {
+      'purchase_id': purchaseId,
+    });
+    final revisions = res['revisions'];
+    if (revisions is! List) return const [];
+    return [
+      for (final r in revisions)
+        PurchaseRevision(
+          id: r['id'] as String,
+          purchaseId: r['purchase_id'] as String,
+          revisionNo: (r['revision_no'] as num).toInt(),
+          oldLinesJson: jsonEncode(r['old_lines_json'] ?? []),
+          newLinesJson: jsonEncode(r['new_lines_json'] ?? []),
+          oldStoreId: r['old_store_id'] as String?,
+          newStoreId: r['new_store_id'] as String?,
+          editedBy: r['edited_by'] as String,
+          createdAt: DateTime.parse(r['created_at'] as String),
+        ),
+    ];
+  }
 }

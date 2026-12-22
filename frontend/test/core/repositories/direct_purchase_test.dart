@@ -64,6 +64,8 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
+    // Round 5 B1: a new database queues its Berari row; start empty.
+    await db.delete('sync_outbox');
     await seed();
     purchases = SqfliteDirectPurchaseRepository(db);
   });
@@ -848,5 +850,193 @@ void main() {
     expect(lines.single['quantity_milliunits'], 2000);
     expect(lines.single['unit'], 'Bag');
     expect(lines.single['unit_cost_minor_units'], 5000);
+  });
+
+  group('lastUnitCostPerSmallestUnitMm', () {
+    /// prod-carton: 1 Carton = 24 Pieces. factorAt(0) = 24000,
+    /// factorAt(1) = 1000.
+    Future<void> seedCarton() async {
+      final now = DateTime.now().toIso8601String();
+      await db.insert('products', {
+        'id': 'prod-carton', 'name': 'Flour Carton', 'code': 'FC-1',
+        'category': null, 'unit': 'Carton',
+        'pack_units_json':
+            '[{"unit":"Piece","factor_milliunits":24000}]',
+        'selling_price_minor_units': 300000,
+        'bought_price_minor_units': 240000,
+        'is_active': 1, 'created_at': now, 'updated_at': now,
+      });
+    }
+
+    /// A posted goods receipt for prod-carton at [costMinor] per biggest
+    /// unit (Carton), timestamped [receivedAt]/[createdAt]. Receipt lines
+    /// always carry the biggest-unit cost, like the order line they copy.
+    Future<void> seedReceipt({
+      required String id,
+      required String productId,
+      required int costMinor,
+      required String receivedAt,
+    }) async {
+      final now = DateTime.now().toIso8601String();
+      await db.insert('suppliers', {
+        'id': 'sup-$id', 'name': 'Supplier $id', 'created_by': ownerId,
+        'created_at': now, 'updated_at': now,
+      });
+      await db.insert('purchase_orders', {
+        'id': 'po-$id', 'supplier_id': 'sup-$id', 'store_id': 'store-a',
+        'status': 'ORDERED', 'created_by': ownerId,
+        'created_at': now, 'updated_at': now,
+      });
+      await db.insert('purchase_order_lines', {
+        'id': 'pol-$id', 'order_id': 'po-$id', 'product_id': productId,
+        'line_no': 1, 'ordered_milliunits': 24000, 'received_milliunits': 0,
+        'unit_cost_minor_units': costMinor,
+      });
+      await db.insert('purchase_receipts', {
+        'id': 'rcpt-$id', 'order_id': 'po-$id', 'store_id': 'store-a',
+        'received_by': ownerId, 'received_at': receivedAt,
+        'created_at': receivedAt,
+      });
+      await db.insert('purchase_receipt_lines', {
+        'id': 'rl-$id', 'receipt_id': 'rcpt-$id', 'order_line_id': 'pol-$id',
+        'product_id': productId, 'quantity_milliunits': 1000,
+        'unit_cost_minor_units': costMinor,
+      });
+    }
+
+    test('converts the newest billed-unit cost to cost_mm per smallest unit',
+        () async {
+      await seedCarton();
+      // Older purchase through the repository: 24 Cartons at 2400.00 ->
+      // 100.00 per Piece (cost_mm 10,000,000).
+      await purchases.createPurchase(
+        storeId: 'store-a',
+        paymentMethod: 'CASH',
+        lines: const [
+          DirectPurchaseLineInput(
+            productId: 'prod-carton',
+            quantityMilliunits: 24000, // 24 Cartons
+            unitCostMinorUnits: 240000, // per Carton
+          ),
+        ],
+        purchaseId: 'dp-carton-old',
+        userId: ownerId,
+      );
+      // Newer purchase billed per Piece at 120.00, inserted directly so
+      // its business timestamp is unambiguously later -> 12,000,000 cost_mm.
+      final later = DateTime.now().toUtc().add(const Duration(days: 1));
+      final laterIso = later.toIso8601String();
+      await db.insert('direct_purchases', {
+        'id': 'dp-carton-new', 'store_id': 'store-a',
+        'payment_method': 'CASH', 'notes': null, 'status': 'POSTED',
+        'purchased_by': ownerId, 'purchased_at': laterIso,
+        'created_at': laterIso,
+      });
+      await db.insert('direct_purchase_lines', {
+        'id': 'dl-carton-new', 'purchase_id': 'dp-carton-new', 'line_no': 1,
+        'product_id': 'prod-carton', 'product_name': 'Flour Carton',
+        'unit': 'Piece', 'quantity_milliunits': 1000,
+        'unit_cost_minor_units': 12000, 'unit_factor_milliunits': 1000,
+      });
+      // cost_mm is per ONE smallest unit: 120.00 minor * 1e6 / 1000.
+      expect(
+        await purchases.lastUnitCostPerSmallestUnitMm('prod-carton'),
+        12000000,
+      );
+    });
+
+    test('a newer posted receipt beats an older direct purchase', () async {
+      await seedCarton();
+      await purchases.createPurchase(
+        storeId: 'store-a',
+        paymentMethod: 'CASH',
+        lines: const [
+          DirectPurchaseLineInput(
+            productId: 'prod-carton',
+            quantityMilliunits: 24000,
+            unitCostMinorUnits: 240000,
+          ),
+        ],
+        purchaseId: 'dp-before-receipt',
+        userId: ownerId,
+      );
+      // Receipt dated tomorrow: 1300.00 per Carton -> cost_mm
+      // 130000 * 1e6 / 24000 = 5,416,666.67 -> 5416667.
+      final tomorrow = DateTime.now()
+          .toUtc()
+          .add(const Duration(days: 1))
+          .toIso8601String();
+      await seedReceipt(
+        id: 'newer',
+        productId: 'prod-carton',
+        costMinor: 130000,
+        receivedAt: tomorrow,
+      );
+      expect(
+        await purchases.lastUnitCostPerSmallestUnitMm('prod-carton'),
+        5416667,
+      );
+    });
+
+    test('an older receipt loses to a newer direct purchase', () async {
+      await seedCarton();
+      await seedReceipt(
+        id: 'older',
+        productId: 'prod-carton',
+        costMinor: 130000,
+        receivedAt: '2020-01-01T00:00:00.000Z',
+      );
+      await purchases.createPurchase(
+        storeId: 'store-a',
+        paymentMethod: 'CASH',
+        lines: const [
+          DirectPurchaseLineInput(
+            productId: 'prod-carton',
+            quantityMilliunits: 24000,
+            unitCostMinorUnits: 240000,
+          ),
+        ],
+        purchaseId: 'dp-after-receipt',
+        userId: ownerId,
+      );
+      // 240000 * 1e6 / 24000 = 10,000,000.
+      expect(
+        await purchases.lastUnitCostPerSmallestUnitMm('prod-carton'),
+        10000000,
+      );
+    });
+
+    test('legacy NULL-factor lines resolve to the biggest unit', () async {
+      await seedCarton();
+      final now = DateTime.now().toUtc().toIso8601String();
+      // Pre-multi-unit row: unit_factor_milliunits NULL meant "biggest
+      // unit" — 48.00 per Carton -> 2.00 per Piece -> 200,000 cost_mm.
+      await db.insert('direct_purchases', {
+        'id': 'dp-legacy', 'store_id': 'store-a', 'payment_method': 'CASH',
+        'notes': null, 'status': 'POSTED', 'purchased_by': ownerId,
+        'purchased_at': now, 'created_at': now,
+      });
+      await db.insert('direct_purchase_lines', {
+        'id': 'dl-legacy', 'purchase_id': 'dp-legacy', 'line_no': 1,
+        'product_id': 'prod-carton', 'product_name': 'Flour Carton',
+        'unit': 'Carton', 'quantity_milliunits': 1000,
+        'unit_cost_minor_units': 4800, 'unit_factor_milliunits': null,
+      });
+      expect(
+        await purchases.lastUnitCostPerSmallestUnitMm('prod-carton'),
+        200000,
+      );
+    });
+
+    test('returns null when the product has no purchase history', () async {
+      expect(
+        await purchases.lastUnitCostPerSmallestUnitMm('prod-1'),
+        isNull,
+      );
+      expect(
+        await purchases.lastUnitCostPerSmallestUnitMm('prod-missing'),
+        isNull,
+      );
+    });
   });
 }

@@ -45,13 +45,17 @@ class SqfliteInventoryRepository
   Future<List<PosSellableStore>> getSellableStores() async {
     final maps = await _db.query(
       'stores',
-      columns: ['id', 'name'],
+      columns: ['id', 'name', 'auto_picklist'],
       where: 'deleted_at IS NULL AND pos_direct_deduction = 1',
       orderBy: 'name COLLATE NOCASE ASC',
     );
     return [
       for (final row in maps)
-        PosSellableStore(id: row['id'] as String, name: row['name'] as String),
+        PosSellableStore(
+          id: row['id'] as String,
+          name: row['name'] as String,
+          autoPicklist: row['auto_picklist'] == 1,
+        ),
     ];
   }
 
@@ -65,7 +69,8 @@ class SqfliteInventoryRepository
     final rows = await _db.rawQuery(
       '''
       SELECT p.id, p.name, p.code, p.category, p.unit, p.pack_units_json,
-             p.selling_price_minor_units, p.is_active,
+             p.selling_price_minor_units, p.workers_price_minor_units,
+             p.is_active,
              p.created_at, p.updated_at,
              si.on_hand_milliunits, s.name AS store_name
       FROM store_inventory si
@@ -133,6 +138,44 @@ class SqfliteInventoryRepository
       await _ensureStoreNameUnique(txn, trimmed);
       await txn.insert('stores', store.toMap());
       await _enqueueStore(txn, store.id);
+    });
+  }
+
+  @override
+  Future<void> renameStore(String id, String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw Exception('A store name is required.');
+    }
+    await _db.transaction((txn) async {
+      final rows = await txn.query(
+        'stores',
+        columns: ['id', 'name'],
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw Exception('Store not found.');
+      if (((rows.first['name'] as String?) ?? '').trim() == trimmed) return;
+      final dup = await txn.query(
+        'stores',
+        columns: ['id'],
+        where:
+            'LOWER(TRIM(name)) = LOWER(TRIM(?)) AND deleted_at IS NULL '
+            'AND id <> ?',
+        whereArgs: [trimmed, id],
+        limit: 1,
+      );
+      if (dup.isNotEmpty) {
+        throw Exception('A store named "$trimmed" already exists.');
+      }
+      await txn.update(
+        'stores',
+        {'name': trimmed, 'updated_at': DateTime.now().toIso8601String()},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await _enqueueStore(txn, id);
     });
   }
 
@@ -388,20 +431,23 @@ class SqfliteInventoryRepository
     int limit = 20,
     String? cursor,
   }) async {
-    // Page by the compound SKU/id order. The id tie-breaker also handles
-    // legacy duplicate SKUs. Cursors are opaque hex-encoded JSON tuples.
+    // Page by the compound lower-case name/id order. The id tie-breaker also
+    // handles duplicate names. Cursors are opaque hex-encoded JSON tuples.
     final boundedLimit = limit.clamp(1, 200);
-    String? cursorCode;
+    String? cursorName;
     String? cursorId;
     if (cursor != null) {
       try {
         final decoded = jsonDecode(utf8.decode(_decodeHexCursor(cursor)));
-        if (decoded is! List || decoded.length != 2 ||
-            decoded[0] is! String || decoded[1] is! String ||
-            (decoded[0] as String).isEmpty || (decoded[1] as String).isEmpty) {
+        if (decoded is! List ||
+            decoded.length != 2 ||
+            decoded[0] is! String ||
+            decoded[1] is! String ||
+            (decoded[0] as String).isEmpty ||
+            (decoded[1] as String).isEmpty) {
           throw const FormatException('Invalid inventory cursor.');
         }
-        cursorCode = decoded[0] as String;
+        cursorName = decoded[0] as String;
         cursorId = decoded[1] as String;
       } catch (_) {
         throw ArgumentError('Inventory page cursor is invalid.');
@@ -415,28 +461,47 @@ class SqfliteInventoryRepository
     final whereArgs = <Object>[];
     // Every listed product must have at least one live stock row.
     if (storeId == null) {
-      whereParts.add('EXISTS (SELECT 1 FROM store_inventory si WHERE si.product_id = p.id AND si.deleted_at IS NULL)');
+      whereParts.add(
+        'EXISTS (SELECT 1 FROM store_inventory si WHERE si.product_id = p.id AND si.deleted_at IS NULL)',
+      );
     } else {
-      whereParts.add('EXISTS (SELECT 1 FROM store_inventory si WHERE si.product_id = p.id AND si.store_id = ? AND si.deleted_at IS NULL)');
+      whereParts.add(
+        'EXISTS (SELECT 1 FROM store_inventory si WHERE si.product_id = p.id AND si.store_id = ? AND si.deleted_at IS NULL)',
+      );
       whereArgs.add(storeId);
     }
-    if (cursorCode != null && cursorId != null) {
+    if (cursorName != null && cursorId != null) {
       whereParts.add(
-        '(COALESCE(p.code, p.id) COLLATE BINARY < ? OR '
-        '(COALESCE(p.code, p.id) COLLATE BINARY = ? AND p.id COLLATE BINARY < ?))',
+        '(LOWER(p.name) COLLATE BINARY > ? OR '
+        '(LOWER(p.name) COLLATE BINARY = ? AND p.id COLLATE BINARY > ?))',
       );
-      whereArgs.addAll([cursorCode!, cursorCode!, cursorId!]);
+      whereArgs.addAll([cursorName, cursorName, cursorId]);
     }
-    final productMaps = await _db.query(
-      'products p',
-      columns: ['id', 'name', 'code', 'category', 'unit', 'pack_units_json',
-                'selling_price_minor_units', 'bought_price_minor_units',
-                'weight_text', 'description_text', 'is_active',
-                'created_at', 'updated_at'],
-      where: whereParts.join(' AND '),
-      whereArgs: whereArgs.isEmpty ? null : whereArgs,
-      orderBy: 'COALESCE(p.code, p.id) COLLATE BINARY DESC, p.id COLLATE BINARY DESC',
-      limit: boundedLimit + 1,
+    final productMaps = List<Map<String, Object?>>.from(
+      await _db.query(
+        'products p',
+        columns: [
+          'id',
+          'name',
+          'code',
+          'category',
+          'unit',
+          'pack_units_json',
+          'selling_price_minor_units',
+          'bought_price_minor_units',
+          'workers_price_minor_units',
+          'avg_cost_mm',
+          'weight_text',
+          'description_text',
+          'is_active',
+          'created_at',
+          'updated_at',
+        ],
+        where: whereParts.join(' AND '),
+        whereArgs: whereArgs.isEmpty ? null : whereArgs,
+        orderBy: 'LOWER(p.name) COLLATE BINARY ASC, p.id COLLATE BINARY ASC',
+        limit: boundedLimit + 1,
+      ),
     );
     if (productMaps.isEmpty) return (const <InventoryItem>[], null);
     final hasMore = productMaps.length > boundedLimit;
@@ -458,9 +523,14 @@ class SqfliteInventoryRepository
 
     // Now load ALL stock rows for these products (not limited by page size)
     // This ensures each product appears exactly once with all its stores
-    final stockWhereParts = <String>['si.deleted_at IS NULL', 's.deleted_at IS NULL'];
+    final stockWhereParts = <String>[
+      'si.deleted_at IS NULL',
+      's.deleted_at IS NULL',
+    ];
     final stockWhereArgs = <Object>[];
-    stockWhereParts.add('si.product_id IN (${List.filled(productIds.length, '?').join(',')})');
+    stockWhereParts.add(
+      'si.product_id IN (${List.filled(productIds.length, '?').join(',')})',
+    );
     stockWhereArgs.addAll(productIds);
     if (storeId != null) {
       stockWhereParts.add('si.store_id = ?');
@@ -513,10 +583,12 @@ class SqfliteInventoryRepository
     // Only return a continuation token when an additional row exists.
     final last = productMaps.last;
     final nextCursor = hasMore
-        ? _encodeHexCursor(jsonEncode([
-            (last['code'] as String?) ?? (last['id'] as String),
-            last['id'] as String,
-          ]))
+        ? _encodeHexCursor(
+            jsonEncode([
+              (last['name'] as String).toLowerCase(),
+              last['id'] as String,
+            ]),
+          )
         : null;
 
     return (items, nextCursor);
@@ -561,6 +633,8 @@ class SqfliteInventoryRepository
     packUnits: p.packUnits,
     sellingPriceMinorUnits: p.sellingPriceMinorUnits,
     boughtPriceMinorUnits: p.boughtPriceMinorUnits,
+    workersPriceMinorUnits: p.workersPriceMinorUnits,
+    avgCostMm: p.avgCostMm,
     imageData: imageData,
     imageId: p.imageId,
     isActive: p.isActive,
@@ -585,7 +659,8 @@ class SqfliteInventoryRepository
       throw Exception('A unit is required.');
     }
     if (product.sellingPriceMinorUnits < 0 ||
-        product.boughtPriceMinorUnits < 0) {
+        product.boughtPriceMinorUnits < 0 ||
+        product.workersPriceMinorUnits < 0) {
       throw Exception('Prices cannot be negative.');
     }
     if (onHandMilliunits < 0 || reorderMilliunits < 0) {
@@ -608,6 +683,7 @@ class SqfliteInventoryRepository
       packUnits: product.packUnits,
       sellingPriceMinorUnits: product.sellingPriceMinorUnits,
       boughtPriceMinorUnits: product.boughtPriceMinorUnits,
+      workersPriceMinorUnits: product.workersPriceMinorUnits,
       imageData: product.imageData,
       isActive: true,
       createdAt: now,
@@ -656,6 +732,7 @@ class SqfliteInventoryRepository
       }
 
       await txn.insert('products', resolved.toMap());
+      await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row —
       // same split as cash_movement_photos. imageData arrives as base64 and
       // is bounded by the same budget the proof-photo pipeline guarantees;
@@ -723,7 +800,8 @@ class SqfliteInventoryRepository
       throw Exception('A unit is required.');
     }
     if (product.sellingPriceMinorUnits < 0 ||
-        product.boughtPriceMinorUnits < 0) {
+        product.boughtPriceMinorUnits < 0 ||
+        product.workersPriceMinorUnits < 0) {
       throw Exception('Prices cannot be negative.');
     }
     for (final storeStock in storeStocks) {
@@ -747,6 +825,7 @@ class SqfliteInventoryRepository
       packUnits: product.packUnits,
       sellingPriceMinorUnits: product.sellingPriceMinorUnits,
       boughtPriceMinorUnits: product.boughtPriceMinorUnits,
+      workersPriceMinorUnits: product.workersPriceMinorUnits,
       imageData: product.imageData,
       imageId: product.imageId,
       isActive: product.isActive,
@@ -788,6 +867,7 @@ class SqfliteInventoryRepository
       }
 
       await txn.insert('products', resolved.toMap());
+      await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row.
       if (resolved.imageData != null && resolved.imageData!.isNotEmpty) {
         if (resolved.imageData!.length > 400000) {
@@ -946,7 +1026,8 @@ class SqfliteInventoryRepository
           storeId: storeId,
           storeName: stores.isEmpty ? '' : stores.first['name'] as String,
           onHandMilliunits: (stocks.first['on_hand_milliunits'] as num).toInt(),
-          reorderMilliunits: (stocks.first['reorder_milliunits'] as num).toInt(),
+          reorderMilliunits: (stocks.first['reorder_milliunits'] as num)
+              .toInt(),
         ),
       ],
     );
@@ -978,6 +1059,29 @@ class SqfliteInventoryRepository
       entityType: SyncEntities.store,
       entityId: storeId,
       row: row,
+    );
+  }
+
+  /// Seeds `avg_cost_mm` on a freshly created product from its bought
+  /// price, converted to a per-smallest-unit cost through the unit chain —
+  /// the same rule the v45 schema seed applies to existing products. A
+  /// bought price of 0 means unknown, so the column stays NULL.
+  static Future<void> _seedProductAverageCost(
+    DatabaseExecutor txn,
+    Product product,
+  ) async {
+    final bought = product.boughtPriceMinorUnits;
+    if (bought <= 0) return;
+    final biggestFactor = Product.unitFactorMilliunitsForChain(
+      0,
+      product.packUnits,
+    );
+    if (biggestFactor <= 0) return;
+    await txn.update(
+      'products',
+      {'avg_cost_mm': CostMath.costMmFromBilled(bought, biggestFactor)},
+      where: 'id = ?',
+      whereArgs: [product.id],
     );
   }
 

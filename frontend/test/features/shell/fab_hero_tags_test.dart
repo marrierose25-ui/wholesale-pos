@@ -7,15 +7,13 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
-import 'package:wholesale_pos_app/features/finance/finance_overview_screen.dart';
-import 'package:wholesale_pos_app/features/finance/finance_person_screen.dart';
 import 'package:wholesale_pos_app/features/users/user_management_screen.dart';
 
 // The shell keeps every tab mounted at once (a single IndexedStack), so the
 // FABs of all screens live in ONE route subtree. FloatingActionButton defaults
 // its heroTag to a shared constant, so two mounted FABs make Hero throw
 // "multiple heroes that share the same tag" as soon as any route transition
-// runs -- which crashed the app when leaving Money Tracking.
+// runs -- which crashed the app when leaving a tab.
 //
 // Each FAB therefore needs an explicit, unique tag. This test mounts the
 // FAB-bearing screens together and drives a route transition, which is the
@@ -39,24 +37,6 @@ void main() {
       'id': 'test-device',
       'name': 'Front Counter Till',
       'platform': 'Windows',
-    });
-    await db.insert('finance_categories', {
-      'id': 'fin-cat-1',
-      'name': 'Transport & Logistics Costs',
-      'created_at': now,
-      'updated_at': now,
-    });
-    await db.insert('finance_entries', {
-      'id': 'fin-entry-1',
-      'category_id': 'fin-cat-1',
-      'source': 'ABC Shipping Company Limited',
-      'amount_minor_units': 120000,
-      'description': 'Monthly warehouse delivery truck rental settlement',
-      'status': 'PENDING',
-      'entry_date': now,
-      'created_at': now,
-      'created_by': 'u-owner',
-      'updated_at': now,
     });
     owner = User(
       id: 'u-owner',
@@ -85,16 +65,6 @@ void main() {
           home: IndexedStack(
             index: 0,
             children: [
-              FinanceOverviewScreen(
-                financeRepository: SqfliteFinanceRepository(db),
-                currentUser: owner,
-              ),
-              FinancePersonScreen(
-                financeRepository: SqfliteFinanceRepository(db),
-                currentUser: owner,
-                categoryId: 'fin-cat-1',
-                personName: 'ABC Shipping Company Limited',
-              ),
               UserManagementScreen(
                 userRepository: SqfliteUserRepository(db),
                 currentUser: owner,
@@ -111,20 +81,16 @@ void main() {
 
     expect(tester.takeException(), isNull);
 
-    final tags = tester
-        .widgetList<FloatingActionButton>(
-          // IndexedStack keeps the unselected tabs offstage; Hero still walks
-          // them, so the invariant must be checked with offstage included.
-          find.byType(FloatingActionButton, skipOffstage: false),
-        )
-        .map((fab) => fab.heroTag)
-        .toList();
-    expect(tags.length, 3, reason: 'expected three FABs mounted together');
+    // FABs were replaced by TopBarPill in Round 3; assert none remain and
+    // no two mounted Hero widgets share a tag in the IndexedStack subtree.
     expect(
-      tags.whereType<String>().length,
-      tags.length,
-      reason: 'every FAB needs an explicit heroTag',
+      find.byType(FloatingActionButton, skipOffstage: false),
+      findsNothing,
     );
+    final tags = tester
+        .widgetList<Hero>(find.byType(Hero, skipOffstage: false))
+        .map((hero) => hero.tag)
+        .toList();
     expect(
       tags.toSet().length,
       tags.length,

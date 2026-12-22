@@ -1,5 +1,12 @@
 import type { Ctx } from "../../shared/types.ts";
-import { audit, json, str, strip } from "../../shared/helpers.ts";
+import {
+  audit,
+  json,
+  rpcFailure,
+  str,
+  strip,
+  stripCostFields,
+} from "../../shared/helpers.ts";
 
 // Inventory foundation: stores and per-store product stock. Mirrors the
 // native InventoryRepository contract — same validation, same rules, and
@@ -15,7 +22,7 @@ export async function listStores(db: any, ctx: Ctx, _body: any) {
 
 export async function listSellableStores(db: any, ctx: Ctx, _body: any) {
   const { data, error } = await db.from("stores")
-    .select("id, name")
+    .select("id, name, auto_picklist")
     .eq("customer_id", ctx.customerId)
     .eq("pos_direct_deduction", true)
     .is("deleted_at", null)
@@ -23,7 +30,11 @@ export async function listSellableStores(db: any, ctx: Ctx, _body: any) {
   if (error) throw new Error(error.message);
   return json({
     ok: true,
-    stores: (data ?? []).map((row: any) => ({ id: row.id, name: row.name })),
+    stores: (data ?? []).map((row: any) => ({
+      id: row.id,
+      name: row.name,
+      auto_picklist: row.auto_picklist === true,
+    })),
   });
 }
 
@@ -68,7 +79,7 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
   const productIds = [...new Set(stock.map((row: any) => row.product_id))];
   let productQuery = db.from("pos_products")
     .select(
-      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, is_active, created_at, updated_at",
+      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, workers_price_minor_units, is_active, created_at, updated_at",
     )
     .eq("customer_id", ctx.customerId)
     .eq("is_active", 1)
@@ -104,6 +115,7 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
         unit: row.unit,
         pack_units_json: row.pack_units_json ?? null,
         selling_price_minor_units: row.selling_price_minor_units,
+        workers_price_minor_units: row.workers_price_minor_units,
         is_active: row.is_active,
         created_at: row.created_at,
         updated_at: row.updated_at,
@@ -213,7 +225,9 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
     const storeName = storeRow.data?.name || "";
     return json({
       ok: true,
-      product: productRow.data,
+      product: ctx.canSeeCosts
+        ? productRow.data
+        : stripCostFields({ ...productRow.data }),
       stocks: [{
         store_id: storeId,
         store_name: storeName,
@@ -292,7 +306,9 @@ export async function applyStockThroughLedger(db: any, ctx: Ctx, body: any) {
   }
   return json({
     ok: true,
-    product: productRow.data,
+    product: ctx.canSeeCosts
+      ? productRow.data
+      : stripCostFields({ ...productRow.data }),
     stocks: [{
       store_id: storeId,
       store_name: storeRow.data?.name ?? "",
@@ -338,7 +354,11 @@ export async function reorderInventoryStock(db: any, ctx: Ctx, body: any) {
     "STOCK_ON_HAND_SET",
     `Stock for product ${productId} at store ${storeId} set to ${newOnHand} milliunits.`,
   );
-  return json({ ok: true, ...(data ?? {}) });
+  const result = data && typeof data === "object" ? { ...(data as any) } : {};
+  if (result.product) {
+    if (!ctx.canSeeCosts) stripCostFields(result.product);
+  }
+  return json({ ok: true, ...result });
 }
 
 export async function setStorePosDeduction(db: any, ctx: Ctx, body: any) {
@@ -446,6 +466,58 @@ export async function createStore(db: any, ctx: Ctx, body: any) {
   return json({ ok: true, id: row.id });
 }
 
+export async function renameStore(db: any, ctx: Ctx, body: any) {
+  const id = str(body.id);
+  const name = str(body.name);
+  if (!id) return json({ ok: false, error: "Missing store id." }, 400);
+  if (!name) {
+    return json({ ok: false, error: "A store name is required." }, 400);
+  }
+  const { data: current, error: curErr } = await db.from("stores")
+    .select("id, name")
+    .eq("customer_id", ctx.customerId)
+    .eq("id", id)
+    .is("deleted_at", null)
+    .limit(1);
+  if (curErr) return rpcFailure(curErr.message);
+  const row = Array.isArray(current) ? current[0] : null;
+  if (!row) return json({ ok: false, error: "Store not found." }, 404);
+  if (String(row.name ?? "").trim() === name) return json({ ok: true });
+  // Escape SQL LIKE wildcards before the case-insensitive duplicate check.
+  const exactPattern = name.replace(/[\\%_]/g, "\\$&");
+  const dup = await db.from("stores").select("id")
+    .eq("customer_id", ctx.customerId).is("deleted_at", null)
+    .ilike("name", exactPattern).neq("id", id).limit(1).maybeSingle();
+  if (dup.error) return rpcFailure(dup.error.message);
+  if (dup.data) {
+    return json(
+      { ok: false, error: `A store named "${name}" already exists.` },
+      409,
+    );
+  }
+  const { error } = await db.from("stores").update({
+    name,
+    updated_at: new Date().toISOString(),
+  }).eq("customer_id", ctx.customerId).eq("id", id).is("deleted_at", null);
+  if (error) {
+    if (/duplicate key|unique/i.test(error.message)) {
+      return json({
+        ok: false,
+        error: `A store named "${name}" already exists.`,
+      }, 409);
+    }
+    return rpcFailure(error.message);
+  }
+  await audit(
+    db,
+    ctx.customerId,
+    ctx.userId,
+    "STORE_RENAMED",
+    `Store ${id} renamed from "${row.name}" to "${name}".`,
+  );
+  return json({ ok: true });
+}
+
 export async function deleteStore(db: any, ctx: Ctx, body: any) {
   const id = str(body.id);
   if (!id) return json({ ok: false, error: "Missing store id." }, 400);
@@ -500,9 +572,17 @@ export async function listInventory(db: any, ctx: Ctx, body: any) {
   });
   if (error) throw new Error(error.message);
   const page = data && typeof data === "object" ? data : {};
+  const items = Array.isArray(page.items) ? page.items : [];
+  // pos_list_inventory_page returns to_jsonb(product) — avg_cost_mm is a
+  // cost_profit field, stripped here for actors without the tick.
+  if (!ctx.canSeeCosts) {
+    for (const item of items) {
+      if (item?.product) stripCostFields(item.product);
+    }
+  }
   return json({
     ok: true,
-    items: Array.isArray(page.items) ? page.items : [],
+    items,
     next_cursor: typeof page.next_cursor === "string" ? page.next_cursor : null,
   });
 }
@@ -731,7 +811,8 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
       category: str(p.category) || undefined,
       unit: str(p.unit),
       selling_price_minor_units: sell,
-      bought_price_minor_units: buy,
+      // F1: cost field — the RPC also enforces this; send 0 without the tick.
+      bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
       pack_units_json: typeof p.pack_units_json === "string"
         ? p.pack_units_json
         : null,
@@ -819,7 +900,8 @@ export async function createInventoryProductMulti(
       category: str(p.category) || undefined,
       unit: str(p.unit),
       selling_price_minor_units: sell,
-      bought_price_minor_units: buy,
+      // F1: cost field — the RPC also enforces this; send 0 without the tick.
+      bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
       weight_text: str(p.weight_text) || undefined,
       description_text: str(p.description_text) || undefined,
       image_id: str(p.image_id) || undefined,

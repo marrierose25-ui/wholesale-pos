@@ -5,7 +5,6 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/features/audit/audit_log_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/dashboard_screen.dart';
-import 'package:wholesale_pos_app/features/finance/finance_overview_screen.dart';
 import 'package:wholesale_pos_app/features/reports/reports_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
 import 'package:wholesale_pos_app/core/backend/native_backend.dart';
@@ -109,25 +108,6 @@ void main() {
         ],
       ),
     );
-    final catId = 'fin-cat-1';
-    await db.insert('finance_categories', {
-      'id': catId,
-      'name': 'Transport & Logistics Costs',
-      'created_at': now,
-      'updated_at': now,
-    });
-    await db.insert('finance_entries', {
-      'id': 'fin-entry-1',
-      'category_id': catId,
-      'source': 'ABC Shipping Company Limited',
-      'amount_minor_units': 120000,
-      'description': 'Monthly warehouse delivery truck rental settlement',
-      'status': 'PENDING',
-      'entry_date': now,
-      'created_at': now,
-      'created_by': 'u-owner',
-      'updated_at': now,
-    });
   });
 
   tearDown(() async {
@@ -211,15 +191,6 @@ void main() {
     );
   });
 
-  testWidgets('Finance overview lays out at phone width', (tester) async {
-    await pumpAtPhone(
-      tester,
-      FinanceOverviewScreen(
-        financeRepository: SqfliteFinanceRepository(db),
-        currentUser: owner,
-      ),
-    );
-  });
 
   testWidgets('Settings lays out at phone width', (tester) async {
     await pumpAtPhone(

@@ -1,4 +1,5 @@
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/reporting.dart';
 import '../../api/cloud_api_client.dart';
 
 /// Web/PWA [ReportingRepository] over the `pos-api` Edge Function.
@@ -85,6 +86,125 @@ class CloudReportingRepository implements ReportingRepository {
         'unit': row['unit'] as String?,
       };
     }).toList();
+  }
+
+  // -------------------------------------------------------------------
+  // Task 2.1 — F4 reporting.
+  //
+  // The server computes these figures with the same definitions the native
+  // engine uses (one shared discount rule, one cost rule, one tracking
+  // start), so the web and the till must not disagree. Every call is scoped
+  // by the bearer token; a refusal comes back as a CloudApiException.
+  // -------------------------------------------------------------------
+
+  @override
+  Future<ProfitSummary> profitSummary({
+    required DateTime from,
+    required DateTime to,
+    String? productId,
+    String? userId,
+  }) async {
+    final json = await _api.call('report_profit_summary', {
+      'period_start': isoInstant(from),
+      'period_end': isoInstant(to),
+      if (productId != null) 'product_id': productId,
+    });
+    final summary = json['summary'];
+    if (summary is! Map<String, dynamic>) {
+      return const ProfitSummary(
+        revenueMinor: 0,
+        costMinor: null,
+        grossProfitMinor: null,
+        stockLossMinor: 0,
+        netProfitMinor: null,
+        marginBasisPoints: null,
+        salesCount: 0,
+        missingCostLines: 0,
+        trackingStartedAt: null,
+      );
+    }
+    return ProfitSummary.fromJson(summary);
+  }
+
+  @override
+  Future<List<DailyProfit>> profitByDay({
+    required DateTime from,
+    required DateTime to,
+    String? productId,
+    String? userId,
+  }) async {
+    final json = await _api.call('report_profit_by_day', {
+      'period_start': isoInstant(from),
+      'period_end': isoInstant(to),
+      if (productId != null) 'product_id': productId,
+    });
+    final days = json['days'];
+    if (days is! List) return const [];
+    return days
+        .whereType<Map<String, dynamic>>()
+        .map(DailyProfit.fromJson)
+        .toList();
+  }
+
+  @override
+  Future<List<ItemProfit>> itemProfit({
+    required DateTime from,
+    required DateTime to,
+    required int limit,
+    required ItemProfitSort sort,
+    String? productId,
+    String? userId,
+  }) async {
+    final json = await _api.call('report_item_profit', {
+      'period_start': isoInstant(from),
+      'period_end': isoInstant(to),
+      'limit': limit,
+      'sort': sort.wireName,
+      if (productId != null) 'product_id': productId,
+    });
+    final items = json['items'];
+    if (items is! List) return const [];
+    return items
+        .whereType<Map<String, dynamic>>()
+        .map(ItemProfit.fromJson)
+        .toList();
+  }
+
+  @override
+  Future<InventoryValue> inventoryValue({
+    String? storeId,
+    String? userId,
+  }) async {
+    final json = await _api.call('report_inventory_value', {
+      if (storeId != null) 'store_id': storeId,
+    });
+    final value = json['value'];
+    if (value is! Map<String, dynamic>) {
+      return const InventoryValue(
+        totalValueMinor: 0,
+        itemCount: 0,
+        missingCostItems: 0,
+      );
+    }
+    return InventoryValue.fromJson(value);
+  }
+
+  @override
+  Future<List<StockLossRow>> stockLosses({
+    required DateTime from,
+    required DateTime to,
+    String? userId,
+  }) async {
+    final json = await _api.call('report_stock_losses', {
+      'period_start': isoInstant(from),
+      'period_end': isoInstant(to),
+    });
+    final rows = json['losses'];
+    if (rows is! List) return const [];
+    return rows
+        .whereType<Map<String, dynamic>>()
+        .map(StockLossRow.fromJson)
+        .toList();
   }
 
   @override

@@ -74,6 +74,16 @@ function seed(): Record<string, Row[]> {
         is_active: 0,
         pack_units_json: null,
       },
+      {
+        // F2: no purchase history — the bought price is the fallback.
+        id: "towel",
+        customer_id: CID,
+        name: "Towel",
+        unit: "Pc",
+        is_active: 1,
+        bought_price_minor_units: 2500,
+        pack_units_json: null,
+      },
     ],
     purchase_orders: [{
       id: "po-1",
@@ -188,6 +198,87 @@ function rpcs() {
         });
       }
       return null;
+    },
+    // Mirrors pos_last_purchase_cost_mm: newest line across direct
+    // purchases and receipts wins; receipt and NULL-factor lines bill the
+    // biggest unit; a direct purchase wins an exact time tie. The real
+    // ordering/conversion is covered by the psql test.
+    pos_last_purchase_cost_mm: (p: Record<string, unknown>, db: MockDb) => {
+      const cid = String(p.p_customer);
+      const pid = String(p.p_product_id);
+      const prod = db.table("pos_products").find(
+        (r) => r.customer_id === cid && r.id === pid,
+      );
+      let biggest = 1000;
+      try {
+        const packs = prod?.pack_units_json
+          ? JSON.parse(String(prod.pack_units_json))
+          : [];
+        for (const u of packs) {
+          const m = Number(u.factor_milliunits);
+          if (m > 0) biggest = biggest * m / 1000;
+        }
+      } catch { /* malformed pack -> smallest unit */ }
+      const cand: {
+        occurred: string;
+        created: string;
+        direct: boolean;
+        cost: number;
+        factor: number;
+      }[] = [];
+      for (const l of db.table("direct_purchase_lines")) {
+        if (l.customer_id !== cid || l.product_id !== pid) continue;
+        const pur = db.table("direct_purchases").find(
+          (x) => x.customer_id === cid && x.id === l.purchase_id,
+        );
+        if (!pur) continue;
+        cand.push({
+          occurred: String(pur.purchased_at ?? ""),
+          created: String(pur.created_at ?? ""),
+          direct: true,
+          cost: Number(l.unit_cost_minor_units),
+          factor: l.unit_factor_milliunits == null
+            ? biggest
+            : Number(l.unit_factor_milliunits),
+        });
+      }
+      for (const l of db.table("purchase_receipt_lines")) {
+        if (l.customer_id !== cid || l.product_id !== pid) continue;
+        const rc = db.table("purchase_receipts").find(
+          (x) => x.customer_id === cid && x.id === l.receipt_id,
+        );
+        if (!rc) continue;
+        cand.push({
+          occurred: String(rc.received_at ?? ""),
+          created: String(rc.created_at ?? ""),
+          direct: false,
+          cost: Number(l.unit_cost_minor_units),
+          factor: biggest,
+        });
+      }
+      const finish = (cost: number, factor: number): number => {
+        const n = BigInt(Math.trunc(cost)) * 1000000n;
+        const d = BigInt(Math.trunc(factor));
+        const num = n * 2n + d;
+        const den = d * 2n;
+        let q = num / den;
+        if (num % den !== 0n && num < 0n) q -= 1n;
+        return Number(q);
+      };
+      if (cand.length === 0) {
+        // F2: no purchase history falls back to the bought price per
+        // biggest unit, same as the native purchase form.
+        const bought = Number(prod?.bought_price_minor_units ?? 0);
+        return bought > 0 && biggest > 0 ? finish(bought, biggest) : null;
+      }
+      cand.sort((a, b) => {
+        for (const k of ["occurred", "created"] as const) {
+          if (a[k] !== b[k]) return a[k] < b[k] ? 1 : -1;
+        }
+        return a.direct === b.direct ? 0 : a.direct ? -1 : 1;
+      });
+      const b = cand[0];
+      return finish(b.cost, b.factor);
     },
   };
 }
@@ -430,4 +521,133 @@ Deno.test("direct purchases resolve the billed unit and refuse bad lines", async
 
   const list = await call(db, "list_direct_purchases", {}, VIEWER);
   assertEquals(list.json.purchases.length, 1);
+});
+
+Deno.test("last_purchase_cost returns the newest line's cost_mm, tenant-scoped", async () => {
+  const db = freshDb();
+  const OTHER = "cust-other";
+  // Another tenant's newer purchases must never leak into the answer.
+  db.table("direct_purchases").push({
+    id: "dp-x",
+    customer_id: OTHER,
+    store_id: "main",
+    payment_method: "CASH",
+    status: "POSTED",
+    purchased_by: "u-x",
+    purchased_at: "2027-06-01T00:00:00Z",
+    created_at: "2027-06-01T00:00:00Z",
+    received_at: NOW,
+  });
+  db.table("direct_purchase_lines").push({
+    id: "dl-x",
+    customer_id: OTHER,
+    purchase_id: "dp-x",
+    product_id: "soap",
+    unit_cost_minor_units: 1,
+    unit_factor_milliunits: 1000,
+    received_at: NOW,
+  });
+  db.table("purchase_receipts").push({
+    id: "rc-x",
+    customer_id: OTHER,
+    order_id: "po-x",
+    store_id: "main",
+    received_by: "u-x",
+    received_at: "2027-06-01T00:00:00Z",
+    created_at: "2027-06-01T00:00:00Z",
+    received_at_seq: NOW,
+  });
+  db.table("purchase_receipt_lines").push({
+    id: "rl-x",
+    customer_id: OTHER,
+    receipt_id: "rc-x",
+    order_line_id: "ol-x",
+    product_id: "soap",
+    quantity_milliunits: 1000,
+    unit_cost_minor_units: 1,
+    received_at: NOW,
+  });
+
+  // Own history: an older direct purchase billed per Carton
+  // (240000 minor / factor 12000 -> cost_mm 20,000,000) and a NEWER
+  // receipt line (always biggest unit: 130000 / 12000 -> 10,833,333).
+  db.table("direct_purchases").push({
+    id: "dp-1",
+    customer_id: CID,
+    store_id: "main",
+    payment_method: "CASH",
+    status: "POSTED",
+    purchased_by: OWNER.id,
+    purchased_at: "2026-12-01T00:00:00Z",
+    created_at: "2026-12-01T00:00:00Z",
+    received_at: NOW,
+  });
+  db.table("direct_purchase_lines").push({
+    id: "dl-1",
+    customer_id: CID,
+    purchase_id: "dp-1",
+    product_id: "soap",
+    unit_cost_minor_units: 240000,
+    unit_factor_milliunits: 12000,
+    received_at: NOW,
+  });
+  db.table("purchase_receipts").push({
+    id: "rc-1",
+    customer_id: CID,
+    order_id: "po-1",
+    store_id: "main",
+    received_by: OWNER.id,
+    received_at: "2026-12-05T00:00:00Z",
+    created_at: "2026-12-05T00:00:00Z",
+    received_at_seq: NOW,
+  });
+  db.table("purchase_receipt_lines").push({
+    id: "rl-1",
+    customer_id: CID,
+    receipt_id: "rc-1",
+    order_line_id: "pol-1",
+    product_id: "soap",
+    quantity_milliunits: 1000,
+    unit_cost_minor_units: 130000,
+    received_at: NOW,
+  });
+
+  const res = await call(db, "last_purchase_cost", { product_id: "soap" });
+  assertEquals(res.status, 200);
+  // 130000 * 1e6 / 12000 = 10,833,333.33 -> 10833333; the receipt is newer.
+  assertEquals(res.json.cost_mm, 10833333);
+  // The tenant comes from the verified session, never the request body.
+  const rpc = lastRpc(db, "pos_last_purchase_cost_mm");
+  assertEquals(rpc.params.p_customer, CID);
+  assertEquals(rpc.params.p_product_id, "soap");
+
+  // A product with no history and no bought price returns null.
+  const none = await call(db, "last_purchase_cost", { product_id: "old" });
+  assertEquals(none.status, 200);
+  assertEquals(none.json.cost_mm, null);
+
+  // F2: no history but a bought price -> bought-price fallback
+  // (2500 minor per biggest unit / factor 1000 -> 2,500,000 cost_mm).
+  const fallback = await call(db, "last_purchase_cost", {
+    product_id: "towel",
+  });
+  assertEquals(fallback.status, 200);
+  assertEquals(fallback.json.cost_mm, 2500000);
+
+  // Feature gate: `purchased` or `inventory` only.
+  const denied = await call(
+    db,
+    "last_purchase_cost",
+    { product_id: "soap" },
+    CASHIER,
+  );
+  assertEquals(denied.status, 403);
+  const viewer = await call(
+    db,
+    "last_purchase_cost",
+    { product_id: "soap" },
+    VIEWER,
+  );
+  assertEquals(viewer.status, 200);
+  assertEquals(viewer.json.cost_mm, 10833333);
 });

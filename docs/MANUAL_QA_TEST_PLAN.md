@@ -421,3 +421,36 @@ Passing these manual cases is evidence for the tested environment only. A produc
 - A clear policy for encryption at rest and finance audit recovery.
 
 SonarQube is intentionally not part of this plan or the required verification gates.
+
+## Round 3 owner walkthrough
+
+Use a scratch shop or the demo seed. Everything below is local; do not point
+this plan at production.
+
+1. **Sign in / activate.** On a phone, activate with a valid code and confirm
+   the card shows "Activate this device". Sign in with a wrong password and
+   confirm "Wrong username or password." appears in the ✓/✗ card.
+2. **Reports.** Open Reports and step through all eight tabs. Change the
+   period and confirm each KPI's comparison suffix changes with it. On Bulk
+   orders confirm the workers' price is labelled "Not profit".
+3. **Register day.** Open Register history, select an Addis day and check the
+   four KPIs. Switch Sales / Credits / Debits and confirm each tab shows only
+   its own rows. Print the day report and check the six sections, the
+   "Printed …" footer and "Page x of y".
+4. **Sale edit.** Complete a cash sale, edit its quantity, then reopen it. The
+   receipt number is unchanged, the Edited tag is present, the quantity text
+   contains the billed unit and the Changes tab lists the revision.
+5. **Mixed tender.** Sell with cash + bank + credit. The Payments tab lists
+   all three amounts; history never labels the whole sale "Cash".
+6. **Collect later.** Create a waiting sale, send part to a warehouse store,
+   then cancel the whole waiting quantity from Pickups. The warehouse board
+   drops the sent quantity and the line disappears from the waiting list.
+7. **Bulk orders.** Save a line with workers' price, check, mark Paid, release
+   and take some quantity. The "To take" badge in the sidebar drops to match.
+   Print the order: Taken column, no discount, workers' price on its own line.
+8. **Inventory / stores.** Confirm items are alphabetical and the summary
+   shows stock value for cost viewers only. Rename a store as owner; stock and
+   history stay attached and a duplicate name is refused.
+9. **Prints.** Print a sale receipt, pickup slip (A5), purchase (`DP-`
+   reference) and credit statement; confirm the shared header, parties box,
+   signature lines and footer on each.

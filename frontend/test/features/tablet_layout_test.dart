@@ -52,7 +52,6 @@ void main() {
     saleRepository: SqfliteSaleRepository(db),
     userRepository: SqfliteUserRepository(db),
     shiftRepository: SqfliteShiftRepository(db),
-    financeRepository: SqfliteFinanceRepository(db),
     deviceId: 'test-device',
     currentUser: staff,
     onLogout: () {},

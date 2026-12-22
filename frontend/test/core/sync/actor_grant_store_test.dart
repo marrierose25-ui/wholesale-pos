@@ -80,27 +80,4 @@ void main() {
     expect(grants!.primary, 'grant-a');
   });
 
-  test('finance entry resolves creator, completer and deleter independently',
-      () async {
-    await store.save('user-a', grant: 'grant-a');
-    await store.save('user-b', grant: 'grant-b');
-    // user-c has NO grant: the deleter slot must stay unresolved.
-    store.currentUserId = 'user-b';
-
-    final fe = entry(SyncEntities.financeEntry, 'fe-1', {
-      'finance_entry': {
-        'id': 'fe-1',
-        'created_by': 'user-a',
-        'completed_by': 'user-b',
-        'deleted_by': 'user-c',
-        'status': 'DELETED',
-      },
-    });
-    final grants = await store.grantsForEntry(fe);
-    expect(grants!.byActor['user-a'], 'grant-a');
-    expect(grants.byActor['user-b'], 'grant-b');
-    expect(grants.byActor.containsKey('user-c'), isFalse);
-    // Primary is the most recent resolvable actor (completed_by -> user-b).
-    expect(grants.primary, 'grant-b');
-  });
 }

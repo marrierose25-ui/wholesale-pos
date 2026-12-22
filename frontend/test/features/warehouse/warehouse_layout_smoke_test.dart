@@ -9,20 +9,20 @@ import 'package:wholesale_pos_app/features/warehouse/picklist_detail_screen.dart
 import 'package:wholesale_pos_app/features/warehouse/warehouse_history_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
 
-// Layout and behaviour guard for the Warehouse flow: the single fill queue
-// (picklists now arrive from POS sales), the tick-box fill screen, and the
-// date -> customer -> taken history drill-down. Renders at a real phone width
+// Layout and behaviour guard for the Round 4 Warehouse flow (F1 "Give"): the
+// To give list with history-style cards, the Give quantity sheet starting at
+// zero, the item table with Ordered | Given | Left | [Give] plus the row ⋮
+// (Give/Edit/Delete) and the detail ⋮ (Give all / Print list / Delete list),
+// and the history screen's cards and preview. Renders at a real phone width
 // and a desktop width and fails on any RenderFlex overflow.
 class _FakeRepo implements PicklistRepository {
-  _FakeRepo({
-    this.picklists = const [],
-    this.items = const [],
-  });
+  _FakeRepo({this.picklists = const [], this.items = const []});
 
   final List<Picklist> picklists;
   List<PicklistItem> items;
-  bool toggled = false;
   bool failGetItems = false;
+  int quantityUpdates = 0;
+  List<PicklistItem>? lastQuantityUpdate;
   Picklist? createdHeader;
   List<PicklistItem>? createdItems;
   PicklistItem? updatedItem;
@@ -58,7 +58,14 @@ class _FakeRepo implements PicklistRepository {
   Future<void> updateItemQuantities(
     String picklistId,
     List<PicklistItem> updatedItems,
-  ) async {}
+  ) async {
+    quantityUpdates++;
+    lastQuantityUpdate = updatedItems;
+    items = [
+      for (final old in items)
+        updatedItems.firstWhere((n) => n.id == old.id, orElse: () => old),
+    ];
+  }
 
   @override
   Future<void> toggleItemTaken(
@@ -66,7 +73,6 @@ class _FakeRepo implements PicklistRepository {
     String itemId,
     bool isTaken,
   ) async {
-    toggled = true;
     items = [
       for (final i in items)
         if (i.id == itemId)
@@ -159,8 +165,15 @@ Future<void> _pump(WidgetTester tester, Widget home, Size size) async {
   await tester.pump(const Duration(milliseconds: 400));
 }
 
+/// Success result cards auto-close after 1.6 s; give the fake async clock
+/// that time before asserting the underlying screen.
+Future<void> _closeResult(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 2));
+  await tester.pumpAndSettle();
+}
+
 void main() {
-  testWidgets('completed list shows ticked boxes and hides money', (
+  testWidgets('completed list shows the Done chip and hides money', (
     tester,
   ) async {
     final repo = _FakeRepo(items: [_item(taken: 5)]);
@@ -174,17 +187,17 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('DONE — this list is finished.'), findsOneWidget);
-    expect(find.text('All items taken'), findsOneWidget);
-    expect(find.text('5 Karton requested'), findsOneWidget);
-    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
-    expect(find.text('Taken'), findsOneWidget);
+    expect(find.text('Done'), findsOneWidget);
+    expect(find.text('Items given'), findsOneWidget);
+    expect(find.text('1 of 1'), findsOneWidget);
+    // Phone rows carry the same quantities without prices.
+    expect(find.textContaining('5 of 5 Karton given'), findsOneWidget);
     expect(find.textContaining('Br'), findsNothing);
 
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('warehouse worker ticks a box and the pick auto-saves', (
+  testWidgets('Give opens the quantity sheet at zero and saves the pick', (
     tester,
   ) async {
     final repo = _FakeRepo(items: [_item()]);
@@ -195,23 +208,32 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('5 Karton requested'), findsOneWidget);
-    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+    expect(find.text('5 Karton'), findsOneWidget);
+    expect(find.text('0'), findsOneWidget);
     expect(find.textContaining('Br'), findsNothing);
 
-    await tester.tap(find.byType(Checkbox));
+    // The row's green Give button opens the sheet, which starts at 0.
+    await tester.tap(find.byKey(const ValueKey('give_i1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Give Sugar'), findsOneWidget);
+    expect(find.text('Up to 5 Karton'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('take_qty_field')), '5');
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('take_confirm')));
+    await tester.pumpAndSettle();
+    await _closeResult(tester);
 
-    expect(repo.toggled, isTrue);
-    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
-    expect(find.text('DONE — this list is finished.'), findsOneWidget);
+    expect(repo.quantityUpdates, 1);
+    expect(repo.lastQuantityUpdate!.single.takenQty, 5);
+    expect(find.text('Done'), findsOneWidget);
+    expect(find.text('Done ✓'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('warehouse tick now opens the same fill queue', (tester) async {
+  testWidgets('warehouse queue is the To give list', (tester) async {
     final repo = _FakeRepo(
       picklists: [_picklist(id: 'p1', customer: 'Open Order')],
+      items: [_item()],
     );
     await _pump(
       tester,
@@ -224,10 +246,13 @@ void main() {
     await tester.pumpAndSettle();
 
     // Manual creation is gone: no + button, no mode switch — just the queue.
-    expect(find.text('Lists to fill'), findsOneWidget);
+    expect(find.text('Orders'), findsOneWidget); // Round 5: E1
+    expect(find.text('Faktur'), findsOneWidget); // Round 5: E1
     expect(find.text('Open Order'), findsOneWidget);
+    expect(find.text('Sugar'), findsOneWidget);
+    expect(find.text('5 Karton'), findsOneWidget);
+    expect(find.text('1 item left'), findsOneWidget); // Round 5: A11
     expect(find.byIcon(CupertinoIcons.plus), findsNothing);
-    expect(find.text('To Fill'), findsNothing);
     expect(find.text('New List'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -248,8 +273,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Could not load picklist items.'), findsOneWidget);
-    expect(find.text('Retry'), findsOneWidget);
+    expect(
+      find.textContaining('Could not load picklist items.'),
+      findsOneWidget,
+    );
+    expect(find.text('Try again'), findsOneWidget);
     expect(find.text('Open Order'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -278,11 +306,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Lists to fill'), findsOneWidget);
+    expect(find.text('Orders'), findsOneWidget); // Round 5: E1
     expect(find.text('Open Order'), findsOneWidget);
     expect(find.text('Sugar'), findsOneWidget);
     expect(find.text('Finished Order'), findsNothing);
-    expect(find.text('NEW LIST'), findsNothing);
     expect(find.textContaining('Br'), findsNothing);
     // History lives in the app-bar overflow menu now.
     expect(find.text('History'), findsNothing);
@@ -292,7 +319,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('fill worker now sees money on the fill screen and in history', (
+  testWidgets('detail carries no money; history keeps the list total', (
     tester,
   ) async {
     final repo = _FakeRepo(
@@ -309,13 +336,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Open the queue card: the fill screen carries the list value and each
-    // line's unit price, not just the quantities.
+    // Open the queue card: the detail is quantities-only, never money.
     await tester.tap(find.text('Aymen'));
     await tester.pumpAndSettle();
-    expect(find.text('List value'), findsOneWidget);
-    expect(find.text('227.50 Br'), findsOneWidget);
-    expect(find.text('45.50 Br each · 227.50 Br'), findsOneWidget);
+    expect(find.text('Total'), findsNothing);
+    expect(find.textContaining('Br'), findsNothing);
+    expect(find.textContaining('5 of 5 Karton given'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
@@ -325,20 +351,23 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('6 November 2026'));
+      await tester.tap(find.text('This month')); // Round 5: G0
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Last month'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('6 Nov').first); // Round 5: G0
     await tester.pumpAndSettle();
+    expect(find.text('227.50 Br'), findsWidgets);
     await tester.tap(find.text('Aymen'));
     await tester.pumpAndSettle();
-    expect(find.text('Price'), findsOneWidget);
-    expect(find.text('Total'), findsOneWidget);
-    expect(find.text('45.50 Br'), findsOneWidget);
-    expect(find.text('Value taken'), findsOneWidget);
+    expect(find.textContaining('Br'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('owner sees the same single fill queue', (tester) async {
+  testWidgets('owner sees the same To give queue', (tester) async {
     final repo = _FakeRepo(
       picklists: [_picklist(id: 'p1', customer: 'Open Order')],
+      items: [_item()],
     );
     await _pump(
       tester,
@@ -347,15 +376,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Lists to fill'), findsOneWidget);
+    expect(find.text('Orders'), findsOneWidget); // Round 5: E1
     expect(find.text('Open Order'), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.plus), findsNothing);
-    expect(find.text('To Fill'), findsNothing);
     expect(find.text('New List'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('history drills date -> customer -> what was taken', (
+  testWidgets('history drills day -> customer -> what was asked', (
     tester,
   ) async {
     final repo = _FakeRepo(
@@ -380,30 +408,31 @@ void main() {
       const Size(390, 844),
     );
     await tester.pumpAndSettle();
+      await tester.tap(find.text('This month')); // Round 5: G0
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Last month'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('6 November 2026'), findsOneWidget);
-    expect(find.text('5 November 2026'), findsOneWidget);
-    expect(find.textContaining('2 customers'), findsOneWidget);
-
-    await tester.tap(find.text('6 November 2026'));
-    await tester.pumpAndSettle();
+    // Day headers group the cards; tapping a customer card opens the list.
+      expect(find.textContaining('6 Nov'), findsOneWidget); // Round 5: G0
+      expect(find.textContaining('5 Nov'), findsOneWidget);
+      await tester.tap(find.textContaining('6 Nov')); // Round 5: G0
+      await tester.pumpAndSettle();
     expect(find.text('Aymen'), findsOneWidget);
     expect(find.text('Semir'), findsOneWidget);
 
     await tester.tap(find.text('Aymen'));
     await tester.pumpAndSettle();
-    expect(find.text('Chew'), findsOneWidget);
-    // Only the Asked quantity is shown; the Taken column was removed.
-    expect(find.text('50'), findsOneWidget);
-    expect(find.text('Flour'), findsOneWidget);
-    expect(find.text('30'), findsOneWidget);
-    expect(find.text('Taken'), findsNothing);
-    expect(find.text('Asked'), findsOneWidget);
+    // The read-only detail shows Ordered | Given | Left without prices.
+    expect(find.textContaining('Chew'), findsOneWidget);
+    expect(find.textContaining('50 Karton'), findsOneWidget);
+    expect(find.textContaining('Flour'), findsOneWidget);
+    expect(find.textContaining('30 Karton'), findsOneWidget);
     expect(find.textContaining('Br'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('shop-side history shows prices and the value taken', (
+  testWidgets('history with money shows the list total on the cards', (
     tester,
   ) async {
     final repo = _FakeRepo(
@@ -419,24 +448,23 @@ void main() {
       const Size(390, 844),
     );
     await tester.pumpAndSettle();
+      await tester.tap(find.text('This month')); // Round 5: G0
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Last month'));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('6 November 2026'));
-    await tester.pumpAndSettle();
-    // The customer row carries the list's value taken.
-    expect(find.textContaining('2,730.00 Br'), findsOneWidget);
+    // The customer card carries the list total.
+      expect(find.textContaining('6 Nov'), findsOneWidget); // Round 5: G0
+    // The source totals requested lines: 45.50 × (50 + 30).
+      expect(find.textContaining('3,640.00 Br'), findsWidgets); // Round 5: G0
+      await tester.tap(find.textContaining('6 Nov')); // Round 5: G0
+      await tester.pumpAndSettle();
 
     await tester.tap(find.text('Aymen'));
     await tester.pumpAndSettle();
-    expect(find.text('Price'), findsOneWidget);
-    expect(find.text('Total'), findsOneWidget);
-    expect(find.text('45.50 Br'), findsNWidgets(2));
-    expect(find.text('2,275.00 Br'), findsOneWidget);
-    expect(find.text('455.00 Br'), findsOneWidget);
-    expect(find.text('Value taken'), findsOneWidget);
-    expect(find.text('2,730.00 Br'), findsOneWidget);
-    // Asked quantities only; the Taken column is gone.
-    expect(find.text('50'), findsOneWidget);
-    expect(find.text('30'), findsOneWidget);
+    // The detail stays quantities-only even when history has money on.
+    expect(find.text('3,640.00 Br'), findsNothing);
+    expect(find.textContaining('Br'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -444,16 +472,12 @@ void main() {
     final repo = _FakeRepo(items: [_item()]);
     await _pump(
       tester,
-      PicklistDetailScreen(
-        repository: repo,
-        picklist: _picklist(),
-        showMoney: true,
-      ),
+      PicklistDetailScreen(repository: repo, picklist: _picklist()),
       const Size(1280, 800),
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(CupertinoIcons.ellipsis).first);
+    await tester.tap(find.byTooltip('Row options'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit entry'));
     await tester.pumpAndSettle();
@@ -465,6 +489,7 @@ void main() {
     await tester.enterText(fields.at(2), '10.00');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
+    await _closeResult(tester);
 
     expect(repo.updatedItem, isNotNull);
     expect(repo.updatedItem!.productName, 'Salt');
@@ -472,7 +497,7 @@ void main() {
     expect(repo.updatedItem!.unitPriceMinorUnits, 1000);
     expect(repo.updatedItem!.lineTotalMinorUnits, 3000);
     expect(find.text('Salt'), findsOneWidget);
-    expect(find.text('3 Karton requested'), findsOneWidget);
+    expect(find.text('3 Karton'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -490,12 +515,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(CupertinoIcons.ellipsis).first);
+    await tester.tap(find.byTooltip('Row options').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete entry'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete'));
+    await tester.tap(find.text('Delete entry').last);
     await tester.pumpAndSettle();
+    await _closeResult(tester);
 
     expect(repo.deletedItemId, 'i1');
     expect(find.text('Sugar'), findsNothing);
@@ -503,28 +529,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('queue card menu deletes the whole list', (tester) async {
+  testWidgets('detail menu deletes the whole list', (tester) async {
     final repo = _FakeRepo(
       picklists: [_picklist(id: 'p1', customer: 'Open Order')],
       items: [_item()],
     );
     await _pump(
       tester,
-      WarehouseScreen(
-        repository: repo,
-        currentUser: _staff([FeatureDef.warehouseFill]),
-      ),
+      WarehouseScreen(repository: repo, currentUser: _user()),
       const Size(390, 844),
     );
     await tester.pumpAndSettle();
 
-    // The card's own ⋯ menu (the app bar has one too — target by tooltip).
-    await tester.tap(find.byTooltip('List actions'));
+    // The To give card opens the detail; Delete list lives on its ⋮.
+    await tester.tap(find.text('Open Order'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('List options'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete list'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete'));
+    await tester.tap(find.text('Delete list').last);
     await tester.pumpAndSettle();
+    await _closeResult(tester);
 
     expect(repo.deletedPicklistId, 'p1');
     expect(tester.takeException(), isNull);

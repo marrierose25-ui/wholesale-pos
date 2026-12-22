@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/inventory.dart';
 
 import '../sync/sync_outbox.dart';
 
@@ -144,10 +145,54 @@ class StockPosting {
     required DateTime occurredAt,
     String? saleId,
     String? saleItemId,
+
+    /// Cost per smallest unit (CostMath cost_mm scale) of stock arriving
+    /// through this delta. Passing a value marks the movement as
+    /// average-cost-changing: the product's `avg_cost_mm` is recomputed
+    /// with [CostMath.newAverage] over the product's total on-hand BEFORE
+    /// this delta posts, and the movement is stamped with the inbound
+    /// cost. Omitting it stamps the movement with the current average and
+    /// leaves the average untouched — the rule for adjustments, transfers,
+    /// stocktakes and every outbound kind.
+    int? inboundUnitCostMm,
   }) async {
     final stockId = stock['id'] as String;
+    final productId = stock['product_id'] as String;
     final now = DateTime.now().toIso8601String();
     final isOut = outKinds.contains(kind) || deltaMilliunits < 0;
+
+    // Cost foundation: every movement carries the per-smallest-unit cost
+    // it moved at. The reads happen BEFORE the balance UPDATE so the
+    // on-hand sum still describes the pre-movement position.
+    final productRows = await txn.query(
+      'products',
+      columns: ['avg_cost_mm'],
+      where: 'id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    );
+    final avgBefore = productRows.isEmpty
+        ? null
+        : (productRows.first['avg_cost_mm'] as num?)?.toInt();
+    int? movementCostMm = avgBefore;
+    int? newAvgCostMm;
+    if (inboundUnitCostMm != null && deltaMilliunits > 0) {
+      final onHandRows = await txn.rawQuery(
+        'SELECT COALESCE(SUM(on_hand_milliunits), 0) AS total '
+        'FROM store_inventory '
+        'WHERE product_id = ? AND deleted_at IS NULL',
+        [productId],
+      );
+      final onHandBefore = (onHandRows.first['total'] as num).toInt();
+      newAvgCostMm = CostMath.newAverage(
+        onHandBefore,
+        avgBefore,
+        deltaMilliunits,
+        inboundUnitCostMm,
+      );
+      movementCostMm = inboundUnitCostMm;
+    }
+
     final updated = await txn.rawUpdate(
       '''
       UPDATE store_inventory
@@ -160,6 +205,14 @@ class StockPosting {
     if (updated != 1) {
       throw Exception('Insufficient stock for this operation.');
     }
+    if (newAvgCostMm != null) {
+      await txn.update(
+        'products',
+        {'avg_cost_mm': newAvgCostMm},
+        where: 'id = ?',
+        whereArgs: [productId],
+      );
+    }
     await txn.insert('stock_movements', {
       'id': '$operationId:mv:$seq',
       'sale_id': saleId,
@@ -169,6 +222,7 @@ class StockPosting {
       'store_id': stock['store_id'],
       'product_id': stock['product_id'],
       'quantity_milliunits': quantityMilliunits,
+      'unit_cost_mm': movementCostMm,
       'occurred_at': occurredAt.toIso8601String(),
       'created_at': now,
       'created_by': userId,
@@ -187,9 +241,10 @@ class StockPosting {
         _ => kind,
       };
 
-  /// Queues a stock operation with its stocktake lines and movements for
-  /// sync, in the shape SqfliteStockOperationsRepository uses.
-  Future<void> enqueueOperation(
+  /// The sync payload for a posted stock operation: the operation header,
+  /// its stocktake lines and its movement rows — the shape
+  /// `pos_sync_apply`/`pos_apply_stock_operation` expect.
+  Future<Map<String, Object?>> operationPayload(
     DatabaseExecutor txn,
     String operationId,
   ) async {
@@ -199,7 +254,9 @@ class StockPosting {
       whereArgs: [operationId],
       limit: 1,
     );
-    if (opRows.isEmpty) return;
+    if (opRows.isEmpty) {
+      throw Exception('Stock operation not found.');
+    }
     final lines = await txn.query(
       'stocktake_lines',
       where: 'operation_id = ?',
@@ -211,15 +268,30 @@ class StockPosting {
       whereArgs: [operationId],
       orderBy: 'rowid ASC',
     );
+    return {
+      'stock_operation': opRows.first,
+      'stocktake_lines': lines,
+      'stock_movements': movements,
+    };
+  }
+
+  /// Queues a stock operation with its stocktake lines and movements for
+  /// sync, in the shape SqfliteStockOperationsRepository uses.
+  Future<void> enqueueOperation(
+    DatabaseExecutor txn,
+    String operationId,
+  ) async {
+    Map<String, Object?> payload;
+    try {
+      payload = await operationPayload(txn, operationId);
+    } on Exception {
+      return; // no operation row: nothing to enqueue (unchanged behaviour)
+    }
     await SyncOutbox.upsert(
       txn,
       entityType: SyncEntities.stockOperation,
       entityId: operationId,
-      payload: {
-        'stock_operation': opRows.first,
-        'stocktake_lines': lines,
-        'stock_movements': movements,
-      },
+      payload: payload,
     );
   }
 

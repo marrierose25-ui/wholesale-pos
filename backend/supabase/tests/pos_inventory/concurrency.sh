@@ -14,7 +14,7 @@ DELETE FROM public.stock_movements WHERE customer_id='$CUST';
 DELETE FROM public.sync_mirror WHERE customer_id='$CUST';
 DELETE FROM public.void_requests WHERE customer_id='$CUST';
 DELETE FROM public.pos_audit_logs WHERE customer_id='$CUST';
-DELETE FROM public.cash_movement_reconciliations WHERE customer_id='$CUST';
+-- Round 4: E2 - cash_movement_reconciliations table was removed.
 DELETE FROM public.cash_movements WHERE customer_id='$CUST';
 DELETE FROM public.sale_items WHERE customer_id='$CUST';
 DELETE FROM public.sales WHERE customer_id='$CUST';

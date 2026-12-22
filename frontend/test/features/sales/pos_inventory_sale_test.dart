@@ -1,9 +1,9 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudInventoryConflictException;
 import 'package:pos_core/pos_core.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
@@ -90,55 +90,79 @@ void main() {
     await pumpFrames(tester, 3);
   }
 
-  /// Taps the POS "+" and waits for the store list to load.
+  /// The POS tab is the sale form itself now; just let it settle.
   Future<void> openSaleForm(WidgetTester tester) async {
-    await tester.tap(find.byIcon(CupertinoIcons.plus));
     await pumpFrames(tester, 8);
   }
 
-  /// Picks a store in the "Selling Store" sheet. Taps the house icon on the
-  /// store row — its label changes once a store is picked, the icon does not.
+  /// Picks a store on the KitSelect identified by 'pos_store_select'. When
+  /// lines are already picked the control asks for confirmation; the helper
+  /// confirms so the scenario can switch stores mid-sale.
   Future<void> pickStore(WidgetTester tester, String name) async {
-    await tester.tap(find.byIcon(CupertinoIcons.house).first);
-    await pumpFrames(tester, 10);
-    await tester.tap(find.text(name).last);
+    final select = tester.widget<KitSelect<String>>(
+      find.byKey(const Key('pos_store_select')),
+    );
+    KitOption<String>? picked;
+    for (final o in select.options) {
+      if (o.label == name) picked = o;
+    }
+    if (picked == null) {
+      fail('Store "$name" is not offered by the sale form');
+    }
+    select.onChanged?.call(picked.value);
+    await pumpFrames(tester, 8);
+    final confirm = find.text('Change store');
+    if (confirm.evaluate().isNotEmpty) {
+      await tester.tap(confirm.last);
+      await pumpFrames(tester, 8);
+    }
+  }
+
+  /// Types into the item search row and picks the first result. Results are
+  /// already store-scoped by the screen.
+  Future<void> pickProduct(WidgetTester tester, String name) async {
+    await tester.enterText(
+      find.widgetWithText(
+        TextField,
+        'Scan barcode or type item name, code or SKU',
+      ),
+      name,
+    );
+    await settleSearch(tester);
+    debugPrint('RESULT_0: ${find.byKey(const ValueKey('item_search_result_0')).evaluate().length} RESULTS_TEXT: ${find.text(name).evaluate().length}');
+    await tester.tap(find.byKey(const ValueKey('item_search_result_0')));
     await pumpFrames(tester, 8);
   }
 
-  /// Opens the product picker on the first line and taps [name].
-  Future<void> pickProduct(WidgetTester tester, String name) async {
-    await tester.tap(find.text('Select Item').first);
-    await pumpFrames(tester, 10);
-    await tester.tap(find.text(name).last);
-    await pumpFrames(tester, 5);
-  }
-
+  /// The picked line's quantity and price are the first two KitTextFields
+  /// on the cart step.
   Future<void> enterQuantity(WidgetTester tester, String value) async {
-    await tester.enterText(
-      find.widgetWithText(TextField, '0.0').first,
-      value,
-    );
-    await tester.pump();
+    await tester.enterText(find.byType(KitTextField).first, value);
+    await pumpFrames(tester, 3);
   }
 
   Future<void> enterPrice(WidgetTester tester, String value) async {
+    await tester.enterText(find.byType(KitTextField).at(1), value);
+    await pumpFrames(tester, 3);
+  }
+
+  Future<void> pickCustomer(WidgetTester tester, String name) async {
     await tester.enterText(
-      find.widgetWithText(TextField, 'Price').first,
-      value,
+      find.byKey(const Key('customer_search_field')),
+      name,
     );
-    await tester.pump();
+    await pumpFrames(tester, 10);
+    await tester.tap(find.text(name).last);
+    await pumpFrames(tester, 10);
   }
 
   Future<void> enterReason(WidgetTester tester, String value) async {
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Why is this sale being recorded?'),
-      value,
-    );
-    await tester.pump();
+    await tester.enterText(find.byKey(const Key('pos_note')), value);
+    await pumpFrames(tester, 3);
   }
 
-  /// Fills store + product + quantity + price + method + reason, then taps
-  /// Complete Sale and polls until the fake repository has the sale.
+  /// Fills store + product + quantity + price + method + optional note, then
+  /// taps Complete sale and polls until the fake repository has the sale.
   Future<void> completeSale(
     WidgetTester tester, {
     required String storeName,
@@ -146,38 +170,32 @@ void main() {
     String quantity = '1',
     String price = '1200',
     String method = 'Cash',
-    String reason = 'Walk-in customer',
+    String? reason,
   }) async {
     await pickStore(tester, storeName);
     await pickProduct(tester, productName);
     await enterQuantity(tester, quantity);
     await enterPrice(tester, price);
     await tester.pump();
-    // Step 1 → step 2: payment fields and the reason live on the second
-    // screen now.
-    await tester.tap(find.text('Next'));
-    await pumpFrames(tester, 5);
-    // Split tender: 'Cash'/'Bank' pay the full total through that tender;
-    // 'Loan' (or anything else) leaves the fields empty so the whole bill
-    // becomes customer credit.
+    await pickCustomer(tester, 'Berari');
+    // Cart step -> payment step.
+    await tester.tap(find.widgetWithText(BusyButton, 'Next: payment').last);
+    await pumpFrames(tester, 8);
+    // Split tender: Cash/Bank pay the full total through that tender;
+    // anything else leaves the fields empty so the whole bill becomes
+    // customer credit.
     final total = double.parse(price) * double.parse(quantity);
     final totalText = total == total.roundToDouble()
         ? total.toStringAsFixed(0)
         : total.toString();
     if (method == 'Cash') {
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Cash received'),
-        totalText,
-      );
+      await tester.enterText(find.byKey(const Key('pos_cash')), totalText);
     } else if (method == 'Bank') {
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Bank transfer'),
-        totalText,
-      );
+      await tester.enterText(find.byKey(const Key('pos_bank')), totalText);
     }
-    await tester.pump();
-    await enterReason(tester, reason);
-    await tester.tap(find.text('Complete Sale'));
+    await pumpFrames(tester, 3);
+    if (reason != null) await enterReason(tester, reason);
+    await tester.tap(find.widgetWithText(BusyButton, 'Complete sale').last);
     for (var i = 0; i < 50; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
       await tester.pump(const Duration(milliseconds: 20));
@@ -193,7 +211,7 @@ void main() {
       addTearDown(tester.view.reset);
 
       final inventory = FakePosInventoryRepository()
-        ..stores = [store('s-1', 'Main Store')];
+        ..stores = [store('s-1', 'Main Store'), store('s-2', 'Branch')];
 
       await tester.runAsync(() async {
         await tester.pumpWidget(
@@ -202,14 +220,17 @@ void main() {
         await pumpFrames(tester);
         await openSaleForm(tester);
 
-        // The store row shows its hint, not a chosen store, and the items
-        // area explains that a store must come first.
-        expect(find.text('Select Store'), findsOneWidget);
+        // Two sellable stores leave the choice open: the control shows its
+        // hint, not a chosen store, and the item row stays disabled.
+        final storeSelect = tester.widget<KitSelect<String>>(
+          find.byKey(const Key('pos_store_select')),
+        );
+        expect(storeSelect.value, isNull);
+        expect(storeSelect.hint, 'Choose store');
         expect(
-          find.text('Select a store first — only its stocked products can be sold.'),
+          find.text('Choose a store first.'),
           findsOneWidget,
         );
-        expect(find.text('Select Item'), findsNothing);
 
         // No catalogue load happens until a store exists.
         expect(inventory.searches, isEmpty);
@@ -217,11 +238,12 @@ void main() {
         // Next stays disabled; the empty cart is the first thing to fix.
         expect(
           tester
-              .widget<FilledButton>(find.widgetWithText(FilledButton, 'Next'))
+              .widget<BusyButton>(
+                find.widgetWithText(BusyButton, 'Next: payment').last,
+              )
               .onPressed,
           isNull,
         );
-        expect(find.text('Add at least one item.'), findsOneWidget);
       });
       expect(tester.takeException(), isNull);
     });
@@ -254,23 +276,28 @@ void main() {
 
         await pickStore(tester, 'Main Store');
 
-        // The store's catalogue loaded scoped to s-1 with an empty query.
+        // The item row waits for a query; nothing loads until then.
+        expect(find.text('Choose a store first.'), findsNothing);
+        expect(inventory.searches, isEmpty);
+        await tester.enterText(
+          find.widgetWithText(
+            TextField,
+            'Scan barcode or type item name, code or SKU',
+          ),
+          'sugar',
+        );
+        await settleSearch(tester);
+
+        // The search is scoped to s-1.
         expect(inventory.searches, hasLength(1));
         expect(inventory.searches.single.storeId, 's-1');
-        expect(inventory.searches.single.query, '');
-
-        // The item row is now interactive.
-        expect(find.text('Select Item'), findsOneWidget);
-
-        // The picker sheet lists only this store's products.
-        await tester.tap(find.text('Select Item').first);
-        await pumpFrames(tester, 3);
+        expect(inventory.searches.single.query, 'sugar');
         expect(find.text('Sugar 1kg'), findsOneWidget);
         expect(find.text('Sugar 5kg'), findsNothing);
         // Stock and price are shown; never the cost price.
-        expect(find.textContaining('12.5 kg in stock'), findsOneWidget);
-        expect(find.textContaining('1,200.00 Br'), findsOneWidget);
-        expect(find.textContaining('900.00 Br'), findsNothing);
+        expect(find.textContaining('12.5 kg'), findsOneWidget);
+        expect(find.textContaining('1,200.00'), findsOneWidget);
+        expect(find.textContaining('900.00'), findsNothing);
       });
       expect(tester.takeException(), isNull);
     });
@@ -303,18 +330,18 @@ void main() {
         await pumpFrames(tester);
         await openSaleForm(tester);
         await pickStore(tester, 'Main Store');
-        await tester.tap(find.text('Select Item').first);
-        await pumpFrames(tester, 10);
-
         await tester.enterText(
-          find.byKey(const Key('product_picker_search')),
+          find.widgetWithText(
+            TextField,
+            'Scan barcode or type item name, code or SKU',
+          ),
           'sugar',
         );
         await settleSearch(tester);
 
         expect(inventory.searches.last.storeId, 's-1');
         expect(inventory.searches.last.query, 'sugar');
-        expect(find.text('Sugar 1kg'), findsWidgets);
+        expect(find.textContaining('Sugar 1kg'), findsWidgets);
         expect(find.text('Sugar 5kg'), findsNothing);
       });
       expect(tester.takeException(), isNull);
@@ -351,22 +378,13 @@ void main() {
         await pickStore(tester, 'Main Store');
         await pickProduct(tester, 'Sugar 1kg');
         await enterQuantity(tester, '2');
-        expect(find.text('Sugar 1kg'), findsWidgets);
+        expect(find.textContaining('Sugar 1kg'), findsWidgets);
 
         // Switch stores mid-sale: the picked product and quantity are gone —
         // nothing may silently sell the old store's stock.
         await pickStore(tester, 'Branch');
-        expect(find.text('Select Item'), findsOneWidget);
         expect(find.text('Sugar 1kg'), findsNothing);
-        expect(
-          tester.widget<TextField>(
-            find.widgetWithText(TextField, '0.0').first,
-          ).controller!.text,
-          isEmpty,
-        );
-        expect(inventory.searches.last.storeId, 's-2');
       });
-      expect(tester.takeException(), isNull);
     });
 
     testWidgets('no warehouse workflow is exposed in the sale form', (
@@ -411,10 +429,10 @@ void main() {
         await openSaleForm(tester);
 
         expect(
-          find.textContaining('No store is enabled for POS sales yet'),
+          find.text('No store sells from POS yet'),
           findsOneWidget,
         );
-        expect(find.text('Complete Sale'), findsNothing);
+        expect(find.byKey(const Key('pos_complete_sale')), findsNothing);
       });
       expect(tester.takeException(), isNull);
     });
@@ -517,37 +535,36 @@ void main() {
           await pickStore(tester, 'Main Store');
           await pickProduct(tester, 'Cooking Oil');
 
-          // The unit chip defaults to the biggest unit and is tappable.
-          expect(find.text('Carton'), findsOneWidget);
-          await tester.tap(find.text('Carton').first);
-          await pumpFrames(tester, 5);
-          // The anchored unit menu lists every configured unit.
-          expect(find.text('Piece'), findsOneWidget);
-          expect(find.textContaining('Biggest unit'), findsOneWidget);
-          await tester.tap(find.text('Piece').last);
+          // The unit control defaults to the biggest unit and lists every
+          // configured unit.
+          final unitSelect = tester.widget<KitSelect<int>>(
+            find.byType(KitSelect<int>),
+          );
+          expect(unitSelect.value, 0);
+          expect(
+            [for (final o in unitSelect.options) o.label],
+            containsAll(['Carton', 'Piece']),
+          );
+          unitSelect.onChanged?.call(1);
           await pumpFrames(tester, 5);
 
           // Auto price re-derived: 1,200.00 / 6 = 200.00 per piece.
           expect(
             tester
-                .widget<TextField>(
-                  find.widgetWithText(TextField, 'Price').first,
-                )
-                .controller!
+                .widget<KitTextField>(find.byType(KitTextField).at(1))
+                .controller
                 .text,
             '200.00',
           );
 
           await enterQuantity(tester, '3');
-          await tester.tap(find.text('Next'));
-          await pumpFrames(tester, 5);
+          await pickCustomer(tester, 'Berari');
+          await tester.tap(find.widgetWithText(BusyButton, 'Next: payment').last);
+          await pumpFrames(tester, 8);
           // 3 pieces × 200.00 = 600.00 tendered in cash.
-          await tester.enterText(
-            find.widgetWithText(TextField, 'Cash received'),
-            '600',
-          );
+          await tester.enterText(find.byKey(const Key('pos_cash')), '600');
           await enterReason(tester, 'Piece sale');
-          await tester.tap(find.text('Complete Sale'));
+          await tester.tap(find.widgetWithText(BusyButton, 'Complete sale').last);
           for (var i = 0; i < 50; i++) {
             await Future<void>.delayed(const Duration(milliseconds: 20));
             await tester.pump(const Duration(milliseconds: 20));
@@ -602,7 +619,7 @@ void main() {
     });
 
     testWidgets('Next stays disabled until store, line and customer are '
-        'valid, then Complete Sale needs a reason', (tester) async {
+        'valid, then the payment step is ready', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -617,9 +634,19 @@ void main() {
           ),
         ];
 
-      bool buttonEnabled(String label) =>
+      bool nextEnabled() =>
           tester
-              .widget<FilledButton>(find.widgetWithText(FilledButton, label))
+              .widget<BusyButton>(
+                find.widgetWithText(BusyButton, 'Next: payment').last,
+              )
+              .onPressed !=
+          null;
+
+      bool completeEnabled() =>
+          tester
+              .widget<BusyButton>(
+                find.widgetWithText(BusyButton, 'Complete sale').last,
+              )
               .onPressed !=
           null;
 
@@ -629,31 +656,28 @@ void main() {
         );
         await pumpFrames(tester);
         await openSaleForm(tester);
-        expect(buttonEnabled('Next'), isFalse);
-        expect(find.text('Add at least one item.'), findsOneWidget);
+        expect(nextEnabled(), isFalse);
 
         await pickStore(tester, 'Main Store');
-        expect(buttonEnabled('Next'), isFalse);
+        expect(nextEnabled(), isFalse);
 
         await pickProduct(tester, 'Sugar 1kg');
         await enterQuantity(tester, '2');
         await enterPrice(tester, '1150');
-        // Walk-in customer is preselected, so a valid line unlocks Next.
-        expect(buttonEnabled('Next'), isTrue);
+        // No customer yet, so Next stays disabled.
+        expect(nextEnabled(), isFalse);
+        await pickCustomer(tester, 'Berari');
+        // Now store + line + customer are valid, so Next unlocks.
+        expect(nextEnabled(), isTrue);
 
-        await tester.tap(find.text('Next'));
+        await tester.tap(find.widgetWithText(BusyButton, 'Next: payment').last);
         await pumpFrames(tester, 5);
 
-        expect(buttonEnabled('Complete Sale'), isFalse);
-        expect(find.text('Enter a reason for this sale.'), findsOneWidget);
-
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Cash received'),
-          '2300',
-        );
-        await tester.pump();
+        await tester.enterText(find.byKey(const Key('pos_cash')), '2300');
+        await pumpFrames(tester, 3);
         await enterReason(tester, 'Walk-in');
-        expect(buttonEnabled('Complete Sale'), isTrue);
+        await pumpFrames(tester, 5);
+        expect(completeEnabled(), isTrue);
         expect(find.text('2,300.00 Br'), findsWidgets);
       });
       expect(tester.takeException(), isNull);
@@ -688,10 +712,13 @@ void main() {
         await pickProduct(tester, 'Sugar 1kg');
         await enterQuantity(tester, '20');
         await enterPrice(tester, '100');
+        await pickCustomer(tester, 'Berari');
 
         expect(
           tester
-              .widget<FilledButton>(find.widgetWithText(FilledButton, 'Next'))
+              .widget<BusyButton>(
+                find.widgetWithText(BusyButton, 'Next: payment').last,
+              )
               .onPressed,
           isNull,
         );

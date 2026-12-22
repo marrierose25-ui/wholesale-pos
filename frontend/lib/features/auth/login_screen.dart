@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
 import '../../core/theme/app_design.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import 'auth_frame.dart';
 
 class LoginScreen extends StatefulWidget {
   final UserRepository userRepository;
@@ -25,6 +28,10 @@ class LoginScreen extends StatefulWidget {
   /// shared computer). Null hides the "Forget this shop" button.
   final Future<void> Function()? onForgetShop;
 
+  /// Optional: reads the saved shop name for the brand panel. Falls back to
+  /// "Wholesale POS" when null, empty or failing.
+  final Future<String?> Function()? shopNameLoader;
+
   const LoginScreen({
     super.key,
     required this.userRepository,
@@ -32,6 +39,7 @@ class LoginScreen extends StatefulWidget {
     this.onGrantRequest,
     this.confirmCloudChecked,
     this.onForgetShop,
+    this.shopNameLoader,
   });
 
   @override
@@ -42,17 +50,41 @@ class _LoginScreenState extends State<LoginScreen> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
-  String? _errorMessage;
-  bool _isLoading = false;
   bool _checkingFirstRun = true;
   bool _isFirstRun = false;
   bool _needsConnection = false;
   bool _obscurePassword = true;
+  String? _shopName;
 
   @override
   void initState() {
     super.initState();
     _checkFirstRun();
+    _loadShopName();
+  }
+
+  Future<void> _loadShopName() async {
+    final loader = widget.shopNameLoader;
+    if (loader == null) return;
+    try {
+      final name = await loader();
+      if (mounted && (name ?? '').trim().isNotEmpty) {
+        setState(() => _shopName = name!.trim());
+      }
+    } catch (_) {
+      // The brand panel falls back to the default name.
+    }
+  }
+
+  /// Errors go through the shared ✓/✗ card (Round 3 S1).
+  Future<void> _fail(String message) async {
+    if (!mounted) return;
+    await showResult(
+      context,
+      ok: false,
+      title: _isFirstRun ? 'Account not created' : 'Sign in failed',
+      detail: message,
+    );
   }
 
   @override
@@ -84,10 +116,8 @@ class _LoginScreenState extends State<LoginScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _checkingFirstRun = false;
-        _errorMessage = e.toString().replaceAll('Exception: ', '');
-      });
+      setState(() => _checkingFirstRun = false);
+      await _fail(friendlyError(e));
     }
   }
 
@@ -96,31 +126,24 @@ class _LoginScreenState extends State<LoginScreen> {
     final password = _passwordController.text;
 
     if (username.isEmpty) {
-      setState(() => _errorMessage = 'Please enter your phone number.');
+      await _fail('Please enter your phone number.');
       return;
     }
     if (password.isEmpty) {
-      setState(() => _errorMessage = 'Please enter a password.');
+      await _fail('Please enter a password.');
       return;
     }
     if (_isFirstRun) {
       final min = UserRepository.minPasswordLengthFor('OWNER');
       if (password.length < min) {
-        setState(
-          () => _errorMessage = 'Password must be at least $min characters.',
-        );
+        await _fail('Password must be at least $min characters.');
         return;
       }
       if (password != _confirmController.text) {
-        setState(() => _errorMessage = 'Passwords do not match.');
+        await _fail('Passwords do not match.');
         return;
       }
     }
-
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
 
     try {
       final User? user;
@@ -135,7 +158,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
       if (user == null) {
-        setState(() => _errorMessage = 'Invalid phone number or password.');
+        await _fail('Wrong username or password.');
         return;
       }
       // A backend that mints the demo password hands it over exactly once. Show
@@ -169,14 +192,7 @@ class _LoginScreenState extends State<LoginScreen> {
       // always safe to ignore — see ActorGrantService.
       widget.onGrantRequest?.call(user, username, password);
     } catch (e) {
-      if (!mounted) return;
-      setState(
-        () => _errorMessage = e.toString().replaceAll('Exception: ', ''),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+      await _fail(friendlyError(e));
     }
   }
 
@@ -244,160 +260,74 @@ class _LoginScreenState extends State<LoginScreen> {
       );
     }
 
-    final title = _isFirstRun ? 'Create Owner Account' : 'Welcome back';
-    final subtitle = _isFirstRun
-        ? 'Set up the first owner account for this business.'
-        : 'Sign in to your account';
-    final buttonLabel = _isFirstRun ? 'Create Account' : 'Sign In';
+    final title = _isFirstRun ? 'Create owner account' : 'Sign in';
+    final buttonLabel = _isFirstRun ? 'Create account' : 'Sign in';
 
-    return Scaffold(
-      body: AppBackground(
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: GlassCard(
-                  padding: const EdgeInsets.all(32),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 74,
-                        height: 74,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: AppDesign.buttonGradient,
-                          boxShadow: [AppDesign.blueGlow()],
-                        ),
-                        child: const Icon(
-                          CupertinoIcons.bag_fill,
-                          size: 34,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 22),
-                      Text(
-                        title,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppDesign.textHi,
-                          fontSize: 23,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.5,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        subtitle,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppDesign.textLo,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                      const SizedBox(height: 30),
-                      TextField(
-                        controller: _usernameController,
-                        style: TextStyle(color: AppDesign.textHi),
-                        // Not TextInputType.phone: that keypad cannot type the
-                        // training account's `demo` identifier at all.
-                        keyboardType: TextInputType.text,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        autofillHints: const [AutofillHints.telephoneNumber],
-                        decoration: const InputDecoration(
-                          labelText: 'Phone Number',
-                          hintText: 'e.g. 0912345678 or demo',
-                        ),
-                        textInputAction: TextInputAction.next,
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: _passwordController,
-                        obscureText: _obscurePassword,
-                        style: TextStyle(color: AppDesign.textHi),
-                        decoration: InputDecoration(
-                          labelText: 'Password',
-                          suffixIcon: IconButton(
-                            tooltip: _obscurePassword
-                                ? 'Show password'
-                                : 'Hide password',
-                            icon: Icon(
-                              _obscurePassword
-                                  ? CupertinoIcons.eye
-                                  : CupertinoIcons.eye_slash,
-                              size: 20,
-                            ),
-                            onPressed: () => setState(
-                              () => _obscurePassword = !_obscurePassword,
-                            ),
-                          ),
-                        ),
-                        onSubmitted: (_) {
-                          if (!_isFirstRun) _submit();
-                        },
-                      ),
-                      if (_isFirstRun) ...[
-                        const SizedBox(height: 16),
-                        TextField(
-                          controller: _confirmController,
-                          obscureText: _obscurePassword,
-                          style: TextStyle(color: AppDesign.textHi),
-                          decoration: const InputDecoration(
-                            labelText: 'Confirm Password',
-                          ),
-                          onSubmitted: (_) => _submit(),
-                        ),
-                      ],
-                      if (_errorMessage != null) ...[
-                        const SizedBox(height: 16),
-                        Text(
-                          _errorMessage!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: AppDesign.danger,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 26),
-                      if (_isLoading)
-                        const SizedBox(
-                          height: 52,
-                          child: Center(
-                            child: SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.4,
-                              ),
-                            ),
-                          ),
-                        )
-                      else
-                        GlowButton(
-                          label: buttonLabel,
-                          icon: CupertinoIcons.square_arrow_right,
-                          onPressed: _submit,
-                        ),
-                      if (widget.onForgetShop != null) ...[
-                        const SizedBox(height: 12),
-                        Center(
-                          child: TextButton(
-                            onPressed: _isLoading ? null : _confirmForgetShop,
-                            child: const Text('Forget this shop'),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+    return AuthFrame(
+      title: title,
+      shopName: _shopName,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const KitLabel('Username'),
+          KitTextField(
+            controller: _usernameController,
+            hint: 'e.g. 0912345678 or demo',
+            fieldKey: const ValueKey('login_username'),
+            autofocus: false,
+          ),
+          const SizedBox(height: 14),
+          const KitLabel('Password'),
+          KitTextField(
+            controller: _passwordController,
+            hint: 'Your password',
+            obscureText: _obscurePassword,
+            fieldKey: const ValueKey('login_password'),
+            suffix: IconButton(
+              tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+              icon: Icon(
+                _obscurePassword
+                    ? CupertinoIcons.eye
+                    : CupertinoIcons.eye_slash,
+                size: 18,
+                color: AppDesign.textMuted,
+              ),
+              onPressed: () =>
+                  setState(() => _obscurePassword = !_obscurePassword),
+            ),
+            onSubmitted: (_) {
+              if (!_isFirstRun) _submit();
+            },
+          ),
+          if (_isFirstRun) ...[
+            const SizedBox(height: 14),
+            const KitLabel('Confirm password'),
+            KitTextField(
+              controller: _confirmController,
+              hint: 'Repeat the password',
+              obscureText: _obscurePassword,
+              fieldKey: const ValueKey('login_confirm'),
+              onSubmitted: (_) => _submit(),
+            ),
+          ],
+          const SizedBox(height: 20),
+          BusyButton(
+            key: const ValueKey('login_submit'),
+            label: buttonLabel,
+            big: true,
+            onPressed: _submit,
+          ),
+          if (widget.onForgetShop != null) ...[
+            const SizedBox(height: 10),
+            Center(
+              child: TextButton(
+                onPressed: _confirmForgetShop,
+                child: const Text('Forget this shop'),
               ),
             ),
-          ),
-        ),
+          ],
+        ],
       ),
     );
   }

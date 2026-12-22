@@ -75,32 +75,14 @@ void main() {
     });
   });
 
-  group('money tracking is a tick', () {
-    test('the owner can grant it, and it renders the tab for that account', () {
-      expect(isGrantableFeatureKey('finance'), isTrue);
-      expect(normalizeFeatureKeys(['finance']), ['finance']);
-      expect(buildNavLabels(_staff(['pos', 'finance'])), [
-        'POS',
-        'Money Tracking',
-        'Settings',
-      ]);
-    });
-
-    test('it is never granted by default', () {
-      expect(kDefaultStaffPermissions, isNot(contains('finance')));
+  group('money tracking is gone', () {
+    test('finance is not a grantable key and never renders a tab', () {
+      expect(isGrantableFeatureKey('finance'), isFalse);
+      expect(normalizeFeatureKeys(['finance']), isEmpty);
       expect(
-        buildNavLabels(_staff(kDefaultStaffPermissions)),
+        buildNavLabels(_staff(['pos', 'finance'])),
         isNot(contains('Money Tracking')),
       );
-    });
-
-    test('taking the tick away removes the tab again', () {
-      final granted = _staff(['pos', 'finance']);
-      final revoked = User.fromMap(
-        granted.toMap()..['permissions'] = jsonEncode(['pos']),
-      );
-      expect(granted.can('finance'), isTrue);
-      expect(revoked.can('finance'), isFalse);
     });
   });
 
@@ -139,16 +121,42 @@ void main() {
 
   group('User map round-trip', () {
     test('toMap/fromMap carries permissions through the JSON column', () {
-      final original = _staff(['finance', 'register_history']);
+      final original = _staff(['reports', 'register_history']);
       final restored = User.fromMap(original.toMap());
-      expect(restored.permissions, ['finance', 'register_history']);
-      expect(restored.can('finance'), isTrue);
+      expect(restored.permissions, ['reports', 'register_history']);
+      expect(restored.can('reports'), isTrue);
       expect(restored.can('pos'), isFalse);
     });
 
     test('fromMap tolerates a legacy row without the column', () {
       final map = _staff(['pos']).toMap()..remove('permissions');
       expect(User.fromMap(map).permissions, isEmpty);
+    });
+  });
+
+  group('cost_profit is a data-visibility tick, never a tab', () {
+    test('grantable and kept by normalizeFeatureKeys', () {
+      expect(isGrantableFeatureKey(FeatureDef.costProfit), isTrue);
+      expect(normalizeFeatureKeys(['cost_profit', 'pos']), [
+        'pos',
+        'cost_profit',
+      ]);
+      expect(kDefaultStaffPermissions, isNot(contains('cost_profit')));
+    });
+
+    test('canSeeCosts: owner always, staff only with the tick', () {
+      final owner = User(
+        id: 'o1',
+        username: 'owner',
+        passwordHash: 'h',
+        salt: 's',
+        role: 'OWNER',
+      );
+      expect(canSeeCosts(owner), isTrue);
+      expect(canSeeCosts(_staff(['cost_profit'])), isTrue);
+      expect(canSeeCosts(_staff(['inventory'])), isFalse);
+      expect(canSeeCosts(_staff([])), isFalse);
+      expect(canSeeCosts(null), isFalse);
     });
   });
 

@@ -6,6 +6,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:uuid/uuid.dart';
 
+import '../printing/print_document.dart';
 import 'app_backend.dart';
 import 'web_local_storage.dart';
 import 'web_activation_gate.dart';
@@ -32,8 +33,14 @@ class CloudBackend extends AppBackend {
   late final CloudProductImageRepository _productImages =
       CloudProductImageRepository(_api);
   late final CloudSaleRepository _sales = CloudSaleRepository(_api);
+  late final CloudPickupRepository _pickups = CloudPickupRepository(_api);
+  late final CloudBulkOrderRepository _bulkOrders =
+      CloudBulkOrderRepository(_api);
+  late final CloudShopProfileRepository _shopProfile =
+      CloudShopProfileRepository(_api);
   late final CloudShiftRepository _shifts = CloudShiftRepository(_api);
-  late final CloudFinanceRepository _finance = CloudFinanceRepository(_api);
+  late final CloudWorkersPayRepository _workersPay =
+      CloudWorkersPayRepository(_api);
   late final CloudPicklistRepository _picklists = CloudPicklistRepository(_api);
   late final CloudCreditRepository _credit = CloudCreditRepository(_api);
   late final CloudInventoryRepository _inventory = CloudInventoryRepository(
@@ -50,6 +57,9 @@ class CloudBackend extends AppBackend {
       CloudPurchaseReceiptRepository(_api);
   late final CloudDirectPurchaseRepository _directPurchases =
       CloudDirectPurchaseRepository(_api);
+  late final CloudReportingRepository _reporting = CloudReportingRepository(
+    _api,
+  );
   late final WebSessionStore _session = WebSessionStore(_api);
   late final String _deviceId = _resolveDeviceId();
 
@@ -60,6 +70,8 @@ class CloudBackend extends AppBackend {
     // per device under a shared, live-synced tenant (audit D1).
     _api.deviceId = _deviceId;
     _api.onSessionInvalid = () => _sessionInvalidated.value++;
+    printHeaderLoader = () async =>
+        PrintHeader.fromProfile(await _shopProfile.get());
   }
 
   final ValueNotifier<int> _sessionInvalidated = ValueNotifier<int>(0);
@@ -82,13 +94,18 @@ class CloudBackend extends AppBackend {
   @override
   SaleRepository get sales => _sales;
   @override
-  ReportingRepository? get reporting => null;
+  PickupRepository get pickups => _pickups;
+  @override
+  BulkOrderRepository get bulkOrders => _bulkOrders;
+  @override
+  ShopProfileRepository get shopProfile => _shopProfile;
+  @override
+  ReportingRepository get reporting => _reporting;
   @override
   UserRepository get users => _users;
   @override
   ShiftRepository get shifts => _shifts;
   @override
-  FinanceRepository get finance => _finance;
   @override
   PicklistRepository? get picklists => _picklists;
   @override
@@ -113,6 +130,8 @@ class CloudBackend extends AppBackend {
   DirectPurchaseRepository? get directPurchases => _directPurchases;
   @override
   CreditRepository get credit => _credit;
+  @override
+  WorkersPayRepository get workersPay => _workersPay;
   @override
   SessionStore get session => _session;
   @override

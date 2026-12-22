@@ -6,6 +6,8 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../../core/theme/app_design.dart';
+import 'package:wholesale_pos_app/core/feedback/feedback.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Stock operations hub: adjustments, transfers, stocktakes and the movement
 /// ledger. Every write goes through [StockOperationsRepository] — the UI
@@ -34,8 +36,10 @@ class StockOperationsScreen extends StatefulWidget {
 
 enum _Tab { adjust, transfer, stocktake, history }
 
+const _kTabOrder = [_Tab.transfer, _Tab.adjust, _Tab.stocktake, _Tab.history];
+
 class _StockOperationsScreenState extends State<StockOperationsScreen> {
-  _Tab _tab = _Tab.adjust;
+  _Tab _tab = _Tab.transfer;
   late Future<_OpsData> _future;
   bool _busy = false;
 
@@ -96,14 +100,15 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
       await action();
       widget.onDataChanged?.call();
       _refresh();
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(success)));
-      }
+      if (mounted) await showResult(context, ok: true, title: success);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+        await showResult(
+          context,
+          ok: false,
+          title: 'Not posted',
+          detail: friendlyError(e),
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -114,62 +119,25 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
+      appBar: const AppTopBar(
+        title: 'Stock operations',
+        backTooltip: 'Back to Inventory',
+      ),
       body: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 16, 20, 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Back to Inventory',
-                    icon: const Icon(CupertinoIcons.back),
-                    color: AppDesign.textHi,
-                    onPressed: () => Navigator.of(context).maybePop(),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Stock operations',
-                          style: TextStyle(
-                            color: AppDesign.textHi,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.4,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Adjustments, transfers, counts and history',
-                          style: TextStyle(
-                            color: AppDesign.textLo,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // Scrolls sideways on a narrow phone instead of running past
-            // the screen edge.
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            AppPillBar(
+              key: const ValueKey('stock_ops_tabs'),
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: [
-                  for (final (tab, label) in const [
-                    (_Tab.adjust, 'Adjust'),
-                    (_Tab.transfer, 'Transfer'),
-                    (_Tab.stocktake, 'Stocktake'),
-                    (_Tab.history, 'History'),
-                  ]) ...[_tabChip(tab, label), const SizedBox(width: 8)],
-                ],
-              ),
+              items: const [
+                AppPillItem('Transfer'),
+                AppPillItem('Adjust'),
+                AppPillItem('Stocktake'),
+                AppPillItem('History'),
+              ],
+              selectedIndex: _kTabOrder.indexOf(_tab),
+              onSelect: (i) => setState(() => _tab = _kTabOrder[i]),
             ),
             const SizedBox(height: 12),
             Expanded(
@@ -184,7 +152,7 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
                       child: Padding(
                         padding: const EdgeInsets.all(24),
                         child: Text(
-                          '${snapshot.error}',
+                          friendlyError(snapshot.error!),
                           textAlign: TextAlign.center,
                           style: TextStyle(color: AppDesign.danger),
                         ),
@@ -262,33 +230,6 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _tabChip(_Tab tab, String label) {
-    final selected = _tab == tab;
-    return Pressable(
-      onTap: () => setState(() => _tab = tab),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-          color: selected
-              ? AppDesign.accent.withValues(alpha: 0.15)
-              : AppDesign.cardSoft,
-          border: Border.all(
-            color: selected ? AppDesign.accent : AppDesign.stroke,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? AppDesign.accent : AppDesign.textLo,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
         ),
       ),
     );
@@ -543,133 +484,142 @@ class _AdjustTabState extends State<_AdjustTab> {
     final preview = _preview();
     final onHand = _onHandNow;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: [
-        _FieldLabel('Store'),
-        AppDropdownField<String>(
-          value: _storeId,
-          hint: 'Select store',
-          searchable: true,
-          searchHint: 'Search stores…',
-          options: [
-            for (final s in widget.data.stores)
-              AnchoredOption(value: s.id, title: s.name),
-          ],
-          onChanged: (v) => setState(() {
-            _storeId = v;
-            _productId = null;
-            _unitIndex = null;
-          }),
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel('Product'),
-        AppDropdownField<String>(
-          value: _productId,
-          hint: _storeId == null
-              ? 'Select store first'
-              : 'Select product',
-          enabled: _storeId != null,
-          searchable: true,
-          searchHint: 'Search products…',
-          options: [
-            for (final i in _products)
-              AnchoredOption(
-                value: i.product.id,
-                title: i.product.name,
-                subtitle: _storeId == null
-                    ? null
-                    : _onHandSubtitle(_storeId!, i.product.id),
-              ),
-          ],
-          onChanged: (v) => setState(() {
-            _productId = v;
-            _unitIndex = null;
-          }),
-        ),
-        if (onHand != null || preview != null) ...[
-          const SizedBox(height: 10),
-          _stockPreview(onHand, preview),
-        ],
-        const SizedBox(height: 14),
-        _FieldLabel('Direction'),
-        Row(
-          children: [
-            Expanded(
-              child: _directionChip(true, 'Increase', CupertinoIcons.add),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _directionChip(false, 'Decrease', CupertinoIcons.minus),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel(
-          'Quantity${_entryUnitSuffix(_product, _entryUnitIndex(_product, _unitIndex))}',
-        ),
-        TextField(
-          controller: _qty,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: _inputDecoration('e.g. 2.5'),
-        ),
-        _unitPicker(
-          product: _product,
-          unitIndex: _entryUnitIndex(_product, _unitIndex),
-          onSelected: (v) => setState(() => _unitIndex = v),
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel('Reason *'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            for (final preset in _reasonPresets)
-              Pressable(
-                onTap: () => setState(() {
-                  _reason.text = preset == 'Other' ? '' : preset;
+        KitCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const KitLabel('Store'),
+              KitSelect<String>(
+                value: _storeId,
+                hint: 'Select store',
+                options: [
+                  for (final s in widget.data.stores) KitOption(s.id, s.name),
+                ],
+                onChanged: (v) => setState(() {
+                  _storeId = v;
+                  _productId = null;
+                  _unitIndex = null;
                 }),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 7,
+              ),
+              const SizedBox(height: 14),
+              const KitLabel('Product'),
+              KitSelect<String>(
+                value: _productId,
+                hint: _storeId == null
+                    ? 'Select store first'
+                    : 'Select product',
+                options: [
+                  for (final i in _products)
+                    KitOption(
+                      i.product.id,
+                      i.product.name,
+                      sub: _storeId == null
+                          ? null
+                          : _onHandSubtitle(_storeId!, i.product.id),
+                    ),
+                ],
+                onChanged: _storeId == null
+                    ? null
+                    : (v) => setState(() {
+                        _productId = v;
+                        _unitIndex = null;
+                      }),
+              ),
+              if (onHand != null || preview != null) ...[
+                const SizedBox(height: 10),
+                _stockPreview(onHand, preview),
+              ],
+              const SizedBox(height: 14),
+              const KitLabel('Direction'),
+              Row(
+                children: [
+                  Expanded(
+                    child: _directionChip(true, 'Increase', CupertinoIcons.add),
                   ),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-                    color: AppDesign.cardSoft,
-                    border: Border.all(color: AppDesign.stroke),
-                  ),
-                  child: Text(
-                    preset,
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _directionChip(
+                      false,
+                      'Decrease',
+                      CupertinoIcons.minus,
                     ),
                   ),
-                ),
+                ],
               ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _reason,
-          decoration: _inputDecoration('Why is stock changing?'),
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel('Notes'),
-        TextField(controller: _notes, decoration: _inputDecoration('Optional')),
-        if (_error != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            _error!,
-            style: TextStyle(color: AppDesign.danger, fontSize: 13),
+              const SizedBox(height: 14),
+              KitLabel(
+                'Quantity${_entryUnitSuffix(_product, _entryUnitIndex(_product, _unitIndex))}',
+              ),
+              KitTextField(
+                controller: _qty,
+                hint: 'e.g. 2.5',
+                numeric: true,
+              ),
+              _unitPicker(
+                product: _product,
+                unitIndex: _entryUnitIndex(_product, _unitIndex),
+                onSelected: (v) => setState(() => _unitIndex = v),
+              ),
+              const SizedBox(height: 14),
+              const KitLabel('Reason *'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final preset in _reasonPresets)
+                    Pressable(
+                      onTap: () => setState(() {
+                        _reason.text = preset == 'Other' ? '' : preset;
+                      }),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                            AppDesign.radiusPill,
+                          ),
+                          color: AppDesign.cardSoft,
+                          border: Border.all(color: AppDesign.stroke),
+                        ),
+                        child: Text(
+                          preset,
+                          style: TextStyle(
+                            color: AppDesign.textLo,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              KitTextField(
+                controller: _reason,
+                hint: 'Why is stock changing?',
+              ),
+              const SizedBox(height: 14),
+              const KitLabel('Notes'),
+              KitTextField(controller: _notes, hint: 'Optional'),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: TextStyle(color: AppDesign.danger, fontSize: 13),
+                ),
+              ],
+              const SizedBox(height: 18),
+              BusyButton(
+                label: 'Post',
+                big: true,
+                onPressed: _submit,
+              ),
+            ],
           ),
-        ],
-        const SizedBox(height: 18),
-        GlowButton(
-          label: 'Post adjustment',
-          height: 46,
-          onPressed: widget.busy ? null : _submit,
         ),
       ],
     );
@@ -849,148 +799,142 @@ class _TransferTabState extends State<_TransferTab> {
         ? null
         : widget.onHand(_from!, _product!);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: [
-        _FieldLabel('From store'),
-        AppDropdownField<String>(
-          value: _from,
-          hint: 'Select source',
-          searchable: true,
-          searchHint: 'Search stores…',
-          options: [
-            for (final s in widget.data.stores)
-              AnchoredOption(value: s.id, title: s.name),
-          ],
-          onChanged: (v) => setState(() {
-            _from = v;
-            _product = null;
-            _unitIndex = null;
-            // A destination equal to the new source is no longer selectable.
-            if (_to == v) _to = null;
-          }),
-        ),
-        const SizedBox(height: 6),
-        Align(
-          alignment: Alignment.centerRight,
-          child: Pressable(
-            onTap: _from != null &&
-                    _to != null &&
-                    widget.data.stores.length > 1
-                ? () => setState(() {
-                    final tmp = _from;
-                    _from = _to;
-                    _to = tmp;
-                    _product = null;
-                    _unitIndex = null;
-                  })
-                : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 8,
-                vertical: 4,
+        KitCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const KitLabel('From store'),
+              KitSelect<String>(
+                value: _from,
+                hint: 'Select source',
+                options: [
+                  for (final s in widget.data.stores) KitOption(s.id, s.name),
+                ],
+                onChanged: (v) => setState(() {
+                  _from = v;
+                  _product = null;
+                  _unitIndex = null;
+                  // A destination equal to the new source is no longer
+                  // selectable.
+                  if (_to == v) _to = null;
+                }),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.swap_horiz,
-                    size: 14,
-                    color: AppDesign.textLo,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    'Swap',
-                    style: TextStyle(
-                      color: AppDesign.textLo,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Pressable(
+                  onTap:
+                      _from != null &&
+                          _to != null &&
+                          widget.data.stores.length > 1
+                      ? () => setState(() {
+                          final tmp = _from;
+                          _from = _to;
+                          _to = tmp;
+                          _product = null;
+                          _unitIndex = null;
+                        })
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.swap_horiz, size: 14, color: AppDesign.textLo),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Swap',
+                          style: TextStyle(
+                            color: AppDesign.textLo,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              const KitLabel('To store'),
+              KitSelect<String>(
+                value: _to,
+                hint: 'Select destination',
+                options: [
+                  // The destination can never equal the source.
+                  for (final s in widget.data.stores)
+                    if (s.id != _from) KitOption(s.id, s.name),
                 ],
+                onChanged: (v) => setState(() => _to = v),
               ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 2),
-        _FieldLabel('To store'),
-        AppDropdownField<String>(
-          value: _to,
-          hint: 'Select destination',
-          searchable: true,
-          searchHint: 'Search stores…',
-          options: [
-            // The destination can never equal the source — offering it
-            // would only produce a guaranteed validation error.
-            for (final s in widget.data.stores)
-              if (s.id != _from)
-                AnchoredOption(value: s.id, title: s.name),
-          ],
-          onChanged: (v) => setState(() => _to = v),
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel('Product'),
-        AppDropdownField<String>(
-          value: _product,
-          hint: _from == null
-              ? 'Select source first'
-              : 'Select product',
-          enabled: _from != null,
-          searchable: true,
-          searchHint: 'Search products…',
-          options: [
-            for (final i in _stockedAtSource)
-              AnchoredOption(
-                value: i.product.id,
-                title: i.product.name,
-                subtitle:
-                    'On hand ${_stockText(widget.data, i.product.id, widget.onHand(_from!, i.product.id) ?? 0)}',
+              const SizedBox(height: 14),
+              const KitLabel('Product'),
+              KitSelect<String>(
+                value: _product,
+                hint: _from == null
+                    ? 'Select source first'
+                    : 'Select product',
+                options: [
+                  for (final i in _stockedAtSource)
+                    KitOption(
+                      i.product.id,
+                      i.product.name,
+                      sub:
+                          'On hand ${_stockText(widget.data, i.product.id, widget.onHand(_from!, i.product.id) ?? 0)}',
+                    ),
+                ],
+                onChanged: _from == null
+                    ? null
+                    : (v) => setState(() {
+                        _product = v;
+                        _unitIndex = null;
+                      }),
               ),
-          ],
-          onChanged: (v) => setState(() {
-            _product = v;
-            _unitIndex = null;
-          }),
-        ),
-        if (available != null) ...[
-          const SizedBox(height: 10),
-          Text(
-            'Available at source: '
-            '${_stockText(widget.data, _product, available)}',
-            style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+              if (available != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Available at source: '
+                  '${_stockText(widget.data, _product, available)}',
+                  style: TextStyle(color: AppDesign.textLo, fontSize: 13),
+                ),
+              ],
+              const SizedBox(height: 14),
+              KitLabel(
+                'Quantity${_entryUnitSuffix(_selectedProduct, _entryUnitIndex(_selectedProduct, _unitIndex))}',
+              ),
+              KitTextField(
+                controller: _qty,
+                hint: 'e.g. 2.5',
+                numeric: true,
+              ),
+              _unitPicker(
+                product: _selectedProduct,
+                unitIndex: _entryUnitIndex(_selectedProduct, _unitIndex),
+                onSelected: (v) => setState(() => _unitIndex = v),
+              ),
+              const SizedBox(height: 14),
+              const KitLabel('Reason'),
+              KitTextField(controller: _reason, hint: 'Optional'),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: TextStyle(color: AppDesign.danger, fontSize: 13),
+                ),
+              ],
+              const SizedBox(height: 18),
+              BusyButton(
+                label: 'Post',
+                big: true,
+                onPressed: _submit,
+              ),
+            ],
           ),
-        ],
-        const SizedBox(height: 14),
-        _FieldLabel(
-          'Quantity${_entryUnitSuffix(_selectedProduct, _entryUnitIndex(_selectedProduct, _unitIndex))}',
-        ),
-        TextField(
-          controller: _qty,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: _inputDecoration('e.g. 2.5'),
-        ),
-        _unitPicker(
-          product: _selectedProduct,
-          unitIndex: _entryUnitIndex(_selectedProduct, _unitIndex),
-          onSelected: (v) => setState(() => _unitIndex = v),
-        ),
-        const SizedBox(height: 14),
-        _FieldLabel('Reason'),
-        TextField(
-          controller: _reason,
-          decoration: _inputDecoration('Optional'),
-        ),
-        if (_error != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            _error!,
-            style: TextStyle(color: AppDesign.danger, fontSize: 13),
-          ),
-        ],
-        const SizedBox(height: 18),
-        GlowButton(
-          label: 'Post transfer',
-          height: 46,
-          onPressed: widget.busy ? null : _submit,
         ),
       ],
     );
@@ -1137,12 +1081,11 @@ class _StocktakeTabState extends State<_StocktakeTab> {
           _draft = op;
           _counts.clear();
         });
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Stocktake started.')));
+        await showResult(context, ok: true, title: 'Stocktake started');
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = '$e');
+        setState(() => _error = friendlyError(e));
       }
     }
   }
@@ -1157,12 +1100,11 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       await _loadDrafts();
       if (mounted) {
         setState(() => _draft = null);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Stocktake posted.')));
+        await showResult(context, ok: true, title: 'Stocktake posted');
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = '$e');
+        setState(() => _error = friendlyError(e));
       }
     }
   }
@@ -1177,7 +1119,7 @@ class _StocktakeTabState extends State<_StocktakeTab> {
       await _loadDrafts();
       if (mounted && _draft?.id == op.id) setState(() => _draft = null);
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = friendlyError(e));
     }
   }
 
@@ -1628,8 +1570,12 @@ class _HistoryTabState extends State<_HistoryTab> {
     } catch (e) {
       if (mounted) {
         setState(() => _loadingMore = false);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+        await showResult(
+          context,
+          ok: false,
+          title: 'Something went wrong',
+          detail: friendlyError(e),
+        );
       }
     }
   }
@@ -1675,8 +1621,12 @@ class _HistoryTabState extends State<_HistoryTab> {
       _reload();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+        await showResult(
+          context,
+          ok: false,
+          title: 'Something went wrong',
+          detail: friendlyError(e),
+        );
       }
     }
   }
@@ -1982,7 +1932,7 @@ class _HistoryTabState extends State<_HistoryTab> {
               _kindLabel(m.kind),
               widget.storeName(m.storeId),
               if (m.saleId != null)
-                m.partnerName ?? 'Walk-in customer',
+                m.partnerName ?? 'Berari',
               _stockText(widget.data, m.productId, m.quantityMilliunits),
               '${when.day}/${when.month}/${when.year} '
                   '${when.hour.toString().padLeft(2, '0')}:'

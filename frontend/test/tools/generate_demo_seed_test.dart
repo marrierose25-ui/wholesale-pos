@@ -3,6 +3,8 @@
 // Run from `frontend/`:
 //   flutter test test/tools/generate_demo_seed_test.dart
 //
+// Refresh the demo seed with UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart (do this whenever schemaVersion changes).
+// PowerShell: $env:UPDATE_DEMO_SEED="1"; flutter test test/tools/generate_demo_seed_test.dart; Remove-Item Env:UPDATE_DEMO_SEED
 // The script builds a throwaway SQLite database at schema version
 // [LocalDatabase.schemaVersion] using the real repositories — so every stock
 // movement, receipt projection, shift total and audit row is produced by the
@@ -11,7 +13,7 @@
 // `DataImporter.importFromJson` accepts). Restoring it on a fresh demo
 // install reproduces the whole dataset: owner + cashier logins, stores,
 // products, stock, suppliers, purchase orders, receipts, direct purchases,
-// stock operations, finance records, picklists, shifts and sales history.
+// stock operations, picklists, shifts and sales history.
 //
 // Demo credentials (the backup carries no password hashes; see
 // DataExporter): the restoring owner keeps the password they typed during
@@ -46,16 +48,32 @@ class _FakePathProvider extends PathProviderPlatform {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
-    'generates docs/demo/demo_seed.json',
+    'builds and validates the demo seed backup',
     timeout: const Timeout(Duration(minutes: 5)),
     () async {
       PathProviderPlatform.instance = _FakePathProvider(
         Directory.systemTemp.path,
       );
-      final docsDir = p.join(Directory.current.path, '..', 'docs', 'demo');
-      await Directory(docsDir).create(recursive: true);
-      final outPath = p.join(docsDir, 'demo_seed.json');
       final stamp = DateTime.now().millisecondsSinceEpoch;
+      // Plain test runs write to a temp file so the suite never dirties the
+      // tree; UPDATE_DEMO_SEED=1 is the explicit refresh path.
+      final updateSeed = Platform.environment['UPDATE_DEMO_SEED'] == '1';
+      final String outPath;
+      if (updateSeed) {
+        final docsDir = p.join(
+          Directory.current.path,
+          '..',
+          'docs',
+          'demo',
+        );
+        await Directory(docsDir).create(recursive: true);
+        outPath = p.join(docsDir, 'demo_seed.json');
+      } else {
+        outPath = p.join(
+          Directory.systemTemp.path,
+          'wholesale_pos_demo_seed_$stamp.json',
+        );
+      }
       final dbPath = p.join(
         Directory.systemTemp.path,
         'wholesale_pos_demo_seed_$stamp.db',
@@ -82,7 +100,6 @@ void main() {
         );
         expect(await db.query('purchase_orders'), isNotEmpty);
         expect(await db.query('direct_purchases'), isNotEmpty);
-        expect(await db.query('finance_entries'), isNotEmpty);
         expect(await db.query('picklists'), isNotEmpty);
 
         // Round-trip: restore onto a fresh install whose owner id differs
@@ -146,7 +163,6 @@ Future<String> _seed(Database db) async {
   final directPurchases = SqfliteDirectPurchaseRepository(db);
   final shifts = SqfliteShiftRepository(db);
   final sales = SqfliteSaleRepository(db);
-  final finance = SqfliteFinanceRepository(db);
   final picklists = SqflitePicklistRepository(db);
 
   // --- Accounts -------------------------------------------------------------
@@ -516,59 +532,6 @@ Future<String> _seed(Database db) async {
     },
   );
   await stockOps.confirmStocktake(operationId: take.id, userId: owner.id);
-
-  // --- Finance (people + entries across the demo week) -----------------------
-  final personA = await finance.createCategory(
-    ownerId: owner.id,
-    name: 'Aba Resources Ltd',
-  );
-  final personB = await finance.createCategory(
-    ownerId: owner.id,
-    name: 'Transport - Daily Haulage',
-  );
-  final personC = await finance.createCategory(
-    ownerId: owner.id,
-    name: 'Shop Utilities',
-  );
-  Future<void> entry(
-    String categoryId,
-    String source,
-    int amount,
-    int daysAgo, {
-    String? description,
-    String? paymentMethod,
-    bool complete = true,
-  }) async {
-    final e = await finance.addEntry(
-      ownerId: owner.id,
-      categoryId: categoryId,
-      source: source,
-      amountMinorUnits: amount,
-      description: description,
-      entryDate: DateTime.now().subtract(Duration(days: daysAgo)),
-      paymentMethod: paymentMethod,
-    );
-    if (complete) {
-      await finance.markCompleted(ownerId: owner.id, entryId: e.id);
-    }
-  }
-
-  await entry(personA.id, 'GTBank Current', 1850000,
-      6, description: 'PO-B settlement — detergent & sugar',
-      paymentMethod: 'BANK');
-  await entry(personB.id, 'Cash', 45000, 6,
-      description: 'Lagos-Ibadan haulage, 2 trips');
-  await entry(personC.id, 'Eko Electric', 120000, 5,
-      description: 'Prepaid meter top-up');
-  await entry(personB.id, 'Cash', 38000, 4,
-      description: 'Branch store supply run');
-  await entry(personC.id, 'GTBank Current', 25000, 3,
-      description: 'Shop phone + data', paymentMethod: 'BANK');
-  await entry(personA.id, 'Cash', 620000, 2,
-      description: 'Partial payment — PO-A balance');
-  // One pending entry so the finance screen shows both states.
-  await entry(personB.id, 'Cash', 52000, 1,
-      description: 'Pending — fuel for generator', complete: false);
 
   // --- Warehouse picklists ---------------------------------------------------
   await picklists.addCustomer(

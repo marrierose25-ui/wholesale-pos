@@ -13,7 +13,6 @@ Deno.test("pos-api entry point dispatches through domain modules", () => {
   for (
     const domain of [
       "catalog",
-      "finance",
       "register",
       "reporting",
       "sales",
@@ -44,7 +43,6 @@ Deno.test("pos-api entry point has no inline monolithic handler", () => {
     const fn of [
       "async function insertSale(",
       "async function createPicklist(",
-      "async function financeAddEntry(",
       "async function deletePicklistItem(",
       "async function listProducts(",
       "async function createUser(",

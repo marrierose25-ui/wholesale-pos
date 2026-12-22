@@ -15,6 +15,12 @@ abstract class InventoryRepository {
   /// constraint as well as this check.
   Future<void> createStore(String name);
 
+  /// Renames a live store. The name is trimmed; empty and duplicate names
+  /// (case-insensitive, excluding the store itself) are rejected. Every write
+  /// is offline-first: the local repository commits and enqueues sync in the
+  /// same transaction; the cloud repository calls pos-api `rename_store`.
+  Future<void> renameStore(String id, String name);
+
   /// Explicitly enables or disables ordinary direct POS stock deduction for a
   /// live store. This is an inventory-management capability, not a POS lookup
   /// permission. Existing stores default to disabled until an authorized owner

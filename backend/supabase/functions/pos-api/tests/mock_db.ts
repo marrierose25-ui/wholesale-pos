@@ -561,53 +561,6 @@ const DEFAULT_RPC: Record<string, RpcHandler> = {
     });
     return { id };
   },
-  pos_complete_finance: (p, db) => {
-    const e = db.table("pos_finance_entries").find((r) =>
-      r.customer_id === p.p_customer && r.id === p.p_entry_id
-    );
-    if (!e || e.status !== "PENDING") {
-      return { __error: "Entry is not pending." };
-    }
-    e.status = "COMPLETED";
-    e.completed_by = p.p_user;
-    return null;
-  },
-  pos_delete_finance_entry: (p, db) => {
-    const e = db.table("pos_finance_entries").find((r) =>
-      r.customer_id === p.p_customer && r.id === p.p_entry_id
-    );
-    if (!e) return { __error: "Entry not found." };
-    e.status = "DELETED";
-    return null;
-  },
-  pos_delete_finance_category: (p, db) => {
-    const c = db.table("pos_finance_categories").find((r) =>
-      r.customer_id === p.p_customer && r.id === p.p_id
-    );
-    if (!c || !c.deleted_at) return { __error: "Person not found." };
-    for (const e of db.table("pos_finance_entries")) {
-      if (e.category_id === c.id) e.status = "DELETED";
-    }
-    db.replaceTable(
-      "pos_finance_categories",
-      db.table("pos_finance_categories").filter((r) => r !== c),
-    );
-    return null;
-  },
-  pos_finance_person_totals: (p, db) => {
-    let pending = 0;
-    let completed = 0;
-    for (const e of db.table("pos_finance_entries")) {
-      if (e.customer_id !== p.p_customer || e.category_id !== p.p_category_id) {
-        continue;
-      }
-      if (e.status === "PENDING") pending += Number(e.amount_minor_units ?? 0);
-      if (e.status === "COMPLETED") {
-        completed += Number(e.amount_minor_units ?? 0);
-      }
-    }
-    return { pending_total: pending, completed_total: completed };
-  },
 };
 
 export class MockDb {

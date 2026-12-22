@@ -1,5 +1,4 @@
 import 'package:pos_core/catalog.dart' as catalog;
-import 'package:pos_core/finance.dart' as finance;
 import 'package:pos_core/register.dart' as register;
 import 'package:pos_core/sales.dart' as sales;
 import 'package:pos_core/users.dart' as users;
@@ -20,10 +19,6 @@ void main() {
     expect(register.CashMovement, isA<Type>());
   });
 
-  test('finance.dart exports the finance entities', () {
-    expect(finance.FinanceCategory, isA<Type>());
-    expect(finance.FinanceEntry, isA<Type>());
-  });
 
   test('warehouse.dart exports the warehouse entities', () {
     expect(warehouse.Picklist, isA<Type>());

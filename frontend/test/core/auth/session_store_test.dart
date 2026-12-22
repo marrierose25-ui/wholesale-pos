@@ -45,15 +45,30 @@ void main() {
     await store.save(expired);
 
     expect(await store.load(), isNull);
-    // The stale row is removed so it can never be resurrected.
-    expect(await db.query('settings'), isEmpty);
+    // The stale row is removed so it can never be resurrected. (Other
+    // seeded keys like profit_tracking_started_at may remain.)
+    expect(
+      await db.query(
+        'settings',
+        where: 'key = ?',
+        whereArgs: ['auth_session'],
+      ),
+      isEmpty,
+    );
   });
 
   test('a tampered record is treated as no session and cleared', () async {
     await db.insert('settings', {'key': 'auth_session', 'value': 'not-json{'});
 
     expect(await store.load(), isNull);
-    expect(await db.query('settings'), isEmpty);
+    expect(
+      await db.query(
+        'settings',
+        where: 'key = ?',
+        whereArgs: ['auth_session'],
+      ),
+      isEmpty,
+    );
   });
 
   test('clear removes the stored session', () async {

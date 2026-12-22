@@ -28,6 +28,14 @@ class PicklistItem {
   /// `unitPriceMinorUnits * requestedQty`, computed on the create form and
   /// stored so the directory / detail can show a line value without recomputing.
   final int lineTotalMinorUnits;
+
+  /// Exact smallest-unit milliunits this line represents for a collect-later
+  /// pickup. Null for ordinary warehouse lists.
+  final int? pickupMilliunits;
+
+  /// Warehouse store the collect-later goods are sent to (for the stock
+  /// transfer on tick when the sale was from a counter store).
+  final String? pickupStoreId;
   final DateTime updatedAt;
 
   PicklistItem({
@@ -40,6 +48,8 @@ class PicklistItem {
     this.unit,
     this.unitPriceMinorUnits = 0,
     this.lineTotalMinorUnits = 0,
+    this.pickupMilliunits,
+    this.pickupStoreId,
   });
 
   /// True once the worker has taken everything the line asked for.
@@ -58,6 +68,8 @@ class PicklistItem {
     String? unit,
     int? unitPriceMinorUnits,
     int? lineTotalMinorUnits,
+    int? pickupMilliunits,
+    String? pickupStoreId,
     DateTime? updatedAt,
   }) {
     return PicklistItem(
@@ -70,6 +82,8 @@ class PicklistItem {
       unit: unit ?? this.unit,
       unitPriceMinorUnits: unitPriceMinorUnits ?? this.unitPriceMinorUnits,
       lineTotalMinorUnits: lineTotalMinorUnits ?? this.lineTotalMinorUnits,
+      pickupMilliunits: pickupMilliunits ?? this.pickupMilliunits,
+      pickupStoreId: pickupStoreId ?? this.pickupStoreId,
     );
   }
 
@@ -83,6 +97,8 @@ class PicklistItem {
       'unit': unit,
       'unit_price_minor_units': unitPriceMinorUnits,
       'line_total_minor_units': lineTotalMinorUnits,
+      'pickup_milliunits': pickupMilliunits,
+      'pickup_store_id': pickupStoreId,
       'updated_at': updatedAt.toIso8601String(),
     };
   }
@@ -99,6 +115,8 @@ class PicklistItem {
           (map['unit_price_minor_units'] as num?)?.toInt() ?? 0,
       lineTotalMinorUnits:
           (map['line_total_minor_units'] as num?)?.toInt() ?? 0,
+      pickupMilliunits: (map['pickup_milliunits'] as num?)?.toInt(),
+      pickupStoreId: map['pickup_store_id'] as String?,
       updatedAt: DateTime.parse(map['updated_at'] as String),
     );
   }
