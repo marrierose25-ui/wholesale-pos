@@ -1866,6 +1866,7 @@ texts were compared as strings), hidden before by the Nairobi time zone.
 - `flutter test` (whole suite, without `sync_matrix_live_test.dart`, TZ Africa/Nairobi): 1682 passed, 1 skipped, 0 failed; the time, repository, sync and purchase tests also with TZ UTC (564 passed)
 - `dart test` in `pos_core`: 92 passed
 - `run_sql_suites.sh` (local PostgreSQL 17): 58 migrations replayed, 35 passed, 0 failed; `round5_test.sql` now edits, voids and re-prices sales and purchases
+- `deno test` over the functions: 171 passed, 0 failed; `deno check` and `deno fmt --check` clean
 - Faktur print and New purchase page looked at as rendered pictures
 
 **Known gap:** editing a normal sale does not change its automatic warehouse

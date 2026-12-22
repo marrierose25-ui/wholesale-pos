@@ -308,3 +308,49 @@ Deno.test("register reads accept the plain register tick as an alias", async () 
   assertEquals(res.status, 200);
   assertEquals(res.json.ok, true);
 });
+
+Deno.test("cancel_bulk_order_lines never turns a bad line list into cancel-all", async () => {
+  const captured: Record<string, unknown>[] = [];
+  const db = createMockDb(baseSeed(), {
+    pos_bulk_order_cancel_lines: (params) => {
+      captured.push(params);
+      return null;
+    },
+  });
+  const cancel = (lines?: unknown[]) =>
+    callAs(db, "cancel_bulk_order_lines", { order_id: "bo-1", lines }, {
+      id: OWNER_ID,
+      role: "OWNER",
+    });
+
+  for (
+    const bad of [
+      [],
+      [null],
+      [{ line_id: "l1", quantity_milliunits: "oops" }],
+      [{ line_id: "", quantity_milliunits: 1000 }],
+      [{ line_id: "l1", quantity_milliunits: 0 }],
+      [
+        { line_id: "l1", quantity_milliunits: 1000 },
+        { line_id: "l2", quantity_milliunits: -1 },
+      ],
+    ]
+  ) {
+    assertEquals((await cancel(bad)).status, 400);
+  }
+  assertEquals(captured.length, 0);
+
+  assertEquals(
+    (await cancel([
+      { line_id: "l1", quantity_milliunits: 1000 },
+      { line_id: "l2", quantity_milliunits: 0 },
+    ])).status,
+    200,
+  );
+  assertEquals(captured[0].p_lines, [
+    { line_id: "l1", quantity_milliunits: 1000 },
+  ]);
+  // No list at all is the whole-order cancel.
+  assertEquals((await cancel()).status, 200);
+  assertEquals(captured[1].p_lines, null);
+});

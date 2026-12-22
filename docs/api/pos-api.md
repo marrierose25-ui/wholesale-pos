@@ -174,7 +174,7 @@ check runs inside the RPC as well as at the gateway.
 | `take_bulk_order_line` | POST | BULK_ORDERS_TAKE (worker) | Tick released order line: append TAKE row, post `BULK_ORDER_TAKE` stock operation |
 | `untake_bulk_order_line` | POST | OWNER_ONLY | Untake line: append RETURN row, post cost-bearing `BULK_ORDER_RETURN` stock operation |
 | `pay_bulk_order` | POST | OWNER_ONLY | Record payment/refund split into items/workers parts; drawer nets CASH |
-| `cancel_bulk_order_lines` | POST | OWNER_ONLY | Cancel selected lines: increase `cancelled_milliunits`, refund paid portion |
+| `cancel_bulk_order_lines` | POST | OWNER_ONLY | Cancel selected lines: increase `cancelled_milliunits`, refund paid portion. Without `lines` the whole order is cancelled; an empty or invalid `lines` list is refused |
 | `bulk_orders_report` | POST | REPORTS | Revenue lines for a date range (checked orders count) |
 
 All bulk-order actions are thin wrappers over the `SECURITY DEFINER` RPCs in

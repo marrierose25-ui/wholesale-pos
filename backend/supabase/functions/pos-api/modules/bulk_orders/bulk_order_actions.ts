@@ -220,23 +220,32 @@ export async function cancelBulkOrderLines(db: any, ctx: Ctx, body: any) {
   if (!orderId) {
     return json({ ok: false, error: "Order id required." }, 400);
   }
-  const raw = Array.isArray(body?.lines) ? body.lines : null;
-  const lines = raw == null ? null : raw
-    .filter((line: any) => line != null && typeof line === "object")
-    .map((line: any) => ({
-      line_id: str(line.line_id),
-      quantity_milliunits: Number(line.quantity_milliunits),
-    }))
-    .filter((line: { line_id: string; quantity_milliunits: number }) =>
-      line.line_id && Number.isFinite(line.quantity_milliunits) &&
-      line.quantity_milliunits > 0
-    );
+  // No list cancels the whole order, so a list that is empty or holds a bad
+  // line must be refused, never passed on as "no list".
+  let lines: { line_id: string; quantity_milliunits: number }[] | null = null;
+  if (body?.lines != null) {
+    const raw: any[] = Array.isArray(body.lines) ? body.lines : [];
+    const all = raw.map((line: any) => ({
+      line_id: str(line?.line_id),
+      quantity_milliunits: Number(line?.quantity_milliunits),
+    }));
+    lines = all.filter((line) => line.quantity_milliunits > 0);
+    if (
+      lines.length === 0 ||
+      all.some((line) => !line.line_id || !(line.quantity_milliunits >= 0))
+    ) {
+      return json(
+        { ok: false, error: "Choose the items and quantities to cancel." },
+        400,
+      );
+    }
+  }
   const refundMethod = str(body?.refund_method).toUpperCase();
   const { error } = await db.rpc("pos_bulk_order_cancel_lines", {
     p_customer: ctx.customerId,
     p_actor: ctx.userId,
     p_order_id: orderId,
-    p_lines: lines == null || lines.length === 0 ? null : lines,
+    p_lines: lines,
     p_refund_method: refundMethod || null,
   });
   if (error) return rpcFailure(error.message);
