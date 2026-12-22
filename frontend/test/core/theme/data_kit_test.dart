@@ -123,7 +123,7 @@ void main() {
       controller.selectCustom(DateTime(2026, 1, 30), DateTime(2026, 2, 2));
       expect(notifications, 2);
       expect(controller.isCustom, isTrue);
-      expect(controller.label, contains('30/01'));
+      expect(controller.label, '30 Jan–2 Feb');
     });
   });
 

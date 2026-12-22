@@ -9,6 +9,7 @@ import '../../core/auth/features.dart';
 import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
+import '../../core/utils/plural.dart';
 import 'sales_by_day_screen.dart';
 
 import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
@@ -48,6 +49,9 @@ class DashboardScreen extends StatefulWidget {
   /// Lets the sale preview offer Edit items / Return items.
   final PosInventoryRepository? posInventoryRepository;
 
+  /// Round 5 C11: fakturs appear in Sales history.
+  final BulkOrderRepository? bulkOrders;
+
   const DashboardScreen({
     super.key,
     required this.saleRepository,
@@ -59,6 +63,7 @@ class DashboardScreen extends StatefulWidget {
     this.pickupRepository,
     this.onOpenPickups,
     this.posInventoryRepository,
+    this.bulkOrders,
   });
 
   @override
@@ -317,6 +322,7 @@ class DashboardScreenState extends State<DashboardScreen>
           pickupRepository: widget.pickupRepository,
           creditRepository: widget.creditRepository,
           inventoryRepository: widget.posInventoryRepository,
+          bulkOrders: widget.bulkOrders,
           onSaleVoided: () => loadDashboard(silent: true),
         ),
       ),
@@ -343,6 +349,7 @@ class DashboardScreenState extends State<DashboardScreen>
             creditRepository: widget.creditRepository,
             pickupRepository: widget.pickupRepository,
             inventoryRepository: widget.posInventoryRepository,
+            bulkOrders: widget.bulkOrders,
             day: day,
             sales: sales,
             onVoided: () => loadDashboard(silent: true),
@@ -401,7 +408,7 @@ class DashboardScreenState extends State<DashboardScreen>
             value: formatMoney(revenue),
             caption:
                 _changeCaption(revenue, 'revenue') ??
-                '${_stats['sales_count'] ?? 0} sales',
+                plural((_stats['sales_count'] as num?)?.toInt() ?? 0, 'sale'),
             tone: StatusTone.green,
           ),
         ),

@@ -5,7 +5,6 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../core/credit/customer_balances.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/pickers/pickers.dart';
 import '../../core/printing/print_actions.dart';
@@ -15,13 +14,14 @@ import '../../core/take/take_widgets.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
+import 'bulk_orders_screen.dart';
 
-/// Bulk order editor / detail (Round 3, D2, mockup 03).
+/// Faktur editor / detail (Round 5 D5/D6, mockups 05/06).
 ///
-/// Item-first table picked like POS (no workers' price column, no tick
-/// column), a required saved customer and a required store the owner picks,
-/// the totals card with the workers' price breakdown, and the "Order steps"
-/// stepper: Created → Check → Paid → Release → Workers take → Finished.
+/// Create: fixed customer, a required store, empty quantities, read-only
+/// prices, and the totals card with the workers' price and previous balance.
+/// Detail: item statuses, line menu, Mark paid, Release, and the steps
+/// Created → Released → Loading → Finished. The store is fixed once created.
 class BulkOrderEditorScreen extends StatefulWidget {
   final BulkOrderRepository repository;
   final CreditRepository? creditRepository;
@@ -108,7 +108,8 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   static const _uuid = Uuid();
 
   BulkOrder? _order;
-  int? _remaining;
+  List<BulkOrder> _customerOrders = const [];
+  String _cityName = '';
   final List<_LineEdit> _lines = [];
   final FocusNode _searchFocus = FocusNode();
   PosCustomer? _customer;
@@ -122,7 +123,6 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
 
   bool get _isOwner => widget.currentUser.role == 'OWNER';
   bool get _canEnter => _isOwner || widget.currentUser.can('bulk_orders');
-  bool get _canTake => _isOwner || widget.currentUser.can('bulk_orders_take');
 
   bool get _anythingTaken {
     final o = _order;
@@ -132,14 +132,14 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     );
   }
 
-  /// Creator edits while unchecked; after CHECK only the owner edits.
+  /// M10: create and edit before release = owner or cashier with
+  /// 'bulk_orders'; edit after release = owner.
   bool get _canEdit {
     final o = _order;
     if (o == null) return _canEnter;
     if (!o.isOpen) return false;
-    if (_isOwner) return true;
-    if (o.createdBy != widget.currentUser.id) return false;
-    return !o.isChecked;
+    if (o.isReleased) return _isOwner;
+    return _canEnter;
   }
 
   @override
@@ -183,23 +183,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         }
         _store = _stores.where((s) => s.id == fresh.storeId).firstOrNull;
         await _loadCustomerPrices(fresh.customerId);
-        if (credit != null && !fresh.isCancelled) {
-          try {
-            final map = await CustomerBalances(
-              credit: credit,
-              bulkOrders: widget.repository,
-              userId: widget.currentUser.id,
-            ).remainingByDocument(fresh.customerId);
-            _remaining = map[fresh.id];
-          } catch (_) {
-            _remaining = null;
-          }
-        }
+        await _loadCustomerOrders(fresh.customerId);
+        await _loadCityName(fresh.customerId);
         await _hydrateLines(fresh);
       } else {
         _customer = widget.customer;
         if (_customer != null) {
           await _loadCustomerPrices(_customer!.id);
+          await _loadCustomerOrders(_customer!.id);
+          await _loadCityName(_customer!.id);
         }
       }
     } catch (e) {
@@ -215,6 +207,32 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       _customerPrices = prices;
     } catch (_) {
       _customerPrices = const {};
+    }
+  }
+
+  Future<void> _loadCustomerOrders(String customerId) async {
+    try {
+      final all = await widget.repository.list();
+      _customerOrders = [
+        for (final o in all)
+          if (o.customerId == customerId) o,
+      ];
+    } catch (_) {
+      _customerOrders = const [];
+    }
+  }
+
+  Future<void> _loadCityName(String customerId) async {
+    try {
+      final cities = await widget.repository.listCities();
+      final onList = await widget.repository.listBulkCustomers();
+      final b = onList.where((x) => x.customer.id == customerId).firstOrNull;
+      final city = b?.cityId == null
+          ? null
+          : cities.where((c) => c.id == b!.cityId).firstOrNull;
+      _cityName = city?.name ?? '';
+    } catch (_) {
+      _cityName = '';
     }
   }
 
@@ -413,13 +431,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
 
   String? get _saveProblem {
     if (_customer == null) return 'Pick a saved customer.';
-    if (_store == null) return 'Pick the store the goods leave from.';
+    if (_store == null) return 'Choose a store first.';
     final live = _lines.where((e) => e.product != null || e.original != null);
     if (live.isEmpty) return 'Add at least one item.';
     for (final e in live) {
-      if (e.quantityMilli <= 0) return 'Every item needs a quantity above 0.';
-      if (MoneyUtils.stringToMinorUnits(e.price.text.trim()) == null) {
-        return 'Enter a price for ${e.name}.';
+      if (e.quantityMilli <= 0) return 'Enter a quantity for ${e.name}.';
+      if (_lineOverStock(e)) {
+        final product = e.product!;
+        return 'Only ${product.formatStockBreakdown(e.onHandMilli!)} '
+            'in ${_store?.name ?? ''}';
       }
       final original = e.original;
       if (original != null && _order != null) {
@@ -437,7 +457,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   Future<void> _save({String? refundMethod}) async {
     final order = _draftOrder();
     final isNew = _order == null;
-    if (_isOwner && refundMethod == null) {
+    // D5: prices are fixed on create; the below-cost confirm only applies
+    // when the owner changes a price on an existing faktur (D6).
+    if (!isNew && _isOwner && refundMethod == null) {
       final belowCost = <String>[];
       for (final e in _lines) {
         final product = e.product;
@@ -479,25 +501,46 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       await showResult(
         context,
         ok: false,
-        title: isNew ? 'Bulk order not saved' : 'Changes not saved',
+        title: isNew ? 'Faktur not saved' : 'Changes not saved',
         detail: msg,
       );
       return;
     }
     if (!mounted) return;
-    await showResult(
-      context,
-      ok: true,
-      title: isNew ? 'Bulk order saved' : 'Changes saved',
-      detail:
-          '${_customer?.name ?? ''} · '
-          '${MoneyUtils.formatBr(_itemsTotal + _workersTotal)}',
-    );
-    if (!mounted) return;
     if (isNew) {
-      Navigator.of(context).pop(true);
+      try {
+        final fresh = await widget.repository.get(order.id);
+        await _loadCustomerOrders(fresh.customerId);
+        await _hydrateLines(fresh);
+        if (!mounted) return;
+        setState(() => _order = fresh);
+        await showResult(
+          context,
+          ok: true,
+          title: 'Faktur ${fresh.numberLabel} created',
+          detail:
+              '${_customer?.name ?? ''} · '
+              '${MoneyUtils.formatBr(_itemsTotal + _workersTotal)}',
+        );
+      } catch (e) {
+        if (!mounted) return;
+        await showResult(
+          context,
+          ok: true,
+          title: 'Faktur saved',
+          detail: friendlyError(e),
+        );
+      }
     } else {
-      await _reload();
+      await showResult(
+        context,
+        ok: true,
+        title: 'Changes saved',
+        detail:
+            '${_customer?.name ?? ''} · '
+            '${MoneyUtils.formatBr(_itemsTotal + _workersTotal)}',
+      );
+      if (mounted) await _reload();
     }
   }
 
@@ -544,6 +587,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     if (id == null) return;
     try {
       final fresh = await widget.repository.get(id);
+      await _loadCustomerOrders(fresh.customerId);
       await _hydrateLines(fresh);
       if (!mounted) return;
       setState(() => _order = fresh);
@@ -589,208 +633,133 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     fail: 'Release not removed',
   );
 
-  /// "Mark paid…" (owner, sets the Paid step) and "Record payment" (later
-  /// extra payments). Cash and bank may both be 0 when the whole balance
-  /// stays on the customer's credit.
-  Future<void> _pay({required bool setsStep}) async {
+  /// D6 Mark paid dialog: full or partial across this customer's open
+  /// fakturs oldest first, up to this faktur.
+  Future<void> _markPaid() async {
     final order = _order!;
-    final balance = _remaining ?? order.balance;
-    final cash = TextEditingController();
-    final bank = TextEditingController();
-    final done = await showDialog<bool>(
+    final due = BulkOrderMath.statement(order, _customerOrders).remaining;
+    final customer = _customer ??
+        PosCustomer(
+          id: order.customerId,
+          name: order.customerName ?? 'Customer',
+          createdAt: order.createdAt,
+        );
+    final done = await showFakturPayDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) {
-          final c = cash.text.trim().isEmpty
-              ? 0
-              : MoneyUtils.stringToMinorUnits(cash.text.trim()) ?? -1;
-          final b = bank.text.trim().isEmpty
-              ? 0
-              : MoneyUtils.stringToMinorUnits(bank.text.trim()) ?? -1;
-          final credit = balance - c - b;
-          String? problem;
-          if (c < 0 || b < 0) {
-            problem = 'Enter amounts like 1500 or 1500.50.';
-          } else if (credit < 0) {
-            problem = 'Cash + bank can not be more than the balance.';
-          } else if (!setsStep && c + b == 0) {
-            problem = 'Enter the cash or bank amount received.';
-          }
-          return KitDialog(
-            title: setsStep ? 'Mark paid' : 'Record payment',
-            badge: StatusChip(order.numberLabelOrBlank, tone: StatusTone.blue),
-            body: [
-              SummaryRow('Balance', formatMoney(balance), bold: true),
-              const SizedBox(height: 8),
-              const KitLabel('Cash'),
-              KitTextField(
-                fieldKey: const Key('bulk_pay_cash'),
-                controller: cash,
-                numeric: true,
-                hint: '0.00',
-                onChanged: (_) => setLocal(() {}),
-              ),
-              const SizedBox(height: 10),
-              const KitLabel('Bank transfer'),
-              KitTextField(
-                fieldKey: const Key('bulk_pay_bank'),
-                controller: bank,
-                numeric: true,
-                hint: '0.00',
-                onChanged: (_) => setLocal(() {}),
-              ),
-              const SizedBox(height: 8),
-              SummaryRow(
-                'Left on credit',
-                credit < 0 ? '—' : formatMoney(credit),
-                bold: true,
-                tone: credit > 0 ? SummaryTone.amber : SummaryTone.normal,
-              ),
-              if (problem != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  problem,
-                  style: TextStyle(
-                    color: AppDesign.amountAmber,
-                    fontSize: 12,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-              ],
-            ],
-            actions: [
-              BusyButton(
-                label: 'Cancel',
-                style: BusyButtonStyle.outline,
-                onPressed: () async => Navigator.of(ctx).pop(false),
-              ),
-              BusyButton(
-                key: const Key('bulk_pay_save'),
-                label: setsStep ? 'Mark paid' : 'Save payment',
-                onPressed: problem != null
-                    ? null
-                    : () async {
-                        if (c + b > 0) {
-                          final short = await _stockShortfalls(order);
-                          if (short.isNotEmpty && ctx.mounted) {
-                            final go = await confirmAction(
-                              ctx,
-                              title: 'Stock is short',
-                              message: short.join('\n'),
-                              confirmLabel: 'Save anyway',
-                            );
-                            if (!go) return;
-                          }
-                        }
-                        if (!ctx.mounted) return;
-                        final ok = await runAction<bool>(
-                          ctx,
-                          action: () async {
-                            if (c + b > 0) {
-                              await widget.repository.pay(
-                                orderId: order.id,
-                                cashMinorUnits: c,
-                                bankMinorUnits: b,
-                                userId: widget.currentUser.id,
-                              );
-                            }
-                            if (setsStep && !order.isPaidStep) {
-                              await widget.repository.markPaidStep(
-                                order.id,
-                                userId: widget.currentUser.id,
-                              );
-                            }
-                            return true;
-                          },
-                          successTitle: setsStep
-                              ? 'Marked paid'
-                              : 'Payment saved',
-                          successDetail: (_) => credit > 0
-                              ? '${formatMoney(credit)} left on credit'
-                              : MoneyUtils.formatBr(c + b),
-                          failTitle: 'Payment not saved',
-                        );
-                        if (ok == true && ctx.mounted) {
-                          Navigator.of(ctx).pop(true);
-                        }
-                      },
-              ),
-            ],
-          );
-        },
-      ),
+      repository: widget.repository,
+      currentUser: widget.currentUser,
+      customer: customer,
+      due: due,
+      title: 'Mark paid',
+      upToOrderId: order.id,
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      cash.dispose();
-      bank.dispose();
-    });
     if (done == true && mounted) await _reload();
   }
 
-  Future<List<String>> _stockShortfalls(BulkOrder order) async {
-    final inv = widget.posInventory;
-    if (inv == null) return const [];
-    final out = <String>[];
-    for (final line in order.lines) {
-      if (line.isDeleted) continue;
-      final untaken = BulkOrderMath.untaken(line, order.takes);
-      if (untaken <= 0) continue;
-      final smallest = BulkOrderMath.smallestQtyMilli(line, untaken);
-      try {
-        final matches = await inv.searchProducts(
-          storeId: order.storeId,
-          query: line.productNameSnapshot,
-          limit: 5,
-        );
-        for (final m in matches) {
-          if (m.product.id != line.productId) continue;
-          if (m.onHandMilliunits < smallest) {
-            out.add(
-              '${line.productNameSnapshot}: needs '
-              '${m.product.formatStockBreakdown(smallest)}, has '
-              '${m.product.formatStockBreakdown(m.onHandMilliunits)}',
-            );
-          }
-          break;
-        }
-      } catch (_) {
-        // A failed stock lookup never blocks the payment.
-      }
+  /// Smallest-unit quantity this saved order already reserves for [productId].
+  int _reservedForProduct(String productId) {
+    final order = _order;
+    if (order == null) return 0;
+    var total = 0;
+    for (final l in order.lines) {
+      if (l.isDeleted || l.productId != productId) continue;
+      final qty = BulkOrderMath.activeQty(l);
+      if (qty <= 0) continue;
+      total += CostMath.smallestQtyMilli(
+        billingQtyMilli: qty,
+        unitFactorMilli: l.unitFactorMilliunits,
+      );
     }
-    return out;
+    return total;
   }
 
-  Future<String?> _refundMethodIfNeeded(BulkOrder order) async {
-    final needed = BulkOrderMath.refundNeeded(order.totals);
-    if (needed.itemsRefund + needed.workersRefund <= 0) return '';
-    return _askRefundMethod(
-      'A refund of '
-      '${MoneyUtils.formatBr(needed.itemsRefund + needed.workersRefund)} '
-      'is owed to the customer.',
+  /// Smallest-unit quantity across every draft line for one product.
+  int _requestedForProduct(String productId) {
+    var total = 0;
+    for (final e in _lines) {
+      if (e.productId != productId) continue;
+      total += CostMath.smallestQtyMilli(
+        billingQtyMilli: e.quantityMilli,
+        unitFactorMilli: e.unitFactorMilliunits,
+      );
+    }
+    return total;
+  }
+
+  /// A line asking for more than the store has (plus what this order
+  /// already reserves while editing).
+  bool _lineOverStock(_LineEdit e) {
+    final product = e.product;
+    if (product == null || e.onHandMilli == null) return false;
+    final requested = _requestedForProduct(e.productId);
+    if (requested <= 0) return false;
+    final limit = e.onHandMilli! + _reservedForProduct(e.productId);
+    return requested > limit;
+  }
+
+  Future<bool> _cancelWithRefund({
+    required String orderId,
+    Map<String, int>? quantitiesMilliunits,
+  }) async {
+    Future<void> call({String? method}) => widget.repository.cancelLines(
+      orderId: orderId,
+      quantitiesMilliunits: quantitiesMilliunits,
+      refundMethod: method,
+      userId: widget.currentUser.id,
     );
+    try {
+      await call();
+      return true;
+    } catch (e) {
+      final msg = friendlyError(e);
+      if (!mounted) return false;
+      if (!msg.contains('Refund needed')) {
+        await showResult(
+          context,
+          ok: false,
+          title: 'Not cancelled',
+          detail: msg,
+        );
+        return false;
+      }
+      final method = await _askRefundMethod(msg);
+      if (method == null || !mounted) return false;
+      try {
+        await call(method: method);
+        return true;
+      } catch (retryError) {
+        if (!mounted) return false;
+        await showResult(
+          context,
+          ok: false,
+          title: 'Not cancelled',
+          detail: friendlyError(retryError),
+        );
+        return false;
+      }
+    }
   }
 
   Future<void> _cancelOrder() async {
     final order = _order!;
     final ok = await confirmAction(
       context,
-      title: 'Cancel this bulk order?',
+      title: 'Cancel this faktur?',
       message: 'Every item not taken yet is cancelled.',
-      confirmLabel: 'Cancel order',
+      confirmLabel: 'Cancel faktur',
       danger: true,
     );
     if (!ok || !mounted) return;
-    final method = await _refundMethodIfNeeded(order);
-    if (method == null || !mounted) return;
-    await _step(
-      () => widget.repository.cancelLines(
-        orderId: order.id,
-        refundMethod: method.isEmpty ? null : method,
-        userId: widget.currentUser.id,
-      ),
-      success: 'Order cancelled',
-      fail: 'Order not cancelled',
-    );
+    final done = await _cancelWithRefund(orderId: order.id);
+    if (done && mounted) {
+      await showResult(
+        context,
+        ok: true,
+        title: 'Faktur cancelled',
+        detail: order.numberLabelOrBlank,
+      );
+    }
+    if (mounted) await _reload();
   }
 
   Future<void> _cancelLine(BulkOrderLine line) async {
@@ -807,70 +776,21 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           '${line.unitLabel ?? ''} not taken yet',
       confirmLabel: 'Cancel quantity',
       onConfirm: (milli) async {
-        final method = await _refundMethodIfNeeded(order);
-        if (method == null || !mounted) return false;
-        final ok = await runAction<bool>(
-          context,
-          action: () async {
-            await widget.repository.cancelLines(
-              orderId: order.id,
-              quantitiesMilliunits: {line.id: milli},
-              refundMethod: method.isEmpty ? null : method,
-              userId: widget.currentUser.id,
-            );
-            return true;
-          },
-          successTitle: 'Quantity cancelled',
-          successDetail: (_) =>
-              '${line.productNameSnapshot} '
-              '${MoneyUtils.milliunitsToString(milli)} ${line.unitLabel ?? ''}',
-          failTitle: 'Not cancelled',
+        final done = await _cancelWithRefund(
+          orderId: order.id,
+          quantitiesMilliunits: {line.id: milli},
         );
-        return ok == true;
-      },
-    );
-    if (mounted) await _reload();
-  }
-
-  Future<void> _takeOrReturn(BulkOrderLine line, {required bool back}) async {
-    final order = _order!;
-    final available = back
-        ? BulkOrderMath.taken(line, order.takes)
-        : BulkOrderMath.untaken(line, order.takes);
-    if (available <= 0) return;
-    final unit = line.unitLabel ?? '';
-    await showTakeQuantitySheet(
-      context,
-      title: '${back ? 'Return' : 'Take'} ${line.productNameSnapshot}',
-      unitLabel: unit,
-      maxMilli: available,
-      confirmLabel: back ? 'Confirm return' : 'Confirm take',
-      onConfirm: (milli) async {
-        final ok = await runAction<bool>(
-          context,
-          action: () async {
-            if (back) {
-              await widget.repository.untake(
-                lineId: line.id,
-                quantityMilliunits: milli,
-                userId: widget.currentUser.id,
-              );
-            } else {
-              await widget.repository.take(
-                lineId: line.id,
-                quantityMilliunits: milli,
-                userId: widget.currentUser.id,
-              );
-            }
-            return true;
-          },
-          successTitle: back ? 'Returned' : 'Taken',
-          successDetail: (_) =>
-              '${line.productNameSnapshot} '
-              '${MoneyUtils.milliunitsToString(milli)} $unit',
-          failTitle: back ? 'Not returned' : 'Not taken',
-        );
-        return ok == true;
+        if (done && mounted) {
+          await showResult(
+            context,
+            ok: true,
+            title: 'Quantity cancelled',
+            detail:
+                '${line.productNameSnapshot} '
+                '${MoneyUtils.milliunitsToString(milli)} ${line.unitLabel ?? ''}',
+          );
+        }
+        return done;
       },
     );
     if (mounted) await _reload();
@@ -911,7 +831,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       ..workersMinor = match.product.workersPriceForUnitIndex(0);
     final base = _basePriceFor(match.product, 0);
     e.basePriceMinor = base;
-    e.qty.text = '1';
+    e.qty.text = '';
     e.price.text = MoneyUtils.minorUnitsToString(base);
     setState(() => _lines.add(e));
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -927,9 +847,8 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       e.workersMinor = product.workersPriceForUnitIndex(index);
       final base = _basePriceFor(product, index);
       e.basePriceMinor = base;
-      if (e.priceIsAuto || !_isOwner) {
-        e.price.text = MoneyUtils.minorUnitsToString(base);
-      }
+      e.priceIsAuto = true;
+      e.price.text = MoneyUtils.minorUnitsToString(base);
     });
   }
 
@@ -963,16 +882,16 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   Widget build(BuildContext context) {
     final order = _order;
     final title = order == null
-        ? 'New bulk order'
+        ? 'New faktur'
         : order.orderNo == null
-        ? 'Bulk order'
-        : 'Bulk order ${order.numberLabel}';
+        ? 'Faktur'
+        : 'Faktur ${order.numberLabel}';
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: title,
         chips: [
-          if (order != null) _stepChip(order),
+          if (order != null) _paymentChip(order),
           if (order != null && order.orderNo == null)
             const StatusChip('Not synced yet'),
         ],
@@ -984,14 +903,26 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
 
   List<Widget> _orderActions(BulkOrder order) {
     final fileName = printFileName(
-      'BulkOrder',
+      'Faktur',
       order.numberLabel,
       date: order.createdAt,
     );
-    Future<pw.Document> build() async => buildBulkOrderPrint(
-      model: BulkOrderPrintModel.fromOrder(order, remainingMinor: _remaining),
-      header: await loadPrintHeader(),
-    );
+    Future<pw.Document> build() async {
+      final all = await widget.repository.list();
+      final customerOrders = [
+        for (final o in all)
+          if (o.customerId == order.customerId) o,
+      ];
+      return buildBulkOrderPrint(
+        model: BulkOrderPrintModel.fromOrder(
+          order,
+          customerPhone: _customer?.phone,
+          customerNumber: _customer?.numberLabel,
+          customerOrders: customerOrders,
+        ),
+        header: await loadPrintHeader(),
+      );
+    }
     return [
       RoundIconButton(
         icon: CupertinoIcons.printer,
@@ -1008,13 +939,6 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             label: 'Save as PDF',
             onTap: () => savePdfDocument(context, build, fileName),
           ),
-          if (order.isOpen &&
-              order.isPaidStep &&
-              (_remaining ?? order.balance) > 0)
-            MoreMenuItem(
-              label: 'Record payment',
-              onTap: () => _pay(setsStep: false),
-            ),
           if (_isOwner &&
               order.isOpen &&
               order.isReleased &&
@@ -1024,7 +948,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             MoreMenuItem(label: 'Remove release', onTap: _unrelease),
           if (_isOwner && order.isOpen && !_anythingTaken)
             MoreMenuItem(
-              label: 'Cancel order',
+              label: 'Cancel faktur',
               danger: true,
               onTap: _cancelOrder,
             ),
@@ -1033,23 +957,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     ];
   }
 
-  Widget _stepChip(BulkOrder order) {
-    final paidSoFar = order.itemsPaid + order.workersPaid;
-    final left = _remaining ?? order.balance;
-    final moneyChip = left <= 0
-        ? ('Paid', StatusTone.blue)
-        : paidSoFar > 0
-        ? ('Part paid', StatusTone.amber)
-        : ('Payment due', StatusTone.amber);
-    final (text, tone) = switch (order.step) {
-      BulkOrderStep.created => ('Created', StatusTone.amber),
-      BulkOrderStep.checked => moneyChip,
-      BulkOrderStep.paid => moneyChip,
-      BulkOrderStep.released => ('Released', StatusTone.purple),
-      BulkOrderStep.finished => ('Finished', StatusTone.green),
-      BulkOrderStep.cancelled => ('Cancelled', StatusTone.red),
-    };
-    return StatusChip(text, tone: tone);
+  Widget _paymentChip(BulkOrder order) {
+    final paid = order.itemsPaid + order.workersPaid;
+    if (order.balance <= 0) {
+      return const StatusChip('Paid', tone: StatusTone.blue);
+    }
+    if (paid > 0) {
+      return const StatusChip('Part paid', tone: StatusTone.amber);
+    }
+    return const StatusChip('Not paid', tone: StatusTone.amber);
   }
 
   Widget _body() {
@@ -1074,20 +990,35 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final editable = _canEdit;
     final problem = _saveProblem;
     final canSave = editable && problem == null && (order == null || _dirty);
-    final saveLabel = order == null ? 'Save bulk order' : 'Save changes';
-    final grand = _itemsTotal + _workersTotal;
+    final saveLabel = order == null ? 'Create faktur' : 'Save changes';
+    final draft = order ?? _draftOrder();
+    final previous = BulkOrderMath.previousBalance(draft, _customerOrders);
+    final statement =
+        order == null ? null : BulkOrderMath.statement(order, _customerOrders);
+    final grand = statement?.grand ?? (_itemsTotal + _workersTotal + previous);
     return EditorLayout(
       main: [_topCard(editable), _itemsTable(editable)],
       side: [
         _totalsCard(order),
-        if (editable && (order == null || _dirty))
+        if (editable && (order == null || _dirty)) ...[
           BusyButton(
             key: const Key('bulk_save'),
             label: saveLabel,
             big: true,
             onPressed: canSave ? () => _save() : null,
           ),
-        if (editable && problem != null && _lines.isNotEmpty)
+          if (order == null)
+            Text(
+              'Creating records the sale and reserves the stock.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppDesign.textMuted,
+                fontSize: 11.5,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
+        ],
+        if (editable && problem != null && (order == null || _lines.isNotEmpty))
           Text(
             problem,
             style: TextStyle(
@@ -1097,11 +1028,12 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             ),
           ),
         if (order != null) _stepsCard(order),
-        if (order != null && order.payments.isNotEmpty) _paymentsCard(order),
       ],
       bottomBar: editable && (order == null || _dirty)
           ? EditorBottomBar(
-              caption: 'Grand total',
+              caption: order == null
+                  ? 'Creating records the sale and reserves the stock.'
+                  : 'Grand total',
               value: MoneyUtils.formatBr(grand),
               button: BusyButton(
                 label: saveLabel,
@@ -1125,6 +1057,26 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       ),
       child: Row(
         children: [
+          Container(
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppDesign.accent.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: Text(
+              (customer?.name.trim().isNotEmpty ?? false)
+                  ? customer!.name.trim()[0].toUpperCase()
+                  : '?',
+              style: TextStyle(
+                color: AppDesign.accent,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1140,9 +1092,12 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                     fontFamily: AppDesign.fontBody,
                   ),
                 ),
-                if (customer != null && customerSubline(customer).isNotEmpty)
+                if (customer != null)
                   Text(
-                    customerSubline(customer),
+                    [
+                      if (_cityName.trim().isNotEmpty) _cityName.trim(),
+                      customer.numberLabel,
+                    ].join(' · '),
                     style: TextStyle(
                       color: AppDesign.textMuted,
                       fontSize: 11.5,
@@ -1167,13 +1122,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final storeField = KitSelect<String>(
       key: const Key('bulk_store_select'),
       value: _store?.id,
-      hint: 'Pick a store',
+      hint: 'Choose a store first.',
       height: 46,
       options: [for (final s in _stores) KitOption(s.id, s.name)],
-      onChanged: !editable || _anythingTaken ? null : _changeStore,
+      onChanged: _order == null && editable ? _changeStore : null,
     );
     final date = Text(
-      formatAddisDateTime(order?.createdAt ?? DateTime.now()),
+      order == null
+          ? formatDayShort(DateTime.now())
+          : formatAddisDateTime(order.createdAt),
       style: TextStyle(
         color: AppDesign.textStrong,
         fontSize: 14,
@@ -1244,21 +1201,30 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final order = _order;
     final original = e.original;
     final parts = <String>[];
-    if (order != null && original != null && order.isReleased) {
+    if (order != null && original != null) {
       final taken = BulkOrderMath.taken(original, order.takes);
       final live = BulkOrderMath.activeQty(original);
-      parts.add(
-        taken >= live && live > 0
-            ? 'Taken ✓'
-            : '${MoneyUtils.milliunitsToString(taken)} of '
-                  '${MoneyUtils.milliunitsToString(live)} taken',
-      );
+      if (BulkOrderMath.isLeftForPickup(original, order.takes)) {
+        parts.add('Left for pickup');
+      } else if (taken >= live && live > 0) {
+        parts.add('Given ✓');
+      } else {
+        parts.add(
+          'Reserved · ${MoneyUtils.milliunitsToString(taken)} of '
+          '${MoneyUtils.milliunitsToString(live)} given',
+        );
+      }
     }
     final product = e.product;
-    if (product != null && e.onHandMilli != null) {
+    if ((order == null || original == null) &&
+        product != null &&
+        e.onHandMilli != null) {
       parts.add(
-        '${product.formatStockBreakdown(e.onHandMilli!)} '
-        'in ${_store?.name ?? ''}',
+        _lineOverStock(e)
+            ? 'Only ${product.formatStockBreakdown(e.onHandMilli!)} '
+                  'in ${_store?.name ?? ''}'
+            : '${product.formatStockBreakdown(e.onHandMilli!)} '
+                  'in ${_store?.name ?? ''}',
       );
     }
     if (original != null && original.cancelledMilliunits > 0) {
@@ -1302,71 +1268,159 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     focusNode: e.qtyFocus,
     numeric: true,
     alignRight: true,
+    hint: '0',
     enabled: editable,
     onChanged: (_) => setState(() {}),
     onSubmitted: (_) => _searchFocus.requestFocus(),
   );
 
   Widget _priceCell(_LineEdit e, bool editable, int index) {
-    if (!_isOwner) {
-      return LineTextCell(formatMoney(e.unitPriceMinor));
-    }
-    final changed =
-        !e.priceIsAuto && e.unitPriceMinor != e.basePriceMinor;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        KitTextField(
-          fieldKey: ValueKey('bulk_price_$index'),
-          controller: e.price,
-          numeric: true,
-          alignRight: true,
-          enabled: editable,
-          onChanged: (_) => setState(() => e.priceIsAuto = false),
-          onSubmitted: (_) => _searchFocus.requestFocus(),
+    return Container(
+      key: ValueKey('bulk_price_$index'),
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      alignment: Alignment.centerRight,
+      decoration: BoxDecoration(
+        color: AppDesign.fieldFill,
+        borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
+        border: Border.all(color: AppDesign.fieldBorder),
+      ),
+      child: Text(
+        formatMoney(e.unitPriceMinor),
+        style: TextStyle(
+          color: AppDesign.textSecondary,
+          fontSize: 13,
+          fontFamily: AppDesign.fontBody,
         ),
-        if (changed)
-          Text(
-            'changed',
-            style: TextStyle(
-              color: AppDesign.textMuted,
-              fontSize: 10.5,
-              fontFamily: AppDesign.fontBody,
-            ),
-          ),
-      ],
+      ),
     );
+  }
+
+  Future<void> _changePrice(BulkOrderLine line) async {
+    final e = _lines.where((x) => x.original?.id == line.id).firstOrNull;
+    if (e == null) return;
+    final price = TextEditingController(
+      text: MoneyUtils.minorUnitsToString(line.unitPriceMinorUnits),
+    );
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final value = MoneyUtils.stringToMinorUnits(price.text.trim());
+          return KitDialog(
+            title: 'Change price',
+            badge: StatusChip(line.productNameSnapshot, tone: StatusTone.blue),
+            body: [
+              const KitLabel('Unit price'),
+              KitTextField(
+                fieldKey: const Key('faktur_price_field'),
+                controller: price,
+                numeric: true,
+                hint: '0.00',
+                onChanged: (_) => setLocal(() {}),
+              ),
+            ],
+            actions: [
+              BusyButton(
+                label: 'Cancel',
+                style: BusyButtonStyle.outline,
+                onPressed: () async => Navigator.of(ctx).pop(false),
+              ),
+              BusyButton(
+                key: const Key('faktur_price_save'),
+                label: 'Save price',
+                onPressed: value == null || value <= 0
+                    ? null
+                    : () async {
+                        e.price.text = MoneyUtils.minorUnitsToString(value);
+                        e.priceIsAuto = false;
+                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                      },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => price.dispose());
+    if (saved == true && mounted) {
+      await _save();
+      if (mounted) await _reload();
+    }
+  }
+
+  Future<void> _editQuantity(BulkOrderLine line) async {
+    final e = _lines.where((x) => x.original?.id == line.id).firstOrNull;
+    if (e == null) return;
+    final live = line.quantityMilliunits - line.cancelledMilliunits;
+    final qty = TextEditingController(text: MoneyUtils.milliunitsToString(live));
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final value = MoneyUtils.stringToMilliunits(qty.text.trim());
+          return KitDialog(
+            title: 'Edit quantity',
+            badge: StatusChip(line.productNameSnapshot, tone: StatusTone.blue),
+            body: [
+              const KitLabel('Quantity'),
+              KitTextField(
+                fieldKey: const Key('faktur_qty_field'),
+                controller: qty,
+                numeric: true,
+                hint: '0',
+                onChanged: (_) => setLocal(() {}),
+              ),
+            ],
+            actions: [
+              BusyButton(
+                label: 'Cancel',
+                style: BusyButtonStyle.outline,
+                onPressed: () async => Navigator.of(ctx).pop(false),
+              ),
+              BusyButton(
+                key: const Key('faktur_qty_save'),
+                label: 'Save quantity',
+                onPressed: value == null || value <= 0
+                    ? null
+                    : () async {
+                        e.qty.text = MoneyUtils.milliunitsToString(value);
+                        if (ctx.mounted) Navigator.of(ctx).pop(true);
+                      },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => qty.dispose());
+    if (saved == true && mounted) {
+      await _save();
+      if (mounted) await _reload();
+    }
   }
 
   Widget _rowAction(_LineEdit e, bool editable) {
     final order = _order;
     final original = e.original;
     if (order != null && original != null) {
-      final taken = BulkOrderMath.taken(original, order.takes);
       final untaken = BulkOrderMath.untaken(original, order.takes);
       final items = <MoreMenuItem>[
-        if (_canTake && order.isOpen && order.isReleased && untaken > 0)
+        if (_isOwner && order.isOpen)
           MoreMenuItem(
-            label: 'Take…',
-            onTap: () => _takeOrReturn(original, back: false),
-          ),
-        if (_isOwner && taken > 0)
-          MoreMenuItem(
-            label: 'Return taken…',
-            onTap: () => _takeOrReturn(original, back: true),
+            label: 'Change price',
+            onTap: () => _changePrice(original),
           ),
         if (_isOwner && order.isOpen && untaken > 0)
           MoreMenuItem(
-            label: 'Cancel quantity…',
+            label: 'Cancel untaken…',
             danger: true,
             onTap: () => _cancelLine(original),
           ),
-        if (editable && taken == 0)
+        if (order.isOpen && !order.isReleased && _canEdit)
           MoreMenuItem(
-            label: 'Remove item',
-            danger: true,
-            onTap: () => _removeLine(e),
+            label: 'Edit quantity',
+            onTap: () => _editQuantity(original),
           ),
       ];
       if (items.isEmpty) return const SizedBox(width: 34);
@@ -1384,7 +1438,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             key: ValueKey('bulk_search_${_store?.id}'),
             focusNode: _searchFocus,
             enabled: _store != null && widget.posInventory != null,
-            disabledHint: 'Pick the store first',
+            disabledHint: 'Choose a store first.',
             search: _searchItems,
             onPicked: _addProduct,
           )
@@ -1394,6 +1448,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       emptyText: editable ? '' : 'No items',
       lastRow: search,
       columns: const [
+        LinesTableColumn('No.', width: 40),
         LinesTableColumn('Item', flex: 5),
         LinesTableColumn('Unit', width: 118),
         LinesTableColumn('Qty', width: 90, align: TextAlign.right),
@@ -1405,7 +1460,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         final e = _lines[i];
         final rowEditable = editable;
         return [
-          LineItemCell(e.name, sub: _itemSub(e)),
+          Text(
+            '${i + 1}',
+            style: TextStyle(color: AppDesign.textMuted, fontSize: 12.5),
+          ),
+          LineItemCell(
+            e.name,
+            sub: _itemSub(e),
+            subColor: _lineOverStock(e) ? AppDesign.amountRed : null,
+          ),
           _unitCell(e, rowEditable),
           _qtyCell(e, rowEditable, i),
           _priceCell(e, rowEditable, i),
@@ -1425,7 +1488,11 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: LineItemCell('${i + 1}. ${e.name}', sub: _itemSub(e)),
+                  child: LineItemCell(
+                    '${i + 1}. ${e.name}',
+                    sub: _itemSub(e),
+                    subColor: _lineOverStock(e) ? AppDesign.amountRed : null,
+                  ),
                 ),
                 LineAmountCell(
                   formatMoney(e.lineTotalMinor),
@@ -1445,6 +1512,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                   QtyStepper(
                     controller: e.qty,
                     max: 1 << 40,
+                    hint: '0',
                     onChanged: (_) => setState(() {}),
                   )
                 else
@@ -1465,12 +1533,20 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   Widget _totalsCard(BulkOrder? order) {
     final items = _itemsTotal;
     final workers = _workersTotal;
-    final grand = items + workers;
     final breakdown = _workersBreakdown;
-    final paid = order == null ? 0 : order.itemsPaid + order.workersPaid;
-    final balance = order == null
-        ? grand - paid
-        : (_remaining ?? order.balance);
+    final draft = order ?? _draftOrder();
+    final previous = BulkOrderMath.previousBalance(draft, _customerOrders);
+    final prevOrders = BulkOrderMath.previousWithBalance(
+      draft,
+      _customerOrders,
+    );
+    final statement =
+        order == null ? null : BulkOrderMath.statement(order, _customerOrders);
+    final grand = statement?.grand ?? (items + workers + previous);
+    final previousCaption = prevOrders.isEmpty
+        ? ''
+        : 'left from ${prevOrders.map((o) => o.numberLabel).join(', ')} '
+              '(${formatDayShort(prevOrders.first.createdAt)})';
     return KitCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1489,6 +1565,26 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                 ),
               ),
             ),
+          if (previous > 0) ...[
+            SummaryRow(
+              'Previous balance',
+              formatMoney(previous),
+              tone: SummaryTone.amber,
+              bold: true,
+            ),
+            if (previousCaption.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  previousCaption,
+                  style: TextStyle(
+                    color: AppDesign.textMuted,
+                    fontSize: 11.5,
+                    fontFamily: AppDesign.fontBody,
+                  ),
+                ),
+              ),
+          ],
           const KitDivider(),
           SummaryRow(
             'Grand total',
@@ -1496,13 +1592,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             big: true,
             tone: SummaryTone.green,
           ),
-          if (order != null) ...[
-            SummaryRow('Paid', formatMoney(paid)),
+          if (order != null && statement != null) ...[
+            SummaryRow('Paid', formatMoney(statement.paid)),
             SummaryRow(
               'Left to pay',
-              formatMoney(balance < 0 ? 0 : balance),
+              formatMoney(statement.remaining < 0 ? 0 : statement.remaining),
               bold: true,
-              tone: balance > 0 ? SummaryTone.amber : SummaryTone.normal,
+              tone: statement.remaining > 0
+                  ? SummaryTone.amber
+                  : SummaryTone.normal,
             ),
           ],
         ],
@@ -1511,82 +1609,49 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   Widget _stepsCard(BulkOrder order) {
-    final live = order.lines.where((l) => !l.isDeleted).toList();
-    final takenCount = live
+    final live = order.lines
+        .where((l) => !l.isDeleted && BulkOrderMath.activeQty(l) > 0)
+        .toList();
+    final givenCount = live
         .where(
           (l) =>
               BulkOrderMath.activeQty(l) > 0 &&
-              BulkOrderMath.untaken(l, order.takes) <= 0,
+              BulkOrderMath.taken(l, order.takes) >=
+                  BulkOrderMath.activeQty(l),
         )
         .length;
     final finished = order.step == BulkOrderStep.finished;
-    String when(DateTime? t) => t == null ? '' : formatAddisDateTime(t);
+    String time(DateTime t) => formatAddisTime(t);
     final steps = <_Step>[
-      _Step('Created', done: true, note: when(order.createdAt)),
       _Step(
-        'Paid',
-        done: order.isPaidStep,
-        note: order.isPaidStep
-            ? when(order.paidStepAt)
-            : (order.itemsPaid + order.workersPaid > 0
-                  ? '${formatMoney(order.itemsPaid + order.workersPaid)} received'
-                  : ''),
+        'Created',
+        done: true,
+        note: 'Sale recorded · stock reserved · ${time(order.createdAt)}',
       ),
-      _Step('Released', done: order.isReleased, note: when(order.releasedAt)),
+      _Step(
+        'Released',
+        done: order.isReleased,
+        note: 'Owner lets the warehouse give',
+      ),
       _Step(
         'Loading',
         done: finished,
-        note: order.isReleased
-            ? '$takenCount of ${live.length} items taken'
-            : '',
+        note: '$givenCount of ${live.length} items given',
       ),
-      _Step('Finished', done: finished),
+      _Step(
+        'Finished',
+        done: finished,
+        note: 'All given, or the rest left for pickup',
+      ),
     ];
     final next = steps.indexWhere((s) => !s.done);
-    final leftToPay = _remaining ?? order.balance;
-    Widget? action;
-    if (order.isOpen) {
-      if (_isOwner && !order.isPaidStep) {
-        action = BusyButton(
-          key: const Key('bulk_step_paid'),
-          label: 'Paid…',
-          onPressed: _dirty ? null : () => _pay(setsStep: true),
-        );
-      } else if (_isOwner && order.isPaidStep && !order.isReleased) {
-        action = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            BusyButton(
-              key: const Key('bulk_step_release'),
-              label: 'Release',
-              style: BusyButtonStyle.blue,
-              onPressed: _dirty ? null : _release,
-            ),
-            if (leftToPay > 0) ...[
-              const SizedBox(height: 8),
-              BusyButton(
-                key: const Key('bulk_step_record_payment'),
-                label: 'Record payment',
-                style: BusyButtonStyle.outline,
-                onPressed: () => _pay(setsStep: false),
-              ),
-            ],
-          ],
-        );
-      } else if (order.isPaidStep && leftToPay > 0) {
-        action = BusyButton(
-          key: const Key('bulk_step_record_payment'),
-          label: 'Record payment',
-          style: BusyButtonStyle.outline,
-          onPressed: () => _pay(setsStep: false),
-        );
-      }
-    }
+    final leftToPay =
+        BulkOrderMath.statement(order, _customerOrders).remaining;
     return KitCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const KitCardTitle('Order steps'),
+          const KitCardTitle('Steps'),
           const SizedBox(height: 6),
           if (order.isCancelled)
             Padding(
@@ -1599,27 +1664,33 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
               current: !order.isCancelled && i == next,
               last: i == steps.length - 1,
             ),
-          if (action != null) ...[const SizedBox(height: 10), action],
-        ],
-      ),
-    );
-  }
-
-  Widget _paymentsCard(BulkOrder order) {
-    return KitCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const KitCardTitle('Payments'),
-          const SizedBox(height: 4),
-          for (final p in order.payments)
-            SummaryRow(
-              '${formatAddisDateTime(p.createdAt)} · '
-                  '${p.isRefund ? 'Refund' : 'Payment'} · '
-                  '${p.method == 'CASH' ? 'Cash' : 'Bank'}',
-              '${p.isRefund ? '−' : ''}${formatMoney(p.amountMinorUnits)}',
-              tone: p.isRefund ? SummaryTone.red : SummaryTone.normal,
+          if (order.isOpen && _isOwner) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                if (leftToPay > 0)
+                  Expanded(
+                    child: BusyButton(
+                      key: const Key('bulk_step_paid'),
+                      label: 'Mark paid',
+                      style: BusyButtonStyle.outline,
+                      onPressed: _dirty ? null : _markPaid,
+                    ),
+                  ),
+                if (leftToPay > 0 && !order.isReleased)
+                  const SizedBox(width: 8),
+                if (!order.isReleased)
+                  Expanded(
+                    child: BusyButton(
+                      key: const Key('bulk_step_release'),
+                      label: 'Release',
+                      style: BusyButtonStyle.blue,
+                      onPressed: _dirty ? null : _release,
+                    ),
+                  ),
+              ],
             ),
+          ],
         ],
       ),
     );

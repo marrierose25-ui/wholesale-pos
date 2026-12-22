@@ -150,6 +150,13 @@ flutter:
           weight: 600
         - asset: assets/fonts/Outfit-Bold.ttf
           weight: 700
+    # Ethiopic letters (Amharic): the fallback family of every app text style.
+    - family: NotoSansEthiopic
+      fonts:
+        - asset: assets/print_fonts/NotoSansEthiopic-Regular.ttf
+          weight: 400
+        - asset: assets/print_fonts/NotoSansEthiopic-Bold.ttf
+          weight: 700
 
   # To add custom fonts to your application, add a fonts section here,
   # in this "flutter" section. Each entry in this list should have a

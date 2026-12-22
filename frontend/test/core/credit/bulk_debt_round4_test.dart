@@ -5,6 +5,9 @@ import 'package:wholesale_pos_app/core/credit/customer_balances.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
+/// Round 5 C10 (M5): faktur debt belongs only to Faktur, never to Customers
+/// credit. A credit repayment cannot pay down a faktur; the owner uses
+/// payFaktur instead.
 void main() {
   late Database db;
   late SqfliteCreditRepository credit;
@@ -50,8 +53,8 @@ void main() {
       'phone': '+251 911 111 111',
       'created_at': now,
     });
-    // Checked (paid-step) bulk order: 10 units at 8,000 = 80,000 items,
-    // plus 8,000 workers' price = 88,000 owed.
+    // Checked faktur: 10 units at 8,000 = 80,000 items,
+    // plus 8,000 workers' price = 88,000 owed on the faktur.
     await db.insert('bulk_orders', {
       'id': 'bo-1',
       'order_no': 1,
@@ -82,24 +85,18 @@ void main() {
     });
     credit = SqfliteCreditRepository(db);
     bulkOrders = SqfliteBulkOrderRepository(db);
+    final city = await bulkOrders.saveCity(name: 'Jigjiga', userId: ownerId);
+    await bulkOrders.addBulkCustomer('cust-1',
+        cityId: city.id, userId: ownerId);
   });
 
   tearDown(() async {
     await db.close();
   });
 
-  test('one repayment clears the bulk order debt everywhere', () async {
-    expect(await credit.customerDebtMinorUnits('cust-1'), 88000);
-    await credit.recordRepayment(
-      id: 'rep-1',
-      customerId: 'cust-1',
-      cashMinorUnits: 88000,
-      bankMinorUnits: 0,
-      shiftId: 'shift-1',
-      createdBy: ownerId,
-      createdAt: DateTime.now(),
-    );
-    expect(await credit.customerOutstandingMinorUnits('cust-1'), 0);
+  test('faktur debt is not customer credit; payFaktur clears it', () async {
+    expect(await credit.customerDebtMinorUnits('cust-1'), 0);
+    expect((await bulkOrders.listBulkCustomers()).single.owed, 88000);
 
     final balances = CustomerBalances(
       credit: credit,
@@ -107,6 +104,16 @@ void main() {
       userId: ownerId,
     );
     final remaining = await balances.remainingByDocument('cust-1');
-    expect(remaining['bo-1'], 0);
+    expect(remaining['bo-1'], isNull);
+
+    // Paying the faktur through Faktur clears its balance.
+    await bulkOrders.pay(
+      orderId: 'bo-1',
+      cashMinorUnits: 88000,
+      bankMinorUnits: 0,
+      userId: ownerId,
+    );
+    expect((await bulkOrders.get('bo-1')).balance, 0);
+    expect((await bulkOrders.listBulkCustomers()).single.owed, 0);
   });
 }

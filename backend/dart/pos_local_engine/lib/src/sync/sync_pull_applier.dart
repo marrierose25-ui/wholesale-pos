@@ -104,6 +104,7 @@ class SyncApplyReport {
   final int saleRevisions;
   final int bulkOrders;
   final int bulkCustomers;
+  final int fakturCities;
   final int shopProfile;
   final int skipped;
 
@@ -141,6 +142,7 @@ class SyncApplyReport {
     this.creditRepayments = 0,
     this.bulkOrders = 0,
     this.bulkCustomers = 0,
+    this.fakturCities = 0,
     this.saleRevisions = 0,
     this.shopProfile = 0,
     this.skipped = 0,
@@ -179,6 +181,7 @@ class SyncApplyReport {
       creditRepayments +
       bulkOrders +
       bulkCustomers +
+      fakturCities +
       saleRevisions +
       shopProfile;
 
@@ -213,6 +216,7 @@ class SyncApplyReport {
     creditRepayments: creditRepayments + other.creditRepayments,
     bulkOrders: bulkOrders + other.bulkOrders,
     bulkCustomers: bulkCustomers + other.bulkCustomers,
+    fakturCities: fakturCities + other.fakturCities,
     saleRevisions: saleRevisions + other.saleRevisions,
     shopProfile: shopProfile + other.shopProfile,
     skipped: skipped + other.skipped,
@@ -346,6 +350,7 @@ class SyncPullApplier {
         creditRepayments = 0,
         bulkOrders = 0,
         bulkCustomers = 0,
+        fakturCities = 0,
         saleRevisions = 0,
         shopProfile = 0,
         skipped = 0;
@@ -443,6 +448,11 @@ class SyncPullApplier {
       );
       salePickups = collected.$1;
       skipped += collected.$2;
+      // Round 5 C3: cities land before the customers that point at them.
+      fakturCities += await _applyFakturCities(
+        txn,
+        page.changes['faktur_cities'] ?? const [],
+      );
       // Round 4 I1: the bulk-order customer list and its price list land
       // before the orders that point at them (newest-wins mutable rows).
       bulkCustomers += await _applyBulkCustomers(
@@ -591,6 +601,7 @@ class SyncPullApplier {
       creditRepayments: creditRepayments,
       bulkOrders: bulkOrders,
       bulkCustomers: bulkCustomers,
+      fakturCities: fakturCities,
       saleRevisions: saleRevisions,
       shopProfile: shopProfile,
       productCategories: productCategories,
@@ -1365,6 +1376,61 @@ class SyncPullApplier {
     return count;
   }
 
+  /// Round 5 C3: faktur cities, newest-wins mutable rows guarded by a
+  /// pending outbox entry.
+  Future<int> _applyFakturCities(
+    Transaction txn,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return 0;
+    final tables = await txn.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'faktur_cities'",
+    );
+    if (tables.isEmpty) return 0;
+    var count = 0;
+    for (final row in rows) {
+      final id = _str(row['id']);
+      final name = _str(row['name']);
+      final createdBy = _str(row['created_by']);
+      if (id == null || id.isEmpty || name == null || createdBy == null) {
+        continue;
+      }
+      final values = <String, Object?>{
+        'id': id,
+        'name': name,
+        'created_by': createdBy,
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
+        'deleted_at': _localIso(row['deleted_at']),
+      };
+      if (await _hasPending(txn, 'faktur_city', id)) continue;
+      if (!await _exists(txn, 'faktur_cities', id)) {
+        await _safely(txn, () async {
+          await txn.insert('faktur_cities', values);
+        });
+        count++;
+        continue;
+      }
+      final local = await txn.query(
+        'faktur_cities',
+        columns: const ['updated_at'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (local.isEmpty ||
+          !_outdated(local.first['updated_at'], values['updated_at'])) {
+        continue;
+      }
+      await _safely(txn, () async {
+        await txn.update('faktur_cities', values, where: 'id = ?', whereArgs: [id]);
+      });
+      count++;
+    }
+    return count;
+  }
+
   /// Round 4 I1: customers on the owner's bulk-order list. Mutable rows
   /// guarded by a pending outbox entry, newest updated_at wins.
   Future<int> _applyBulkCustomers(
@@ -1393,6 +1459,7 @@ class SyncPullApplier {
         'id': id,
         'customer_id': customerId,
         'added_by': addedBy,
+        'city_id': row['city_id'] as String?,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
         'deleted_at': _localIso(row['deleted_at']),
@@ -4323,6 +4390,7 @@ class CloudSyncPuller {
     'bulk_order_lines',
     'bulk_order_takes',
     'bulk_order_payments',
+    'faktur_cities',
     'bulk_customers',
     'bulk_customer_prices',
     // Posted procurement documents land before stock_movements so their

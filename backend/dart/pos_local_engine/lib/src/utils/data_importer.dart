@@ -453,6 +453,9 @@ class DataImporter {
     final bulkCustomerPrices = data['bulk_customer_prices'] is List
         ? data['bulk_customer_prices'] as List
         : <dynamic>[];
+    final fakturCities = data['faktur_cities'] is List
+        ? data['faktur_cities'] as List
+        : <dynamic>[];
 
     final users = data['users'] as List;
     // The actor must be an active owner — enforced against the live database
@@ -569,6 +572,7 @@ class DataImporter {
       // Credit children before their customer parents.
       await txn.delete('bulk_customer_prices');
       await txn.delete('bulk_customers');
+      await txn.delete('faktur_cities');
       await txn.delete('credit_repayments');
       await txn.delete('pos_customers');
       await txn.delete('shifts');
@@ -589,7 +593,6 @@ class DataImporter {
       await txn.delete('products');
       await txn.delete('settings');
       await txn.delete('counters');
-      await txn.delete('sync_outbox');
       await txn.delete('users');
 
       // Insert new data
@@ -792,9 +795,19 @@ class DataImporter {
           Map<String, dynamic>.from(row as Map),
         );
       }
+      // Berari has a fixed name and always exists, whatever the backup holds.
+      await LocalDatabase.ensureBerari(txn);
+      // A restored till starts with an empty queue, Berari's row included.
+      await txn.delete('sync_outbox');
       for (var row in creditRepayments) {
         await txn.insert(
           'credit_repayments',
+          Map<String, dynamic>.from(row as Map),
+        );
+      }
+      for (var row in fakturCities) {
+        await txn.insert(
+          'faktur_cities',
           Map<String, dynamic>.from(row as Map),
         );
       }

@@ -111,18 +111,68 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
       for (final row in rows.whereType<Map>())
         BulkCustomer(
           customer: _posCustomer(Map<String, dynamic>.from(row)),
+          cityId: row['city_id'] as String?,
           openOrders: _int(row['open_orders']),
           owed: _int(row['owed']),
         ),
     ];
   }
 
+  static FakturCity _city(Map<String, dynamic> row) => FakturCity(
+        id: row['id'] as String,
+        name: row['name'] as String,
+        createdAt: DateTime.parse(row['created_at'] as String),
+        updatedAt: DateTime.parse(row['updated_at'] as String),
+        deletedAt: row['deleted_at'] == null
+            ? null
+            : DateTime.parse(row['deleted_at'] as String),
+      );
+
+  @override
+  Future<List<FakturCity>> listCities() async {
+    final json = await _api.call('list_faktur_cities');
+    final rows = json['cities'];
+    if (rows is! List) return const [];
+    return [for (final row in rows.whereType<Map>()) _city(Map<String, dynamic>.from(row))];
+  }
+
+  @override
+  Future<FakturCity> saveCity({
+    String? id,
+    required String name,
+    required String userId,
+  }) async {
+    final json = await _api.call('save_faktur_city', {
+      if (id != null) 'id': id,
+      'name': name,
+    });
+    return _city(Map<String, dynamic>.from(json['city'] as Map? ?? json));
+  }
+
+  @override
+  Future<void> deleteCity(String cityId, {required String userId}) =>
+      _api.call('delete_faktur_city', {'city_id': cityId}).then((_) {});
+
+  @override
+  Future<void> moveBulkCustomer(
+    String customerId, {
+    required String cityId,
+    required String userId,
+  }) => _api.call('move_bulk_customer', {
+        'customer_id': customerId,
+        'city_id': cityId,
+      }).then((_) {});
+
   @override
   Future<void> addBulkCustomer(
     String customerId, {
+    required String cityId,
     required String userId,
   }) => _api
-      .call('save_bulk_customer', {'customer_id': customerId})
+      .call('save_bulk_customer', {
+        'customer_id': customerId,
+        'city_id': cityId,
+      })
       .then((_) {});
 
   @override
@@ -210,6 +260,37 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
   Future<void> markPaidStep(String orderId, {required String userId}) => _api
       .call('mark_bulk_order_paid_step', {'order_id': orderId})
       .then((_) {});
+
+  @override
+  Future<String> payFaktur({
+    required String customerId,
+    String? upToOrderId,
+    required int cashMinor,
+    required int bankMinor,
+    required bool full,
+    required String userId,
+  }) async {
+    final json = await _api.call('faktur_pay', {
+      'pos_customer_id': customerId,
+      if (upToOrderId != null) 'up_to_order_id': upToOrderId,
+      'cash_minor': cashMinor,
+      'bank_minor': bankMinor,
+      'full': full,
+    });
+    return json['group_id'] as String;
+  }
+
+  @override
+  Future<void> leaveForPickup({
+    required String orderId,
+    List<String>? lineIds,
+    required String userId,
+  }) async {
+    await _api.call('bulk_order_leave_for_pickup', {
+      'order_id': orderId,
+      if (lineIds != null) 'line_ids': lineIds,
+    });
+  }
 
   @override
   Future<void> cancelLines({

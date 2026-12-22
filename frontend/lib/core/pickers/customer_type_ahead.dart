@@ -50,6 +50,10 @@ class CustomerTypeAhead extends StatefulWidget {
   final bool locked;
   final String hint;
 
+  /// Optional disabled rows: customer id -> reason shown greyed out
+  /// (e.g. "Already in Jigjiga" when adding to the faktur list).
+  final Map<String, String> disabledReasons;
+
   const CustomerTypeAhead({
     super.key,
     required this.credit,
@@ -59,6 +63,7 @@ class CustomerTypeAhead extends StatefulWidget {
     this.onCreated,
     this.locked = false,
     this.hint = 'Type a name, phone or customer number',
+    this.disabledReasons = const {},
   });
 
   @override
@@ -87,6 +92,10 @@ class _CustomerTypeAheadState extends State<CustomerTypeAhead> {
   }
 
   Future<void> _picked(PosCustomer customer) async {
+    if (customer.id.isNotEmpty &&
+        widget.disabledReasons.containsKey(customer.id)) {
+      return;
+    }
     if (customer.id.isEmpty) {
       final credit = widget.credit;
       if (credit == null) return;
@@ -242,68 +251,86 @@ class _CustomerTypeAheadState extends State<CustomerTypeAhead> {
                 shrinkWrap: true,
                 children: [
                   for (final c in options)
-                    InkWell(
-                      onTap: () => onSelected(c),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        child: c.id.isEmpty
-                            ? Row(
-                                children: [
-                                  Icon(
-                                    CupertinoIcons.person_badge_plus,
-                                    size: 16,
-                                    color: AppDesign.primary,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    '+ New customer',
-                                    style: TextStyle(
-                                      color: AppDesign.primary,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                      fontFamily: AppDesign.fontBody,
-                                    ),
-                                  ),
-                                ],
-                              )
-                            : Row(
-                                children: [
-                                  _Avatar(name: c.name, size: 28),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          c.name,
-                                          softWrap: true,
-                                          style: TextStyle(
-                                            color: AppDesign.textStrong,
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w600,
-                                            fontFamily: AppDesign.fontBody,
-                                          ),
+                    Builder(
+                      builder: (context) {
+                        final disabled = c.id.isNotEmpty &&
+                            widget.disabledReasons.containsKey(c.id);
+                        return InkWell(
+                          onTap: disabled ? null : () => onSelected(c),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            child: c.id.isEmpty
+                                ? Row(
+                                    children: [
+                                      Icon(
+                                        CupertinoIcons.person_badge_plus,
+                                        size: 16,
+                                        color: AppDesign.primary,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        '+ New customer',
+                                        style: TextStyle(
+                                          color: AppDesign.primary,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          fontFamily: AppDesign.fontBody,
                                         ),
-                                        if (customerSubline(c).isNotEmpty)
-                                          Text(
-                                            customerSubline(c),
-                                            style: TextStyle(
-                                              color: AppDesign.textMuted,
-                                              fontSize: 11.5,
-                                              fontFamily: AppDesign.fontBody,
+                                      ),
+                                    ],
+                                  )
+                                : Row(
+                                    children: [
+                                      _Avatar(name: c.name, size: 28),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              c.name,
+                                              softWrap: true,
+                                              style: TextStyle(
+                                                color: disabled
+                                                    ? AppDesign.textMuted
+                                                    : AppDesign.textStrong,
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w600,
+                                                fontFamily: AppDesign.fontBody,
+                                              ),
                                             ),
-                                          ),
-                                      ],
-                                    ),
+                                            if (disabled)
+                                              Text(
+                                                'Already in ${widget.disabledReasons[c.id]}',
+                                                style: TextStyle(
+                                                  color: AppDesign.textMuted,
+                                                  fontSize: 11.5,
+                                                  fontFamily: AppDesign.fontBody,
+                                                ),
+                                              )
+                                            else if (customerSubline(c)
+                                                .isNotEmpty)
+                                              Text(
+                                                customerSubline(c),
+                                                style: TextStyle(
+                                                  color: AppDesign.textMuted,
+                                                  fontSize: 11.5,
+                                                  fontFamily: AppDesign.fontBody,
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
-                              ),
-                      ),
+                          ),
+                        );
+                      },
                     ),
                 ],
               ),

@@ -60,6 +60,11 @@ abstract class CreditRepository {
   /// Outstanding = debt - repaid. Negative means overpaid.
   Future<int> customerOutstandingMinorUnits(String customerId);
 
+  /// LOAN collect-later cancel credits per credit sale for [customerId]:
+  /// sale id -> sum of refund_minor_units of its CANCEL rows with
+  /// refund_method 'LOAN'.
+  Future<Map<String, int>> loanCancelCredits(String customerId);
+
   /// Repayment history for [customerId], newest first. Null lists every
   /// customer's repayments.
   Future<List<CreditRepayment>> listRepayments({String? customerId});

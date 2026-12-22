@@ -124,7 +124,11 @@ export async function saveCreditCustomer(
   if (!name) {
     return json({ ok: false, error: "A customer name is required." }, 400);
   }
-  const phone = str(c.phone) || null;
+  // Round 5 B1: Berari has a fixed name and never carries a phone number.
+  if (id === "walk-in" && name !== "Berari") {
+    return json({ ok: false, error: "Berari cannot be renamed." }, 400);
+  }
+  const phone = id === "walk-in" ? null : str(c.phone) || null;
   let warning: string | null = null;
   if (phone) {
     const { data: duplicate, error: dupErr } = await db.from("pos_customers")
@@ -165,6 +169,9 @@ export async function deleteCreditCustomer(
 ): Promise<Response> {
   const id = str(body.id);
   if (!id) return json({ ok: false, error: "id is required." }, 400);
+  if (id === "walk-in") {
+    return json({ ok: false, error: "Berari cannot be removed." }, 400);
+  }
   // CR-04: deleting a debtor would hide the person who owes the shop money
   // while the debt stays on the books. The balance comes from the same RPC
   // the receivables list uses, so the directory and this check cannot drift.
@@ -181,12 +188,83 @@ export async function deleteCreditCustomer(
       error: "This customer still owes money. Settle the balance first.",
     }, 409);
   }
+  // Round 5 C10 (M5): faktur debt lives only in Faktur, so an unpaid faktur
+  // also blocks deleting the customer.
+  const { data: orderData, error: oErr } = await db.rpc(
+    "pos_list_bulk_orders",
+    { p_customer: ctx.customerId, p_status: null, p_search: null },
+  );
+  if (oErr) throw new Error(oErr.message);
+  const orders: any[] =
+    (typeof orderData === "string" ? JSON.parse(orderData) : (orderData ?? {}))
+      .orders ?? [];
+  const scale = (qty: number, price: number) =>
+    Math.floor((qty * price + 500) / 1000);
+  for (const o of orders) {
+    if (
+      o.status !== "OPEN" || o.cancelled_at != null ||
+      String(o.customer_id ?? "") !== id
+    ) continue;
+    const lines: any[] = Array.isArray(o.lines) ? o.lines : [];
+    const payments: any[] = Array.isArray(o.payments) ? o.payments : [];
+    var itemsTotal = 0;
+    var workersTotal = 0;
+    var itemsPaid = 0;
+    var workersPaid = 0;
+    for (const l of lines) {
+      if (l.deleted_at != null) continue;
+      const qty = Number(l.quantity_milliunits ?? 0) -
+        Number(l.cancelled_milliunits ?? 0);
+      itemsTotal += scale(qty, Number(l.unit_price_minor_units ?? 0));
+      workersTotal += scale(qty, Number(l.workers_price_minor_units ?? 0));
+    }
+    for (const p of payments) {
+      const sign = p.kind === "PAYMENT" ? 1 : -1;
+      itemsPaid += sign * Number(p.items_part_minor_units ?? 0);
+      workersPaid += sign * Number(p.workers_part_minor_units ?? 0);
+    }
+    const balance = (itemsTotal - itemsPaid) + (workersTotal - workersPaid);
+    if (balance > 0) {
+      return json({
+        ok: false,
+        error: "This customer still owes on faktur. Settle it first.",
+      }, 409);
+    }
+  }
   const { error } = await db.from("pos_customers").update({
     deleted_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   }).eq("customer_id", ctx.customerId).eq("id", id);
   if (error) throw new Error(error.message);
   return json({ ok: true });
+}
+
+// Round 5 A6: LOAN collect-later cancel credits per sale for one customer,
+// so the customer page can show each credit sale's true remainder.
+export async function loanCancelCredits(
+  db: any,
+  ctx: Ctx,
+  body: any,
+): Promise<Response> {
+  const customerId = str(body.customer_id);
+  if (!customerId) {
+    return json({ ok: false, error: "customer_id is required." }, 400);
+  }
+  const { data, error } = await db.from("sale_pickups")
+    .select("sale_id, refund_minor_units, sales!inner(credit_customer_id)")
+    .eq("customer_id", ctx.customerId)
+    .eq("kind", "CANCEL")
+    .eq("refund_method", "LOAN")
+    .eq("sales.credit_customer_id", customerId);
+  if (error) throw new Error(error.message);
+  const credits: Record<string, number> = {};
+  for (const row of data ?? []) {
+    const saleId = str(row.sale_id);
+    if (!saleId) continue;
+    credits[saleId] = (credits[saleId] ?? 0) +
+      Number(row.refund_minor_units ?? 0);
+  }
+  return json({ ok: true, credits });
 }
 
 export async function listCreditRepayments(

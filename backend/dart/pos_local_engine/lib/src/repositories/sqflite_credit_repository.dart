@@ -51,41 +51,17 @@ class SqfliteCreditRepository implements CreditRepository {
       "WHERE cs.status = 'COMPLETED' AND pk.kind = 'CANCEL' "
       "AND pk.refund_method = 'LOAN'), 0)";
 
-  /// Unpaid items balance of one customer's CHECKED bulk orders (F2):
-  /// `itemsTotal - itemsPaid` per order, summed. The workers' price is
-  /// never debt. [customerExpr] is a SQL expression for the pos customer
-  /// id — `?` for a single-customer query, `o.customer_id` inside a
-  /// per-customer aggregate.
-  static String _bulkDebtSql(String customerExpr) =>
-      'COALESCE((SELECT SUM('
-      'COALESCE((SELECT SUM('
-      '((l.quantity_milliunits - l.cancelled_milliunits) '
-      '* l.unit_price_minor_units + 500) / 1000) '
-      'FROM bulk_order_lines l '
-      'WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0) '
-      '+ COALESCE((SELECT SUM('
-      '((l.quantity_milliunits - l.cancelled_milliunits) '
-      '* l.workers_price_minor_units + 500) / 1000) '
-      'FROM bulk_order_lines l '
-      'WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0) '
-      '- COALESCE((SELECT SUM('
-      'CASE WHEN p.kind = \'PAYMENT\' THEN p.amount_minor_units '
-      'ELSE -p.amount_minor_units END) '
-      'FROM bulk_order_payments p WHERE p.order_id = o.id), 0)'
-      ') FROM bulk_orders o '
-      'WHERE o.customer_id = $customerExpr AND o.checked_at IS NOT NULL), 0)';
-
-  /// Net debt (loan tenders minus LOAN cancel credits plus checked bulk
-  /// order items balances) for one customer.
+  /// Net debt (loan tenders minus LOAN cancel credits) for one customer.
+  /// Round 5 C10 (M5): faktur debt lives only in Faktur, never in Customers
+  /// credit.
   static Future<int> _debtMinorUnits(
     DatabaseExecutor txn,
     String customerId,
   ) async {
     final rows = await txn.rawQuery(
       'SELECT COALESCE(SUM($_saleLoanSql), 0) - ${_loanCancelSql('?')} '
-      '+ ${_bulkDebtSql('?')} AS debt '
-      "FROM sales s WHERE s.customer_id = ? AND s.status = 'COMPLETED'",
-      [customerId, customerId, customerId],
+      "AS debt FROM sales s WHERE s.customer_id = ? AND s.status = 'COMPLETED'",
+      [customerId, customerId],
     );
     return (rows.first['debt'] as num).toInt();
   }
@@ -132,37 +108,6 @@ class SqfliteCreditRepository implements CreditRepository {
         r['customer_id'] as String: (r['debt'] as num).toInt(),
     };
 
-    // Checked bulk orders add their items balance to the debt; customers
-    // with no sales still appear through this aggregate.
-    final bulkDebtRows = await _db.rawQuery('''
-      SELECT o.customer_id AS customer_id,
-             SUM(
-               COALESCE((SELECT SUM(
-                 ((l.quantity_milliunits - l.cancelled_milliunits)
-                  * l.unit_price_minor_units + 500) / 1000)
-                FROM bulk_order_lines l
-                WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0)
-               + COALESCE((SELECT SUM(
-                 ((l.quantity_milliunits - l.cancelled_milliunits)
-                  * l.workers_price_minor_units + 500) / 1000)
-                FROM bulk_order_lines l
-                WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0)
-               - COALESCE((SELECT SUM(
-                 CASE WHEN p.kind = 'PAYMENT'
-                      THEN p.amount_minor_units
-                      ELSE -p.amount_minor_units END)
-                FROM bulk_order_payments p WHERE p.order_id = o.id), 0)
-             ) AS debt
-      FROM bulk_orders o
-      WHERE o.checked_at IS NOT NULL
-      GROUP BY o.customer_id
-    ''');
-    for (final r in bulkDebtRows) {
-      final id = r['customer_id'] as String;
-      debtByCustomer[id] =
-          (debtByCustomer[id] ?? 0) + (r['debt'] as num).toInt();
-    }
-
     final repaidRows = await _db.rawQuery('''
       SELECT customer_id, SUM($_repaidSql) AS repaid
       FROM credit_repayments
@@ -192,27 +137,41 @@ class SqfliteCreditRepository implements CreditRepository {
     if (name.isEmpty) throw Exception('Customer name is required.');
     final now = DateTime.now();
     final id = customer.id.isEmpty ? _uuid.v4() : customer.id;
-    final phone = _blankToNull(customer.phone);
-    final existing = await _db.query(
-      'pos_customers',
-      columns: ['customer_no'],
-      where: 'id = ?',
-      whereArgs: [id],
-      limit: 1,
-    );
-    final customerNo = customer.customerNo ??
-        (existing.isEmpty ? null : existing.first['customer_no'] as int?);
-    final row = PosCustomer(
-      id: id,
-      name: name,
-      phone: phone,
-      notes: _blankToNull(customer.notes),
-      customerNo: customerNo,
-      createdAt: customer.createdAt,
-      updatedAt: now,
-      deletedAt: customer.deletedAt,
-    );
+    // Round 5 B1: Berari has a fixed name, no phone, and is never deleted.
+    final isBerari = id == 'walk-in';
+    if (isBerari && name != 'Berari') {
+      throw Exception('Berari cannot be renamed.');
+    }
+    final phone = isBerari ? null : _blankToNull(customer.phone);
     await _db.transaction((txn) async {
+      final existing = await txn.query(
+        'pos_customers',
+        columns: ['customer_no'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      var customerNo = customer.customerNo ??
+          (existing.isEmpty ? null : existing.first['customer_no'] as int?);
+      // Round 5 A10: a new customer gets the next local number when the
+      // caller did not supply one.
+      if (customerNo == null && existing.isEmpty) {
+        final rows = await txn.rawQuery(
+          'SELECT COALESCE(MAX(customer_no), 0) + 1 AS next '
+          'FROM pos_customers',
+        );
+        customerNo = (rows.first['next'] as num).toInt();
+      }
+      final row = PosCustomer(
+        id: id,
+        name: name,
+        phone: phone,
+        notes: _blankToNull(customer.notes),
+        customerNo: customerNo,
+        createdAt: customer.createdAt,
+        updatedAt: now,
+        deletedAt: isBerari ? null : customer.deletedAt,
+      );
       await txn.insert(
         'pos_customers',
         row.toMap(),
@@ -227,6 +186,9 @@ class SqfliteCreditRepository implements CreditRepository {
     String customerId, {
     required String actorUserId,
   }) async {
+    if (customerId == 'walk-in') {
+      throw Exception('Berari cannot be removed.');
+    }
     await _db.transaction((txn) async {
       // CR-04: removing a customer is an owner action. A cashier who could
       // delete would hide the debtor whose money the owner is chasing.
@@ -249,6 +211,35 @@ class SqfliteCreditRepository implements CreditRepository {
         throw Exception(
           'This customer still owes money. Settle the balance first.',
         );
+      }
+      // Round 5 C10 (M5): faktur debt lives only in Faktur, so a customer
+      // who owes on a faktur is refused here too.
+      final fakturRows = await txn.rawQuery('''
+        SELECT o.id,
+               COALESCE((SELECT SUM(
+                 ((l.quantity_milliunits - l.cancelled_milliunits)
+                  * l.unit_price_minor_units + 500) / 1000)
+                FROM bulk_order_lines l
+                WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0)
+               + COALESCE((SELECT SUM(
+                 ((l.quantity_milliunits - l.cancelled_milliunits)
+                  * l.workers_price_minor_units + 500) / 1000)
+                FROM bulk_order_lines l
+                WHERE l.order_id = o.id AND l.deleted_at IS NULL), 0)
+               - COALESCE((SELECT SUM(
+                 CASE WHEN p.kind = 'PAYMENT' THEN p.amount_minor_units
+                      ELSE -p.amount_minor_units END)
+                FROM bulk_order_payments p WHERE p.order_id = o.id), 0)
+               AS balance
+        FROM bulk_orders o
+        WHERE o.customer_id = ? AND o.status = 'OPEN' AND o.cancelled_at IS NULL
+      ''', [customerId]);
+      for (final row in fakturRows) {
+        if ((row['balance'] as num).toInt() > 0) {
+          throw Exception(
+            'This customer still owes on faktur. Settle it first.',
+          );
+        }
       }
       final updated = await txn.update(
         'pos_customers',
@@ -280,6 +271,21 @@ class SqfliteCreditRepository implements CreditRepository {
   @override
   Future<int> customerOutstandingMinorUnits(String customerId) =>
       _outstandingMinorUnits(_db, customerId);
+
+  @override
+  Future<Map<String, int>> loanCancelCredits(String customerId) async {
+    final rows = await _db.rawQuery(
+      'SELECT pk.sale_id AS sale_id, SUM(pk.refund_minor_units) AS credit '
+      'FROM sale_pickups pk JOIN sales s ON s.id = pk.sale_id '
+      'WHERE s.customer_id = ? AND pk.kind = \'CANCEL\' '
+      "AND pk.refund_method = 'LOAN' GROUP BY pk.sale_id",
+      [customerId],
+    );
+    return {
+      for (final r in rows)
+        r['sale_id'] as String: (r['credit'] as num).toInt(),
+    };
+  }
 
   @override
   Future<List<CreditRepayment>> listRepayments({String? customerId}) async {

@@ -191,7 +191,9 @@ export async function listCashMovements(db: any, ctx: Ctx, body: any) {
   if (body.shift_id != null && String(body.shift_id) !== "") {
     q = q.eq("shift_id", String(body.shift_id));
   }
-  if (body.period_start != null) q = q.gte("created_at", String(body.period_start));
+  if (body.period_start != null) {
+    q = q.gte("created_at", String(body.period_start));
+  }
   if (body.period_end != null) q = q.lt("created_at", String(body.period_end));
   q = excludeDemoRows(q, await demoUserIds(db, ctx), "user_id");
   const limit = pageLimit(body);

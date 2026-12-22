@@ -53,9 +53,10 @@ class CloudPickupRepository implements PickupRepository {
   }
 
   @override
-  Future<List<WaitingPickupOrder>> listDone({String? search}) async {
+  Future<List<WaitingPickupOrder>> listDone({String? search, DateTime? from}) async {
     final json = await _api.call('list_done_pickups', {
       if (search != null && search.isNotEmpty) 'search': search,
+      if (from != null) 'from': from.toUtc().toIso8601String(),
     });
     final orders = json['orders'];
     if (orders is! List) return const [];

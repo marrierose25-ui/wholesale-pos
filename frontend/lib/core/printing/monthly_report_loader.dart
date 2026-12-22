@@ -3,16 +3,14 @@ import 'package:pos_core/pos_core.dart';
 
 import 'print_document.dart';
 import 'templates/monthly_report_print.dart';
+import '../utils/date_formatter.dart';
 
 String _money(int? minorUnits) =>
     minorUnits == null ? '—' : MoneyUtils.formatBr(minorUnits);
 
 String _qty(int milliunits) => MoneyUtils.milliunitsToString(milliunits);
 
-String _shortDate(DateTime d) =>
-    '${d.day.toString().padLeft(2, '0')}/'
-    '${d.month.toString().padLeft(2, '0')}/'
-    '${(d.year % 100).toString().padLeft(2, '0')}';
+String _shortDate(DateTime d) => formatAddisDate(d);
 
 /// Builds the monthly report model from the reporting, sales, credit, bulk
 /// order, purchase, inventory and shift contracts. No SQL lives here.

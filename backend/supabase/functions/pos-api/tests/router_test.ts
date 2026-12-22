@@ -699,7 +699,10 @@ Deno.test("insert_sale validates items and payment method", async () => {
 // pos_credit_customer_balances has no default handler: the shape mirrors the
 // RPC's real output, so the guard reads outstanding_minor_units exactly as it
 // does in production.
-function creditDb(outstanding: number): MockDb {
+function creditDb(
+  outstanding: number,
+  orders: Record<string, unknown>[] = [],
+): MockDb {
   return createMockDb(
     {
       ...baseSeed(),
@@ -725,6 +728,8 @@ function creditDb(outstanding: number): MockDb {
         pos_customer_id: "c1",
         outstanding_minor_units: outstanding,
       }],
+      // Round 5 C10: deleting also checks the customer's open fakturs.
+      pos_list_bulk_orders: () => ({ orders }),
     },
   );
 }
@@ -823,6 +828,56 @@ Deno.test("delete_credit_customer soft-deletes a settled customer", async () => 
   const row = db.table("pos_customers").find((c) => c.id === "c1");
   assert(row, "customer row must still exist (soft delete)");
   assert(row!.deleted_at, "expected deleted_at to be set");
+});
+
+Deno.test("delete_credit_customer refuses a customer who owes on a faktur", async () => {
+  // Round 5 C10: 10 x 5,000 + 10 x 200 workers' price; 50,000 paid leaves 2,000.
+  const order = (paidItems: number, paidWorkers: number) => ({
+    id: "f1",
+    customer_id: "c1",
+    status: "OPEN",
+    cancelled_at: null,
+    lines: [{
+      quantity_milliunits: 10000,
+      cancelled_milliunits: 0,
+      unit_price_minor_units: 5000,
+      workers_price_minor_units: 200,
+      deleted_at: null,
+    }],
+    payments: [{
+      kind: "PAYMENT",
+      items_part_minor_units: paidItems,
+      workers_part_minor_units: paidWorkers,
+    }],
+  });
+  const owing = creditDb(0, [order(50000, 0)]);
+  const refused = await ownerCall(owing, "delete_credit_customer", {
+    id: "c1",
+  });
+  assertEquals(refused.status, 409);
+  assertEquals(
+    refused.json.error,
+    "This customer still owes on faktur. Settle it first.",
+  );
+  assertEquals(owing.table("pos_customers")[0].deleted_at, null);
+
+  const paid = creditDb(0, [order(50000, 2000)]);
+  const ok = await ownerCall(paid, "delete_credit_customer", { id: "c1" });
+  assertEquals(ok.status, 200);
+});
+
+Deno.test("Berari cannot be renamed or removed", async () => {
+  // Round 5 B1: the walk-in customer is fixed, for the owner too.
+  const db = creditDb(0);
+  const removed = await ownerCall(db, "delete_credit_customer", {
+    id: "walk-in",
+  });
+  assertEquals(removed.status, 400);
+  const renamed = await ownerCall(db, "save_credit_customer", {
+    customer: { id: "walk-in", name: "Someone" },
+  });
+  assertEquals(renamed.status, 400);
+  assertEquals(renamed.json.error, "Berari cannot be renamed.");
 });
 
 Deno.test("next_receipt_number returns string receipt", async () => {
@@ -1006,6 +1061,15 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "save_bulk_customer",
   "remove_bulk_customer",
   "save_bulk_customer_prices",
+  // Round 5: faktur cities, oldest-first payment, left for pickup, and the
+  // cancel credits behind the customer tiles.
+  "list_faktur_cities",
+  "save_faktur_city",
+  "delete_faktur_city",
+  "move_bulk_customer",
+  "faktur_pay",
+  "bulk_order_leave_for_pickup",
+  "loan_cancel_credits",
   // F3 shop profile
   "get_shop_profile",
   "save_shop_profile",

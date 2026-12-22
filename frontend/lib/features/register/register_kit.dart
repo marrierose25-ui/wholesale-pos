@@ -693,9 +693,7 @@ class _WorkersPayDialog extends StatefulWidget {
 }
 
 class _WorkersPayDialogState extends State<_WorkersPayDialog> {
-  late final TextEditingController amount = TextEditingController(
-    text: widget.balance > 0 ? MoneyUtils.minorUnitsToString(widget.balance) : '',
-  );
+  final TextEditingController amount = TextEditingController();
   var saving = false;
   String? error;
 
@@ -722,12 +720,32 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
   String signed(int v) =>
       v > 0 ? '+${formatMoney(v)}' : v < 0 ? '−${formatMoney(-v)}' : formatMoney(0);
 
+  static final _uuidInNote = RegExp(
+    r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
+  );
+
   String what(WorkersPayEntry e) {
     if (e.kind == 'PAYOUT' || e.kind == 'PAYOUT_VOID') return 'Paid';
-    if (e.note != null && e.note!.trim().isNotEmpty) return e.note!;
+    if (e.note != null && e.note!.trim().isNotEmpty) {
+      // Round 5 A7: old rows and server rows carry a raw UUID in the note;
+      // show the readable document reference instead.
+      var note = e.note!;
+      final match = _uuidInNote.firstMatch(note);
+      if (match != null) {
+        final id = match.group(0)!;
+        final ref = switch (e.kind) {
+          'PURCHASE' || 'PURCHASE_EDIT' =>
+            'DP-${id.substring(0, 8).toUpperCase()}',
+          'BULK_LOAD' || 'BULK_RETURN' => 'F-${id.substring(0, 6).toUpperCase()}',
+          _ => null,
+        };
+        if (ref != null) note = note.replaceRange(match.start, match.end, ref);
+      }
+      return note;
+    }
     return switch (e.kind) {
       'PURCHASE' || 'PURCHASE_EDIT' => 'Purchase',
-      'BULK_LOAD' || 'BULK_RETURN' => 'Bulk order',
+      'BULK_LOAD' || 'BULK_RETURN' => 'Faktur',
       _ => e.kind,
     };
   }
@@ -760,7 +778,7 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
       actions: const [],
       body: [
         SummaryRow('Unloading purchases', signed(purchases)),
-        SummaryRow('Loading bulk orders', signed(bulk)),
+        SummaryRow('Loading fakturs', signed(bulk)),
         SummaryRow('Already paid', signed(paid)),
         SummaryRow('To pay', formatMoney(widget.balance), bold: true),
         const SizedBox(height: 10),
@@ -839,12 +857,28 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
         ),
         if (widget.isOwner && widget.balance > 0) ...[
           const SizedBox(height: 12),
-          const KitLabel('Amount to pay (Br)'),
+          Row(
+            children: [
+              const Expanded(child: KitLabel('Amount to pay (Br)')),
+              TextButton(
+                key: const Key('workers_pay_all'),
+                onPressed: saving
+                    ? null
+                    : () => setState(
+                        () => amount.text = MoneyUtils.minorUnitsToString(
+                          widget.balance,
+                        ),
+                      ),
+                child: const Text('All'),
+              ),
+            ],
+          ),
           KitTextField(
             fieldKey: const Key('workers_pay_amount'),
             controller: amount,
             numeric: true,
             bold: true,
+            hint: '0.00',
             height: 48,
             onChanged: (_) => setState(() {}),
           ),
@@ -890,6 +924,18 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
                       }
                     }
                   },
+          ),
+        ],
+        if (!widget.isOwner) ...[
+          const SizedBox(height: 12),
+          Text(
+            'Only the owner can pay workers.',
+            key: const Key('workers_pay_owner_only'),
+            style: TextStyle(
+              color: AppDesign.textMuted,
+              fontSize: 12.5,
+              fontFamily: AppDesign.fontBody,
+            ),
           ),
         ],
       ],

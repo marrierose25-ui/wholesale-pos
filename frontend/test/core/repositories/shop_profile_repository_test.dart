@@ -8,6 +8,8 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
+    // Round 5 B1: a new database queues its Berari row; start empty.
+    await db.delete('sync_outbox');
     final now = DateTime.now().toIso8601String();
     await db.insert('users', {
       'id': 'owner-1',

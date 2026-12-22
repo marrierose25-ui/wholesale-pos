@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import '../utils/date_formatter.dart';
 
 /// Inventory-look design system — theme-aware.
 ///
@@ -210,10 +211,12 @@ class AppDesign {
   // (Windows, Android, web) with no runtime fetch and no google_fonts
   // dependency. If the assets ever go missing the engine falls back to the
   // platform stack, which is why the app must never depend on this for
-  // legibility. Ethiopic glyphs are not in Outfit and fall back to the
-  // system font, same as before.
+  // legibility. Ethiopic glyphs are not in Outfit: see [fontFallback].
   static const String fontBody = 'Outfit';
   static const String fontData = 'Outfit';
+
+  /// Outfit has no Ethiopic letters; Amharic text falls back to this one.
+  static const List<String> fontFallback = ['NotoSansEthiopic'];
 
   /// Body text style. Respects the active brightness for colour.
   static TextStyle body({Color? color, double? fontSize, FontWeight? weight}) =>
@@ -1002,9 +1005,7 @@ class PeriodDropdown extends StatelessWidget {
 
   // Compact date stamp for the custom-range label (MM/DD, not full ISO), so
   // the picker stays short and does not wrap on narrow phones.
-  static String _fmt(DateTime d) =>
-      '${d.month.toString().padLeft(2, '0')}/'
-      '${d.day.toString().padLeft(2, '0')}';
+  static String _fmt(DateTime d) => formatDayMonthShort(d);
 
   String get _label {
     if (value == ReportPeriod.custom) {

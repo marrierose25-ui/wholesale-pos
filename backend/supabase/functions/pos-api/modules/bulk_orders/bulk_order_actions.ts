@@ -12,10 +12,9 @@ function rpcJson(data: any): any {
   return typeof data === "string" ? JSON.parse(data) : (data ?? {});
 }
 
-// take/untake arrive as (line_id, quantity). pos-api resolves the order id
-// and hands take_core a payload in exactly the shape sync delivers, minus
-// the stock operation — take_core builds and posts it in the same
-// transaction, so a web take still moves stock exactly once.
+// take/untake arrive as (line_id, quantity). Round 5 C4 (M3): takes move no
+// stock — stock left at create through the reserve operation — so pos-api
+// hands take_core a payload with no stock operation.
 async function postTake(
   db: any,
   ctx: Ctx,
@@ -35,7 +34,7 @@ async function postTake(
     .maybeSingle();
   if (error) return rpcFailure(error.message);
   if (!line) {
-    return json({ ok: false, error: "Bulk order line not found." }, 404);
+    return json({ ok: false, error: "Faktur line not found." }, 404);
   }
   const takeId = crypto.randomUUID();
   const { error: rpcError } = await db.rpc("pos_bulk_order_take_core", {
@@ -48,7 +47,7 @@ async function postTake(
         line_id: lineId,
         kind,
         quantity_milliunits: qty,
-        stock_operation_id: crypto.randomUUID(),
+        stock_operation_id: null,
         created_by: ctx.userId,
         created_at: new Date().toISOString(),
       },
@@ -175,6 +174,35 @@ export async function payBulkOrder(db: any, ctx: Ctx, body: any) {
   return json({ ok: true });
 }
 
+// Round 5 C7 (M6): split one payment across the oldest owing fakturs under a
+// single group id. The money, oldest-first due list and allocation live in the
+// SECURITY DEFINER pos_faktur_pay; this handler only forwards the verified
+// tenant and actor and returns the group id for the receipt label.
+export async function fakturPay(db: any, ctx: Ctx, body: any) {
+  const posCustomerId = str(body?.pos_customer_id);
+  const cash = Number(body?.cash_minor);
+  const bank = Number(body?.bank_minor);
+  if (
+    !posCustomerId || !Number.isFinite(cash) || !Number.isFinite(bank) ||
+    cash < 0 || bank < 0
+  ) {
+    return json({ ok: false, error: "Incomplete payment." }, 400);
+  }
+  const { data, error } = await db.rpc("pos_faktur_pay", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_pos_customer_id: posCustomerId,
+    p_up_to_order_id: str(body?.up_to_order_id) || null,
+    p_cash: cash,
+    p_bank: bank,
+    p_full: Boolean(body?.full),
+    p_shift_id: null,
+    p_group_id: crypto.randomUUID(),
+  });
+  if (error) return rpcFailure(error.message);
+  return json({ ok: true, group_id: data });
+}
+
 export async function markBulkOrderPaidStep(db: any, ctx: Ctx, body: any) {
   const orderId = str(body?.order_id);
   if (!orderId) return json({ ok: false, error: "Order id required." }, 400);
@@ -212,6 +240,76 @@ export async function cancelBulkOrderLines(db: any, ctx: Ctx, body: any) {
     p_refund_method: refundMethod || null,
   });
   if (error) return rpcFailure(error.message);
+  return json({ ok: true });
+}
+
+// Round 5 C9 (M9): "Customer takes the rest later" writes one LATER take row
+// per chosen live line with its untaken quantity. take_core owns the released
+// and permission gates, inserts the row and writes no stock or workers' pay.
+export async function leaveBulkOrderForPickup(
+  db: any,
+  ctx: Ctx,
+  body: any,
+) {
+  const orderId = str(body?.order_id);
+  if (!orderId) return json({ ok: false, error: "Order id required." }, 400);
+  const { data: orderData, error: orderError } = await db.rpc(
+    "pos_get_bulk_order",
+    { p_customer: ctx.customerId, p_order_id: orderId },
+  );
+  if (orderError) return rpcFailure(orderError.message);
+  const order = rpcJson(orderData).order;
+  if (!order || order.status !== "OPEN" || !order.released_at) {
+    return json(
+      {
+        ok: false,
+        error: "Release the order before leaving items for pickup.",
+      },
+      400,
+    );
+  }
+  const chosen = Array.isArray(body?.line_ids)
+    ? new Set<string>(body.line_ids.map((v: any) => str(v)).filter(Boolean))
+    : null;
+  const lines: any[] = Array.isArray(order.lines) ? order.lines : [];
+  const takes: any[] = Array.isArray(order.takes) ? order.takes : [];
+  const now = new Date().toISOString();
+  var written = 0;
+  for (const line of lines) {
+    if (line.deleted_at) continue;
+    if (chosen && !chosen.has(str(line.id))) continue;
+    const lineTakes = takes.filter((t: any) => str(t.line_id) === str(line.id));
+    if (lineTakes.some((t: any) => str(t.kind) === "LATER")) continue;
+    const active = Number(line.quantity_milliunits ?? 0) -
+      Number(line.cancelled_milliunits ?? 0);
+    var taken = 0;
+    for (const t of lineTakes) {
+      if (t.kind === "TAKE") taken += Number(t.quantity_milliunits ?? 0);
+      else if (t.kind === "RETURN") taken -= Number(t.quantity_milliunits ?? 0);
+    }
+    const untaken = active - taken;
+    if (untaken <= 0) continue;
+    const { error } = await db.rpc("pos_bulk_order_take_core", {
+      p_customer: ctx.customerId,
+      p_actor: ctx.userId,
+      p_payload: {
+        bulk_order_take: {
+          id: crypto.randomUUID(),
+          order_id: orderId,
+          line_id: line.id,
+          kind: "LATER",
+          quantity_milliunits: untaken,
+          created_by: ctx.userId,
+          created_at: now,
+        },
+      },
+    });
+    if (error) return rpcFailure(error.message);
+    written++;
+  }
+  if (written === 0) {
+    return json({ ok: false, error: "Nothing is left to give." }, 400);
+  }
   return json({ ok: true });
 }
 

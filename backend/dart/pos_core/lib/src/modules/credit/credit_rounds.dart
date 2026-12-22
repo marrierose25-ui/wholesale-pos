@@ -72,10 +72,15 @@ class CreditEvent {
   /// Amount taken off the debt (a repayment or a refund).
   final int repaid;
 
+  /// Money given back for a voided sale (Round 5 A6): raises the debt back
+  /// and is reported separately from [repaid].
+  final int refunded;
+
   const CreditEvent({
     required this.at,
     this.borrowed = 0,
     this.repaid = 0,
+    this.refunded = 0,
   });
 }
 
@@ -86,6 +91,7 @@ class CreditRound {
   final DateTime? closedAt;
   final int borrowed;
   final int repaid;
+  final int refunded;
   final List<CreditEvent> events;
 
   const CreditRound({
@@ -93,6 +99,7 @@ class CreditRound {
     this.closedAt,
     required this.borrowed,
     required this.repaid,
+    this.refunded = 0,
     required this.events,
   });
 
@@ -109,7 +116,9 @@ List<CreditRound> buildCreditRounds(List<CreditEvent> events) {
   DateTime? closedAt;
   var borrowed = 0;
   var repaid = 0;
+  var refunded = 0;
   var current = <CreditEvent>[];
+  DateTime? pendingCloseAt;
 
   void closeRound() {
     if (start == null) return;
@@ -119,40 +128,63 @@ List<CreditRound> buildCreditRounds(List<CreditEvent> events) {
         closedAt: closedAt,
         borrowed: borrowed,
         repaid: repaid,
+        refunded: refunded,
         events: current,
       ),
     );
     start = null;
     closedAt = null;
+    pendingCloseAt = null;
     borrowed = 0;
     repaid = 0;
+    refunded = 0;
     current = <CreditEvent>[];
   }
 
   for (final event in sorted) {
-    final next = running + event.borrowed - event.repaid;
+    final next = running + event.borrowed - event.repaid + event.refunded;
     if (running <= 0 && next <= 0) {
       // Nothing owed before or after: this event opens no round.
       continue;
     }
     if (running <= 0) {
-      // The balance crosses above zero: start a new round here.
-      start = event.at;
-      closedAt = null;
-      borrowed = 0;
-      repaid = 0;
-      current = <CreditEvent>[];
+      // A refund that raises the balance back right after it reached zero
+      // belongs to the same round; any other rise opens a new round.
+      final continuesRound =
+          start != null &&
+          running == 0 &&
+          event.refunded > 0 &&
+          event.borrowed == 0;
+      if (!continuesRound) {
+        if (start != null) {
+          closedAt = pendingCloseAt ?? event.at;
+          closeRound();
+        }
+        // The balance crosses above zero: start a new round here.
+        start = event.at;
+        closedAt = null;
+        pendingCloseAt = null;
+        borrowed = 0;
+        repaid = 0;
+        refunded = 0;
+        current = <CreditEvent>[];
+      } else {
+        pendingCloseAt = null;
+      }
     }
     current.add(event);
     borrowed += event.borrowed;
     repaid += event.repaid;
+    refunded += event.refunded;
     running = next;
     if (running <= 0) {
-      closedAt = event.at;
-      closeRound();
+      pendingCloseAt = event.at;
       running = 0;
     }
   }
-  if (start != null) closeRound();
+  if (start != null) {
+    if (pendingCloseAt != null) closedAt = pendingCloseAt;
+    closeRound();
+  }
   return rounds;
 }

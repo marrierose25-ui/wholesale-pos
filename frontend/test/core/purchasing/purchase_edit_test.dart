@@ -244,7 +244,9 @@ void main() {
       editTo(3, 12000, expected: 1),
       throwsA(
         predicate(
-          (e) => e.toString().contains('only 4000 left in Main'),
+          (e) => e.toString().contains(
+            'This change would make Sugar negative in Main.',
+          ),
         ),
       ),
     );

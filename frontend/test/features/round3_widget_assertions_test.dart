@@ -4,6 +4,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/core/printing/templates/day_report_print.dart';
+import 'package:wholesale_pos_app/core/history/history.dart';
 import 'package:wholesale_pos_app/features/audit/audit_log_screen.dart';
 import 'package:wholesale_pos_app/features/auth/login_screen.dart';
 import 'package:wholesale_pos_app/features/credit/customer_credit_screen.dart';
@@ -130,7 +131,7 @@ void main() {
       'Profit',
       'Credit',
       'Expenses',
-      'Bulk orders',
+      'Faktur', // Round 5: C1
       'Pickups',
     ]) {
       expect(find.textContaining(tab), findsWidgets, reason: 'missing $tab');
@@ -208,6 +209,16 @@ void main() {
   });
 
   testWidgets('audit screen exposes its category pills', (tester) async {
+    // Round 5: G1, the pills sit inside a day, so one entry is needed.
+    await tester.runAsync(
+      () => db.insert('audit_logs', {
+        'id': 'log-1',
+        'user_id': 'u-owner',
+        'action': 'STOCK_ADJUSTMENT',
+        'details': 'Sugar',
+        'created_at': DateTime.now().toIso8601String(),
+      }),
+    );
     await pump(
       tester,
       AuditLogScreen(
@@ -215,6 +226,8 @@ void main() {
         currentUser: owner,
       ),
     );
+    await tester.tap(find.byType(HistoryDayCard)); // Round 5: G1
+    await tester.pumpAndSettle();
     expect(find.text('Sales'), findsOneWidget);
     expect(find.text('Stock'), findsOneWidget);
     expect(find.text('Money'), findsOneWidget);

@@ -250,7 +250,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// The directory row every anonymous sale falls back to. Seeded on
   /// first load so a till with an empty directory still has a default.
   static const String walkInCustomerId = 'walk-in';
-  static const String walkInCustomerName = 'Walk-in Customer';
+  static const String walkInCustomerName = 'Berari';
 
   Future<void> _loadCreditCustomers() async {
     final credit = widget.creditRepository;
@@ -393,7 +393,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       }
       final qty = MoneyUtils.stringToMilliunits(row.quantity.text.trim());
       if (qty == null || qty <= 0) {
-        fail('Enter a quantity greater than zero.');
+        fail('Enter a quantity for ${match.product.name}.');
         continue;
       }
       final price = MoneyUtils.stringToMinorUnits(row.price.text.trim());
@@ -514,6 +514,10 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     return MoneyUtils.stringToMilliunits(text);
   }
 
+  /// True when the walk-in customer (Berari) is selected: Berari pays in
+  /// full, never on credit (Round 5 B1).
+  bool get _isBerari => _creditCustomer?.id == walkInCustomerId;
+
   /// A credit remainder must land on a saved customer, never Walk-in.
   bool get _loanNeedsCustomer {
     final loan = _loanRemainder ?? 0;
@@ -577,7 +581,11 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         _takeNowValid &&
         // Give-back is cash; the bank tender alone can never exceed the
         // total.
-        (_bankTender ?? 0) <= _grandTotal;
+        (_bankTender ?? 0) <= _grandTotal &&
+        // Berari pays in full: cash + bank must cover the total (change
+        // is allowed, exactly as for other customers).
+        (!_isBerari ||
+            (_cashTender ?? 0) + (_bankTender ?? 0) >= _grandTotal);
   }
 
   Future<void> _post() async {
@@ -1128,7 +1136,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       ..match = match
       ..billedUnitIndex = unitIndex
       ..priceIsAuto = true;
-    line.quantity.text = '1';
+    line.quantity.text = '';
     line.price.text = MoneyUtils.minorUnitsToString(line.priceForUnit());
     setState(() {
       _lines.add(line);
@@ -1179,8 +1187,25 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     );
   }
 
+  bool _rowOverStock(_SaleLine row) {
+    final product = row.product;
+    if (product == null) return false;
+    var requested = 0;
+    for (final r in _lines) {
+      if (r.match == null || r.match!.product.id != product.id) continue;
+      final qty = MoneyUtils.stringToMilliunits(r.quantity.text.trim());
+      if (qty == null || qty <= 0) continue;
+      requested += r.stockMilliunitsFor(qty);
+    }
+    return requested > row.onHandMilliunits;
+  }
+
   String _stockLine(_SaleLine row) {
     final product = row.product!;
+    if (_rowOverStock(row)) {
+      return 'Only ${product.formatStockBreakdown(row.onHandMilliunits)} '
+          'in ${_store?.name ?? ''}';
+    }
     return '${product.formatStockBreakdown(row.onHandMilliunits)} '
         'in ${_store?.name ?? ''}';
   }
@@ -1276,6 +1301,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     focusNode: row.qtyFocus,
     numeric: true,
     alignRight: true,
+    hint: '0',
     onChanged: (_) => setState(() {}),
     onSubmitted: (_) => _searchFocus.requestFocus(),
   );
@@ -1330,7 +1356,9 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                   _stockLine(row),
                   softWrap: true,
                   style: TextStyle(
-                    color: AppDesign.textMuted,
+                    color: _rowOverStock(row)
+                        ? AppDesign.amountRed
+                        : AppDesign.textMuted,
                     fontSize: 11.5,
                     fontFamily: AppDesign.fontBody,
                   ),
@@ -1398,7 +1426,9 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                       _stockLine(row),
                       softWrap: true,
                       style: TextStyle(
-                        color: AppDesign.textMuted,
+                        color: _rowOverStock(row)
+                            ? AppDesign.amountRed
+                            : AppDesign.textMuted,
                         fontSize: 11.5,
                         fontFamily: AppDesign.fontBody,
                       ),
@@ -1430,6 +1460,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
               QtyStepper(
                 controller: row.quantity,
                 max: 1 << 40,
+                hint: '0',
                 onChanged: (_) => setState(() {}),
               ),
               SizedBox(width: 110, child: _unitSelect(row)),
@@ -1560,7 +1591,12 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     if ((_bankTender ?? 0) > _grandTotal) {
       return 'Bank can not be more than the total.';
     }
-    if (_loanNeedsCustomer) {
+    if (_isBerari) {
+      if ((_cashTender ?? 0) + (_bankTender ?? 0) < _grandTotal) {
+        return 'Berari pays in full. Cash + bank must cover '
+            '${formatMoney(_grandTotal)}.';
+      }
+    } else if (_loanNeedsCustomer) {
       return 'Pick a saved customer to leave money on credit.';
     }
     if (!_takeNowValid) return 'Takes now can not be more than bought.';
@@ -1569,7 +1605,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
 
   Widget _paidCard() {
     final loan = _loanRemainder ?? 0;
-    _creditDisplay.text = formatMoney(loan);
+    _creditDisplay.text = _isBerari ? formatMoney(0) : formatMoney(loan);
     Widget field(String label, Widget child) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [KitLabel(label), child],
@@ -1602,12 +1638,30 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     );
     final credit = field(
       'On credit',
-      KitTextField(
-        controller: _creditDisplay,
-        readOnly: true,
-        alignRight: true,
-        bold: true,
-        height: 46,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          KitTextField(
+            controller: _creditDisplay,
+            readOnly: true,
+            alignRight: true,
+            bold: true,
+            height: 46,
+          ),
+          if (_isBerari) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Berari pays in full. Cash + bank must cover '
+              '${formatMoney(_grandTotal)}.',
+              key: const Key('pos_berari_caption'),
+              style: TextStyle(
+                color: AppDesign.textMuted,
+                fontSize: 11.5,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
+          ],
+        ],
       ),
     );
     return KitCard(

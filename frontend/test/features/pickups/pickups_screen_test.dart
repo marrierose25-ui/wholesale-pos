@@ -26,7 +26,7 @@ class _FakePickups implements PickupRepository {
       orders;
 
   @override
-  Future<List<WaitingPickupOrder>> listDone({String? search}) async =>
+  Future<List<WaitingPickupOrder>> listDone({String? search, DateTime? from}) async =>
       doneOrders;
 
   @override
@@ -158,7 +158,7 @@ Future<void> _openDetail(WidgetTester tester) async {
 }
 
 Future<void> _openMenu(WidgetTester tester) async {
-  await tester.tap(find.byType(MoreMenu).first);
+  await tester.tap(find.byTooltip('More')); // Round 5: F1
   await tester.pumpAndSettle();
 }
 
@@ -184,8 +184,8 @@ void main() {
     expect(find.text('R-1'), findsOneWidget);
     expect(find.text('0911-223344'), findsOneWidget);
     expect(find.textContaining('Sugar 50kg'), findsWidgets);
-    expect(find.textContaining('8 waiting'), findsOneWidget);
-    expect(find.text('1 items waiting'), findsOneWidget);
+    expect(find.text('1 customer waiting'), findsOneWidget); // Round 5: F1
+    expect(find.text('1 item waiting'), findsOneWidget);
 
     await _openDetail(tester);
 
@@ -354,7 +354,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Done pill lists finished sales with a read-only detail', (
+  testWidgets('History lists finished sales with a read-only detail', (
     tester,
   ) async {
     final repo = _FakePickups()
@@ -378,12 +378,21 @@ void main() {
       const Size(390, 1400),
     );
 
-    expect(find.text('Waiting'), findsOneWidget);
-    expect(find.text('Done'), findsOneWidget);
+    expect(find.text('Normal'), findsOneWidget); // Round 5: F1
+    // Round 5 F-fix1: no faktur repository here, so no Faktur pill.
+    expect(find.text('Faktur'), findsNothing);
     expect(find.text('Selam Trading'), findsNothing);
 
-    await tester.tap(find.text('Done'));
+    await tester.tap(find.byTooltip('Pickup options')); // Round 5: F1
     await tester.pumpAndSettle();
+    await tester.tap(find.text('History')); // Round 5: F1
+    await tester.pumpAndSettle();
+      await tester.tap(find.text('This month')); // Round 5: G0
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Last month'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('12 Nov').first);
+      await tester.pumpAndSettle();
 
     // The Done card: customer + phone, receipt on the right, collected line.
     expect(find.text('Selam Trading'), findsOneWidget);
@@ -392,7 +401,7 @@ void main() {
     expect(find.textContaining('6 collected'), findsOneWidget);
     expect(find.text('Done'), findsWidgets);
 
-    await tester.tap(find.byKey(const ValueKey('pickup_sale-2')));
+    await tester.tap(find.text('Selam Trading')); // Round 5: F1
     await tester.pumpAndSettle();
 
     // Read-only detail: the final split and the history, no actions.
@@ -406,7 +415,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Done pill with nothing finished shows its empty state', (
+  testWidgets('History with nothing finished shows its empty state', (
     tester,
   ) async {
     final repo = _FakePickups()..orders = [_order()];
@@ -415,9 +424,14 @@ void main() {
       PickupsScreen(repository: repo, currentUser: _user()),
       const Size(390, 800),
     );
-    await tester.tap(find.text('Done'));
+    await tester.tap(find.byTooltip('Pickup options')); // Round 5: F1
     await tester.pumpAndSettle();
-    expect(find.text('Nothing collected in the last 30 days'), findsOneWidget);
+    await tester.tap(find.text('History')); // Round 5: F1
+    await tester.pumpAndSettle();
+    expect(
+      find.text('No pickups in this period'),
+      findsOneWidget,
+    ); // Round 5: F1
     expect(tester.takeException(), isNull);
   });
 

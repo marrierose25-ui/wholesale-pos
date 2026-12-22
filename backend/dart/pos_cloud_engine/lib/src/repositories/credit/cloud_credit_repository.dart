@@ -107,6 +107,19 @@ class CloudCreditRepository implements CreditRepository {
   }
 
   @override
+  Future<Map<String, int>> loanCancelCredits(String customerId) async {
+    final res = await _api.call('loan_cancel_credits', {
+      'customer_id': customerId,
+    });
+    final raw = res['credits'];
+    if (raw is! Map) return const {};
+    return {
+      for (final e in raw.entries)
+        e.key.toString(): (e.value as num).toInt(),
+    };
+  }
+
+  @override
   Future<List<CreditRepayment>> listRepayments({String? customerId}) async {
     final res = await _api.call('list_credit_repayments', {
       if (customerId != null) 'customer_id': customerId,

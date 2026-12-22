@@ -8,6 +8,7 @@ import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
+import '../../core/utils/plural.dart';
 import '../sales/history/sale_edit_flows.dart';
 import '../sales/history/sale_history_source.dart';
 import 'register_history_screen.dart';
@@ -444,7 +445,7 @@ class RegisterScreenState extends State<RegisterScreen>
         letter: 'C',
         label: 'Cash sales',
         value: formatMoney(cashSales),
-        caption: day == null ? null : '${day.salesCount} sales',
+        caption: day == null ? null : plural(day.salesCount, 'sale'),
       ),
       _SmallKpi(
         letter: 'B',
@@ -584,7 +585,7 @@ class RegisterScreenState extends State<RegisterScreen>
             money(day.creditRepaymentsCash),
           ),
           if (day.bulkOrderCash != 0)
-            SummaryRow('Bulk order payments (cash)', money(day.bulkOrderCash)),
+            SummaryRow('Faktur payments (cash)', money(day.bulkOrderCash)),
           SummaryRow('Cash in', money(day.creditsIn)),
           SummaryRow('Cash out', money(-day.debitsOut)),
           if (day.workersPaid != 0)

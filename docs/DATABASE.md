@@ -1,4 +1,4 @@
-# Database Schema (SQLite, schema version 51)
+# Database Schema (SQLite, schema version 52)
 
 > Current snapshot (2026-12-06): the system has 3 Supabase Edge Functions and 27
 > timestamped migrations under `backend/supabase/migrations/`. SQLite schema v43
@@ -430,7 +430,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `51`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `52`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -486,6 +486,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v45–v49 summary: v45 average-cost foundation (`avg_cost_mm`, `unit_cost_mm`, `profit_tracking_started_at`), v46 collect-later pickups, v47 owner review fixes (`pickup_milliunits`, `pickup_store_id`, `customer_no`), v48 bulk orders, v49 shop profile. All additive; fresh installs and upgrades build the same shape.
 - v50: Round 3 data add-ons — `products.workers_price_minor_units`, `bulk_orders.paid_step_at`/`paid_step_by`, cash-movement void columns, `sales.edited_at`/`edit_count`, and the `sale_revisions` / `sale_payment_changes` ledgers.
 - v51: Round 4 — removes the money-tracking tables (`finance_categories`, `finance_entries`) and their outbox rows, drops `cash_movements.source_finance_entry_id` where SQLite supports DROP COLUMN (≥ 3.35, otherwise only nulls it), adds purchase-edit columns/tables (`direct_purchases.edited_at`/`edit_count`, `direct_purchase_lines.workers_price_minor_units`, `purchase_revisions`), `cash_movements.purpose`, `workers_pay_entries`, `bulk_customers` and `bulk_customer_prices`, and repairs take-now picklist line totals.
+- v52: Round 5 (faktur) — seeds the fixed customer Berari (`pos_customers.id = 'walk-in'`), numbers every customer without a `customer_no`, adds `faktur_cities` and `bulk_customers.city_id`, rebuilds `bulk_order_takes` (nullable `stock_operation_id`, new kind `LATER`) and adds `bulk_order_payments.group_id`. See "Schema v52" below.
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -526,7 +527,7 @@ were removed on 2026-12-13.
 
 ## Backups
 
-`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, void requests, warehouse picklists/items, reusable picklist customers, bulk customers/prices, purchase revisions and workers' pay entries. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (51) are accepted; v6 rows are normalized to the flexible-quantity shape, legacy finance keys are ignored, void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
+`DataExporter` is owner-only and writes a JSON document at the current schema version containing business tables, including sales, void requests, warehouse picklists/items, reusable picklist customers, bulk customers/prices, purchase revisions and workers' pay entries. It omits password hashes/salts and licensing, session and device-identity secrets. The restoring owner keeps the live local credential and other users are locked until the owner resets their passwords. `sync_outbox` and sync cursors are omitted/cleared so restored data is re-synchronized rather than replaying stale queued writes. `DataImporter` is owner-only, validates required fields and owner retention, writes a recovery snapshot first, replaces restored business tables in one transaction, and runs `PRAGMA foreign_key_check` before commit. Backups at schema versions 6 through the current `schemaVersion` (52) are accepted; v6 rows are normalized to the flexible-quantity shape, legacy finance keys are ignored, void tables are optional only before their introduction, and warehouse tables were introduced at v20/v21.
 
 **Compatibility for older warehouse backups:** new exports contain all three keys: `picklists`, `picklist_items`, and `picklist_customers`. Backups created by the old exporter at schema v20–v24 may lack all three keys because that exporter omitted warehouse data. Such a backup is still accepted, but the importer deliberately preserves the target database's existing warehouse rows rather than deleting them; the missing records cannot be reconstructed from that file. A partial set of warehouse keys is rejected as malformed. Backups from before v20 predate warehouse tables and therefore clear those tables on restore. After a restore the app re-registers the current device row so new sales keep valid foreign keys.
 Schema v25 added the inventory foundation; v26 added photo update timestamps;
@@ -692,3 +693,31 @@ backups through the `settings` export. Cloud counterparts land in
   unit). Both outbox entities are `bulk_customer` and `bulk_customer_price`.
 - Mark Paid is the only step that stamps `checked_at` / `checked_by` and line
   `unit_cost_mm`; `release` requires `paid_step_at`.
+
+## Schema v52 (Round 5: faktur and Berari)
+
+All steps run in `_applyRound5` (fresh installs and upgrades), in this order:
+
+- **Berari (B1):** the walk-in customer is one fixed row, `id = 'walk-in'`,
+  `name = 'Berari'`. It has no phone and no credit, and nobody (the owner
+  included) can rename or delete it. The step repairs an older row and queues
+  one `pos_customer` outbox entry when it changed something; it runs again after
+  a JSON restore.
+- **Customer numbers (A10):** rows without `customer_no` get the next number,
+  Berari first, then by `created_at`, `id`.
+- **Cities (C3):** `faktur_cities` (unique live name, soft delete) and
+  `bulk_customers.city_id`.
+- **Takes (C4):** `bulk_order_takes` is rebuilt so `stock_operation_id` may be
+  null and `kind` allows `LATER` (left for pickup). Rows and append-only
+  triggers are kept.
+- **Payments (C7):** `bulk_order_payments.group_id` joins the rows of one
+  payment that was split over several fakturs.
+
+A faktur is a bulk order in the UI only; table, column and entity names stay
+`bulk_*`. Stock leaves when a faktur is created (a stock
+operation with `source_kind = 'BULK_ORDER_RESERVE'`, synced as
+`bulk_order_reserve`, see `docs/CLOUD_SYNC.md`); giving
+goods and leaving them for pickup move no stock. Faktur debt is never part of
+the customer credit balance. This replaces the v48/v50/v51 text that says stock
+leaves on a take, that release needs the Paid step, and that unpaid items join
+the receivables.

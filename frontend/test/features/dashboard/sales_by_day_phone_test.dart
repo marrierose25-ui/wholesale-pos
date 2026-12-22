@@ -119,18 +119,24 @@ void main() {
       // and the summary line counts only completed sales (the voided one is
       // listed but adds no money).
       expect(
-        find.textContaining('${today.day} Dec ${today.year}'),
+        find.textContaining('${today.day} Dec'), // Round 5: G0
         findsOneWidget,
       );
       expect(
-        find.textContaining('${yesterday.day} Dec ${yesterday.year}'),
+        find.textContaining('${yesterday.day} Dec'),
         findsOneWidget,
       );
-      expect(find.text('3 sales'), findsOneWidget);
-      expect(find.text('150.00'), findsWidgets);
+      // Round 5: G0
+      expect(find.textContaining('2 sales · 100.00'), findsOneWidget);
+      await tester.tap(find.textContaining('${yesterday.day} Dec').first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2 sales'), findsWidgets);
       expect(find.text('Sugar-y2'), findsOneWidget);
       expect(find.text('Sugar-y1'), findsOneWidget);
       expect(find.text('Sugar-v1'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('50.00'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
   });

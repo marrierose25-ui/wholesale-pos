@@ -177,7 +177,7 @@ void main() {
     await enterQuantity(tester, quantity);
     await enterPrice(tester, price);
     await tester.pump();
-    await pickCustomer(tester, 'Walk-in Customer');
+    await pickCustomer(tester, 'Berari');
     // Cart step -> payment step.
     await tester.tap(find.widgetWithText(BusyButton, 'Next: payment').last);
     await pumpFrames(tester, 8);
@@ -558,7 +558,7 @@ void main() {
           );
 
           await enterQuantity(tester, '3');
-          await pickCustomer(tester, 'Walk-in Customer');
+          await pickCustomer(tester, 'Berari');
           await tester.tap(find.widgetWithText(BusyButton, 'Next: payment').last);
           await pumpFrames(tester, 8);
           // 3 pieces × 200.00 = 600.00 tendered in cash.
@@ -666,7 +666,7 @@ void main() {
         await enterPrice(tester, '1150');
         // No customer yet, so Next stays disabled.
         expect(nextEnabled(), isFalse);
-        await pickCustomer(tester, 'Walk-in Customer');
+        await pickCustomer(tester, 'Berari');
         // Now store + line + customer are valid, so Next unlocks.
         expect(nextEnabled(), isTrue);
 
@@ -712,7 +712,7 @@ void main() {
         await pickProduct(tester, 'Sugar 1kg');
         await enterQuantity(tester, '20');
         await enterPrice(tester, '100');
-        await pickCustomer(tester, 'Walk-in Customer');
+        await pickCustomer(tester, 'Berari');
 
         expect(
           tester

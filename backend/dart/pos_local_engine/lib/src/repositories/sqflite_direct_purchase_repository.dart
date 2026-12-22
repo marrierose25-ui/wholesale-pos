@@ -259,7 +259,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
           'kind': 'PURCHASE',
           'source_id': purchaseDbId,
           'amount_minor_units': workersSum,
-          'note': 'Purchase $purchaseDbId',
+          'note': 'Purchase ${_purchaseRef(purchaseDbId)}',
           'created_by': userId,
           'created_at': nowIso,
         };
@@ -478,9 +478,8 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
                 (storeRows.firstOrNull?['name'] as String?) ?? deltaStoreId;
           }
           throw Exception(
-            '${productNames[deltaProductId]}: only $onHand left in '
-            '${storeNames[deltaStoreId]}; this edit would make stock '
-            'negative.',
+            'This change would make ${productNames[deltaProductId]} negative '
+            'in ${storeNames[deltaStoreId]}.',
           );
         }
       }
@@ -530,6 +529,21 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       });
       var seq = 0;
       final appliedKeys = <String>[];
+      // Round 5 A4: read every touched store+product's on-hand before the
+      // edit posts, so the self-check only verifies what this edit did.
+      final onHandBeforeByKey = <String, int>{};
+      for (final k in deltas.keys) {
+        final parts = k.split('|');
+        final rows = await txn.query(
+          'store_inventory',
+          columns: ['on_hand_milliunits'],
+          where: 'store_id = ? AND product_id = ? AND deleted_at IS NULL',
+          whereArgs: [parts[0], parts[1]],
+          limit: 1,
+        );
+        onHandBeforeByKey[k] =
+            (rows.firstOrNull?['on_hand_milliunits'] as num?)?.toInt() ?? 0;
+      }
       for (final entry in deltas.entries) {
         if (entry.value == 0) continue;
         final parts = entry.key.split('|');
@@ -706,7 +720,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
           'kind': 'PURCHASE_EDIT',
           'source_id': revisionId,
           'amount_minor_units': payDelta,
-          'note': 'Purchase edit $purchaseId',
+          'note': 'Purchase edit ${_purchaseRef(purchaseId)}',
           'created_by': userId,
           'created_at': nowIso,
         };
@@ -719,8 +733,9 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
         );
       }
 
-      // H-e self-check: every touched product+store's on-hand must equal
-      // the signed movement sum; any drift rolls the whole edit back.
+      // H-e self-check (Round 5 A4): only verify what this edit did —
+      // on-hand after must equal on-hand before + delta and stay >= 0.
+      // Older drift in stock_movements no longer fails a valid edit.
       for (final k in appliedKeys) {
         final parts = k.split('|');
         final checkStoreId = parts[0];
@@ -732,21 +747,29 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
           whereArgs: [checkStoreId, checkProductId],
           limit: 1,
         );
-        final onHand =
+        final onHandAfter =
             (stockRows.firstOrNull?['on_hand_milliunits'] as num?)
                 ?.toInt() ??
             0;
-        final movementRows = await txn.rawQuery(
-          'SELECT COALESCE(SUM(CASE WHEN kind IN '
-          "('SALE_DEDUCTION', 'ADJUSTMENT_OUT', 'TRANSFER_OUT', "
-          "'STOCKTAKE_OUT') THEN -quantity_milliunits ELSE "
-          'quantity_milliunits END), 0) AS signed_total '
-          'FROM stock_movements WHERE store_id = ? AND product_id = ?',
-          [checkStoreId, checkProductId],
-        );
-        final movementSum =
-            (movementRows.first['signed_total'] as num?)?.toInt() ?? 0;
-        if (onHand != movementSum) {
+        final before = onHandBeforeByKey[k] ?? 0;
+        final delta = deltas[k] ?? 0;
+        if (onHandAfter < 0) {
+          String productName = productNames[checkProductId] ?? checkProductId;
+          var storeName = checkStoreId;
+          final storeRows = await txn.query(
+            'stores',
+            columns: ['name'],
+            where: 'id = ?',
+            whereArgs: [checkStoreId],
+            limit: 1,
+          );
+          storeName =
+              (storeRows.firstOrNull?['name'] as String?) ?? checkStoreId;
+          throw Exception(
+            'This change would make $productName negative in $storeName.',
+          );
+        }
+        if (onHandAfter != before + delta) {
           throw Exception('Stock check failed; nothing was changed.');
         }
       }
@@ -1170,6 +1193,10 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
   /// the same half-up rounding createPurchase posts stock with.
   static int _toSmallest(int qtyMilli, int factorMilli) =>
       (qtyMilli * factorMilli + 500) ~/ 1000;
+
+  /// Round 5 A7: the readable purchase reference used in notes and audits.
+  static String _purchaseRef(String id) =>
+      'DP-${(id.length <= 8 ? id : id.substring(0, 8)).toUpperCase()}';
 
   static String? _blankToNull(String? v) {
     final t = v?.trim();

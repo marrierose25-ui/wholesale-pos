@@ -22,7 +22,6 @@ class CreditStatementModel {
   final String? phone;
   final List<CreditStatementLine> salesOnCredit;
   final List<CreditStatementLine> repayments;
-  final List<CreditStatementLine> openBulkOrders;
   final String balance;
 
   const CreditStatementModel({
@@ -31,15 +30,14 @@ class CreditStatementModel {
     this.phone,
     required this.salesOnCredit,
     required this.repayments,
-    required this.openBulkOrders,
     required this.balance,
   });
 
   factory CreditStatementModel.fromCustomer({
     required CustomerCredit credit,
     required List<CreditRepayment> repayments,
-    List<BulkOrder> bulkOrders = const [],
     List<Sale> creditSales = const [],
+    Map<String, int> cancelCredits = const {},
   }) {
     return CreditStatementModel(
       customerName: credit.customer.name,
@@ -47,11 +45,14 @@ class CreditStatementModel {
       phone: credit.customer.phone,
       salesOnCredit: [
         for (final sale in creditSales)
-          CreditStatementLine(
-            date: formatPrintDate(sale.createdAt),
-            description: 'Sale ${sale.receiptNumber}',
-            amount: MoneyUtils.formatBr(sale.totalMinorUnits),
-          ),
+          if (sale.loanMinorUnits - (cancelCredits[sale.id] ?? 0) > 0)
+            CreditStatementLine(
+              date: formatPrintDate(sale.createdAt),
+              description: 'Sale ${sale.receiptNumber}',
+              amount: MoneyUtils.formatBr(
+                sale.loanMinorUnits - (cancelCredits[sale.id] ?? 0),
+              ),
+            ),
       ],
       repayments: [
         for (final repayment in repayments)
@@ -65,15 +66,6 @@ class CreditStatementModel {
               repayment.cashMinorUnits + repayment.bankMinorUnits,
             ),
           ),
-      ],
-      openBulkOrders: [
-        for (final order in bulkOrders)
-          if (order.isOpen && !order.isChecked)
-            CreditStatementLine(
-              date: formatPrintDate(order.createdAt),
-              description: 'Bulk order ${order.numberLabel}',
-              amount: MoneyUtils.formatBr(order.balance),
-            ),
       ],
       balance: MoneyUtils.formatBr(credit.outstandingMinorUnits),
     );
@@ -105,7 +97,6 @@ Future<pw.Document> buildCreditStatementPrint({
     sections: [
       PrintSection(heading: 'Sales on credit', table: table(model.salesOnCredit)),
       PrintSection(heading: 'Repayments', table: table(model.repayments)),
-      PrintSection(heading: 'Open bulk orders', table: table(model.openBulkOrders)),
       PrintSection(
         totals: [MapEntry('BALANCE', model.balance)],
         boldTotals: const {'BALANCE'},

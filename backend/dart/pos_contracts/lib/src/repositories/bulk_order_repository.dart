@@ -62,8 +62,32 @@ abstract class BulkOrderRepository {
   /// Customers on the owner's bulk-order list, with open orders and owed.
   Future<List<BulkCustomer>> listBulkCustomers();
 
-  /// Owner: adds a saved customer to the bulk-order list.
-  Future<void> addBulkCustomer(String customerId, {required String userId});
+  /// All live faktur cities (Round 5 C3).
+  Future<List<FakturCity>> listCities();
+
+  /// Owner: creates or renames a faktur city.
+  Future<FakturCity> saveCity({
+    String? id,
+    required String name,
+    required String userId,
+  });
+
+  /// Owner: deletes a faktur city (refused while customers use it).
+  Future<void> deleteCity(String cityId, {required String userId});
+
+  /// Owner: moves a bulk customer to another city.
+  Future<void> moveBulkCustomer(
+    String customerId, {
+    required String cityId,
+    required String userId,
+  });
+
+  /// Owner: adds a saved customer to the faktur list in [cityId].
+  Future<void> addBulkCustomer(
+    String customerId, {
+    required String cityId,
+    required String userId,
+  });
 
   /// Owner: removes a customer from the bulk-order list (refused while the
   /// customer has open orders).
@@ -114,6 +138,25 @@ abstract class BulkOrderRepository {
   /// Owner confirms the Paid step. Allowed with zero cash when the whole
   /// order is on credit. Never clears a later extra payment.
   Future<void> markPaidStep(String orderId, {required String userId});
+
+  /// Owner: one payment (cash + bank) split across the customer's open
+  /// fakturs oldest first, all rows sharing one group id. Returns the group id.
+  Future<String> payFaktur({
+    required String customerId,
+    String? upToOrderId,
+    required int cashMinor,
+    required int bankMinor,
+    required bool full,
+    required String userId,
+  });
+
+  /// Owner or `bulk_orders_take`: writes a LATER take row for the untaken
+  /// quantity of each chosen live line (all lines when [lineIds] is null).
+  Future<void> leaveForPickup({
+    required String orderId,
+    List<String>? lineIds,
+    required String userId,
+  });
 
   /// Owner: cancels [quantitiesMilliunits] (billed unit, per line id) of
   /// untaken quantity; null/empty cancels every line's untaken part.

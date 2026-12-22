@@ -145,6 +145,7 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
       model: SaleReceiptModel.fromSale(
         sale,
         creditBalanceMinorUnits: creditBalance,
+        customerName: saleCustomerName(sale, _customer),
       ),
       header: await loadPrintHeader(),
     );
@@ -258,9 +259,7 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
     final voided = sale.status == 'VOIDED';
     final paidNow = salePaidBy(sale, 'CASH') + salePaidBy(sale, 'BANK');
     final profit = deps.canSeeCost ? _profit : null;
-    final name = (sale.customerName ?? '').trim().isEmpty
-        ? 'Walk-in Customer'
-        : sale.customerName!;
+    final name = saleCustomerName(sale, _customer);
     return HistoryPreviewScaffold(
       title: 'Sale ${sale.receiptNumber}',
       chips: [

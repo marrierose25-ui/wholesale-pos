@@ -14,6 +14,7 @@ import 'package:pdf/widgets.dart' as pw;
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
+import '../../core/utils/plural.dart';
 import '../purchasing/new_purchase_screen.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
@@ -210,20 +211,18 @@ class PurchaseHistorySource implements HistorySource {
     _byId.clear();
     final out = <HistoryEntry>[];
     var offset = 0;
-    // Newest first: page until a purchase falls before the range start.
+    // Newest first: page through every page (purchased_at is stored in two
+    // text formats, so text order is not time order — Round 5 A9) and
+    // filter each purchase by its parsed time.
     while (true) {
       final page = await repo.getPurchases(limit: _pageSize, offset: offset);
-      var reachedStart = false;
       for (final p in page) {
-        if (p.purchasedAt.isBefore(range.start)) {
-          reachedStart = true;
-          break;
-        }
+        if (p.purchasedAt.isBefore(range.start)) continue;
         if (!p.purchasedAt.isBefore(range.end)) continue;
         _byId[p.id] = p;
         out.add(_entryFor(p));
       }
-      if (reachedStart || page.length < _pageSize) break;
+      if (page.length < _pageSize) break;
       offset += _pageSize;
     }
     return out;
@@ -297,7 +296,7 @@ class PurchaseHistorySource implements HistorySource {
       }
     }
     return HistorySummary([
-      HistorySummaryItem('${visible.length} purchases', ''),
+      HistorySummaryItem(plural(visible.length, 'purchase'), ''),
       HistorySummaryItem(
         'Total',
         formatMoney(total),

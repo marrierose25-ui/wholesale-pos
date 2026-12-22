@@ -1932,7 +1932,7 @@ class _HistoryTabState extends State<_HistoryTab> {
               _kindLabel(m.kind),
               widget.storeName(m.storeId),
               if (m.saleId != null)
-                m.partnerName ?? 'Walk-in customer',
+                m.partnerName ?? 'Berari',
               _stockText(widget.data, m.productId, m.quantityMilliunits),
               '${when.day}/${when.month}/${when.year} '
                   '${when.hour.toString().padLeft(2, '0')}:'

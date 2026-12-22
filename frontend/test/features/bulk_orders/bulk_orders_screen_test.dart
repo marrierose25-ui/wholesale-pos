@@ -38,7 +38,37 @@ class _FakeBulk implements BulkOrderRepository {
   Future<List<BulkCustomer>> listBulkCustomers() async => customers;
 
   @override
-  Future<void> addBulkCustomer(String customerId, {required String userId}) async {}
+  Future<void> addBulkCustomer(
+    String customerId, {
+    required String cityId,
+    required String userId,
+  }) async {}
+
+  @override
+  Future<List<FakturCity>> listCities() async => const [];
+
+  @override
+  Future<FakturCity> saveCity({
+    String? id,
+    required String name,
+    required String userId,
+  }) async =>
+      FakturCity(
+        id: id ?? 'city',
+        name: name,
+        createdAt: _now,
+        updatedAt: _now,
+      );
+
+  @override
+  Future<void> deleteCity(String cityId, {required String userId}) async {}
+
+  @override
+  Future<void> moveBulkCustomer(
+    String customerId, {
+    required String cityId,
+    required String userId,
+  }) async {}
 
   @override
   Future<void> removeBulkCustomer(String customerId, {required String userId}) async {}
@@ -86,6 +116,24 @@ class _FakeBulk implements BulkOrderRepository {
 
   @override
   Future<void> markPaidStep(String orderId, {required String userId}) async {}
+
+  @override
+  Future<String> payFaktur({
+    required String customerId,
+    String? upToOrderId,
+    required int cashMinor,
+    required int bankMinor,
+    required bool full,
+    required String userId,
+  }) async =>
+      'group';
+
+  @override
+  Future<void> leaveForPickup({
+    required String orderId,
+    List<String>? lineIds,
+    required String userId,
+  }) async {}
 
   @override
   Future<void> cancelLines({
@@ -171,7 +219,7 @@ Future<void> _pump(WidgetTester tester, Widget home) async {
 }
 
 void main() {
-  testWidgets('list shows Add customer only for the owner (Round 4: I3)', (
+  testWidgets('D1 city cards show owner city action only for the owner', (
     tester,
   ) async {
     final customer = BulkCustomer(
@@ -188,8 +236,10 @@ void main() {
       tester,
       BulkOrdersScreen(repository: repo, currentUser: _user()),
     );
-    expect(find.text('Add customer'), findsOneWidget);
-    expect(find.text('Almaz'), findsWidgets);
+    expect(find.text('City'), findsOneWidget);
+    expect(find.text('New faktur'), findsOneWidget);
+    expect(find.text('Almaz'), findsNothing);
+    expect(find.text('No city'), findsOneWidget);
 
     final takerRepo = _FakeBulk()..customers = [customer];
     await _pump(
@@ -202,9 +252,9 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Add customer'), findsNothing);
-    // The customer is still listed for the taker.
-    expect(find.text('Almaz'), findsWidgets);
+    expect(find.text('City'), findsNothing);
+    expect(find.text('New faktur'), findsOneWidget);
+    expect(find.text('No city'), findsOneWidget);
   });
 
   testWidgets('owner sees the owner bar; a worker does not', (tester) async {
@@ -238,44 +288,28 @@ void main() {
     expect(find.text('Uncheck'), findsNothing);
   });
 
-  testWidgets('the tick stays locked until the order is released', (
+  testWidgets('D6 Edit quantity is only offered before release', (
     tester,
   ) async {
-    final repo = _FakeBulk()..detail = _order(released: false);
-    await _pump(
-      tester,
-      BulkOrderEditorScreen(
-        key: const Key('unreleased'),
-        repository: repo,
-        currentUser: _user(
-          role: 'CASHIER',
-          permissions: const ['bulk_orders_take'],
+    final cashier = _user(
+      role: 'CASHIER',
+      permissions: const ['bulk_orders'],
+    );
+    final counts = <int>[];
+    for (final released in [false, true]) {
+      final repo = _FakeBulk()..detail = _order(released: released);
+      await _pump(
+        tester,
+        BulkOrderEditorScreen(
+          key: ValueKey(released ? 'released' : 'unreleased'),
+          repository: repo,
+          currentUser: cashier,
+          order: _order(released: released),
         ),
-        order: _order(released: false),
-      ),
-    );
-    // Round 3 moves the take action into the row's ⋮ menu. An unreleased
-    // order has no take menu on its rows; a released one does.
-    final unreleasedMenus = find.byType(MoreMenu).evaluate().length;
-
-    final released = _FakeBulk()..detail = _order(released: true);
-    await _pump(
-      tester,
-      BulkOrderEditorScreen(
-        key: const Key('released'),
-        repository: released,
-        currentUser: _user(
-          role: 'CASHIER',
-          permissions: const ['bulk_orders_take'],
-        ),
-        order: _order(released: true),
-      ),
-    );
-    expect(
-      find.byType(MoreMenu).evaluate().length,
-      greaterThan(unreleasedMenus),
-      reason: 'release adds the row take menu',
-    );
+      );
+      counts.add(find.byType(MoreMenu).evaluate().length);
+    }
+    expect(counts.first, greaterThan(counts.last));
   });
 
   testWidgets('totals update live while editing a new order', (tester) async {

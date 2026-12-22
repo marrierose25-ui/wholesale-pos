@@ -137,14 +137,20 @@ export const ACTIONS: Record<string, Handler> = {
   take_bulk_order_line: bulkOrders.takeBulkOrderLine,
   untake_bulk_order_line: bulkOrders.untakeBulkOrderLine,
   pay_bulk_order: bulkOrders.payBulkOrder,
+  faktur_pay: bulkOrders.fakturPay,
   mark_bulk_order_paid_step: bulkOrders.markBulkOrderPaidStep,
   cancel_bulk_order_lines: bulkOrders.cancelBulkOrderLines,
+  bulk_order_leave_for_pickup: bulkOrders.leaveBulkOrderForPickup,
   bulk_orders_report: bulkOrders.bulkOrdersReport,
   // Round 4 I1: the owner's bulk-order customer list and fixed prices.
   list_bulk_customers: bulkCustomers.listBulkCustomers,
   save_bulk_customer: bulkCustomers.saveBulkCustomer,
   remove_bulk_customer: bulkCustomers.removeBulkCustomer,
   save_bulk_customer_prices: bulkCustomers.saveBulkCustomerPrices,
+  list_faktur_cities: bulkCustomers.listFakturCities,
+  save_faktur_city: bulkCustomers.saveFakturCity,
+  delete_faktur_city: bulkCustomers.deleteFakturCity,
+  move_bulk_customer: bulkCustomers.moveBulkCustomer,
 
   // F3 shop profile (owner-only save; read for every signed-in user)
   get_shop_profile: shopProfile.getShopProfile,
@@ -157,6 +163,7 @@ export const ACTIONS: Record<string, Handler> = {
   save_credit_customer: credit.saveCreditCustomer,
   delete_credit_customer: credit.deleteCreditCustomer,
   list_credit_repayments: credit.listCreditRepayments,
+  loan_cancel_credits: credit.loanCancelCredits,
   record_credit_repayment: credit.recordCreditRepayment,
 
   // Shifts + cash

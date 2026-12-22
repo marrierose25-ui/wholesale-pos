@@ -71,6 +71,11 @@ const OWNER_ONLY = new Set([
   "save_bulk_customer",
   "remove_bulk_customer",
   "save_bulk_customer_prices",
+  // Round 5 C3/C7: faktur cities and faktur payments are owner-only.
+  "save_faktur_city",
+  "delete_faktur_city",
+  "move_bulk_customer",
+  "faktur_pay",
   // F3: the shop print header is an owner setting.
   "save_shop_profile",
   // R3-B: only the owner decides cash-movement void requests.
@@ -132,8 +137,10 @@ const ACTION_FEATURES: Record<string, string[]> = {
   get_bulk_order: ["bulk_orders", "bulk_orders_take"],
   save_bulk_order: ["bulk_orders"],
   take_bulk_order_line: ["bulk_orders_take"],
+  bulk_order_leave_for_pickup: ["bulk_orders_take"],
   bulk_orders_report: ["reports"],
   list_bulk_customers: ["bulk_orders"],
+  list_faktur_cities: ["bulk_orders"],
   // F3 shop profile: readable by any signed-in user (printed on documents);
   // an empty feature list means "no feature tick needed". Saving is OWNER_ONLY.
   get_shop_profile: [],
@@ -144,6 +151,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   credit_customer_balance: ["pos"],
   save_credit_customer: ["pos"],
   list_credit_repayments: ["pos"],
+  loan_cancel_credits: ["pos"],
   record_credit_repayment: ["pos"],
   list_sellable_stores: ["pos"],
   search_pos_products: ["pos"],

@@ -54,6 +54,7 @@ class SaleReceiptModel {
     int? creditBalanceMinorUnits,
     List<String> collectLater = const [],
     DateTime? editedAt,
+    String? customerName,
   }) {
     final lines = [
       for (final item in sale.items)
@@ -84,7 +85,7 @@ class SaleReceiptModel {
     return SaleReceiptModel(
       receiptNumber: sale.receiptNumber,
       date: sale.createdAt,
-      customerName: sale.customerName,
+      customerName: customerName ?? sale.customerName,
       lines: lines,
       total: MoneyUtils.formatBr(sale.totalMinorUnits),
       amountPaid: MoneyUtils.formatBr(sale.amountPaidMinorUnits),
@@ -132,7 +133,7 @@ Future<pw.Document> buildSaleReceiptPrint({
     parties: [
       PrintParty(
         'Customer',
-        customer.isEmpty ? 'Walk-in customer' : customer,
+        customer.isEmpty ? 'Berari' : customer,
       ),
     ],
     sections: [

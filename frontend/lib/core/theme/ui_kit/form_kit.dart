@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
+import '../../utils/date_formatter.dart';
 import '../app_design.dart';
 import 'status_chip.dart';
 
@@ -220,6 +221,7 @@ class QtyStepper extends StatefulWidget {
   final ValueChanged<int> onChanged;
   final double fieldWidth;
   final Key? fieldKey;
+  final String? hint;
 
   const QtyStepper({
     super.key,
@@ -230,6 +232,7 @@ class QtyStepper extends StatefulWidget {
     this.step = 1000,
     this.fieldWidth = 74,
     this.fieldKey,
+    this.hint,
   });
 
   @override
@@ -315,6 +318,7 @@ class _QtyStepperState extends State<QtyStepper> {
             fieldKey: widget.fieldKey,
             controller: controller,
             focusNode: _focusNode,
+            hint: widget.hint,
             numeric: true,
             bold: true,
             alignRight: false,
@@ -699,23 +703,7 @@ class TopBarPill extends StatelessWidget {
 }
 
 /// "17 Dec 2026".
-String formatDayShort(DateTime day) {
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  return '${day.day} ${months[day.month - 1]} ${day.year}';
-}
+String formatDayShort(DateTime day) => formatDayShortCore(day);
 
 /// Two-pane editor layout (Round 3): the main column on the left and the
 /// summary panel (totals + main buttons) on the right at ≥ 900 px; below

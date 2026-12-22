@@ -244,8 +244,8 @@ void main() {
     expect(waiting.any((o) => o.saleId == 'sale-later'), isFalse);
     expect(await stock(), 8000);
 
-    // 6. A bulk order's workers' price is collected outside the till: it
-    // never changes the drawer or the stock.
+    // 6. A faktur takes its goods out of stock when it is created (Round 5
+    // M2); unpaid, it never changes the drawer.
     final bulk = BulkOrder(
       id: 'bo-1',
       orderNo: 1,
@@ -289,7 +289,7 @@ void main() {
     );
     expect(report.itemsTotalMinorUnits, 5000);
     expect(report.rows.single.workersTotalMinorUnits, 500);
-    expect(await stock(), 8000);
+    expect(await stock(), 7000);
 
     // 7. The perpetual register agrees with the day's actual cash flows.
     final days = await shifts.listRegisterDays(

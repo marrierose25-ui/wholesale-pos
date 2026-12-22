@@ -238,7 +238,9 @@ Deno.test("get_sale_revisions returns the sale's revisions with editor names for
         edited_by: OWNER_ID,
         edited_at: "2026-12-17T09:00:00Z",
         kind: "ITEMS",
-        before_json: {}, after_json: {}, note: null,
+        before_json: {},
+        after_json: {},
+        note: null,
       },
     ],
   });

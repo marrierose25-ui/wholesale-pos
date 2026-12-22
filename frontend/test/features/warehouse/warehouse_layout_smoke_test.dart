@@ -246,12 +246,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // Manual creation is gone: no + button, no mode switch — just the queue.
-    expect(find.text('To give'), findsOneWidget);
-    expect(find.text('Given today'), findsOneWidget);
+    expect(find.text('Orders'), findsOneWidget); // Round 5: E1
+    expect(find.text('Faktur'), findsOneWidget); // Round 5: E1
     expect(find.text('Open Order'), findsOneWidget);
     expect(find.text('Sugar'), findsOneWidget);
     expect(find.text('5 Karton'), findsOneWidget);
-    expect(find.text('1 items left'), findsOneWidget);
+    expect(find.text('1 item left'), findsOneWidget); // Round 5: A11
     expect(find.byIcon(CupertinoIcons.plus), findsNothing);
     expect(find.text('New List'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -306,7 +306,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('To give'), findsOneWidget);
+    expect(find.text('Orders'), findsOneWidget); // Round 5: E1
     expect(find.text('Open Order'), findsOneWidget);
     expect(find.text('Sugar'), findsOneWidget);
     expect(find.text('Finished Order'), findsNothing);
@@ -351,7 +351,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('6 Nov 2026'));
+      await tester.tap(find.text('This month')); // Round 5: G0
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Last month'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('6 Nov').first); // Round 5: G0
     await tester.pumpAndSettle();
     expect(find.text('227.50 Br'), findsWidgets);
     await tester.tap(find.text('Aymen'));
@@ -372,7 +376,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('To give'), findsOneWidget);
+    expect(find.text('Orders'), findsOneWidget); // Round 5: E1
     expect(find.text('Open Order'), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.plus), findsNothing);
     expect(find.text('New List'), findsNothing);
@@ -404,10 +408,16 @@ void main() {
       const Size(390, 844),
     );
     await tester.pumpAndSettle();
+      await tester.tap(find.text('This month')); // Round 5: G0
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Last month'));
+      await tester.pumpAndSettle();
 
     // Day headers group the cards; tapping a customer card opens the list.
-    expect(find.textContaining('6 Nov 2026'), findsOneWidget);
-    expect(find.textContaining('5 Nov 2026'), findsOneWidget);
+      expect(find.textContaining('6 Nov'), findsOneWidget); // Round 5: G0
+      expect(find.textContaining('5 Nov'), findsOneWidget);
+      await tester.tap(find.textContaining('6 Nov')); // Round 5: G0
+      await tester.pumpAndSettle();
     expect(find.text('Aymen'), findsOneWidget);
     expect(find.text('Semir'), findsOneWidget);
 
@@ -438,11 +448,17 @@ void main() {
       const Size(390, 844),
     );
     await tester.pumpAndSettle();
+      await tester.tap(find.text('This month')); // Round 5: G0
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Last month'));
+      await tester.pumpAndSettle();
 
     // The customer card carries the list total.
-    expect(find.textContaining('6 Nov 2026'), findsOneWidget);
+      expect(find.textContaining('6 Nov'), findsOneWidget); // Round 5: G0
     // The source totals requested lines: 45.50 × (50 + 30).
-    expect(find.text('3,640.00 Br'), findsWidgets);
+      expect(find.textContaining('3,640.00 Br'), findsWidgets); // Round 5: G0
+      await tester.tap(find.textContaining('6 Nov')); // Round 5: G0
+      await tester.pumpAndSettle();
 
     await tester.tap(find.text('Aymen'));
     await tester.pumpAndSettle();

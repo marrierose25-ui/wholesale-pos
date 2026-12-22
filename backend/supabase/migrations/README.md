@@ -170,3 +170,29 @@ Round 4 server changes (schema v51, local engine):
 
 All new functions revoke EXECUTE from `anon` and `authenticated` and grant
 only `service_role`/`postgres`.
+
+### 20270122000000_round5.sql
+
+Round 5 server changes (schema v52, local engine). Not applied anywhere yet;
+staging first.
+
+- A4 `pos_purchase_edit_core`: an edit checks only its own stock change and
+  never lets stock go below zero.
+- A14 `pos_sales_totals`, `pos_revenue_trend`, `pos_product_summary`: sales and
+  fakturs in one total, each counted once; workers' price is never revenue.
+- B1 seeds Berari (`pos_customers.id = 'walk-in'`) for every tenant.
+- C3 `faktur_cities` and `bulk_customers.city_id`.
+- C4 `bulk_order_takes` allows `LATER` and a null `stock_operation_id`;
+  `pos_bulk_order_reserve_core`, `pos_bulk_order_reserved`,
+  `pos_bulk_order_reserve_web`, `pos_bulk_order_line_taken`,
+  `pos_bulk_order_take_core`.
+- C5 `pos_bulk_order_save_core`, `pos_bulk_order_cancel_lines`: stock leaves on
+  create, and an edit or cancel moves the difference.
+- C6 `pos_bulk_order_release` no longer needs payment; the trigger
+  `pos_round3_bulk_release_guard` is dropped.
+- C7 `bulk_order_payments.group_id`, `pos_bulk_order_pay_core`,
+  `pos_faktur_pay` (oldest faktur first), `pos_bulk_order_json`.
+- SYNC `pos_sync_apply_inventory_base` with every Round 5 branch.
+- C10 `pos_credit_customer_balances` without faktur debt.
+
+Tests: `backend/supabase/tests/round5_test.sql`.

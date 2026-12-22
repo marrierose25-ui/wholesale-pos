@@ -118,12 +118,14 @@ abstract final class SyncEntities {
   /// per-product prices. Mutable master data, owner-only writes.
   static const String bulkCustomer = 'bulk_customer';
   static const String bulkCustomerPrice = 'bulk_customer_price';
+  static const String fakturCity = 'faktur_city';
 
   /// F2 bulk orders. The order itself is mutable (owner edits, check,
   /// release, cancel re-stage newest-wins); takes and payments are
   /// append-only ledger rows like [salePickup].
   static const String bulkOrder = 'bulk_order';
   static const String bulkOrderTake = 'bulk_order_take';
+  static const String bulkOrderReserve = 'bulk_order_reserve';
   static const String bulkOrderPayment = 'bulk_order_payment';
 
   /// F3 shop print header (schema v49). One mutable row, id `shop`.
@@ -161,9 +163,10 @@ abstract final class SyncEntities {
     // A bulk order's lines, prices and check/release/cancel stamps change
     // in place; the newest payload wins.
     bulkOrder,
-    // The bulk-order list and its price list are edited in place.
+    // The bulk-order list, its price list and faktur cities are edited in place.
     bulkCustomer,
     bulkCustomerPrice,
+    fakturCity,
     // The owner edits the shop header in place; newest payload wins.
     shopProfile,
   };
@@ -193,12 +196,14 @@ abstract final class SyncEntities {
     salePickup: 'sale_pickup',
     bulkOrder: 'bulk_order',
     bulkOrderTake: 'bulk_order_take',
+    bulkOrderReserve: 'bulk_order_reserve',
     bulkOrderPayment: 'bulk_order_payment',
     shopProfile: 'shop_profile',
     purchaseEdit: 'purchase_edit',
     workersPayEntry: 'workers_pay_entry',
     bulkCustomer: 'bulk_customer',
     bulkCustomerPrice: 'bulk_customer_price',
+    fakturCity: 'faktur_city',
   };
 }
 

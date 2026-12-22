@@ -48,36 +48,7 @@ void main() {
     await db.close();
   });
 
-  test('release is refused until the order is checked and paid', () async {
-    await expectLater(
-      repo.release('o1', userId: 'owner'),
-      throwsA(
-        isA<Exception>().having(
-          (e) => e.toString(),
-          'message',
-          contains('Mark the order paid first'), // Round 4: I2
-        ),
-      ),
-    );
-
-    await db.update(
-      'bulk_orders',
-      {'checked_at': DateTime.now().toIso8601String(), 'checked_by': 'owner'},
-      where: 'id = ?',
-      whereArgs: ['o1'],
-    );
-    await expectLater(
-      repo.release('o1', userId: 'owner'),
-      throwsA(
-        isA<Exception>().having(
-          (e) => e.toString(),
-          'message',
-          contains('Mark the order paid first'), // Round 4: I2
-        ),
-      ),
-    );
-
-    await repo.markPaidStep('o1', userId: 'owner');
+  test('Round 5 C6: release needs no payment and no Paid step', () async {
     await repo.release('o1', userId: 'owner');
 
     final row = await db.query(
@@ -85,9 +56,9 @@ void main() {
       where: 'id = ?',
       whereArgs: ['o1'],
     );
-    expect(row.first['paid_step_at'], isNotNull);
-    expect(row.first['paid_step_by'], 'owner');
+    expect(row.first['paid_step_at'], isNull);
     expect(row.first['released_at'], isNotNull);
+    expect(row.first['released_by'], 'owner');
   });
 
   test('the paid step is one-way and the step order is derived', () async {

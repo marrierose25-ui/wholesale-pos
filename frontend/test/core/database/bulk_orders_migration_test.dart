@@ -66,7 +66,11 @@ void main() {
       LocalDatabase.schemaVersion,
     );
     // Pre-existing rows survive the upgrade.
-    expect((await db.query('pos_customers')).single['id'], 'c-1');
+    // Round 5 B1: the upgrade adds the Berari row next to them.
+    expect(
+      (await db.query('pos_customers', where: "id <> 'walk-in'")).single['id'],
+      'c-1',
+    );
 
     Future<Set<String>> cols(String table) async =>
         (await db.rawQuery('PRAGMA table_info($table)'))

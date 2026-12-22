@@ -15,8 +15,7 @@ import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
-import '../bulk_orders/bulk_order_editor_screen.dart';
-import '../bulk_orders/bulk_orders_screen.dart';
+import '../../core/utils/plural.dart';
 import '../sales/history/sale_history_source.dart';
 import '../sales/history/sale_preview_screen.dart';
 
@@ -79,10 +78,10 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
   late PosCustomer _customer = widget.customer;
   int _outstanding = 0;
   List<CreditRepayment> _repayments = const [];
-  List<BulkOrder> _bulk = const [];
   List<Sale> _sales = const [];
   Map<String, String> _refundReceipts = const {};
   Map<String, int> _remaining = const {};
+  Map<String, int> _cancelCredits = const {};
   List<CreditRound> _rounds = const [];
   int? _selectedRound;
   int _tab = 0;
@@ -103,40 +102,46 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
   @override
   void initState() {
     super.initState();
-    _period.addListener(_load);
+    _period.addListener(_onPeriodChanged);
     _load();
   }
 
   @override
   void dispose() {
-    _period.removeListener(_load);
+    _period.removeListener(_onPeriodChanged);
     _period.dispose();
     super.dispose();
   }
 
+  void _onPeriodChanged() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _load() async {
     setState(() {
-      _loading = true;
+      // Keep the day layout on a reload, so the chosen day stays open.
+      _loading = _sales.isEmpty && _repayments.isEmpty;
       _error = null;
     });
     final id = _customer.id;
     try {
       final credits = await _deps.credit.listCustomerCredits();
       final repayments = await _deps.credit.listRepayments(customerId: id);
-      final bulkRepo = _deps.bulkOrders;
-      final bulk = bulkRepo == null
-          ? const <BulkOrder>[]
-          : [
-              for (final o in await bulkRepo.list())
-                if (o.customerId == id && o.isChecked && !o.isCancelled) o,
-            ];
+      Map<String, int> cancelCredits = const {};
+      try {
+        cancelCredits = await _deps.credit.loanCancelCredits(id);
+      } catch (_) {
+        cancelCredits = const {};
+      }
       final salesRepo = _deps.sales;
+      // Round 5 A6: debts are all-time COMPLETED sales; the period picker
+      // only filters which history cards are shown.
       final sales = salesRepo == null
           ? const <Sale>[]
           : [
               for (final s in await salesRepo.getSales(
                 userId: _deps.currentUser.id,
-                period: _period.range,
+                status: 'COMPLETED',
               ))
                 if (s.customerId == id && s.loanMinorUnits > 0) s,
             ];
@@ -157,21 +162,12 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
       }
       final debts = <CreditDebt>[
         for (final s in sales)
-          if (s.loanMinorUnits > 0)
+          if (s.loanMinorUnits - (cancelCredits[s.id] ?? 0) > 0)
             CreditDebt(
               id: s.id,
               kind: 'SALE',
               at: s.createdAt,
-              amount: s.loanMinorUnits,
-            ),
-        for (final o in bulk)
-          if (o.checkedAt != null &&
-              o.totals.itemsBalance + o.totals.workersBalance > 0)
-            CreditDebt(
-              id: o.id,
-              kind: 'BULK',
-              at: o.checkedAt!,
-              amount: o.totals.itemsBalance + o.totals.workersBalance,
+              amount: s.loanMinorUnits - (cancelCredits[s.id] ?? 0),
             ),
       ];
       final remaining = allocateCredit(
@@ -184,7 +180,13 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
       final rounds = buildCreditRounds([
         for (final d in debts) CreditEvent(at: d.at, borrowed: d.amount),
         for (final r in repayments)
-          CreditEvent(at: r.createdAt, repaid: r.totalMinorUnits),
+          if (r.id.startsWith('refund:'))
+            CreditEvent(
+              at: r.createdAt,
+              refunded: r.totalMinorUnits.abs(),
+            )
+          else
+            CreditEvent(at: r.createdAt, repaid: r.totalMinorUnits),
       ]);
       if (!mounted) return;
       final credit = credits.where((c) => c.customer.id == id).firstOrNull;
@@ -192,10 +194,10 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
         if (credit != null) _customer = credit.customer;
         _outstanding = credit?.outstandingMinorUnits ?? 0;
         _repayments = repayments;
-        _bulk = bulk;
         _sales = sales;
         _refundReceipts = refundReceipts;
         _remaining = remaining;
+        _cancelCredits = cancelCredits;
         _rounds = rounds;
         _loading = false;
       });
@@ -248,7 +250,7 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
       lines: base.lines,
       chips: [
         StatusChipData(
-          'Left on credit ${formatMoney(_remaining[s.id] ?? s.loanMinorUnits)}',
+          'Left on credit ${formatMoney(_remaining[s.id] ?? (s.loanMinorUnits - (_cancelCredits[s.id] ?? 0)))}',
           tone: StatusTone.amber,
         ),
         ...base.chips.where((c) => c.tone != StatusTone.green),
@@ -258,37 +260,8 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
       voidNote: base.voidNote,
       headerTint: _debtTint,
       searchText: base.searchText,
+      filterKeys: const {'sale'},
       day: base.day,
-    );
-  }
-
-  HistoryEntry _bulkEntry(BulkOrder o) {
-    final base = BulkOrderHistorySource.entryFor(o, _customer);
-    final unpaid = _remaining[o.id] ?? o.balance;
-    return HistoryEntry(
-      id: 'bulk:${o.id}',
-      partyName: base.partyName,
-      partyInitial: base.partyInitial,
-      partySub: base.partySub,
-      docNo: base.docNo,
-      time: base.time,
-      lines: base.lines,
-      chips: [
-        if (unpaid > 0)
-          StatusChipData(
-            'Unpaid ${formatMoney(unpaid)}',
-            tone: StatusTone.amber,
-          )
-        else
-          const StatusChipData('Paid', tone: StatusTone.green),
-      ],
-      totalMinor: base.totalMinor,
-      totalTone: unpaid > 0 ? HistoryTotalTone.amber : HistoryTotalTone.green,
-      headerTint: _debtTint,
-      searchText: base.searchText,
-      day: base.day,
-      progress: base.progress,
-      progressLabel: base.progressLabel,
     );
   }
 
@@ -312,6 +285,7 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
         totalMinor: r.totalMinorUnits,
         headerTint: const Color(0xFFF1F1F1),
         searchText: ['refund', receipt, r.note ?? ''].join(' ').toLowerCase(),
+        filterKeys: const {'repayment'},
         day: DateTime(time.year, time.month, time.day),
       );
     }
@@ -341,6 +315,7 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
       totalMinor: r.totalMinorUnits,
       headerTint: _repayTint,
       searchText: ['repayment', r.note ?? '', ...methods].join(' ').toLowerCase(),
+      filterKeys: const {'repayment'},
       day: DateTime(time.year, time.month, time.day),
     );
   }
@@ -377,26 +352,19 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
     final round = _selectedRound != null && _selectedRound! < _rounds.length
         ? _rounds[_selectedRound!]
         : _openRound;
+    bool inPeriod(DateTime t) =>
+        _period.range.contains(toAddisAbabaTime(t));
     final sales = [
       for (final s in _sales)
-        if (_inRound(s.createdAt, round)) _saleEntry(s),
-    ];
-    final bulk = [
-      for (final o in _bulk)
-        if (_inRound(o.checkedAt ?? o.createdAt, round)) _bulkEntry(o),
+        if (_inRound(s.createdAt, round) && inPeriod(s.createdAt))
+          _saleEntry(s),
     ];
     final repay = [
       for (final r in _repayments)
-        if (_inRound(r.createdAt, round)) _repaymentEntry(r),
+        if (_inRound(r.createdAt, round) && inPeriod(r.createdAt))
+          _repaymentEntry(r),
     ];
-    final list = switch (_tab) {
-      1 => sales,
-      2 => bulk,
-      3 => repay,
-      _ => [...sales, ...bulk, ...repay],
-    };
-    list.sort((a, b) => b.time.compareTo(a.time));
-    return list;
+    return [...sales, ...repay]..sort((a, b) => b.time.compareTo(a.time));
   }
 
   Future<void> _open(HistoryEntry e) async {
@@ -417,24 +385,32 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
       final sale = _sales.where((s) => s.id == id).firstOrNull;
       if (sale == null) return;
       await openSalePreview(context, sale: sale, deps: _saleDeps);
-    } else if (kind == 'bulk' && _deps.bulkOrders != null) {
-      final order = _bulk.where((o) => o.id == id).firstOrNull;
-      if (order == null) return;
-      final changed = await Navigator.of(context).push<bool>(
-        MaterialPageRoute<bool>(
-          builder: (_) => BulkOrderEditorScreen(
-            repository: _deps.bulkOrders!,
-            creditRepository: _deps.credit,
-            currentUser: _deps.currentUser,
-            order: order,
-          ),
-        ),
-      );
-      if (changed == true) _deps.onChanged?.call();
     } else {
       return;
     }
     if (mounted) await _load();
+  }
+
+  HistorySummary _daySummary(List<HistoryEntry> entries) {
+    var borrowed = 0;
+    var repaid = 0;
+    for (final e in entries) {
+      if (e.id.startsWith('sale:')) {
+        final sale = _sales.where((s) => s.id == e.id.substring(5)).firstOrNull;
+        if (sale != null && sale.status != 'VOIDED') {
+          borrowed += sale.loanMinorUnits - (_cancelCredits[sale.id] ?? 0);
+        }
+      } else if (e.id.startsWith('repay:')) {
+        final repay = _repayments.where((r) => r.id == e.id.substring(6)).firstOrNull;
+        if (repay != null && !repay.id.startsWith('refund:')) repaid += repay.totalMinorUnits;
+      }
+    }
+    final count = entries.where((e) => !e.isVoided).length;
+    return HistorySummary([
+        HistorySummaryItem(plural(count, 'entry', 'entries'), ''),
+      if (borrowed > 0) HistorySummaryItem('Borrowed', formatMoney(borrowed)),
+      if (repaid > 0) HistorySummaryItem('Repaid', formatMoney(repaid)),
+    ]);
   }
 
   // -- Actions -------------------------------------------------------------
@@ -534,12 +510,6 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
   }
 
   Future<pw.Document> _statement() async {
-    final bulkAll = _deps.bulkOrders == null
-        ? const <BulkOrder>[]
-        : [
-            for (final o in await _deps.bulkOrders!.list())
-              if (o.customerId == _customer.id) o,
-          ];
     return buildCreditStatementPrint(
       model: CreditStatementModel.fromCustomer(
         credit: CustomerCredit(
@@ -547,7 +517,8 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
           outstandingMinorUnits: _outstanding,
         ),
         repayments: _repayments,
-        bulkOrders: bulkAll,
+        creditSales: _sales,
+        cancelCredits: _cancelCredits,
       ),
       header: await loadPrintHeader(),
     );
@@ -577,17 +548,19 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
             label: 'Record repayment',
             onPressed: _recordRepayment,
           ),
-          MoreMenu(
-            items: [
-              MoreMenuItem(label: 'Edit customer', onTap: _editCustomer),
-              if (_deps.isOwner)
-                MoreMenuItem(
-                  label: 'Remove customer',
-                  danger: true,
-                  onTap: _removeCustomer,
-                ),
-            ],
-          ),
+          // Berari is fixed: no rename and no removal.
+          if (_customer.id != 'walk-in')
+            MoreMenu(
+              items: [
+                MoreMenuItem(label: 'Edit customer', onTap: _editCustomer),
+                if (_deps.isOwner)
+                  MoreMenuItem(
+                    label: 'Remove customer',
+                    danger: true,
+                    onTap: _removeCustomer,
+                  ),
+              ],
+            ),
         ],
       ),
       body: RefreshIndicator(
@@ -605,17 +578,11 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
               children: [
                 AppSegmented(
                   key: const ValueKey('customer_credit_tabs'),
-                  tabs: const [
-                    'All',
-                    'Credit sales',
-                    'Bulk orders',
-                    'Repayments',
-                    'History',
-                  ],
-                  selectedIndex: _tab,
+                  tabs: const ['Activity', 'History'],
+                  selectedIndex: _tab == 4 ? 1 : 0,
                   onSelect: (i) => setState(() {
-                    _tab = i;
-                    if (i != 0) _selectedRound = null;
+                    _tab = i == 1 ? 4 : 0;
+                    if (i == 1) _selectedRound = null;
                   }),
                 ),
                 PeriodButton(controller: _period),
@@ -636,15 +603,21 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
                   style: TextStyle(color: AppDesign.danger),
                 ),
               )
+            else if (_tab != 4)
+              HistoryDayLayout(
+                embedded: true, entries: _entries(), summarize: _daySummary,
+                filters: const [HistoryFilter('sale', 'Credit sales'),
+                  HistoryFilter('repayment', 'Repayments')],
+                onOpen: _open,
+                emptyText: _openRound == null && _selectedRound == null
+                    ? 'Nothing owed'
+                    : 'Nothing in this period',
+              )
             else
               HistoryEntryGrid(
                 entries: _entries(),
                 onOpen: _open,
-                emptyText: _tab == 4
-                    ? 'No closed rounds yet'
-                    : (_openRound == null && _selectedRound == null
-                          ? 'Nothing owed'
-                          : 'Nothing in this period'),
+                emptyText: 'No closed rounds yet',
               ),
           ],
         ),
@@ -656,6 +629,7 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
     final open = _openRound;
     final borrowed = open?.borrowed ?? 0;
     final repaid = open?.repaid ?? 0;
+    final refunded = open?.refunded ?? 0;
     final tiles = [
       KpiLetterTile(
         letter: 'L',
@@ -667,6 +641,7 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
         letter: 'R',
         label: 'Repaid this round',
         value: formatMoney(repaid),
+        caption: refunded > 0 ? 'Refunded ${formatMoney(refunded)}' : null,
         tone: StatusTone.green,
         valueColor: AppDesign.amountGreen,
       ),
@@ -690,15 +665,37 @@ class _CustomerCreditScreenState extends State<CustomerCreditScreen> {
         ),
       ),
     ];
+    final matches = borrowed - repaid + refunded == _outstanding;
     return LayoutBuilder(
       builder: (context, c) {
         final columns = c.maxWidth >= 640 ? 3 : 1;
         const gap = 12.0;
         final w = (c.maxWidth - gap * (columns - 1)) / columns;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [for (final t in tiles) SizedBox(width: w, child: t)],
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [
+                for (final t in tiles) SizedBox(width: w, child: t),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Borrowed ${formatMoney(borrowed)} − '
+              'Repaid ${formatMoney(repaid)} + '
+              'Refunded ${formatMoney(refunded)} = '
+              '${formatMoney(_outstanding)}'
+              '${matches ? '' : ' (does not match)'}',
+              key: const ValueKey('customer_round_check'),
+              style: TextStyle(
+                color: matches ? AppDesign.textMuted : AppDesign.danger,
+                fontSize: 11.5,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
+          ],
         );
       },
     );

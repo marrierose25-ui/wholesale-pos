@@ -204,7 +204,7 @@ void main() {
       updatedAt: t0,
       lines: [line()],
     );
-    expect(o.numberLabel, 'B-ABCDEF');
+    expect(o.numberLabel, 'F-ABCDEF'); // Round 5: C1 M1
     expect(BulkOrderMath.paymentStatus(o.totals), 'UNPAID');
     final numbered = BulkOrder(
       id: 'x',
@@ -215,7 +215,7 @@ void main() {
       createdAt: t0,
       updatedAt: t0,
     );
-    expect(numbered.numberLabel, 'B-00012');
+    expect(numbered.numberLabel, 'F-00012'); // Round 5: C1
   });
 
   test('lineCost uses smallest-unit qty at cost_mm', () {

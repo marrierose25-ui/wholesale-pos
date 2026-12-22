@@ -35,7 +35,11 @@ class SqfliteReportingRepository implements ReportingRepository {
     String? userId,
   }) async {
     await requireFeature(_db, userId, feature: 'dashboard');
-    return _db.rawQuery(
+    final args = [
+      period.start.toIso8601String(),
+      period.end.toIso8601String(),
+    ];
+    final salesRows = await _db.rawQuery(
       '''
       SELECT substr(created_at, 1, 10) AS day,
         COUNT(*) AS count,
@@ -47,8 +51,43 @@ class SqfliteReportingRepository implements ReportingRepository {
       GROUP BY day
       ORDER BY day ASC
     ''',
-      [period.start.toIso8601String(), period.end.toIso8601String()],
+      args,
     );
+    // Round 5 A14: faktur items totals per day on checked_at, +1 count each.
+    final fakturRows = await _db.rawQuery('''
+      SELECT substr(o.checked_at, 1, 10) AS day,
+        COUNT(DISTINCT o.id) AS count,
+        COALESCE(SUM(line_totals.items_total), 0) AS total
+      FROM bulk_orders o
+      JOIN (
+        SELECT l.order_id AS order_id,
+               SUM(((l.quantity_milliunits - l.cancelled_milliunits)
+                    * l.unit_price_minor_units + 500) / 1000) AS items_total
+        FROM bulk_order_lines l
+        WHERE l.deleted_at IS NULL
+          AND l.quantity_milliunits > l.cancelled_milliunits
+        GROUP BY l.order_id
+      ) line_totals ON line_totals.order_id = o.id
+      WHERE o.checked_at IS NOT NULL
+        AND o.checked_at >= ? AND o.checked_at < ?
+        AND ${notDemoOperator('o.created_by')}
+      GROUP BY day
+    ''', args);
+    final merged = <String, Map<String, dynamic>>{};
+    for (final r in [...salesRows, ...fakturRows]) {
+      final day = r['day'] as String;
+      final count = (r['count'] as num?)?.toInt() ?? 0;
+      final total = (r['total'] as num?)?.toInt() ?? 0;
+      final existing = merged[day];
+      if (existing == null) {
+        merged[day] = {'day': day, 'count': count, 'total': total};
+      } else {
+        existing['count'] = (existing['count'] as int) + count;
+        existing['total'] = (existing['total'] as int) + total;
+      }
+    }
+    final days = merged.keys.toList()..sort();
+    return [for (final d in days) merged[d]!];
   }
 
   @override
@@ -87,6 +126,22 @@ class SqfliteReportingRepository implements ReportingRepository {
       SELECT COALESCE(SUM(${_tenderSql('BANK')}), 0) AS total
       FROM sales WHERE $completed AND payment_method <> 'LOAN'
     ''', rangeArgs);
+
+    // Round 5 A14: faktur payments (cash / bank) made in the range add to
+    // the collected tiles; refunds subtract.
+    Future<int> fakturPayments(String method) async {
+      final rows = await _db.rawQuery('''
+        SELECT COALESCE(SUM(CASE WHEN p.kind = 'PAYMENT'
+                                 THEN p.amount_minor_units
+                                 ELSE -p.amount_minor_units END), 0) AS total
+        FROM bulk_order_payments p
+        JOIN bulk_orders o ON o.id = p.order_id
+        WHERE p.method = ?
+          AND p.created_at >= ? AND p.created_at < ?
+          AND ${notDemoOperator('o.created_by')}
+      ''', [method, ...rangeArgs]);
+      return (rows.first['total'] as num?)?.toInt() ?? 0;
+    }
 
     // Sales rung up in the period that were later voided.
     final voidRow = await _db.rawQuery('''
@@ -152,8 +207,10 @@ class SqfliteReportingRepository implements ReportingRepository {
     return {
       'revenue': revenue + bulkRevenue,
       'sales_count': salesCount + bulkCount,
-      'cash_revenue': cashRow.first['total'] as int,
-      'bank_revenue': bankRow.first['total'] as int,
+      'cash_revenue':
+          (cashRow.first['total'] as int) + await fakturPayments('CASH'),
+      'bank_revenue':
+          (bankRow.first['total'] as int) + await fakturPayments('BANK'),
       'average_sale': salesCount + bulkCount == 0
           ? 0
           : (revenue + bulkRevenue) ~/ (salesCount + bulkCount),
@@ -203,28 +260,52 @@ class SqfliteReportingRepository implements ReportingRepository {
     // MU-03: lines billed in different units of one product (2 Carton +
     // 5 Piece) are summed in smallest-unit milliunits, never as raw billed
     // quantities, and the total is labelled with the smallest unit.
+    // Round 5 A14: credit sales count like the dashboard revenue, and live
+    // faktur lines are unioned in (smallest-unit qty, line total rounded
+    // half up per line).
     final rows = await _db.rawQuery('''
-      SELECT si.product_name_snapshot,
-        COALESCE(SUM(
+      SELECT product_name_snapshot,
+        COALESCE(SUM(total_qty_milliunits), 0) AS total_qty_milliunits,
+        COUNT(*) AS line_count,
+        COALESCE(SUM(line_total), 0) AS total_revenue,
+        MAX(product_id) AS product_id
+      FROM (
+        SELECT si.product_name_snapshot AS product_name_snapshot,
           CASE
             WHEN si.billing_quantity_milliunits IS NULL THEN 0
             WHEN COALESCE(si.unit_factor_milliunits, 1000) IN (0, 1000)
               THEN si.billing_quantity_milliunits
             ELSE (si.billing_quantity_milliunits
                   * si.unit_factor_milliunits + 500) / 1000
-          END
-        ), 0) AS total_qty_milliunits,
-        COUNT(*) AS line_count,
-        SUM(si.line_total_minor_units) AS total_revenue,
-        MAX(si.product_id) AS product_id
-      FROM sale_items si
-      JOIN sales ON si.sale_id = sales.id
-      WHERE sales.status = 'COMPLETED'
-        AND ${notDemoOperator('sales.cashier_id')}
-        AND sales.payment_method IN ('CASH', 'BANK', 'MIXED')$rangeClause
-      GROUP BY si.product_name_snapshot
+          END AS total_qty_milliunits,
+          si.line_total_minor_units AS line_total,
+          si.product_id AS product_id
+        FROM sale_items si
+        JOIN sales ON si.sale_id = sales.id
+        WHERE sales.status = 'COMPLETED'
+          AND ${notDemoOperator('sales.cashier_id')}$rangeClause
+        UNION ALL
+        SELECT l.product_name_snapshot,
+          CASE
+            WHEN COALESCE(l.unit_factor_milliunits, 1000) IN (0, 1000)
+              THEN l.quantity_milliunits - l.cancelled_milliunits
+            ELSE ((l.quantity_milliunits - l.cancelled_milliunits)
+                  * l.unit_factor_milliunits + 500) / 1000
+          END,
+          ((l.quantity_milliunits - l.cancelled_milliunits)
+            * l.unit_price_minor_units + 500) / 1000,
+          l.product_id
+        FROM bulk_order_lines l
+        JOIN bulk_orders o ON o.id = l.order_id
+        WHERE o.checked_at IS NOT NULL
+          AND l.deleted_at IS NULL
+          AND l.quantity_milliunits > l.cancelled_milliunits
+          AND ${notDemoOperator('o.created_by')}
+          ${period == null ? '' : 'AND o.checked_at >= ? AND o.checked_at < ?'}
+      ) lines
+      GROUP BY product_name_snapshot
       ORDER BY total_revenue DESC
-    ''', rangeArgs);
+    ''', [...rangeArgs, ...rangeArgs]);
     final productIds = {
       for (final row in rows)
         if (row['product_id'] != null) row['product_id'] as String,

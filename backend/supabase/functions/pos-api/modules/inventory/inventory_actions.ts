@@ -79,7 +79,7 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
   const productIds = [...new Set(stock.map((row: any) => row.product_id))];
   let productQuery = db.from("pos_products")
     .select(
-      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, is_active, created_at, updated_at",
+      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, workers_price_minor_units, is_active, created_at, updated_at",
     )
     .eq("customer_id", ctx.customerId)
     .eq("is_active", 1)
@@ -115,6 +115,7 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
         unit: row.unit,
         pack_units_json: row.pack_units_json ?? null,
         selling_price_minor_units: row.selling_price_minor_units,
+        workers_price_minor_units: row.workers_price_minor_units,
         is_active: row.is_active,
         created_at: row.created_at,
         updated_at: row.updated_at,

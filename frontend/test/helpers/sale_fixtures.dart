@@ -202,6 +202,10 @@ class FakeCreditRepository implements CreditRepository {
       (debts[customerId] ?? 0) - _repaidFor(customerId);
 
   @override
+  Future<Map<String, int>> loanCancelCredits(String customerId) async =>
+      const {};
+
+  @override
   Future<List<CreditRepayment>> listRepayments({String? customerId}) async {
     final list = repayments
         .where((r) => customerId == null || r.customerId == customerId)

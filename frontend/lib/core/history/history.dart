@@ -3,6 +3,7 @@
 library;
 
 export 'history_card.dart';
+export 'history_day_layout.dart';
 export 'history_models.dart';
 export 'history_preview_scaffold.dart';
 export 'history_screen.dart';

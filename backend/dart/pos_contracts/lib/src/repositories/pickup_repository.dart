@@ -136,9 +136,9 @@ abstract class PickupRepository {
   Future<List<WaitingPickupOrder>> listWaiting({String? search});
 
   /// Collect-later sales with nothing left waiting whose sale date falls in
-  /// the last 30 days (Round 4 F2 "Done" pill). Every line reports its final
+  /// the last 30 days, or on/after [from] when given. Every line reports its final
   /// Bought / Collected / Cancelled split; the details are read-only.
-  Future<List<WaitingPickupOrder>> listDone({String? search});
+  Future<List<WaitingPickupOrder>> listDone({String? search, DateTime? from});
 
   /// Records PICKUP rows. No stock movement — stock left at sale time.
   /// Quantities are in each line's SMALLEST unit (milliunits) — the same

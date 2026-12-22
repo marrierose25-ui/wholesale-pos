@@ -6,7 +6,6 @@ import 'package:pos_core/pos_core.dart';
 
 import '../sync/sync_outbox.dart';
 import 'feature_gate.dart';
-import 'sqflite_credit_repository.dart';
 import 'stock_posting.dart';
 
 /// SQLite [BulkOrderRepository] (F2): large sales paid later.
@@ -94,12 +93,12 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     DatabaseExecutor txn,
     String orderId,
   ) async {
-    final rows = await txn.query(
-      'bulk_order_takes',
-      where: 'order_id = ?',
-      whereArgs: [orderId],
-      orderBy: 'created_at ASC, rowid ASC',
-    );
+    final rows = await txn.rawQuery('''
+      SELECT t.*, u.username AS created_by_name
+      FROM bulk_order_takes t LEFT JOIN users u ON u.id = t.created_by
+      WHERE t.order_id = ?
+      ORDER BY t.created_at ASC, t.rowid ASC
+    ''', [orderId]);
     return [for (final r in rows) BulkOrderTake.fromMap(r)];
   }
 
@@ -165,7 +164,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       whereArgs: [orderId],
       limit: 1,
     );
-    if (rows.isEmpty) throw Exception('Bulk order not found.');
+    if (rows.isEmpty) throw Exception('Faktur not found.');
     return rows.first;
   }
 
@@ -194,10 +193,113 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     );
   }
 
+  /// Round 5 C4 (M2/M4): post the stock difference between [before] and the
+  /// current reserved quantities of [orderId] as one ADJUSTMENT operation,
+  /// and enqueue it as a `bulk_order_reserve` outbox row. Caller must invoke
+  /// this AFTER `_enqueueOrder` in the same transaction, so a rejected stock
+  /// delta rolls back the whole business write.
+  Future<void> _applyReserveDelta(
+    DatabaseExecutor txn, {
+    required String orderId,
+    required Map<String, int> before,
+    required String userId,
+  }) async {
+    final orderRow = await _orderRow(txn, orderId);
+    final fresh = await _hydrate(txn, orderRow);
+    final after = BulkOrderMath.reservedByProduct(fresh);
+    final deltas = <String, int>{};
+    final productIds = [...{...before.keys, ...after.keys}]..sort();
+    for (final productId in productIds) {
+      final delta = (after[productId] ?? 0) - (before[productId] ?? 0);
+      if (delta != 0) deltas[productId] = delta;
+    }
+    if (deltas.isEmpty) return;
+
+    final now = DateTime.now();
+    final iso = now.toIso8601String();
+    final storeId = orderRow['store_id'] as String;
+    final opId = _uuid.v4();
+    await txn.insert('stock_operations', {
+      'id': opId,
+      'kind': 'ADJUSTMENT',
+      'status': 'POSTED',
+      'store_id': storeId,
+      'notes': 'FAKTUR_RESERVE',
+      'created_by': userId,
+      'created_at': iso,
+      'posted_at': iso,
+      'source_kind': 'BULK_ORDER_RESERVE',
+      'source_id': orderId,
+    });
+    var seq = 0;
+    for (final entry in deltas.entries) {
+      final productId = entry.key;
+      final delta = entry.value;
+      final stock = await _posting.stockRowOrNull(txn, storeId, productId);
+      final onHand = _int(stock?['on_hand_milliunits']);
+      final product = await _productBy(txn, productId);
+      if (delta > 0 && onHand < delta) {
+        final breakdown = product?.formatStockBreakdown(onHand) ?? '$onHand';
+        final storeName = await _storeName(txn, storeId);
+        throw Exception(
+          'Only $breakdown of '
+          '${product?.name ?? productId} in $storeName.',
+        );
+      }
+      final effectiveStock =
+          stock ?? await _posting.stockRowOrCreate(txn, storeId, productId);
+      int? inboundCostMm;
+      if (delta < 0) {
+        final lineRows = await txn.query(
+          'bulk_order_lines',
+          columns: ['unit_cost_mm'],
+          where: 'order_id = ? AND product_id = ? AND deleted_at IS NULL',
+          whereArgs: [orderId, productId],
+          orderBy: 'line_no ASC, rowid ASC',
+          limit: 1,
+        );
+        inboundCostMm = lineRows.isEmpty
+            ? null
+            : (lineRows.first['unit_cost_mm'] as num?)?.toInt();
+        if (inboundCostMm == null) {
+          final prodRows = await txn.query(
+            'products',
+            columns: ['avg_cost_mm'],
+            where: 'id = ?',
+            whereArgs: [productId],
+            limit: 1,
+          );
+          inboundCostMm = prodRows.isEmpty
+              ? null
+              : (prodRows.first['avg_cost_mm'] as num?)?.toInt();
+        }
+      }
+      await _posting.applyBalanceDelta(
+        txn,
+        stock: effectiveStock,
+        deltaMilliunits: -delta,
+        kind: delta > 0 ? 'ADJUSTMENT_OUT' : 'ADJUSTMENT_IN',
+        quantityMilliunits: delta.abs(),
+        operationId: opId,
+        seq: seq++,
+        userId: userId,
+        occurredAt: now,
+        inboundUnitCostMm: inboundCostMm,
+      );
+    }
+    final payload = await _posting.operationPayload(txn, opId);
+    payload['order_id'] = orderId;
+    await SyncOutbox.upsert(
+      txn,
+      entityType: SyncEntities.bulkOrderReserve,
+      entityId: opId,
+      payload: payload,
+    );
+  }
+
   Future<void> _enqueueTake(
     DatabaseExecutor txn,
     String takeId,
-    String operationId,
   ) async {
     final takeRows = await txn.query(
       'bulk_order_takes',
@@ -206,16 +308,13 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       limit: 1,
     );
     if (takeRows.isEmpty) return;
-    // The take carries its whole stock operation inline — the operation is
-    // deliberately NOT enqueued as a separate stock_operation entity (a
-    // worker usually lacks the 'inventory' feature that branch requires).
-    final payload = await _posting.operationPayload(txn, operationId);
-    payload['bulk_order_take'] = SyncOutbox.timestampsToUtc(takeRows.first);
+    // Round 5 C4 (M3): takes move no stock, so no stock operation rides
+    // along. Stock left at create through the bulk_order_reserve entity.
     await SyncOutbox.upsert(
       txn,
       entityType: SyncEntities.bulkOrderTake,
       entityId: takeId,
-      payload: payload,
+      payload: {'bulk_order_take': SyncOutbox.timestampsToUtc(takeRows.first)},
     );
   }
 
@@ -334,36 +433,42 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
           limit: 1,
         );
         if (onList.isEmpty) {
-          throw Exception('This customer is not on the bulk-order list.');
+          throw Exception('This customer is not on the faktur list.');
         }
         await _posting.requireLiveStore(txn, order.storeId);
         if (order.lines.isEmpty) {
-          throw Exception('A bulk order needs at least one line.');
+          throw Exception('A faktur needs at least one item.');
         }
-        final owner = await _isOwner(txn, userId);
+        final maxNoRows = await txn.rawQuery(
+          'SELECT COALESCE(MAX(order_no), 0) + 1 AS next_no FROM bulk_orders',
+        );
+        final nextOrderNo = (maxNoRows.first['next_no'] as num).toInt();
+        final iso = now.toIso8601String();
         await txn.insert('bulk_orders', {
           'id': order.id,
-          'order_no': null,
+          'order_no': nextOrderNo,
           'customer_id': order.customerId,
           'store_id': order.storeId,
           'status': 'OPEN',
           'note': order.note,
           'created_by': userId,
-          'created_at': now.toIso8601String(),
-          'updated_at': now.toIso8601String(),
+          'checked_at': iso,
+          'checked_by': userId,
+          'created_at': iso,
+          'updated_at': iso,
         });
         var lineNo = 1;
         for (final line in order.lines) {
           if (line.isDeleted) continue;
-          final price = owner
-              ? line.unitPriceMinorUnits
-              : await _bulkLinePrice(
-                  txn,
-                  customerId: order.customerId,
-                  productId: line.productId,
-                  unitLabel: line.unitLabel,
-                  unitFactor: line.unitFactorMilliunits,
-                );
+          // M10/C5: nobody types a price at create — every line gets the
+          // customer's fixed price or the product's selling price.
+          final price = await _bulkLinePrice(
+            txn,
+            customerId: order.customerId,
+            productId: line.productId,
+            unitLabel: line.unitLabel,
+            unitFactor: line.unitFactorMilliunits,
+          );
           await _insertLine(
             txn,
             order.id,
@@ -373,26 +478,58 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
             unitPriceOverride: price,
           );
         }
+        // M2: stamp checked_at == created_at and every line's cost snapshot,
+        // then reserve the whole quantity out of stock at create.
+        final lines = await _lines(txn, order.id);
+        for (final line in lines) {
+          if (line.isDeleted) continue;
+          final product = await txn.query(
+            'products',
+            columns: ['avg_cost_mm'],
+            where: 'id = ?',
+            whereArgs: [line.productId],
+            limit: 1,
+          );
+          await txn.update(
+            'bulk_order_lines',
+            {
+              'unit_cost_mm': product.isEmpty
+                  ? null
+                  : (product.first['avg_cost_mm'] as num?)?.toInt(),
+              'updated_at': iso,
+            },
+            where: 'id = ?',
+            whereArgs: [line.id],
+          );
+        }
         final createdName = await _customerName(txn, order.customerId);
         await _posting.audit(
           txn,
           userId,
           'BULK_ORDER_CREATED',
-          'Created bulk order ${_provisionalLabel(order.id)} for '
+          'Created faktur ${_rowLabel({'id': order.id, 'order_no': nextOrderNo})} for '
               '$createdName (${MoneyUtils.formatBr(_previewTotal(order))}).',
         );
         await _enqueueOrder(txn, order.id);
+        await _applyReserveDelta(txn, orderId: order.id, before: {}, userId: userId);
         return;
       }
 
       // EDIT.
       final row = existing.first;
-      final wasChecked = row['checked_at'] != null;
+      if (order.storeId != row['store_id'] as String) {
+        throw Exception('The store cannot change after the faktur is created.');
+      }
       final owner = await _isOwner(txn, userId);
-      if (wasChecked) await _requireOwner(txn, userId);
+      // M10/C5: an unreleased faktur may be edited by the owner or a
+      // cashier with 'bulk_orders'; once released, only the owner may edit.
+      if (row['released_at'] != null) await _requireOwner(txn, userId);
       final customerId = row['customer_id'] as String;
       final storedLines = await _lines(txn, order.id);
       final takes = await _takes(txn, order.id);
+      final before = BulkOrderMath.reservedByProduct(
+        await _hydrate(txn, row),
+      );
       final byId = {for (final l in storedLines) l.id: l};
       final incomingIds = <String>{};
 
@@ -420,7 +557,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
             now,
             unitPriceOverride: newPrice,
           );
-          if (wasChecked) {
+          {
             final product = await txn.query(
               'products',
               columns: ['avg_cost_mm'],
@@ -443,10 +580,9 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
           continue;
         }
         final takenQty = BulkOrderMath.taken(stored, takes);
-        final minQty = takenQty + stored.cancelledMilliunits;
-        if (BulkOrderMath.activeQty(line) < minQty) {
+        if (BulkOrderMath.activeQty(line) < takenQty) {
           throw Exception(
-            'Quantity cannot go below taken + cancelled on a line.',
+            'Quantity cannot go below the quantity already taken.',
           );
         }
         if (stored.cancelledMilliunits > line.cancelledMilliunits &&
@@ -456,8 +592,13 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         if (takenQty > 0 && line.deletedAt != null) {
           throw Exception('Cancel the line instead of deleting it.');
         }
+        final sameUnit = line.productId == stored.productId &&
+            line.unitLabel == stored.unitLabel &&
+            line.unitFactorMilliunits == stored.unitFactorMilliunits;
         final editPrice = owner
             ? line.unitPriceMinorUnits
+            : sameUnit
+            ? stored.unitPriceMinorUnits
             : await _bulkLinePrice(
                 txn,
                 customerId: customerId,
@@ -519,21 +660,22 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         txn,
         userId,
         'BULK_ORDER_EDITED',
-        'Edited bulk order ${_orderSentence(editedInfo)}.',
+        'Edited faktur ${_orderSentence(editedInfo)}.',
       );
       await _enqueueOrder(txn, order.id);
+      await _applyReserveDelta(txn, orderId: order.id, before: before, userId: userId);
     });
   }
 
-  /// J1 audit helpers: the human order label (`B-00012`, or `B-<6 of id>`)
+  /// J1 audit helpers: the human faktur label (`F-00012`, or `F-<6 of id>`)
   /// and the customer's name instead of raw ids.
   String _provisionalLabel(String id) =>
-      'B-${(id.length <= 6 ? id : id.substring(0, 6)).toUpperCase()}';
+      'F-${(id.length <= 6 ? id : id.substring(0, 6)).toUpperCase()}';
 
   String _rowLabel(Map<String, Object?> row) {
     final no = (row['order_no'] as num?)?.toInt();
     if (no == null) return _provisionalLabel(row['id'] as String);
-    return 'B-${no.toString().padLeft(5, '0')}';
+    return 'F-${no.toString().padLeft(5, '0')}';
   }
 
   Future<String> _customerName(DatabaseExecutor txn, String customerId) async {
@@ -737,43 +879,200 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   Future<List<BulkCustomer>> listBulkCustomers() async {
     final rows = await _db.rawQuery('''
       SELECT c.id, c.name, c.phone, c.notes, c.customer_no,
-             c.created_at, c.updated_at, c.deleted_at
+             c.created_at, c.updated_at, c.deleted_at, bc.city_id
       FROM bulk_customers bc
       JOIN pos_customers c ON c.id = bc.customer_id
       WHERE bc.deleted_at IS NULL AND c.deleted_at IS NULL
       ORDER BY c.name COLLATE NOCASE ASC, c.id COLLATE BINARY ASC
     ''');
-    final openRows = await _db.rawQuery('''
-      SELECT customer_id, COUNT(*) AS n FROM bulk_orders
-      WHERE status = 'OPEN' AND cancelled_at IS NULL
-      GROUP BY customer_id
-    ''');
-    final openByCustomer = <String, int>{
-      for (final r in openRows)
-        r['customer_id'] as String: (r['n'] as num).toInt(),
-    };
-    final credits = await SqfliteCreditRepository(_db).listCustomerCredits();
-    final owedByCustomer = <String, int>{
-      for (final c in credits)
-        c.customer.id: c.outstandingMinorUnits > 0 ? c.outstandingMinorUnits : 0,
-    };
+    // Round 5 C10 (M5): owed and openOrders come from fakturs, never from
+    // Customers credit. owed = Σ faktur balance of non-cancelled orders;
+    // openOrders = fakturs that are neither cancelled nor Finished (M8).
+    final orders = await list();
+    final openByCustomer = <String, int>{};
+    final owedByCustomer = <String, int>{};
+    for (final o in orders) {
+      if (o.isCancelled) continue;
+      owedByCustomer[o.customerId] =
+          (owedByCustomer[o.customerId] ?? 0) + o.balance;
+      if (o.step != BulkOrderStep.finished) {
+        openByCustomer[o.customerId] = (openByCustomer[o.customerId] ?? 0) + 1;
+      }
+    }
     return [
       for (final row in rows)
         BulkCustomer(
           customer: PosCustomer.fromMap(Map<String, dynamic>.from(row)),
+          cityId: row['city_id'] as String?,
           openOrders: openByCustomer[row['id'] as String] ?? 0,
           owed: owedByCustomer[row['id'] as String] ?? 0,
         ),
     ];
   }
 
+  // -------------------------------------------------------------------
+  // Faktur cities (Round 5 C3)
+  // -------------------------------------------------------------------
+
+  Future<void> _enqueueFakturCity(
+    DatabaseExecutor txn,
+    String id,
+  ) async {
+    final rows = await txn.query(
+      'faktur_cities',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return;
+    await SyncOutbox.upsertRow(
+      txn,
+      entityType: SyncEntities.fakturCity,
+      entityId: id,
+      row: rows.first,
+    );
+  }
+
   @override
-  Future<void> addBulkCustomer(
+  Future<List<FakturCity>> listCities() async {
+    final rows = await _db.query(
+      'faktur_cities',
+      where: 'deleted_at IS NULL',
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    return [for (final r in rows) FakturCity.fromMap(r)];
+  }
+
+  @override
+  Future<FakturCity> saveCity({
+    String? id,
+    required String name,
+    required String userId,
+  }) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) throw Exception('Enter a city name.');
+    return _db.transaction((txn) async {
+      await _requireOwner(txn, userId);
+      final dup = await txn.query(
+        'faktur_cities',
+        columns: ['id'],
+        where: 'lower(name) = lower(?) AND deleted_at IS NULL AND id != ?',
+        whereArgs: [trimmed, id ?? ''],
+        limit: 1,
+      );
+      if (dup.isNotEmpty) {
+        throw Exception('A city with this name already exists.');
+      }
+      final now = DateTime.now().toIso8601String();
+      final cityId = id ?? _uuid.v4();
+      final existing = await txn.query(
+        'faktur_cities',
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [cityId],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        await txn.update(
+          'faktur_cities',
+          {'name': trimmed, 'updated_at': now, 'deleted_at': null},
+          where: 'id = ?',
+          whereArgs: [cityId],
+        );
+      } else {
+        await txn.insert('faktur_cities', {
+          'id': cityId,
+          'name': trimmed,
+          'created_by': userId,
+          'created_at': now,
+          'updated_at': now,
+          'deleted_at': null,
+        });
+      }
+      await _enqueueFakturCity(txn, cityId);
+      final rows = await txn.query(
+        'faktur_cities',
+        where: 'id = ?',
+        whereArgs: [cityId],
+        limit: 1,
+      );
+      return FakturCity.fromMap(rows.first);
+    });
+  }
+
+  @override
+  Future<void> deleteCity(String cityId, {required String userId}) async {
+    await _db.transaction((txn) async {
+      await _requireOwner(txn, userId);
+      final used = await txn.query(
+        'bulk_customers',
+        columns: ['id'],
+        where: 'city_id = ? AND deleted_at IS NULL',
+        whereArgs: [cityId],
+        limit: 1,
+      );
+      if (used.isNotEmpty) {
+        throw Exception("Move this city's customers first.");
+      }
+      final now = DateTime.now().toIso8601String();
+      await txn.update(
+        'faktur_cities',
+        {'deleted_at': now, 'updated_at': now},
+        where: 'id = ?',
+        whereArgs: [cityId],
+      );
+      await _enqueueFakturCity(txn, cityId);
+    });
+  }
+
+  @override
+  Future<void> moveBulkCustomer(
     String customerId, {
+    required String cityId,
     required String userId,
   }) async {
     await _db.transaction((txn) async {
       await _requireOwner(txn, userId);
+      final city = await txn.query(
+        'faktur_cities',
+        columns: ['id'],
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [cityId],
+        limit: 1,
+      );
+      if (city.isEmpty) throw Exception('Choose a city.');
+      final id = await _liveBulkCustomerId(txn, customerId);
+      if (id.isEmpty) throw Exception('Customer not found.');
+      final now = DateTime.now().toIso8601String();
+      await txn.update(
+        'bulk_customers',
+        {'city_id': cityId, 'updated_at': now},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await _enqueueBulkCustomer(txn, id);
+    });
+  }
+
+  @override
+  Future<void> addBulkCustomer(
+    String customerId, {
+    required String cityId,
+    required String userId,
+  }) async {
+    await _db.transaction((txn) async {
+      await _requireOwner(txn, userId);
+      if (customerId == 'walk-in') {
+        throw Exception('Berari cannot be on the faktur list.');
+      }
+      final city = await txn.query(
+        'faktur_cities',
+        columns: ['id'],
+        where: 'id = ? AND deleted_at IS NULL',
+        whereArgs: [cityId],
+        limit: 1,
+      );
+      if (city.isEmpty) throw Exception('Choose a city.');
       final customer = await txn.query(
         'pos_customers',
         columns: ['id'],
@@ -783,7 +1082,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       );
       if (customer.isEmpty) throw Exception('Customer not found.');
       if (await _liveBulkCustomerId(txn, customerId).then((id) => id.isNotEmpty)) {
-        return;
+        throw Exception('This customer is already on the faktur list.');
       }
       final now = DateTime.now().toIso8601String();
       final id = 'bc:$customerId';
@@ -791,12 +1090,14 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
           columns: ['id'], where: 'id = ?', whereArgs: [id], limit: 1);
       if (previous.isNotEmpty) {
         await txn.update('bulk_customers',
-            {'deleted_at': null, 'added_by': userId, 'updated_at': now},
+            {'deleted_at': null, 'added_by': userId, 'updated_at': now,
+             'city_id': cityId},
             where: 'id = ?', whereArgs: [id]);
       } else {
         await txn.insert('bulk_customers', {
           'id': id,
           'customer_id': customerId,
+          'city_id': cityId,
           'added_by': userId,
           'created_at': now,
           'updated_at': now,
@@ -807,10 +1108,30 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         txn,
         userId,
         'BULK_CUSTOMER_ADDED',
-        'Added ${await _customerName(txn, customerId)} to the bulk-order list.',
+        'Added ${await _customerName(txn, customerId)} to the faktur list.',
       );
       await _enqueueBulkCustomer(txn, id);
     });
+  }
+
+  /// Round 5 C3/C10: true when the customer owes on any faktur or has a
+  /// faktur that is not Finished (M8).
+  Future<bool> _customerHasOpenOrOwingFakturs(
+    DatabaseExecutor txn,
+    String customerId,
+  ) async {
+    final rows = await txn.query(
+      'bulk_orders',
+      where: 'customer_id = ? AND cancelled_at IS NULL',
+      whereArgs: [customerId],
+    );
+    for (final row in rows) {
+      final order = await _hydrate(txn, row);
+      if (order.step != BulkOrderStep.finished || order.balance > 0) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @override
@@ -822,15 +1143,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       await _requireOwner(txn, userId);
       final id = await _liveBulkCustomerId(txn, customerId);
       if (id.isEmpty) return;
-      final openOrders = await txn.query(
-        'bulk_orders',
-        columns: ['id'],
-        where: "customer_id = ? AND status = 'OPEN' AND cancelled_at IS NULL",
-        whereArgs: [customerId],
-        limit: 1,
-      );
-      if (openOrders.isNotEmpty) {
-        throw Exception('This customer has open orders.');
+      if (await _customerHasOpenOrOwingFakturs(txn, customerId)) {
+        throw Exception('This customer still has fakturs open or owing.');
       }
       final now = DateTime.now().toIso8601String();
       await txn.update(
@@ -844,7 +1158,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         userId,
         'BULK_CUSTOMER_REMOVED',
         'Removed ${await _customerName(txn, customerId)} from the '
-            'bulk-order list.',
+            'faktur list.',
       );
       await _enqueueBulkCustomer(txn, id);
     });
@@ -937,7 +1251,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         txn,
         userId,
         'BULK_CUSTOMER_PRICES_SAVED',
-        'Saved bulk-order prices for ${await _customerName(txn, customerId)} '
+        'Saved faktur prices for ${await _customerName(txn, customerId)} '
             '(${pricesByProduct.length} items).',
       );
     });
@@ -1020,7 +1334,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       userId,
       'BULK_ORDER_REFUND',
       'Refunded ${MoneyUtils.formatBr(amount)} by $method '
-          'on bulk order ${order.numberLabel} for $refundName.',
+          'on faktur ${order.numberLabel} for $refundName.',
     );
   }
 
@@ -1053,8 +1367,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       if (auditAction.isNotEmpty) {
         final info = await _labelInfo(txn, orderId);
         final verb = auditAction == 'BULK_ORDER_UNRELEASED'
-            ? 'Removed release of bulk order'
-            : 'Released bulk order';
+            ? 'Removed release of faktur'
+            : 'Released faktur';
         await _posting.audit(
           txn,
           userId,
@@ -1063,6 +1377,163 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         );
       }
       await _enqueueOrder(txn, orderId);
+    });
+  }
+
+  @override
+  Future<String> payFaktur({
+    required String customerId,
+    String? upToOrderId,
+    required int cashMinor,
+    required int bankMinor,
+    required bool full,
+    required String userId,
+  }) async {
+    final payment = cashMinor + bankMinor;
+    if (cashMinor < 0 || bankMinor < 0 || payment <= 0) {
+      throw Exception('Enter an amount.');
+    }
+    return _db.transaction((txn) async {
+      await _requireOwner(txn, userId);
+      final rows = await txn.query(
+        'bulk_orders',
+        where: "customer_id = ? AND status = 'OPEN' AND cancelled_at IS NULL",
+        whereArgs: [customerId],
+        orderBy: 'created_at ASC, id ASC',
+      );
+      final due = <BulkOrder>[];
+      for (final row in rows) {
+        final order = await _hydrate(txn, row);
+        if (order.balance <= 0) continue;
+        if (upToOrderId != null) {
+          final upToRow = await _orderRow(txn, upToOrderId);
+          final upToAt = DateTime.parse(upToRow['created_at'] as String);
+          if (order.createdAt.isAfter(upToAt) ||
+              (order.createdAt == upToAt && order.id.compareTo(upToOrderId) > 0)) {
+            continue;
+          }
+        }
+        due.add(order);
+      }
+      final dueTotal = due.fold<int>(0, (sum, o) => sum + o.balance);
+      if (payment > dueTotal) {
+        throw Exception(
+          'That is more than ${MoneyUtils.formatBr(dueTotal)} owed.',
+        );
+      }
+      if (full && payment != dueTotal) {
+        throw Exception(
+          'Full payment must be exactly ${MoneyUtils.formatBr(dueTotal)}.',
+        );
+      }
+      final groupId = _uuid.v4();
+      var remaining = payment;
+      var cashRemaining = cashMinor;
+      var bankRemaining = bankMinor;
+      final paidLabels = <String>[];
+      for (final order in due) {
+        if (remaining <= 0) break;
+        final take = remaining < order.balance ? remaining : order.balance;
+        remaining -= take;
+        var cashPart = take < cashRemaining ? take : cashRemaining;
+        cashRemaining -= cashPart;
+        var bankPart = take - cashPart;
+        if (bankPart > bankRemaining) bankPart = bankRemaining;
+        bankRemaining -= bankPart;
+        var current = order;
+        if (cashPart > 0) {
+          await _insertPaymentRow(
+            txn,
+            order: current,
+            method: 'CASH',
+            amount: cashPart,
+            groupId: groupId,
+            userId: userId,
+          );
+          current = await _hydrate(txn, await _orderRow(txn, order.id));
+        }
+        if (bankPart > 0) {
+          await _insertPaymentRow(
+            txn,
+            order: current,
+            method: 'BANK',
+            amount: bankPart,
+            groupId: groupId,
+            userId: userId,
+          );
+        }
+        paidLabels.add(
+          '${order.numberLabel} ${MoneyUtils.formatBr(take)}',
+        );
+      }
+      final customerName = await _customerName(txn, customerId);
+      final receipt = 'PAY-${groupId.substring(0, 6).toUpperCase()}';
+      await _posting.audit(
+        txn,
+        userId,
+        'FAKTUR_PAYMENT',
+        'Payment $receipt ${MoneyUtils.formatBr(payment)} for '
+        '$customerName: ${paidLabels.join(', ')}.',
+      );
+      return groupId;
+    });
+  }
+
+  @override
+  Future<void> leaveForPickup({
+    required String orderId,
+    List<String>? lineIds,
+    required String userId,
+  }) async {
+    await _db.transaction((txn) async {
+      // M9: owner or 'bulk_orders_take'; the order must be released.
+      await requireFeature(txn, userId, feature: 'bulk_orders_take');
+      final order = await _hydrate(txn, await _orderRow(txn, orderId));
+      if (order.status != 'OPEN') {
+        throw Exception('Only an open order can change takes.');
+      }
+      if (!order.isReleased) {
+        throw Exception('Release the order before leaving items for pickup.');
+      }
+      final chosen = lineIds == null
+          ? null
+          : lineIds.where((id) => id.isNotEmpty).toSet();
+      final now = DateTime.now();
+      final iso = now.toIso8601String();
+      final takeIds = <String>[];
+      for (final line in order.lines) {
+        if (line.isDeleted) continue;
+        if (chosen != null && !chosen.contains(line.id)) continue;
+        final left = BulkOrderMath.untaken(line, order.takes);
+        if (left <= 0) continue;
+        // Avoid writing a duplicate LATER row when the line is already left.
+        if (BulkOrderMath.isLeftForPickup(line, order.takes)) continue;
+        final takeId = _uuid.v4();
+        await txn.insert('bulk_order_takes', {
+          'id': takeId,
+          'order_id': order.id,
+          'line_id': line.id,
+          'kind': 'LATER',
+          'quantity_milliunits': left,
+          'stock_operation_id': null,
+          'created_by': userId,
+          'created_at': iso,
+        });
+        takeIds.add(takeId);
+      }
+      if (takeIds.isEmpty) {
+        throw Exception('Nothing is left to give.');
+      }
+      for (final takeId in takeIds) {
+        await _enqueueTake(txn, takeId);
+      }
+      final info = await _labelInfo(txn, orderId);
+      await _posting.audit(
+        txn,
+        userId,
+        'BULK_ORDER_LEAVE_FOR_PICKUP',
+        'Left the rest of faktur ${_orderSentence(info)} for pickup.',
+      );
     });
   }
 
@@ -1117,21 +1588,16 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         txn,
         userId,
         'BULK_ORDER_PAID_STEP',
-        'Marked bulk order ${_orderSentence(paidInfo)} paid.',
+        'Marked faktur ${_orderSentence(paidInfo)} paid.',
       );
       await _enqueueOrder(txn, orderId);
     });
   }
 
   @override
-  Future<void> release(String orderId, {required String userId}) async {
-    await _db.transaction((txn) async {
-      final row = await _orderRow(txn, orderId);
-      if (row['paid_step_at'] == null) {
-        throw Exception('Mark the order paid first.');
-      }
-    });
-    await _setStamp(
+  Future<void> release(String orderId, {required String userId}) =>
+      // Round 5 C6 (M8): release does not need payment.
+      _setStamp(
       orderId,
       userId,
       column: 'released_at',
@@ -1139,7 +1605,6 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       set: true,
       auditAction: 'BULK_ORDER_RELEASED',
     );
-  }
 
   @override
   Future<void> unrelease(String orderId, {required String userId}) => _setStamp(
@@ -1168,7 +1633,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       whereArgs: [lineId],
       limit: 1,
     );
-    if (lineRows.isEmpty) throw Exception('Bulk order line not found.');
+    if (lineRows.isEmpty) throw Exception('Faktur line not found.');
     final line = BulkOrderLine.fromMap(lineRows.first);
     if (line.isDeleted) throw Exception('The line was cancelled.');
     final order = await _hydrate(txn, await _orderRow(txn, line.orderId));
@@ -1178,11 +1643,16 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     final now = DateTime.now();
     final iso = now.toIso8601String();
     final takeId = _uuid.v4();
-    final operationId = _uuid.v4();
 
     if (!isReturn) {
       await requireFeature(txn, userId, feature: 'bulk_orders_take');
-      if (!order.isReleased) {
+      // C4/C9: a TAKE is allowed when the order is released, OR when the
+      // line has a LATER row (Pickups hand over what was left for pickup).
+      final lineTakes = [
+        for (final t in order.takes)
+          if (t.lineId == line.id && t.orderId == order.id) t,
+      ];
+      if (!order.isReleased && !lineTakes.any((t) => t.isLater)) {
         throw Exception('Release the order before marking items taken.');
       }
       final untakenQty = BulkOrderMath.untaken(line, order.takes);
@@ -1203,76 +1673,34 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     );
     if (smallestQty <= 0) throw Exception('Quantity must be positive.');
 
-    // Cost basis for a RETURN: the CHECK-time snapshot, else the product's
-    // current average.
-    int? inboundCostMm;
-    if (isReturn) {
-      inboundCostMm = line.unitCostMm;
-      if (inboundCostMm == null) {
-        final product = await txn.query(
-          'products',
-          columns: ['avg_cost_mm'],
-          where: 'id = ?',
-          whereArgs: [line.productId],
-          limit: 1,
-        );
-        inboundCostMm = product.isEmpty
-            ? null
-            : (product.first['avg_cost_mm'] as num?)?.toInt();
-      }
-    }
-
-    final storeName = await _storeName(txn, order.storeId);
-    final stock = await _posting.stockRowOrNull(
-      txn,
-      order.storeId,
-      line.productId,
-    );
-    if (!isReturn) {
-      final onHand = _int(stock?['on_hand_milliunits']);
-      if (onHand < smallestQty) {
-        throw Exception('Not enough stock in $storeName.');
-      }
-    }
-    final effectiveStock =
-        stock ??
-        await _posting.stockRowOrCreate(txn, order.storeId, line.productId);
-
-    await txn.insert('stock_operations', {
-      'id': operationId,
-      'kind': 'ADJUSTMENT',
-      'status': 'POSTED',
-      'store_id': order.storeId,
-      'notes': isReturn ? 'BULK_ORDER_RETURN' : 'BULK_ORDER_TAKE',
-      'created_by': userId,
-      'created_at': iso,
-      'posted_at': iso,
-      'source_kind': isReturn ? 'BULK_ORDER_RETURN' : 'BULK_ORDER_TAKE',
-      'source_id': takeId,
-    });
-    await _posting.applyBalanceDelta(
-      txn,
-      stock: effectiveStock,
-      deltaMilliunits: isReturn ? smallestQty : -smallestQty,
-      kind: isReturn ? 'ADJUSTMENT_IN' : 'ADJUSTMENT_OUT',
-      quantityMilliunits: smallestQty,
-      operationId: operationId,
-      seq: 0,
-      userId: userId,
-      occurredAt: now,
-      inboundUnitCostMm: inboundCostMm,
-    );
+    // M3/C4: takes and returns move NO stock — stock left at create through
+    // the reserve operation. Only record the handover and workers' pay.
     await txn.insert('bulk_order_takes', {
       'id': takeId,
       'order_id': order.id,
       'line_id': line.id,
       'kind': isReturn ? 'RETURN' : 'TAKE',
       'quantity_milliunits': quantityMilliunits,
-      'stock_operation_id': operationId,
+      'stock_operation_id': null,
       'created_by': userId,
       'created_at': iso,
     });
 
+    final takeInfo = await _labelInfo(txn, order.id);
+    final takeProduct = await _productBy(txn, line.productId);
+    final takeSmallest = BulkOrderMath.smallestQtyMilli(
+      line,
+      quantityMilliunits,
+    );
+    final takeQty = takeProduct != null
+        ? takeProduct.formatStockBreakdown(takeSmallest)
+        : '${MoneyUtils.milliunitsToString(quantityMilliunits)} '
+              '${line.unitLabel ?? ''}'
+                  .trim();
+    // Round 5 A7: a readable workers' pay note instead of a raw order id.
+    final fakturLabel = order.orderNo != null
+        ? 'F-${order.orderNo!.toString().padLeft(5, '0')}'
+        : 'F-${(order.id.length <= 6 ? order.id : order.id.substring(0, 6)).toUpperCase()}';
     // H1: one BULK_LOAD / BULK_RETURN entry per take, deterministic id, in
     // the same transaction. Amount = the workers' price of the taken
     // quantity (round half up); negative on a return.
@@ -1287,9 +1715,9 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         'kind': isReturn ? 'BULK_RETURN' : 'BULK_LOAD',
         'source_id': takeId,
         'amount_minor_units': isReturn ? -workersAmount : workersAmount,
-        'note': isReturn
-            ? 'Bulk order return ${order.id}'
-            : 'Bulk order ${order.id}',
+        'note':
+            '${isReturn ? 'Return ' : ''}$fakturLabel · '
+            '${line.productNameSnapshot} $takeQty',
         'created_by': userId,
         'created_at': iso,
       };
@@ -1301,26 +1729,15 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         payload: {'workers_pay_entry': payEntry},
       );
     }
-    final takeInfo = await _labelInfo(txn, order.id);
-    final takeProduct = await _productBy(txn, line.productId);
-    final takeSmallest = BulkOrderMath.smallestQtyMilli(
-      line,
-      quantityMilliunits,
-    );
-    final takeQty = takeProduct != null
-        ? takeProduct.formatStockBreakdown(takeSmallest)
-        : '${MoneyUtils.milliunitsToString(quantityMilliunits)} '
-              '${line.unitLabel ?? ''}'
-                  .trim();
     await _posting.audit(
       txn,
       userId,
       isReturn ? 'BULK_ORDER_RETURN' : 'BULK_ORDER_TAKE',
       '${isReturn ? 'Returned' : 'Took'} $takeQty of '
-      '${line.productNameSnapshot} on bulk order '
+      '${line.productNameSnapshot} on faktur '
       '${_orderSentence(takeInfo)}.',
     );
-    await _enqueueTake(txn, takeId, operationId);
+    await _enqueueTake(txn, takeId);
   }
 
   Future<String> _storeName(DatabaseExecutor txn, String storeId) async {
@@ -1368,6 +1785,41 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   // Payments
   // -------------------------------------------------------------------
 
+  /// Round 5 C7: one payment row with its allocation, outbox entry and
+  /// caller-owned shift. Shared by [pay] and [payFaktur].
+  Future<String> _insertPaymentRow(
+    DatabaseExecutor txn, {
+    required BulkOrder order,
+    required String method,
+    required int amount,
+    String? groupId,
+    required String userId,
+  }) async {
+    final alloc = BulkOrderMath.allocate(amount, order.totals);
+    String? shiftId;
+    if (method == 'CASH') {
+      shiftId = (await _callerOpenShift(txn, userId))['id'] as String;
+    } else {
+      shiftId = await _openShiftIdOrNull(txn, userId);
+    }
+    final paymentId = _uuid.v4();
+    await txn.insert('bulk_order_payments', {
+      'id': paymentId,
+      'order_id': order.id,
+      'kind': 'PAYMENT',
+      'method': method,
+      'amount_minor_units': amount,
+      'items_part_minor_units': alloc.itemsPart,
+      'workers_part_minor_units': alloc.workersPart,
+      'shift_id': shiftId,
+      'group_id': groupId,
+      'created_by': userId,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    await _enqueuePayment(txn, paymentId);
+    return paymentId;
+  }
+
   @override
   Future<void> pay({
     required String orderId,
@@ -1396,28 +1848,13 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         (method: 'BANK', amount: bankMinorUnits),
       ]) {
         if (leg.amount <= 0) continue;
-        final totals = order.totals;
-        final alloc = BulkOrderMath.allocate(leg.amount, totals);
-        String? shiftId;
-        if (leg.method == 'CASH') {
-          shiftId = (await _callerOpenShift(txn, userId))['id'] as String;
-        } else {
-          shiftId = await _openShiftIdOrNull(txn, userId);
-        }
-        final paymentId = _uuid.v4();
-        await txn.insert('bulk_order_payments', {
-          'id': paymentId,
-          'order_id': orderId,
-          'kind': 'PAYMENT',
-          'method': leg.method,
-          'amount_minor_units': leg.amount,
-          'items_part_minor_units': alloc.itemsPart,
-          'workers_part_minor_units': alloc.workersPart,
-          'shift_id': shiftId,
-          'created_by': userId,
-          'created_at': iso,
-        });
-        await _enqueuePayment(txn, paymentId);
+        await _insertPaymentRow(
+          txn,
+          order: order,
+          method: leg.method,
+          amount: leg.amount,
+          userId: userId,
+        );
         order = await _hydrate(txn, await _orderRow(txn, orderId));
       }
       // The Paid step is a one-way confirmation. Extra payments never
@@ -1433,7 +1870,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         txn,
         userId,
         'BULK_ORDER_PAID',
-        'Payment on bulk order ${_orderSentence(paidRowInfo)}: cash '
+        'Payment on faktur ${_orderSentence(paidRowInfo)}: cash '
             '${MoneyUtils.formatBr(cashMinorUnits)}, bank '
             '${MoneyUtils.formatBr(bankMinorUnits)}.',
       );
@@ -1457,6 +1894,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       if (order.status != 'OPEN') {
         throw Exception('Only an open order can be cancelled.');
       }
+      final before = BulkOrderMath.reservedByProduct(order);
       final now = DateTime.now();
       final iso = now.toIso8601String();
       var touched = false;
@@ -1487,13 +1925,14 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         throw Exception('Nothing to cancel on this order.');
       }
 
-      // CANCELLED only when nothing was ever taken; taken goods are the
-      // owner's to return first (untake).
+      // CANCELLED only for a whole-order cancel (quantitiesMilliunits == null)
+      // with nothing ever taken; a partial cancel keeps the faktur OPEN and
+      // its remaining lines still count as revenue.
       final fresh = await _hydrate(txn, await _orderRow(txn, orderId));
       final anyTaken = fresh.lines.any(
         (l) => !l.isDeleted && BulkOrderMath.taken(l, fresh.takes) > 0,
       );
-      if (!anyTaken) {
+      if (quantitiesMilliunits == null && !anyTaken) {
         await txn.update(
           'bulk_orders',
           {
@@ -1538,9 +1977,15 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         txn,
         userId,
         'BULK_ORDER_CANCELLED',
-        'Cancelled lines on bulk order ${_orderSentence(cancelInfo)}.',
+        'Cancelled lines on faktur ${_orderSentence(cancelInfo)}.',
       );
       await _enqueueOrder(txn, orderId);
+      await _applyReserveDelta(
+        txn,
+        orderId: orderId,
+        before: before,
+        userId: userId,
+      );
     });
   }
 

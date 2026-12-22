@@ -108,6 +108,24 @@ void main() {
     ],
   ));
 
+  test('listDone goes back past 30 days only when from is given', () async {
+    await saveCollectLaterSale();
+    await pickups.recordPickup(
+      saleId: 'sale-1',
+      quantitiesMilliunits: {'item-1': 1000},
+      userId: 'owner-1',
+    );
+    final now = DateTime.now();
+    await db.update('sales', {
+      'created_at': now.subtract(const Duration(days: 45)).toIso8601String(),
+    });
+    expect(await pickups.listDone(), isEmpty);
+    final done = await pickups.listDone(
+      from: now.subtract(const Duration(days: 60)),
+    );
+    expect(done.single.saleId, 'sale-1');
+  });
+
   test('multiple waves stop at full waiting quantity', () async {
     await saveCollectLaterSale();
     await pickups.recordPickup(

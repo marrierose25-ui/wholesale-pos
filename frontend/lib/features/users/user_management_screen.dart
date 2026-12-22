@@ -269,7 +269,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Users',
-        showBack: false,
+        showBack: Navigator.of(context).canPop(),
         actions: [
           TopBarPill(
             key: const ValueKey('users_add'),

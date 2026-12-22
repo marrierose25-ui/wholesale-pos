@@ -69,7 +69,8 @@ class SqfliteInventoryRepository
     final rows = await _db.rawQuery(
       '''
       SELECT p.id, p.name, p.code, p.category, p.unit, p.pack_units_json,
-             p.selling_price_minor_units, p.is_active,
+             p.selling_price_minor_units, p.workers_price_minor_units,
+             p.is_active,
              p.created_at, p.updated_at,
              si.on_hand_milliunits, s.name AS store_name
       FROM store_inventory si

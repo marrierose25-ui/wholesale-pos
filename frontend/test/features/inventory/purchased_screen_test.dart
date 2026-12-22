@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wholesale_pos_app/core/history/history.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
@@ -189,7 +190,13 @@ class FakeProducts implements ProductRepository {
 final _testNow = DateTime.now();
 final _testToday = DateTime(_testNow.year, _testNow.month, _testNow.day);
 final _testYesterday = _testToday.subtract(const Duration(days: 1));
-final _testLastWeek = _testToday.subtract(const Duration(days: 5));
+// Monday of this calendar week: "This week" starts there, so a fixed
+// "5 days ago" only passed on weekends.
+final _testLastWeek = DateTime(
+  _testToday.year,
+  _testToday.month,
+  _testToday.day - (_testToday.weekday - DateTime.monday),
+);
 // A date within "This month" but outside "This week" (7 days back), and
 // inside the previous calendar month, so it is excluded by every preset
 // except "All time".
@@ -361,10 +368,13 @@ void main() {
     await pump(tester, h);
 
     expect(find.text('Flour'), findsOneWidget);
+    // Round 5: G0
+    await tester.tap(find.byType(HistoryDayCard).last);
+    await tester.pumpAndSettle();
     expect(find.text('Sugar'), findsOneWidget);
 
     await tester.enterText(
-      find.widgetWithText(TextField, 'Search item, store or reference'),
+      find.byType(TextField), // Round 5: G0
       'sugar',
     );
     await tester.pumpAndSettle();
@@ -388,7 +398,14 @@ void main() {
 
     final yesterdayInMonth = _testYesterday.month == _testNow.month;
     expect(find.text('Flour'), findsOneWidget);
-    expect(find.text('Sugar'), yesterdayInMonth ? findsOneWidget : findsNothing);
+    // Round 5: G0
+    if (yesterdayInMonth) {
+      await tester.tap(find.byType(HistoryDayCard).last);
+      await tester.pumpAndSettle();
+      expect(find.text('Sugar'), findsOneWidget);
+    } else {
+      expect(find.text('Sugar'), findsNothing);
+    }
 
     await pickDateFilter(tester, 'Today');
 
@@ -396,7 +413,7 @@ void main() {
     expect(find.text('Sugar'), findsNothing);
   });
 
-  testWidgets('date filter this week shows last 7 days', (tester) async {
+  testWidgets('date filter this week shows this calendar week', (tester) async {
     bigScreen(tester);
     final h = _Harness()
       ..directPurchases.items.addAll([
@@ -408,8 +425,11 @@ void main() {
 
     await pickDateFilter(tester, 'This week');
 
-    // This week includes today and 5 days ago, but not last month.
+    // This week includes today and Monday, but not last month.
     expect(find.text('DP-DP1'), findsOneWidget);
+    // Round 5: G0
+    await tester.tap(find.byType(HistoryDayCard).last);
+    await tester.pumpAndSettle();
     expect(find.text('DP-DP2'), findsOneWidget);
     expect(find.text('DP-DP3'), findsNothing);
   });
@@ -783,7 +803,7 @@ void main() {
     await pump(tester, h);
 
     await tester.enterText(
-      find.widgetWithText(TextField, 'Search item, store or reference'),
+      find.byType(TextField), // Round 5: G0
       'sugar',
     );
     await tester.pumpAndSettle();

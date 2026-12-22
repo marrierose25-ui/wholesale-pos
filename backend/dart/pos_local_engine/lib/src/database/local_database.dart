@@ -46,7 +46,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 51;
+  static const int schemaVersion = 52;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -1194,6 +1194,9 @@ class LocalDatabase {
     if (oldVersion < 51) {
       await _applyRound4(db);
     }
+    if (oldVersion < 52) {
+      await _applyRound5(db);
+    }
     if (pause != null) await pause('late');
   }
 
@@ -1351,6 +1354,194 @@ class LocalDatabase {
     }
     await _applyRound4PurchaseEdit(db);
     await _applyRound4BulkCustomers(db);
+  }
+
+  /// Round 5 v52: Berari seed, customer numbers, faktur cities and city_id,
+  /// the faktur takes rebuild and payment group ids. Every step is guarded so
+  /// a fresh install and an upgrade converge.
+  static Future<void> _applyRound5(Database db) async {
+    await ensureBerari(db);
+    await _applyRound5C3(db);
+    await _applyRound5C4(db);
+    await _applyRound5C7(db);
+  }
+
+  /// Round 5 B1: puts the fixed walk-in customer back to its one valid state
+  /// (named "Berari", live, no phone, numbered). Also run after a JSON
+  /// restore, because an older backup can hold the old name or no row.
+  static Future<void> ensureBerari(DatabaseExecutor db) async {
+    await _applyRound5Berari(db);
+    await _applyRound5CustomerNumbers(db);
+  }
+
+  /// Round 5 B1: the fixed walk-in customer "Berari" (id 'walk-in').
+  static Future<void> _applyRound5Berari(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(pos_customers)');
+    if (cols.isEmpty) return;
+    final rows = await db.query(
+      'pos_customers',
+      columns: ['id', 'name', 'phone', 'deleted_at'],
+      where: "id = 'walk-in'",
+      limit: 1,
+    );
+    final now = DateTime.now().toIso8601String();
+    var changed = false;
+    if (rows.isEmpty) {
+      await db.insert(
+        'pos_customers',
+        {
+          'id': 'walk-in',
+          'name': 'Berari',
+          'phone': null,
+          'created_at': now,
+          'updated_at': now,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      changed = true;
+    } else {
+      final row = rows.first;
+      final updates = <String, Object?>{};
+      if (row['name'] != 'Berari') updates['name'] = 'Berari';
+      if (row['phone'] != null) updates['phone'] = null;
+      if (row['deleted_at'] != null) updates['deleted_at'] = null;
+      if (updates.isNotEmpty) {
+        updates['updated_at'] = now;
+        await db.update(
+          'pos_customers',
+          updates,
+          where: "id = 'walk-in'",
+        );
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    final outbox = await db.rawQuery(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'sync_outbox'",
+    );
+    if (outbox.isEmpty) return;
+    final fresh = await db.query(
+      'pos_customers',
+      where: "id = 'walk-in'",
+      limit: 1,
+    );
+    if (fresh.isEmpty) return;
+    await SyncOutbox.upsert(
+      db,
+      entityType: SyncEntities.posCustomer,
+      entityId: 'walk-in',
+      payload: {'customer': fresh.first},
+    );
+  }
+
+  /// Round 5 A10: give every customer without a number the next one, walk-in
+  /// first, then by created_at and id.
+  static Future<void> _applyRound5CustomerNumbers(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(pos_customers)');
+    if (cols.isEmpty) return;
+    final maxRows = await db.rawQuery(
+      'SELECT COALESCE(MAX(customer_no), 0) AS m FROM pos_customers',
+    );
+    var next = ((maxRows.first['m'] as num?)?.toInt() ?? 0) + 1;
+    final rows = await db.rawQuery(
+      'SELECT id FROM pos_customers WHERE customer_no IS NULL '
+      "ORDER BY CASE WHEN id = 'walk-in' THEN 0 ELSE 1 END, "
+      'created_at ASC, id ASC',
+    );
+    for (final r in rows) {
+      await db.update(
+        'pos_customers',
+        {'customer_no': next++},
+        where: 'id = ?',
+        whereArgs: [r['id']],
+      );
+    }
+  }
+
+  /// Round 5 C3: faktur cities and the city_id column on bulk_customers.
+  static Future<void> _applyRound5C3(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS faktur_cities (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT
+      )
+    ''');
+    await db.execute(
+      'CREATE UNIQUE INDEX IF NOT EXISTS faktur_cities_live_name '
+      'ON faktur_cities(lower(name)) WHERE deleted_at IS NULL',
+    );
+    final bcCols = await db.rawQuery('PRAGMA table_info(bulk_customers)');
+    if (bcCols.isNotEmpty &&
+        !bcCols.any((c) => c['name'] == 'city_id')) {
+      await db.execute('ALTER TABLE bulk_customers ADD COLUMN city_id TEXT');
+    }
+  }
+
+  /// Round 5 C4: bulk_order_takes rebuild so stock_operation_id is nullable
+  /// and kind allows 'LATER' (M3, M9).
+  static Future<void> _applyRound5C4(DatabaseExecutor db) async {
+    final tables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'bulk_order_takes'",
+    );
+    if (tables.isEmpty) return;
+    await db.execute('''
+      CREATE TABLE bulk_order_takes_new (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES bulk_orders(id),
+        line_id TEXT NOT NULL REFERENCES bulk_order_lines(id),
+        kind TEXT NOT NULL CHECK (kind IN ('TAKE', 'RETURN', 'LATER')),
+        quantity_milliunits INTEGER NOT NULL
+          CHECK (quantity_milliunits > 0),
+        stock_operation_id TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      INSERT INTO bulk_order_takes_new
+        (id, order_id, line_id, kind, quantity_milliunits,
+         stock_operation_id, created_by, created_at)
+      SELECT id, order_id, line_id, kind, quantity_milliunits,
+             stock_operation_id, created_by, created_at
+        FROM bulk_order_takes
+    ''');
+    await db.execute('DROP TABLE bulk_order_takes');
+    await db.execute('ALTER TABLE bulk_order_takes_new RENAME TO bulk_order_takes');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS bulk_order_takes_line_id '
+      'ON bulk_order_takes(line_id)',
+    );
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_takes_no_update
+      BEFORE UPDATE ON bulk_order_takes
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_takes is append-only');
+      END
+    ''');
+    await db.execute('''
+      CREATE TRIGGER IF NOT EXISTS bulk_order_takes_no_delete
+      BEFORE DELETE ON bulk_order_takes
+      BEGIN
+        SELECT RAISE(ABORT, 'bulk_order_takes is append-only');
+      END
+    ''');
+  }
+
+  /// Round 5 C7: bulk_order_payments.group_id (M6).
+  static Future<void> _applyRound5C7(DatabaseExecutor db) async {
+    final cols = await db.rawQuery('PRAGMA table_info(bulk_order_payments)');
+    if (cols.isEmpty) return;
+    if (!cols.any((c) => c['name'] == 'group_id')) {
+      await db.execute(
+        'ALTER TABLE bulk_order_payments ADD COLUMN group_id TEXT',
+      );
+    }
   }
 
   /// Round 4 v51 (I1 bulk-order customer list + price list): the owner's
@@ -2533,6 +2724,7 @@ class LocalDatabase {
     await _applyRound3(db);
     await _applyRound4PurchaseEdit(db);
     await _applyRound4BulkCustomers(db);
+    await _applyRound5(db);
   }
 
   /// Schema v46 (F1): collect-later header flag, append-only pickup ledger and
@@ -2822,10 +3014,10 @@ class LocalDatabase {
         id TEXT PRIMARY KEY,
         order_id TEXT NOT NULL REFERENCES bulk_orders(id),
         line_id TEXT NOT NULL REFERENCES bulk_order_lines(id),
-        kind TEXT NOT NULL CHECK (kind IN ('TAKE', 'RETURN')),
+        kind TEXT NOT NULL CHECK (kind IN ('TAKE', 'RETURN', 'LATER')),
         quantity_milliunits INTEGER NOT NULL
           CHECK (quantity_milliunits > 0),
-        stock_operation_id TEXT NOT NULL,
+        stock_operation_id TEXT,
         created_by TEXT NOT NULL,
         created_at TEXT NOT NULL
       )
@@ -2843,6 +3035,7 @@ class LocalDatabase {
         workers_part_minor_units INTEGER NOT NULL
           CHECK (workers_part_minor_units >= 0),
         shift_id TEXT,
+        group_id TEXT,
         created_by TEXT NOT NULL,
         created_at TEXT NOT NULL,
         CHECK (

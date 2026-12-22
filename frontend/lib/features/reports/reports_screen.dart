@@ -14,9 +14,11 @@ import '../../core/printing/save_pdf.dart';
 import '../../core/printing/templates/monthly_report_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
+import '../../core/utils/plural.dart';
 import '../dashboard/dashboard_screen.dart' show BestDayBars, RankedBars;
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import '../../core/utils/date_formatter.dart';
 
 /// Reports (Round 3, mockup 07): pill tabs over the reporting contract —
 /// Sales, Purchases, Inventory, Profit & Loss (cost_profit only), Credit,
@@ -89,7 +91,7 @@ String _tabLabel(_ReportTab tab) {
     case _ReportTab.expenses:
       return 'Expenses';
     case _ReportTab.bulkOrders:
-      return 'Bulk orders';
+      return 'Faktur';
     case _ReportTab.pickups:
       return 'Pickups';
   }
@@ -316,10 +318,7 @@ class ReportsScreenState extends State<ReportsScreen> {
   static String _percent(int? basisPoints) =>
       basisPoints == null ? '—' : '${(basisPoints / 100).toStringAsFixed(1)}%';
 
-  static String _shortDate(DateTime d) =>
-      '${d.day.toString().padLeft(2, '0')}/'
-      '${d.month.toString().padLeft(2, '0')}/'
-      '${(d.year % 100).toString().padLeft(2, '0')}';
+  static String _shortDate(DateTime d) => formatAddisDate(d);
 
   static String _qty(int milliunits) => MoneyUtils.milliunitsToString(milliunits);
 
@@ -598,7 +597,7 @@ class ReportsScreenState extends State<ReportsScreen> {
           'R',
           'Revenue',
           formatMoney(totalAmount),
-          caption: _change(totalAmount, prevTotal) ?? '${sales.length} sales',
+          caption: _change(totalAmount, prevTotal) ?? plural(sales.length, 'sale'),
           tone: StatusTone.green,
         ),
         _KpiSpec(
@@ -1350,13 +1349,13 @@ class ReportsScreenState extends State<ReportsScreen> {
             r.itemsTotalMinorUnits,
           ),
       ],
-      rankedEmpty: 'No bulk orders in this period',
+      rankedEmpty: 'No fakturs in this period',
       sections: [
         _SectionSpec(
           title: 'Orders',
           columns: const ['Items', 'Paid', 'Balance'],
           rows: rows,
-          emptyText: 'No bulk orders in this period',
+          emptyText: 'No fakturs in this period',
         ),
       ],
     );

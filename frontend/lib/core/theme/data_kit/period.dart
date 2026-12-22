@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import '../../utils/date_formatter.dart';
 
 /// The six presets offered by the shared [PeriodButton] (Task 3.1).
 enum DataPeriodPreset {
@@ -104,8 +105,7 @@ class PeriodController extends ChangeNotifier {
   static DateRange _dayRange(DateTime day) =>
       DateRange(start: day, end: DateTime(day.year, day.month, day.day + 1));
 
-  static String _fmt(DateTime d) =>
-      '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+  static String _fmt(DateTime d) => formatDayMonthShort(d);
 
   /// Selects a preset. [DataPeriodPreset.custom] is ignored here because it
   /// needs picked dates — use [selectCustom].

@@ -141,10 +141,10 @@ void main() {
     // Pick Walk-in customer so the form is complete (Round 4: no default).
     await tester.enterText(
       find.byKey(const Key('customer_search_field')),
-      'Walk-in',
+      'Berari',
     );
     await pumpFrames(tester, 5);
-    await tester.tap(find.text('Walk-in Customer').last);
+    await tester.tap(find.text('Berari').last);
     await pumpFrames(tester, 5);
   }
 
@@ -250,15 +250,23 @@ void main() {
             .onPressed,
         isNull,
       );
-      final blocker = find.text(
-        'Pick a saved customer to leave money on credit.',
-      );
-      expect(blocker, findsOneWidget);
+      final blocker = find.textContaining('Berari pays in full');
+      // The fixed caption under "On credit" plus the blocker itself.
+      expect(blocker, findsNWidgets(2));
 
-      // Cover the bill with cash to clear the blocker.
+      // Cover the bill with cash to clear the blocker; the caption stays.
       await tester.enterText(find.byKey(const Key('pos_cash')), '1000');
       await tester.pump();
-      expect(blocker, findsNothing);
+      expect(blocker, findsOneWidget);
+      expect(find.byKey(const Key('pos_berari_caption')), findsOneWidget);
+      expect(
+        tester
+            .widget<BusyButton>(
+              find.widgetWithText(BusyButton, 'Complete sale').last,
+            )
+            .onPressed,
+        isNotNull,
+      );
     });
 
     expect(tester.takeException(), isNull);

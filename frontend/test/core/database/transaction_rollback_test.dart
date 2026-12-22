@@ -38,6 +38,8 @@ void main() {
     tempDir = await Directory.systemTemp.createTemp('stage60_rollback_');
     PathProviderPlatform.instance = _FakePathProvider(tempDir.path);
     db = await LocalDatabase.openInMemory();
+    // Round 5 B1: a new database queues its Berari row; start empty.
+    await db.delete('sync_outbox');
     final now = DateTime.now().toIso8601String();
     await db.insert('users', {
       'id': 'owner-1',

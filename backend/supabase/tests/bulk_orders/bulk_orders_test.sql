@@ -293,8 +293,9 @@ LANGUAGE sql AS $$
       'created_by', 'bo-entry',
       'created_at', '2026-01-10T08:00:00Z',
       'updated_at', '2026-01-10T08:00:00Z',
-      'checked_at', CASE WHEN p_checked THEN '2026-01-10T09:00:00Z' END,
-      'checked_by', CASE WHEN p_checked THEN 'bo-owner' END,
+      'checked_at', CASE WHEN p_checked THEN '2026-01-10T09:00:00Z'
+                         ELSE '2026-01-10T08:00:00Z' END,
+      'checked_by', CASE WHEN p_checked THEN 'bo-owner' ELSE 'bo-entry' END, -- Round 5: C5 M2
       'released_at', CASE WHEN p_released THEN '2026-01-10T09:30:00Z' END,
       'released_by', CASE WHEN p_released THEN 'bo-owner' END,
       'cancelled_at', NULL,
@@ -339,14 +340,17 @@ SELECT public.pos_bulk_order_save_core(
     pg_temp.bo_line('bo-l2', 2, 5000, 400, 0, 450))),
   false);
 
-SELECT pg_temp.expect_true('save: order created OPEN unchecked',
-  (SELECT status = 'OPEN' AND checked_at IS NULL AND released_at IS NULL
+SELECT pg_temp.expect_true('save: order created OPEN checked at create',
+  (SELECT status = 'OPEN' AND checked_at = created_at
+          AND checked_by = 'bo-entry' AND released_at IS NULL
      FROM public.bulk_orders
     WHERE customer_id = '99999999-9999-9999-9999-999999999999'
-      AND id = 'bo-1')
+      AND id = 'bo-1') -- Round 5: C5 M2
   AND (SELECT count(*) FROM public.bulk_order_lines
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
           AND order_id = 'bo-1' AND deleted_at IS NULL) = 2);
+SELECT pg_temp.expect_true('save: create reserves stock at once',
+  pg_temp.stock() = 85000, pg_temp.stock()::text); -- Round 5: C4
 
 SELECT pg_temp.expect_true('save: order_no serial assigned',
   (SELECT order_no FROM public.bulk_orders
@@ -374,10 +378,12 @@ BEGIN
       pg_temp.bo_line('bo-l1', 1, 12000, 500, 100),
       pg_temp.bo_line('bo-l2', 2, 5000, 400, 0, 450))),
     false);
-  RAISE NOTICE 'PASS creator edits while unchecked';
+  RAISE NOTICE 'PASS creator edits while unreleased'; -- Round 5: C5
 EXCEPTION WHEN OTHERS THEN
-  RAISE EXCEPTION 'FAIL creator edit while unchecked: %', SQLERRM;
+  RAISE EXCEPTION 'FAIL creator edit while unreleased: %', SQLERRM;
 END $$;
+SELECT pg_temp.expect_true('edit: reserve delta moves stock',
+  pg_temp.stock() = 83000, pg_temp.stock()::text); -- Round 5: C4
 
 -- =========================================================== CHECK ========
 -- Round 4: I2 - Check removed; mark_paid_step does it and stamps checked_at.
@@ -395,13 +401,18 @@ SELECT pg_temp.expect_true('paid step stamps unit_cost_mm from avg_cost_mm',
       AND order_id = 'bo-1' AND deleted_at IS NULL
       AND unit_cost_mm = 300000) = 2);
 
-SELECT pg_temp.expect_error('non-owner edit refused after check',
-  $q$SELECT public.pos_bulk_order_save_core(
-       '99999999-9999-9999-9999-999999999999', 'bo-entry',
-       pg_temp.bo_payload('bo-1', jsonb_build_array(
-         pg_temp.bo_line('bo-l1', 1, 12000, 500, 100))),
-       false)$q$,
-  'owner');
+DO $$
+BEGIN
+  PERFORM public.pos_bulk_order_save_core(
+    '99999999-9999-9999-9999-999999999999', 'bo-entry',
+    pg_temp.bo_payload('bo-1', jsonb_build_array(
+      pg_temp.bo_line('bo-l1', 1, 12000, 500, 100),
+      pg_temp.bo_line('bo-l2', 2, 5000, 400, 0, 450))),
+    false);
+  RAISE NOTICE 'PASS non-owner edit allowed while unreleased';
+EXCEPTION WHEN OTHERS THEN
+  RAISE EXCEPTION 'FAIL non-owner edit while unreleased: %', SQLERRM;
+END $$; -- Round 5: C5
 
 -- Round 4: I2 - uncheck removed; the Paid step is one-way.
 SELECT pg_temp.expect_error('paid step is one-way',
@@ -433,18 +444,17 @@ SELECT public.pos_bulk_order_take_core(
     'stock_operation_id', 'bo-op-tk1', 'created_by', 'mallory',
     'created_at', '2026-01-11T10:00:00Z')));
 
-SELECT pg_temp.expect_true('take: stock left once, actor verified',
-  pg_temp.stock() = 96000
+SELECT pg_temp.expect_true('take: moves no stock, actor verified',
+  pg_temp.stock() = 83000 -- Round 5: C4 M3
   AND (SELECT created_by FROM public.bulk_order_takes
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
           AND id = 'bo-tk-1') = 'bo-take',
   pg_temp.stock()::text);
 
-SELECT pg_temp.expect_true('take: one outbox-free stock operation posted',
+SELECT pg_temp.expect_true('take: writes no stock operation',
   (SELECT count(*) FROM public.stock_movements
     WHERE customer_id = '99999999-9999-9999-9999-999999999999'
-      AND operation_id = 'bo-op-tk1'
-      AND kind = 'ADJUSTMENT_OUT' AND quantity_milliunits = 4000) = 1);
+      AND operation_id = 'bo-op-tk1') = 0); -- Round 5: C4 M3
 
 SELECT public.pos_bulk_order_take_core(
   '99999999-9999-9999-9999-999999999999', 'bo-take',
@@ -457,7 +467,7 @@ SELECT pg_temp.expect_true('take replay is a no-op',
   (SELECT count(*) FROM public.bulk_order_takes
     WHERE customer_id = '99999999-9999-9999-9999-999999999999'
       AND id = 'bo-tk-1') = 1
-  AND pg_temp.stock() = 96000, pg_temp.stock()::text);
+  AND pg_temp.stock() = 83000, pg_temp.stock()::text); -- Round 5: C4
 
 SELECT pg_temp.expect_error('take over untaken refused',
   $q$SELECT public.pos_bulk_order_take_core(
@@ -474,17 +484,21 @@ UPDATE public.store_inventory SET on_hand_milliunits = 3000
  WHERE customer_id = '99999999-9999-9999-9999-999999999999'
    AND id = 'si-bo';
 ALTER TABLE public.store_inventory ENABLE TRIGGER store_inventory_movement_guard;
-SELECT pg_temp.expect_error('take refused when stock is short',
-  $q$SELECT public.pos_bulk_order_take_core(
-       '99999999-9999-9999-9999-999999999999', 'bo-take',
-       jsonb_build_object('bulk_order_take', jsonb_build_object(
-         'id', 'bo-tk-short', 'order_id', 'bo-1', 'line_id', 'bo-l2',
-         'kind', 'TAKE', 'quantity_milliunits', 4000,
-         'stock_operation_id', 'bo-op-short', 'created_by', 'bo-take',
-         'created_at', now())))$q$,
-  'nsufficient stock');
+SELECT public.pos_bulk_order_take_core(
+  '99999999-9999-9999-9999-999999999999', 'bo-take',
+  jsonb_build_object('bulk_order_take', jsonb_build_object(
+    'id', 'bo-tk-short', 'order_id', 'bo-1', 'line_id', 'bo-l1',
+    'kind', 'TAKE', 'quantity_milliunits', 1000,
+    'stock_operation_id', 'bo-op-short', 'created_by', 'bo-take',
+    'created_at', now())));
+SELECT pg_temp.expect_true('take succeeds when stock is short and moves no stock',
+  pg_temp.stock() = 3000
+  AND (SELECT count(*) FROM public.bulk_order_takes
+        WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+          AND id = 'bo-tk-short') = 1,
+  pg_temp.stock()::text); -- Round 5: C4 M3
 ALTER TABLE public.store_inventory DISABLE TRIGGER store_inventory_movement_guard;
-UPDATE public.store_inventory SET on_hand_milliunits = 96000
+UPDATE public.store_inventory SET on_hand_milliunits = 83000
  WHERE customer_id = '99999999-9999-9999-9999-999999999999'
    AND id = 'si-bo';
 ALTER TABLE public.store_inventory ENABLE TRIGGER store_inventory_movement_guard;
@@ -507,14 +521,13 @@ SELECT public.pos_bulk_order_take_core(
     'stock_operation_id', 'bo-op-rt1', 'created_by', 'bo-owner',
     'created_at', '2026-01-12T09:00:00Z')));
 
-SELECT pg_temp.expect_true('untake returns stock at the line cost',
-  pg_temp.stock() = 97000
-  AND (SELECT kind = 'ADJUSTMENT_IN'
-         AND unit_cost_mm = 300000
-       FROM public.stock_movements
-       WHERE customer_id = '99999999-9999-9999-9999-999999999999'
-         AND operation_id = 'bo-op-rt1')
-  , pg_temp.stock()::text);
+SELECT pg_temp.expect_true('untake moves no stock',
+  pg_temp.stock() = 83000
+  AND NOT EXISTS (
+    SELECT 1 FROM public.stock_movements
+     WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+       AND operation_id = 'bo-op-rt1')
+  , pg_temp.stock()::text); -- Round 5: C4 M3
 
 -- Worker without the take tick cannot take.
 SELECT pg_temp.expect_error('take needs bulk_orders_take for non-owners',
@@ -607,6 +620,8 @@ SELECT pg_temp.expect_true('cancel: refund row written, order stays OPEN',
   AND (SELECT status FROM public.bulk_orders
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
           AND id = 'bo-1') = 'OPEN');
+SELECT pg_temp.expect_true('cancel: reserve delta returns stock',
+  pg_temp.stock() = 88000, pg_temp.stock()::text); -- Round 5: C4
 
 SELECT pg_temp.expect_error('refund cannot exceed refundNeeded',
   $q$SELECT public.pos_bulk_order_pay_core(
@@ -642,8 +657,8 @@ SELECT public.pos_bulk_order_save_core(
 SELECT public.pos_bulk_order_mark_paid_step(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-2');
 
-SELECT pg_temp.expect_true('credit: checked unpaid items balance is debt',
-  pg_temp.outstanding() = 4200, pg_temp.outstanding()::text); -- Round 4: I1
+SELECT pg_temp.expect_true('credit: faktur debt is not customer credit',
+  pg_temp.outstanding() = 0, pg_temp.outstanding()::text); -- Round 5: C10 M5
 
 SELECT pg_temp.expect_true('credit: workers balance is never debt',
   (SELECT (public.pos_bulk_order_totals(
@@ -652,8 +667,8 @@ SELECT pg_temp.expect_true('credit: workers balance is never debt',
 
 -- Round 4: I2 - uncheck removed; the Paid-stamped order's debt and cost
 -- stamp stay until it is paid.
-SELECT pg_temp.expect_true('paid step keeps cost stamp and debt',
-  pg_temp.outstanding() = 4200 -- Round 4: I1
+SELECT pg_temp.expect_true('paid step keeps cost stamp; credit stays separate',
+  pg_temp.outstanding() = 0 -- Round 5: C10 M5
   AND (SELECT unit_cost_mm FROM public.bulk_order_lines
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
           AND id = 'bo-l9') IS NOT NULL);
@@ -727,9 +742,9 @@ SELECT pg_temp.stage(
       'created_at', '2026-01-13T08:00:00Z'))),
   pg_temp.grant('take'));
 SELECT pg_temp.apply();
-SELECT pg_temp.expect_true('sync: take with inline operation applies',
+SELECT pg_temp.expect_true('sync: take applies and moves no stock',
   pg_temp.verdict('bulk_order_take', 'bo-stk-1') = 'APPLIED:'
-  AND pg_temp.stock() = 96000,
+  AND pg_temp.stock() = 82000, -- Round 5: C4 M3
   pg_temp.verdict('bulk_order_take', 'bo-stk-1') || ' stock=' || pg_temp.stock());
 
 SELECT pg_temp.stage(
@@ -756,10 +771,10 @@ SELECT pg_temp.stage(
   pg_temp.grant('take'));
 SELECT pg_temp.apply();
 SELECT pg_temp.expect_true('sync: take replay does not move stock again',
-  pg_temp.stock() = 96000
+  pg_temp.stock() = 82000 -- Round 5: C4 M3
   AND (SELECT count(*) FROM public.stock_movements
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
-          AND operation_id = 'bo-sop-1') = 1,
+          AND operation_id = 'bo-sop-1') = 0,
   pg_temp.stock()::text);
 
 -- A take pushed before its order lands DEFERS, never rejects.

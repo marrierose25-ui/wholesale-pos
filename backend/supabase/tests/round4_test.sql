@@ -176,7 +176,7 @@ INSERT INTO public.store_inventory
   (id, customer_id, store_id, product_id, on_hand_milliunits,
    reorder_milliunits, created_at, updated_at)
 VALUES ('si-r4', '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-store',
-        'r4-prod', 0, 0, now(), now());
+        'r4-prod', 100000, 0, now(), now()); -- Round 5: C4 stock for create reserve
 
 INSERT INTO public.pos_customers (id, customer_id, name, created_at, updated_at)
 VALUES
@@ -235,7 +235,7 @@ SELECT pg_temp.expect_error('new order customer must be on the bulk list',
   $q$SELECT public.pos_bulk_order_save_core(
        '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner',
        pg_temp.r4_bo_payload('r4-bo-x', 'r4-cust2', '[]'::jsonb), false)$q$,
-  'not on the bulk-order list');
+  'not on the faktur list'); -- Round 5: C1
 
 -- I1: a cashier's sent price is ignored; the customer price is forced.
 SELECT public.pos_bulk_order_save_core(
@@ -265,10 +265,10 @@ SELECT public.pos_bulk_order_save_core(
   pg_temp.r4_bo_payload('r4-bo-2', 'r4-cust1', jsonb_build_array(
     pg_temp.r4_bo_line('r4-l2', 1000, 9999))),
   false);
-SELECT pg_temp.expect_true('owner price override kept',
+SELECT pg_temp.expect_true('owner create uses customer price too',
   (SELECT unit_price_minor_units FROM public.bulk_order_lines
     WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
-      AND id = 'r4-l2') = 9999);
+      AND id = 'r4-l2') = 4200); -- Round 5: C5 M10
 
 -- I2: mark_paid_step is owner-only and stamps checked_at + line cost.
 SELECT pg_temp.expect_error('mark_paid_step is owner-only',
@@ -282,15 +282,18 @@ SELECT public.pos_bulk_order_save_core(
   pg_temp.r4_bo_payload('r4-bo-3', 'r4-cust1', jsonb_build_array(
     pg_temp.r4_bo_line('r4-l3', 1000, 4200))),
   false);
-SELECT pg_temp.expect_error('release refused before the paid step',
-  $q$SELECT public.pos_bulk_order_release(
-       '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner', 'r4-bo-3')$q$,
-  'Mark the order paid first.');
+SELECT public.pos_bulk_order_release(
+  '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner', 'r4-bo-3');
+SELECT pg_temp.expect_true('release without the paid step is allowed',
+  (SELECT released_at IS NOT NULL AND paid_step_at IS NULL
+     FROM public.bulk_orders
+    WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
+      AND id = 'r4-bo-3')); -- Round 5: C6
 
 SELECT public.pos_bulk_order_mark_paid_step(
   '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner', 'r4-bo-1');
 SELECT pg_temp.expect_true('mark_paid_step sets checked_at and line cost',
-  (SELECT checked_at IS NOT NULL AND checked_by = 'r4-owner'
+  (SELECT checked_at IS NOT NULL AND checked_by = 'r4-cash'
           AND paid_step_at IS NOT NULL
      FROM public.bulk_orders
     WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
@@ -371,9 +374,10 @@ SELECT pg_temp.expect_true('setup: purchase added 10000 milli to stock',
   (SELECT on_hand_milliunits FROM public.store_inventory
     WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
       AND store_id = 'r4-store' AND product_id = 'r4-prod'
-      AND deleted_at IS NULL) = 10000);
+      AND deleted_at IS NULL) = 98000); -- Round 5: C4
 
--- Sell-side adjustment: remove 2000 so stock is 8000 before the edit.
+-- Sell-side adjustment: remove 90000 so stock is 8000 before the edit.
+-- Round 5: C4 (stock starts higher after create reserve).
 SELECT public.pos_apply_stock_operation(
   '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-sop-adj',
   jsonb_build_object(
@@ -385,7 +389,7 @@ SELECT public.pos_apply_stock_operation(
     'stock_movements', jsonb_build_array(jsonb_build_object(
       'id', 'r4-sop-adj:mv:0', 'operation_id', 'r4-sop-adj',
       'kind', 'ADJUSTMENT_OUT', 'store_id', 'r4-store',
-      'product_id', 'r4-prod', 'quantity_milliunits', 2000,
+      'product_id', 'r4-prod', 'quantity_milliunits', 90000,
       'occurred_at', now(), 'created_at', now()))),
   'r4-owner');
 
@@ -409,7 +413,7 @@ SELECT pg_temp.expect_true('refused edit wrote no revision and kept stock',
   AND (SELECT on_hand_milliunits FROM public.store_inventory
         WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
           AND store_id = 'r4-store' AND product_id = 'r4-prod'
-          AND deleted_at IS NULL) = 8000);
+          AND deleted_at IS NULL) = 8000); -- Round 5: C4
 
 -- Valid edit: old qty 10000 -> new 3000 removes 7000; stock 8000 -> 1000.
 SELECT public.pos_purchase_edit_core(
@@ -427,7 +431,7 @@ SELECT pg_temp.expect_true('valid edit moved stock and wrote one revision',
   (SELECT on_hand_milliunits FROM public.store_inventory
     WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
       AND store_id = 'r4-store' AND product_id = 'r4-prod'
-      AND deleted_at IS NULL) = 1000
+      AND deleted_at IS NULL) = 1000 -- Round 5: C4
   AND (SELECT count(*) FROM public.purchase_revisions
         WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
           AND purchase_id = 'r4-dp-1') = 1
@@ -457,7 +461,7 @@ BEGIN
     AND (SELECT on_hand_milliunits FROM public.store_inventory
           WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
             AND store_id = 'r4-store' AND product_id = 'r4-prod'
-            AND deleted_at IS NULL) = 1000);
+            AND deleted_at IS NULL) = 1000); -- Round 5: C4
 END $$;
 
 -- ============================================================= PICKLIST ====

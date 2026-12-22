@@ -219,6 +219,7 @@ export const PULL_TABLES: Record<
   // as plain rows like pos_customers.
   bulk_customers: { from: "bulk_customers", select: "*" },
   bulk_customer_prices: { from: "bulk_customer_prices", select: "*" },
+  faktur_cities: { from: "faktur_cities", select: "*" },
 };
 const TABLES = Object.keys(PULL_TABLES);
 
@@ -245,6 +246,9 @@ const ENTITY_ALIAS: Record<string, string> = {
   bulk_customer_prices: "bulk_customer_price",
   bulk_customer_price: "bulk_customer_price",
   bulkCustomerPrices: "bulk_customer_price",
+  faktur_cities: "faktur_city",
+  faktur_city: "faktur_city",
+  fakturCities: "faktur_city",
   shift: "shift",
   cash_movement: "cash_movement",
   void_request: "void_request",
@@ -295,6 +299,9 @@ const ENTITY_ALIAS: Record<string, string> = {
   bulk_order_takes: "bulk_order_take",
   bulk_order_take: "bulk_order_take",
   bulkOrderTakes: "bulk_order_take",
+  bulk_order_reserve: "bulk_order_reserve",
+  bulkOrderReserve: "bulk_order_reserve",
+  bulkOrderReserves: "bulk_order_reserve",
   bulk_order_payments: "bulk_order_payment",
   bulk_order_payment: "bulk_order_payment",
   bulkOrderPayments: "bulk_order_payment",
@@ -354,6 +361,8 @@ const MUTABLE_ENTITIES = new Set([
   // Round 4 I1: list membership and fixed prices are edited in place.
   "bulk_customer",
   "bulk_customer_price",
+  // Round 5 C3: faktur cities are renamed in place.
+  "faktur_city",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).

@@ -28,6 +28,9 @@ class HistoryEntry {
   final String docNo;
   final DateTime time;
   final List<HistoryLine> lines;
+
+  /// How many [lines] the card shows before "+n more".
+  final int maxLines;
   final List<StatusChipData> chips;
   final int? totalMinor;
   final HistoryTotalTone totalTone;
@@ -59,6 +62,7 @@ class HistoryEntry {
     required this.docNo,
     required this.time,
     this.lines = const [],
+    this.maxLines = 2,
     this.chips = const [],
     this.totalMinor,
     this.totalTone = HistoryTotalTone.green,

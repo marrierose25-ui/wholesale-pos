@@ -259,9 +259,9 @@ List<PrintSection> buildMonthlyReportSections(MonthlyReportModel model) {
             'Credit outstanding (on ${formatPrintDate(model.generatedAt)})',
             MoneyUtils.formatBr(s.creditOutstandingMinorUnits),
           ],
-          ['Bulk orders count', '${s.bulkOrdersCount}'],
+          ['Faktur count', '${s.bulkOrdersCount}'],
           [
-            'Bulk orders items total',
+            'Faktur items total',
             MoneyUtils.formatBr(s.bulkOrdersItemsTotalMinorUnits),
           ],
           [
@@ -342,7 +342,7 @@ List<PrintSection> buildMonthlyReportSections(MonthlyReportModel model) {
       ),
     ),
     PrintSection(
-      heading: 'Bulk orders',
+      heading: 'Faktur',
       table: _table(
         const ['Number', 'Customer', 'Items total', 'Paid', 'Balance'],
         [

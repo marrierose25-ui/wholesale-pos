@@ -79,6 +79,76 @@ void main() {
     expect(bytes, isNotEmpty);
   });
 
+  test('faktur print shows Previous balance when an older faktur is owed',
+      () {
+    BulkOrder order(String id, int no, DateTime at, int qty) => BulkOrder(
+          id: id,
+          orderNo: no,
+          customerId: 'c-1',
+          storeId: 's-1',
+          createdBy: 'u-1',
+          createdAt: at,
+          updatedAt: at,
+          customerName: _amharicCustomer,
+          lines: [
+            BulkOrderLine(
+              id: '$id-l1',
+              orderId: id,
+              lineNo: 1,
+              productId: 'p-1',
+              productNameSnapshot: _amharicProduct,
+              unitFactorMilliunits: 1000,
+              quantityMilliunits: qty,
+              listPriceMinorUnits: 5000,
+              unitPriceMinorUnits: 5000,
+              workersPriceMinorUnits: 0,
+              unitCostMm: 300000,
+              createdAt: at,
+              updatedAt: at,
+            ),
+          ],
+        );
+    final older = order('bo-11', 11, DateTime(2026, 12, 9, 9, 0), 2000);
+    final currentBase = order('bo-12', 12, date, 1000);
+    final current = BulkOrder(
+      id: currentBase.id,
+      orderNo: currentBase.orderNo,
+      customerId: currentBase.customerId,
+      storeId: currentBase.storeId,
+      createdBy: currentBase.createdBy,
+      createdAt: currentBase.createdAt,
+      updatedAt: currentBase.updatedAt,
+      customerName: currentBase.customerName,
+      lines: currentBase.lines,
+      payments: [
+        BulkOrderPayment(
+          id: 'pay-1',
+          orderId: currentBase.id,
+          kind: 'PAYMENT',
+          method: 'CASH',
+          amountMinorUnits: 3000,
+          itemsPartMinorUnits: 3000,
+          workersPartMinorUnits: 0,
+          createdBy: 'u-1',
+          createdAt: date,
+        ),
+      ],
+    );
+    final model = BulkOrderPrintModel.fromOrder(
+      current,
+      customerOrders: [older, current],
+    );
+    expect(model.previousBalance, 10000);
+    expect(model.previousLabels, 'F-00011');
+    expect(model.grandTotal, MoneyUtils.formatBr(15000));
+    final totals = {for (final e in model.totals) e.key: e.value};
+    expect(totals.keys.any((k) => k.startsWith('Previous balance')), isTrue);
+    final paidKey = totals.keys.firstWhere((k) => k.startsWith('Paid'));
+    expect(paidKey, contains('cash'));
+    expect(totals[paidKey], MoneyUtils.formatBr(3000));
+    expect(model.remaining, MoneyUtils.formatBr(15000 - 3000));
+  });
+
   test('sale receipt print builds with Amharic names and 120 rows', () async {
     final items = [
       for (var i = 0; i < 120; i++)

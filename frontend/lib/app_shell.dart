@@ -25,7 +25,9 @@ import 'features/sales/sales_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
 import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
 import 'features/pickups/pickups_screen.dart' as pickups_ui;
+
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
+
 import 'core/printing/print_actions.dart';
 import 'core/printing/print_document.dart';
 import 'core/printing/templates/day_report_print.dart';
@@ -614,6 +616,7 @@ class _MainScaffoldState extends State<MainScaffold>
                   pickupRepository: backend.pickups,
                   creditRepository: backend.credit,
                   inventoryRepository: backend.posInventory,
+                  bulkOrders: backend.bulkOrders,
                   onSaleVoided: _refreshDataScreens,
                   initialPeriod: DataPeriodPreset.today,
                 ),
@@ -671,6 +674,7 @@ class _MainScaffoldState extends State<MainScaffold>
         stockOperationsRepository: backend.stockOperations,
         pickupRepository: backend.pickups,
         posInventoryRepository: backend.posInventory,
+        bulkOrders: backend.bulkOrders,
         currentUser: user,
         onOpenInventory: () {
           final idx = _navFeatureKeys.indexOf('inventory');
@@ -796,6 +800,8 @@ class _MainScaffoldState extends State<MainScaffold>
           pickups_ui.PickupsScreen(
             key: _pickupsKey,
             repository: pickups,
+            bulkOrders: backend.bulkOrders,
+            posInventory: backend.posInventory,
             currentUser: user,
             onDataChanged: _refreshDataScreens,
             swapLauncher: _pickupSwapLauncher(backend, user),
@@ -906,7 +912,9 @@ class _MainScaffoldState extends State<MainScaffold>
                 width: sidebarWidth,
                 decoration: BoxDecoration(
                   color: AppDesign.card,
-                  border: Border(right: BorderSide(color: AppDesign.cardBorder)),
+                  border: Border(
+                    right: BorderSide(color: AppDesign.cardBorder),
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

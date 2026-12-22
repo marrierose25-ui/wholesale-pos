@@ -133,7 +133,7 @@ void main() {
       // The loan is still a completed sale, so the dashboard counts it.
       expect(stats['sales_count'], 2);
 
-      // Round 4: A11 the trend includes credit; the product mix stays cash-only.
+      // Round 4: A11 the trend includes credit. Round 5: A14 so do the top items.
       final trend = await repository.getRevenueTrend(DateRange.today());
       final dayTotal = trend.fold<int>(0, (a, r) => a + (r['total'] as int));
       expect(dayTotal, 9000); // Round 4: A11
@@ -144,10 +144,10 @@ void main() {
         0,
         (a, r) => a + (r['total_revenue'] as int),
       );
-      expect(productRevenue, 5000);
+      expect(productRevenue, 9000);
       expect(
         products.map((r) => r['product_name_snapshot']),
-        isNot(contains('Flour')),
+        contains('Flour'),
       );
     },
   );

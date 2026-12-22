@@ -55,6 +55,8 @@ void main() {
   setUp(() async {
     sqfliteFfiInit();
     db = await LocalDatabase.openInMemory();
+    // Round 5 B1: a new database queues its Berari row; start empty.
+    await db.delete('sync_outbox');
     outbox = SqfliteSyncOutboxRepository(db);
     await db.insert('sync_outbox', {
       'id': 'e1',

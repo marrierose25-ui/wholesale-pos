@@ -253,7 +253,7 @@ class DataExporter {
     final round4Tables = await db.rawQuery(
       "SELECT name FROM sqlite_master WHERE type = 'table' "
       "AND name IN ('workers_pay_entries', 'purchase_revisions', "
-      "'bulk_customers', 'bulk_customer_prices')",
+      "'bulk_customers', 'bulk_customer_prices', 'faktur_cities')",
     );
     final round4TableNames = round4Tables
         .map((r) => r['name'] as String)
@@ -269,6 +269,9 @@ class DataExporter {
         : const <Map<String, dynamic>>[];
     final bulkCustomerPrices = round4TableNames.contains('bulk_customer_prices')
         ? await db.query('bulk_customer_prices')
+        : const <Map<String, dynamic>>[];
+    final fakturCities = round4TableNames.contains('faktur_cities')
+        ? await db.query('faktur_cities')
         : const <Map<String, dynamic>>[];
 
     final exportData = {
@@ -310,6 +313,7 @@ class DataExporter {
       'workers_pay_entries': workersPayEntries,
       'bulk_customers': bulkCustomers,
       'bulk_customer_prices': bulkCustomerPrices,
+      'faktur_cities': fakturCities,
       'product_images': productImages,
       'product_categories': productCategories,
       'pos_customers': posCustomers,

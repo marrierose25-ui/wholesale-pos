@@ -1172,3 +1172,25 @@ counter with TTL). This is a real decision for scale, not a bug.
   the edit from the pulled revision when its `revision_no` exceeds the
   local `edit_count`; the stock difference itself arrives through the
   pulled stock movements, never double-posted.
+
+## Round 5 data (schema v52, migration 20270122000000_round5)
+
+* **`faktur_city` (mutable):** the owner's city list (`faktur_cities`), pulled
+  before `bulk_customers`, whose rows now carry `city_id`.
+* **`bulk_order_reserve` (append-only):** the stock change of a faktur. Creating
+  a faktur takes its whole quantity out of stock; an edit or cancel sends only
+  the difference. The payload is a `stock_operations` row with its movements,
+  and a replay is a no-op.
+* **Takes move no stock.** `bulk_order_take` rows carry a null
+  `stock_operation_id`. The new kind `LATER` marks goods left for pickup; a
+  `TAKE` not before that line's `LATER` row is the pickup hand-over.
+* **Payments:** the rows of one payment split over several fakturs share
+  `group_id`.
+* **Release** needs no payment any more.
+* **Berari:** `pos_customer` with id `walk-in` always keeps the name Berari, no
+  phone and no `deleted_at`, whatever a device sends; a credit sale to it is
+  refused.
+* **Credit:** `pos_credit_customer_balances` and the local query leave faktur
+  debt out. It is shown only in Faktur.
+
+This replaces the Phase 5 and Round 3 text above where they differ.

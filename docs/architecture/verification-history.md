@@ -1837,3 +1837,22 @@ Root cause: tests assert pre-Round-4 behavior (default Walk-in customer, 'Birr' 
 - All 23 previously failing tests now pass individually (item_detail_price 11, pos_inventory_sale 12, sales_payment_methods 4, sales_screen_phone 1, sale_dialog_small_screen 2, dialogs_small_screen 2).
 - Code fixes: QtyStepper._onFocus guarded against disposed controllers (try/catch + mounted); sale payment "All cash"/"All bank" buttons wrapped in Wrap to avoid 320px overflow.
 - Full `flutter test` could not complete on this 8 GB Windows machine: the Dart VM crashed in JIT during the run (resource exhaustion). Targeted runs of every touched file pass. Deno check, dart test (pos_core 90), and SQL suites (34/34) pass.
+
+## Round 5 final (2026-12-22, faktur, Berari, Amharic)
+
+Run on a Linux copy of the working tree (Flutter 3.47.7, TZ Africa/Nairobi).
+
+- `flutter analyze --fatal-infos`: exit 0, No issues found!
+- `flutter test` (whole suite, without `sync_matrix_live_test.dart`): 1672 passed, 1 skipped, 0 failed
+- `dart test` in `pos_core`: 92 passed, 0 failed
+- `deno check` on `pos-api/index.ts`, `sync/index.ts`, `licensing/index.ts`: exit 0, with an import map that takes supabase-js and noble/curves from npm instead of esm.sh
+- `deno fmt --check` and `deno test` over the functions: clean; 170 passed, 0 failed
+- `run_sql_suites.sh` (local PostgreSQL 17): 58 migrations replayed, 35 passed, 0 failed
+- `flutter build web --release -t lib/main_web.dart`: built
+- `reconcile_round5_test.dart`: Dashboard, Reports, Register, Customers, Faktur, Sales history, stock and workers' pay agree on one scripted day, also after a void and a refunded cancel
+
+**Not verified:** production or staging Supabase, the live multi-device sync
+matrix, Windows and Android release builds, real printers.
+
+**Staging deploy list (nothing deployed):** `20270122000000_round5.sql`, then
+the Edge Functions `pos-api` and `sync`.

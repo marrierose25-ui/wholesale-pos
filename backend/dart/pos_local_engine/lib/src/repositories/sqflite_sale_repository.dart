@@ -230,10 +230,13 @@ class SqfliteSaleRepository implements SaleRepository {
       }
       if (edit.newPayments.loan > 0) {
         final customerId = sale['customer_id'] as String?;
-        if (customerId == null ||
-            customerId.trim().isEmpty ||
-            customerId == 'walk-in') {
+        if (customerId == null || customerId.trim().isEmpty) {
           throw Exception('Pick a saved customer to leave money on credit.');
+        }
+        if (customerId == 'walk-in') {
+          throw Exception(
+            'Berari pays in full. Pick a saved customer to leave money on credit.',
+          );
         }
         final customer = await txn.query(
           'pos_customers',
@@ -598,6 +601,11 @@ class SqfliteSaleRepository implements SaleRepository {
       final customerId = sale.customerId;
       if (customerId == null || customerId.trim().isEmpty) {
         throw Exception('A credit sale needs a customer.');
+      }
+      if (customerId == 'walk-in') {
+        throw Exception(
+          'Berari pays in full. Pick a saved customer to leave money on credit.',
+        );
       }
       final customer = await txn.query(
         'pos_customers',

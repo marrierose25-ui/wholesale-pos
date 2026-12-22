@@ -38,15 +38,15 @@ void main() {
       expect(formatAddisTime(DateTime.utc(2026, 1, 1, 0, 5)), '03:05');
     });
 
-    test('formatAddisDateTime renders yyyy-MM-dd HH:mm in EAT', () {
+    test('formatAddisDateTime renders d MMM yyyy · HH:mm in EAT', () {
       expect(
         formatAddisDateTime(DateTime.utc(2026, 10, 31, 9, 12)),
-        '2026-10-31 12:12',
+        '31 Oct 2026 · 12:12',
       );
     });
 
     test('formatAddisDate follows the EAT day, not the UTC day', () {
-      expect(formatAddisDate(DateTime.utc(2026, 10, 31, 22)), '2026-11-01');
+      expect(formatAddisDate(DateTime.utc(2026, 10, 31, 22)), '1 Nov 2026');
     });
   });
 }

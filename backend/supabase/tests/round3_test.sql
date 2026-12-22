@@ -385,12 +385,12 @@ BEGIN
     RAISE EXCEPTION 'service_role cannot approve cash voids';
   END IF;
 
-  IF NOT EXISTS (
+  IF EXISTS (
     SELECT 1 FROM pg_trigger
      WHERE tgname = 'pos_round3_bulk_release_guard'
        AND tgrelid = 'public.bulk_orders'::regclass
   ) THEN
-    RAISE EXCEPTION 'bulk order release guard missing';
+    RAISE EXCEPTION 'bulk order release guard should be removed'; -- Round 5: C6
   END IF;
 END $$;
 
@@ -442,13 +442,17 @@ SELECT public.pos_bulk_order_save_core(
   '88888888-8888-8888-8888-888888888888', 'r3-cashier',
   pg_temp.r3_bo_payload('r3-bo-3', '[]'::jsonb), false);
 
--- Refused: release without the Paid step (UPDATE path).
-SELECT pg_temp.expect_error('release refused before the paid step',
-  $q$SELECT public.pos_bulk_order_save_core(
-       '88888888-8888-8888-8888-888888888888', 'r3-owner',
-       pg_temp.r3_bo_payload('r3-bo-3', '[]'::jsonb,
-         p_checked := true, p_released := true), false)$q$,
-  'Mark the order paid first.'); -- Round 4: I2
+-- Round 5: C6 - release no longer needs the Paid step (M8).
+SELECT public.pos_bulk_order_save_core(
+  '88888888-8888-8888-8888-888888888888', 'r3-owner',
+  pg_temp.r3_bo_payload('r3-bo-3', '[]'::jsonb,
+    p_checked := true, p_released := true), false);
+SELECT pg_temp.expect_true('release without the paid step is allowed',
+  EXISTS (
+    SELECT 1 FROM public.bulk_orders
+     WHERE customer_id = '88888888-8888-8888-8888-888888888888'
+       AND id = 'r3-bo-3' AND released_at IS NOT NULL
+       AND paid_step_at IS NULL)); -- Round 5: C6
 
 -- Allowed: one save carries checked + paid + released together (the native
 -- offline owner path — the same save stamps both, so the guard passes).
@@ -503,9 +507,13 @@ SELECT pg_temp.expect_true('sync lands paid + released in one save',
      WHERE customer_id = '88888888-8888-8888-8888-888888888888'
        AND id = 'r3-bo-sync-1' AND released_at IS NOT NULL
        AND paid_step_at IS NOT NULL));
-SELECT pg_temp.expect_true('sync refuses a release without the paid step',
-  pg_temp.verdict('bulk_order', 'r3-bo-sync-2') LIKE
-    'REJECTED%Mark the order paid first.%'); -- Round 4: I2
+SELECT pg_temp.expect_true('sync lands a release without the paid step',
+  pg_temp.verdict('bulk_order', 'r3-bo-sync-2') LIKE 'APPLIED%'
+  AND EXISTS (
+    SELECT 1 FROM public.bulk_orders
+     WHERE customer_id = '88888888-8888-8888-8888-888888888888'
+       AND id = 'r3-bo-sync-2' AND released_at IS NOT NULL
+       AND paid_step_at IS NULL)); -- Round 5: C6
 
 -- ============================================================ EDIT =======
 -- B4: the edit is applied, not just recorded. A real sale first.

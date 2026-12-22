@@ -226,10 +226,10 @@ const Map<String, String> _exactMessages = {
   // ---- Bulk orders ------------------------------------------------------
   'Open a shift first: the cash moves through the drawer.':
       'Open the register first so the cash goes through the drawer.',
-  'Bulk order not found.': 'That bulk order could not be found.',
+  'Faktur not found.': 'That faktur could not be found.',
   'Customer not found.': 'That customer could not be found.',
-  'A bulk order needs at least one line.':
-      'Add at least one item to the order.',
+  'A faktur needs at least one item.':
+      'Add at least one item to the faktur.',
   'Only the owner can reduce a cancellation.':
       'Only the owner can reduce a cancellation.',
   'Cancel the line instead of deleting it.':
@@ -241,7 +241,7 @@ const Map<String, String> _exactMessages = {
   'The order is already checked.': 'This order is already checked.',
   'Refund the payments before unchecking.':
       'Refund the payments before unchecking the order.',
-  'Bulk order line not found.': 'That order line could not be found.',
+  'Faktur line not found.': 'That order line could not be found.',
   'The line was cancelled.': 'This line was cancelled.',
   'Only an open order can change takes.':
       'Only an open order can change what was taken.',

@@ -14,6 +14,7 @@ import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../credit/customer_credit_screen.dart';
+import '../../core/utils/date_formatter.dart';
 
 /// Customers (Round 3, E1, mockup 26): the POS customer directory. Every
 /// sale is booked against a record from this list, so names and phones are
@@ -55,6 +56,7 @@ class _CustomersScreenState extends State<CustomersScreen>
 
   List<PosCustomer> _customers = const [];
   Map<String, int> _outstanding = const {};
+  Map<String, String?> _fakturCity = const {};
   bool _loading = true;
   String? _error;
   final TextEditingController _search = TextEditingController();
@@ -89,11 +91,28 @@ class _CustomersScreenState extends State<CustomersScreen>
       ]);
       if (!mounted) return;
       final credits = results[1] as List<CustomerCredit>;
+      var fakturCity = <String, String?>{};
+      final bulk = widget.bulkOrders;
+      if (bulk != null) {
+        try {
+          final cities = await bulk.listCities();
+          final onList = await bulk.listBulkCustomers();
+          final cityNames = {for (final c in cities) c.id: c.name};
+          fakturCity = {
+            for (final b in onList)
+              b.customer.id: b.cityId == null ? null : cityNames[b.cityId],
+          };
+        } catch (_) {
+          fakturCity = const {};
+        }
+      }
+      if (!mounted) return;
       setState(() {
         _customers = results[0] as List<PosCustomer>;
         _outstanding = {
           for (final c in credits) c.customer.id: c.outstandingMinorUnits,
         };
+        _fakturCity = fakturCity;
         _loading = false;
         _error = null;
       });
@@ -108,6 +127,20 @@ class _CustomersScreenState extends State<CustomersScreen>
 
   int _owes(PosCustomer c) => _outstanding[c.id] ?? 0;
 
+  /// D7: a faktur customer's sub-line is "{phone} · Faktur · {City}".
+  String _customerSub(PosCustomer c) {
+    if (c.id == 'walk-in') return 'Walk-in · cash or bank only';
+    if (_fakturCity.containsKey(c.id)) {
+      final city = (_fakturCity[c.id] ?? '').trim();
+      return [
+        if ((c.phone ?? '').trim().isNotEmpty) c.phone!.trim(),
+        'Faktur',
+        if (city.isNotEmpty) city,
+      ].join(' · ');
+    }
+    return c.phone ?? '';
+  }
+
   List<PosCustomer> get _visible {
     final q = _search.text.trim().toLowerCase();
     final list = [
@@ -120,6 +153,9 @@ class _CustomersScreenState extends State<CustomersScreen>
           c,
     ];
     list.sort((a, b) {
+      // Round 5 B1: Berari (walk-in) is always row 1.
+      if (a.id == 'walk-in' && b.id != 'walk-in') return -1;
+      if (b.id == 'walk-in' && a.id != 'walk-in') return 1;
       final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
       return byName == 0 ? a.id.compareTo(b.id) : byName;
     });
@@ -143,9 +179,7 @@ class _CustomersScreenState extends State<CustomersScreen>
     if (mounted) await _load();
   }
 
-  static String _date(DateTime d) =>
-      '${d.day.toString().padLeft(2, '0')}/'
-      '${d.month.toString().padLeft(2, '0')}/${d.year}';
+  static String _date(DateTime d) => formatAddisDate(d);
 
   Future<pw.Document> _printList() async {
     final rows = _visible;
@@ -307,6 +341,17 @@ class _CustomersScreenState extends State<CustomersScreen>
 
   Widget _owesText(PosCustomer c) {
     final owes = _owes(c);
+    if (c.id == 'walk-in') {
+      return Text(
+        '—',
+        textAlign: TextAlign.right,
+        style: TextStyle(
+          color: AppDesign.textMuted,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+        ),
+      );
+    }
     return Text(
       formatMoney(owes > 0 ? owes : 0),
       textAlign: TextAlign.right,
@@ -350,7 +395,10 @@ class _CustomersScreenState extends State<CustomersScreen>
                 _avatar(c),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: LineItemCell(c.name, sub: c.phone ?? ''),
+                  child: LineItemCell(
+                    c.name,
+                    sub: _customerSub(c),
+                  ),
                 ),
               ],
             ),
@@ -358,7 +406,7 @@ class _CustomersScreenState extends State<CustomersScreen>
           _numberText(c),
           _owesText(c),
           Text(
-            _date(c.createdAt),
+            c.id == 'walk-in' ? '—' : _date(c.createdAt),
             textAlign: TextAlign.right,
             style: TextStyle(color: AppDesign.textMuted, fontSize: 12),
           ),
@@ -390,9 +438,9 @@ class _CustomersScreenState extends State<CustomersScreen>
                       spacing: 8,
                       children: [
                         _numberText(c),
-                        if ((c.phone ?? '').isNotEmpty)
+                        if (_customerSub(c).isNotEmpty)
                           Text(
-                            c.phone!,
+                            _customerSub(c),
                             style: TextStyle(
                               color: AppDesign.textMuted,
                               fontSize: 12,

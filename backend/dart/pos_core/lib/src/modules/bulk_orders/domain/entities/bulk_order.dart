@@ -70,8 +70,8 @@ class BulkOrder {
   bool get isPaidStep => paidStepAt != null;
   bool get isCancelled => status == 'CANCELLED';
 
-  /// Created → Check → Paid → Release → Finished. Cancelled wins over
-  /// every other step; Finished is derived from the take ledger.
+  /// Created → Released → Loading → Finished. Cancelled wins over
+  /// every other step; Finished is derived from the take ledger (M8/M9).
   BulkOrderStep get step {
     if (isCancelled) return BulkOrderStep.cancelled;
     if (isReleased &&
@@ -85,11 +85,15 @@ class BulkOrder {
     return BulkOrderStep.created;
   }
 
-  /// `B-00012` once the server number arrives, else a provisional
-  /// `B-<first 6 of id>` label that the pull replaces.
+  /// Any live line whose rest was left for pickup (M9).
+  bool get hasPickupLeft => lines.any((line) =>
+      !line.isDeleted && BulkOrderMath.leftForPickup(line, takes) > 0);
+
+  /// `F-00012` once the server number arrives, else a provisional
+  /// `F-<first 6 of id>` label that the pull replaces.
   String get numberLabel => orderNo != null
-      ? 'B-${orderNo!.toString().padLeft(5, '0')}'
-      : 'B-${(id.length <= 6 ? id : id.substring(0, 6)).toUpperCase()}';
+      ? 'F-${orderNo!.toString().padLeft(5, '0')}'
+      : 'F-${(id.length <= 6 ? id : id.substring(0, 6)).toUpperCase()}';
 
   BulkOrderTotals get totals => BulkOrderMath.totals(this);
   int get itemsTotal => totals.itemsTotal;
@@ -249,11 +253,13 @@ class BulkOrderTake {
   final String orderId;
   final String lineId;
 
-  /// TAKE (worker/customer took goods) or RETURN (owner put them back).
+  /// TAKE (worker/customer took goods), RETURN (owner put them back) or
+  /// LATER (customer takes the rest later; M9).
   final String kind;
   final int quantityMilliunits;
-  final String stockOperationId;
+  final String? stockOperationId;
   final String createdBy;
+  final String? createdByName;
   final DateTime createdAt;
 
   const BulkOrderTake({
@@ -262,13 +268,15 @@ class BulkOrderTake {
     required this.lineId,
     required this.kind,
     required this.quantityMilliunits,
-    required this.stockOperationId,
+    this.stockOperationId,
     required this.createdBy,
+    this.createdByName,
     required this.createdAt,
   });
 
   bool get isTake => kind == 'TAKE';
   bool get isReturn => kind == 'RETURN';
+  bool get isLater => kind == 'LATER';
 
   Map<String, dynamic> toMap() => {
     'id': id,
@@ -287,8 +295,9 @@ class BulkOrderTake {
     lineId: map['line_id'] as String,
     kind: map['kind'] as String,
     quantityMilliunits: (map['quantity_milliunits'] as num).toInt(),
-    stockOperationId: map['stock_operation_id'] as String,
+    stockOperationId: map['stock_operation_id'] as String?,
     createdBy: map['created_by'] as String,
+    createdByName: map['created_by_name'] as String?,
     createdAt: DateTime.parse(map['created_at'] as String),
   );
 }
@@ -308,6 +317,7 @@ class BulkOrderPayment {
   final int itemsPartMinorUnits;
   final int workersPartMinorUnits;
   final String? shiftId;
+  final String? groupId;
   final String createdBy;
   final DateTime createdAt;
 
@@ -320,6 +330,7 @@ class BulkOrderPayment {
     required this.itemsPartMinorUnits,
     required this.workersPartMinorUnits,
     this.shiftId,
+    this.groupId,
     required this.createdBy,
     required this.createdAt,
   });
@@ -337,6 +348,7 @@ class BulkOrderPayment {
     'items_part_minor_units': itemsPartMinorUnits,
     'workers_part_minor_units': workersPartMinorUnits,
     'shift_id': shiftId,
+    'group_id': groupId,
     'created_by': createdBy,
     'created_at': createdAt.toIso8601String(),
   };
@@ -351,6 +363,7 @@ class BulkOrderPayment {
         itemsPartMinorUnits: (map['items_part_minor_units'] as num).toInt(),
         workersPartMinorUnits: (map['workers_part_minor_units'] as num).toInt(),
         shiftId: map['shift_id'] as String?,
+        groupId: map['group_id'] as String?,
         createdBy: map['created_by'] as String,
         createdAt: DateTime.parse(map['created_at'] as String),
       );
@@ -360,12 +373,52 @@ class BulkOrderPayment {
 /// figures the list screen shows: open orders and what the customer owes.
 class BulkCustomer {
   final PosCustomer customer;
+  final String? cityId;
   final int openOrders;
   final int owed;
 
   const BulkCustomer({
     required this.customer,
+    this.cityId,
     this.openOrders = 0,
     this.owed = 0,
   });
+}
+
+/// A city on the faktur list (Round 5 C3): like product categories, the
+/// owner adds, renames and deletes them; each faktur customer belongs to one.
+class FakturCity {
+  final String id;
+  final String name;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final DateTime? deletedAt;
+
+  const FakturCity({
+    required this.id,
+    required this.name,
+    required this.createdAt,
+    required this.updatedAt,
+    this.deletedAt,
+  });
+
+  bool get isDeleted => deletedAt != null;
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'name': name,
+    'created_at': createdAt.toIso8601String(),
+    'updated_at': updatedAt.toIso8601String(),
+    'deleted_at': deletedAt?.toIso8601String(),
+  };
+
+  factory FakturCity.fromMap(Map<String, dynamic> map) => FakturCity(
+    id: map['id'] as String,
+    name: map['name'] as String,
+    createdAt: DateTime.parse(map['created_at'] as String),
+    updatedAt: DateTime.parse(map['updated_at'] as String),
+    deletedAt: map['deleted_at'] == null
+        ? null
+        : DateTime.parse(map['deleted_at'] as String),
+  );
 }

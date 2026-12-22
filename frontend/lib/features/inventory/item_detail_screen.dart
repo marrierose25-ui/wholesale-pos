@@ -12,10 +12,16 @@ import 'package:pos_core/reporting.dart';
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
+import '../../core/history/history.dart';
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/print_table.dart';
+import '../../core/utils/plural.dart';
 import '../../core/feedback/feedback.dart';
 import 'product_wizard_v2.dart';
 import 'stock_operations_screen.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import '../../core/utils/date_formatter.dart';
 
 /// Inventory Item Detail screen per the reference UI spec.
 ///
@@ -71,7 +77,14 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   bool _isLoadingLedger = false;
   final List<StockMovementEntry> _ledger = [];
   bool _hasMoreLedger = true;
-  static const _ledgerPageSize = 20;
+  static const _ledgerPageSize = 100;
+
+  /// Per [_ledger] row: the summed change of every newer movement.
+  final List<int> _ledgerNewer = [];
+  int _ledgerScanned = 0;
+  int _ledgerScannedDelta = 0;
+  int _ledgerToken = 0;
+  DateTime? _ledgerOldestDay;
   final ScrollController _scrollController = ScrollController();
 
   /// Live copy of the product — refreshed after an edit so the General tab
@@ -132,38 +145,69 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   Future<void> _loadLedger({bool refresh = false}) async {
     if (refresh) {
       _ledger.clear();
+      _ledgerNewer.clear();
+      _ledgerScanned = 0;
+      _ledgerScannedDelta = 0;
+      _ledgerOldestDay = null;
       _hasMoreLedger = true;
+      _ledgerToken++;
+    } else if (_isLoadingLedger || !_hasMoreLedger) {
+      return;
     }
-    if (_isLoadingLedger || !_hasMoreLedger) return;
-
+    final token = _ledgerToken;
+    final repo = widget.stockOperationsRepository;
+    if (repo == null) {
+      setState(() => _hasMoreLedger = false);
+      return;
+    }
     setState(() => _isLoadingLedger = true);
 
+    final kind = _filterKind;
+    final to = _ledgerTo;
+    final end = to == null ? null : DateTime(to.year, to.month, to.day + 1);
+    final shownBefore = _shownLedger.length;
     try {
-      final repo = widget.stockOperationsRepository;
-      // shortcut: the filter maps to one movement kind; a multi-kind
-      // filter (e.g. all adjustments) needs a contract-level `kinds` param.
-      final movements = repo == null
-          ? <StockMovementEntry>[]
-          : await repo.getMovements(
-              productId: _product.id,
-              kind: _filterKind,
-              from: _ledgerFrom,
-              to: _ledgerTo,
-              offset: _ledger.length,
-              limit: _ledgerPageSize,
-            );
-
-      if (!mounted) return;
-      setState(() {
-        _ledger.addAll(movements);
-        _hasMoreLedger = movements.length >= _ledgerPageSize;
-        _isLoadingLedger = false;
-      });
+      // The kind and end-date filters run here, not in the query: Before and
+      // After need every newer movement, also the ones the filter hides. Pages
+      // load until at least one more complete day can be shown.
+      do {
+        final page = await repo.getMovements(
+          productId: _product.id,
+          from: _ledgerFrom,
+          offset: _ledgerScanned,
+          limit: _ledgerPageSize,
+        );
+        if (!mounted || token != _ledgerToken) return;
+        for (final m in page) {
+          if ((kind == null || m.kind == kind) &&
+              (end == null || m.occurredAt.isBefore(end))) {
+            _ledger.add(m);
+            _ledgerNewer.add(_ledgerScannedDelta);
+          }
+          _ledgerScannedDelta += m.signedDeltaMilliunits;
+          _ledgerOldestDay = _ledgerDay(m);
+        }
+        _ledgerScanned += page.length;
+        _hasMoreLedger = page.length >= _ledgerPageSize;
+      } while (_hasMoreLedger && _shownLedger.length == shownBefore);
+      setState(() => _isLoadingLedger = false);
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || token != _ledgerToken) return;
       setState(() => _isLoadingLedger = false);
     }
   }
+
+  static DateTime _ledgerDay(StockMovementEntry m) {
+    final t = toAddisAbabaTime(m.occurredAt);
+    return DateTime(t.year, t.month, t.day);
+  }
+
+  /// Rows of complete days only: while more pages remain, the oldest loaded
+  /// day may be cut in half and its entry count would be wrong.
+  List<int> get _shownLedger => [
+    for (var i = 0; i < _ledger.length; i++)
+      if (!_hasMoreLedger || _ledgerDay(_ledger[i]) != _ledgerOldestDay) i,
+  ];
 
   String? get _filterKind => switch (_transactionFilter) {
     'Sales' => 'SALE_DEDUCTION',
@@ -175,6 +219,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   String _kindLabel(String kind) => switch (kind) {
     'SALE_DEDUCTION' => 'Sale',
     'VOID_RESTORATION' => 'Void',
+    'SALE_RETURN' => 'Return',
     'PURCHASE_RECEIPT' => 'Purchase',
     'TRANSFER_IN' => 'Transfer In',
     'TRANSFER_OUT' => 'Transfer Out',
@@ -240,16 +285,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       _storeStocks.fold<int>(0, (sum, s) => sum + s.onHandMilliunits);
 
   /// Balance after [Ledger] entry [i] (list is newest-first).
-  /// Start with current total, subtract deltas of newer entries (0 to i-1)
-  /// to get the balance after this entry was applied.
-  int _afterBalance(int i) {
-    var balance = _totalOnHand;
-    // Subtract deltas of all entries newer than i (0 to i-1)
-    for (int j = 0; j < i; j++) {
-      balance -= _ledger[j].signedDeltaMilliunits;
-    }
-    return balance;
-  }
+  /// The current total minus every newer movement, filtered out or not.
+  int _afterBalance(int i) => _totalOnHand - _ledgerNewer[i];
 
   /// Balance before [Ledger] entry [i]: After minus this entry's delta.
   int _beforeBalance(int i) {
@@ -351,8 +388,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     _loadLedger(refresh: true);
   }
 
-  static String _shortDate(DateTime d) =>
-      '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+  static String _shortDate(DateTime d) => formatAddisDate(d);
 
   Future<void> _openEditWizard() async {
     final wizardContext = context;
@@ -1123,12 +1159,27 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                   height: 200,
                   child: Center(child: CupertinoActivityIndicator()),
                 )
-              : _ledger.isEmpty
+              : _shownLedger.isEmpty && !_hasMoreLedger
               ? _buildEmptyLedger()
-              : SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: _buildLedgerTable(),
-                ),
+              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Align(alignment: Alignment.centerRight, child: _ledgerPrint()),
+                  HistoryDayLayout(
+                    embedded: true,
+                    entries: _ledgerHistory(),
+                    filters: const [],
+                    summarize: (entries) => HistorySummary([
+                      HistorySummaryItem(plural(entries.length, 'entry', 'entries'), ''),
+                    ]),
+                    onOpen: _openLedgerEntry,
+                  ),
+                  if (_hasMoreLedger)
+                    Center(
+                      child: TextButton(
+                        onPressed: _isLoadingLedger ? null : _loadLedger,
+                        child: const Text('Show older days'),
+                      ),
+                    ),
+                ]),
         ],
       ),
     );
@@ -1141,42 +1192,90 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     );
   }
 
-  Widget _buildLedgerTable() => HistoryTable(
-    printTitle: '${_product.name} — Sold items',
-    columns: const [
-      'No.',
-      'Partner',
-      'Type',
-      'Date',
-      'Before',
-      'Qty',
-      'After',
-      'Price',
-      'Total',
-    ],
-    rows: [
-      for (var i = 0; i < _ledger.length; i++)
-        HistoryTableRow([
-          '${i + 1}',
-          _ledger[i].partnerName ??
-              (_ledger[i].saleId != null
-                  ? 'Walk-in customer'
-                  : (_storeNames[_ledger[i].storeId] ?? _ledger[i].storeId)),
-          _kindLabel(_ledger[i].kind),
-          _ledger[i].occurredAt.toIso8601String().split('T').first,
-          _product.formatStockBreakdown(_beforeBalance(i)),
-          _ledger[i].quantityText ??
-              _product.formatStockBreakdown(_ledger[i].signedDeltaMilliunits),
+  static const _ledgerColumns = [
+    'No.', 'Partner', 'Type', 'Date', 'Before', 'Qty', 'After', 'Price', 'Total',
+  ];
+
+  String _ledgerPartner(int i) => _ledger[i].partnerName ??
+      (_ledger[i].saleId != null
+          ? 'Berari'
+          : (_storeNames[_ledger[i].storeId] ?? _ledger[i].storeId));
+
+  /// Signed and in the same units as Before/After, so the three add up.
+  String _ledgerQty(int i) {
+    final delta = _ledger[i].signedDeltaMilliunits;
+    return '${delta < 0 ? '−' : '+'}'
+        '${_product.formatStockBreakdown(delta.abs())}';
+  }
+
+  List<HistoryEntry> _ledgerHistory() => [
+    for (final i in _shownLedger) _ledgerHistoryEntry(i),
+  ];
+
+  HistoryEntry _ledgerHistoryEntry(int i) {
+    final row = _ledger[i];
+    final time = toAddisAbabaTime(row.occurredAt);
+    final partner = _ledgerPartner(i);
+    final type = _kindLabel(row.kind);
+    return HistoryEntry(
+      id: 'ledger:$i',
+      partyName: partner,
+      partyInitial: partner.isEmpty ? '?' : partner[0].toUpperCase(),
+      partySub: '',
+      maxLines: 4,
+      docNo: type,
+      time: time,
+      day: DateTime(time.year, time.month, time.day),
+      searchText: '$partner $type'.toLowerCase(),
+      lines: [
+        HistoryLine(label: 'Qty', qtyText: _ledgerQty(i)),
+        HistoryLine(label: 'Stock before', qtyText: _product.formatStockBreakdown(_beforeBalance(i))),
+        HistoryLine(label: 'Stock after', qtyText: _product.formatStockBreakdown(_afterBalance(i))),
+        if (row.unitPriceMinorUnits != null)
+          HistoryLine(
+            label: 'Price',
+            qtyText: _formatPrice(row.unitPriceMinorUnits!),
+          ),
+      ],
+      totalMinor: row.lineTotalMinorUnits,
+    );
+  }
+
+  Future<void> _openLedgerEntry(HistoryEntry entry) async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+      HistoryPreviewScaffold(
+        title: entry.docNo,
+        details: [
+          HistoryDetail('Partner', entry.partyName),
+          HistoryDetail('Type', entry.docNo),
+          HistoryDetail('Date', formatAddisDateTime(_ledger[int.parse(entry.id.substring(7))].occurredAt)),
+          for (final line in entry.lines) HistoryDetail(line.label, line.qtyText),
+          if (entry.totalMinor != null) HistoryDetail('Total', formatMoney(entry.totalMinor!)),
+        ],
+        tabs: const [],
+      )));
+  }
+
+  Widget _ledgerPrint() {
+    final title = '${_product.name} — Sold items';
+    final rows = [
+      for (final (n, i) in _shownLedger.indexed)
+        [
+          '${n + 1}', _ledgerPartner(i), _kindLabel(_ledger[i].kind),
+          formatAddisDate(_ledger[i].occurredAt),
+          _product.formatStockBreakdown(_beforeBalance(i)), _ledgerQty(i),
           _product.formatStockBreakdown(_afterBalance(i)),
-          _ledger[i].unitPriceMinorUnits == null
-              ? '—'
-              : _formatPrice(_ledger[i].unitPriceMinorUnits!),
-          _ledger[i].lineTotalMinorUnits == null
-              ? '—'
-              : _formatPrice(_ledger[i].lineTotalMinorUnits!),
-        ]),
-    ],
-  );
+          _ledger[i].unitPriceMinorUnits == null ? '—' : _formatPrice(_ledger[i].unitPriceMinorUnits!),
+          _ledger[i].lineTotalMinorUnits == null ? '—' : _formatPrice(_ledger[i].lineTotalMinorUnits!),
+        ],
+    ];
+    return PrintActions(
+      fileName: printFileName(title, 'table'),
+      buildDocument: () async => buildTablePrint(
+        title: title, header: await loadPrintHeader(), headers: _ledgerColumns, rows: rows,
+      ),
+    );
+  }
 
   String _formatPrice(int minorUnits) {
     return formatMoney(minorUnits);

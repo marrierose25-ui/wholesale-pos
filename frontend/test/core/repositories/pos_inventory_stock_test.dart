@@ -27,6 +27,8 @@ void main() {
     tempDir = await Directory.systemTemp.createTemp('pos_stock_test_');
     PathProviderPlatform.instance = _FakePathProvider(tempDir.path);
     db = await LocalDatabase.openInMemory();
+    // Round 5 B1: a new database queues its Berari row; start empty.
+    await db.delete('sync_outbox');
     repository = SqfliteSaleRepository(db);
 
     final now = DateTime.now().toIso8601String();

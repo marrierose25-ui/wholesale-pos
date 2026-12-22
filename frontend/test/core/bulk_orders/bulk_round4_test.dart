@@ -12,12 +12,11 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 void main() {
   late Database db;
   late BulkOrderRepository bulk;
-  late CreditRepository credit;
+  late String cityId;
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
     bulk = SqfliteBulkOrderRepository(db);
-    credit = SqfliteCreditRepository(db);
     final now = DateTime.now().toIso8601String();
     Future<void> user(String id, String role,
         {List<String> permissions = const []}) =>
@@ -94,7 +93,20 @@ void main() {
       'created_at': now,
       'updated_at': now,
     });
-    await bulk.addBulkCustomer('c-1', userId: 'owner-1');
+    await db.insert('store_inventory', {
+      'id': 'stock-2',
+      'store_id': 'store-1',
+      'product_id': 'prod-2',
+      'on_hand_milliunits': 100000,
+      'reorder_milliunits': 0,
+      'created_at': now,
+      'updated_at': now,
+    });
+    cityId = (await bulk.saveCity(
+      name: 'Jigjiga',
+      userId: 'owner-1',
+    )).id;
+    await bulk.addBulkCustomer('c-1', cityId: cityId, userId: 'owner-1');
   });
 
   tearDown(() async => db.close());
@@ -145,7 +157,7 @@ void main() {
     await bulk.removeBulkCustomer('c-1', userId: 'owner-1');
     await db.update('sync_outbox', {'status': 'synced'},
         where: 'entity_type = ?', whereArgs: ['bulk_customer']);
-    await bulk.addBulkCustomer('c-1', userId: 'owner-1');
+    await bulk.addBulkCustomer('c-1', cityId: cityId, userId: 'owner-1');
     final rows = await db.query('bulk_customers', where: 'deleted_at IS NULL');
     expect(rows.single['id'], 'bc:c-1');
     final queued = await db.query('sync_outbox',
@@ -160,7 +172,7 @@ void main() {
   });
   test('bulk customer and price IDs are reused after removal', () async {
     await bulk.removeBulkCustomer('c-1', userId: 'owner-1');
-    await bulk.addBulkCustomer('c-1', userId: 'owner-1');
+    await bulk.addBulkCustomer('c-1', cityId: cityId, userId: 'owner-1');
     final customers = await db.query('bulk_customers',
         where: 'customer_id = ? AND deleted_at IS NULL', whereArgs: ['c-1']);
     expect(customers.single['id'], 'bc:c-1');
@@ -219,13 +231,14 @@ void main() {
     var o = await bulk.get('bo-1');
     expect(o.lines.single.unitPriceMinorUnits, 9000);
 
-    // Owner override is kept.
+    // Round 5: C5 — nobody types a price at create, so the owner also gets
+    // the forced customer price (price changes happen after create, D6).
     await bulk.save(
       order: order(id: 'bo-2', price: 7000, lineId: 'line-2'),
       userId: 'owner-1',
     );
     o = await bulk.get('bo-2');
-    expect(o.lines.single.unitPriceMinorUnits, 7000);
+    expect(o.lines.single.unitPriceMinorUnits, 9000);
 
     // No fixed price -> the product's selling price is used.
     await bulk.save(
@@ -251,13 +264,11 @@ void main() {
     );
   });
 
-  test('markPaidStep sets checked_at; release before Paid is refused',
+  test('markPaidStep sets checked_at; release before Paid is allowed',
       () async {
     await bulk.save(order: order(), userId: 'cashier-1');
-    await expectLater(
-      bulk.release('bo-1', userId: 'owner-1'),
-      throwsA(isA<Exception>()),
-    );
+    // Round 5: C6 — release no longer needs the Paid step.
+    await bulk.release('bo-1', userId: 'owner-1');
     await bulk.markPaidStep('bo-1', userId: 'owner-1');
     final paid = await bulk.get('bo-1');
     expect(paid.checkedAt, isNotNull);
@@ -265,28 +276,23 @@ void main() {
     expect(paid.lines.single.unitCostMm, 4000);
   });
 
-  test('repayment clears the order remaining; take writes BULK_LOAD', () async {
+  test('faktur payment clears the order remaining; take writes BULK_LOAD',
+      () async {
     await bulk.save(order: order(price: 10000), userId: 'cashier-1');
     await bulk.markPaidStep('bo-1', userId: 'owner-1');
     final paid = await bulk.get('bo-1');
     final owed = paid.balance; // items 20000 + workers 1000
     expect(owed, 21000);
 
-    await credit.recordRepayment(
-      id: 'rep-1',
-      customerId: 'c-1',
+    // Round 5 C10 (M5): faktur debt is settled through Faktur, not through
+    // Customers credit repayments.
+    await bulk.pay(
+      orderId: 'bo-1',
       cashMinorUnits: owed,
       bankMinorUnits: 0,
-      shiftId: 'shift-1',
-      createdBy: 'owner-1',
-      createdAt: DateTime.now(),
+      userId: 'owner-1',
     );
-    final remaining = await CustomerBalanceAlloc.remaining(
-      credit,
-      bulk,
-      'c-1',
-    );
-    expect(remaining['bo-1'], 0);
+    expect((await bulk.get('bo-1')).balance, 0);
 
     await bulk.markPaidStep('bo-1', userId: 'owner-1');
     await bulk.release('bo-1', userId: 'owner-1');
@@ -304,34 +310,3 @@ void main() {
   });
 }
 
-/// Uses the pooled-repayment allocation from pos_core (same as B3).
-class CustomerBalanceAlloc {
-  static Future<Map<String, int>> remaining(
-    CreditRepository credit,
-    BulkOrderRepository bulk,
-    String customerId,
-  ) async {
-    final repayments = await credit.listRepayments(customerId: customerId);
-    final orders = await bulk.list();
-    final debts = <CreditDebt>[
-      for (final o in orders)
-        if (o.customerId == customerId &&
-            o.checkedAt != null &&
-            !o.isCancelled &&
-            o.totals.itemsBalance + o.totals.workersBalance > 0)
-          CreditDebt(
-            id: o.id,
-            kind: 'BULK',
-            at: o.checkedAt!,
-            amount: o.totals.itemsBalance + o.totals.workersBalance,
-          ),
-    ];
-    return allocateCredit(
-      debts: debts,
-      pooled: [
-        for (final r in repayments)
-          CreditPayment(at: r.createdAt, amount: r.totalMinorUnits),
-      ],
-    );
-  }
-}

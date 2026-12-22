@@ -67,7 +67,7 @@ class HistoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final firstLines = entry.lines.take(2).toList();
+    final firstLines = entry.lines.take(entry.maxLines).toList();
     final extra = entry.lines.length - firstLines.length;
 
     final card = Container(
@@ -171,7 +171,11 @@ class HistoryCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (final line in firstLines) _LineRow(line: line),
+                for (final line in firstLines)
+                  _LineRow(
+                    line: line,
+                    showAmount: entry.lines.any((l) => l.amountMinor != null),
+                  ),
                 if (extra > 0)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
@@ -227,7 +231,10 @@ class HistoryCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Flexible(
-                      child: _TotalText(entry: entry, color: _totalColor),
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: _TotalText(entry: entry, color: _totalColor),
+                      ),
                     ),
                   ],
                 ),
@@ -266,7 +273,8 @@ class HistoryCard extends StatelessWidget {
 
 class _LineRow extends StatelessWidget {
   final HistoryLine line;
-  const _LineRow({required this.line});
+  final bool showAmount;
+  const _LineRow({required this.line, required this.showAmount});
 
   @override
   Widget build(BuildContext context) {
@@ -289,7 +297,7 @@ class _LineRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Flexible(
+          Expanded(
             child: Text(
               line.qtyText,
               textAlign: TextAlign.right,
@@ -301,29 +309,31 @@ class _LineRow extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 14),
-          SizedBox(
-            width: 96,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: Text(
-                line.amountMinor == null
-                    ? '—'
-                    : MoneyUtils.formatBr(line.amountMinor!),
-                textAlign: TextAlign.right,
-                maxLines: 1,
-                softWrap: false,
-                style: AppDesign.data(
-                  fontSize: 12.5,
-                  weight: FontWeight.w600,
-                  color: line.amountMinor == null
-                      ? AppDesign.textMuted
-                      : AppDesign.textStrong,
+          if (showAmount) ...[
+            const SizedBox(width: 14),
+            SizedBox(
+              width: 96,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  line.amountMinor == null
+                      ? '—'
+                      : MoneyUtils.formatBr(line.amountMinor!),
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: AppDesign.data(
+                    fontSize: 12.5,
+                    weight: FontWeight.w600,
+                    color: line.amountMinor == null
+                        ? AppDesign.textMuted
+                        : AppDesign.textStrong,
+                  ),
                 ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );

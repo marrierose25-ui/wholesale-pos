@@ -47,7 +47,7 @@ void main() {
       );
 
       final tables = (fresh['tables'] as Map).keys.toSet();
-      expect(tables, hasLength(47)); // Round 4: E2/I1/G1/H1
+      expect(tables, hasLength(48)); // Round 5: C3 (faktur_cities)
       expect(
         tables,
         containsAll([
@@ -71,6 +71,7 @@ void main() {
           'workers_pay_entries',
           'bulk_customers',
           'bulk_customer_prices',
+          'faktur_cities',
           'pos_customers',
           'shop_profile',
           'credit_repayments',

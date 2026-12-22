@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/picklist.dart';
 import '../../core/theme/app_design.dart';
+import '../../core/utils/date_formatter.dart';
 
 /// Warehouse-local shared bits: the status pill and a compact date stamp.
 /// Kept in the feature folder so nothing here leaks into Sales or money —
@@ -50,16 +51,11 @@ class PicklistStatusChip extends StatelessWidget {
   }
 }
 
-/// Short, unambiguous local date stamp (dd/MM/yyyy) for a picklist row. No
-/// `intl` dependency — hand-formatted so it reads the same on every platform.
+/// Short local date stamp ("21 Dec 2026") for a picklist row. No `intl`
+/// dependency — the shared formatter reads the same on every platform.
 /// Cloud rows can arrive in UTC, so the stamp is always converted to the
 /// device's local day first.
-String formatPicklistDate(DateTime dt) {
-  final local = dt.toLocal();
-  return '${local.day.toString().padLeft(2, '0')}/'
-      '${local.month.toString().padLeft(2, '0')}/'
-      '${local.year}';
-}
+String formatPicklistDate(DateTime dt) => formatDayShortCore(dt.toLocal());
 
 /// Units offered in the shop's New Sale dialog. The warehouse list uses the
 /// same four so a shop worker can never invent a unit the warehouse does not

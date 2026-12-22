@@ -8,6 +8,7 @@ import '../../core/history/history.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
+import '../../core/utils/plural.dart';
 import '../sales/history/sale_history_source.dart';
 import 'register_kit.dart';
 
@@ -224,10 +225,10 @@ class RegisterDayCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final counts = <String>[
-      '${day.salesCount} sales',
-      if (day.creditsCount > 0) '${day.creditsCount} credits',
-      if (day.debitsCount > 0) '${day.debitsCount} debits',
-      if (day.voidedCount > 0) '${day.voidedCount} voided',
+      plural(day.salesCount, 'sale'),
+      if (day.creditsCount > 0) plural(day.creditsCount, 'cash in', 'cash ins'),
+      if (day.debitsCount > 0) plural(day.debitsCount, 'cash out', 'cash outs'),
+      if (day.voidedCount > 0) plural(day.voidedCount, 'voided'),
     ].join(' · ');
     return Material(
       color: Colors.transparent,
@@ -562,7 +563,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                 ),
                 KpiLetterTile(
                   letter: '+',
-                  label: 'Cash in',
+                  label: 'Money in',
                   value: '+${formatMoney(moneyIn)}',
                   caption: 'Bank sales ${formatMoney(d.bankSales)}',
                   tone: StatusTone.green,
@@ -570,7 +571,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                 ),
                 KpiLetterTile(
                   letter: '−',
-                  label: 'Cash out',
+                  label: 'Money out',
                   value: '−${formatMoney(moneyOut)}',
                   caption: d.cashRefunds > 0
                       ? 'Refunds ${formatMoney(d.cashRefunds)}'

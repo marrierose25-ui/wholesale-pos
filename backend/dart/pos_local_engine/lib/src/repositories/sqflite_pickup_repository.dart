@@ -180,19 +180,21 @@ class SqflitePickupRepository implements PickupRepository {
       _loadOrders(search: search, done: false);
 
   @override
-  Future<List<WaitingPickupOrder>> listDone({String? search}) =>
-      _loadOrders(search: search, done: true);
+  Future<List<WaitingPickupOrder>> listDone({String? search, DateTime? from}) =>
+      _loadOrders(search: search, done: true, from: from);
 
   /// Shared loader behind [listWaiting] and [listDone] (Round 4 F2). Waiting
   /// keeps only sales with at least one line still waiting; Done keeps the
-  /// fully resolved collect-later sales of the last 30 days and reports every
+  /// fully resolved collect-later sales since [from] (default: the last 30
+  /// days) and reports every
   /// line's final split.
   Future<List<WaitingPickupOrder>> _loadOrders({
     String? search,
     required bool done,
+    DateTime? from,
   }) async {
     final term = search?.trim().toLowerCase() ?? '';
-    final cutoff = DateTime.now().subtract(const Duration(days: 30));
+    final cutoff = from ?? DateTime.now().subtract(const Duration(days: 30));
     final sales = await _db.query(
       'sales',
       where: "collect_later = 1 AND status = 'COMPLETED'",

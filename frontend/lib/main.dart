@@ -46,7 +46,9 @@ import 'features/settings/settings_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
 import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
 import 'features/pickups/pickups_screen.dart' as pickups_ui;
+
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
+
 import 'core/printing/print_actions.dart';
 import 'core/printing/print_document.dart';
 import 'core/printing/templates/day_report_print.dart';
@@ -997,6 +999,7 @@ class _MainLayoutState extends State<MainLayout> {
   final GlobalKey<ReportsScreenState> _reportsKey =
       GlobalKey<ReportsScreenState>();
   final GlobalKey<SalesScreenState> _salesKey = GlobalKey<SalesScreenState>();
+
   /// Warehouse tab handle + its SQLite repository. Constructed lazily from the
   /// shared [widget.db]; the feature is independent, so it only ever touches the
   /// picklist tables and the sync outbox.
@@ -1011,6 +1014,7 @@ class _MainLayoutState extends State<MainLayout> {
     if (count == _warehouseBadge) return;
     setState(() => _warehouseBadge = count);
   }
+
   final GlobalKey<inventory.InventoryScreenState> _inventoryKey =
       GlobalKey<inventory.InventoryScreenState>();
   final GlobalKey<PurchasedScreenState> _purchasedKey =
@@ -1149,6 +1153,12 @@ class _MainLayoutState extends State<MainLayout> {
       };
     }
 
+    final nativeBackend = NativeBackend(
+      db: widget.db,
+      deviceId: widget.deviceId,
+      users: widget.userRepository,
+      sales: widget.saleRepository,
+    );
     final salesScreen = SalesScreen(
       key: _salesKey,
       saleRepository: widget.saleRepository,
@@ -1164,12 +1174,10 @@ class _MainLayoutState extends State<MainLayout> {
                 builder: (_) => SalesByDayScreen(
                   saleRepository: widget.saleRepository,
                   currentUser: user,
-                  pickupRepository: NativeBackend(
-                    db: widget.db,
-                    deviceId: widget.deviceId,
-                  ).pickups,
+                  pickupRepository: nativeBackend.pickups,
                   creditRepository: _creditRepository,
                   inventoryRepository: _posInventory,
+                  bulkOrders: nativeBackend.bulkOrders,
                   onSaleVoided: _refreshDataScreens,
                   initialPeriod: DataPeriodPreset.today,
                 ),
@@ -1177,12 +1185,6 @@ class _MainLayoutState extends State<MainLayout> {
             )
           : null,
       onOpenPickups: openTab('pickups'),
-    );
-    final nativeBackend = NativeBackend(
-      db: widget.db,
-      deviceId: widget.deviceId,
-      users: widget.userRepository,
-      sales: widget.saleRepository,
     );
     final registerScreen = RegisterScreen(
       key: _registerKey,
@@ -1241,6 +1243,7 @@ class _MainLayoutState extends State<MainLayout> {
         stockOperationsRepository: nativeBackend.stockOperations,
         pickupRepository: nativeBackend.pickups,
         posInventoryRepository: _posInventory,
+        bulkOrders: nativeBackend.bulkOrders,
         currentUser: user,
         onOpenInventory: () {
           final idx = _navFeatureKeys.indexOf('inventory');
@@ -1341,6 +1344,8 @@ class _MainLayoutState extends State<MainLayout> {
           pickups_ui.PickupsScreen(
             key: _pickupsKey,
             repository: nativeBackend.pickups,
+            bulkOrders: nativeBackend.bulkOrders,
+            posInventory: _posInventory,
             currentUser: user,
             onDataChanged: _wakeSync,
             swapLauncher:
@@ -1492,7 +1497,9 @@ class _MainLayoutState extends State<MainLayout> {
                 width: sidebarWidth,
                 decoration: BoxDecoration(
                   color: AppDesign.card,
-                  border: Border(right: BorderSide(color: AppDesign.cardBorder)),
+                  border: Border(
+                    right: BorderSide(color: AppDesign.cardBorder),
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

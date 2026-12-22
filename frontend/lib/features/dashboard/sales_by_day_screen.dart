@@ -14,6 +14,7 @@ class SalesByDayScreen extends StatelessWidget {
   final PickupRepository? pickupRepository;
   final CreditRepository? creditRepository;
   final PosInventoryRepository? inventoryRepository;
+  final BulkOrderRepository? bulkOrders;
 
   /// Fires after a sale is voided or edited so the shell can refresh.
   final VoidCallback? onSaleVoided;
@@ -26,6 +27,7 @@ class SalesByDayScreen extends StatelessWidget {
     this.pickupRepository,
     this.creditRepository,
     this.inventoryRepository,
+    this.bulkOrders,
     this.onSaleVoided,
     this.initialPeriod = DataPeriodPreset.thisMonth,
   });
@@ -57,6 +59,7 @@ class SalesByDayScreen extends StatelessWidget {
         currentUser: currentUser,
         pickups: pickupRepository,
         credit: creditRepository,
+        bulkOrders: bulkOrders,
         inventory: inventoryRepository,
         onChanged: onSaleVoided,
       ),
@@ -73,6 +76,7 @@ class DaySalesScreen extends StatefulWidget {
   final PickupRepository? pickupRepository;
   final CreditRepository? creditRepository;
   final PosInventoryRepository? inventoryRepository;
+  final BulkOrderRepository? bulkOrders;
   final DateTime day;
 
   /// Kept for callers that already loaded the day; the screen re-reads it so
@@ -87,6 +91,7 @@ class DaySalesScreen extends StatefulWidget {
     this.pickupRepository,
     this.creditRepository,
     this.inventoryRepository,
+    this.bulkOrders,
     required this.day,
     this.sales = const [],
     this.onVoided,
@@ -116,6 +121,7 @@ class _DaySalesScreenState extends State<DaySalesScreen> {
           currentUser: widget.currentUser,
           pickups: widget.pickupRepository,
           credit: widget.creditRepository,
+          bulkOrders: widget.bulkOrders,
           inventory: widget.inventoryRepository,
           onChanged: widget.onVoided,
         ),

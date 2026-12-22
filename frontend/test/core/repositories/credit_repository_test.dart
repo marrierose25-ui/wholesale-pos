@@ -111,7 +111,7 @@ void main() {
     await addCustomer('c-2', 'Biniam');
     await addCustomer('c-1', 'Almaz');
     final list = await credit.listCustomers();
-    expect(list.map((c) => c.name), ['Almaz', 'Biniam']);
+    expect(list.map((c) => c.name), ['Almaz', 'Berari', 'Biniam']);
     expect(list.first.phone, '0911');
   });
 
@@ -130,8 +130,11 @@ void main() {
     expect(await credit.customerOutstandingMinorUnits('c-1'), 5000);
 
     final credits = await credit.listCustomerCredits();
-    expect(credits.single.customer.id, 'c-1');
-    expect(credits.single.outstandingMinorUnits, 5000);
+    // Round 5 B1: Berari is always listed and never owes.
+    final debt = {
+      for (final c in credits) c.customer.id: c.outstandingMinorUnits,
+    };
+    expect(debt, {'c-1': 5000, 'walk-in': 0});
   });
 
   test('mixed sale counts only the LOAN tender as debt', () async {
@@ -268,7 +271,8 @@ void main() {
     await addCustomer('c-1', 'Almaz');
     await credit.deleteCustomer('c-1', actorUserId: 'user-1');
 
-    expect(await credit.listCustomers(), isEmpty);
+    // Round 5 B1: only the fixed Berari row is left.
+    expect((await credit.listCustomers()).map((c) => c.id), ['walk-in']);
     // A repayment against the deleted customer is refused.
     await expectLater(
       credit.recordRepayment(

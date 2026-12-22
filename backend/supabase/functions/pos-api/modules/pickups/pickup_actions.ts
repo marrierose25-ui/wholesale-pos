@@ -110,8 +110,11 @@ function lineOutMilli(
   return Math.floor((billing * f + 500) / 1000);
 }
 
-export async function listDonePickups(db: any, ctx: Ctx, _body: any) {
-  const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+export async function listDonePickups(db: any, ctx: Ctx, body: any) {
+  const requested = typeof body?.from === "string" ? new Date(body.from) : null;
+  const cutoff = requested && !Number.isNaN(requested.getTime())
+    ? requested.toISOString()
+    : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
   const { data: sales, error } = await db.from("sales")
     .select(
       "id, receipt_number, customer_id, customer_name, created_at",
@@ -196,7 +199,9 @@ export async function listDonePickups(db: any, ctx: Ctx, _body: any) {
     });
     // Done = nothing left waiting on the sale.
     if (waitingCount > 0) continue;
-    const phone = str(sale.customer_id) ? phones.get(str(sale.customer_id)) : null;
+    const phone = str(sale.customer_id)
+      ? phones.get(str(sale.customer_id))
+      : null;
     orders.push({
       sale_id: sale.id,
       receipt_number: sale.receipt_number,

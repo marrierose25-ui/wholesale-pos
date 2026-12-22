@@ -93,46 +93,42 @@ class _FakeBulkRepo implements BulkOrderRepository {
     order = _withTake(order, lineId, quantityMilliunits, userId);
   }
 
-  BulkOrder _withTake(
-    BulkOrder o,
-    String lineId,
-    int milli,
-    String userId,
-  ) => BulkOrder(
-    id: o.id,
-    orderNo: o.orderNo,
-    customerId: o.customerId,
-    storeId: o.storeId,
-    status: o.status,
-    note: o.note,
-    createdBy: o.createdBy,
-    createdAt: o.createdAt,
-    updatedAt: o.updatedAt,
-    checkedAt: o.checkedAt,
-    checkedBy: o.checkedBy,
-    paidStepAt: o.paidStepAt,
-    paidStepBy: o.paidStepBy,
-    releasedAt: o.releasedAt,
-    releasedBy: o.releasedBy,
-    cancelledAt: o.cancelledAt,
-    cancelledBy: o.cancelledBy,
-    customerName: o.customerName,
-    lines: o.lines,
-    takes: [
-      ...o.takes,
-      BulkOrderTake(
-        id: 't${takes.length}',
-        orderId: o.id,
-        lineId: lineId,
-        kind: 'TAKE',
-        quantityMilliunits: milli,
-        stockOperationId: 'op${takes.length}',
-        createdBy: userId,
-        createdAt: DateTime(2026, 11, 6),
-      ),
-    ],
-    payments: o.payments,
-  );
+  BulkOrder _withTake(BulkOrder o, String lineId, int milli, String userId) =>
+      BulkOrder(
+        id: o.id,
+        orderNo: o.orderNo,
+        customerId: o.customerId,
+        storeId: o.storeId,
+        status: o.status,
+        note: o.note,
+        createdBy: o.createdBy,
+        createdAt: o.createdAt,
+        updatedAt: o.updatedAt,
+        checkedAt: o.checkedAt,
+        checkedBy: o.checkedBy,
+        paidStepAt: o.paidStepAt,
+        paidStepBy: o.paidStepBy,
+        releasedAt: o.releasedAt,
+        releasedBy: o.releasedBy,
+        cancelledAt: o.cancelledAt,
+        cancelledBy: o.cancelledBy,
+        customerName: o.customerName,
+        lines: o.lines,
+        takes: [
+          ...o.takes,
+          BulkOrderTake(
+            id: 't${takes.length}',
+            orderId: o.id,
+            lineId: lineId,
+            kind: 'TAKE',
+            quantityMilliunits: milli,
+            stockOperationId: 'op${takes.length}',
+            createdBy: userId,
+            createdAt: DateTime(2026, 11, 6),
+          ),
+        ],
+        payments: o.payments,
+      );
 
   @override
   Future<void> save({
@@ -145,10 +141,42 @@ class _FakeBulkRepo implements BulkOrderRepository {
   Future<List<BulkCustomer>> listBulkCustomers() async => const [];
 
   @override
-  Future<void> addBulkCustomer(String customerId, {required String userId}) async {}
+  Future<void> addBulkCustomer(
+    String customerId, {
+    required String cityId,
+    required String userId,
+  }) async {}
 
   @override
-  Future<void> removeBulkCustomer(String customerId, {required String userId}) async {}
+  Future<List<FakturCity>> listCities() async => const [];
+
+  @override
+  Future<FakturCity> saveCity({
+    String? id,
+    required String name,
+    required String userId,
+  }) async => FakturCity(
+    id: id ?? 'city',
+    name: name,
+    createdAt: DateTime(2026, 11, 6),
+    updatedAt: DateTime(2026, 11, 6),
+  );
+
+  @override
+  Future<void> deleteCity(String cityId, {required String userId}) async {}
+
+  @override
+  Future<void> moveBulkCustomer(
+    String customerId, {
+    required String cityId,
+    required String userId,
+  }) async {}
+
+  @override
+  Future<void> removeBulkCustomer(
+    String customerId, {
+    required String userId,
+  }) async {}
 
   @override
   Future<Map<String, int>> customerPrices(String customerId) async => const {};
@@ -183,6 +211,23 @@ class _FakeBulkRepo implements BulkOrderRepository {
 
   @override
   Future<void> markPaidStep(String orderId, {required String userId}) async {}
+
+  @override
+  Future<String> payFaktur({
+    required String customerId,
+    String? upToOrderId,
+    required int cashMinor,
+    required int bankMinor,
+    required bool full,
+    required String userId,
+  }) async => 'group';
+
+  @override
+  Future<void> leaveForPickup({
+    required String orderId,
+    List<String>? lineIds,
+    required String userId,
+  }) async {}
 
   @override
   Future<void> cancelLines({
@@ -308,10 +353,7 @@ void main() {
       WarehouseScreen(
         repository: picklists,
         bulkOrders: bulk,
-        currentUser: _staff([
-          FeatureDef.warehouse,
-          'bulk_orders_take',
-        ]),
+        currentUser: _staff([FeatureDef.warehouse, 'bulk_orders_take']),
       ),
     );
 
@@ -319,14 +361,13 @@ void main() {
     expect(find.text('Aymen'), findsOneWidget);
     expect(find.text('Sugar'), findsOneWidget);
     expect(find.text('5 Karton'), findsOneWidget);
-    // The released bulk order card, purple chip and its order number.
+    // The released faktur card, purple chip and its order number.
+    await tester.tap(find.text('Faktur').first); // Round 5: E1
+    await tester.pumpAndSettle();
     expect(find.text('Bulk Buyer'), findsOneWidget);
-    expect(find.text('Bulk order'), findsOneWidget);
-    expect(find.text('B-00007'), findsOneWidget);
-    expect(find.text('Cement'), findsOneWidget);
-    expect(find.text('15 Karton'), findsOneWidget);
-    // Both cards carry the green remaining-items chip.
-    expect(find.text('1 items left'), findsNWidgets(2));
+    expect(find.text('F-00007'), findsOneWidget); // Round 5: C1
+    expect(find.text('Cement 15 Karton'), findsOneWidget); // Round 5: E1
+    expect(find.text('1 item left'), findsOneWidget); // Round 5: E1
     expect(tester.takeException(), isNull);
   });
 
@@ -381,11 +422,13 @@ void main() {
       ),
     );
 
+    await tester.tap(find.text('Faktur').first); // Round 5: E1
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Bulk Buyer'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Bulk order'), findsOneWidget); // header chip
-    expect(find.text('B-00007'), findsOneWidget);
+    expect(find.text('Released'), findsOneWidget); // Round 5: E1
+    expect(find.text('F-00007 · Bulk Buyer'), findsOneWidget); // Round 5: E1
     expect(find.text('15 Karton'), findsWidgets); // Ordered and Left
 
     await tester.tap(find.byKey(const ValueKey('give_bl1')));
@@ -420,6 +463,8 @@ void main() {
     );
 
     // The card is still listed.
+    await tester.tap(find.text('Faktur').first); // Round 5: E1
+    await tester.pumpAndSettle();
     expect(find.text('Bulk Buyer'), findsOneWidget);
 
     await tester.tap(find.text('Bulk Buyer'));

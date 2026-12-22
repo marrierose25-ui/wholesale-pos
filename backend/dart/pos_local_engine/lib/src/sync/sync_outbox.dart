@@ -46,6 +46,9 @@ class SyncOutbox {
     SyncEntities.bulkOrderTake: _LedgerOwner('bulk_order_takes', [
       'created_by',
     ]),
+    SyncEntities.bulkOrderReserve: _LedgerOwner('stock_operations', [
+      'created_by',
+    ]),
     SyncEntities.bulkOrderPayment: _LedgerOwner('bulk_order_payments', [
       'created_by',
     ]),

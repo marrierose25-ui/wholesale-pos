@@ -37,4 +37,17 @@ void main() {
     expect(rounds[1].isOpen, isTrue);
     expect(rounds[1].borrowed, 50);
   });
+
+  test('a void refund stays in the round as refunded (Round 5 A6)', () {
+    final rounds = buildCreditRounds([
+      CreditEvent(at: DateTime(2026, 12, 1), borrowed: 100),
+      CreditEvent(at: DateTime(2026, 12, 2), repaid: 100),
+      CreditEvent(at: DateTime(2026, 12, 3), refunded: 30),
+    ]);
+    expect(rounds.length, 1);
+    expect(rounds.single.isOpen, isTrue);
+    expect(rounds.single.borrowed, 100);
+    expect(rounds.single.repaid, 100);
+    expect(rounds.single.refunded, 30);
+  });
 }

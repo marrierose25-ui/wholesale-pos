@@ -230,7 +230,7 @@ void main() {
       expect(find.text('8 Aug 2026'), findsOneWidget);
       expect(find.text('7 Aug 2026'), findsOneWidget);
       // Register history lists each day with counts and its drawer balance.
-      expect(find.textContaining('1 sales'), findsWidgets);
+      expect(find.textContaining('1 sale'), findsWidgets); // Round 5: A11
       expect(find.text('Drawer end'), findsWidgets);
       expect(
         find.descendant(
@@ -245,13 +245,13 @@ void main() {
       // Sales tab (default): the day's sale in a shared history card, with
       // its item and quantity. The 4 KPIs frame the day's cash movement.
       expect(inDay('Sales 1'), findsOneWidget);
-      expect(inDay('Walk-in Customer'), findsOneWidget);
+      expect(inDay('Berari'), findsOneWidget);
       expect(inDay('Sugar 50kg'), findsOneWidget);
       expect(inDayContaining('1 bag'), findsWidgets);
       expect(inDayContaining('120.00'), findsWidgets);
       expect(inDay('Drawer start'), findsOneWidget);
-      expect(inDay('Cash in'), findsOneWidget);
-      expect(inDay('Cash out'), findsOneWidget);
+      expect(inDay('Money in'), findsOneWidget);
+      expect(inDay('Money out'), findsOneWidget);
       expect(inDay('Drawer end'), findsOneWidget);
       expect(inDay('Float top-up'), findsNothing);
       expect(inDay('Bank drop'), findsNothing);

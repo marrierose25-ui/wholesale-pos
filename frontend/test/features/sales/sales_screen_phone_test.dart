@@ -137,10 +137,10 @@ void main() {
       // Pick Walk-in customer (Round 4: no default).
       await tester.enterText(
         find.byKey(const Key('customer_search_field')),
-        'Walk-in',
+        'Berari',
       );
       await pumpFrames(5);
-      await tester.tap(find.text('Walk-in Customer').last);
+      await tester.tap(find.text('Berari').last);
       await pumpFrames(5);
 
       // Step 1 -> step 2.
