@@ -318,4 +318,42 @@ BEGIN
     RAISE EXCEPTION 'pos_sync_changed is open';
   END IF;
 END; $$;
+
+-- 5. Editing a sale keeps what its goods cost, also beside one of unknown cost.
+DO $$
+DECLARE
+  t uuid := gen_random_uuid();
+  lines jsonb := jsonb_build_array(
+    jsonb_build_object('id', 'k-li-1', 'product_id', 'k-a', 'stock_store_id', 'k-store',
+      'product_name_snapshot', 'A', 'unit_price_snapshot_minor_units', 1000, 'quantity_text', '2',
+      'billing_quantity_milliunits', 2000, 'unit_factor_milliunits', 1000, 'line_total_minor_units', 2000),
+    jsonb_build_object('id', 'k-li-2', 'product_id', 'k-b', 'stock_store_id', 'k-store',
+      'product_name_snapshot', 'B', 'unit_price_snapshot_minor_units', 1000, 'quantity_text', '1',
+      'billing_quantity_milliunits', 1000, 'unit_factor_milliunits', 1000, 'line_total_minor_units', 1000));
+BEGIN
+  INSERT INTO public.customers (id, name) VALUES (t, 'Costs');
+  INSERT INTO public.pos_users (id, customer_id, username, role, pw_salt, pw_hash, active, permissions)
+    VALUES ('k-owner', t, 'kowner', 'OWNER', '', '', true, '[]');
+  INSERT INTO public.shifts (id, customer_id, cashier_id, status, opening_cash_minor_units, device_id, opened_at)
+    VALUES ('k-shift', t, 'k-owner', 'OPEN', 0, 'k-device', now());
+  INSERT INTO public.stores (id, customer_id, name, pos_direct_deduction, created_at, updated_at)
+    VALUES ('k-store', t, 'Store', true, now(), now());
+  INSERT INTO public.pos_products (id, customer_id, name, code, unit, selling_price_minor_units, is_active, avg_cost_mm, created_at, updated_at)
+    VALUES ('k-a', t, 'A', 'KA', 'Carton', 1000, 1, 500000, now(), now()),
+           ('k-b', t, 'B', 'KB', 'Carton', 1000, 1, NULL, now(), now());
+  INSERT INTO public.store_inventory (id, customer_id, store_id, product_id, on_hand_milliunits, reorder_milliunits, created_at, updated_at)
+    VALUES ('k-s1', t, 'k-store', 'k-a', 100000, 0, now(), now()),
+           ('k-s2', t, 'k-store', 'k-b', 100000, 0, now(), now());
+  PERFORM public.pos_create_sale(t, 'k-owner', 'k-device', 'k-shift', 'K-1', lines, 'CASH', 0::bigint, 3000::bigint,
+    'X', 'k-sale', '[{"id":"k-p","method":"CASH","amount_minor_units":3000}]'::jsonb, NULL, false, NULL);
+  IF (SELECT unit_cost_mm FROM public.sale_items WHERE customer_id = t AND id = 'k-li-1') IS DISTINCT FROM 500000 THEN
+    RAISE EXCEPTION 'the sale has no cost to lose';
+  END IF;
+  PERFORM public.pos_sale_edit_apply_core(t, 'k-owner', jsonb_build_object('sale_id', 'k-sale',
+    'revision_id', 'k-r1', 'revision_no', 1, 'payments', '[{"method":"CASH","amount_minor_units":3000}]'::jsonb,
+    'lines', lines));
+  IF (SELECT unit_cost_mm FROM public.sale_items WHERE customer_id = t AND id = 'k-li-1') IS DISTINCT FROM 500000 THEN
+    RAISE EXCEPTION 'the edit lost the cost of the other goods';
+  END IF;
+END; $$;
 ROLLBACK;

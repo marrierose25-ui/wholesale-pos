@@ -472,7 +472,6 @@ jobs:
           --health-retries 10
     env:
       PGHOST: 127.0.0.1
-      PGPORT: "${{ job.services.postgres.ports[5432] }}"
       PGUSER: postgres
       PGPASSWORD: postgres
       SEED: ${{ matrix.seed }}
@@ -493,6 +492,10 @@ jobs:
         run: |
           curl -fsSL -o /tmp/postgrest.tar.xz https://github.com/PostgREST/postgrest/releases/download/v12.2.3/postgrest-v12.2.3-linux-static-x64.tar.xz
           tar -xJf /tmp/postgrest.tar.xz -C /tmp
-      - run: bash backend/supabase/scripts/replay_migrations.sh
+      - env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: bash backend/supabase/scripts/replay_migrations.sh
       - name: Play
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
         run: POSTGREST=/tmp/postgrest bash backend/supabase/tests/two_devices/run.sh

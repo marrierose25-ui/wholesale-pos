@@ -1683,6 +1683,12 @@ BEGIN
     '''notes'', NULLIF(v_line->>''notes'', ''''),',
     E'''notes'', COALESCE(NULLIF(v_line->>''notes'', ''''), (SELECT si.notes FROM public.sale_items si\n        WHERE si.customer_id = p_customer AND si.id = v_old_id)),');
 
+  -- One item of unknown cost emptied the whole list, and the edited sale lost
+  -- the cost of all its goods.
+  PERFORM pg_temp.change('public.pos_sale_edit_apply_base(uuid, text, jsonb)',
+    'to_jsonb(v_old_item->>''unit_cost_mm''));',
+    'COALESCE(to_jsonb(v_old_item->>''unit_cost_mm''), ''null''::jsonb));');
+
   -- Edited on a till while another asked for a void: the change happened, and
   -- the owner decides on the sale as it is now.
   PERFORM pg_temp.change('public.pos_sale_edit_apply_base(uuid, text, jsonb)',
