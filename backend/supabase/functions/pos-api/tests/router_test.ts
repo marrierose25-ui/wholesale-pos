@@ -1324,6 +1324,47 @@ Deno.test("a page opened by one tick gets every list that page reads", () => {
   }
 });
 
+Deno.test("the owner can give a worker every right there is", async () => {
+  const source = await Deno.readTextFile(
+    new URL(
+      "../../../../dart/pos_contracts/lib/src/repositories/feature_gate.dart",
+      import.meta.url,
+    ),
+  );
+  const list = source.match(/kFeatureOrder = \[([\s\S]*?)\];/)![1];
+  const all = [...list.matchAll(/^\s*'(\w+)',/gm)].map((m) => m[1]);
+  assert(all.length > 10);
+  const seed = baseSeed();
+  seed.pos_users.push(userRow({ id: CASHIER_ID, role: "CASHIER" }));
+  const db = createMockDb(seed);
+  const r = await ownerCall(db, "set_user_permissions", {
+    target_user_id: CASHIER_ID,
+    permissions: all,
+  });
+  assertEquals(r.status, 200);
+  assertEquals(db.table("pos_users")[1].permissions, all);
+});
+
+Deno.test("a city goes when its only customer is deleted", async () => {
+  const seed = baseSeed();
+  seed.pos_customers = [{ id: "c-1", customer_id: CID, deleted_at: null }];
+  seed.faktur_cities = [{ id: "ct", customer_id: CID, deleted_at: null }];
+  seed.bulk_customers = [{
+    id: "b",
+    customer_id: CID,
+    pos_customer_id: "c-1",
+    city_id: "ct",
+    deleted_at: null,
+  }];
+  const db = createMockDb(seed);
+  const held = await ownerCall(db, "delete_faktur_city", { city_id: "ct" });
+  assertEquals(held.status, 400);
+  db.table("pos_customers")[0].deleted_at = "2026-12-26T00:00:00Z";
+  const gone = await ownerCall(db, "delete_faktur_city", { city_id: "ct" });
+  assertEquals(gone.status, 200);
+  assert(db.table("faktur_cities")[0].deleted_at);
+});
+
 Deno.test("a press sent again after a lost answer runs once", async () => {
   let answer: unknown = null;
   let runs = 0;

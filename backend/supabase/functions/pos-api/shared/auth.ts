@@ -26,72 +26,6 @@ const ACTOR_GRANT_TTL_SECONDS = 30 * 24 * 3600;
 const OWNER = "OWNER";
 const CASHIER = "CASHIER";
 
-const FEATURE_KEYS = new Set([
-  "dashboard",
-  "pos",
-  "register",
-  "warehouse",
-  "warehouse_fill",
-  "history",
-  "reports",
-  "users",
-  "audit",
-  "register_history",
-]);
-
-const OWNER_ONLY = new Set([
-  "void_sale",
-  "approve_void",
-  "reject_void",
-  "list_void_requests",
-  "reset_password",
-  "set_user_active",
-  "create_user",
-  "set_user_permissions",
-  "set_user_phone",
-  "delete_user",
-  "list_devices",
-  "deactivate_device",
-  "reactivate_device",
-]);
-
-const ACTION_FEATURES: Record<string, string[]> = {
-  dashboard_summary: ["dashboard"],
-  revenue_trend: ["dashboard"],
-  list_products: ["pos"],
-  save_product: ["pos"],
-  update_product: ["pos"],
-  deactivate_product: ["pos"],
-  reactivate_product: ["pos"],
-  next_receipt_number: ["pos"],
-  insert_sale: ["pos"],
-  get_sale: ["pos"],
-  get_shift: ["register", "pos"],
-  ensure_shift: ["register", "pos"],
-  register_snapshot: ["register"],
-  open_shift: ["register"],
-  close_shift: ["register"],
-  add_cash_movement: ["register"],
-  shift_summary: ["register"],
-  list_picklists: ["warehouse", "warehouse_fill"],
-  get_picklist_items: ["warehouse", "warehouse_fill"],
-  create_picklist: ["warehouse"],
-  update_picklist_items: ["warehouse"],
-  update_picklist_item: ["warehouse", "warehouse_fill"],
-  delete_picklist_item: ["warehouse", "warehouse_fill"],
-  delete_picklist: ["warehouse", "warehouse_fill"],
-  get_customers: ["warehouse"],
-  add_customer: ["warehouse"],
-  toggle_picklist_item: ["warehouse", "warehouse_fill"],
-  search_sales: ["history", "register_history"],
-  request_void: ["pos", "history", "register_history"],
-  report_summary: ["reports"],
-  list_users: ["users"],
-  list_audit: ["audit"],
-  shift_history: ["register_history"],
-  list_cash_movements: ["register_history"],
-};
-
 // --- Durable login throttle (audit #14, Request 2) -------------------------
 // The old limiter was an in-memory Map: every cold start (and every extra
 // function instance) reset it, so it never actually bounded a distributed
@@ -1165,7 +1099,6 @@ async function changePassword(db: any, ctx: Ctx, body: any): Promise<Response> {
 }
 
 export {
-  ACTION_FEATURES,
   b64,
   b64u,
   b64uStr,
@@ -1177,7 +1110,6 @@ export {
   demoVersionMarked,
   derive,
   ensureDemoUser,
-  FEATURE_KEYS,
   hashPassword,
   hasUsers,
   hmac,
@@ -1189,7 +1121,6 @@ export {
   markDemoVersion,
   normalizePhone,
   OWNER,
-  OWNER_ONLY,
   ownerVoidSession,
   PBKDF2_ITERATIONS,
   PBKDF2_SUPPORTED_ITERATIONS,

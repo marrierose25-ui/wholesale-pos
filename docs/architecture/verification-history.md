@@ -1,5 +1,29 @@
 # Verification History — Wholesale POS
 
+## Owner walk-through of the Windows demo — 2026-12-26
+
+**Change:** every owner page and action was played by hand in the demo built
+from `b8336a5`. Fixed: a worker's rights for Purchased, Salesman, Inventory,
+ቀሪ እቃ, Faktur and give goods were dropped on Save (device and server lists had
+fallen behind); the faktur Discount switch and search by code on a device; an
+empty store and a city of deleted customers could not be deleted; the Changes
+tab of an edited purchase; a faktur opened from a history said its store was
+off; titles kept their old colour after switching dark mode; hidden password
+errors in Add New User. Server part: `pos-api` and migration
+`20270124000000_salesman.sql` (**UNAPPLIED** anywhere live).
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Static analysis | `flutter analyze --fatal-infos` | No issues found |
+| Flutter suite | `flutter test`, in parts; the parts touched later run again | 0 failed |
+| Each of the 17 rights alone | every page and its first-level buttons, SQLite | all open, no refusals |
+| Deno | `deno fmt --check`, `test` on pos-api and sync | clean, **171 passed, 0 failed** |
+| SQL suites | `run_sql_suites.sh` | **37 passed, 0 failed** |
+| Busy shop | `SEED=901` and `902`, 200 steps | 0 differences |
+
+**Not verified:** a worker's own login on the PC, a real tablet, a printer, a
+live server.
+
 ## Busy shop test: random mixes of phones, PCs and web — 2026-12-25
 
 **Change:** `frontend/test/integration/busy_shop_local_test.dart` plays one

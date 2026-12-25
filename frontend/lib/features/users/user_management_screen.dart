@@ -568,7 +568,6 @@ class _FeatureToggle extends StatelessWidget {
             Switch(
               value: value,
               onChanged: enabled ? onChanged : null,
-              activeThumbColor: AppDesign.accent,
             ),
           ],
         ),
@@ -657,6 +656,8 @@ class _AddUserDialogState extends State<_AddUserDialog> {
         width: 360,
         height: 480,
         child: SingleChildScrollView(
+          // Room for the first box's floating label.
+          padding: const EdgeInsets.only(top: 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -686,6 +687,13 @@ class _AddUserDialogState extends State<_AddUserDialog> {
                   labelText: 'Confirm Password',
                 ),
               ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _error!,
+                  style: const TextStyle(color: AppTheme.danger, fontSize: 13),
+                ),
+              ],
               const SizedBox(height: 8),
               CheckboxListTile(
                 dense: true,
@@ -721,13 +729,6 @@ class _AddUserDialogState extends State<_AddUserDialog> {
                     style: TextStyle(color: AppDesign.textLo, fontSize: 12),
                   ),
                 ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  style: const TextStyle(color: AppTheme.danger, fontSize: 13),
-                ),
-              ],
             ],
           ),
         ),

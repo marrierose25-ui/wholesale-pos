@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_design.dart';
@@ -87,14 +88,22 @@ Future<void> showMoreMenu(BuildContext context, List<MoreMenuItem> items) {
   final completer = Completer<void>();
   late final OverlayEntry entry;
   LocalHistoryEntry? back;
+  late final KeyEventCallback onEscape;
   // False when it was closed already: a second quick tap does nothing.
   bool close() {
     if (completer.isCompleted) return false;
     completer.complete();
+    HardwareKeyboard.instance.removeHandler(onEscape);
     entry.remove();
     back?.remove();
     return true;
   }
+
+  onEscape = (event) =>
+      event is KeyDownEvent &&
+      event.logicalKey == LogicalKeyboardKey.escape &&
+      close();
+  HardwareKeyboard.instance.addHandler(onEscape);
 
   // Back closes the menu first, not the page below it.
   final route = ModalRoute.of(context);

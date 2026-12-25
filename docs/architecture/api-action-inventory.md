@@ -134,7 +134,7 @@ All authenticated actions require a valid JWT in `Authorization: Bearer <token>`
 | Action | Signature | Description |
 | -------- | ----------- | ------------- |
 | `list_sellable_stores` | `(db, ctx) → Response` | List live tenant stores explicitly marked `pos_direct_deduction`. Requires `pos`; returns only id and name. |
-| `search_pos_products` | `(db, ctx, body) → Response` | Search active products associated with one eligible store and return that store's on-hand milliunits. Requires `pos`; purchase price is not selected or returned. |
+| `search_pos_products` | `(db, ctx, body) → Response` | Search active products (by name or code) associated with one eligible store and return that store's on-hand milliunits. Requires `pos`; purchase price is not selected or returned. |
 | `set_store_pos_deduction` | `(db, ctx, body) → Response` | Explicitly enable or disable ordinary direct deduction for a live store. Requires `inventory`; audit: `STORE_POS_DEDUCTION_UPDATED`. |
 
 | `list_inventory_conflicts` | `(db, ctx, body) → Response` | Owner-only list of persisted stock conflicts and their durable movement ids. |

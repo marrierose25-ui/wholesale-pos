@@ -32,6 +32,17 @@ class AppDesign {
   static void setMode(Brightness brightness) =>
       _p = brightness == Brightness.light ? _lightPalette : _darkPalette;
 
+  /// Rebuilds everything under [context]. The colours are not inherited, so
+  /// after a switch of light and dark a const widget kept its old ones.
+  static void rebuildAll(BuildContext context) {
+    void visit(Element element) {
+      element.markNeedsBuild();
+      element.visitChildren(visit);
+    }
+
+    (context as Element).visitChildren(visit);
+  }
+
   // ---- Theme-aware surfaces + text -------------------------------------
   static Color get bg => _p.bg;
   static Color get bgElevated => _p.bgElevated;
@@ -489,7 +500,7 @@ const AppPalette _darkPalette = AppPalette(
 
 const AppPalette _lightPalette = AppPalette(
   brightness: Brightness.light,
-  bg: Color(0xFFFAFAFA), // Linear/Vercel light canvas
+  bg: Color(0xFFF4F6F8), // the same as screenBg: one page, one colour
   bgElevated: Color(0xFFFFFFFF),
   card: Color(0xFFFFFFFF),
   cardSoft: Color(0xFFF3F4F6),

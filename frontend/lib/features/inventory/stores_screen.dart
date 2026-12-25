@@ -213,11 +213,11 @@ class StoresScreenState extends State<StoresScreen> {
   /// deletion rule matches the repository's check.
   bool _hasNonZeroStock(_StoresData data, String storeId) {
     for (final item in data.items) {
-      final stock = item.stocks.firstWhere(
-        (s) => s.storeId == storeId,
-        orElse: () => item.stocks.first,
-      );
-      if (stock.onHandMilliunits != 0) return true;
+      if (item.stocks.any(
+        (s) => s.storeId == storeId && s.onHandMilliunits != 0,
+      )) {
+        return true;
+      }
     }
     return false;
   }

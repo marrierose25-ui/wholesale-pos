@@ -1678,6 +1678,12 @@ BEGIN
     '  UPDATE public.store_inventory SET deleted_at = now(), updated_at = now()\n'
     '  WHERE customer_id = p_customer AND store_id = p_store_id AND deleted_at IS NULL;\n');
 
+  -- A city whose only customers are deleted can go too.
+  PERFORM pg_temp.change(base,
+    E'SELECT 1 FROM public.bulk_customers\n          WHERE customer_id = p_customer AND city_id = rec.entity_id\n            AND deleted_at IS NULL) THEN',
+    E'SELECT 1 FROM public.bulk_customers b\n          JOIN public.pos_customers c\n            ON c.customer_id = b.customer_id AND c.id = b.pos_customer_id\n'
+    '          WHERE b.customer_id = p_customer AND b.city_id = rec.entity_id\n            AND b.deleted_at IS NULL AND c.deleted_at IS NULL) THEN');
+
   -- What was written on a line, such as where a gift went, stays.
   PERFORM pg_temp.change('public.pos_sale_edit_apply_base(uuid, text, jsonb)',
     '''notes'', NULLIF(v_line->>''notes'', ''''),',

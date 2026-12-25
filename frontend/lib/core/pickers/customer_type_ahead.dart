@@ -71,11 +71,9 @@ class CustomerTypeAhead extends StatefulWidget {
 }
 
 class _CustomerTypeAheadState extends State<CustomerTypeAhead> {
-  static final PosCustomer _newSentinel = PosCustomer(
-    id: '',
-    name: '',
-    createdAt: DateTime.utc(1970),
-  );
+  /// The "+ New customer" option; its name is what was typed so far.
+  static PosCustomer _newOption(String typed) =>
+      PosCustomer(id: '', name: typed, createdAt: DateTime.utc(1970));
 
   bool _editing = false;
 
@@ -99,7 +97,11 @@ class _CustomerTypeAheadState extends State<CustomerTypeAhead> {
     if (customer.id.isEmpty) {
       final credit = widget.credit;
       if (credit == null) return;
-      final created = await createPosCustomer(context, credit);
+      final created = await createPosCustomer(
+        context,
+        credit,
+        name: customer.name.trim(),
+      );
       if (created == null || !mounted) return;
       widget.onCreated?.call(created);
       widget.onChanged(created);
@@ -180,7 +182,7 @@ class _CustomerTypeAheadState extends State<CustomerTypeAhead> {
               .where((c) => customerMatches(c, value.text))
               .take(30)
               .toList();
-          return [...matches, if (widget.credit != null) _newSentinel];
+          return [...matches, if (widget.credit != null) _newOption(value.text)];
         },
         onSelected: _picked,
         fieldViewBuilder: (context, controller, focusNode, onSubmit) =>
@@ -379,9 +381,10 @@ class _Avatar extends StatelessWidget {
 /// or the save failed (the ✗ card already showed the reason).
 Future<PosCustomer?> createPosCustomer(
   BuildContext context,
-  CreditRepository credit,
-) async {
-  final name = TextEditingController();
+  CreditRepository credit, {
+  String name = '',
+}) async {
+  final nameField = TextEditingController(text: name);
   final phone = TextEditingController();
   final ok = await showDialog<bool>(
     context: context,
@@ -409,7 +412,7 @@ Future<PosCustomer?> createPosCustomer(
             children: [
               const KitLabel('Name'),
               KitTextField(
-                controller: name,
+                controller: nameField,
                 autofocus: true,
                 onChanged: (_) => setLocal(() {}),
               ),
@@ -426,7 +429,7 @@ Future<PosCustomer?> createPosCustomer(
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: AppDesign.primary),
-            onPressed: name.text.trim().isEmpty
+            onPressed: nameField.text.trim().isEmpty
                 ? null
                 : () => Navigator.of(dialogContext).pop(true),
             child: const Text('Save customer'),
@@ -435,7 +438,7 @@ Future<PosCustomer?> createPosCustomer(
       ),
     ),
   );
-  final nameText = name.text.trim();
+  final nameText = nameField.text.trim();
   final phoneText = phone.text.trim();
   if (ok != true || !context.mounted) return null;
   final id = const Uuid().v4();

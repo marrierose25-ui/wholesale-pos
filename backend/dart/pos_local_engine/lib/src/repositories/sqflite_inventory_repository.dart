@@ -70,21 +70,22 @@ class SqfliteInventoryRepository
     final rows = await _db.rawQuery(
       '''
       SELECT p.id, p.name, p.code, p.category, p.unit, p.pack_units_json,
-             p.selling_price_minor_units, p.workers_price_minor_units,
-             p.is_active,
+             p.selling_price_minor_units, p.discount_price_minor_units,
+             p.workers_price_minor_units, p.is_active,
              p.created_at, p.updated_at,
              si.on_hand_milliunits, s.name AS store_name
       FROM store_inventory si
       JOIN stores s ON s.id = si.store_id
       JOIN products p ON p.id = si.product_id
-      WHERE s.id = ?
+      WHERE s.id = ?1
         AND s.deleted_at IS NULL
         AND s.pos_direct_deduction = 1
         AND si.deleted_at IS NULL
         AND p.is_active = 1
-        AND instr(lower(p.name), lower(?)) > 0
+        AND (instr(lower(p.name), lower(?2)) > 0
+          OR instr(lower(p.code), lower(?2)) > 0)
       ORDER BY p.name COLLATE NOCASE ASC
-      LIMIT ?
+      LIMIT ?3
       ''',
       [storeId, query.trim(), boundedLimit],
     );

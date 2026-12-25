@@ -396,6 +396,10 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   int get _itemsTotal => _lines.fold<int>(0, (s, e) => s + e.lineTotalMinor);
+  int get _grandTotal =>
+      _itemsTotal +
+      _workersTotal +
+      (MoneyUtils.stringToMinorUnits(_front.text) ?? 0);
 
   int get _workersTotal =>
       _lines.fold<int>(0, (s, e) => s + e.workersTotalMinor);
@@ -530,7 +534,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           title: 'Faktur ${fresh.numberLabel} created',
           detail:
               '${_customer?.name ?? ''} · '
-              '${MoneyUtils.formatBr(_itemsTotal + _workersTotal)}',
+              '${MoneyUtils.formatBr(_grandTotal)}',
         );
       } catch (e) {
         if (!mounted) return;
@@ -548,7 +552,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         title: 'Changes saved',
         detail:
             '${_customer?.name ?? ''} · '
-            '${MoneyUtils.formatBr(_itemsTotal + _workersTotal)}',
+            '${MoneyUtils.formatBr(_grandTotal)}',
       );
       if (mounted) await _reload();
     }
@@ -1023,7 +1027,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final problem = _saveProblem;
     final canSave = editable && problem == null && (order == null || _dirty);
     final saveLabel = order == null ? 'Create faktur' : 'Save changes';
-    final grand = _itemsTotal + _workersTotal + (MoneyUtils.stringToMinorUnits(_front.text) ?? 0);
+    final grand = _grandTotal;
     return EditorLayout(
       main: [
         _topCard(editable),
@@ -1678,6 +1682,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final totals = order?.totals;
     final front = MoneyUtils.stringToMinorUnits(_front.text) ?? 0;
     final grand = items + workers + front;
+    final left = totals == null || !_dirty
+        ? totals?.balance ?? 0
+        : grand - totals.paid;
     return KitCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1730,9 +1737,9 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             SummaryRow('Paid', formatMoney(totals.paid)),
             SummaryRow(
               'Left to pay',
-              formatMoney(totals.balance < 0 ? 0 : totals.balance),
+              formatMoney(left < 0 ? 0 : left),
               bold: true,
-              tone: totals.balance > 0
+              tone: left > 0
                   ? SummaryTone.amber
                   : SummaryTone.normal,
             ),

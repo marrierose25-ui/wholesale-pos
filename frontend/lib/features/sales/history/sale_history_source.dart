@@ -200,6 +200,12 @@ class SaleHistorySource implements HistorySource {
             qtyText: '',
             amountMinor: o.workersTotal,
           ),
+        if (o.frontBalance > 0)
+          HistoryLine(
+            label: 'የፊት ቀሪ',
+            qtyText: '',
+            amountMinor: o.frontBalance,
+          ),
       ],
       chips: [
         const StatusChipData('Faktur', tone: StatusTone.blue),
@@ -359,6 +365,7 @@ class SaleHistorySource implements HistorySource {
           builder: (_) => BulkOrderEditorScreen(
             repository: deps.bulkOrders!,
             creditRepository: deps.credit,
+            posInventory: deps.inventory,
             currentUser: deps.currentUser,
             order: order,
           ),

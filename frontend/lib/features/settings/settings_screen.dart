@@ -685,6 +685,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'Waiting for you and data',
           Column(
             children: [
+              // A build without cloud can never send them: no row there.
+              if (const bool.hasEnvironment('WHOLESALE_POS_API_URL') ||
+                  _pendingStoreCorrupt) ...[
               // Stage 4.1.4: persistent owner recovery for voids
               // recorded offline. Owner-gated by the enclosing
               // `_isOwner` block; the server re-verifies anyway.
@@ -726,6 +729,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : null,
               ),
               const Divider(height: 1, indent: 56),
+              ],
               if (widget.driveBackup != null) ...[
                 DriveBackupTile(
                   backup: widget.driveBackup!,

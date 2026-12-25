@@ -5,6 +5,7 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/core/printing/templates/day_report_print.dart';
 import 'package:wholesale_pos_app/core/history/history.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/audit/audit_log_screen.dart';
 import 'package:wholesale_pos_app/features/auth/login_screen.dart';
 import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
@@ -159,6 +160,50 @@ void main() {
       ),
     );
     expect(find.text('Main Store'), findsOneWidget);
+  });
+
+  testWidgets('an empty store can be deleted while another holds stock', (
+    tester,
+  ) async {
+    final repo = SqfliteInventoryRepository(db);
+    await tester.runAsync(() async {
+      await repo.createStore('Empty Store');
+      await repo.createProductWithStock(
+        product: Product(
+          id: '',
+          name: 'Sugar',
+          unit: 'kg',
+          code: '',
+          sellingPriceMinorUnits: 100,
+          createdAt: day,
+          updatedAt: day,
+        ),
+        storeId: 'store-1',
+        onHandMilliunits: 5000,
+        reorderMilliunits: 0,
+      );
+    });
+    await pump(
+      tester,
+      StoresScreen(
+        repository: repo,
+        currentUserId: owner.id,
+        canManagePosDeduction: true,
+      ),
+    );
+    final empty = find.ancestor(
+      of: find.text('Empty Store'),
+      matching: find.byWidgetPredicate(
+        (w) => w.key.toString().contains('store_card_'),
+      ),
+    );
+    await tester.tap(
+      find.descendant(of: empty, matching: find.byType(MoreMenu)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
   });
 
   testWidgets('customers screen renders its search field', (tester) async {

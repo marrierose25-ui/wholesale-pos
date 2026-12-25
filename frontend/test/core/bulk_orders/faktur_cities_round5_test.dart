@@ -109,6 +109,13 @@ void main() {
     expect((await bulk.listBulkCustomers()).single.cityId, harar.id);
     await bulk.deleteCity(jigjiga.id, userId: 'owner-1');
     expect((await bulk.listCities()).single.name, 'Harar');
+
+    // A deleted customer cannot be moved, so it does not hold the city.
+    await db.update('pos_customers', {
+      'deleted_at': DateTime.now().toIso8601String(),
+    }, where: "id = 'c-1'");
+    await bulk.deleteCity(harar.id, userId: 'owner-1');
+    expect(await bulk.listCities(), isEmpty);
   });
 
   test('addBulkCustomer refuses walk-in and unknown cities', () async {

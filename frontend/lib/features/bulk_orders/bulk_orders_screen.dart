@@ -537,6 +537,8 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
                         source: _ArchivedFakturSource(
                           widget.repository,
                           widget.currentUser,
+                          widget.creditRepository,
+                          widget.posInventory,
                         ),
                       ),
                     ),
@@ -569,7 +571,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
               runSpacing: 4,
               children: [
                 Text(
-                  '${plural(visibleCities.length, 'city', 'cities')} · '
+                  '${plural(visibleCities.where((c) => c.$1 != null).length, 'city', 'cities')} · '
                   '${plural(customerCount, 'customer')}',
                   style: TextStyle(
                     color: AppDesign.textMuted,
@@ -1039,6 +1041,8 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                         source: _ArchivedFakturSource(
                           widget.repository,
                           widget.currentUser,
+                          widget.creditRepository,
+                          widget.posInventory,
                           null,
                           _customers.map((c) => c.customer.id).toSet(),
                         ),
@@ -1391,6 +1395,8 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
         source: _ArchivedFakturSource(
           widget.repository,
           widget.currentUser,
+          widget.creditRepository,
+          widget.posInventory,
           widget.customer.id,
         ),
       ),
@@ -1517,9 +1523,12 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
 class _ArchivedFakturSource implements HistorySource {
   final BulkOrderRepository repository;
   final User user;
+  final CreditRepository? credit;
+  final PosInventoryRepository? inventory;
   final String? customerId;
   final Set<String>? customerIds;
-  _ArchivedFakturSource(this.repository, this.user, [this.customerId, this.customerIds]);
+  _ArchivedFakturSource(this.repository, this.user, this.credit, this.inventory,
+      [this.customerId, this.customerIds]);
   @override
   List<HistoryFilter> get filters => const [];
   @override
@@ -1541,6 +1550,7 @@ class _ArchivedFakturSource implements HistorySource {
     if (!context.mounted) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => BulkOrderEditorScreen(
       repository: repository, currentUser: user, order: o,
+      creditRepository: credit, posInventory: inventory,
     )));
   }
 }
@@ -1662,7 +1672,7 @@ Future<bool?> showFakturPayDialog({
             ),
             if (!full)
               SummaryRow(
-                'Off what remains',
+                'Left after this',
                 due - paying < 0 ? '—' : formatMoney(due - paying),
                 tone: SummaryTone.amber,
               ),

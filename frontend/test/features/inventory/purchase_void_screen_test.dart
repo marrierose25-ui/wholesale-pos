@@ -159,6 +159,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the Changes of an edited purchase show on a wide screen', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await purchases.editPurchase(
+        purchaseId: bought.id,
+        expectedEditCount: 0,
+        userId: 'Aymeni',
+        lines: const [
+          DirectPurchaseLineInput(
+            productId: 'p1',
+            quantityMilliunits: 70000,
+            unitCostMinorUnits: 110000,
+          ),
+        ],
+      );
+      await openPurchase(tester, owner);
+      await tester.tap(find.textContaining('DP-3F2A91C0'));
+      await settle(tester);
+      tester.view.physicalSize = const Size(1400, 800);
+      await settle(tester);
+      await tester.tap(find.text('Changes'));
+      await settle(tester);
+      expect(find.textContaining('→'), findsWidgets);
+    });
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('sold goods: the owner sees the sales in the way', (
     tester,
   ) async {

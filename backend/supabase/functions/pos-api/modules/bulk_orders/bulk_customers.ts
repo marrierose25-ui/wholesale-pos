@@ -229,13 +229,20 @@ export async function deleteFakturCity(
   const cityId = str(body?.city_id);
   if (!cityId) return json({ ok: false, error: "City id required." }, 400);
   const { data: used, error: uErr } = await db
-    .from("bulk_customers").select("id")
+    .from("bulk_customers").select("pos_customer_id")
     .eq("customer_id", ctx.customerId)
     .eq("city_id", cityId)
+    .is("deleted_at", null);
+  if (uErr) return rpcFailure(uErr.message);
+  // A deleted customer keeps its place on the list, but nobody can move it.
+  const { data: live, error: lErr } = await db
+    .from("pos_customers").select("id")
+    .eq("customer_id", ctx.customerId)
+    .in("id", (used ?? []).map((b: any) => b.pos_customer_id))
     .is("deleted_at", null)
     .limit(1);
-  if (uErr) return rpcFailure(uErr.message);
-  if ((used ?? []).length > 0) {
+  if (lErr) return rpcFailure(lErr.message);
+  if ((live ?? []).length > 0) {
     return json({ ok: false, error: "Move this city's customers first." }, 400);
   }
   const now = nowIso();

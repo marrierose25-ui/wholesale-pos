@@ -258,6 +258,16 @@ Deno.test("POS-only lookup is store-scoped and hides purchase price", async () =
   assertEquals("bought_price_minor_units" in match.product, false);
 });
 
+Deno.test("POS lookup finds an item by its code", async () => {
+  const seed = baseSeed();
+  seed.pos_products.find((p: Row) => p.id === "sugar")!.code = "SKU-7";
+  const result = await call(createMockDb(seed), "search_pos_products", {
+    store_id: "direct",
+    query: "sku-7",
+  });
+  assertEquals(result.json.matches.map((m: any) => m.product.id), ["sugar"]);
+});
+
 Deno.test("POS lookup refuses warehouse and other-tenant stores", async () => {
   const db = createMockDb(baseSeed());
   for (const storeId of ["warehouse", "other", "missing"]) {

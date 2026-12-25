@@ -1025,12 +1025,13 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   Future<void> deleteCity(String cityId, {required String userId}) async {
     await _db.transaction((txn) async {
       await _requireOwner(txn, userId);
-      final used = await txn.query(
-        'bulk_customers',
-        columns: ['id'],
-        where: 'city_id = ? AND deleted_at IS NULL',
-        whereArgs: [cityId],
-        limit: 1,
+      // A deleted customer keeps its place on the list, but nobody can move it.
+      final used = await txn.rawQuery(
+        'SELECT 1 FROM bulk_customers bc '
+        'JOIN pos_customers c ON c.id = bc.customer_id '
+        'WHERE bc.city_id = ? AND bc.deleted_at IS NULL '
+        'AND c.deleted_at IS NULL LIMIT 1',
+        [cityId],
       );
       if (used.isNotEmpty) {
         throw Exception("Move this city's customers first.");

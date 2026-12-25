@@ -28,7 +28,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
 | `list_sellable_stores` | POST | POS | Live stores explicitly enabled for direct POS deduction |
-| `search_pos_products` | POST | POS | Active products and on-hand stock for one eligible store; excludes purchase prices |
+| `search_pos_products` | POST | POS | Active products (by name or code) and on-hand stock for one eligible store; excludes purchase prices |
 | `list_stores` | POST | INVENTORY | Manageable tenant stores |
 | `create_store` | POST | INVENTORY | Create a store |
 | `set_store_pos_deduction` | POST | INVENTORY | Explicitly classify a store for ordinary direct POS deduction |

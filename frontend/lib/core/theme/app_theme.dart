@@ -23,7 +23,7 @@ class AppTheme {
   static const Color _darkTextLo = Color(0xFF9AA6BF);
 
   // ---- Fixed light surfaces. --------------------------------------------
-  static const Color _lightBg = Color(0xFFFAFAFA);
+  static const Color _lightBg = Color(0xFFF4F6F8);
   static const Color _lightCard = Color(0xFFFFFFFF);
   static const Color _lightInput = Color(0xFFF3F4F6);
   static const Color _lightStroke = Color(0x14E5E7EB);

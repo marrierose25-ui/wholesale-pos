@@ -344,6 +344,26 @@ void main() {
         'Almaz',
       );
       await pumpFrames(tester, 10);
+      // "+ New customer" starts with the name already typed.
+      await tester.tap(find.text('+ New customer').last);
+      await pumpFrames(tester, 5);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Almaz'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel').last);
+      await pumpFrames(tester, 5);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(CustomerTypeAhead),
+          matching: find.byType(TextField),
+        ),
+        'Almaz',
+      );
+      await pumpFrames(tester, 10);
       await tester.tap(find.text('Almaz Trading').last);
       await pumpFrames(tester, 5);
       await tenderAndPost(

@@ -530,8 +530,9 @@ class _ChangesTabState extends State<_ChangesTab> {
             ),
           );
         }
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        // The page around the tabs scrolls; a list in here has no height.
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final rev in revisions) ...[
               KitCard(
@@ -606,7 +607,7 @@ class _ChangesTabState extends State<_ChangesTab> {
             entry.value.where((l) => oldLines.contains(l)).isEmpty)
           '${entry.key}: '
           '${entry.value.any((l) => oldLines.contains(l)) ? '${qty(entry.value.firstWhere((l) => oldLines.contains(l)))} · ${cost(entry.value.firstWhere((l) => oldLines.contains(l)))}' : '—'}'
-          ' -> '
+          ' → '
           '${entry.value.any((l) => newLines.contains(l)) ? '${qty(entry.value.firstWhere((l) => newLines.contains(l)))} · ${cost(entry.value.firstWhere((l) => newLines.contains(l)))}' : '—'}',
     ];
   }

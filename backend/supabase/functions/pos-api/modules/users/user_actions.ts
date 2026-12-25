@@ -2,13 +2,13 @@ import type { Ctx } from "../../shared/types.ts";
 import { audit, json, str, userStamp } from "../../shared/helpers.ts";
 import {
   CASHIER,
-  FEATURE_KEYS,
   hashPassword,
   normalizePhone,
   OWNER,
   PHONE_INVALID,
   revokeActorGrants,
 } from "../../shared/auth.ts";
+import { FEATURE_KEYS } from "../../shared/authorization.ts";
 
 // userStamp is used across user mutations — mirroring the sync gateway paging requirement
 export { userStamp };

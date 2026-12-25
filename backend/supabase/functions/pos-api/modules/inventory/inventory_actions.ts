@@ -45,7 +45,8 @@ export async function listSellableStores(db: any, ctx: Ctx, _body: any) {
 export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
   const storeId = str(body.store_id);
   if (!storeId) return json({ ok: false, error: "Missing store id." }, 400);
-  const query = str(body.query).slice(0, 100);
+  // "_" matches any one character: a name with a comma or bracket still hits.
+  const query = str(body.query).slice(0, 100).trim().replace(/[%,()"\\]/g, "_");
   const requestedLimit = Number(body.limit);
   const limit = Number.isInteger(requestedLimit)
     ? Math.min(50, Math.max(1, requestedLimit))
@@ -87,7 +88,11 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
     .in("id", productIds)
     .order("name", { ascending: true })
     .limit(limit);
-  if (query) productQuery = productQuery.ilike("name", `%${query}%`);
+  if (query) {
+    productQuery = productQuery.or(
+      `name.ilike.%${query}%,code.ilike.%${query}%`,
+    );
+  }
   const { data: products, error: productError } = await productQuery;
   if (productError) throw new Error(productError.message);
   const rows = products ?? [];

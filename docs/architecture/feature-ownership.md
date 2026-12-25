@@ -167,6 +167,12 @@ buttons), `phone_line.dart` (cart line with its sheet) and `phone_band.dart`
 | `save_shop_profile` | **OWNER_ONLY** | Printed shop header save (F3) | pos-api + SQL |
 | `shift_history`, `list_cash_movements` | `register_history` | Shift history / Cash movements | pos-api |
 
+**One list of rights per side.** `kFeatures` (frontend) and `kFeatureOrder`
+(`pos_contracts`, what a PC or phone saves) must be equal; `FEATURE_KEYS` in
+`authorization.ts` is the server's only list. A right missing from one of them
+is dropped without a word when the owner presses Save, so
+`features_test.dart` and `router_test.ts` compare them.
+
 **Reads that come with a page (2026-12-25).** The apps read every list from
 the device, so a page opened by one tick shows all of it. The browser asks the
 server, which refused some of these lists, and the page then showed zeros.

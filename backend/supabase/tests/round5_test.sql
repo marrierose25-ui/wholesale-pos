@@ -394,6 +394,31 @@ BEGIN
         AND entity_id = 'r5-city-1')
     AND (SELECT deleted_at IS NOT NULL FROM public.faktur_cities
           WHERE customer_id = tenant AND id = 'r5-city-1'));
+
+  -- A deleted customer still on the list does not hold the city.
+  INSERT INTO public.pos_customers (customer_id, id, name, deleted_at)
+  VALUES (tenant, 'r5-gone', 'R5 Gone', v_now);
+  INSERT INTO public.faktur_cities
+    (customer_id, id, name, created_by, created_at, updated_at)
+  VALUES (tenant, 'r5-city-gone', 'Goneville', 'r5-owner', v_now, v_now);
+  INSERT INTO public.bulk_customers
+    (customer_id, id, pos_customer_id, added_by, city_id,
+     created_at, updated_at)
+  VALUES (tenant, 'bc-r5-gone', 'r5-gone', 'r5-owner', 'r5-city-gone',
+    v_now, v_now);
+  INSERT INTO public.sync_mirror
+    (customer_id, entity_type, entity_id, operation, device_id, payload,
+     actor_grant_hash, apply_status)
+  VALUES (tenant, 'faktur_city', 'r5-city-gone', 'UPSERT', 'fp-r5a',
+    jsonb_build_object('faktur_city', jsonb_build_object(
+      'id', 'r5-city-gone', 'name', 'Goneville', 'created_by', 'r5-owner',
+      'created_at', v_now, 'updated_at', v_now + interval '1 hour',
+      'deleted_at', v_now + interval '1 hour')),
+    public.pos_actor_grant_hash(owner_grant), 'PENDING');
+  PERFORM public.pos_sync_apply(tenant, 500, 'fp-r5a');
+  PERFORM pg_temp.expect_true('C3 city of a deleted customer can go',
+    (SELECT deleted_at IS NOT NULL FROM public.faktur_cities
+      WHERE customer_id = tenant AND id = 'r5-city-gone'));
 END $$;
 
 -- ========================================================== C4 CREATE/STOCK ==

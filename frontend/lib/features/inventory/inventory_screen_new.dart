@@ -117,7 +117,10 @@ class InventoryScreenState extends State<InventoryScreen>
   }
 
   /// Public refresh seam used by the shared shell after local writes and sync pulls.
-  Future<void> refresh({bool silent = false}) => _loadInitial(silent: silent);
+  Future<void> refresh({bool silent = false}) async {
+    await _loadInitial(silent: silent);
+    await _loadCategories();
+  }
 
   Future<void> _loadInitial({bool silent = false}) async {
     final ticket = ++_loadSeq;
@@ -277,12 +280,12 @@ class InventoryScreenState extends State<InventoryScreen>
     );
     widget.onDataChanged?.call();
     await _refresh();
+    await _loadCategories();
     if (changed == true && mounted) {
       await showResult(
         context,
         ok: true,
         title: 'Inventory updated',
-        detail: 'Inventory updated!',
       );
     }
   }
@@ -1001,5 +1004,6 @@ class InventoryScreenState extends State<InventoryScreen>
     );
     widget.onDataChanged?.call();
     await _refresh();
+    await _loadCategories();
   }
 }

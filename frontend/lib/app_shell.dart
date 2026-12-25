@@ -79,6 +79,7 @@ class _PosRootState extends State<PosRoot> {
 
   Future<void> _toggleTheme(bool isDark) async {
     setState(() => _themeMode = isDark ? ThemeMode.dark : ThemeMode.light);
+    AppDesign.rebuildAll(context);
     // Await the write so the choice persists even if the app closes instantly.
     await widget.backend.setSetting(
       AppBackend.themeSettingKey,

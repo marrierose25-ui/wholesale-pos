@@ -42,6 +42,7 @@ const _auditLimit = 5000;
 _AuditCategory _categoryFor(String action) {
   if (action.startsWith('VOID_CASH')) return _AuditCategory.money;
   if (action.startsWith('SALE_') ||
+      action.startsWith('SALESMAN_') ||
       action.startsWith('VOID') ||
       action.startsWith('BULK_ORDER') ||
       action.startsWith('FAKTUR_') ||
@@ -51,12 +52,15 @@ _AuditCategory _categoryFor(String action) {
   }
   if (action.startsWith('STOCK') ||
       action.startsWith('DIRECT_PURCHASE') ||
+      action.startsWith('PURCHASE') ||
+      action.startsWith('PRODUCT') ||
       action.startsWith('PO_') ||
       action.startsWith('SUPPLIER_') ||
       action.startsWith('PICKLIST')) {
     return _AuditCategory.stock;
   }
   if (action.startsWith('CASH_') ||
+      action.startsWith('WORKERS_') ||
       action.startsWith('CREDIT_') ||
       action.startsWith('SHIFT_') ||
       action.startsWith('SHIFT_')) {
@@ -411,11 +415,13 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
     return debit ? ('DEBIT', StatusTone.red) : ('CREDIT', StatusTone.green);
   }
   if (a.startsWith('CREDIT_')) return ('CREDIT', StatusTone.green);
+  if (a.startsWith('WORKERS_')) return ('DEBIT', StatusTone.red);
   if (a.startsWith('SHIFT_')) {
     return ('MONEY', StatusTone.green);
   }
   if (a.startsWith('STOCK') ||
       a.startsWith('DIRECT_PURCHASE') ||
+      a.startsWith('PURCHASE') ||
       a.startsWith('PICKLIST') ||
       a.startsWith('PRODUCT')) {
     return ('STOCK', StatusTone.grey);
@@ -423,6 +429,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
   if (_categoryFor(a) == _AuditCategory.users) {
     return ('USER', StatusTone.purple);
   }
+  if (a.startsWith('SALESMAN_')) return ('SALESMAN', StatusTone.green);
   return ('SETTINGS', StatusTone.grey);
 }
 

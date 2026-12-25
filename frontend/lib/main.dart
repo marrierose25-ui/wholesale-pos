@@ -284,6 +284,7 @@ class _WholesalePosAppState extends State<WholesalePosApp> {
 
   Future<void> _toggleTheme(bool isDark) async {
     setState(() => _themeMode = isDark ? ThemeMode.dark : ThemeMode.light);
+    AppDesign.rebuildAll(context);
     // Await the write so the choice is persisted even if the app is closed
     // immediately after toggling.
     await LocalDatabase.setSetting(
@@ -671,6 +672,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
     final service = widget.actorGrantService;
     final user = _currentUser;
     if (service == null || user == null || _grantPromptShown) return;
+    // The password is checked by the cloud: ask only when the last sync got
+    // through, so never without internet and never on a build without cloud.
+    final sync = widget.syncRuntime?.service.status.value;
+    if (!service.isConfigured || sync?.lastSuccess == null) return;
+    if (sync?.error != null) return;
     if (DateTime.now().difference(_lastGrantPromptAt) <
         const Duration(minutes: 10)) {
       return;
@@ -703,10 +709,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const SizedBox(width: 360),
             const Text(
-              'This account has no active cloud-sync grant (it may have '
-              'expired or been issued while offline). Enter the account '
-              'password once to renew it — selling is not affected.',
+              'You signed in without internet. Enter your password once so '
+              'this device can send its work to the cloud. You can keep '
+              'selling either way.',
             ),
             const SizedBox(height: 12),
             TextField(

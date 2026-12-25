@@ -478,7 +478,17 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
             collectedMilliunits: got,
             cancelledMilliunits: gone,
           );
-          String q(int m) => MoneyUtils.milliunitsToString(m);
+          // In the unit it was sold in ("2 carton"); a part of one is counted
+          // in the item's smallest unit ("5 of 36").
+          final factor = item.unitFactorMilliunits ?? 1000;
+          final unit = item.quantityText
+              .replaceFirst(RegExp(r'^[\d.,\s]+'), '')
+              .trim();
+          String q(int m) => factor > 0 && m * 1000 % factor == 0
+              ? '${MoneyUtils.milliunitsToString(m * 1000 ~/ factor)} $unit'
+                    .trim()
+              : '${MoneyUtils.milliunitsToString(m)} of '
+                    '${MoneyUtils.milliunitsToString(out)}';
           return _line(
             item.productNameSnapshot,
             'Collected ${q(got)}'
