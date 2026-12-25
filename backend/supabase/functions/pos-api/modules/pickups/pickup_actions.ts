@@ -83,6 +83,32 @@ async function withStoreKind(db: any, ctx: Ctx, orders: any[]) {
   }
 }
 
+// Quantities are in the item's smallest unit; its name goes along with them.
+export async function withStockUnits(db: any, ctx: Ctx, orders: any[]) {
+  const saleIds = orders.map((o: any) => str(o.sale_id)).filter(Boolean);
+  if (!saleIds.length) return;
+  const { data: items } = await db.from("sale_items").select("id, product_id")
+    .eq("customer_id", ctx.customerId).in("sale_id", saleIds);
+  const productOf = new Map<string, string>(
+    (items ?? []).map((i: any) => [str(i.id), str(i.product_id)]),
+  );
+  const { data: products } = await db.from("pos_products")
+    .select("id, unit, pack_units_json").eq("customer_id", ctx.customerId)
+    .in("id", [...new Set(productOf.values())]);
+  const unitOf = new Map<string, string>();
+  for (const p of products ?? []) {
+    let packs: any[] = [];
+    try {
+      packs = JSON.parse(p.pack_units_json ?? "[]");
+    } catch { /* an old row: its own unit is the only one */ }
+    unitOf.set(str(p.id), str(packs?.at?.(-1)?.unit) || str(p.unit));
+  }
+  for (const line of orders.flatMap((o: any) => o.lines ?? [])) {
+    line.stock_unit = unitOf.get(productOf.get(str(line.sale_item_id)) ?? "") ??
+      "";
+  }
+}
+
 export async function listWaitingPickups(db: any, ctx: Ctx, body: any) {
   const { data, error } = await db.rpc("pos_list_waiting_pickups", {
     p_customer: ctx.customerId,
@@ -93,6 +119,7 @@ export async function listWaitingPickups(db: any, ctx: Ctx, body: any) {
   const res = rpcJson(data);
   const orders = res.orders ?? [];
   await withStoreKind(db, ctx, orders);
+  await withStockUnits(db, ctx, orders);
   return json({ ok: true, orders });
 }
 
@@ -214,6 +241,7 @@ export async function listDonePickups(db: any, ctx: Ctx, body: any) {
     });
   }
   await withStoreKind(db, ctx, orders);
+  await withStockUnits(db, ctx, orders);
   return json({ ok: true, orders });
 }
 

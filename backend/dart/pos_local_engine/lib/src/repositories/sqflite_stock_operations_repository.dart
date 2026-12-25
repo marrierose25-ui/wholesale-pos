@@ -383,6 +383,11 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
     }
     final rows = await _db.query(
       'stock_movements',
+      columns: [
+        '*',
+        '(SELECT username FROM users WHERE id = stock_movements.created_by) '
+            'AS created_by_name',
+      ],
       where: where.isEmpty ? null : where.join(' AND '),
       whereArgs: args.isEmpty ? null : args,
       orderBy: '${localTimeSql('occurred_at')} DESC, rowid DESC',
@@ -406,7 +411,59 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
     final entries = rows.map(StockMovementEntry.fromMap).map(
       (e) => e.copyWith(sourceKind: kinds[e.operationId]),
     ).toList();
-    return _hydrateSaleContext(entries);
+    return _hydrateFakturContext(await _hydrateSaleContext(entries));
+  }
+
+  /// The same read-time context for a faktur: its customer, and the item's
+  /// price when the faktur has one price for it.
+  Future<List<StockMovementEntry>> _hydrateFakturContext(
+    List<StockMovementEntry> entries,
+  ) async {
+    final ids = {
+      for (final e in entries)
+        if (e.sourceKind == 'BULK_ORDER_RESERVE') e.operationId!,
+    };
+    if (ids.isEmpty) return entries;
+    final rows = await _db.rawQuery('''
+      SELECT so.id AS operation_id, l.product_id, pc.name,
+             MIN(l.unit_price_minor_units) AS price,
+             MIN(l.unit_factor_milliunits) AS factor,
+             MAX(l.unit_price_minor_units) AS max_price,
+             MAX(l.unit_factor_milliunits) AS max_factor
+      FROM stock_operations so
+      JOIN bulk_orders o ON o.id = so.source_id
+      LEFT JOIN pos_customers pc ON pc.id = o.customer_id
+      LEFT JOIN bulk_order_lines l
+        ON l.order_id = o.id AND l.deleted_at IS NULL
+      WHERE so.id IN (${List.filled(ids.length, '?').join(',')})
+      GROUP BY so.id, l.product_id
+    ''', ids.toList());
+    final names = {for (final r in rows) r['operation_id']: r['name']};
+    final prices = {
+      for (final r in rows)
+        if (r['price'] != null &&
+            r['price'] == r['max_price'] &&
+            r['factor'] == r['max_factor'])
+          (r['operation_id'], r['product_id']): (
+            price: (r['price'] as num).toInt(),
+            factor: (r['factor'] as num).toInt(),
+          ),
+    };
+    return [
+      for (final e in entries)
+        if (names.containsKey(e.operationId))
+          e.copyWith(
+            partnerName: names[e.operationId] as String?,
+            unitPriceMinorUnits: prices[(e.operationId, e.productId)]?.price,
+            lineTotalMinorUnits: switch (prices[(e.operationId, e.productId)]) {
+              final p? =>
+                (p.price * e.quantityMilliunits + p.factor ~/ 2) ~/ p.factor,
+              _ => null,
+            },
+          )
+        else
+          e,
+    ];
   }
 
   /// Attaches read-time sale context (counterparty name, billed quantity and

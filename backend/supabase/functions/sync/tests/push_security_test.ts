@@ -23,6 +23,9 @@ Deno.env.set("SYNC_LICENSE_PUBLIC_KEY", pubHex);
 
 const { handleSyncRequest } = await import("../index.ts");
 
+// The clean-up after a push runs by chance; keep it out of these tests.
+Math.random = () => 1;
+
 // --- Minimal PostgREST-style mock -----------------------------------------
 type Row = Record<string, unknown>;
 class MockDb {

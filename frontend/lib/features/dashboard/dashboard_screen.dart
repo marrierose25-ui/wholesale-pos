@@ -558,16 +558,8 @@ class DashboardScreenState extends State<DashboardScreen>
   Widget _tileGrid(List<Widget> tiles, double width) {
     final columns = width >= 1000
         ? 4
-        : width >= 640
-        ? 2
-        : 1;
-    const gap = 12.0;
-    final w = (width - gap * (columns - 1)) / columns;
-    return Wrap(
-      spacing: gap,
-      runSpacing: gap,
-      children: [for (final t in tiles) SizedBox(width: w, child: t)],
-    );
+        : 2;
+    return TileRows(tiles, columns: columns);
   }
 
   @override
@@ -654,14 +646,14 @@ class DashboardScreenState extends State<DashboardScreen>
                       _tileGrid(_row2(), width),
                       const SizedBox(height: 16),
                       if (width >= 900)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        IntrinsicHeight(child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Expanded(flex: 3, child: chart),
                             const SizedBox(width: 16),
                             Expanded(flex: 2, child: top),
                           ],
-                        )
+                        ))
                       else ...[
                         chart,
                         const SizedBox(height: 16),
@@ -744,6 +736,7 @@ class BestDayBars extends StatelessWidget {
                         ),
                       const SizedBox(height: 4),
                       Container(
+                        constraints: const BoxConstraints(maxWidth: 72),
                         height: ((height - 20) *
                                     bars[i].valueMinor.abs() /
                                     maxAbs +
@@ -804,7 +797,7 @@ class RankedBars extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (rows.isEmpty) {
-      return SizedBox(height: 120, child: EmptyState(emptyText));
+      return SizedBox(height: 170, child: EmptyState(emptyText));
     }
     final max = rows.fold<int>(0, (m, r) => r.$3 > m ? r.$3 : m);
     final barColor = color ?? AppDesign.accent;

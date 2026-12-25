@@ -13,10 +13,10 @@ class AppTheme {
 
   // ---- Fixed dark surfaces (used when building the dark ThemeData, which
   // must not depend on the currently-active AppDesign palette). -----------
-  static const Color _darkBg = Color(0xFF080B16);
-  static const Color _darkBgElevated = Color(0xFF0C1120);
-  static const Color _darkCard = Color(0xFF111A2E);
-  static const Color _darkCardSoft = Color(0xFF16203A);
+  static const Color _darkBg = Color(0xFF000000);
+  static const Color _darkBgElevated = Color(0xFF1C1C1E);
+  static const Color _darkCard = Color(0xFF1C1C1E);
+  static const Color _darkCardSoft = Color(0xFF2C2C2E);
   static const Color _darkStroke = Color(0x17FFFFFF);
   static const Color _darkStrokeStrong = Color(0x2BFFFFFF);
   static const Color _darkTextHi = Color(0xFFF5F7FB);

@@ -43,7 +43,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | `stocktake_start` | POST | INVENTORY | Open a DRAFT stocktake; each line snapshots the live on-hand |
 | `stocktake_confirm` | POST | INVENTORY | Post a DRAFT stocktake through `pos_confirm_stocktake` (refused with 409 when stock moved after the count; a retry of a posted one is a no-op) |
 | `stocktake_cancel` | POST | INVENTORY | Cancel a DRAFT stocktake |
-| `list_stock_movements` | POST | INVENTORY | Movement ledger, newest first, with sale context; filters store/product/kind/from/to, `offset` + `limit` (max 500); `unit_cost_mm` stripped without `cost_profit` |
+| `list_stock_movements` | POST | INVENTORY | Movement ledger, newest first, with sale context; filters store/product/kind/from/to, `offset` + `limit` (max 500); `unit_cost_mm` stripped without `cost_profit`; each row also carries `created_by_name`, and a faktur's row its `partner_name`, `unit_price_minor_units` and `line_total_minor_units` |
 | `list_stock_operations` | POST | INVENTORY | Stock operations with their lines and movements (max 200); movement `unit_cost_mm` stripped without `cost_profit` |
 | `list_low_stock` | POST | INVENTORY | Products at or below their reorder threshold, per live store |
 
@@ -131,7 +131,7 @@ return `warning` naming the existing customer number and name.
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `list_waiting_pickups` | POST | PICKUPS | Collect-later sales with per-line Ordered/Collected/Cancelled/Waiting/At-warehouse |
+| `list_waiting_pickups` | POST | PICKUPS | Collect-later sales with per-line Ordered/Collected/Cancelled/Waiting/At-warehouse and `stock_unit` (the item's smallest unit; also on `list_done_pickups`) |
 | `record_pickup` | POST | PICKUPS | Append PICKUP rows for collected quantities (free waiting, net of at-warehouse) |
 | `send_pickup_to_warehouse` | POST | PICKUPS | Create a PENDING warehouse picklist for free waiting quantity at a chosen warehouse store |
 | `pickup_history` | POST | PICKUPS | Append-only PICKUP/CANCEL history for one sale |

@@ -113,4 +113,16 @@ void main() {
       expect(first.drawerEnd, second.drawerStart);
     },
   );
+
+  test('a quiet day still opens with the cash left the day before', () async {
+    await addMovement('m1', '2026-12-10T09:00:00.000', 1000);
+
+    final quiet = await repo.getRegisterDay(
+      DateTime(2026, 12, 11),
+      userId: 'owner',
+    );
+    expect(quiet.drawerStart, 1000);
+    expect(quiet.drawerEnd, 1000);
+    expect(quiet.hasActivity, isFalse);
+  });
 }

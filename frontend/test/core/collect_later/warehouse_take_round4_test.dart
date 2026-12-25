@@ -121,6 +121,8 @@ void main() {
     expect(waiting.length, 1);
     expect(waiting.first.lines.single.waitingMilliunits, 30000);
     expect(waiting.first.lines.single.atWarehouseMilliunits, 0);
+    final unit = (await db.query('products')).single['unit'];
+    expect(waiting.first.lines.single.qtyText(30000), '30 $unit');
   });
 
   test('partial takes write the delta and lowering throws', () async {

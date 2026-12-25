@@ -47,6 +47,7 @@ class CloudPickupRepository implements PickupRepository {
                 unitFactorMilliunits: line['unit_factor_milliunits'] == null
                     ? null
                     : _int(line['unit_factor_milliunits']),
+                stockUnit: line['stock_unit'] as String? ?? '',
                 revenueMinorUnits: _int(line['revenue_minor_units']),
               ),
           ],
@@ -87,6 +88,7 @@ class CloudPickupRepository implements PickupRepository {
                 unitFactorMilliunits: line['unit_factor_milliunits'] == null
                     ? null
                     : _int(line['unit_factor_milliunits']),
+                stockUnit: line['stock_unit'] as String? ?? '',
                 revenueMinorUnits: _int(line['revenue_minor_units']),
               ),
           ],

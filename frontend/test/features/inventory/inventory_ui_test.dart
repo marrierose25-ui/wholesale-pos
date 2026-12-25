@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
@@ -529,6 +530,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Inventory Item'), findsOneWidget);
     }
+
+    testWidgets('a slow press on a suggested unit picks it', (tester) async {
+      final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
+      await openWizard(tester, repo);
+      final unit = find.byWidgetPredicate((w) =>
+        w is TextField && w.decoration?.hintText == 'Enter unit type');
+      await tester.ensureVisible(unit);
+      await tester.enterText(unit, 'box');
+      await tester.pumpAndSettle();
+      final press = await tester.startGesture(
+        tester.getCenter(find.text('Boxes').last),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      await press.up();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(unit).controller!.text, 'Boxes');
+    });
 
     for (final name in ['others', 'OTHERS']) {
       testWidgets('category $name is saved as Others', (tester) async {

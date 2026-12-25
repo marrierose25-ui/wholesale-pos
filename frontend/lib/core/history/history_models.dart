@@ -41,8 +41,6 @@ class HistoryEntry {
   /// Red line under the footer (e.g. "Voided by owner: wrong item").
   final String? voidNote;
 
-  /// Optional header tint override; defaults to `AppDesign.headerTint`.
-  final Color? headerTint;
 
   /// Lower-cased party + phone + docNo + items for local search.
   final String searchText;
@@ -71,7 +69,6 @@ class HistoryEntry {
     this.totalMinor,
     this.totalTone = HistoryTotalTone.green,
     this.voidNote,
-    this.headerTint,
     required this.searchText,
     this.filterKeys = const {},
     required this.day,

@@ -405,7 +405,7 @@ void main() {
     expect(find.text('500 Br'), findsWidgets);
     expect(find.text('200 Br'), findsWidgets);
     expect(find.text('60.0%'), findsOneWidget);
-    expect(find.text('10'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^10 \w+')), findsOneWidget);
   });
 
   testWidgets('Profit And Loss tab is hidden without cost_profit', (

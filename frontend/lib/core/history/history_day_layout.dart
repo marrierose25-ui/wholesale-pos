@@ -385,14 +385,9 @@ class _HistoryDayPanel extends StatelessWidget {
         if (visible.isEmpty)
           const SizedBox(height: 120, child: EmptyState('No matching entries')),
         for (final e in visible)
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: Padding(
-                padding: EdgeInsets.only(bottom: isPhone(context) ? 0 : 12),
-                child: HistoryCard(entry: e, onTap: () => onOpen(e)),
-              ),
-            ),
+          Padding(
+            padding: EdgeInsets.only(bottom: isPhone(context) ? 0 : 12),
+            child: HistoryCard(entry: e, onTap: () => onOpen(e)),
           ),
       ],
     );

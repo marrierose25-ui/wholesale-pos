@@ -85,7 +85,9 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
         userId: widget.currentUser.id,
       );
       if (!mounted) return;
-      final ordered = [...days]..sort((a, b) => b.day.compareTo(a.day));
+      // Only days on which something happened (the web server sends them all).
+      final ordered = days.where((d) => d.hasActivity).toList()
+        ..sort((a, b) => b.day.compareTo(a.day));
       setState(() {
         _days = ordered;
         _loading = false;
@@ -232,7 +234,7 @@ class RegisterDayCard extends StatelessWidget {
       plural(day.salesCount, 'sale'),
       if (day.creditsCount > 0) plural(day.creditsCount, 'cash in', 'cash ins'),
       if (day.debitsCount > 0) plural(day.debitsCount, 'cash out', 'cash outs'),
-      if (day.voidedCount > 0) plural(day.voidedCount, 'voided'),
+      if (day.voidedCount > 0) '${day.voidedCount} voided',
     ].join(' · ');
     return Material(
       color: Colors.transparent,
@@ -561,8 +563,6 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
             builder: (context, constraints) {
               final width = constraints.maxWidth;
               final columns = width >= 700 ? 4 : 2;
-              const gap = 12.0;
-              final tileWidth = (width - gap * (columns - 1)) / columns;
               final tiles = [
                 KpiLetterTile(
                   letter: 'S',
@@ -574,7 +574,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                 KpiLetterTile(
                   letter: '+',
                   label: 'Money in',
-                  value: '+${formatMoney(moneyIn)}',
+                  value: moneyIn == 0 ? '0' : '+${formatMoney(moneyIn)}',
                   caption: 'Bank sales ${formatMoney(d.bankSales)}',
                   tone: StatusTone.green,
                   valueColor: AppDesign.amountGreen,
@@ -582,7 +582,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                 KpiLetterTile(
                   letter: '−',
                   label: 'Money out',
-                  value: '−${formatMoney(moneyOut)}',
+                  value: moneyOut == 0 ? '0' : '−${formatMoney(moneyOut)}',
                   caption: d.cashRefunds > 0
                       ? 'Refunds ${formatMoney(d.cashRefunds)}'
                       : null,
@@ -609,13 +609,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                   tiles.take(3).toList(),
                 );
               }
-              return Wrap(
-                spacing: gap,
-                runSpacing: gap,
-                children: [
-                  for (final t in tiles) SizedBox(width: tileWidth, child: t),
-                ],
-              );
+              return TileRows(tiles, columns: columns);
             },
           ),
           const SizedBox(height: 8),

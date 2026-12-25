@@ -71,19 +71,16 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Flexible(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  title,
-                                  maxLines: 1,
-                                  style: TextStyle(
-                                    color: strong,
-                                    fontSize: back == null ? 22 : 17,
-                                    fontWeight: FontWeight.w700,
-                                    fontFamily: AppDesign.fontBody,
-                                    letterSpacing: -0.2,
-                                  ),
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: strong,
+                                  fontSize: back == null ? 22 : 17,
+                                  fontWeight: FontWeight.w700,
+                                  fontFamily: AppDesign.fontBody,
+                                  letterSpacing: -0.2,
                                 ),
                               ),
                             ),
@@ -163,7 +160,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
         height: 64,
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: 20),
-          child: Row(
+          child: LayoutBuilder(builder: (context, box) => Row(
             children: [
               if (showBack) ...[
                 RoundIconButton(
@@ -214,12 +211,25 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                   ],
                 ),
               ),
-              for (final action in actions) ...[
-                const SizedBox(width: 8),
-                action,
-              ],
+              if (actions.isNotEmpty)
+                // Many buttons scroll, so the title keeps its room.
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: box.maxWidth * 0.8),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    reverse: true,
+                    child: Row(
+                      children: [
+                        for (final action in actions) ...[
+                          const SizedBox(width: 8),
+                          action,
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
             ],
-          ),
+          )),
         ),
       ),
     );

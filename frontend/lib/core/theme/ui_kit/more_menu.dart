@@ -107,9 +107,12 @@ Future<void> showMoreMenu(BuildContext context, List<MoreMenuItem> items) {
     builder: (overlayContext) => Stack(
       children: [
         Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: close,
+          // MouseRegion: no hover or tooltip from what lies under it.
+          child: MouseRegion(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: close,
+            ),
           ),
         ),
         Positioned(

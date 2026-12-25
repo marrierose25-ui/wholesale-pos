@@ -287,14 +287,18 @@ class _ItemSearchRowState<T extends Object> extends State<ItemSearchRow<T>> {
         targetAnchor: opensAbove ? Alignment.topLeft : Alignment.bottomLeft,
         followerAnchor: opensAbove ? Alignment.bottomLeft : Alignment.topLeft,
         offset: Offset(0, opensAbove ? -4 : 4),
-        child: Material(
-          color: AppDesign.card,
-          elevation: 8,
-          shadowColor: Colors.black26,
-          borderRadius: BorderRadius.circular(12),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: available),
-            child: body,
+        // Part of the field: a press here must not take its focus, or the
+        // panel closes under a slow finger and nothing is picked.
+        child: TextFieldTapRegion(
+          child: Material(
+            color: AppDesign.card,
+            elevation: 8,
+            shadowColor: Colors.black26,
+            borderRadius: BorderRadius.circular(12),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: available),
+              child: body,
+            ),
           ),
         ),
       ),

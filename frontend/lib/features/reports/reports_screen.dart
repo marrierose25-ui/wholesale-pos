@@ -321,14 +321,17 @@ class ReportsScreenState extends State<ReportsScreen> {
   }
 
   static String _money(int? minorUnits) =>
-      minorUnits == null ? '—' : MoneyUtils.formatBr(minorUnits);
+      minorUnits == null ? '—' : formatMoney(minorUnits);
 
   static String _percent(int? basisPoints) =>
       basisPoints == null ? '—' : '${(basisPoints / 100).toStringAsFixed(1)}%';
 
   static String _shortDate(DateTime d) => formatAddisDate(d);
 
-  static String _qty(int milliunits) => MoneyUtils.milliunitsToString(milliunits);
+  /// "2 box 3 pcs"; the bare number when the item is gone.
+  static String _stockQty(Product? product, int milliunits) =>
+      product?.formatStockBreakdown(milliunits) ??
+      MoneyUtils.milliunitsToString(milliunits);
 
   Future<List<Sale>> _completedSales(DateRange range) async {
     try {
@@ -645,7 +648,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         DataListRow(
           primary: agg.name,
           secondary: product?.code,
-          values: [_qty(agg.qty), MoneyUtils.formatBr(agg.amount)],
+          values: [_stockQty(product, agg.qty), MoneyUtils.formatBr(agg.amount)],
         ),
       );
     }
@@ -768,7 +771,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         DataListRow(
           primary: agg.name,
           secondary: product?.code,
-          values: [_qty(agg.qty), MoneyUtils.formatBr(agg.amount)],
+          values: [_stockQty(product, agg.qty), MoneyUtils.formatBr(agg.amount)],
         ),
       );
     }
@@ -845,9 +848,14 @@ class ReportsScreenState extends State<ReportsScreen> {
     final slowMovers = <DataListRow>[];
     for (final item in sortedItems) {
       final avgCostMm = item.product.avgCostMm;
+      // Rounded per store, like the Dashboard and Inventory total.
       final value = avgCostMm == null
           ? null
-          : CostMath.valueMinor(item.totalOnHandMilliunits, avgCostMm);
+          : item.stocks.fold<int>(
+              0,
+              (sum, s) =>
+                  sum + CostMath.valueMinor(s.onHandMilliunits, avgCostMm),
+            );
       if (value != null) {
         stockValue += value;
         for (final stock in item.stocks) {
@@ -1054,7 +1062,10 @@ class ReportsScreenState extends State<ReportsScreen> {
       for (final loss in losses)
         DataListRow(
           primary: loss.productName,
-          values: [_qty(loss.qtyMilliunits), MoneyUtils.formatBr(loss.lossMinor)],
+          values: [
+            _stockQty(await _product(loss.productId), loss.qtyMilliunits),
+            MoneyUtils.formatBr(loss.lossMinor),
+          ],
         ),
     ];
 
@@ -1307,7 +1318,7 @@ class ReportsScreenState extends State<ReportsScreen> {
       ranked: [
         for (final r in sortedRows.take(8))
           (
-            r.order.customerName ?? r.order.numberLabel,
+            '${r.order.customerName ?? 'Customer'} · ${r.order.numberLabel}',
             _money(r.itemsTotalMinorUnits),
             r.itemsTotalMinorUnits,
           ),
@@ -1340,6 +1351,7 @@ class ReportsScreenState extends State<ReportsScreen> {
     var linesWaiting = 0;
     var oldestDays = 0;
     final byItem = <String, int>{};
+    final unitOf = <String, String>{};
     final rows = <DataListRow>[];
     for (final order in orders) {
       customers.add(order.customerId ?? order.customerName);
@@ -1352,13 +1364,14 @@ class ReportsScreenState extends State<ReportsScreen> {
             (byCustomer[order.customerName] ?? 0) + 1;
         byItem[line.productName] =
             (byItem[line.productName] ?? 0) + line.waitingMilliunits;
+        unitOf[line.productName] = line.stockUnit;
         rows.add(
           DataListRow(
             primary: order.customerName,
             secondary: order.receiptNumber,
             values: [
               line.productName,
-              _qty(line.waitingMilliunits),
+              line.qtyText(line.waitingMilliunits),
               '${now.difference(order.saleDate).inDays}d',
             ],
           ),
@@ -1395,7 +1408,12 @@ class ReportsScreenState extends State<ReportsScreen> {
       rankedTitle: 'Most waiting items',
       ranked: [
         for (final e in itemRanked.take(8))
-          (e.key, _qty(e.value), e.value),
+          (
+            e.key,
+            '${MoneyUtils.milliunitsToString(e.value)} ${unitOf[e.key] ?? ''}'
+                .trim(),
+            e.value,
+          ),
       ],
       rankedEmpty: 'No customers waiting',
       extra: [
@@ -1771,8 +1789,8 @@ class ReportsScreenState extends State<ReportsScreen> {
           LayoutBuilder(
             builder: (context, constraints) {
               if (constraints.maxWidth >= 760) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                return IntrinsicHeight(child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (showChart) ...[
                       Expanded(child: chartCard),
@@ -1780,7 +1798,7 @@ class ReportsScreenState extends State<ReportsScreen> {
                     ],
                     Expanded(child: rankedCard),
                   ],
-                );
+                ));
               }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1822,7 +1840,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         actions: [
           if (_canSeeCosts && !phone)
             RoundIconButton(
-              icon: CupertinoIcons.printer,
+              icon: CupertinoIcons.doc_text,
               tooltip: 'Monthly report',
               onTap: _openMonthlyReport,
             ),

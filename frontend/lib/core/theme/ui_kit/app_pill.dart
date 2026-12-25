@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_design.dart';
@@ -35,6 +36,36 @@ class AppPillBar extends StatefulWidget {
 class _AppPillBarState extends State<AppPillBar> {
   final ScrollController _scroll = ScrollController();
 
+  final GlobalKey _selected = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    _showSelected();
+  }
+
+  @override
+  void didUpdateWidget(AppPillBar old) {
+    super.didUpdateWidget(old);
+    if (old.selectedIndex != widget.selectedIndex) _showSelected();
+  }
+
+  /// The chosen pill is never left half off the edge.
+  void _showSelected() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final pill = _selected.currentContext;
+    if (!mounted || pill == null || !_scroll.hasClients) return;
+    final at = RenderAbstractViewport.of(pill.findRenderObject()!);
+    final box = pill.findRenderObject()!;
+    final start = at.getOffsetToReveal(box, 0).offset - 24;
+    final end = at.getOffsetToReveal(box, 1).offset + 24;
+    final max = _scroll.position.maxScrollExtent;
+    if (_scroll.offset > start) {
+      _scroll.jumpTo(start.clamp(0, max));
+    } else if (_scroll.offset < end) {
+      _scroll.jumpTo(end.clamp(0, max));
+    }
+  });
+
   @override
   void dispose() {
     _scroll.dispose();
@@ -51,6 +82,7 @@ class _AppPillBarState extends State<AppPillBar> {
         children: [
           for (var i = 0; i < widget.items.length; i++)
             Padding(
+              key: i == widget.selectedIndex ? _selected : null,
               padding: EdgeInsets.only(
                 right: i == widget.items.length - 1 ? 0 : 8,
               ),

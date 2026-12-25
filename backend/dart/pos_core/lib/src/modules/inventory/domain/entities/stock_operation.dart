@@ -66,6 +66,9 @@ class StockMovementEntry {
   final DateTime occurredAt;
   final DateTime createdAt;
   final String? createdBy;
+
+  /// Read-time name of [createdBy].
+  final String? createdByName;
   final int? cloudSeq;
   final String status;
 
@@ -77,6 +80,10 @@ class StockMovementEntry {
   final String? quantityText;
   final int? unitPriceMinorUnits;
   final int? lineTotalMinorUnits;
+
+  /// Cost per smallest unit this movement moved at. Null when the reader may
+  /// not see costs.
+  final int? unitCostMm;
 
   const StockMovementEntry({
     required this.id,
@@ -91,12 +98,14 @@ class StockMovementEntry {
     required this.occurredAt,
     required this.createdAt,
     this.createdBy,
+    this.createdByName,
     this.cloudSeq,
     this.status = 'PENDING',
     this.partnerName,
     this.quantityText,
     this.unitPriceMinorUnits,
     this.lineTotalMinorUnits,
+    this.unitCostMm,
   });
 
   /// Signed effect on the store's on-hand balance.
@@ -123,6 +132,7 @@ class StockMovementEntry {
       occurredAt: DateTime.parse(map['occurred_at'] as String),
       createdAt: DateTime.parse(map['created_at'] as String),
       createdBy: map['created_by'] as String?,
+      createdByName: map['created_by_name'] as String?,
       cloudSeq: (map['cloud_seq'] as num?)?.toInt(),
       status: (map['status'] as String?) ?? 'PENDING',
       partnerName: map['partner_name'] as String?,
@@ -131,6 +141,7 @@ class StockMovementEntry {
           (map['unit_price_minor_units'] as num?)?.toInt(),
       lineTotalMinorUnits:
           (map['line_total_minor_units'] as num?)?.toInt(),
+      unitCostMm: (map['unit_cost_mm'] as num?)?.toInt(),
     );
   }
 
@@ -154,6 +165,7 @@ class StockMovementEntry {
       occurredAt: occurredAt,
       createdAt: createdAt,
       createdBy: createdBy,
+      createdByName: createdByName,
       cloudSeq: cloudSeq,
       status: status,
       partnerName: partnerName ?? this.partnerName,
@@ -162,6 +174,7 @@ class StockMovementEntry {
           unitPriceMinorUnits ?? this.unitPriceMinorUnits,
       lineTotalMinorUnits:
           lineTotalMinorUnits ?? this.lineTotalMinorUnits,
+      unitCostMm: unitCostMm,
     );
   }
 }

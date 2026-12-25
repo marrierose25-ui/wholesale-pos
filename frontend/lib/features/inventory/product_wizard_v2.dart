@@ -1049,7 +1049,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _fieldLabel('Images(Up to 5 images)'),
+        _fieldLabel('Pictures (up to 5)'),
         const SizedBox(height: 8),
         _buildUploadImageButton(),
         if (_images.any((i) => i != null)) ...[
@@ -2208,7 +2208,9 @@ class _SuggestionFieldState extends State<_SuggestionField> {
   @override
   Widget build(BuildContext context) {
     final matches = _showSuggestions ? _matches : const <String>[];
-    return Column(
+    // One tap region: a press on a suggestion must not take the field's focus,
+    // or the list closes under the finger.
+    return TextFieldTapRegion(child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextField(
@@ -2282,6 +2284,6 @@ class _SuggestionFieldState extends State<_SuggestionField> {
             ),
           ),
       ],
-    );
+    ));
   }
 }

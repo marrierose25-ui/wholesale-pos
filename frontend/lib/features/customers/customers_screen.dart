@@ -218,10 +218,12 @@ class _CustomersScreenState extends State<CustomersScreen>
     return KitCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [const Expanded(child: KitHeadCell('Customer')), Text(plural(rows.length, 'customer'))]),
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        for (var column = 0; column < columns; column++)
+        for (var column = 0; column < columns; column++) ...[
+          if (column > 0) const SizedBox(width: 28),
           Expanded(child: Column(children: [
             for (var i = column; i < rows.length; i += columns) _customerRow(rows[i]),
           ])),
+        ],
       ]),
     ]));
   });

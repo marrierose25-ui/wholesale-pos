@@ -68,6 +68,19 @@ void main() {
     }
   }
 
+  testWidgets('cents are written as money, without internal words', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await log('d', 'CASH_MOVEMENT_ADDED', 'cash movement DEPOSIT 150000', now);
+      await log('e', 'PURCHASE_EDITED', 'Purchase edited: total 1000 -> 2550', now);
+      await open(tester, const Size(1200, 900));
+      expect(find.textContaining('cash in 1,500 Br', findRichText: true), findsOneWidget);
+      expect(find.textContaining('10 Br to 25.50 Br', findRichText: true), findsOneWidget);
+      expect(find.textContaining('150000', findRichText: true), findsNothing);
+    });
+  });
+
   testWidgets('days, category pills and the full text of an entry', (
     tester,
   ) async {

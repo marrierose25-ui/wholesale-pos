@@ -295,11 +295,13 @@ class Product {
     }
     final negative = smallestMilliunits < 0;
     final magnitude = negative ? -smallestMilliunits : smallestMilliunits;
-    final text = [
+    final parts = [
       for (final p in decomposeStock(magnitude))
         '${_milliToString(p.milliunits)} ${p.unit}',
-    ].join(' + ');
-    return negative ? '-($text)' : text;
+    ];
+    final text = parts.join(' + ');
+    if (!negative) return text;
+    return parts.length == 1 ? '-$text' : '-($text)';
   }
 
   /// Milliunits → short decimal ("1.5"), trailing zeros dropped. Mirrors

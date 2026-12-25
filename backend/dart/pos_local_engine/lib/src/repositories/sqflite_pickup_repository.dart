@@ -55,6 +55,15 @@ class SqflitePickupRepository implements PickupRepository {
     return rows.first;
   }
 
+  Future<String> _stockUnit(Object? productId) async {
+    final rows = await _db.query(
+      'products',
+      where: 'id = ?',
+      whereArgs: [productId],
+    );
+    return rows.isEmpty ? '' : Product.fromMap(rows.first).stockUnit;
+  }
+
   int _int(Object? value) => (value as num?)?.toInt() ?? 0;
 
   Future<Map<String, int>> _pickupTotals(
@@ -278,6 +287,7 @@ class SqflitePickupRepository implements PickupRepository {
           waitingMilliunits: waiting,
           atWarehouseMilliunits: atWarehouse,
           unitFactorMilliunits: item['unit_factor_milliunits'] as int?,
+          stockUnit: await _stockUnit(item['product_id']),
           revenueMinorUnits: revenueByItemId[itemId] ?? 0,
         ));
       }

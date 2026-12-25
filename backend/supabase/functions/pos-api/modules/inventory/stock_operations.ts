@@ -376,15 +376,24 @@ export async function listStockMovements(db: any, ctx: Ctx, body: any) {
     ...new Set(rows.map((r: any) => r.operation_id).filter(Boolean)),
   ];
   if (operationIds.length) {
-    const ops = await db.from("stock_operations").select("id,source_kind")
+    const ops = await db.from("stock_operations")
+      .select("id,source_kind,source_id")
       .eq("customer_id", ctx.customerId).in("id", operationIds);
     if (ops.error) throw new Error(ops.error.message);
     const kinds = new Map(
       (ops.data ?? []).map((o: any) => [o.id, o.source_kind]),
     );
     for (const row of rows) row.source_kind = kinds.get(row.operation_id);
+    await hydrateFakturContext(db, ctx, rows, ops.data ?? []);
   }
   await hydrateSaleContext(db, ctx, rows);
+  const users = await db.from("pos_users").select("id, username")
+    .eq("customer_id", ctx.customerId)
+    .in("id", [...new Set(rows.map((r: any) => r.created_by).filter(Boolean))]);
+  const userNames = new Map(
+    (users.data ?? []).map((u: any) => [u.id, u.username]),
+  );
+  for (const r of rows) r.created_by_name = userNames.get(r.created_by) ?? null;
   return json({ ok: true, movements: rows });
 }
 
@@ -438,6 +447,63 @@ async function hydrateSaleContext(db: any, ctx: Ctx, rows: any[]) {
       r.unit_price_minor_units = item.unit_price_snapshot_minor_units ?? null;
       r.line_total_minor_units = item.line_total_minor_units ?? null;
     }
+  }
+}
+
+// The same for a faktur: its customer, and the item's price when the faktur
+// has one price for it.
+async function hydrateFakturContext(
+  db: any,
+  ctx: Ctx,
+  rows: any[],
+  ops: any[],
+) {
+  const orderOf = new Map<string, string>(
+    ops.filter((o) => o.source_kind === "BULK_ORDER_RESERVE" && o.source_id)
+      .map((o) => [o.id, o.source_id]),
+  );
+  if (!orderOf.size) return;
+  const orderIds = [...new Set(orderOf.values())];
+  const [orders, lines] = await Promise.all([
+    db.from("bulk_orders").select("id, pos_customer_id")
+      .eq("customer_id", ctx.customerId).in("id", orderIds),
+    db.from("bulk_order_lines").select(
+      "order_id, product_id, unit_price_minor_units, unit_factor_milliunits",
+    ).eq("customer_id", ctx.customerId).in("order_id", orderIds)
+      .is("deleted_at", null),
+  ]);
+  if (orders.error || lines.error) return;
+  const buyers = (orders.data ?? []).map((o: any) => o.pos_customer_id);
+  const pc = await db.from("pos_customers").select("id, name")
+    .eq("customer_id", ctx.customerId).in("id", [...new Set(buyers)]);
+  const names = new Map<string, string>(
+    (pc.data ?? []).map((c: any) => [c.id, c.name]),
+  );
+  const buyerOf = new Map<string, string>(
+    (orders.data ?? []).map((o: any) => [o.id, o.pos_customer_id]),
+  );
+  for (const r of rows) {
+    const order = orderOf.get(r.operation_id);
+    if (!order) continue;
+    r.partner_name = names.get(buyerOf.get(order) ?? "") ?? null;
+    const own = (lines.data ?? []).filter((l: any) =>
+      l.order_id === order && l.product_id === r.product_id
+    );
+    const [price, factor] = [
+      Number(own[0]?.unit_price_minor_units),
+      Number(own[0]?.unit_factor_milliunits),
+    ];
+    if (
+      !own.length ||
+      own.some((l: any) =>
+        Number(l.unit_price_minor_units) !== price ||
+        Number(l.unit_factor_milliunits) !== factor
+      )
+    ) continue;
+    r.unit_price_minor_units = price;
+    r.line_total_minor_units = Math.round(
+      price * Number(r.quantity_milliunits) / factor,
+    );
   }
 }
 

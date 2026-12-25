@@ -44,7 +44,10 @@ class PickupSlipModel {
       collected.add(
         PickupSlipLine(
           item: names[entry.key] ?? entry.key,
-          qty: formatQtyMilli(entry.value),
+          qty: [
+            for (final l in order.lines)
+              if (l.saleItemId == entry.key) l.qtyText(entry.value),
+          ].firstOrNull ?? formatQtyMilli(entry.value),
         ),
       );
     }
@@ -54,7 +57,7 @@ class PickupSlipModel {
       waiting.add(
         PickupSlipLine(
           item: line.productName,
-          qty: formatQtyMilli(line.waitingMilliunits),
+          qty: line.qtyText(line.waitingMilliunits),
         ),
       );
     }

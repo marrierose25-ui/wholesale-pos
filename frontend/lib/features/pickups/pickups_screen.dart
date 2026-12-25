@@ -401,11 +401,12 @@ class PickupsScreenState extends State<PickupsScreen>
                 constraints: const BoxConstraints(maxWidth: 520),
                 child: Padding(padding: const EdgeInsets.only(bottom: 8),
                   child: KitCard(child: Material(color: AppDesign.card, child: ListTile(
+                    contentPadding: EdgeInsets.zero,
                     leading: CircleAvatar(child: Text(city == 'No city' ? '?' : city.characters.first.toUpperCase())),
                     title: Text(city),
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                       StatusChip('${cityCounts[city]}'), const SizedBox(width: 8),
-                      const Icon(CupertinoIcons.chevron_right),
+                      const Icon(CupertinoIcons.chevron_right, size: 16),
                     ]),
                     onTap: () {
                       setState(() => _selectedCity = city);
@@ -416,8 +417,9 @@ class PickupsScreenState extends State<PickupsScreen>
           if (_tab == 1 && _selectedCity != null)
             Center(child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
-              child: Align(
+              child: Container(
                 alignment: Alignment.centerLeft,
+                margin: const EdgeInsets.only(bottom: 8),
                 child: TextButton(
                   onPressed: () => setState(() => _selectedCity = null),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -465,6 +467,7 @@ class PickupsScreenState extends State<PickupsScreen>
                       child: InkWell(
                         onTap: () => _openFaktur(o),
                         child: ListTile(
+                          contentPadding: EdgeInsets.zero,
                           title: Text(
                             (o.customerName ?? '').trim().isEmpty
                                 ? o.numberLabel
@@ -474,7 +477,7 @@ class PickupsScreenState extends State<PickupsScreen>
                             '${o.numberLabel} · ${_cities[o.customerId] ?? '—'}\n'
                             '${plural(o.lines.where((l) => !l.isDeleted && BulkOrderMath.leftForPickup(l, o.takes) > 0).length, 'item')} left · since ${formatAddisDate(_firstLater(o))}',
                           ),
-                          trailing: const Icon(CupertinoIcons.chevron_right),
+                          trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
                         ),
                       ),
                     ),
@@ -503,7 +506,7 @@ class PickupsScreenState extends State<PickupsScreen>
         for (final l in waitingLines)
           HistoryLine(
             label: l.productName,
-            qtyText: '${_q(l.waitingMilliunits)} waiting',
+            qtyText: '${l.qtyText(l.waitingMilliunits)} waiting',
           ),
       ],
       chips: [
@@ -536,7 +539,7 @@ HistoryEntry _doneEntry(WaitingPickupOrder o) {
       for (final l in o.lines)
         HistoryLine(
           label: l.productName,
-          qtyText: '${_q(l.collectedMilliunits)} collected',
+          qtyText: '${l.qtyText(l.collectedMilliunits)} collected',
         ),
     ],
     chips: [const StatusChipData('Done', tone: StatusTone.green)],
@@ -954,7 +957,10 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                       .where((s) => s.isNotEmpty).join(' · ')),
                   const SizedBox(height: 8),
                   Text(
-                    '${_order.numberLabel} left ${formatAddisDateTime(later.first.createdAt)} · ${widget.store}',
+                    [
+                      '${_order.numberLabel} left ${formatAddisDateTime(later.first.createdAt)}',
+                      if (widget.store != '—') widget.store,
+                    ].join(' · '),
                   ),
                 ],
               ),
@@ -969,7 +975,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                 LinesTableColumn('Left', width: 85, align: TextAlign.right),
                 LinesTableColumn(
                   'Hand over now',
-                  width: 164,
+                  width: 180,
                   align: TextAlign.right,
                 ),
               ],
@@ -1128,6 +1134,10 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
   bool get _isOwner => widget.currentUser.role == 'OWNER';
   WaitingPickupOrder get _order => widget.order;
 
+  String _lineQty(String saleItemId, int milli) => _order.lines
+      .where((l) => l.saleItemId == saleItemId)
+      .firstOrNull?.qtyText(milli) ?? _q(milli);
+
   String _lineName(String saleItemId) => _order.lines
       .where((line) => line.saleItemId == saleItemId)
       .firstOrNull?.productName ?? 'Item';
@@ -1178,7 +1188,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
     final map = _handOverMap;
     if (map == null || map.isEmpty) return;
     final detail = [
-      for (final e in map.entries) '${_lineName(e.key)} ${_q(e.value)}',
+      for (final e in map.entries) '${_lineName(e.key)} ${_lineQty(e.key, e.value)}',
     ].join(' · ');
     final ok = await runAction<bool>(
       context,
@@ -1218,14 +1228,16 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
       date: _order.saleDate,
       collected: [
         for (final e in collected.entries)
-          PickupSlipLine(item: _lineName(e.key), qty: _q(e.value)),
+          PickupSlipLine(item: _lineName(e.key), qty: _lineQty(e.key, e.value)),
       ],
       waiting: [
         for (final l in _order.lines)
           if (l.waitingMilliunits - (collected[l.saleItemId] ?? 0) > 0)
             PickupSlipLine(
               item: l.productName,
-              qty: _q(l.waitingMilliunits - (collected[l.saleItemId] ?? 0)),
+              qty: l.qtyText(
+                l.waitingMilliunits - (collected[l.saleItemId] ?? 0),
+              ),
             ),
       ],
     );
@@ -1392,7 +1404,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
                       Expanded(
                         child: LineItemCell(
                           l.productName,
-                          sub: 'Up to ${_q(maxOf(l))}',
+                          sub: 'Up to ${l.qtyText(maxOf(l))}',
                         ),
                       ),
                       QtyStepper(
@@ -1517,7 +1529,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
       successTitle: 'Sent to warehouse',
       successDetail: (_) => [
         for (final e in picked.qty.entries)
-          '${_lineName(e.key)} ${_q(e.value)}',
+          '${_lineName(e.key)} ${_lineQty(e.key, e.value)}',
       ].join(' · '),
       failTitle: 'Not sent',
     );
@@ -1614,11 +1626,10 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
       ],
     );
     return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 20, 20, 28),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
         KitCard(
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: Column(
@@ -1682,18 +1693,18 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
               LineItemCell(
                 l.productName,
                 sub: l.cancelledMilliunits > 0
-                    ? '${_q(l.cancelledMilliunits)} cancelled'
+                    ? '${l.qtyText(l.cancelledMilliunits)} cancelled'
                     : null,
               ),
-              LineAmountCell(_q(l.orderedMilliunits), bold: false),
-              LineAmountCell(_q(l.collectedMilliunits), bold: false),
+              LineAmountCell(l.qtyText(l.orderedMilliunits), bold: false),
+              LineAmountCell(l.qtyText(l.collectedMilliunits), bold: false),
               LineAmountCell(
-                _q(l.atWarehouseMilliunits),
+                l.qtyText(l.atWarehouseMilliunits),
                 bold: false,
                 color: l.atWarehouseMilliunits > 0 ? AppDesign.blue : null,
               ),
               LineAmountCell(
-                _q(l.freeMilliunits),
+                l.qtyText(l.freeMilliunits),
                 color: l.freeMilliunits > 0 ? AppDesign.amountAmber : null,
               ),
               Align(alignment: Alignment.centerRight, child: _stepper(l)),
@@ -1707,10 +1718,10 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
                 LineItemCell(
                   '${i + 1}. ${l.productName}',
                   sub:
-                      'Bought ${_q(l.orderedMilliunits)} · '
-                      'Collected ${_q(l.collectedMilliunits)} · '
-                      'At warehouse ${_q(l.atWarehouseMilliunits)} · '
-                      'Waiting here ${_q(l.freeMilliunits)}',
+                      'Bought ${l.qtyText(l.orderedMilliunits)} · '
+                      'Collected ${l.qtyText(l.collectedMilliunits)} · '
+                      'At warehouse ${l.qtyText(l.atWarehouseMilliunits)} · '
+                      'Waiting here ${l.qtyText(l.freeMilliunits)}',
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -1736,7 +1747,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
         Align(
           alignment: Alignment.centerRight,
           child: SizedBox(
-            width: 260,
+            width: isPhone(context) ? double.infinity : 260,
             child: BusyButton(
               key: Key(
                 fromWarehouse ? 'pickup_send_primary' : 'pickup_hand_over',
@@ -1786,6 +1797,10 @@ class _DonePickupDetail extends StatefulWidget {
 class _DonePickupDetailState extends State<_DonePickupDetail> {
   WaitingPickupOrder get _order => widget.order;
   List<PickupHistoryRow> _history = const [];
+
+  String _lineQty(String saleItemId, int milli) => _order.lines
+      .where((l) => l.saleItemId == saleItemId)
+      .firstOrNull?.qtyText(milli) ?? _q(milli);
 
   String _lineName(String saleItemId) =>
       _order.lines
@@ -1855,10 +1870,10 @@ class _DonePickupDetailState extends State<_DonePickupDetail> {
                 final l = o.lines[i];
                 return [
                   LineItemCell(l.productName),
-                  LineAmountCell(_q(l.orderedMilliunits), bold: false),
-                  LineAmountCell(_q(l.collectedMilliunits), bold: false),
+                  LineAmountCell(l.qtyText(l.orderedMilliunits), bold: false),
+                  LineAmountCell(l.qtyText(l.collectedMilliunits), bold: false),
                   LineAmountCell(
-                    _q(l.cancelledMilliunits),
+                    l.qtyText(l.cancelledMilliunits),
                     bold: false,
                     color: l.cancelledMilliunits > 0
                         ? AppDesign.amountRed
@@ -1871,14 +1886,18 @@ class _DonePickupDetailState extends State<_DonePickupDetail> {
                 return LineItemCell(
                   '${i + 1}. ${l.productName}',
                   sub:
-                      'Bought ${_q(l.orderedMilliunits)} · '
-                      'Collected ${_q(l.collectedMilliunits)} · '
-                      'Cancelled ${_q(l.cancelledMilliunits)}',
+                      'Bought ${l.qtyText(l.orderedMilliunits)} · '
+                      'Collected ${l.qtyText(l.collectedMilliunits)} · '
+                      'Cancelled ${l.qtyText(l.cancelledMilliunits)}',
                 );
               },
             ),
             const SizedBox(height: 18),
-            PickupHistoryCard(rows: _history, nameOf: _lineName),
+            PickupHistoryCard(
+              rows: _history,
+              nameOf: _lineName,
+              qtyOf: _lineQty,
+            ),
           ],
         ),
       ),
@@ -1890,14 +1909,14 @@ class _DonePickupDetailState extends State<_DonePickupDetail> {
 class PickupHistoryCard extends StatelessWidget {
   final List<PickupHistoryRow> rows;
   final String Function(String saleItemId) nameOf;
+  final String Function(String saleItemId, int milli) qtyOf;
 
   const PickupHistoryCard({
     super.key,
     required this.rows,
     required this.nameOf,
+    required this.qtyOf,
   });
-
-  String _q(int milli) => MoneyUtils.milliunitsToString(milli);
 
   String _method(String? m) => switch (m) {
     'BANK' => 'bank',
@@ -1947,7 +1966,7 @@ class PickupHistoryCard extends StatelessWidget {
                         Text(
                           '${row.kind == 'CANCEL' ? 'Cancelled' : 'Handed over'} '
                           '${nameOf(row.saleItemId)} '
-                          '${_q(row.quantityMilliunits)}'
+                          '${qtyOf(row.saleItemId, row.quantityMilliunits)}'
                           '${row.refundMinorUnits > 0 ? ' · refund ${formatMoney(row.refundMinorUnits)} ${_method(row.refundMethod)}' : ''}',
                           style: TextStyle(
                             color: AppDesign.textStrong,

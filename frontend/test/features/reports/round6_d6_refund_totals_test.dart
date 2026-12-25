@@ -327,7 +327,8 @@ void main() {
     );
     await settle(tester);
     expect(find.text('700'), findsWidgets);
-    expect(find.text('350'), findsOneWidget); // average of the two
+    // The average of the two, and the profit (now both without "Br").
+    expect(find.text('350'), findsNWidgets(2));
     // How customers paid: the sale in cash, the unpaid faktur as loan.
     expect(find.text('Cash 200'), findsOneWidget);
     expect(find.text('Loan 500'), findsOneWidget);

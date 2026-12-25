@@ -533,6 +533,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
                     MaterialPageRoute(
                       builder: (_) => HistoryScreen(
                         title: 'Faktur history',
+                        emptyText: 'No finished fakturs in this period',
                         source: _ArchivedFakturSource(
                           widget.repository,
                           widget.currentUser,
@@ -1034,6 +1035,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                     MaterialPageRoute(
                       builder: (_) => HistoryScreen(
                         title: 'Faktur history',
+                        emptyText: 'No finished fakturs in this period',
                         source: _ArchivedFakturSource(
                           widget.repository,
                           widget.currentUser,
@@ -1385,6 +1387,7 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
     MaterialPageRoute(
       builder: (_) => HistoryScreen(
         title: 'Faktur history',
+        emptyText: 'No finished fakturs in this period',
         source: _ArchivedFakturSource(
           widget.repository,
           widget.currentUser,

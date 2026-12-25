@@ -7,6 +7,7 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import '../../core/feedback/feedback.dart';
 import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/kpi_tile.dart' show TileRows;
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
@@ -366,7 +367,7 @@ class RegisterScreenState extends State<RegisterScreen>
         title: 'Register',
         showBack: false,
         actions: [
-          if (!phone)
+          if (MediaQuery.sizeOf(context).width >= 1000)
             const TopBarPill(icon: CupertinoIcons.calendar, label: 'Today'),
           // H2: the workers'-pay pill — hidden only when the balance is 0
           // AND nothing was earned or paid in the last 30 days.
@@ -497,14 +498,14 @@ class RegisterScreenState extends State<RegisterScreen>
       _SmallKpi(
         letter: '+',
         label: 'Cash in',
-        value: '+${formatMoney(credits)}',
+        value: credits == 0 ? '0' : '+${formatMoney(credits)}',
         caption: day == null ? null : '${day.creditsCount} today',
         tone: StatusTone.green,
       ),
       _SmallKpi(
         letter: '−',
         label: 'Cash out',
-        value: '−${formatMoney(debits)}',
+        value: debits == 0 ? '0' : '−${formatMoney(debits)}',
         caption: day == null ? null : '${day.debitsCount} today',
         tone: StatusTone.red,
       ),
@@ -514,7 +515,6 @@ class RegisterScreenState extends State<RegisterScreen>
         : width >= 700
         ? 3
         : 2;
-    const gap = 12.0;
     if (isPhone(context)) {
       return PhoneStats(hero: tiles.first, [
         ...tiles.skip(1),
@@ -526,16 +526,12 @@ class RegisterScreenState extends State<RegisterScreen>
           ),
       ]);
     }
-    final tileWidth = (width - gap * (columns - 1)) / columns;
-    return Wrap(
-      spacing: gap,
-      runSpacing: gap,
+    if (columns == 5) return TileRows(tiles, columns: 5);
+    return Column(
       children: [
-        for (var i = 0; i < tiles.length; i++)
-          SizedBox(
-            width: i == 0 && columns == 2 ? width : tileWidth,
-            child: tiles[i],
-          ),
+        SizedBox(width: double.infinity, child: tiles.first),
+        const SizedBox(height: 12),
+        TileRows(tiles.sublist(1), columns: columns == 3 ? 4 : 2),
       ],
     );
   }

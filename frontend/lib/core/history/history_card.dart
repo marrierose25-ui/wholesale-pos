@@ -114,7 +114,7 @@ class HistoryCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            color: entry.headerTint ?? AppDesign.headerTint,
+            color: AppDesign.headerTint,
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -176,7 +176,8 @@ class HistoryCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
+                    if (entry.docNo.isNotEmpty)
+                      Text(
                       entry.docNo,
                       style: TextStyle(
                         color: AppDesign.link,
@@ -263,13 +264,16 @@ class HistoryCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: _TotalText(entry: entry, color: _totalColor),
+                    // Cards about goods only have no money to show.
+                    if (entry.totalMinor != null) ...[
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: _TotalText(entry: entry, color: _totalColor),
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
                 if (entry.voidNote != null)
@@ -382,16 +386,6 @@ class _TotalText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (entry.totalMinor == null) {
-      return Text(
-        '—',
-        style: AppDesign.data(
-          fontSize: 16,
-          weight: FontWeight.w700,
-          color: AppDesign.textMuted,
-        ),
-      );
-    }
     final struck = entry.totalTone == HistoryTotalTone.greyStruck;
     return Text(
       MoneyUtils.formatBr(entry.totalMinor!),

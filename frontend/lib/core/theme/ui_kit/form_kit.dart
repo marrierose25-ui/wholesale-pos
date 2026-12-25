@@ -194,6 +194,8 @@ class KitTextField extends StatelessWidget {
           color: AppDesign.textStrong,
         ),
         decoration: InputDecoration(
+          // Windows would draw the box 8 px lower than its neighbours.
+          visualDensity: VisualDensity.standard,
           isDense: true,
           hintText: hint,
           suffixIcon: suffix,
@@ -404,17 +406,31 @@ class KitSelect<T> extends StatelessWidget {
       if (o.value == value) selected = o;
     }
     final enabled = onChanged != null && options.isNotEmpty;
-    return PopupMenuButton<T>(
-      enabled: enabled,
-      tooltip: '',
-      position: PopupMenuPosition.under,
+    // As wide as the box and right under it; PopupMenuButton is only as wide
+    // as its longest line.
+    Future<void> open(BuildContext boxContext) async {
+      final box = boxContext.findRenderObject()! as RenderBox;
+      final overlay =
+          Navigator.of(boxContext).overlay!.context.findRenderObject()!
+              as RenderBox;
+      final at = box.localToGlobal(Offset.zero, ancestor: overlay);
+      final width = box.size.width;
+      final picked = await showMenu<T>(
+        context: boxContext,
+        constraints: BoxConstraints(
+          minWidth: width,
+          maxWidth: width < 280 ? 280 : width,
+        ),
+        position: RelativeRect.fromRect(
+          (at + Offset(0, box.size.height + 4)) & Size(width, 0),
+          Offset.zero & overlay.size,
+        ),
       color: AppDesign.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: AppDesign.cardBorder),
       ),
-      onSelected: (v) => onChanged?.call(v),
-      itemBuilder: (_) => [
+        items: [
         for (final o in options)
           PopupMenuItem<T>(
             value: o.value,
@@ -445,7 +461,17 @@ class KitSelect<T> extends StatelessWidget {
               ],
             ),
           ),
-      ],
+        ],
+      );
+      if (picked != null && boxContext.mounted) onChanged?.call(picked);
+    }
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      child: Builder(builder: (boxContext) => InkWell(
+      onTap: enabled ? () => open(boxContext) : null,
+      borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
       child: Container(
         height: height,
         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -479,7 +505,7 @@ class KitSelect<T> extends StatelessWidget {
           ],
         ),
       ),
-    );
+    )));
   }
 }
 
@@ -1004,6 +1030,16 @@ class KitDialog extends StatelessWidget {
                           ),
                         ),
                         ?badge,
+                        if (actions.isEmpty)
+                          IconButton(
+                            tooltip: 'Close this',
+                            icon: Icon(
+                              Icons.close,
+                              size: 22,
+                              color: AppDesign.textStrong,
+                            ),
+                            onPressed: () => Navigator.of(context).maybePop(),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -1012,8 +1048,8 @@ class KitDialog extends StatelessWidget {
                 ),
               ),
             ),
-            Divider(height: 1, color: AppDesign.hairline),
-            Padding(
+            if (actions.isNotEmpty) Divider(height: 1, color: AppDesign.hairline),
+            if (actions.isNotEmpty) Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
               // Narrow phones: let the action buttons wrap instead of
               // overflowing the dialog.
@@ -1080,7 +1116,6 @@ class KpiLetterTile extends StatelessWidget {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Row(
             children: [

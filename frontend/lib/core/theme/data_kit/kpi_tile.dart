@@ -30,6 +30,15 @@ class KpiTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return PhoneRow(
+        label,
+        plain: true,
+        value: value,
+        sub: caption,
+        onTap: onTap,
+      );
+    }
     final tint = accent ?? AppDesign.primary;
     final tile = Container(
       padding: const EdgeInsets.all(14),
@@ -139,13 +148,11 @@ class _KpiCaption extends StatelessWidget {
 class KpiGrid extends StatelessWidget {
   final List<Widget> children;
   final double spacing;
-  final double runSpacing;
 
   const KpiGrid({
     super.key,
     required this.children,
     this.spacing = 10,
-    this.runSpacing = 10,
   });
 
   static int columnsForWidth(double width) {
@@ -159,32 +166,42 @@ class KpiGrid extends StatelessWidget {
     if (isPhone(context)) return PhoneStats(children);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columns = columnsForWidth(constraints.maxWidth);
-        final rows = <Widget>[];
-        for (var start = 0; start < children.length; start += columns) {
-          final cells = <Widget>[];
-          for (var c = 0; c < columns; c++) {
-            if (c > 0) cells.add(SizedBox(width: spacing));
-            final index = start + c;
-            cells.add(
-              Expanded(
-                child: index < children.length
-                    ? children[index]
-                    : const SizedBox.shrink(),
-              ),
-            );
-          }
-          if (rows.isNotEmpty) rows.add(SizedBox(height: runSpacing));
-          rows.add(
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: cells),
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: rows,
+        return TileRows(
+          children,
+          columns: columnsForWidth(constraints.maxWidth),
+          gap: spacing,
         );
       },
     );
   }
+}
+
+/// Tiles in rows of [columns], all equally high in a row. A row that is not
+/// full shares the width, so no gap is left beside it.
+class TileRows extends StatelessWidget {
+  final List<Widget> tiles;
+  final int columns;
+  final double gap;
+  const TileRows(this.tiles, {super.key, required this.columns, this.gap = 12});
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (var i = 0; i < tiles.length; i += columns)
+        Padding(
+          padding: EdgeInsets.only(top: i == 0 ? 0 : gap),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var j = i; j < i + columns && j < tiles.length; j++) ...[
+                  if (j > i) SizedBox(width: gap),
+                  Expanded(child: tiles[j]),
+                ],
+              ],
+            ),
+          ),
+        ),
+    ],
+  );
 }

@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
@@ -258,8 +260,12 @@ final _owner = User(
   permissions: const [],
 );
 
-Future<void> _pump(WidgetTester tester, Widget child) async {
-  tester.view.physicalSize = const Size(1200, 900);
+Future<void> _pump(
+  WidgetTester tester,
+  Widget child, {
+  double width = 1200,
+}) async {
+  tester.view.physicalSize = Size(width, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -494,4 +500,62 @@ void main() {
 
     expect(repo.cancelRefundMethods, [null, 'CASH']);
   });
+
+  // A slow press took the focus from the search field first; the list then
+  // closed under the finger and the item was not added.
+  for (final platform in [TargetPlatform.windows, TargetPlatform.android]) {
+    for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+      for (final width in [430.0, 800.0, 1200.0]) {
+        testWidgets('pressing a found item adds it: ${platform.name} '
+            '${kind.name} $width', (tester) async {
+          final inventory = FakePosInventoryRepository()
+            ..stores.add(
+              const PosSellableStore(
+                id: 'store-1',
+                name: 'Store',
+                autoPicklist: false,
+              ),
+            )
+            ..results['store-1'] = [
+              _match(_product('duket', 'duket', 1500000, 3000), 200000),
+            ];
+          await _pump(
+            tester,
+            BulkOrderEditorScreen(
+              repository: _FakeBulk(),
+              currentUser: _owner,
+              creditRepository: FakeCreditRepository(),
+              posInventory: inventory,
+              customer: PosCustomer(
+                id: 'c-1',
+                name: 'Aymen Tahir',
+                createdAt: _now,
+              ),
+            ),
+            width: width,
+          );
+          await tester.tap(find.byKey(const Key('bulk_store_select')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Store').last);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('item_search_field')));
+          await tester.enterText(
+            find.byKey(const Key('item_search_field')),
+            'duk',
+          );
+          await tester.pumpAndSettle();
+          final press = await tester.startGesture(
+            tester.getCenter(find.byKey(const ValueKey('item_search_result_0'))),
+            kind: kind,
+          );
+          for (var i = 0; i < 8; i++) {
+            await tester.pump(const Duration(milliseconds: 50));
+          }
+          await press.up();
+          await tester.pumpAndSettle();
+          expect(find.byKey(const ValueKey('bulk_row_total_0')), findsOneWidget);
+        }, variant: TargetPlatformVariant.only(platform));
+      }
+    }
+  }
 }

@@ -824,15 +824,15 @@ class WorkersPayBreakdown extends StatelessWidget {
       }
       Widget cells(List<Widget> values) => Row(children: [
         for (var i = 0; i < values.length; i++) ...[
-          if (i > 0) const SizedBox(width: 6),
-          Expanded(flex: i == 2 ? 2 : 1, child: values[i]),
+          if (i > 0) const SizedBox(width: 14),
+          Expanded(flex: i <= 2 ? 3 : 2, child: values[i]),
         ],
       ]);
       return Column(children: [
-        Container(color: AppDesign.headerTint, padding: const EdgeInsets.symmetric(vertical: 10),
+        Container(color: AppDesign.headerTint, padding: const EdgeInsets.all(10),
           child: cells([for (final h in ['Date','What','Item','Qty','Rate','Amount']) KitHeadCell(h, align: h == 'Qty' || h == 'Rate' || h == 'Amount' ? TextAlign.right : TextAlign.left)])),
         for (final e in entries)
-          Container(padding: const EdgeInsets.symmetric(vertical: 10),
+          Container(padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppDesign.hairline))),
             child: cells([Text(formatAddisDateTime(e.createdAt)), Text(what(e)),
               Text(e.item ?? '–'), Text(qty(e), textAlign: TextAlign.right), Text(rate(e), textAlign: TextAlign.right), Align(alignment: Alignment.centerRight, child: amount(e))])),

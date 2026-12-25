@@ -1,3 +1,4 @@
+import '../utils/money_utils.dart';
 import 'package:pos_core/sales.dart';
 
 /// One sale line still waiting for a collect-later customer.
@@ -10,6 +11,13 @@ class WaitingPickupLine {
   final int waitingMilliunits;
   final int atWarehouseMilliunits;
   final int? unitFactorMilliunits;
+
+  /// The item's smallest unit, the one every quantity here is counted in.
+  final String stockUnit;
+
+  /// "187.5 kg".
+  String qtyText(int milliunits) =>
+      '${MoneyUtils.milliunitsToString(milliunits)} $stockUnit'.trim();
 
   /// Quantity still free to hand over or send (`waiting - at warehouse`).
   int get freeMilliunits {
@@ -32,6 +40,7 @@ class WaitingPickupLine {
     required this.waitingMilliunits,
     this.atWarehouseMilliunits = 0,
     this.unitFactorMilliunits,
+    this.stockUnit = '',
     this.revenueMinorUnits = 0,
   });
 }

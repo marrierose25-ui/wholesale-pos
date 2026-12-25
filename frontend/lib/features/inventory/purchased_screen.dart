@@ -146,8 +146,6 @@ class _Reload extends ChangeNotifier {
 }
 
 
-/// The old purchase card header colour family (light #EEF2F7).
-const Color kPurchaseHeaderTint = Color(0xFFEEF2F7);
 
 /// History source for direct purchases.
 class PurchaseHistorySource implements HistorySource {
@@ -232,7 +230,6 @@ class PurchaseHistorySource implements HistorySource {
       partySub: by ?? '',
       docNo: ref,
       time: time,
-      headerTint: kPurchaseHeaderTint,
       lines: [
         for (final l in p.lines)
           HistoryLine(

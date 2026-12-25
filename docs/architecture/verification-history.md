@@ -2035,3 +2035,34 @@ Not checked: a real Google account, a real tablet, a live or staging server.
 
 Not checked: a real Google account (a local stand-in answered), full screen on
 a real tablet, Windows and Android builds, a live or staging server.
+
+## Every screen looked at, and the faktur press (2026-12-26)
+
+Two bugs the shop reported: a slow press on a found item in a faktur closed the
+list before the press ended, so nothing was added (the search box lost its
+focus), and the Sold items table of an item could not be scrolled sideways. A
+sweep of every page on a phone, a tablet and a PC, dark and light, with very
+long names and very large numbers, found the rest:
+
+- Register on a phone or PC said "0 carried from yesterday" each morning until
+  the first sale; `getRegisterDay` now returns the cash left the day before.
+- Purchased cards had white names on white in dark mode.
+- Quantities without a unit in the waiting goods, Reports and the slip.
+- Reports rounded the stock value per item and the Dashboard per store: one
+  cent apart. Both round per store.
+- Audit log showed cents as plain numbers; Stock history showed ids.
+- A faktur whose store was turned off said "Choose a store first" with no way
+  to choose; it now says that the store is turned off.
+- Long names in a phone's title shrank until they could not be read.
+
+- `flutter analyze --fatal-infos`: 0 issues
+- `flutter test`, in three parts: `test/core` 998 passed, 1 skipped;
+  `features/a-r`, flows, workflows, tools and the root files 246 passed;
+  `features/s-z` 528 passed; 0 failed
+- `dart test` in `pos_core`: 91 passed; `deno test` for pos-api and sync: 168
+  passed
+- One random busy shop (seed 311: 1 web, 2 phones, 1 PC, 400 steps): 0 problems
+- SQL suites not run again: no migration changed
+
+Not checked: a real tablet, a printer, a real Google account, a live or staging
+server.

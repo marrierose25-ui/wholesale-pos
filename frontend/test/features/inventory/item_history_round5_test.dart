@@ -99,6 +99,82 @@ void main() {
       await frames(tester);
       expect(find.textContaining('+30 piece'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      // Still the table with its columns: the last one is reached sideways.
+      expect(find.text('Before'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('Total')).dx, greaterThan(400));
+      await tester.drag(find.text('Partner'), const Offset(-700, 0));
+      await frames(tester);
+      expect(tester.getTopRight(find.text('Total')).dx, lessThan(400));
+    });
+  });
+
+  testWidgets('a faktur shows its customer, price and total', (tester) async {
+    await tester.runAsync(() async {
+      final at = noon.toIso8601String();
+      await db.insert('users', {
+        'id': 'owner',
+        'username': 'owner',
+        'password_hash': 'x',
+        'salt': 'x',
+        'role': 'OWNER',
+        'created_at': at,
+      });
+      await db.insert('pos_customers', {
+        'id': 'c-1',
+        'name': 'Aymen Tahir',
+        'created_at': at,
+      });
+      await db.insert('bulk_orders', {
+        'id': 'f-1',
+        'customer_id': 'c-1',
+        'store_id': 'store',
+        'created_by': 'owner',
+        'created_at': at,
+        'updated_at': at,
+      });
+      await db.insert('bulk_order_lines', {
+        'id': 'l-1',
+        'order_id': 'f-1',
+        'line_no': 1,
+        'product_id': 'p',
+        'product_name_snapshot': 'p',
+        'unit_factor_milliunits': 1000,
+        'quantity_milliunits': 10000,
+        'list_price_minor_units': 5500,
+        'unit_price_minor_units': 5500,
+        'created_at': at,
+        'updated_at': at,
+      });
+      await db.insert('stock_operations', {
+        'id': 'op',
+        'kind': 'ADJUSTMENT',
+        'status': 'POSTED',
+        'store_id': 'store',
+        'created_by': 'owner',
+        'created_at': at,
+        'source_kind': 'BULK_ORDER_RESERVE',
+        'source_id': 'f-1',
+      });
+      await move('out', 'ADJUSTMENT_OUT', 10, noon);
+      await db.update('stock_movements', {
+        'operation_id': 'op',
+      }, where: "id = 'out'");
+      await openHistory(tester);
+      expect(find.text('Aymen Tahir'), findsOneWidget);
+      expect(find.text('55'), findsOneWidget);
+      expect(find.text('550'), findsOneWidget);
+
+      Future<void> filter(String from, String to) async {
+        await tester.tap(find.text(from).first);
+        await frames(tester);
+        await tester.tap(find.text(to).last);
+        await frames(tester);
+      }
+
+      await filter('All', 'Faktur');
+      expect(find.text('Aymen Tahir'), findsOneWidget);
+      await filter('Faktur', 'Adjustments');
+      expect(find.text('Aymen Tahir'), findsNothing);
     });
   });
 

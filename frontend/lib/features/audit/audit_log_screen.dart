@@ -78,10 +78,36 @@ final _auditUuid = RegExp(
   caseSensitive: false,
 );
 
-String _scrubAuditIds(String text) => text.replaceAllMapped(
-  _auditUuid,
-  (m) => '#${m.group(0)!.substring(0, 6).toUpperCase()}',
-);
+String _scrubAuditIds(String text) => text
+    .replaceAllMapped(
+      _auditUuid,
+      (m) => '#${m.group(0)!.substring(0, 6).toUpperCase()}',
+    )
+    // Some records carry money as plain cents.
+    .replaceAllMapped(
+      RegExp(r'(\d+) \(?minor units\)?'),
+      (m) => _auditMoney(m[1]!),
+    )
+    .replaceAllMapped(
+      RegExp(r'cash movement (DEPOSIT|WITHDRAWAL|EXPENSE) (\d+)'),
+      (m) => 'cash ${m[1] == 'DEPOSIT' ? 'in' : 'out'} ${_auditMoney(m[2]!)}',
+    )
+    .replaceAllMapped(
+      RegExp(r'(Purchase edited: total) (\d+) -> (\d+)'),
+      (m) => '${m[1]} ${_auditMoney(m[2]!)} to ${_auditMoney(m[3]!)}',
+    )
+    .replaceAllMapped(
+      RegExp(r'(Expected|Counted|Difference): (-?\d+)'),
+      (m) => '${m[1]}: ${_auditMoney(m[2]!)}',
+    )
+    .replaceAllMapped(
+      RegExp(r' revision \d+ \((ITEMS|PAYMENTS|RETURN|STORE)\)'),
+      (m) =>
+          ' changed: ${const {'ITEMS': 'items', 'PAYMENTS': 'payment', 'RETURN': 'goods given back', 'STORE': 'store'}[m[1]]}',
+    )
+    .replaceAll(' (offline sync)', '');
+
+String _auditMoney(String minor) => MoneyUtils.formatBr(int.parse(minor));
 
 /// Plain-language description of an existing audit action code plus its
 /// recorded details. No new logging, only a readable presentation. When the

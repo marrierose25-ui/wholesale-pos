@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_core/salesman.dart';
 
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/kpi_tile.dart' show TileRows;
 import '../../core/theme/ui_kit/ui_kit.dart';
 
 /// "–" while the bought price has not reached this device.
@@ -56,32 +57,11 @@ class SalesmanTiles extends StatelessWidget {
   Widget build(BuildContext context) => isPhone(context)
       ? PhoneStats(tiles)
       : LayoutBuilder(
-    builder: (context, box) {
-      final perRow = box.maxWidth >= 700 ? tiles.length : 2;
-      return Column(
-        children: [
-          for (var i = 0; i < tiles.length; i += perRow)
-            Padding(
-              padding: EdgeInsets.only(top: i == 0 ? 0 : 10),
-              child: IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (
-                      var j = i;
-                      j < i + perRow && j < tiles.length;
-                      j++
-                    ) ...[
-                      if (j > i) const SizedBox(width: 10),
-                      Expanded(child: tiles[j]),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-        ],
-      );
-    },
+    builder: (context, box) => TileRows(
+      tiles,
+      columns: box.maxWidth >= 700 ? tiles.length : 2,
+      gap: 10,
+    ),
   );
 }
 

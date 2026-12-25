@@ -6,6 +6,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../../core/theme/app_design.dart';
+import '../../core/utils/date_formatter.dart';
 
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
@@ -130,7 +131,7 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
           children: [
             AppPillBar(
               key: const ValueKey('stock_ops_tabs'),
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               items: const [
                 AppPillItem('Transfer'),
                 AppPillItem('Adjust'),
@@ -1872,7 +1873,6 @@ class _HistoryTabState extends State<_HistoryTab> {
         : delta > 0
         ? AppDesign.success
         : AppDesign.textLo;
-    final when = m.occurredAt.toLocal();
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1913,16 +1913,13 @@ class _HistoryTabState extends State<_HistoryTab> {
           const SizedBox(height: 4),
           Text(
             [
-              _kindLabel(m.kind),
+              m.sourceKind?.startsWith('BULK_ORDER_') ?? false
+                  ? 'Faktur'
+                  : _kindLabel(m.kind),
               widget.storeName(m.storeId),
-              if (m.saleId != null) m.partnerName ?? 'Berari',
-              _stockText(widget.data, m.productId, m.quantityMilliunits),
-              '${when.day}/${when.month}/${when.year} '
-                  '${when.hour.toString().padLeft(2, '0')}:'
-                  '${when.minute.toString().padLeft(2, '0')}',
-              if (m.createdBy != null) m.createdBy!,
-              if (m.operationId != null)
-                'op ${m.operationId!.substring(0, m.operationId!.length > 8 ? 8 : m.operationId!.length)}',
+              ?m.partnerName ?? (m.saleId == null ? null : 'Berari'),
+              formatAddisDateTime(m.occurredAt),
+              ?m.createdByName,
             ].join(' · '),
             style: TextStyle(color: AppDesign.textLo, fontSize: 12),
           ),

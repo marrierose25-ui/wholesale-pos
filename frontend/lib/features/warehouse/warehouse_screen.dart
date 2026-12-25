@@ -726,22 +726,30 @@ class WarehouseScreenState extends State<WarehouseScreen>
     );
   }
 
+  /// The Orders / ቀሪ እቃ switch stays in one place above both lists.
   Widget _body() {
-    if (_viewMode == 1 && _hasPickups) {
-      return Column(children: [
-        if (_hasOrders)
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: AppSegmented(
-              tabs: const ['Orders', 'ቀሪ እቃ'],
-              selectedIndex: 1,
-              onSelect: (_) => setState(() {
-                _viewMode = 0;
-                _selectedCity = null;
-              }),
-            ),
+    if (!_hasOrders || !_hasPickups) return _list();
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+          child: AppSegmented(
+            tabs: const ['Orders', 'ቀሪ እቃ'],
+            selectedIndex: _viewMode,
+            onSelect: (i) => setState(() {
+              _viewMode = i;
+              _selectedCity = null;
+            }),
           ),
-        Expanded(child: pickups_ui.PickupsScreen(
+        ),
+        Expanded(child: _list()),
+      ],
+    );
+  }
+
+  Widget _list() {
+    if (_viewMode == 1 && _hasPickups) {
+      return pickups_ui.PickupsScreen(
           key: _pickupsKey,
           repository: widget.pickupRepository!,
           bulkOrders: widget.bulkOrders,
@@ -754,8 +762,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
             if (mounted) setState(() {});
             widget.onCityChanged?.call();
           },
-        )),
-      ]);
+        );
     }
     if (_loading) return const Center(child: CupertinoActivityIndicator());
     if (_error != null) {
@@ -810,19 +817,6 @@ class WarehouseScreenState extends State<WarehouseScreen>
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 14, 12, 28),
         children: [
-          if (_hasPickups && _hasOrders)
-            Center(child: AppSegmented(
-              tabs: const ['Orders', 'ቀሪ እቃ'],
-              selectedIndex: 0,
-              onSelect: (i) {
-                if (i == 1) {
-                  setState(() {
-                    _viewMode = 1;
-                    _selectedCity = null;
-                  });
-                }
-              },
-            )),
           Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
@@ -860,12 +854,13 @@ class WarehouseScreenState extends State<WarehouseScreen>
                 constraints: const BoxConstraints(maxWidth: 520),
                 child: Padding(padding: const EdgeInsets.only(bottom: 8),
                   child: KitCard(child: Material(color: AppDesign.card, child: ListTile(
+                    contentPadding: EdgeInsets.zero,
                     leading: CircleAvatar(child: Text(city == 'No city' ? '?' : city.characters.first.toUpperCase())),
                     title: Text(city),
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                       StatusChip('${cityCounts[city]}'),
                       const SizedBox(width: 8),
-                      const Icon(CupertinoIcons.chevron_right),
+                      const Icon(CupertinoIcons.chevron_right, size: 16),
                     ]),
                     onTap: () {
                       setState(() => _selectedCity = city);
@@ -876,8 +871,9 @@ class WarehouseScreenState extends State<WarehouseScreen>
           if (_tab == 1 && _selectedCity != null)
             Center(child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
-              child: Align(
+              child: Container(
                 alignment: Alignment.centerLeft,
+                margin: const EdgeInsets.only(bottom: 8),
                 child: TextButton(
                   onPressed: () {
                     setState(() => _selectedCity = null);

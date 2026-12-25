@@ -1291,7 +1291,13 @@ class NewSaleScreenState extends State<NewSaleScreen> {
                 ] else ...[
                   for (var i = 0; i < _lines.length; i++)
                     _phoneLine(i, _lines[i]),
-                  Padding(padding: const EdgeInsets.all(12), child: search),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 12,
+                    ),
+                    child: search,
+                  ),
                 ],
               ],
             );

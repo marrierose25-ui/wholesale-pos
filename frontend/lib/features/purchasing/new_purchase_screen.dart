@@ -632,10 +632,6 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
                 big: true,
                 tone: SummaryTone.green,
               ),
-              if (hint != null) ...[
-                const SizedBox(height: 6),
-                note(hint, AppDesign.amountAmber),
-              ],
             ],
           ),
         ),

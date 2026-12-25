@@ -427,9 +427,14 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     return false;
   }
 
+  /// An existing faktur keeps its store; the owner may have turned it off since.
+  String get _noStoreHint => _order == null
+      ? 'Choose a store first.'
+      : 'Its store is turned off. Turn it on in Stores.';
+
   String? get _saveProblem {
     if (_customer == null) return 'Pick a saved customer.';
-    if (_store == null) return 'Choose a store first.';
+    if (_store == null) return _noStoreHint;
     final live = _lines.where((e) => e.product != null || e.original != null);
     if (live.isEmpty) return 'Add at least one item.';
     for (final e in live) {
@@ -1160,7 +1165,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final storeField = KitSelect<String>(
       key: const Key('bulk_store_select'),
       value: _store?.id,
-      hint: 'Choose a store first.',
+      hint: _noStoreHint,
       height: 46,
       options: [for (final s in _stores) KitOption(s.id, s.name)],
       onChanged: _order == null && editable ? _changeStore : null,
@@ -1524,7 +1529,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             key: ValueKey('bulk_search_${_store?.id}'),
             focusNode: _searchFocus,
             enabled: _store != null && widget.posInventory != null,
-            disabledHint: 'Choose a store first.',
+            disabledHint: _noStoreHint,
             search: _searchItems,
             onPicked: _addProduct,
           )

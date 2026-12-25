@@ -552,24 +552,27 @@ class SqfliteShiftRepository implements ShiftRepository {
       DateRange(start: day, end: day.add(const Duration(days: 1))),
       userId: userId,
     );
-    return days.firstWhere(
-      (d) => d.day == day,
-      orElse: () => RegisterDay(
-        day: day,
-        drawerStart: 0,
-        cashSales: 0,
-        bankSales: 0,
-        creditRepaymentsCash: 0,
-        creditsIn: 0,
-        debitsOut: 0,
-        cashRefunds: 0,
-        cashPaymentChanges: 0,
-        drawerEnd: 0,
-        salesCount: 0,
-        creditsCount: 0,
-        debitsCount: 0,
-        voidedCount: 0,
-      ),
+    for (final d in days) {
+      if (d.day == day) return d;
+    }
+    // A quiet day still starts with the cash left from the day before.
+    final shift = await getActiveShift(userId: userId);
+    final drawer = shift == null ? 0 : await drawerBalanceAt(day, shift.id);
+    return RegisterDay(
+      day: day,
+      drawerStart: drawer,
+      cashSales: 0,
+      bankSales: 0,
+      creditRepaymentsCash: 0,
+      creditsIn: 0,
+      debitsOut: 0,
+      cashRefunds: 0,
+      cashPaymentChanges: 0,
+      drawerEnd: drawer,
+      salesCount: 0,
+      creditsCount: 0,
+      debitsCount: 0,
+      voidedCount: 0,
     );
   }
 
