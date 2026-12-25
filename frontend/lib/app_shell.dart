@@ -16,6 +16,7 @@ import 'features/dashboard/sales_by_day_screen.dart';
 import 'core/theme/data_kit/period.dart';
 import 'features/inventory/inventory_screen_new.dart' as inventory_ui;
 import 'features/inventory/purchased_screen.dart' as purchased_ui;
+import 'features/salesman/salesman_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/customers/customers_screen.dart' as customers_screen;
 import 'features/register/register_screen.dart';
@@ -324,6 +325,8 @@ class _MainScaffoldState extends State<MainScaffold>
       GlobalKey<inventory_ui.InventoryScreenState>();
   final GlobalKey<purchased_ui.PurchasedScreenState> _purchasedKey =
       GlobalKey<purchased_ui.PurchasedScreenState>();
+  final GlobalKey<SalesmanScreenState> _salesmanKey =
+      GlobalKey<SalesmanScreenState>();
   // Round 4 J3: untyped keys for the screens with private state classes.
   final GlobalKey _customersKey = GlobalKey();
   final GlobalKey _bulkOrdersKey = GlobalKey();
@@ -464,6 +467,7 @@ class _MainScaffoldState extends State<MainScaffold>
     _warehouseKey.currentState?.refresh(silent: true);
     _inventoryKey.currentState?.refresh(silent: true);
     _purchasedKey.currentState?.refresh(silent: true);
+    _salesmanKey.currentState?.refresh();
     _reportsKey.currentState?.loadReports();
   }
 
@@ -478,6 +482,7 @@ class _MainScaffoldState extends State<MainScaffold>
       'warehouse' => _warehouseKey.currentState,
       'inventory' => _inventoryKey.currentState,
       'purchased' => _purchasedKey.currentState,
+      'salesman' => _salesmanKey.currentState,
       'customers' => _customersKey.currentState,
       'bulk_orders' => _bulkOrdersKey.currentState,
       _ => null,
@@ -733,6 +738,7 @@ class _MainScaffoldState extends State<MainScaffold>
             repository: picklists,
             currentUser: user,
             bulkOrders: backend.bulkOrders,
+            salesman: backend.salesman,
             credit: backend.credit,
             posInventory: backend.posInventory,
             pickupRepository: backend.pickups,
@@ -786,6 +792,18 @@ class _MainScaffoldState extends State<MainScaffold>
             embedded: true,
             currentUser: user,
           ),
+        ),
+      );
+    }
+    final salesman = backend.salesman;
+    if (salesman != null) {
+      add(
+        'salesman',
+        SalesmanScreen(
+          key: _salesmanKey,
+          repository: salesman,
+          currentUser: user,
+          onDataChanged: _refreshDataScreens,
         ),
       );
     }

@@ -514,18 +514,20 @@ class SummaryRow extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
+            child: Align(
               alignment: Alignment.centerRight,
-              child: Text(
-                value,
-                textAlign: TextAlign.right,
-                softWrap: false,
-                maxLines: 1,
-                style: AppDesign.data(
-                  fontSize: big ? 24 : 13.5,
-                  weight: big || bold ? FontWeight.w700 : FontWeight.w600,
-                  color: color,
+              heightFactor: 1,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  value,
+                  softWrap: false,
+                  maxLines: 1,
+                  style: AppDesign.data(
+                    fontSize: big ? 24 : 13.5,
+                    weight: big || bold ? FontWeight.w700 : FontWeight.w600,
+                    color: color,
+                  ),
                 ),
               ),
             ),

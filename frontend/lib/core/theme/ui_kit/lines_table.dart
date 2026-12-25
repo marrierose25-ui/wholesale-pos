@@ -34,6 +34,9 @@ class LinesTable extends StatelessWidget {
   final double phoneBreakpoint;
   final String emptyText;
 
+  /// The last row is a total: it gets no number.
+  final bool totalRow;
+
   const LinesTable({
     super.key,
     required this.columns,
@@ -43,6 +46,7 @@ class LinesTable extends StatelessWidget {
     this.lastRow,
     this.phoneBreakpoint = 640,
     this.emptyText = '',
+    this.totalRow = false,
   });
 
   Widget _sized(LinesTableColumn c, Widget child) {
@@ -112,7 +116,12 @@ class LinesTable extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      SizedBox(width: 34, child: _no(i + 1, strong: true)),
+                      SizedBox(
+                        width: 34,
+                        child: totalRow && i == rowCount - 1
+                            ? null
+                            : _no(i + 1, strong: true),
+                      ),
                       ...() {
                         final row = cells(i);
                         assert(row.length == columns.length);

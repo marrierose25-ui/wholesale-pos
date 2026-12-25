@@ -35,6 +35,7 @@ import 'features/dashboard/sales_by_day_screen.dart';
 import 'core/theme/data_kit/period.dart';
 import 'features/inventory/inventory_screen_new.dart' as inventory;
 import 'features/inventory/purchased_screen.dart';
+import 'features/salesman/salesman_screen.dart';
 import 'features/licensing/activation_screen.dart';
 import 'features/register/register_screen.dart';
 import 'features/customers/customers_screen.dart' as customers_screen;
@@ -1026,6 +1027,8 @@ class _MainLayoutState extends State<MainLayout> {
       GlobalKey<inventory.InventoryScreenState>();
   final GlobalKey<PurchasedScreenState> _purchasedKey =
       GlobalKey<PurchasedScreenState>();
+  final GlobalKey<SalesmanScreenState> _salesmanKey =
+      GlobalKey<SalesmanScreenState>();
   // Round 4 J3: untyped keys for the screens with private state classes.
   final GlobalKey _customersKey = GlobalKey();
   final GlobalKey _bulkOrdersKey = GlobalKey();
@@ -1062,6 +1065,7 @@ class _MainLayoutState extends State<MainLayout> {
     _warehouseKey.currentState?.refresh(silent: true);
     _inventoryKey.currentState?.refresh(silent: true);
     _purchasedKey.currentState?.refresh(silent: true);
+    _salesmanKey.currentState?.refresh();
   }
 
   /// This till just wrote something the rest of the shop has to hear about.
@@ -1086,6 +1090,12 @@ class _MainLayoutState extends State<MainLayout> {
     _purchasedKey.currentState?.refresh(silent: true);
   }
 
+  /// Releasing or giving a Salesman sale changes the Warehouse list.
+  void _onSalesmanDataChanged() {
+    _wakeSync();
+    _warehouseKey.currentState?.refresh(silent: true);
+  }
+
   /// Round 4 J3: ask the selected tab's state to reload its own data.
   void _refreshTab(int index) {
     if (index < 0 || index >= _navFeatureKeys.length) return;
@@ -1095,6 +1105,7 @@ class _MainLayoutState extends State<MainLayout> {
       'warehouse' => _warehouseKey.currentState,
       'inventory' => _inventoryKey.currentState,
       'purchased' => _purchasedKey.currentState,
+      'salesman' => _salesmanKey.currentState,
       'customers' => _customersKey.currentState,
       'bulk_orders' => _bulkOrdersKey.currentState,
       _ => null,
@@ -1310,6 +1321,7 @@ class _MainLayoutState extends State<MainLayout> {
             repository: _picklistRepository,
             currentUser: user,
             bulkOrders: nativeBackend.bulkOrders,
+            salesman: nativeBackend.salesman,
             credit: _creditRepository,
             posInventory: _posInventory,
             pickupRepository: nativeBackend.pickups,
@@ -1386,6 +1398,15 @@ class _MainLayoutState extends State<MainLayout> {
         onDataChanged: _onPurchasedDataChanged,
         embedded: true,
         currentUser: user,
+      ),
+    );
+    add(
+      'salesman',
+      SalesmanScreen(
+        key: _salesmanKey,
+        repository: nativeBackend.salesman,
+        currentUser: user,
+        onDataChanged: _onSalesmanDataChanged,
       ),
     );
     // Customers rides the same till permission as the loan sales that create the debt.

@@ -21,6 +21,7 @@ import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
 import 'picklist_detail_screen.dart';
+import 'salesman_give_screen.dart';
 import 'warehouse_alerts.dart';
 import 'warehouse_history_screen.dart';
 import '../pickups/pickups_screen.dart' as pickups_ui;
@@ -53,6 +54,9 @@ class WarehouseScreen extends StatefulWidget {
   /// seams without bulk orders (tests, reduced backends).
   final BulkOrderRepository? bulkOrders;
 
+  /// Released Salesman sales, given all at once. Null hides the pill.
+  final SalesmanRepository? salesman;
+
   /// Credit customer directory — the phone numbers shown under the card
   /// names. Optional; cards render without a phone when absent.
   final CreditRepository? credit;
@@ -75,6 +79,7 @@ class WarehouseScreen extends StatefulWidget {
     required this.repository,
     required this.currentUser,
     this.bulkOrders,
+    this.salesman,
     this.credit,
     this.posInventory,
     this.pickupRepository,
@@ -106,6 +111,10 @@ class _GiveCard {
   final DateTime time;
   final _FillList? picklistEntry;
   final BulkOrder? order;
+  final SalesmanSale? salesmanSale;
+
+  /// The pill it sits under: Orders, Faktur, Salesman.
+  int get tab => isBulk ? 1 : salesmanSale != null ? 2 : 0;
 
   const _GiveCard({
     required this.isBulk,
@@ -114,6 +123,7 @@ class _GiveCard {
     required this.time,
     this.picklistEntry,
     this.order,
+    this.salesmanSale,
   });
 }
 
@@ -134,6 +144,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
   /// Released bulk orders (hydrated with lines + takes) that still have
   /// something to give.
   List<BulkOrder> _bulkGive = const [];
+  List<SalesmanSale> _salesmanGive = const [];
   Map<String, String> _phonesById = const {};
   Map<String, String> _phonesByName = const {};
   Map<String, String> _storeNames = const {};
@@ -200,6 +211,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
           _error = null;
           _open = const [];
           _bulkGive = const [];
+          _salesmanGive = const [];
         });
       }
       widget.onToGiveCountChanged?.call(0);
@@ -220,6 +232,9 @@ class WarehouseScreenState extends State<WarehouseScreen>
         open.map((p) => widget.repository.getItems(p.id)),
       );
       final bulk = await _loadBulkGive();
+      final salesmanGive =
+          await widget.salesman?.toGive(userId: widget.currentUser.id) ??
+          const <SalesmanSale>[];
       await _loadLookups();
       if (!mounted) return;
       setState(() {
@@ -228,13 +243,16 @@ class WarehouseScreenState extends State<WarehouseScreen>
             _FillList(open[i], openItems[i]),
         ]..sort((a, b) => a.picklist.createdAt.compareTo(b.picklist.createdAt));
         _bulkGive = bulk;
+        _salesmanGive = salesmanGive;
         if (_selectedCity != null && !bulk.any((order) => _cityFor(order) == _selectedCity)) {
           _selectedCity = null;
         }
         _loading = false;
         _error = null;
       });
-      widget.onToGiveCountChanged?.call(_open.length + _bulkGive.length);
+      widget.onToGiveCountChanged?.call(
+        _open.length + _bulkGive.length + _salesmanGive.length,
+      );
       await _pickupsKey.currentState?.reload();
     } catch (e) {
       if (!mounted) return;
@@ -377,6 +395,20 @@ class WarehouseScreenState extends State<WarehouseScreen>
       ),
     );
     if (changed == true) widget.onDataChanged?.call();
+    if (mounted) await refresh(silent: true);
+  }
+
+  Future<void> _openSalesman(SalesmanSale sale) async {
+    final given = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => SalesmanGiveScreen(
+          repository: widget.salesman!,
+          sale: sale,
+          userId: widget.currentUser.id,
+        ),
+      ),
+    );
+    if (given == true) widget.onDataChanged?.call();
     if (mounted) await refresh(silent: true);
   }
 
@@ -526,6 +558,31 @@ class WarehouseScreenState extends State<WarehouseScreen>
     );
   }
 
+  HistoryEntry _salesmanEntry(SalesmanSale sale) {
+    final time = toAddisAbabaTime(sale.createdAt);
+    return HistoryEntry(
+      id: 'sm_${sale.id}',
+      partyName: sale.customerName,
+      partyInitial: sale.customerName.characters.first.toUpperCase(),
+      partySub: 'Salesman',
+      docNo: sale.numberLabel,
+      time: time,
+      lines: [
+        HistoryLine(
+          label: sale.itemName,
+          qtyText: formatQty(sale.quantityMilliunits, sale.unit),
+        ),
+      ],
+      chips: const [
+        StatusChipData('Salesman', tone: StatusTone.green),
+        StatusChipData('Released', tone: StatusTone.blue),
+      ],
+      searchText: '${sale.customerName} ${sale.numberLabel} ${sale.itemName}'
+          .toLowerCase(),
+      day: DateTime(time.year, time.month, time.day),
+    );
+  }
+
   String _qtyText(int n, String? unit) =>
       (unit == null || unit.isEmpty) ? '$n' : '$n $unit';
 
@@ -553,6 +610,14 @@ class WarehouseScreenState extends State<WarehouseScreen>
         entry: _bulkEntry(order),
         time: order.createdAt,
         order: order,
+      ),
+    for (final sale in _salesmanGive)
+      _GiveCard(
+        isBulk: false,
+        id: 'sm_${sale.id}',
+        entry: _salesmanEntry(sale),
+        time: sale.createdAt,
+        salesmanSale: sale,
       ),
   ]..sort((a, b) => a.time.compareTo(b.time));
 
@@ -676,8 +741,8 @@ class WarehouseScreenState extends State<WarehouseScreen>
     final cards = _toGive
         .where(
           (c) =>
-              c.isBulk == (_tab == 1) && c.entry.searchText.contains(_search) &&
-              (_tab == 0 || _selectedCity == null || _cityFor(c.order!) == _selectedCity),
+              c.tab == _tab && c.entry.searchText.contains(_search) &&
+              (_tab != 1 || _selectedCity == null || _cityFor(c.order!) == _selectedCity),
         )
         .toList();
     return RefreshIndicator(
@@ -708,6 +773,8 @@ class WarehouseScreenState extends State<WarehouseScreen>
                   items: [
                     AppPillItem('Orders', count: _open.length),
                     AppPillItem('Faktur', count: _bulkGive.length),
+                    if (widget.salesman != null)
+                      AppPillItem('Salesman', count: _salesmanGive.length),
                   ],
                   selectedIndex: _tab,
                   onSelect: (i) => setState(() { _tab = i; _selectedCity = null; }),
@@ -770,7 +837,11 @@ class WarehouseScreenState extends State<WarehouseScreen>
             SizedBox(
               height: 220,
               child: EmptyState(
-                _tab == 0 ? 'No orders to give' : 'No fakturs to give',
+                const [
+                  'No orders to give',
+                  'No fakturs to give',
+                  'No Salesman sales to give',
+                ][_tab],
               ),
             ),
           if (!showCityList)
@@ -786,6 +857,8 @@ class WarehouseScreenState extends State<WarehouseScreen>
                     onTap: () {
                       if (card.isBulk) {
                         _openBulk(card.order!);
+                      } else if (card.salesmanSale != null) {
+                        _openSalesman(card.salesmanSale!);
                       } else {
                         _openList(card.picklistEntry!);
                       }
