@@ -513,7 +513,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
-        title: 'Faktur sale',
+        title: 'Faktur',
         showBack: widget.showBack,
         actions: [
           if (_isOwner && !isPhone(context))

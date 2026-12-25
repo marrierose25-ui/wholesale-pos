@@ -741,6 +741,7 @@ class _MainScaffoldState extends State<MainScaffold>
             credit: backend.credit,
             posInventory: backend.posInventory,
             pickupRepository: backend.pickups,
+            sales: backend.sales,
             swapLauncher: _pickupSwapLauncher(backend, user),
             onToGiveCountChanged: _onWarehouseToGiveCount,
             onDataChanged: _refreshDataScreens,
@@ -909,7 +910,9 @@ class _MainScaffoldState extends State<MainScaffold>
                     right: BorderSide(color: AppDesign.cardBorder),
                   ),
                 ),
-                child: Column(
+                child: SafeArea(
+                  right: false,
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
@@ -1025,6 +1028,7 @@ class _MainScaffoldState extends State<MainScaffold>
                       ),
                     ),
                   ],
+                ),
                 ),
               ),
               Expanded(child: _backGuard(_tabSwitcher(screens))),

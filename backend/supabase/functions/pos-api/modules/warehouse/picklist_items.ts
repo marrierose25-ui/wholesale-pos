@@ -452,7 +452,10 @@ export async function updatePicklistItem(
   }
 
   const { data: header, error: headErr } = await db.from("picklists")
-    .select("id, status").eq("customer_id", ctx.customerId).eq("id", picklistId)
+    .select("id, status, sale_id").eq("customer_id", ctx.customerId).eq(
+      "id",
+      picklistId,
+    )
     .is("deleted_at", null).maybeSingle();
   if (headErr) throw new Error(headErr.message);
   if (!header) return json({ ok: false, error: "Picklist not found." }, 404);
@@ -467,7 +470,7 @@ export async function updatePicklistItem(
   // would otherwise report success and then re-derive the header from a set
   // that never contained this id.
   const { data: existing, error: itemErr } = await db.from("picklist_items")
-    .select("id, taken_qty").eq("customer_id", ctx.customerId)
+    .select("id, taken_qty, requested_qty").eq("customer_id", ctx.customerId)
     .eq("picklist_id", picklistId).eq("id", itemId)
     .is("deleted_at", null).maybeSingle();
   if (itemErr) throw new Error(itemErr.message);
@@ -475,6 +478,10 @@ export async function updatePicklistItem(
 
   const productName = str(body.product_name);
   const requested = Number(body.requested_qty ?? 0);
+  if (requested !== Number(existing.requested_qty)) {
+    const refused = await refuseSaleGoods(db, ctx, header.sale_id);
+    if (refused) return refused;
+  }
   if (!productName) {
     return json({ ok: false, error: "Every item needs a product name." }, 400);
   }
@@ -562,6 +569,30 @@ export async function updatePicklistItem(
   return json({ ok: true, status });
 }
 
+// The stock of a normal sale left when it was sold, so taking goods off its
+// list would lose them: only the sale can bring them back. A collect-later
+// sale keeps them waiting, so its list may change freely.
+async function refuseSaleGoods(
+  db: any,
+  ctx: Ctx,
+  saleId: unknown,
+): Promise<Response | null> {
+  if (!saleId) return null;
+  const { data: sale, error } = await db.from("sales")
+    .select("status, collect_later").eq("customer_id", ctx.customerId)
+    .eq("id", saleId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (
+    !sale || sale.status === "VOIDED" || sale.collect_later === true ||
+    Number(sale.collect_later) === 1
+  ) return null;
+  return json({
+    ok: false,
+    error: "This list belongs to a sale. Void the sale or return its items, " +
+      "and the stock comes back by itself.",
+  }, 409);
+}
+
 // Soft-deletes one line. When it was the last active line the header is
 // tombstoned too, so the queue never shows an empty list.
 export async function deletePicklistItem(
@@ -576,7 +607,10 @@ export async function deletePicklistItem(
   }
 
   const { data: header, error: headErr } = await db.from("picklists")
-    .select("id, status").eq("customer_id", ctx.customerId).eq("id", picklistId)
+    .select("id, status, sale_id").eq("customer_id", ctx.customerId).eq(
+      "id",
+      picklistId,
+    )
     .is("deleted_at", null).maybeSingle();
   if (headErr) throw new Error(headErr.message);
   if (!header) return json({ ok: false, error: "Picklist not found." }, 404);
@@ -586,6 +620,8 @@ export async function deletePicklistItem(
       error: "A completed picklist can no longer be edited.",
     }, 409);
   }
+  const refused = await refuseSaleGoods(db, ctx, header.sale_id);
+  if (refused) return refused;
 
   const now = new Date().toISOString();
   const up = await db.from("picklist_items").update({
@@ -661,7 +697,7 @@ export async function deletePicklist(
   }
 
   const { data: header, error: headErr } = await db.from("picklists")
-    .select("id, status, customer_name, deleted_at").eq(
+    .select("id, status, customer_name, sale_id, deleted_at").eq(
       "customer_id",
       ctx.customerId,
     )
@@ -689,6 +725,8 @@ export async function deletePicklist(
       error: "A completed picklist can no longer be edited.",
     }, 409);
   }
+  const refused = await refuseSaleGoods(db, ctx, header.sale_id);
+  if (refused) return refused;
 
   // Header first: hiding the list is the critical outcome. If the line update
   // then fails, the queue is already correct and the idempotent branch above

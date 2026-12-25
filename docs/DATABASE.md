@@ -567,6 +567,23 @@ the whole restore back; that ordering is what fixes it. A pre-v38 backup has
 its `pack_units_json` cleared on restore, mirroring the v38 migration step
 (assumption A3): the v37 format is indistinguishable from the flipped one.
 
+### Daily backup in Google Drive
+
+`DriveBackup` (`frontend/lib/core/backup/drive_backup.dart`) puts the same file,
+gzip-compressed, in the owner's own Google Drive: folder "Wholesale POS
+backups", once a day while an owner is signed in on a connected device, newest
+30 kept. After a failure it tries again an hour later, and after a week without
+a backup the owner gets a message. To restore, download the `.json.gz` from
+Drive and pick it in Settings > Restore Data; a restore also forgets the Drive
+connection, so connect it again.
+
+The app asks only for `drive.file`: it sees the files it made and nothing else
+in that Drive. The connection (a refresh token) is kept in the `settings` table
+under `drive_backup` and is never written to a backup; the same goes for the
+`actor_grant:*` sign-in grants, which backups before 2026-12-25 still held.
+The Google client comes from the build (see `docs/DEVELOPMENT.md`); a build
+without it does not show the setting.
+
 ## Restore limitation (by design)
 
 The exporter strips licensing and device-identity secrets — `license_code`, `activation_code`, install/hardware UUIDs, and session material are never written to the backup. A restored installation must re-activate the device and users must log in again; this is intentional (Rule S3 in `docs/architecture/architecture-rules.md`) so a backup file cannot be used to clone a license onto another machine.

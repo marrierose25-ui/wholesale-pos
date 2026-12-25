@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -135,10 +136,16 @@ class DataExporter {
       'activation_code',
       'device_hw_uuid',
       'device_install_uuid',
+      'drive_backup',
     };
     final allSettings = await db.query('settings');
     final settings = allSettings
-        .where((row) => !secretSettingKeys.contains(row['key']))
+        .where(
+          (row) =>
+              !secretSettingKeys.contains(row['key']) &&
+              // The server-issued sign-in grants, one per person.
+              !(row['key'] as String).startsWith('actor_grant:'),
+        )
         .toList();
     // Warehouse picklists are business records too. Preserve both the lists
     // and their item rows (including soft-delete tombstones), plus the reusable
@@ -327,8 +334,6 @@ class DataExporter {
       'purchase_receipt_lines': purchaseReceiptLines,
     };
 
-    final jsonString = const JsonEncoder.withIndent('  ').convert(exportData);
-
     final directory = await getApplicationDocumentsDirectory();
     final timestamp = DateTime.now()
         .toIso8601String()
@@ -339,8 +344,7 @@ class DataExporter {
       'wholesale_pos_backup_$timestamp.json',
     );
 
-    final file = File(filePath);
-    await file.writeAsString(jsonString);
+    await _write(filePath, exportData);
 
     await db.insert('audit_logs', {
       'id': const Uuid().v4(),
@@ -352,4 +356,9 @@ class DataExporter {
 
     return filePath;
   }
+
+  /// On another isolate: a few years of sales take seconds to encode, and the
+  /// daily Drive backup runs while people are selling.
+  static Future<void> _write(String path, Map<String, dynamic> data) =>
+      Isolate.run(() => File(path).writeAsStringSync(jsonEncode(data)));
 }

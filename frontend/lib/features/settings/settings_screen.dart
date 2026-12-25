@@ -8,6 +8,7 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/backend/app_backend.dart';
 import '../../core/backend/native_backend.dart';
+import '../../core/backup/drive_backup.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/sync/sync_runtime.dart';
@@ -16,6 +17,7 @@ import '../../core/sync/sync_status.dart';
 import '../audit/audit_log_screen.dart';
 import '../users/user_management_screen.dart';
 import 'devices_screen.dart';
+import 'drive_backup_tile.dart';
 import 'shop_details_section.dart';
 
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
@@ -29,6 +31,9 @@ class SettingsScreen extends StatefulWidget {
   final VoidCallback onLogout;
   final SyncRuntime? syncRuntime;
 
+  /// Null in a build without a Google client: the tile is not shown.
+  final DriveBackup? driveBackup;
+
   const SettingsScreen({
     super.key,
     required this.currentUser,
@@ -37,6 +42,7 @@ class SettingsScreen extends StatefulWidget {
     required this.onToggleTheme,
     required this.onLogout,
     this.syncRuntime,
+    this.driveBackup,
   });
 
   @override
@@ -246,7 +252,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _importData() async {
     if (!_supportsLocalDataOps) return;
     // Use file_selector for picking files - available on mobile/desktop
-    final typeGroup = XTypeGroup(label: 'JSON Backup', extensions: ['json']);
+    final typeGroup = XTypeGroup(label: 'Backup', extensions: ['json', 'gz']);
     final file = await openFile(acceptedTypeGroups: [typeGroup]);
 
     if (file == null) return;
@@ -720,6 +726,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : null,
               ),
               const Divider(height: 1, indent: 56),
+              if (widget.driveBackup != null) ...[
+                DriveBackupTile(
+                  backup: widget.driveBackup!,
+                  ownerId: widget.currentUser.id,
+                ),
+                const Divider(height: 1, indent: 56),
+              ],
               ListTile(
                 leading: Icon(
                   CupertinoIcons.square_arrow_down,
@@ -727,7 +740,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 title: const Text('Export Data (Backup)'),
                 subtitle: const Text(
-                  'Owner only. The backup includes password hashes, so '
+                  'Owner only. The file holds all sales and customers, so '
                   'store it securely.',
                 ),
                 trailing: _isExporting

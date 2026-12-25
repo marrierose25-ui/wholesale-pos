@@ -31,12 +31,19 @@ class PicklistDetailScreen extends StatefulWidget {
   /// Give quantities (fill tick, warehouse tick or owner).
   final bool canTake;
 
+  /// Takes goods off the list of a normal sale through the sale itself: the
+  /// whole sale (void) or some items (return), so the stock comes back. True =
+  /// done, false = cancelled, null = not such a sale: the list just changes.
+  final Future<bool?> Function(BuildContext context, {required bool wholeList})?
+  onTakeOffSale;
+
   const PicklistDetailScreen({
     super.key,
     required this.repository,
     required this.picklist,
     this.canEdit = true,
     this.canTake = true,
+    this.onTakeOffSale,
   });
 
   @override
@@ -164,6 +171,8 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
   /// so the screen pops and the queue refreshes.
   Future<void> _deleteItem(PicklistItem item) async {
     if (_readOnly) return;
+    if (await _tookOffSale(wholeList: false)) return;
+    if (!mounted) return;
     final confirmed = await confirmAction(
       context,
       title: 'Delete this entry?',
@@ -224,15 +233,33 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     }
   }
 
+  /// True when the sale handled it, so there is nothing left to delete here.
+  Future<bool> _tookOffSale({required bool wholeList}) async {
+    final handler = widget.onTakeOffSale;
+    if (widget.picklist.saleId == null || handler == null) return false;
+    final done = await handler(context, wholeList: wholeList);
+    if (done == null) return false;
+    if (done && mounted) {
+      _changed = true;
+      await _load();
+      if (mounted && _items.isEmpty) Navigator.of(context).pop(true);
+    }
+    return true;
+  }
+
   /// Soft-deletes the whole list (owner / warehouse tick, as today).
   Future<void> _deleteList() async {
     if (_readOnly || !widget.canEdit) return;
+    if (await _tookOffSale(wholeList: true)) return;
+    if (!mounted) return;
     final ok = await confirmAction(
       context,
       title: 'Delete this list?',
       message:
           'The list for "${widget.picklist.customerName}" and all its items '
-          'are removed from every device.',
+          'are removed from every device.'
+          '${widget.picklist.saleId == null ? '' : ' The goods stay with the '
+                    'sale. To bring them back to the stock, void the sale.'}',
       confirmLabel: 'Delete list',
       danger: true,
     );

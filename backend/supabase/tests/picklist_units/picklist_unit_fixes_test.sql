@@ -253,6 +253,28 @@ SELECT pg_temp.expect_true('4.3e warehouse actor still ticks quantities',
   pg_temp.verdict('picklist_item', 'pu-pi-1') = 'APPLIED:',
   pg_temp.verdict('picklist_item', 'pu-pi-1'));
 
+-- 4.3f The cashier who edited a sale may change that sale's own list only.
+SELECT pg_temp.expect_true('4.3f no edit, no right',
+  NOT public.pos_edited_the_sale_of_list('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-cash', 'pu-pl-1', 'pu-sale-1'));
+SAVEPOINT edited;
+INSERT INTO sale_revisions (id, customer_id, sale_id, revision_no, edited_by,
+                            edited_at, kind, before_json, after_json)
+VALUES ('pu-rev', 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-sale-1', 1,
+        'pu-cash', now(), 'RETURN', '{}', '{}');
+SELECT pg_temp.expect_true('4.3g the list of the edited sale, not another one',
+  public.pos_edited_the_sale_of_list('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-cash', 'pu-pl-1', 'pu-sale-1')
+  AND public.pos_edited_the_sale_of_list('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-cash', 'pu-pl-1', NULL)
+  AND NOT public.pos_edited_the_sale_of_list('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-cash', 'pu-pl-1', 'pu-sale-2')
+  AND NOT public.pos_edited_the_sale_of_list('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-wh', 'pu-pl-1', 'pu-sale-1'));
+SELECT pg_temp.stage('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'picklist_item', 'pu-pi-1',
+  pg_temp.picklist_item('pu-pi-1', 'pu-pl-1', 1, now() + interval '3 minutes'),
+  pg_temp.grant('cash'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('4.3h the edit of that cashier reaches the list',
+  pg_temp.verdict('picklist_item', 'pu-pi-1') = 'APPLIED:',
+  pg_temp.verdict('picklist_item', 'pu-pi-1'));
+ROLLBACK TO edited;
+
 -- ================================================================= 4.2 ====
 SELECT public.pos_void_sale('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-sale-1', 'wrong goods');
 SELECT pg_temp.expect_true('4.2a void tombstones the open sale picklist',
@@ -276,21 +298,37 @@ SELECT public.pos_void_sale('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 
 SELECT pg_temp.expect_true('4.2b a completed picklist is left alone',
   (SELECT deleted_at IS NULL AND status = 'COMPLETED' FROM picklists
     WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-pl-done'));
--- 4.2d (owner decision 2026-12-13, 20270109): the picked goods come back
--- through an automatic PENDING return list for what was actually taken.
-SELECT pg_temp.expect_true('4.2d a completed picklist gets a return list',
-  (SELECT status = 'PENDING' AND sale_id IS NULL
-          AND customer_name = 'Return: Walk-in'
-     FROM picklists
+-- 4.2d (client, 2026-12-25): the void puts the stock back by itself, so the
+-- warehouse gets no return list any more.
+SELECT pg_temp.expect_true('4.2d nothing new goes to the warehouse',
+  NOT EXISTS (SELECT 1 FROM picklists
     WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4'
-      AND id = 'return:pu-pl-done')
-  AND (SELECT requested_qty = 10 AND taken_qty = 0 AND unit = 'Piece'
-         FROM picklist_items
-        WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4'
-          AND id = 'return:pu-pi-done'));
+      AND id LIKE 'return:%'));
 SELECT pg_temp.expect_true('4.2c manual picklists are never touched',
   (SELECT deleted_at IS NULL FROM picklists
     WHERE customer_id = 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4' AND id = 'pu-pl-hand'));
+
+-- 4.2e The daily tidy: only applied copies and finished lists that are old.
+SAVEPOINT tidy;
+UPDATE picklists SET updated_at = now() - interval '91 days'
+WHERE id IN ('pu-pl-done', 'pu-pl-hand');
+INSERT INTO sync_mirror (customer_id, entity_type, entity_id, device_id, payload,
+                         apply_status, received_at)
+SELECT 'c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'sale', x.id, 'fp-pu1', '{}', x.s,
+       now() - x.age
+FROM (VALUES ('tidy-old', 'APPLIED', interval '61 days'),
+             ('tidy-new', 'APPLIED', interval '59 days'),
+             ('tidy-waits', 'PENDING', interval '300 days'),
+             ('tidy-no', 'REJECTED', interval '300 days')) x(id, s, age);
+SELECT public.pos_tidy('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4');
+SELECT pg_temp.expect_true('4.2e old copies and finished lists go, the rest stays',
+  (SELECT string_agg(entity_id, ',' ORDER BY entity_id) FROM sync_mirror
+    WHERE entity_id LIKE 'tidy-%') = 'tidy-new,tidy-no,tidy-waits'
+  AND NOT EXISTS (SELECT 1 FROM picklists WHERE id = 'pu-pl-done')
+  AND NOT EXISTS (SELECT 1 FROM picklist_items WHERE id = 'pu-pi-done')
+  AND EXISTS (SELECT 1 FROM picklists WHERE id = 'pu-pl-hand')
+  AND (SELECT count(*) FROM sales WHERE id = 'pu-sale-2') = 1);
+ROLLBACK TO tidy;
 
 -- ================================================================= 4.5 ====
 INSERT INTO stores (id, customer_id, name, created_at, updated_at)

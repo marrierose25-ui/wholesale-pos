@@ -13,7 +13,7 @@ stable, isolated build for client evaluation — not a production release.
 - **Fully offline.** No cloud account, no sync, no license activation. All
   data stays on the device.
 - It is the **complete application** — every module, screen and workflow that
-  exists in the current build: Dashboard, POS, Sales History, Faktur sale, Pickups, Customers, Inventory, Purchased, Register, Warehouse, Users, Reports, Audit Logs and Settings.
+  exists in the current build: Dashboard, POS, Sales History, Faktur, Pickups, Customers, Inventory, Purchased, Register, Warehouse, Users, Reports, Audit Logs and Settings.
 
 ## First-run setup (2 minutes)
 

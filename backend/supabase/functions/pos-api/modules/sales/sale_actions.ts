@@ -14,7 +14,10 @@ import {
   usernamesById,
 } from "../../shared/helpers.ts";
 
-import { createAutoPicklistForSale } from "./auto_picklist.ts";
+import {
+  createAutoPicklistForSale,
+  fitPicklistsToSale,
+} from "./auto_picklist.ts";
 
 export { shopDay } from "../../shared/helpers.ts";
 
@@ -51,6 +54,7 @@ export async function editSale(db: any, ctx: Ctx, body: any) {
     p_payload: payload,
   });
   if (error) return rpcFailure(error.message);
+  await fitPicklistsToSale(db, ctx, payload.sale_id);
   return json({ ok: true });
 }
 

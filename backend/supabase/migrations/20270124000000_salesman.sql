@@ -963,3 +963,113 @@ BEGIN
   END LOOP;
 END;
 $$;
+
+-- ---------------------------------------------------------------------------
+-- Voided sale: the void puts the stock back by itself, so the warehouse gets
+-- no "Return: ..." list any more (client, 2026-12-25; replaces the list added
+-- by 20270109). Return lists still waiting are taken away on every device.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.pos_cancel_sale_picklists(
+  p_customer uuid,
+  p_sale_id  text,
+  p_user     text
+)
+RETURNS void
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  UPDATE public.picklist_items pi
+  SET deleted_at = now(), updated_at = now()
+  FROM public.picklists pl
+  WHERE pl.customer_id = p_customer AND pl.sale_id = p_sale_id
+    AND pl.deleted_at IS NULL AND pl.status <> 'COMPLETED'
+    AND pi.customer_id = p_customer AND pi.picklist_id = pl.id
+    AND pi.deleted_at IS NULL;
+  UPDATE public.picklists
+  SET deleted_at = now(), updated_at = now()
+  WHERE customer_id = p_customer AND sale_id = p_sale_id
+    AND deleted_at IS NULL AND status <> 'COMPLETED';
+$$;
+
+UPDATE public.picklist_items SET deleted_at = now(), updated_at = now()
+WHERE deleted_at IS NULL AND (customer_id, picklist_id) IN (
+  SELECT customer_id, id FROM public.picklists
+  WHERE id LIKE 'return:%' AND status <> 'COMPLETED' AND deleted_at IS NULL);
+UPDATE public.picklists SET deleted_at = now(), updated_at = now()
+WHERE id LIKE 'return:%' AND status <> 'COMPLETED' AND deleted_at IS NULL;
+
+-- ---------------------------------------------------------------------------
+-- An edit or a return changes what the warehouse still has to give out for
+-- that sale (_fitWarehouseListToSale on the device). The cashier who made the
+-- edit may hold only "pos", so that person may update the lists of the sales
+-- they edited themselves, and no other list.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.pos_edited_the_sale_of_list(
+  p_customer uuid, p_user text, p_list text, p_sale text)
+RETURNS boolean
+LANGUAGE sql STABLE
+SET search_path = ''
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.sale_revisions r
+    WHERE r.customer_id = p_customer AND r.edited_by = p_user
+      AND r.sale_id = COALESCE(
+        (SELECT COALESCE(l.sale_id, '') FROM public.picklists l
+         WHERE l.customer_id = p_customer AND l.id = p_list), p_sale)
+      AND (p_sale IS NULL OR r.sale_id = p_sale));
+$$;
+REVOKE ALL ON FUNCTION public.pos_edited_the_sale_of_list(uuid, text, text, text) FROM PUBLIC, "anon", "authenticated";
+GRANT EXECUTE ON FUNCTION public.pos_edited_the_sale_of_list(uuid, text, text, text) TO "service_role", "postgres";
+
+DO $$
+DECLARE
+  v_def text;
+  v_old text;
+BEGIN
+  v_def := replace(pg_get_functiondef(
+    'public.pos_sync_apply_inventory_base(uuid, integer, text)'::regprocedure), E'\r', '');
+  v_old := E'p_customer, v_actor_id, ARRAY[''warehouse'', ''warehouse_fill'']) THEN\n          IF NOT public.pos_user_has_feature(p_customer, v_actor_id, ''pos'')';
+  IF (length(v_def) - length(replace(v_def, v_old, ''))) <> length(v_old) THEN
+    RAISE EXCEPTION 'pos_sync_apply_inventory_base: the picklist check is not as expected';
+  END IF;
+  v_def := replace(v_def, v_old, replace(v_old, ' THEN',
+    E'\n           AND NOT public.pos_edited_the_sale_of_list(\n             p_customer, v_actor_id, rec.entity_id, NULLIF(pk->>''sale_id'', '''')) THEN'));
+  v_old := E'p_customer, v_actor_id, ARRAY[''warehouse'', ''warehouse_fill''])\n           AND (\n             NOT EXISTS (';
+  IF (length(v_def) - length(replace(v_def, v_old, ''))) <> length(v_old) THEN
+    RAISE EXCEPTION 'pos_sync_apply_inventory_base: the picklist item check is not as expected';
+  END IF;
+  EXECUTE replace(v_def, v_old, replace(v_old, E'\n           AND (',
+    E'\n           AND NOT public.pos_edited_the_sale_of_list(\n             p_customer, v_actor_id, pl_row, NULL)\n           AND ('));
+END;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Keeps the database small (free plan: 500 MB). sync_mirror holds a second
+-- copy of every synced row, which nothing reads once it is applied; a device
+-- that sends one again after two months gets the same answer, because every
+-- apply step knows its own ids. A finished or deleted warehouse list says
+-- nothing the sale does not. Sales, money and stock are never removed.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.pos_tidy(p_customer uuid)
+RETURNS void
+LANGUAGE sql
+SET search_path = ''
+AS $$
+  DELETE FROM public.sync_mirror
+  WHERE customer_id = p_customer AND apply_status = 'APPLIED'
+    AND received_at < now() - interval '60 days';
+  DELETE FROM public.picklists
+  WHERE customer_id = p_customer AND updated_at < now() - interval '90 days'
+    AND (status = 'COMPLETED' OR deleted_at IS NOT NULL);
+  DELETE FROM public.rate_limit_buckets
+  WHERE updated_at < now() - interval '2 days';
+$$;
+REVOKE ALL ON FUNCTION public.pos_tidy(uuid) FROM PUBLIC, "anon", "authenticated";
+GRANT EXECUTE ON FUNCTION public.pos_tidy(uuid) TO "service_role", "postgres";
+
+-- A sale has no stock operation, so its movements need no entry here.
+DROP INDEX IF EXISTS public.stock_movements_operation;
+CREATE INDEX stock_movements_operation
+  ON public.stock_movements (customer_id, operation_id)
+  WHERE operation_id IS NOT NULL;

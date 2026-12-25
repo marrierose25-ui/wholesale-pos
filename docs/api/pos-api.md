@@ -235,6 +235,12 @@ Backed by `pos_get_shop_profile` / `pos_save_shop_profile` and the
 | `get_customers` | POST | WAREHOUSE | Supplier/customer directory |
 | `add_customer` | POST | WAREHOUSE | Add contact |
 
+`delete_picklist`, `delete_picklist_item` and a changed quantity in
+`update_picklist_item` answer 409 when the list belongs to a normal sale that
+is not voided: void the sale or return its items, and the stock comes back.
+`edit_sale` then changes the list to what the sale still holds. Lists of a
+collect-later sale and lists made by hand stay free to change.
+
 ## Reporting Module
 
 | Action | Method | Requires Auth | Summary |

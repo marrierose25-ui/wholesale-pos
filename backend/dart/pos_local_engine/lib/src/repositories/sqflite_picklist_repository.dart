@@ -211,12 +211,15 @@ class SqflitePicklistRepository implements PicklistRepository {
       // what the warehouse actually recorded — clamped to the new ceiling.
       final existing = await txn.query(
         'picklist_items',
-        columns: ['taken_qty'],
+        columns: ['taken_qty', 'requested_qty'],
         where: 'id = ? AND picklist_id = ? AND deleted_at IS NULL',
         whereArgs: [item.id, item.picklistId],
         limit: 1,
       );
       if (existing.isEmpty) throw Exception('Item not found.');
+      if (existing.first['requested_qty'] != item.requestedQty) {
+        await _refuseSaleGoods(txn, item.picklistId);
+      }
       final storedTaken = (existing.first['taken_qty'] as num?)?.toInt() ?? 0;
       final takenQty = storedTaken < 0
           ? 0
@@ -275,6 +278,7 @@ class SqflitePicklistRepository implements PicklistRepository {
   Future<void> deletePicklistItem(String picklistId, String itemId) async {
     await _db.transaction((txn) async {
       await _requireEditable(txn, picklistId);
+      await _refuseSaleGoods(txn, picklistId);
 
       final now = DateTime.now();
       final nowText = now.toIso8601String();
@@ -320,6 +324,7 @@ class SqflitePicklistRepository implements PicklistRepository {
       if (headerRows.first['status'] == Picklist.statusCompleted) {
         throw Exception('A completed picklist can no longer be edited.');
       }
+      await _refuseSaleGoods(txn, picklistId);
       final nowText = DateTime.now().toIso8601String();
       final itemRows = await txn.query(
         'picklist_items',
@@ -359,6 +364,21 @@ class SqflitePicklistRepository implements PicklistRepository {
     if (rows.first['status'] == Picklist.statusCompleted) {
       throw Exception('A completed picklist can no longer be edited.');
     }
+  }
+
+  /// The stock of a normal sale left when it was sold, so taking goods off its
+  /// list would lose them: only the sale can bring them back. A collect-later
+  /// sale keeps them waiting in ቀሪ እቃ, so its list may change freely.
+  static Future<void> _refuseSaleGoods(
+    DatabaseExecutor txn,
+    String picklistId,
+  ) async {
+    final sale = await txn.rawQuery(
+      'SELECT 1 FROM picklists p JOIN sales s ON s.id = p.sale_id '
+      "WHERE p.id = ? AND s.status <> 'VOIDED' AND s.collect_later = 0",
+      [picklistId],
+    );
+    if (sale.isNotEmpty) throw Exception(Picklist.belongsToSale);
   }
 
   /// Re-reads the active lines and writes the derived header status.

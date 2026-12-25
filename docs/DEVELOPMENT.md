@@ -39,6 +39,20 @@ The project uses a 4-package architecture distributed under `backend/dart/`:
 
 ---
 
+### Google Drive backup in a build
+
+One Google client serves Windows and Android. Make it once:
+
+1. https://console.cloud.google.com : new project, then enable "Google Drive
+   API".
+2. "Google Auth Platform": app name, support e-mail, audience External. Under
+   Data access add the scope `.../auth/drive.file`. Then Audience > **Publish
+   app** (In production). In "Testing" every connection dies after 7 days.
+3. Clients > Create client > type **TVs and Limited Input devices**. Copy the
+   client id and secret.
+4. Build with `--dart-define=DRIVE_CLIENT_ID=...` and
+   `--dart-define=DRIVE_CLIENT_SECRET=...`. Keep both out of the repository.
+
 ## Test Suite
 
 - The historical pre-POS-inventory baseline was 689 passed, 1 skipped; current results must come from the latest run, not that baseline

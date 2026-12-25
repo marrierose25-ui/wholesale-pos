@@ -4,7 +4,7 @@ import 'dart:io' show Platform;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, SystemChrome, SystemUiMode;
 import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_local_engine/pos_local_engine.dart';
@@ -17,6 +17,7 @@ import 'package:pos_cloud_engine/pos_cloud_engine.dart'
     show CloudApiClient, SyncGatewayBackend;
 
 import 'core/backend/native_backend.dart';
+import 'core/backup/drive_backup.dart';
 
 import 'core/sync/actor_grant_service.dart';
 import 'core/sync/actor_grant_store.dart';
@@ -57,6 +58,10 @@ import 'core/printing/templates/day_report_print.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Full screen on tablets and phones; a swipe from the edge shows the bars.
+  if (Platform.isAndroid) {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
   // The log file is installed before anything else can fail, so the crash that
   // lands on the error screen is the crash whose trace is in the file. It is
   // awaited because a failure in the first few hundred milliseconds would
@@ -563,6 +568,27 @@ class _AuthWrapperState extends State<AuthWrapper> {
         LocalDatabase.getSetting(widget.db, DeviceActivation.activationCodeKey),
   );
 
+  /// The owner's daily backup in Google Drive.
+  late final DriveBackup? _driveBackup = DriveBackup.available
+      ? DriveBackup(SqliteLocalDataOps(widget.db))
+      : null;
+  bool _driveWarningShown = false;
+
+  Future<void> _backUpToDrive() async {
+    final drive = _driveBackup;
+    final user = _currentUser;
+    if (drive == null || user == null || user.role != 'OWNER') return;
+    await drive.backUpIfDue(user.id);
+    if (!drive.isStale || _driveWarningShown || !mounted) return;
+    _driveWarningShown = true;
+    await showResult(
+      context,
+      ok: false,
+      title: 'Google Drive backup stopped',
+      detail: '${drive.state.value.error} See Settings.',
+    );
+  }
+
   bool _grantPromptShown = false;
   DateTime _lastGrantPromptAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -579,6 +605,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
       _maybePromptOwnerAuthorization();
       _maybePromptGrantRenewal();
       unawaited(_ownerBootstrap.reconcile());
+      unawaited(_backUpToDrive());
     });
   }
 
@@ -932,6 +959,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
       deviceId: widget.deviceId,
       currentUser: _currentUser!,
       onLogout: _onLogout,
+      driveBackup: _driveBackup,
       isDarkMode: widget.isDarkMode,
       onToggleTheme: widget.onToggleTheme,
       syncRuntime: widget.syncRuntime,
@@ -954,6 +982,7 @@ class MainLayout extends StatefulWidget {
   /// Drives the "Cloud Sync" row in Settings and refreshes the data screens
   /// when a pull lands another till's transactions.
   final SyncRuntime? syncRuntime;
+  final DriveBackup? driveBackup;
 
   const MainLayout({
     super.key,
@@ -968,6 +997,7 @@ class MainLayout extends StatefulWidget {
     required this.isDarkMode,
     required this.onToggleTheme,
     this.syncRuntime,
+    this.driveBackup,
   });
 
   @override
@@ -1250,6 +1280,7 @@ class _MainLayoutState extends State<MainLayout> {
       isDarkMode: widget.isDarkMode,
       onToggleTheme: widget.onToggleTheme,
       syncRuntime: widget.syncRuntime,
+      driveBackup: widget.driveBackup,
     );
 
     // One destination per feature the account is ticked for, in registry order.
@@ -1333,6 +1364,7 @@ class _MainLayoutState extends State<MainLayout> {
             credit: _creditRepository,
             posInventory: _posInventory,
             pickupRepository: nativeBackend.pickups,
+            sales: widget.saleRepository,
             swapLauncher:
                 (
                   ctx, {
@@ -1521,7 +1553,9 @@ class _MainLayoutState extends State<MainLayout> {
                     right: BorderSide(color: AppDesign.cardBorder),
                   ),
                 ),
-                child: Column(
+                child: SafeArea(
+                  right: false,
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
@@ -1640,6 +1674,7 @@ class _MainLayoutState extends State<MainLayout> {
                       ),
                     ),
                   ],
+                ),
                 ),
               ),
               Expanded(

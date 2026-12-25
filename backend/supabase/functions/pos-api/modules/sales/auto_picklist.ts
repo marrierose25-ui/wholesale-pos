@@ -101,16 +101,172 @@ export async function createAutoPicklistForSale(
   }
 }
 
-async function createAutoPicklist(db: any, ctx: Ctx, saleId: string) {
+/**
+ * After an edit or a return the warehouse gives out exactly what the sale
+ * still holds, the same rule as SqfliteSaleRepository._fitWarehouseListToSale.
+ * Goods already given stay given. The edit itself is committed by now, so a
+ * failure is logged and the edit stands.
+ */
+export async function fitPicklistsToSale(
+  db: any,
+  ctx: Ctx,
+  saleId: string,
+): Promise<void> {
+  try {
+    await fitPicklists(db, ctx, saleId);
+  } catch (e) {
+    console.error(
+      "picklist fit failed",
+      saleId,
+      e instanceof Error ? e.message : String(e),
+    );
+  }
+}
+
+async function fitPicklists(db: any, ctx: Ctx, saleId: string) {
+  const read = async (query: any): Promise<any[]> => {
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return Array.isArray(data) ? data : [];
+  };
+  const mine = (table: string, columns: string) =>
+    db.from(table).select(columns).eq("customer_id", ctx.customerId);
+  const [sale] = await read(
+    mine("sales", "id, collect_later").eq("id", saleId).limit(1),
+  );
+  // A collect-later sale keeps its goods in ቀሪ እቃ and guards them there.
+  if (
+    !sale || sale.collect_later === true || Number(sale.collect_later) === 1
+  ) {
+    return;
+  }
+  const lists = await read(
+    mine("picklists", "id, status").eq("sale_id", saleId)
+      .is("deleted_at", null),
+  );
+  if (lists.length === 0) return;
+  const statusOf = new Map(lists.map((l) => [l.id, l.status]));
+  const rows = await read(
+    mine("picklist_items", "*").in("picklist_id", [...statusOf.keys()])
+      .is("deleted_at", null),
+  );
+  const items = await read(mine("sale_items", "*").eq("sale_id", saleId));
+  const products = new Map(
+    (await read(
+      mine("pos_products", "id, unit, pack_units_json")
+        .in("id", [...new Set(items.map((i) => i.product_id))]),
+    )).map((p) => [p.id, p]),
+  );
+  // A list made here carries the sale line only in its own id.
+  const lineOf = (r: any) => r.sale_item_id ?? r.id.replace(/^auto:/, "");
+  const byLine = new Map(items.map((i) => [i.id, i]));
+  const now = new Date().toISOString();
+  const touched = new Set<string>();
+  const missing = new Map<string, number>();
+  for (const lineId of new Set([...rows.map(lineOf), ...byLine.keys()])) {
+    const item = byLine.get(lineId);
+    const onLists = rows.filter((r) => lineOf(r) === lineId);
+    const billed = Number(item?.billing_quantity_milliunits ?? 0);
+    const pick = item
+      ? pickQuantityFor(
+        billed,
+        item.unit_factor_milliunits == null
+          ? null
+          : Number(item.unit_factor_milliunits),
+        products.get(item.product_id) ?? null,
+      )
+      : { qty: 0, unit: null };
+    if (onLists.length === 0) {
+      missing.set(lineId, billed);
+      continue;
+    }
+    // Goods given in another unit can not be compared: the picker decides.
+    if (
+      item &&
+      onLists.some((r) => r.taken_qty > 0 && (r.unit || null) !== pick.unit)
+    ) continue;
+    const given = onLists.reduce((sum, r) => sum + Number(r.taken_qty), 0);
+    const left = Math.max(pick.qty - given, 0);
+    const open = onLists.find((r) =>
+      statusOf.get(r.picklist_id) !== "COMPLETED"
+    );
+    if (!open) {
+      if (left > 0) {
+        missing.set(lineId, Math.floor(billed * left / pick.qty));
+      }
+      continue;
+    }
+    const requested = Number(open.taken_qty) + left;
+    if (
+      requested === Number(open.requested_qty) &&
+      (!item || (open.unit || null) === pick.unit)
+    ) continue;
+    touched.add(open.picklist_id);
+    const { error } = await db.from("picklist_items").update(
+      requested === 0 ? { deleted_at: now, updated_at: now } : {
+        requested_qty: requested,
+        ...(item
+          ? {
+            unit: pick.unit,
+            unit_price_minor_units: cap(item.unit_price_snapshot_minor_units),
+            line_total_minor_units: cap(item.line_total_minor_units),
+          }
+          : {}),
+        updated_at: now,
+      },
+    ).eq("customer_id", ctx.customerId).eq("id", open.id);
+    if (error) throw new Error(error.message);
+  }
+  for (const listId of touched) {
+    const left = await read(
+      mine("picklist_items", "requested_qty, taken_qty")
+        .eq("picklist_id", listId).is("deleted_at", null),
+    );
+    const { error } = await db.from("picklists").update({
+      updated_at: now,
+      ...(left.length === 0 ? { deleted_at: now } : {
+        status: left.every((i) => i.taken_qty >= i.requested_qty)
+          ? "COMPLETED"
+          : left.some((i) => i.taken_qty > 0)
+          ? "PARTIAL"
+          : "PENDING",
+      }),
+    }).eq("customer_id", ctx.customerId).eq("id", listId);
+    if (error) throw new Error(error.message);
+  }
+  if (missing.size > 0) {
+    await createAutoPicklist(db, ctx, saleId, {
+      key: `edit:${crypto.randomUUID()}`,
+      billed: missing,
+    });
+  }
+}
+
+const cap = (v: unknown) =>
+  Math.min(
+    Math.max(Math.trunc(Number(v ?? 0)) || 0, 0),
+    PICKLIST_MAX_MINOR_UNITS,
+  );
+
+/** `extra` = only these sale lines with these quantities, on a second list. */
+async function createAutoPicklist(
+  db: any,
+  ctx: Ctx,
+  saleId: string,
+  extra?: { key: string; billed: Map<string, number> },
+) {
   if (!saleId) return;
-  const picklistId = `auto:${saleId}`;
-  const { data: existing, error: existErr } = await db.from("picklists")
-    .select("id")
-    .eq("customer_id", ctx.customerId)
-    .eq("sale_id", saleId)
-    .limit(1);
-  if (existErr) throw new Error(existErr.message);
-  if (Array.isArray(existing) && existing.length > 0) return;
+  const key = extra?.key ?? "auto";
+  const picklistId = `${key}:${saleId}`;
+  if (!extra) {
+    const { data: existing, error: existErr } = await db.from("picklists")
+      .select("id")
+      .eq("customer_id", ctx.customerId)
+      .eq("sale_id", saleId)
+      .limit(1);
+    if (existErr) throw new Error(existErr.message);
+    if (Array.isArray(existing) && existing.length > 0) return;
+  }
 
   const { data: saleRows, error: saleErr } = await db.from("sales")
     .select("id, cashier_id, customer_name, created_at, status, collect_later")
@@ -126,7 +282,9 @@ async function createAutoPicklist(db: any, ctx: Ctx, saleId: string) {
     .eq("customer_id", ctx.customerId)
     .eq("sale_id", saleId);
   if (itemsErr) throw new Error(itemsErr.message);
-  const lines = (Array.isArray(items) ? items : []).filter((i: any) =>
+  const lines = (Array.isArray(items) ? items : []).map((i: any) =>
+    extra ? { ...i, billing_quantity_milliunits: extra.billed.get(i.id) } : i
+  ).filter((i: any) =>
     typeof i.stock_store_id === "string" && i.stock_store_id !== "" &&
     Number(i.billing_quantity_milliunits ?? 0) > 0
   );
@@ -158,11 +316,6 @@ async function createAutoPicklist(db: any, ctx: Ctx, saleId: string) {
   );
 
   const now = new Date().toISOString();
-  const cap = (v: unknown) =>
-    Math.min(
-      Math.max(Math.trunc(Number(v ?? 0)) || 0, 0),
-      PICKLIST_MAX_MINOR_UNITS,
-    );
   const collectLater = sale.collect_later === true ||
     sale.collect_later === 1 || sale.collect_later === "1";
   const itemRows: any[] = [];
@@ -186,7 +339,7 @@ async function createAutoPicklist(db: any, ctx: Ctx, saleId: string) {
       ? Math.max(Math.trunc(qtyMilli * (unitFactor ?? 1000) / 1000), 1)
       : null;
     itemRows.push({
-      id: `auto:${line.id}`,
+      id: `${key}:${line.id}`,
       customer_id: ctx.customerId,
       picklist_id: picklistId,
       product_name: line.product_name_snapshot,
@@ -195,7 +348,7 @@ async function createAutoPicklist(db: any, ctx: Ctx, saleId: string) {
       unit: pick.unit,
       unit_price_minor_units: cap(line.unit_price_snapshot_minor_units),
       line_total_minor_units: cap(line.line_total_minor_units),
-      sale_item_id: collectLater ? line.id : null,
+      sale_item_id: collectLater || extra ? line.id : null,
       pickup_milliunits: pickupMilli,
       pickup_store_id: collectLater ? line.stock_store_id : null,
       updated_at: now,
@@ -214,7 +367,7 @@ async function createAutoPicklist(db: any, ctx: Ctx, saleId: string) {
     status: "PENDING",
     created_by: String(sale.cashier_id ?? ctx.userId),
     sale_id: saleId,
-    created_at: sale.created_at ?? now,
+    created_at: extra ? now : sale.created_at ?? now,
     updated_at: now,
   });
   if (headErr) throw new Error(headErr.message);

@@ -29,7 +29,10 @@ class DataImporter {
     final file = File(filePath);
     if (!await file.exists()) throw Exception('Backup file not found.');
 
-    final jsonString = await file.readAsString();
+    final bytes = await file.readAsBytes();
+    // The Google Drive backup is the same file, compressed.
+    final zipped = bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
+    final jsonString = utf8.decode(zipped ? gzip.decode(bytes) : bytes);
     final Map<String, dynamic> data = jsonDecode(jsonString);
 
     // Schema 8 backups restore directly. Schema 6 backups are accepted and

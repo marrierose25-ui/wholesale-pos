@@ -26,6 +26,8 @@ import 'salesman_give_screen.dart';
 import 'warehouse_alerts.dart';
 import 'warehouse_history_screen.dart';
 import '../pickups/pickups_screen.dart' as pickups_ui;
+import '../sales/history/sale_edit_flows.dart';
+import '../sales/history/sale_history_source.dart';
 
 String _stepLabel(BulkOrder o) {
   if (o.step == BulkOrderStep.finished) return 'Finished';
@@ -65,6 +67,9 @@ class WarehouseScreen extends StatefulWidget {
   /// Store directory, used to name the bulk order's store on the detail.
   final PosInventoryRepository? posInventory;
   final PickupRepository? pickupRepository;
+
+  /// Deleting the list of a sale goes through that sale (void / return).
+  final SaleRepository? sales;
   final pickups_ui.PickupSwapLauncher? swapLauncher;
 
   /// Reports the To give count so the shell can badge the Warehouse nav.
@@ -84,6 +89,7 @@ class WarehouseScreen extends StatefulWidget {
     this.credit,
     this.posInventory,
     this.pickupRepository,
+    this.sales,
     this.swapLauncher,
     this.onToGiveCountChanged,
     this.onDataChanged,
@@ -376,6 +382,45 @@ class WarehouseScreenState extends State<WarehouseScreen>
     }
   }
 
+  Future<bool?> _takeOffSale(
+    BuildContext context,
+    Picklist list, {
+    required bool wholeList,
+  }) async {
+    final repository = widget.sales;
+    if (repository == null) return null;
+    final Sale sale;
+    try {
+      // A list the sale made has the sale's own time.
+      final found = await repository.getSales(
+        userId: widget.currentUser.id,
+        period: DateRange(
+          start: list.createdAt.subtract(const Duration(days: 1)),
+          end: list.createdAt.add(const Duration(days: 1)),
+        ),
+      );
+      sale = found.firstWhere((s) => s.id == list.saleId);
+    } catch (_) {
+      // Not theirs to see: the repository then explains what to do.
+      return null;
+    }
+    if (sale.collectLater || sale.status == 'VOIDED' || !context.mounted) {
+      return null;
+    }
+    final deps = SaleScreensDeps(
+      sales: repository,
+      currentUser: widget.currentUser,
+      pickups: widget.pickupRepository,
+      credit: widget.credit,
+      bulkOrders: widget.bulkOrders,
+      inventory: widget.posInventory,
+      onChanged: widget.onDataChanged,
+    );
+    return wholeList
+        ? showVoidSaleDialog(context, deps: deps, sale: sale)
+        : showReturnItemsDialog(context, deps: deps, sale: sale);
+  }
+
   Future<void> _openList(_FillList entry) async {
     setState(() => _newIds.remove(entry.picklist.id));
     final changed = await Navigator.of(context).push<bool>(
@@ -385,6 +430,8 @@ class WarehouseScreenState extends State<WarehouseScreen>
           picklist: entry.picklist,
           canEdit: _canCreate || _isOwner,
           canTake: _canTake,
+          onTakeOffSale: (context, {required wholeList}) =>
+              _takeOffSale(context, entry.picklist, wholeList: wholeList),
         ),
       ),
     );

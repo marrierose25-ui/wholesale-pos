@@ -113,7 +113,7 @@ Contrary to earlier documentation, there is **ONE shared shell** with **TWO entr
 | Offline | Full SQLite | None (all API calls) |
 
 **Phones (below 600 px, Dec 2026):** both shells use `core/shell/phone_frame.dart`:
-a bottom bar (Dashboard, POS, Faktur sale, Register, More), a "More" page
+a bottom bar (Dashboard, POS, Faktur, Register, More), a "More" page
 instead of the side drawer, and one header per page. The shared phone parts are
 in `core/theme/ui_kit/`: `phone_kit.dart` (rows, one big number, bottom
 buttons), `phone_line.dart` (cart line with its sheet) and `phone_band.dart`
@@ -264,14 +264,15 @@ report entry appear only for users who can see costs (`canSeeCosts`: owner or
 | `auth_session` | ❌ Lost on restore | Auth | Write: system | Read: system |
 | `profit_tracking_started_at` | ✅ | Average-cost foundation (v45) | Write: system (once, at upgrade/create or pre-v45 restore) | Read: system |
 
-**Export behavior:** `DataExporter.exportToJson` deliberately strips 5 keys (license_code, activation_code, device_hw_uuid, device_install_uuid, auth_session). Password hashes and salts are also stripped per F-8.
+**Export behavior:** `DataExporter.exportToJson` deliberately strips license_code, activation_code, device_hw_uuid, device_install_uuid, auth_session, drive_backup and every actor_grant:*. Password hashes and salts are also stripped per F-8.
 
 ---
 
 ## Export/Restore Behavior Summary
 
-- **JSON export** (`backend/dart/pos_local_engine/lib/src/utils/data_exporter.dart`): Reads all settings keys, deliberately strips 5 keys (license_code, activation_code, device_hw_uuid, device_install_uuid, auth_session). Password hashes and salts are also stripped. Schema v28 includes `stock_movements` with their balances.
+- **JSON export** (`backend/dart/pos_local_engine/lib/src/utils/data_exporter.dart`): Reads all settings keys, deliberately strips license_code, activation_code, device_hw_uuid, device_install_uuid, auth_session, drive_backup and every actor_grant:*. Password hashes and salts are also stripped. Schema v28 includes `stock_movements` with their balances.
 - **JSON restore** (`backend/dart/pos_local_engine/lib/src/utils/data_importer.dart`): Writes all non-stripped keys. sync_cursor keys are deleted on restore. Known losses: license_code and activation_code (B-5). Movement identities are restored so a replayed sale cannot deduct twice.
+- **Google Drive backup**: `DriveBackup` (`frontend/lib/core/backup/drive_backup.dart`), native only: the same file, compressed, daily to the owner's Drive; setting key `drive_backup`.
 - **Migration-safety backup**: Automatic `.bak` created in `onConfigure` before any migration.
 
 ---

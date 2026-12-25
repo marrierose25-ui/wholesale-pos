@@ -81,7 +81,7 @@ const List<FeatureDef> kFeatures = [
   ),
   FeatureDef('history', 'Sales History', CupertinoIcons.time),
   FeatureDef('pickups', 'ቀሪ እቃ', CupertinoIcons.cube_box),
-  FeatureDef('bulk_orders', 'Faktur sale', CupertinoIcons.doc_text),
+  FeatureDef('bulk_orders', 'Faktur', CupertinoIcons.doc_text),
   FeatureDef(
     'bulk_orders_take',
     'Faktur: give goods',

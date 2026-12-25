@@ -1985,3 +1985,27 @@ a faktur by how they are paid so far, and the three lines add up to Revenue.
 - `flutter analyze --fatal-infos`: 0 issues; `dart test` in `pos_core`: 91 passed
 - `flutter test` on `features/reports` and `core/printing`: 26 passed, 0 failed
   (the whole suite runs in CI)
+
+## Client's claims, server size, Drive backup (2026-12-25)
+
+Two claims from the client's older build (d169c26), both true there and in the
+code before this change: voiding a sale whose goods were given made a "Return"
+list in the warehouse, and deleting a sale's list in the warehouse left the
+stock out. Found on the way: a return or an edit did not change the list.
+
+- `flutter analyze --fatal-infos`: 0 issues
+- `flutter test`, run in four parts: `test/core` 978 passed, 1 skipped;
+  `features/a-l` 118 passed; `features/m-z` 608 passed; the rest 31 passed
+  Added after their part had started and run on its own:
+  `warehouse_sale_list_test` 2 passed
+- SQL suites 37 passed, 0 failed; `deno test`: pos-api 136, sync 25 passed
+- `two_devices/run.sh`: both devices equal, 4,089 break-in tries, 0 problems
+- Every applied staged row played a second time: no second sale, payment,
+  stock or cash row
+- A sale of three items takes 8.8 KB on the server when new, about 5 KB after
+  `pos_tidy` (measured on 127.0.0.1 with copied rows)
+
+Not checked: a real Google account, a real tablet, a live or staging server.
+
+Not checked: a real Google account (a local stand-in answered), full screen on
+a real tablet, Windows and Android builds, a live or staging server.

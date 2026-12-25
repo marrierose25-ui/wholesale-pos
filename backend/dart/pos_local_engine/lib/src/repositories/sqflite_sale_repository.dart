@@ -400,6 +400,7 @@ class SqfliteSaleRepository implements SaleRepository {
         if (keepIds.contains(id)) continue;
         await removeSaleLine(txn, id);
       }
+      await _fitWarehouseListToSale(txn, sale, newItemMaps, iso);
       await txn.delete(
         'sale_payments',
         where: 'sale_id = ?',
@@ -520,6 +521,167 @@ class SqfliteSaleRepository implements SaleRepository {
       );
     });
   }
+
+  /// After an edit or a return the warehouse gives out exactly what the sale
+  /// still holds: open lines shrink, grow or go, and goods added to the sale
+  /// get a list of their own. Goods already given stay given. pos-api's
+  /// fitPicklistsToSale does the same for the browser.
+  static Future<void> _fitWarehouseListToSale(
+    Transaction txn,
+    Map<String, Object?> sale,
+    List<Map<String, dynamic>> newItems,
+    String nowText,
+  ) async {
+    // A collect-later sale keeps its goods in ቀሪ እቃ and guards them there.
+    if (sale['collect_later'] == 1) return;
+    final saleId = sale['id'] as String;
+    final rows = await txn.rawQuery(
+      'SELECT pi.*, p.status AS list_status FROM picklist_items pi '
+      'JOIN picklists p ON p.id = pi.picklist_id '
+      'WHERE p.sale_id = ? AND p.deleted_at IS NULL '
+      'AND pi.deleted_at IS NULL ORDER BY pi.rowid',
+      [saleId],
+    );
+    if (rows.isEmpty) return;
+    // A list made in the browser carries the sale line only in its own id.
+    String lineOf(Map<String, Object?> r) =>
+        r['sale_item_id'] as String? ??
+        (r['id'] as String).replaceFirst('auto:', '');
+    final byLine = {for (final i in newItems) i['id'] as String: i};
+    final missing = <SaleItem>[];
+    final touched = <String>{};
+    for (final lineId in {...rows.map(lineOf), ...byLine.keys}) {
+      final item = byLine[lineId];
+      final mine = rows.where((r) => lineOf(r) == lineId).toList();
+      ({int qty, String? unit})? pick;
+      if (item != null) {
+        final saleItem = SaleItem.fromMap(item);
+        pick = await _pickQuantityFor(
+          txn,
+          saleItem,
+          saleItem.billingQuantityMilliunits ?? 0,
+        );
+        if (mine.isEmpty) {
+          missing.add(saleItem);
+          continue;
+        }
+      }
+      // Goods given in another unit can not be compared: the picker decides.
+      if (pick != null &&
+          mine.any(
+            (r) => (r['taken_qty'] as int) > 0 && r['unit'] != pick!.unit,
+          )) {
+        continue;
+      }
+      var left = pick?.qty ?? 0;
+      Map<String, Object?>? open;
+      for (final r in mine) {
+        left -= r['taken_qty'] as int;
+        if (r['list_status'] != Picklist.statusCompleted) open = r;
+      }
+      if (left < 0) left = 0;
+      if (open == null) {
+        if (left > 0) {
+          final billed = item!['billing_quantity_milliunits'] as int;
+          missing.add(
+            SaleItem.fromMap({
+              ...item,
+              // The part the finished list has not covered.
+              'billing_quantity_milliunits': billed * left ~/ pick!.qty,
+            }),
+          );
+        }
+        continue;
+      }
+      final requested = (open['taken_qty'] as int) + left;
+      if (requested == open['requested_qty'] && pick?.unit == open['unit']) {
+        continue;
+      }
+      touched.add(open['picklist_id'] as String);
+      final price = item?['unit_price_snapshot_minor_units'] as int?;
+      await txn.update(
+        'picklist_items',
+        requested == 0
+            ? {'deleted_at': nowText, 'updated_at': nowText}
+            : {
+                'requested_qty': requested,
+                if (pick != null) 'unit': pick.unit,
+                if (item != null) ...{
+                  'unit_price_minor_units': price,
+                  'line_total_minor_units': item['line_total_minor_units'],
+                },
+                'updated_at': nowText,
+              },
+        where: 'id = ?',
+        whereArgs: [open['id']],
+      );
+      await _queueRow(txn, SyncEntities.picklistItem, open['id'] as String);
+    }
+    for (final listId in touched) {
+      final items = await txn.query(
+        'picklist_items',
+        columns: ['requested_qty', 'taken_qty'],
+        where: 'picklist_id = ? AND deleted_at IS NULL',
+        whereArgs: [listId],
+      );
+      final given = items.where((i) => (i['taken_qty'] as int) > 0).length;
+      final done = items.every(
+        (i) => (i['taken_qty'] as int) >= (i['requested_qty'] as int),
+      );
+      await txn.update(
+        'picklists',
+        {
+          'updated_at': nowText,
+          if (items.isEmpty) 'deleted_at': nowText,
+          if (items.isNotEmpty)
+            'status': done
+                ? Picklist.statusCompleted
+                : given > 0
+                ? Picklist.statusPartial
+                : Picklist.statusPending,
+        },
+        where: 'id = ?',
+        whereArgs: [listId],
+      );
+      await _queueRow(txn, SyncEntities.picklist, listId);
+    }
+    if (missing.isNotEmpty) {
+      await _createAutoPicklistForSale(
+        txn,
+        Sale(
+          id: saleId,
+          receiptNumber: sale['receipt_number'] as String,
+          cashierId: sale['cashier_id'] as String,
+          deviceId: sale['device_id'] as String,
+          shiftId: sale['shift_id'] as String,
+          subtotalMinorUnits: 0,
+          discountMinorUnits: 0,
+          totalMinorUnits: 0,
+          amountPaidMinorUnits: 0,
+          changeMinorUnits: 0,
+          customerName: sale['customer_name'] as String?,
+          createdAt: DateTime.parse(nowText),
+          items: missing,
+        ),
+      );
+    }
+  }
+
+  static Future<void> _queueRow(
+    Transaction txn,
+    String entityType,
+    String id,
+  ) async => SyncOutbox.upsertRow(
+    txn,
+    entityType: entityType,
+    entityId: id,
+    row: (await txn.query(
+      entityType == SyncEntities.picklist ? 'picklists' : 'picklist_items',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    )).single,
+  );
 
   /// Deletes a line an edit dropped. Its deduction stays in the ledger as a
   /// plain ADJUSTMENT_OUT of the sale, so the edit's return balances it and a
@@ -947,106 +1109,13 @@ class SqfliteSaleRepository implements SaleRepository {
   /// open picklist generated for it (PENDING or PARTIAL) is cancelled the way
   /// the warehouse cancels any list — header and lines tombstoned with
   /// `deleted_at` and queued for sync — because picklists have no separate
-  /// cancelled status. A list the warehouse already COMPLETED is left as the
-  /// record of goods that left, and the owner gets an audit row instead.
-  /// Manual picklists (no sale_id) are never touched.
-  /// Owner decision 2026-12-13: goods already picked for a voided sale go
-  /// back automatically. The completed list stays as history; a PENDING
-  /// "Return: ..." list asks the warehouse to put back what was taken. Its
-  /// ids ('return:<id>') match what the cloud writes when it applies the same
-  /// void (migration 20270109), so the two converge instead of duplicating.
-  /// No sale link, so the sale's fulfilment is not affected.
-  static Future<void> _createReturnPicklist(
-    Transaction txn,
-    String listId,
-    String saleId,
-    String actorUserId,
-    String nowText,
-  ) async {
-    final returnId = 'return:$listId';
-    final existing = await txn.query(
-      'picklists',
-      columns: ['id'],
-      where: 'id = ?',
-      whereArgs: [returnId],
-      limit: 1,
-    );
-    if (existing.isNotEmpty) return;
-    final header = (await txn.query(
-      'picklists',
-      columns: ['customer_name'],
-      where: 'id = ?',
-      whereArgs: [listId],
-      limit: 1,
-    )).single;
-    await txn.insert('picklists', {
-      'id': returnId,
-      'customer_name': 'Return: ${header['customer_name']}',
-      'status': Picklist.statusPending,
-      'created_by': actorUserId,
-      'sale_id': null,
-      'created_at': nowText,
-      'updated_at': nowText,
-      'deleted_at': null,
-    });
-    await SyncOutbox.upsertRow(
-      txn,
-      entityType: SyncEntities.picklist,
-      entityId: returnId,
-      row: (await txn.query(
-        'picklists',
-        where: 'id = ?',
-        whereArgs: [returnId],
-        limit: 1,
-      )).single,
-    );
-    final items = await txn.query(
-      'picklist_items',
-      where: 'picklist_id = ? AND deleted_at IS NULL',
-      whereArgs: [listId],
-    );
-    for (final item in items) {
-      final taken = item['taken_qty'] as int? ?? 0;
-      final itemId = 'return:${item['id']}';
-      await txn.insert('picklist_items', {
-        'id': itemId,
-        'picklist_id': returnId,
-        'product_name': item['product_name'],
-        'requested_qty': taken > 0 ? taken : item['requested_qty'],
-        'taken_qty': 0,
-        'unit': item['unit'],
-        'unit_price_minor_units': item['unit_price_minor_units'],
-        'line_total_minor_units': item['line_total_minor_units'],
-        'updated_at': nowText,
-        'deleted_at': null,
-      });
-      await SyncOutbox.upsertRow(
-        txn,
-        entityType: SyncEntities.picklistItem,
-        entityId: itemId,
-        row: (await txn.query(
-          'picklist_items',
-          where: 'id = ?',
-          whereArgs: [itemId],
-          limit: 1,
-        )).single,
-      );
-    }
-    await txn.insert('audit_logs', {
-      'id': const Uuid().v4(),
-      'user_id': actorUserId,
-      'action': 'VOIDED_SALE_PICKLIST_RETURN',
-      'details':
-          'Voided sale $saleId had a completed picklist $listId: return '
-          'list $returnId created.',
-      'created_at': nowText,
-    });
-  }
-
+  /// cancelled status. A list the warehouse already COMPLETED stays as the
+  /// record of goods that left. The void itself puts the stock back, so
+  /// nothing new goes to the warehouse (client, 2026-12-25: this replaces the
+  /// "Return: ..." list of 2026-12-13). Manual picklists are never touched.
   static Future<void> _cancelSaleLinkedPicklists(
     Transaction txn,
     String saleId,
-    String actorUserId,
   ) async {
     final lists = await txn.query(
       'picklists',
@@ -1058,10 +1127,7 @@ class SqfliteSaleRepository implements SaleRepository {
     final nowText = DateTime.now().toIso8601String();
     for (final list in lists) {
       final listId = list['id'] as String;
-      if (list['status'] == Picklist.statusCompleted) {
-        await _createReturnPicklist(txn, listId, saleId, actorUserId, nowText);
-        continue;
-      }
+      if (list['status'] == Picklist.statusCompleted) continue;
       final items = await txn.query(
         'picklist_items',
         columns: ['id'],
@@ -1896,7 +1962,7 @@ class SqfliteSaleRepository implements SaleRepository {
       // The void is authoritative locally but the cloud must re-verify the
       // owner through pos-api (Stage 4.1): record the pending transition in
       // the same transaction so it survives restarts until authorized.
-      await _cancelSaleLinkedPicklists(txn, saleId, userId);
+      await _cancelSaleLinkedPicklists(txn, saleId);
       await PendingOwnerActions.record(
         txn,
         kind: PendingOwnerActions.voidSale,
@@ -2244,7 +2310,7 @@ class SqfliteSaleRepository implements SaleRepository {
         'details': 'Void request $requestId approved for sale $saleId.',
         'created_at': now,
       });
-      await _cancelSaleLinkedPicklists(txn, saleId, ownerId);
+      await _cancelSaleLinkedPicklists(txn, saleId);
       await _enqueueSale(txn, saleId);
       await _enqueueVoidRequest(txn, requestId);
       await PendingOwnerActions.record(

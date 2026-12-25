@@ -1001,11 +1001,19 @@ counter with TTL). This is a real decision for scale, not a bug.
   with the cloud's. The `credit_repayment` branch refuses any negative or
   `refund:` row pushed by a device, and the `void_request` branch no longer
   refuses requests on part-repaid sales.
-* **A voided sale's picked goods come back (20270109).** Open sale picklists
-  are still tombstoned (PK-02). A COMPLETED one stays as history and gets a
-  PENDING `Return: <customer>` list (`return:<picklist id>`, items
-  `return:<item id>` asking for the quantity taken, no `sale_id`). The till
-  creates and queues the same ids, so the two converge.
+* **A voided sale leaves nothing in the warehouse.** Open sale picklists are
+  tombstoned (PK-02); a COMPLETED one stays as history. The void itself puts
+  the stock back. The `Return: <customer>` list that 20270109 added is gone
+  since 20270124 (client, 2026-12-25), which also takes away the ones still
+  waiting.
+* **A sale's warehouse list follows the sale (20270124).** Goods cannot be
+  taken off the list of a normal sale (the stock would be lost): the app opens
+  "Void sale" or "Return items" instead, and both sides refuse the direct
+  delete. After an edit or a return the open list shrinks, grows or goes, and
+  added goods get a list of their own (`_fitWarehouseListToSale` on the
+  device, `fitPicklistsToSale` in pos-api). A person with only `pos` may push
+  the lists of the sales they edited themselves
+  (`pos_edited_the_sale_of_list`), no other list.
 * **Collections are drawer money.** `pos_expected_cash`,
   `pos_shift_summary`, `pos_shift_counters` and `pos_close_shift_unchecked`
   add the cash leg to expected cash and report `credit_cash` / `credit_bank`
@@ -1301,3 +1309,22 @@ Behaviour to know:
 - An edit carries the time the server received it, so an offline edit shows a
   later time on the other devices.
 - Suppliers, purchase orders and the audit log stay on their own device.
+
+## Keeping the server small (2026-12-25)
+
+The free plan holds 500 MB. Measured on a local PostgreSQL, a sale of three
+items takes about 8.8 KB with its indexes, of which 1.7 KB is its copy in
+`sync_mirror` and 2 KB its warehouse list. `pos_tidy(customer)`, called by
+`sync` after about one push in 50, deletes:
+
+- `sync_mirror` rows that were APPLIED more than 60 days ago. Waiting and
+  rejected rows stay. A device that sends such a row again is safe: applying
+  every staged row of the two-device test a second time created no second
+  sale, payment, stock movement or cash row.
+- warehouse lists that were finished or deleted more than 90 days ago. Devices
+  keep their own copy.
+- rate-limit counters older than two days.
+
+What stays is about 5 KB a sale: 30 sales a day are about 165 MB in three
+years, 60 a day about 330 MB, plus fakturs and purchases. Photos are not in
+these numbers. Sales, money and stock rows are never deleted.

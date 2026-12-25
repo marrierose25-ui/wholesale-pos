@@ -846,6 +846,13 @@ async function push(
   // only, because the device discards every verdict on ok:false and would
   // resend the whole batch forever.
   const failed = results.filter((r) => r.status === "failed").length;
+  // Once in about 50 pushes, so every day or two: drop old sync copies.
+  if (Math.random() < 0.02) {
+    const { error } = await db.rpc("pos_tidy", {
+      p_customer: auth.customerId,
+    });
+    if (error) console.error("pos_tidy failed:", error.message);
+  }
   return json({
     ok: true,
     stored,
