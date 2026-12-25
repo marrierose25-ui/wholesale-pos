@@ -1,6 +1,6 @@
 # pos-api Endpoint Inventory
 
-All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{...}}`. Four actions (`login`, `setup_owner`, `has_users`, `issue_actor_grant`) accept unauthenticated transport; `issue_actor_grant` still requires password and signed-license verification.
+All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{...}}`. Five actions (`login`, `setup_owner`, `has_users`, `issue_actor_grant`, `owner_void_session`) accept unauthenticated transport; `issue_actor_grant` still requires password and signed-license verification.
 
 ## Auth Module
 
@@ -10,6 +10,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | `setup_owner` | POST | ❌ | Bootstrap first user |
 | `has_users` | POST | ❌ | Tenant probe |
 | `issue_actor_grant` | POST | ❌ | Password + license verified device grant for sync |
+| `owner_void_session` | POST | ❌ | Owner's grant + license: a session that can only void and decide voids |
 | `change_password` | POST | AUTH | Rotate own secret |
 
 ## Catalog Module
@@ -78,6 +79,7 @@ The two lookup actions grant no catalogue, stock, or store-management capability
 | `request_purchase_void` | POST | INVENTORY | Ask the owner to void (`purchase_id`, `request_id`, `reason`); a retry with the same `request_id` changes nothing |
 | `void_purchase` | POST | OWNER_ONLY | Void now (`purchase_id`, `reason`, `expected_edit_count`); refused when a store has less left than the purchase brought |
 | `approve_purchase_void`, `reject_purchase_void` | POST | OWNER_ONLY | Decide a waiting request |
+| `send_again` | POST | OWNER_ONLY | `id` = sale, purchase or void request: the next pull brings it once more, for a till whose offline void was decided otherwise |
 | `last_purchase_cost` | POST | INVENTORY or PURCHASED | `cost_mm` per smallest unit of the newest purchase line for `product_id` across direct purchases and receipts; with no purchase history it falls back to the product's bought price converted by the biggest-unit factor (`null` only when neither exists); powers purchase price pre-fill |
 
 Web procurement (web/app parity, 2026-12-13): suppliers and purchase orders
@@ -193,8 +195,8 @@ Backed by `pos_get_shop_profile` / `pos_save_shop_profile` and the
 | -------- | -------- | -------------- | --------- |
 | `open_shift` | POST | REGISTER | Start a shift |
 | `close_shift` | POST | REGISTER | End a shift with cash count |
-| `get_shift` | POST | REGISTER | Current shift status |
-| `ensure_shift` | POST | REGISTER | Auto-open if closed |
+| `get_shift` | POST | REGISTER or POS | Current shift status |
+| `ensure_shift` | POST | REGISTER or POS | Auto-open if closed |
 | `add_cash_movement` | POST | REGISTER | Record deposit/withdrawal |
 | `list_cash_movements` | POST | REGISTER_HISTORY | Shift cash ledger |
 | `register_snapshot` | POST | REGISTER | Mid-shift snapshot |
@@ -265,7 +267,7 @@ collect-later sale and lists made by hand stay free to change.
 | `set_user_phone` | POST | OWNER_ONLY | Update contact number |
 | `reset_password` | POST | OWNER_ONLY | Reset credentials |
 | `set_user_active` | POST | OWNER_ONLY | Activate/deactivate |
-| `delete_user` | POST | OWNER_ONLY | Delete or retain user history |
+| `delete_user` | POST | OWNER_ONLY | Mark the account deleted; the row stays so every device learns of it |
 
 ## Licensing Module
 
@@ -281,22 +283,32 @@ collect-later sale and lists made by hand stay free to change.
 
 | Module | Public | Feature/self-service | Owner-only | Total |
 | -------- | ------ | -------------------- | ------------ | ----- |
-| auth | 4 | 1 | 0 | 5 |
+| auth | 5 | 1 | 0 | 6 |
 | catalog | 0 | 5 | 0 | 5 |
-| inventory | 0 | 21 | 4 | 25 |
-| procurement | 0 | 15 | 0 | 15 |
-| sales | 0 | 5 | 4 | 9 |
-| register | 0 | 9 | 0 | 9 |
-| finance | 0 | 14 | 0 | 14 |
+| inventory | 0 | 22 | 4 | 26 |
+| procurement | 0 | 19 | 4 | 23 |
+| sales | 0 | 7 | 4 | 11 |
+| register | 0 | 14 | 2 | 16 |
 | warehouse | 0 | 10 | 0 | 10 |
-| credit | 0 | 6 | 1 | 7 |
-| pickups | 0 | 5 | 2 | 7 |
-| bulk_orders | 0 | 5 | 7 | 12 |
+| credit | 0 | 2 | 1 | 3 |
+| pickups | 0 | 7 | 1 | 8 |
+| bulk_orders | 0 | 11 | 9 | 20 |
+| salesman | 0 | 4 | 7 | 11 |
 | settings | 0 | 1 | 1 | 2 |
 | reporting | 0 | 9 | 0 | 9 |
 | users | 0 | 1 | 6 | 7 |
 | licensing | 0 | 0 | 3 | 3 |
-| **Total** | **4** | **107** | **28** | **139** |
+| **Total** | **5** | **113** | **42** | **160** |
+
+A page's tick also opens the lists that page reads, see "Reads that come with
+a page" in [feature-ownership.md](../architecture/feature-ownership.md).
+
+**Pressed again (`request_key`).** Actions that add money or goods without an
+id of their own (cash in/out, faktur payment, giving goods, stock changes, a new
+store or user) carry a random `request_key`. When the answer is lost and the
+person presses again, the browser sends the same key and the server returns the
+first answer instead of doing it twice (`api_requests`, kept for a day). While
+the first one still runs the answer is HTTP 425.
 
 OWNER_ONLY actions reject non-owner roles with HTTP 403 `"Owner access required."`.
 POS, INVENTORY, and the other uppercase labels denote feature gates rather than

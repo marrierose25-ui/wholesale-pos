@@ -116,6 +116,72 @@ void main() {
       expect(await PendingOwnerActions.load(db), isEmpty);
     });
 
+    test('released with the grant of the owner who voided', () async {
+      await seedPending();
+      final asked = <Map<String, dynamic>>[];
+      final reconciler = reconcilerWith(
+        MockClient((req) async {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          asked.add(body);
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              if (body['action'] == 'owner_void_session') ...{
+                'token': 'jwt-void',
+                'user_id': 'owner-1',
+              },
+              if (body['action'] == 'search_sales')
+                'sales': [
+                  {'id': 'sale-1', 'status': 'COMPLETED'},
+                ],
+            }),
+            200,
+          );
+        }),
+      );
+      // No grant on this device: nothing is asked and nothing is lost.
+      await reconciler.releaseWithGrants(
+        license: () async => 'license',
+        grantFor: (_) async => null,
+      );
+      expect(asked, isEmpty);
+      expect(await PendingOwnerActions.load(db), hasLength(1));
+
+      final again = OwnerActionReconciler(
+        db: db,
+        api: reconciler.api,
+        activationCode: 'ACT-1',
+      );
+      await again.releaseWithGrants(
+        license: () async => 'license',
+        grantFor: (user) async => 'grant-of-$user',
+      );
+      expect(asked.first['action'], 'owner_void_session');
+      expect(asked.first['grant'], 'grant-of-owner-1');
+      expect(asked.last['action'], 'void_sale');
+      expect(await PendingOwnerActions.load(db), isEmpty);
+    });
+
+    test('a local time goes out as its real instant', () async {
+      late String sent;
+      final api = CloudApiClient(
+        url: 'http://test.local/pos-api',
+        client: MockClient((req) async {
+          sent = req.body;
+          return http.Response('{"ok":true}', 200);
+        }),
+      );
+      final local = DateTime(2026, 12, 25, 18, 30);
+      await api.call('x', {
+        'rows': [
+          {'at': local.toIso8601String(), 'day': '2026-12-25'},
+        ],
+      });
+      final row = ((jsonDecode(sent) as Map)['rows'] as List).single as Map;
+      expect(row['at'], local.toUtc().toIso8601String());
+      expect(row['day'], '2026-12-25');
+    });
+
     group('purchase void (Round 6 M13)', () {
       Future<OwnerActionReconcileResult> run(
         String kind,
@@ -149,6 +215,8 @@ void main() {
           'created_at': now,
           'edit_count': 1,
           'void_request_id': 'req-1',
+          'status': 'VOIDED',
+          'void_status': 'APPROVED',
         });
         await db.transaction(
           (txn) => PendingOwnerActions.record(
@@ -167,6 +235,7 @@ void main() {
               jsonEncode({'ok': true, 'purchase': cloud()}),
               200,
             ),
+            'send_again' => http.Response('{"ok":true}', 200),
             _ => decide?.call() ?? http.Response('{"ok":true}', 200),
           };
         });
@@ -197,7 +266,7 @@ void main() {
         expect(result.stillPending, 1);
       });
 
-      test('goods sold on another till: a conflict, nothing is lost', () async {
+      test('goods sold on another till: the purchase stays, the owner is told', () async {
         final result = await run(
           'approve_purchase_void',
           'req-1',
@@ -207,8 +276,14 @@ void main() {
             409,
           ),
         );
-        expect(result.conflicts, 1);
-        expect(await PendingOwnerActions.load(db), hasLength(1));
+        // Every device shows the cloud's version (docs/CLOUD_SYNC.md), so the
+        // void made here is taken back and stands in the refused changes.
+        expect((result.conflicts, result.stillPending), (1, 0));
+        final p = (await db.query('direct_purchases')).single;
+        expect((p['status'], p['void_status']), ('POSTED', null));
+        final refused = await SqfliteSyncOutboxRepository(db).quarantined();
+        expect(refused.single.entityType, 'purchase_void');
+        expect(refused.single.lastError, contains("can't be voided"));
       });
 
       test('a lost answer is confirmed from the cloud state', () async {
@@ -291,6 +366,9 @@ void main() {
           // fail so the verdict path decides.
           return http.Response('{"ok":false,"error":"Connection reset."}', 503);
         }
+        if (body.contains('"send_again"')) {
+          return http.Response('{"ok":true}', 200);
+        }
         // ignore: avoid_print
         print('UNMATCHED: $body');
         return http.Response('{"ok":false,"error":"unexpected"}', 400);
@@ -314,7 +392,8 @@ void main() {
       expect(await PendingOwnerActions.load(db), isEmpty);
     });
 
-    test('void by different actor is a conflict, stays pending', () async {
+    // Voided is voided: the cloud's who and why stand on every device.
+    test('void by different actor: the cloud keeps its own', () async {
       await seedPending();
       final client = lostResponseClient(sale: {
         'id': 'sale-1',
@@ -327,10 +406,10 @@ void main() {
         password: 'secret-password',
       );
       expect(result.conflicts, 1);
-      expect(await PendingOwnerActions.load(db), hasLength(1));
+      expect(await PendingOwnerActions.load(db), isEmpty);
     });
 
-    test('same actor different reason is a conflict', () async {
+    test('same actor different reason: the cloud keeps its own', () async {
       await seedPending();
       final client = lostResponseClient(sale: {
         'id': 'sale-1',
@@ -343,7 +422,7 @@ void main() {
         password: 'secret-password',
       );
       expect(result.conflicts, 1);
-      expect(await PendingOwnerActions.load(db), hasLength(1));
+      expect(await PendingOwnerActions.load(db), isEmpty);
     });
 
     test('missing sale stays pending (waiting for target)', () async {
@@ -365,6 +444,7 @@ void main() {
             targetId: 'vr-1',
             localUserId: 'owner-1',
           ));
+      var sentAgain = 0;
       final client = MockClient((req) async {
         final body = req.body;
         if (body.contains('"login"')) {
@@ -382,14 +462,59 @@ void main() {
         if (body.contains('"approve_void"')) {
           return http.Response('{"ok":false,"error":"lost"}', 503);
         }
+        if (body.contains('"send_again"')) {
+          sentAgain++;
+          return http.Response('{"ok":true}', 200);
+        }
         return http.Response('{"ok":false}', 400);
       });
       final result = await reconcilerWith(client).reconcile(
         username: 'u',
         password: 'p',
       );
+      expect(sentAgain, 1);
       expect(result.confirmed, 1);
       expect(await PendingOwnerActions.load(db), isEmpty);
+    });
+
+    test('approved here, turned down there: the sale is voided', () async {
+      await db.transaction((txn) => PendingOwnerActions.record(
+            txn,
+            kind: PendingOwnerActions.approveVoid,
+            targetId: 'vr-2',
+            localUserId: 'owner-1',
+          ));
+      final asked = <Object?>[];
+      final client = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        asked.add((body['action'], body['sale_id'] ?? body['id']));
+        return http.Response(
+          jsonEncode({
+            'ok': true,
+            'token': 'jwt',
+            'user_id': 'owner-1',
+            'void_requests': [
+              if (body['status'] == 'REJECTED')
+                {
+                  'id': 'vr-2',
+                  'sale_id': 'sale-2',
+                  'status': 'REJECTED',
+                  'decided_by': 'owner-1',
+                },
+            ],
+          }),
+          200,
+        );
+      });
+      final result = await reconcilerWith(client).reconcile(
+        username: 'u',
+        password: 'p',
+      );
+      expect((result.conflicts, result.stillPending), (1, 0));
+      expect(
+        asked.sublist(asked.length - 2),
+        [('void_sale', 'sale-2'), ('send_again', 'vr-2')],
+      );
     });
 
     test('request decided the other way is a conflict', () async {
@@ -448,6 +573,7 @@ void main() {
       var saleStatus = 'COMPLETED';
       var voidedBy = '';
       var voidCalls = 0;
+      var sentAgain = 0;
       final client = MockClient((req) async {
         final body = req.body;
         if (body.contains('"login"')) {
@@ -467,6 +593,10 @@ void main() {
           voidedBy = 'owner-1';
           return http.Response('{"ok":false,"error":"lost"}', 503);
         }
+        if (body.contains('"send_again"')) {
+          sentAgain++;
+          return http.Response('{"ok":true}', 200);
+        }
         return http.Response('{"ok":false}', 400);
       });
       final result = await OwnerActionReconciler(
@@ -482,6 +612,7 @@ void main() {
         password: 'p',
       );
       expect(voidCalls, 1);
+      expect(sentAgain, 1);
       expect(result.confirmed, 1);
       expect(await PendingOwnerActions.load(db), isEmpty);
       expect(saleStatus, 'VOIDED');
@@ -498,6 +629,7 @@ void main() {
       var status = 'PENDING';
       var decidedBy = '';
       var approveCalls = 0;
+      var sentAgain = 0;
       final client = MockClient((req) async {
         final body = req.body;
         if (body.contains('"login"')) {
@@ -516,6 +648,10 @@ void main() {
           decidedBy = 'owner-1';
           return http.Response('{"ok":false,"error":"lost"}', 503);
         }
+        if (body.contains('"send_again"')) {
+          sentAgain++;
+          return http.Response('{"ok":true}', 200);
+        }
         return http.Response('{"ok":false}', 400);
       });
       final result = await OwnerActionReconciler(
@@ -531,6 +667,7 @@ void main() {
         password: 'p',
       );
       expect(approveCalls, 1);
+      expect(sentAgain, 1);
       expect(result.confirmed, 1);
       expect(await PendingOwnerActions.load(db), isEmpty);
     });
@@ -547,6 +684,7 @@ void main() {
       var status = 'PENDING';
       var decidedBy = '';
       var rejectCalls = 0;
+      var sentAgain = 0;
       final client = MockClient((req) async {
         final body = req.body;
         if (body.contains('"login"')) {
@@ -565,6 +703,10 @@ void main() {
           decidedBy = 'owner-1';
           return http.Response('{"ok":false,"error":"lost"}', 503);
         }
+        if (body.contains('"send_again"')) {
+          sentAgain++;
+          return http.Response('{"ok":true}', 200);
+        }
         return http.Response('{"ok":false}', 400);
       });
       final result = await OwnerActionReconciler(
@@ -577,6 +719,7 @@ void main() {
         activationCode: 'ACT-1',
       ).reconcile(username: 'u', password: 'p');
       expect(rejectCalls, 1);
+      expect(sentAgain, 1);
       expect(result.confirmed, 1);
       expect(await PendingOwnerActions.load(db), isEmpty);
       expect(status, 'REJECTED');

@@ -80,6 +80,25 @@ void main() {
     expect(grants!.primary, 'grant-a');
   });
 
+  test('an item changed by the owner goes out as the owner later on', () async {
+    addTearDown(() => store.currentUserId = null);
+    await store.save('owner', grant: 'grant-owner');
+    await store.save('cashier', grant: 'grant-cashier');
+    store.currentUserId = 'owner';
+    await db.transaction(
+      (txn) => SyncOutbox.upsertRow(
+        txn,
+        entityType: SyncEntities.posCustomer,
+        entityId: 'c1',
+        row: {'id': 'c1', 'name': 'Aymen'},
+      ),
+    );
+    store.currentUserId = 'cashier';
+    final queued = (await SqfliteSyncOutboxRepository(db).pending())
+        .singleWhere((e) => e.entityId == 'c1');
+    expect((await store.grantsForEntry(queued))!.primary, 'grant-owner');
+  });
+
   test('faktur payment selects the writer grant while a cashier is signed in', () async {
     await store.save('owner', grant: 'grant-owner');
     await store.save('cashier', grant: 'grant-cashier');

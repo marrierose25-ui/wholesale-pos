@@ -142,7 +142,7 @@ void main() {
     expect(payment['items_part_minor_units'], 9000);
   });
 
-  test('server row wins on updated_at; takes and payments ignore replays',
+  test('an unsent change stays; takes and payments ignore replays',
       () async {
     final applier = SyncPullApplier(db);
     await applier.apply(
@@ -151,13 +151,17 @@ void main() {
         'bulk_order_lines': [lineRow()],
       }),
     );
-    // Local copy is newer than the pulled one: the pulled update is skipped.
-    await db.update(
-      'bulk_orders',
-      {'updated_at': '2099-01-01T00:00:00.000'},
-      where: 'id = ?',
-      whereArgs: ['bo-1'],
-    );
+    // Changed here and not sent yet: the pulled update is skipped. (By its
+    // date alone the local copy no longer wins, since Dec 25: a device whose
+    // clock runs ahead kept its own row forever.)
+    await db.insert('sync_outbox', {
+      'id': 'unsent',
+      'entity_type': 'bulk_order',
+      'entity_id': 'bo-1',
+      'operation': 'UPSERT',
+      'payload': '{}',
+      'created_at': '2026-12-12T09:00:00.000',
+    });
     await applier.apply(
       SyncPullResult(changes: {
         'bulk_orders': [

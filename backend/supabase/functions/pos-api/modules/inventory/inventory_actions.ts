@@ -524,7 +524,7 @@ export async function deleteStore(db: any, ctx: Ctx, body: any) {
   const id = str(body.id);
   if (!id) return json({ ok: false, error: "Missing store id." }, 400);
   // Atomic server-side delete: pos_delete_store locks the store row, refuses
-  // while ANY live store_inventory row references it (zero-quantity counts),
+  // while anything is in stock there, removes its empty stock rows,
   // and tombstones in the same transaction — no check-then-act race.
   const { data, error } = await db.rpc("pos_delete_store", {
     p_customer: ctx.customerId,
@@ -532,7 +532,7 @@ export async function deleteStore(db: any, ctx: Ctx, body: any) {
   });
   if (error) {
     const msg = String(error.message ?? "");
-    if (msg.includes("still has inventory")) {
+    if (msg.includes("still has stock")) {
       return json({
         ok: false,
         error:

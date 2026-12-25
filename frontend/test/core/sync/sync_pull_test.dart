@@ -607,7 +607,9 @@ void main() {
       expect(sale['void_reason'], 'Damaged');
     });
 
-    test('a void is ignored while this till still has it queued', () async {
+    // The cloud can only void a sale it has: the answer to the push was lost.
+    // Ignoring it left the sale paid on this till alone (Dec 25).
+    test('a void lands though the sale is still queued here', () async {
       await seedLocalSale(db, saleId: 'local-sale', receipt: 'REC-L');
       await db.insert('sync_outbox', {
         'id': 'outbox-1',
@@ -630,7 +632,7 @@ void main() {
         where: 'id = ?',
         whereArgs: ['local-sale'],
       )).single;
-      expect(sale['status'], 'COMPLETED');
+      expect(sale['status'], 'VOIDED');
     });
 
     test('lands a sale whose cashier and drawer exist only elsewhere', () async {

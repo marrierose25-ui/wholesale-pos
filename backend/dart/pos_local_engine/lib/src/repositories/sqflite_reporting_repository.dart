@@ -252,7 +252,12 @@ class SqfliteReportingRepository implements ReportingRepository {
     String? userId,
     DateRange? period,
   }) async {
-    await requireFeature(_db, userId, feature: 'reports');
+    await requireFeature(
+      _db,
+      userId,
+      feature: 'reports',
+      aliases: const ['dashboard'],
+    );
     final rangeArgs = period == null
         ? <dynamic>[]
         : [period.start.toIso8601String(), period.end.toIso8601String()];

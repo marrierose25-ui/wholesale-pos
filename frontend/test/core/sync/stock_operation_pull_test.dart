@@ -200,7 +200,7 @@ void main() {
     expect(await db.query('stock_movements'), hasLength(2));
   });
 
-  test('draft op applies without movements; posted echo cannot regress',
+  test('draft op applies without movements; an unsent finish stays',
       () async {
     final applier = SyncPullApplier(db);
     await applier.apply(
@@ -223,7 +223,6 @@ void main() {
     expect(await db.query('stocktake_lines'), hasLength(1));
     expect(await db.query('stock_movements'), isEmpty);
 
-    // A stale DRAFT replay after POSTED must not regress the operation.
     await applier.apply(
       _page({
         'stock_operations': [_op(status: 'POSTED')],
@@ -241,6 +240,15 @@ void main() {
     expect(op['status'], 'POSTED');
     expect((await stock('si-a'))['cloud_on_hand_milliunits'], 9000);
 
+    // Finished here, not sent yet. (The server itself never goes back.)
+    await db.insert('sync_outbox', {
+      'id': 'unsent',
+      'entity_type': 'stock_operation',
+      'entity_id': 'op-1',
+      'operation': 'UPSERT',
+      'payload': '{}',
+      'created_at': '2026-12-12T09:00:00.000',
+    });
     await applier.apply(_page({'stock_operations': [_op(status: 'DRAFT')]}));
     op = (await db.query('stock_operations')).single;
     expect(op['status'], 'POSTED');

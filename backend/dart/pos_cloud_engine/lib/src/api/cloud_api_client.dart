@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:uuid/uuid.dart';
 
 /// Thin, testable client over the Supabase Edge Function `pos-api`.
 ///
@@ -58,6 +59,29 @@ class CloudApiClient {
 
   bool get isSignedIn => token != null && token!.isNotEmpty;
 
+  /// What adds money or goods and has no id of its own. When the answer gets
+  /// lost the person presses again; the same press then carries the same key,
+  /// and the server answers instead of doing it twice.
+  static const _countsOnce = {
+    'add_cash_movement',
+    'faktur_pay',
+    'take_bulk_order_line',
+    'untake_bulk_order_line',
+    'bulk_order_leave_for_pickup',
+    'cancel_bulk_order_lines',
+    'record_pickup',
+    'cancel_pickup_remainder',
+    'send_pickup_to_warehouse',
+    'swap_collect_later',
+    'stock_adjust',
+    'stock_transfer',
+    'create_inventory_product',
+    'create_inventory_product_multi',
+    'create_store',
+    'create_user',
+  };
+  final _unanswered = <String, (String key, DateTime at)>{};
+
   /// Performs one `pos-api` action and returns the decoded body on success.
   Future<Map<String, dynamic>> call(
     String action, [
@@ -74,6 +98,14 @@ class CloudApiClient {
     // supplied one (an explicit body device_id always wins). Harmless on the
     // unauthenticated calls, which ignore it.
     if (deviceId.isNotEmpty) payload['device_id'] ??= deviceId;
+    final press = _countsOnce.contains(action) ? jsonEncode(payload) : null;
+    if (press != null) {
+      // After ten minutes the same amount again is meant as a second one.
+      _unanswered.removeWhere(
+        (_, e) => DateTime.now().difference(e.$2).inMinutes >= 10,
+      );
+      payload['request_key'] = _unanswered[press]?.$1 ?? const Uuid().v4();
+    }
     final headers = <String, String>{'Content-Type': 'application/json'};
     if (token != null && token!.isNotEmpty) {
       headers['Authorization'] = 'Bearer $token';
@@ -81,14 +113,21 @@ class CloudApiClient {
     final http.Response res;
     try {
       res = await _client
-          .post(Uri.parse(url), headers: headers, body: jsonEncode(payload))
+          .post(Uri.parse(url), headers: headers, body: jsonEncode(_withZone(payload)))
           .timeout(const Duration(seconds: 20));
     } catch (_) {
       // A timeout or a dropped connection: the server may or may not have
       // acted on the request. Callers that write must check before retrying
       // (WEB-01); everyone else can treat it as any other failure.
+      if (press != null) {
+        _unanswered[press] = (
+          payload['request_key'] as String,
+          _unanswered[press]?.$2 ?? DateTime.now(),
+        );
+      }
       throw CloudApiTimeoutException();
     }
+    if (press != null && res.statusCode != 425) _unanswered.remove(press);
     final dynamic decoded;
     try {
       decoded = jsonDecode(res.body);
@@ -111,6 +150,22 @@ class CloudApiClient {
     throw error;
   }
 }
+
+final _noZone = RegExp(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?$');
+
+/// `toIso8601String()` of a local time says no zone, and Postgres reads it as
+/// UTC: in Addis three hours into the future, where it then beats every later
+/// change ("newest wins"). Entities write such strings in `toMap()`, so each
+/// one is given its real instant here, the one door to the server.
+Object? _withZone(Object? value) => switch (value) {
+  final String s when _noZone.hasMatch(s) =>
+    DateTime.parse(s).toUtc().toIso8601String(),
+  final Map<Object?, Object?> m => {
+    for (final MapEntry(:key, :value) in m.entries) key: _withZone(value),
+  },
+  final List<Object?> l => [for (final v in l) _withZone(v)],
+  _ => value,
+};
 
 /// Raised for a server refusal (`ok: false`) or any transport failure. The
 /// message is always safe to surface directly in the UI.

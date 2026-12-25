@@ -1073,3 +1073,725 @@ DROP INDEX IF EXISTS public.stock_movements_operation;
 CREATE INDEX stock_movements_operation
   ON public.stock_movements (customer_id, operation_id)
   WHERE operation_id IS NOT NULL;
+
+-- ---------------------------------------------------------------------------
+-- A purchase keeps the workers' price the shop saw while buying. The server
+-- looked up today's price instead, so the workers' pay of an offline purchase
+-- was one number on the till and another everywhere else.
+-- ---------------------------------------------------------------------------
+DO $$
+DECLARE
+  v_def text;
+  v_old text := E'THEN COALESCE((\n                SELECT (pp.workers_price_minor_units';
+BEGIN
+  v_def := replace(pg_get_functiondef(
+    'public.pos_apply_direct_purchase(uuid, text, jsonb, text)'::regprocedure), E'\r', '');
+  IF (length(v_def) - length(replace(v_def, v_old, ''))) <> length(v_old) THEN
+    RAISE EXCEPTION 'pos_apply_direct_purchase is not as expected';
+  END IF;
+  EXECUTE replace(v_def, v_old,
+    E'THEN COALESCE((l.value->>''workers_price_minor_units'')::bigint, (\n                SELECT (pp.workers_price_minor_units');
+END;
+$$;
+
+-- ===========================================================================
+-- Found by a busy shop of 10 devices (2026-12-25)
+-- ===========================================================================
+
+-- A later change of these rows never reached a device that already had them:
+-- only the first version was sent, because nothing moved received_at.
+CREATE TRIGGER touch_received_at BEFORE UPDATE ON public.bulk_orders
+  FOR EACH ROW EXECUTE FUNCTION public.pos_touch_received_at();
+CREATE TRIGGER touch_received_at BEFORE UPDATE ON public.bulk_order_lines
+  FOR EACH ROW EXECUTE FUNCTION public.pos_touch_received_at();
+CREATE TRIGGER touch_received_at BEFORE UPDATE ON public.shop_profile
+  FOR EACH ROW EXECUTE FUNCTION public.pos_touch_received_at();
+CREATE TRIGGER touch_received_at BEFORE UPDATE ON public.direct_purchase_lines
+  FOR EACH ROW EXECUTE FUNCTION public.pos_touch_received_at();
+CREATE TRIGGER touch_received_at BEFORE UPDATE ON public.inventory_sync_conflicts
+  FOR EACH ROW EXECUTE FUNCTION public.pos_touch_received_at();
+
+-- The answer to a change is the cloud's own row, sent again: a refused change,
+-- or one older than what the cloud has, otherwise stays on its device forever.
+CREATE FUNCTION public.pos_send_again()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_table text := CASE NEW.entity_type
+    WHEN 'product' THEN 'pos_products'
+    WHEN 'product_category' THEN 'product_categories'
+    WHEN 'store' THEN 'stores'
+    WHEN 'user' THEN 'pos_users'
+    WHEN 'pos_customer' THEN 'pos_customers'
+    WHEN 'bulk_customer' THEN 'bulk_customers'
+    WHEN 'faktur_city' THEN 'faktur_cities'
+    WHEN 'shop_profile' THEN 'shop_profile'
+    WHEN 'bulk_order' THEN 'bulk_orders'
+    WHEN 'picklist' THEN 'picklists'
+    WHEN 'picklist_item' THEN 'picklist_items'
+    WHEN 'cash_void' THEN 'cash_movements'
+    WHEN 'salesman_item' THEN 'salesman_items'
+    WHEN 'salesman_item_cost' THEN 'salesman_item_costs'
+    WHEN 'salesman_customer' THEN 'salesman_customers'
+    WHEN 'salesman_sale' THEN 'salesman_sales'
+    WHEN 'stock_operation' THEN 'stock_operations'
+    WHEN 'store_inventory' THEN 'store_inventory'
+  END;
+  v_sale text;
+BEGIN
+  IF v_table IS NOT NULL THEN
+    EXECUTE format('UPDATE public.%I SET received_at = now() WHERE customer_id = $1 AND id = $2', v_table)
+      USING NEW.customer_id, NEW.entity_id;
+  END IF;
+  -- Goods that came back changed the average cost there by its own numbers.
+  IF jsonb_typeof(NEW.payload->'stock_movements') = 'array' THEN
+    UPDATE public.pos_products SET received_at = now()
+    WHERE customer_id = NEW.customer_id AND id IN (
+      SELECT m.value->>'product_id' FROM jsonb_array_elements(NEW.payload->'stock_movements') AS m(value)
+      WHERE m.value->>'kind' = 'ADJUSTMENT_IN');
+  ELSIF NEW.entity_type = 'sale_edit' THEN
+    UPDATE public.pos_products SET received_at = now()
+    WHERE customer_id = NEW.customer_id AND id IN (
+      SELECT l.value->>'product_id'
+      FROM jsonb_array_elements((NEW.payload->>'before_json')::jsonb->'lines') AS l(value));
+  END IF;
+  IF NEW.entity_type = 'store' AND NEW.apply_status = 'REJECTED' THEN
+    UPDATE public.store_inventory SET received_at = now()
+    WHERE customer_id = NEW.customer_id AND store_id = NEW.entity_id;
+  ELSIF NEW.entity_type = 'bulk_order' THEN
+    UPDATE public.bulk_order_lines SET received_at = now()
+    WHERE customer_id = NEW.customer_id AND order_id = NEW.entity_id;
+  ELSIF NEW.entity_type = 'bulk_order_reserve' AND NEW.apply_status = 'REJECTED' THEN
+    PERFORM public.pos_faktur_settle(bo.customer_id, bo.created_by, bo.id)
+    FROM public.bulk_orders bo
+    WHERE bo.customer_id = NEW.customer_id AND bo.id = NEW.payload->>'order_id';
+  ELSIF NEW.entity_type = 'purchase_edit' AND NEW.apply_status = 'REJECTED' THEN
+    UPDATE public.pos_products p SET received_at = now()
+    FROM public.direct_purchase_lines l
+    WHERE l.customer_id = NEW.customer_id AND l.purchase_id = NEW.payload->>'purchase_id'
+      AND p.customer_id = l.customer_id AND p.id = l.product_id;
+    UPDATE public.pos_products SET received_at = now()
+    WHERE customer_id = NEW.customer_id AND id IN (
+      SELECT l.value->>'product_id' FROM jsonb_array_elements(NEW.payload->'lines') AS l(value));
+    UPDATE public.direct_purchases SET received_at = now()
+    WHERE customer_id = NEW.customer_id AND id = NEW.payload->>'purchase_id';
+    UPDATE public.direct_purchase_lines SET received_at = now()
+    WHERE customer_id = NEW.customer_id AND purchase_id = NEW.payload->>'purchase_id';
+  ELSIF NEW.entity_type IN ('sale_edit', 'sale_pickup', 'picklist_item')
+      AND NEW.apply_status = 'REJECTED' THEN
+    v_sale := CASE NEW.entity_type
+      WHEN 'sale_edit' THEN NEW.payload->>'sale_id'
+      WHEN 'sale_pickup' THEN NEW.payload->'sale_pickup'->>'sale_id'
+      ELSE (SELECT sale_id FROM public.picklists WHERE customer_id = NEW.customer_id
+        AND id = NEW.payload->'picklist_item'->>'picklist_id') END;
+    FOREACH v_table IN ARRAY ARRAY['sale_items', 'sale_payments',
+        'sale_revisions', 'sale_payment_changes'] LOOP
+      EXECUTE format('UPDATE public.%I SET received_at = now() WHERE customer_id = $1 AND sale_id = $2', v_table)
+        USING NEW.customer_id, v_sale;
+    END LOOP;
+    UPDATE public.sales SET received_at = now()
+    WHERE customer_id = NEW.customer_id AND id = v_sale;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+CREATE TRIGGER send_again AFTER UPDATE ON public.sync_mirror
+  FOR EACH ROW WHEN (NEW.apply_status <> 'PENDING' AND OLD.apply_status = 'PENDING')
+  EXECUTE FUNCTION public.pos_send_again();
+
+-- Goods sold on credit, or a faktur, for a customer someone removed meanwhile:
+-- the goods are gone and the money is owed, so the customer comes back.
+CREATE FUNCTION public.pos_bring_customer_back()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_id text := CASE TG_TABLE_NAME WHEN 'sales' THEN to_jsonb(NEW)->>'credit_customer_id'
+    ELSE to_jsonb(NEW)->>'pos_customer_id' END;
+BEGIN
+  UPDATE public.pos_customers SET deleted_at = NULL, updated_at = now()
+  WHERE customer_id = NEW.customer_id AND id = v_id AND deleted_at IS NOT NULL;
+  IF TG_TABLE_NAME = 'bulk_orders' THEN
+    UPDATE public.bulk_customers SET deleted_at = NULL, updated_at = now()
+    WHERE customer_id = NEW.customer_id AND pos_customer_id = v_id AND deleted_at IS NOT NULL;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+CREATE TRIGGER bring_customer_back AFTER INSERT ON public.sales
+  FOR EACH ROW EXECUTE FUNCTION public.pos_bring_customer_back();
+CREATE TRIGGER bring_customer_back AFTER INSERT ON public.bulk_orders
+  FOR EACH ROW EXECUTE FUNCTION public.pos_bring_customer_back();
+
+-- Voiding a cash in or out on a till never reached the cloud: the movement had
+-- been sent before, and a second copy of it was ignored. It now travels as a
+-- record of its own (entity cash_void); the grant says who decided.
+CREATE FUNCTION public.pos_cash_void_sync(
+  p_customer uuid, p_actor text, p_id text, p_payload jsonb)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v jsonb := p_payload->'cash_void';
+  v_want text := upper(COALESCE(p_payload->'cash_void'->>'void_status', ''));
+  v_now text;
+BEGIN
+  IF v_want NOT IN ('PENDING', 'APPROVED', 'REJECTED') OR COALESCE(btrim(v->>'void_reason'), '') = '' THEN
+    RAISE EXCEPTION 'The cash void is incomplete.';
+  END IF;
+  PERFORM public.pos_require_feature(p_customer, p_actor, 'register');
+  SELECT COALESCE(void_status, '') INTO v_now FROM public.cash_movements
+  WHERE customer_id = p_customer AND id = p_id FOR UPDATE;
+  IF NOT FOUND THEN RETURN 'DEFERRED: the cash movement has not landed yet.'; END IF;
+  IF v_now = 'APPROVED' OR v_now = v_want THEN RETURN NULL; END IF;
+  IF v_now <> 'PENDING' THEN
+    UPDATE public.cash_movements SET void_status = 'PENDING',
+      void_reason = btrim(v->>'void_reason'),
+      void_requested_by = COALESCE((SELECT id FROM public.pos_users
+        WHERE customer_id = p_customer AND id = v->>'void_requested_by'), p_actor),
+      void_requested_at = COALESCE(public.pos_clamp_business_time(v->>'void_requested_at'), now()),
+      voided_by = NULL, voided_at = NULL
+    WHERE customer_id = p_customer AND id = p_id;
+  END IF;
+  IF v_want = 'APPROVED' THEN
+    PERFORM public.pos_cash_movement_void_approve(p_customer, p_actor, p_id);
+  ELSIF v_want = 'REJECTED' THEN
+    PERFORM public.pos_cash_movement_void_reject(p_customer, p_actor, p_id);
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+-- Two people without a connection change the same faktur. Each device sends
+-- the faktur as it had it from the cloud (base_order, base_lines) beside its
+-- own version, so only what that person changed is taken: one releases it, the
+-- other lowers an amount, and both stay. Amounts add up, because the goods
+-- were already moved by the same differences. change_ids remembers the last
+-- changes, so one that is sent twice counts once.
+ALTER TABLE public.bulk_orders ADD COLUMN change_ids text[] NOT NULL DEFAULT '{}';
+CREATE FUNCTION public.pos_faktur_merge(p_customer uuid, p_payload jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_new jsonb := p_payload->'bulk_order';
+  v_base jsonb := p_payload->'base_order';
+  v_cur jsonb;
+  v_line jsonb;
+  v_was jsonb;
+  v_is jsonb;
+  v_lines jsonb := '[]'::jsonb;
+  v_ids text[] := '{}';
+  k text;
+BEGIN
+  IF NOT p_payload ? 'base_order' THEN RETURN p_payload; END IF;
+  SELECT to_jsonb(o) - 'customer_id' || jsonb_build_object('customer_id', o.pos_customer_id)
+    INTO v_cur FROM public.bulk_orders o
+  WHERE o.customer_id = p_customer AND o.id = v_new->>'id' FOR UPDATE;
+  IF NOT FOUND THEN RETURN p_payload; END IF;
+  -- The first version, sent again: the cloud has it and knows more.
+  IF jsonb_typeof(v_base) <> 'object'
+     OR v_cur->'change_ids' ? (p_payload->>'change_id') THEN RETURN NULL; END IF;
+
+  FOREACH k IN ARRAY ARRAY['customer_id', 'store_id', 'note', 'status',
+    'front_balance_minor_units', 'discount_on', 'checked_at', 'checked_by',
+    'released_at', 'released_by', 'paid_step_at', 'paid_step_by',
+    'cancelled_at', 'cancelled_by', 'archived_at', 'archived_by',
+    'rest_moved_at', 'rest_moved_by'] LOOP
+    IF v_new->k IS NOT DISTINCT FROM v_base->k THEN
+      v_new := v_new || jsonb_build_object(k, v_cur->k);
+    END IF;
+  END LOOP;
+
+  FOR v_line IN SELECT value FROM jsonb_array_elements(p_payload->'lines') LOOP
+    v_ids := v_ids || (v_line->>'id');
+    SELECT to_jsonb(l) INTO v_is FROM public.bulk_order_lines l
+    WHERE l.customer_id = p_customer AND l.id = v_line->>'id';
+    IF FOUND THEN
+      SELECT value INTO v_was FROM jsonb_array_elements(p_payload->'base_lines')
+      WHERE value->>'id' = v_line->>'id';
+      v_was := COALESCE(v_was, v_line);
+      FOREACH k IN ARRAY ARRAY['line_no', 'product_id', 'product_name_snapshot',
+        'unit_label', 'unit_factor_milliunits', 'list_price_minor_units',
+        'unit_price_minor_units', 'workers_price_minor_units', 'deleted_at'] LOOP
+        IF v_line->k IS NOT DISTINCT FROM v_was->k THEN
+          v_line := v_line || jsonb_build_object(k, v_is->k);
+        END IF;
+      END LOOP;
+      v_line := v_line || jsonb_build_object(
+        'cancelled_milliunits', GREATEST((v_is->>'cancelled_milliunits')::bigint
+          + (v_line->>'cancelled_milliunits')::bigint - (v_was->>'cancelled_milliunits')::bigint, 0),
+        'quantity_milliunits', (v_is->>'quantity_milliunits')::bigint
+          + (v_line->>'quantity_milliunits')::bigint - (v_was->>'quantity_milliunits')::bigint);
+      v_line := v_line || jsonb_build_object('quantity_milliunits', GREATEST(
+        (v_line->>'quantity_milliunits')::bigint, (v_line->>'cancelled_milliunits')::bigint, 1));
+    END IF;
+    v_lines := v_lines || jsonb_build_array(v_line);
+  END LOOP;
+  -- Goods another device added.
+  SELECT v_lines || COALESCE(jsonb_agg(to_jsonb(l)), '[]'::jsonb) INTO v_lines
+  FROM public.bulk_order_lines l
+  WHERE l.customer_id = p_customer AND l.order_id = v_new->>'id' AND NOT l.id = ANY(v_ids);
+
+  RETURN p_payload || jsonb_build_object('lines', v_lines, 'bulk_order', v_new
+    || jsonb_build_object('updated_at', GREATEST(now(), (v_new->>'updated_at')::timestamptz)));
+END;
+$$;
+
+CREATE FUNCTION public.pos_faktur_sync(p_customer uuid, p_actor text, p_payload jsonb)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_merged jsonb := public.pos_faktur_merge(p_customer, p_payload);
+BEGIN
+  IF v_merged IS NULL THEN RETURN; END IF;
+  PERFORM public.pos_bulk_order_save_core(p_customer, p_actor, v_merged, true);
+  IF p_payload->>'change_id' IS NOT NULL THEN
+    UPDATE public.bulk_orders
+    SET change_ids = (ARRAY[p_payload->>'change_id'] || change_ids)[1:50]
+    WHERE customer_id = p_customer AND id = p_payload->'bulk_order'->>'id';
+  END IF;
+END;
+$$;
+
+-- Each device moved the goods by the difference it saw. When two of them
+-- cancelled the same goods, those came back twice: put the stock right.
+CREATE FUNCTION public.pos_faktur_settle(p_customer uuid, p_actor text, p_order_id text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_out jsonb;
+BEGIN
+  SELECT COALESCE(jsonb_object_agg(r.product_id, r.qty), '{}'::jsonb) INTO v_out
+  FROM (
+    SELECT m.product_id, SUM(CASE m.kind WHEN 'ADJUSTMENT_OUT' THEN m.quantity_milliunits
+        ELSE -m.quantity_milliunits END)::bigint AS qty
+    FROM public.stock_operations o
+    JOIN public.stock_movements m ON m.customer_id = o.customer_id AND m.operation_id = o.id
+    WHERE o.customer_id = p_customer AND o.source_kind = 'BULK_ORDER_RESERVE'
+      AND o.source_id = p_order_id AND m.status <> 'REJECTED'
+    GROUP BY m.product_id
+  ) r;
+  -- Sold on two devices at once, there can be less than the faktur says. It
+  -- takes what there is; the rest follows when goods come in.
+  SELECT v_out || COALESCE(jsonb_object_agg(l.key, l.value::bigint - si.on_hand_milliunits), '{}'::jsonb)
+    INTO v_out
+  FROM jsonb_each_text(public.pos_bulk_order_reserved(p_customer, p_order_id)) l
+  JOIN public.bulk_orders bo ON bo.customer_id = p_customer AND bo.id = p_order_id
+  JOIN public.store_inventory si ON si.customer_id = p_customer AND si.store_id = bo.store_id
+    AND si.product_id = l.key AND si.deleted_at IS NULL
+  WHERE l.value::bigint - COALESCE((v_out->>l.key)::bigint, 0) > si.on_hand_milliunits;
+  PERFORM public.pos_bulk_order_reserve_web(p_customer, p_actor, p_order_id, v_out);
+EXCEPTION WHEN raise_exception THEN
+  -- The store is gone, or the like. The next change of this faktur tries again.
+  NULL;
+END;
+$$;
+
+-- Goods came in: first what a faktur is still short of. Only one whose goods
+-- were refused once can be short.
+CREATE FUNCTION public.pos_settle_short_fakturs()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  PERFORM public.pos_faktur_settle(NEW.customer_id, bo.created_by, bo.id)
+  FROM public.bulk_orders bo
+  WHERE bo.customer_id = NEW.customer_id AND bo.store_id = NEW.store_id
+    AND bo.id IN (SELECT m.payload->>'order_id' FROM public.sync_mirror m
+      WHERE m.customer_id = NEW.customer_id AND m.entity_type = 'bulk_order_reserve'
+        AND m.apply_status = 'REJECTED')
+    AND EXISTS (SELECT 1 FROM public.bulk_order_lines l
+      WHERE l.customer_id = NEW.customer_id AND l.order_id = bo.id
+        AND l.product_id = NEW.product_id);
+  RETURN NULL;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER settle_short_fakturs AFTER UPDATE ON public.store_inventory
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (NEW.on_hand_milliunits > OLD.on_hand_milliunits)
+  EXECUTE FUNCTION public.pos_settle_short_fakturs();
+
+-- An owner who voids a workers' pay payout in the browser gave the money back
+-- to the drawer but not to the workers. Ask, then decide: one way for both.
+CREATE OR REPLACE FUNCTION public.pos_cash_movement_void_request(
+  p_customer uuid, p_actor text, p_movement_id text, p_reason text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  IF p_reason IS NULL OR btrim(p_reason) = '' THEN
+    RAISE EXCEPTION 'A reason is required to void a cash movement.';
+  END IF;
+  UPDATE public.cash_movements
+     SET void_status = 'PENDING', void_reason = p_reason,
+         void_requested_by = p_actor, void_requested_at = now(),
+         voided_by = NULL, voided_at = NULL
+   WHERE customer_id = p_customer AND id = p_movement_id
+     AND COALESCE(void_status, '') NOT IN ('PENDING', 'APPROVED');
+  IF NOT FOUND THEN
+    IF EXISTS (SELECT 1 FROM public.cash_movements
+        WHERE customer_id = p_customer AND id = p_movement_id) THEN
+      RAISE EXCEPTION 'This movement is already voided or waiting.';
+    END IF;
+    RAISE EXCEPTION 'That cash movement could not be found.';
+  END IF;
+  IF public.pos_bulk_order_is_owner(p_customer, p_actor) THEN
+    PERFORM public.pos_cash_movement_void_approve(p_customer, p_actor, p_movement_id);
+  END IF;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.pos_send_again(), public.pos_settle_short_fakturs(), public.pos_bring_customer_back(),
+  public.pos_cash_void_sync(uuid, text, text, jsonb), public.pos_faktur_merge(uuid, jsonb),
+  public.pos_faktur_sync(uuid, text, jsonb), public.pos_faktur_settle(uuid, text, text)
+  FROM PUBLIC, "anon", "authenticated";
+GRANT EXECUTE ON FUNCTION public.pos_cash_void_sync(uuid, text, text, jsonb),
+  public.pos_faktur_merge(uuid, jsonb),
+  public.pos_faktur_sync(uuid, text, jsonb), public.pos_faktur_settle(uuid, text, text) TO "service_role", "postgres";
+
+CREATE FUNCTION public.pos_refuse_with_sale_edit(p_customer uuid, p_payload jsonb)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  IF p_payload ? 'sale_edit_id' AND EXISTS (
+    SELECT 1 FROM public.sync_mirror
+    WHERE customer_id = p_customer AND entity_type = 'sale_edit'
+      AND entity_id = p_payload->>'sale_edit_id' AND apply_status = 'REJECTED') THEN
+    RAISE EXCEPTION 'The change of this sale was refused.';
+  END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.pos_refuse_with_sale_edit(uuid, jsonb)
+  FROM PUBLIC, "anon", "authenticated";
+GRANT EXECUTE ON FUNCTION public.pos_refuse_with_sale_edit(uuid, jsonb) TO "service_role", "postgres";
+
+-- Goods waiting for a customer, given or cancelled on a till that did not know
+-- yet that the sale was changed, voided or already served elsewhere. The first
+-- one to arrive counts; the same goods are not given or paid back twice. One
+-- cancellation of several lines is one act: all of it lands or nothing.
+CREATE FUNCTION public.pos_pickup_sync_check(p_customer uuid, p_id text, p_payload jsonb)
+RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  sp jsonb := p_payload->'sale_pickup';
+  v_first text := p_payload->>'first_id';
+  v_line jsonb;
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.sale_pickups
+      WHERE customer_id = p_customer AND id = p_id)
+     OR v_first <> p_id AND EXISTS (SELECT 1 FROM public.sale_pickups
+      WHERE customer_id = p_customer AND id = v_first) THEN RETURN; END IF;
+  IF v_first <> p_id THEN
+    RAISE EXCEPTION 'The cancellation of these goods was refused.';
+  END IF;
+  IF (SELECT status FROM public.sales
+      WHERE customer_id = p_customer AND id = sp->>'sale_id') = 'VOIDED' THEN
+    RAISE EXCEPTION 'This sale is voided.';
+  END IF;
+  FOR v_line IN SELECT * FROM jsonb_array_elements(
+      COALESCE(p_payload->'lines', jsonb_build_array(sp))) LOOP
+    IF (v_line->>'quantity_milliunits')::bigint > COALESCE((
+      SELECT public.pos_billed_to_smallest(si.billing_quantity_milliunits, si.unit_factor_milliunits)
+        - COALESCE((SELECT SUM(k.quantity_milliunits) FROM public.sale_pickups k
+            WHERE k.customer_id = p_customer AND k.sale_item_id = si.id), 0)
+      FROM public.sale_items si
+      WHERE si.customer_id = p_customer AND si.id = v_line->>'sale_item_id'), 0) THEN
+      RAISE EXCEPTION 'These goods are not waiting any more.';
+    END IF;
+  END LOOP;
+END;
+$$;
+
+-- The goods of such a cancellation come back into the store with it, and only
+-- with it: whoever may cancel waiting goods needs no right to the inventory.
+CREATE FUNCTION public.pos_pickup_return_check(
+  p_customer uuid, p_actor text, p_payload jsonb)
+RETURNS void LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  so jsonb := p_payload->'stock_operation';
+  v_sale text;
+BEGIN
+  PERFORM public.pos_require_feature(p_customer, p_actor, 'pickups');
+  SELECT sale_id INTO v_sale FROM public.sale_pickups
+  WHERE customer_id = p_customer AND id = so->>'source_id' AND kind = 'CANCEL';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'The cancellation of these goods was refused.';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.stock_operations
+      WHERE customer_id = p_customer AND source_kind = 'PICKUP_CANCEL'
+        AND source_id = so->>'source_id' AND id <> so->>'id') THEN
+    RAISE EXCEPTION 'These goods came back already.';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements(COALESCE(p_payload->'stock_movements', '[]'::jsonb)) AS m(value)
+    WHERE upper(m.value->>'kind') IS DISTINCT FROM 'ADJUSTMENT_IN'
+      OR (m.value->>'quantity_milliunits')::bigint > COALESCE((
+        SELECT SUM(k.quantity_milliunits) FROM public.sale_pickups k
+        JOIN public.sale_items si ON si.customer_id = k.customer_id AND si.id = k.sale_item_id
+        WHERE k.customer_id = p_customer AND k.sale_id = v_sale AND k.kind = 'CANCEL'
+          AND si.product_id = m.value->>'product_id'), 0)) THEN
+    RAISE EXCEPTION 'The returned goods do not match the cancellation.';
+  END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.pos_pickup_sync_check(uuid, text, jsonb),
+  public.pos_pickup_return_check(uuid, text, jsonb) FROM PUBLIC, "anon", "authenticated";
+GRANT EXECUTE ON FUNCTION public.pos_pickup_sync_check(uuid, text, jsonb),
+  public.pos_pickup_return_check(uuid, text, jsonb) TO "service_role", "postgres";
+
+-- A warehouse list that is half given out still holds the other half. The
+-- browser counted those goods as free to give; the apps never did.
+CREATE OR REPLACE FUNCTION public.pos_pickup_at_warehouse(p_customer uuid, p_sale_item_id text)
+RETURNS bigint LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT COALESCE(SUM(pi.pickup_milliunits - pi.pickup_milliunits
+      * LEAST(pi.taken_qty, pi.requested_qty) / pi.requested_qty), 0)::bigint
+  FROM public.picklist_items pi
+  JOIN public.picklists p
+    ON p.customer_id = pi.customer_id AND p.id = pi.picklist_id
+  WHERE pi.customer_id = p_customer AND pi.sale_item_id = p_sale_item_id
+    AND pi.deleted_at IS NULL AND p.deleted_at IS NULL
+    AND pi.pickup_milliunits > 0 AND pi.requested_qty > 0;
+$$;
+
+-- Small changes in the newest bodies, made in place. Each must match once.
+CREATE FUNCTION pg_temp.change(p_function regprocedure, p_old text, p_new text)
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  v_def text := replace(pg_get_functiondef(p_function), E'\r', '');
+BEGIN
+  IF length(v_def) - length(replace(v_def, p_old, '')) <> length(p_old) THEN
+    RAISE EXCEPTION '% is not as expected: %', p_function, p_old;
+  END IF;
+  EXECUTE replace(v_def, p_old, p_new);
+END;
+$$;
+DO $do$
+DECLARE
+  base constant regprocedure := 'public.pos_sync_apply_inventory_base(uuid, integer, text)';
+  faktur constant regprocedure := 'public.pos_bulk_order_save_core(uuid, text, jsonb, boolean)';
+  f regprocedure;
+  loads constant regprocedure := 'public.pos_salesman_sync_apply(uuid, integer, text, jsonb)';
+BEGIN
+  PERFORM pg_temp.change(base, E'AND entity_type NOT LIKE ''salesman\\_%''',
+    E'AND entity_type NOT LIKE ''salesman\\_%'' AND entity_type <> ''cash_void''');
+  PERFORM pg_temp.change(loads, E'AND entity_type LIKE ''salesman\\_%''',
+    E'AND (entity_type LIKE ''salesman\\_%'' OR entity_type = ''cash_void'')');
+  PERFORM pg_temp.change(loads, E'v_answer := public.pos_salesman_sync_row(\n          p_customer, v_actor, rec.entity_type, rec.entity_id, rec.payload);',
+    E'v_answer := CASE WHEN rec.entity_type = ''cash_void''\n          THEN public.pos_cash_void_sync(p_customer, v_actor, rec.entity_id, rec.payload)\n          ELSE public.pos_salesman_sync_row(\n            p_customer, v_actor, rec.entity_type, rec.entity_id, rec.payload) END;');
+
+  PERFORM pg_temp.change(base, E'PERFORM public.pos_bulk_order_save_core(\n          p_customer, v_actor_id, rec.payload, true);',
+    'PERFORM public.pos_faktur_sync(p_customer, v_actor_id, rec.payload);');
+  PERFORM pg_temp.change(base, E'AND pc.id = bo->>''customer_id''\n            AND pc.deleted_at IS NULL',
+    E'AND pc.id = bo->>''customer_id''');
+  PERFORM pg_temp.change(faktur, E'AND pc.id = v_pos_customer\n        AND pc.deleted_at IS NULL)',
+    E'AND pc.id = v_pos_customer)');
+  PERFORM pg_temp.change(faktur, E'AND bc.pos_customer_id = v_pos_customer\n        AND bc.deleted_at IS NULL)',
+    E'AND bc.pos_customer_id = v_pos_customer)');
+  -- A faktur change that was refused must not move its goods either.
+  PERFORM pg_temp.change(base, E'PERFORM public.pos_bulk_order_reserve_core(',
+    E'IF EXISTS (SELECT 1 FROM public.sync_mirror m\n          WHERE m.customer_id = p_customer AND m.entity_type = ''bulk_order''\n            AND m.entity_id = rec.payload->>''order_id'' AND m.apply_status = ''REJECTED''\n            AND m.device_id = rec.device_id) THEN\n          RAISE EXCEPTION ''The change of this faktur was refused.'';\n        END IF;\n        PERFORM public.pos_bulk_order_reserve_core(');
+
+  PERFORM pg_temp.change(base, E'PERFORM public.pos_bulk_order_reserve_core(\n          p_customer, v_actor_id, rec.payload);',
+    E'PERFORM public.pos_bulk_order_reserve_core(\n          p_customer, v_actor_id, rec.payload);\n        PERFORM public.pos_faktur_settle(p_customer, v_actor_id, rec.payload->>''order_id'');');
+
+  PERFORM pg_temp.change('public.pos_create_sale(uuid,text,text,text,text,jsonb,text,bigint,bigint,text,text,jsonb,text)',
+    E'AND pc.id = p_credit_customer_id\n      AND pc.deleted_at IS NULL', E'AND pc.id = p_credit_customer_id\n      AND (v_sync OR pc.deleted_at IS NULL)');
+
+  -- The warehouse list follows the edit of its sale, also into a refusal.
+  PERFORM pg_temp.change(base, E'pk := rec.payload->''picklist'';',
+    E'pk := rec.payload->''picklist'';\n        PERFORM public.pos_refuse_with_sale_edit(p_customer, rec.payload);');
+  PERFORM pg_temp.change(base, E'pi := rec.payload->''picklist_item'';',
+    E'pi := rec.payload->''picklist_item'';\n        PERFORM public.pos_refuse_with_sale_edit(p_customer, rec.payload);');
+
+  -- The goods of an offline sale are gone, whatever the owner switched off
+  -- meanwhile: an item hidden, a store closed or no longer sold from.
+  FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
+    WHERE p.pronamespace = 'public'::regnamespace
+      AND (p.proname = 'pos_apply_stock_movement'
+        OR p.oid = 'public.pos_create_sale(uuid,text,text,text,text,jsonb,text,bigint,bigint,text,text,jsonb,text)'::regprocedure)
+  LOOP
+    PERFORM pg_temp.change(f, CASE WHEN f::text LIKE '%pos_create_sale%'
+      THEN 'IF product_record.is_active IS' ELSE 'IF v_product.is_active IS' END,
+      CASE WHEN f::text LIKE '%pos_create_sale%'
+      THEN 'IF NOT v_sync AND product_record.is_active IS' ELSE 'IF NOT v_sync AND v_product.is_active IS' END);
+  END LOOP;
+  PERFORM pg_temp.change('public.pos_create_sale(uuid,text,text,text,text,jsonb,text,bigint,bigint,text,text,jsonb,text)',
+    E'IF store_record.deleted_at IS NOT NULL\n       OR NOT store_record.pos_direct_deduction THEN',
+    E'IF NOT v_sync AND (store_record.deleted_at IS NOT NULL\n       OR NOT store_record.pos_direct_deduction) THEN');
+  PERFORM pg_temp.change('public.pos_apply_stock_movement(uuid,text,text,text,text,timestamptz)',
+    'IF v_store.deleted_at IS NOT NULL OR NOT v_store.pos_direct_deduction THEN',
+    'IF NOT v_sync AND (v_store.deleted_at IS NOT NULL OR NOT v_store.pos_direct_deduction) THEN');
+
+  PERFORM pg_temp.change('public.pos_list_waiting_pickups(uuid, text, text)',
+    'COALESCE(SUM(pi.pickup_milliunits), 0) AS at_warehouse',
+    'public.pos_pickup_at_warehouse(p_customer, pi.sale_item_id) AS at_warehouse');
+  PERFORM pg_temp.change('public.pos_list_waiting_pickups(uuid, text, text)',
+    'AND pi.taken_qty = 0 AND pi.pickup_milliunits IS NOT NULL', 'AND pi.sale_item_id IS NOT NULL');
+  PERFORM pg_temp.change('public.pos_pickup_cancel_core(uuid, text, text, jsonb, text, text)',
+    E'SELECT COALESCE(SUM(pi.pickup_milliunits), 0) INTO v_at_warehouse\n    FROM public.picklist_items pi\n    JOIN public.picklists p ON p.id = pi.picklist_id\n    WHERE pi.customer_id = p_customer AND pi.sale_item_id = v_item_id\n      AND pi.deleted_at IS NULL AND p.deleted_at IS NULL\n      AND pi.taken_qty = 0 AND pi.pickup_milliunits IS NOT NULL;',
+    'v_at_warehouse := public.pos_pickup_at_warehouse(p_customer, v_item_id);');
+
+  PERFORM pg_temp.change(base, E'        INSERT INTO public.sale_pickups\n',
+    E'        PERFORM public.pos_pickup_sync_check(p_customer, rec.entity_id, rec.payload);\n        INSERT INTO public.sale_pickups\n');
+  PERFORM pg_temp.change(base, E'WHEN ''stock_operation''   THEN 5',
+    E'WHEN ''stock_operation''   THEN\n          CASE WHEN payload->''stock_operation''->>''source_kind'' = ''PICKUP_CANCEL'' THEN 10 ELSE 5 END');
+  PERFORM pg_temp.change(base, E'PERFORM public.pos_require_feature(p_customer, v_actor_id, ''inventory'');\n        so := rec.payload->''stock_operation'';',
+    E'so := rec.payload->''stock_operation'';\n        IF so->>''source_kind'' = ''PICKUP_CANCEL'' THEN\n          PERFORM public.pos_pickup_return_check(p_customer, v_actor_id, rec.payload);\n        ELSE\n          PERFORM public.pos_require_feature(p_customer, v_actor_id, ''inventory'');\n        END IF;');
+  -- A count one device cancelled and another finished: the first one counts.
+  PERFORM pg_temp.change('public.pos_apply_stock_operation(uuid, text, jsonb, text)',
+    E'v_effective_status := CASE\n',
+    E'IF v_existing.status = ''CANCELLED'' AND v_status = ''POSTED'' THEN\n      RAISE EXCEPTION ''This count was cancelled on another device.'';\n    END IF;\n    v_effective_status := CASE\n');
+
+  -- Whoever may edit an item in the browser may do so in the app.
+  PERFORM pg_temp.change(base, E'ELSE\n          PERFORM public.pos_require_feature(p_customer, v_actor_id, ''pos'');\n        END IF;\n        IF NULLIF(btrim(pr->>''name''), '''') IS NULL',
+    E'ELSE\n          PERFORM public.pos_require_any_feature(\n            p_customer, v_actor_id, ARRAY[''pos'', ''inventory'']);\n        END IF;\n        IF NULLIF(btrim(pr->>''name''), '''') IS NULL');
+
+  -- Asking to void a sale that is already void, or already asked for: that is
+  -- the answer, not a refusal.
+  PERFORM pg_temp.change(base, E'RAISE EXCEPTION ''Sale % is not voidable.'', sale_row.id;', 'NULL;');
+  PERFORM pg_temp.change(base, E'reason, status, created_at, received_at)\n        VALUES (rec.entity_id, p_customer, sale_row.id, v_actor_id,\n          COALESCE(vr->>''reason'', ''''), ''PENDING'',\n          COALESCE((vr->>''created_at'')::timestamptz, now()), now())',
+    E'reason, status, created_at, received_at, decided_by, decided_at)\n        SELECT rec.entity_id, p_customer, s.id, v_actor_id, COALESCE(vr->>''reason'', ''''),\n          CASE WHEN s.status = ''VOIDED'' THEN ''APPROVED'' WHEN w.id IS NULL THEN ''PENDING'' ELSE ''REJECTED'' END,\n          COALESCE((vr->>''created_at'')::timestamptz, now()), now(),\n          CASE WHEN s.status = ''VOIDED'' THEN s.voided_by WHEN w.id IS NOT NULL THEN w.requested_by END,\n          CASE WHEN s.status = ''VOIDED'' OR w.id IS NOT NULL THEN now() END\n        FROM public.sales s LEFT JOIN public.void_requests w ON w.customer_id = s.customer_id\n          AND w.sale_id = s.id AND w.status = ''PENDING''\n        WHERE s.customer_id = p_customer AND s.id = sale_row.id');
+  PERFORM pg_temp.change('public.tg_void_request_require_voidable()',
+    'IF sale_status <> ''COMPLETED'' THEN', 'IF sale_status <> ''COMPLETED'' AND NEW.status = ''PENDING'' THEN');
+
+  -- The warning level of an item is somebody's choice. Every sale stamps the
+  -- same row, so by its date the choice looked old and was dropped.
+  PERFORM pg_temp.change(base,
+    E'on_hand_milliunits  = EXCLUDED.on_hand_milliunits,\n          reorder_milliunits  = EXCLUDED.reorder_milliunits,\n          updated_at          = EXCLUDED.updated_at,',
+    E'on_hand_milliunits  = CASE WHEN public.store_inventory.updated_at < EXCLUDED.updated_at\n            THEN EXCLUDED.on_hand_milliunits ELSE public.store_inventory.on_hand_milliunits END,\n          reorder_milliunits  = EXCLUDED.reorder_milliunits,\n          updated_at          = GREATEST(public.store_inventory.updated_at, EXCLUDED.updated_at),');
+  PERFORM pg_temp.change(base,
+    E'WHERE public.store_inventory.customer_id = p_customer\n          AND (public.store_inventory.updated_at IS NULL\n               OR public.store_inventory.updated_at < EXCLUDED.updated_at);',
+    'WHERE public.store_inventory.customer_id = p_customer;');
+
+  -- Whoever may sell needs the drawer their sale goes into.
+  PERFORM pg_temp.change(base,
+    E'ELSIF rec.entity_type = ''shift'' THEN\n        PERFORM public.pos_require_feature(p_customer, v_actor_id, ''register'');',
+    E'ELSIF rec.entity_type = ''shift'' THEN\n        PERFORM public.pos_require_any_feature(p_customer, v_actor_id, ARRAY[''register'',''pos'']);');
+
+  -- An empty store can be deleted, as on the apps; its empty stock rows go
+  -- with it. One that got goods from another device meanwhile is refused at
+  -- once, so it comes back on the device that deleted it.
+  PERFORM pg_temp.change(base,
+    E'AND store_id = rec.entity_id\n              AND deleted_at IS NULL\n          ) THEN\n',
+    E'AND store_id = rec.entity_id\n              AND deleted_at IS NULL AND on_hand_milliunits <> 0\n          ) THEN\n'
+    '            IF NOT EXISTS (SELECT 1 FROM public.sync_mirror o\n'
+    '              WHERE o.customer_id = p_customer AND o.device_id = rec.device_id\n'
+    '                AND o.apply_status = ''PENDING'' AND o.entity_type <> ''store'') THEN\n'
+    '              RAISE EXCEPTION ''This store still has stock. Remove all inventory before deleting it.'';\n'
+    '            END IF;\n');
+  PERFORM pg_temp.change(base,
+    E'            CONTINUE;\n          END IF;\n        END IF;\n\n        INSERT INTO public.stores (',
+    E'            CONTINUE;\n          END IF;\n          UPDATE public.store_inventory\n'
+    '          SET deleted_at = now(), updated_at = now()\n'
+    '          WHERE customer_id = p_customer AND store_id = rec.entity_id AND deleted_at IS NULL;\n'
+    '        END IF;\n\n        INSERT INTO public.stores (');
+  PERFORM pg_temp.change('public.pos_delete_store(uuid, text)',
+    E'AND deleted_at IS NULL\n  ) THEN\n    RAISE EXCEPTION ''Store still has inventory records.'';\n  END IF;\n',
+    E'AND deleted_at IS NULL AND on_hand_milliunits <> 0\n  ) THEN\n'
+    '    RAISE EXCEPTION ''This store still has stock. Remove all inventory before deleting it.'';\n  END IF;\n'
+    '  UPDATE public.store_inventory SET deleted_at = now(), updated_at = now()\n'
+    '  WHERE customer_id = p_customer AND store_id = p_store_id AND deleted_at IS NULL;\n');
+
+  -- What was written on a line, such as where a gift went, stays.
+  PERFORM pg_temp.change('public.pos_sale_edit_apply_base(uuid, text, jsonb)',
+    '''notes'', NULLIF(v_line->>''notes'', ''''),',
+    E'''notes'', COALESCE(NULLIF(v_line->>''notes'', ''''), (SELECT si.notes FROM public.sale_items si\n        WHERE si.customer_id = p_customer AND si.id = v_old_id)),');
+
+  -- Edited on a till while another asked for a void: the change happened, and
+  -- the owner decides on the sale as it is now.
+  PERFORM pg_temp.change('public.pos_sale_edit_apply_base(uuid, text, jsonb)',
+    E'IF EXISTS (\n    SELECT 1 FROM public.void_requests', E'IF p_payload ? ''live'' AND EXISTS (\n    SELECT 1 FROM public.void_requests');
+END;
+$do$;
+
+-- A voided sale is not in the register's cash sales, so nothing has to be
+-- taken off for it. The browser's register took its cash off all the same and
+-- showed less money than the drawer held; the apps never did.
+DO $do$
+DECLARE
+  v_name text;
+  v_def text;
+  v_new text;
+BEGIN
+  FOREACH v_name IN ARRAY ARRAY['pos_register_drawer_at(uuid, timestamptz)',
+      'pos_register_day(uuid, date)', 'pos_register_days(uuid, date, date)'] LOOP
+    v_def := pg_get_functiondef(('public.' || v_name)::regprocedure);
+    v_new := regexp_replace(v_def,
+      '[+-] COALESCE\(\(\s+SELECT SUM\(GREATEST\(x\.tender - x\.cancels, 0\)\).*?\) x\), 0\)', '');
+    IF v_new = v_def OR v_new LIKE '%x.tender%' THEN
+      RAISE EXCEPTION '% is not as expected', v_name;
+    END IF;
+    EXECUTE v_new;
+  END LOOP;
+END;
+$do$;
+
+-- The Dashboard's waiting goods tile and the Reports page read this list too;
+-- the apps show both to a worker with only that page ticked.
+DO $do$
+BEGIN
+  PERFORM pg_temp.change('public.pos_list_waiting_pickups(uuid, text, text)',
+    'public.pos_require_feature(p_customer, p_user, ''pickups'')',
+    'public.pos_require_any_feature(p_customer, p_user, ARRAY[''pickups'', ''dashboard'', ''reports''])');
+END;
+$do$;
+
+-- The same for an owner's void, which does not travel with the sync: p_id is
+-- the sale, the purchase or the void request the till asks about.
+CREATE FUNCTION public.pos_void_send_again(p_customer uuid, p_id text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_sale text := COALESCE((SELECT sale_id FROM public.void_requests
+    WHERE customer_id = p_customer AND id = p_id), p_id);
+  v_purchase text := (SELECT id FROM public.direct_purchases
+    WHERE customer_id = p_customer AND (id = p_id OR void_request_id = p_id));
+BEGIN
+  UPDATE public.sales SET received_at = now() WHERE customer_id = p_customer AND id = v_sale;
+  UPDATE public.void_requests SET received_at = now()
+  WHERE customer_id = p_customer AND sale_id = v_sale;
+  UPDATE public.pos_products SET received_at = now()
+  WHERE customer_id = p_customer AND id IN (
+    SELECT product_id FROM public.direct_purchase_lines
+    WHERE customer_id = p_customer AND purchase_id = v_purchase);
+  UPDATE public.direct_purchase_lines SET received_at = now()
+  WHERE customer_id = p_customer AND purchase_id = v_purchase;
+  UPDATE public.direct_purchases SET received_at = now()
+  WHERE customer_id = p_customer AND id = v_purchase;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.pos_void_send_again(uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_void_send_again(uuid, text) TO service_role;
+
+-- A browser on a bad line presses again when the answer got lost. The answer
+-- of the first press waits here for a day, so cash or goods count once.
+CREATE TABLE public.api_requests (
+  customer_id uuid NOT NULL REFERENCES public.customers(id) ON DELETE CASCADE,
+  user_id text NOT NULL,
+  request_key text NOT NULL,
+  answer jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (customer_id, request_key)
+);
+ALTER TABLE public.api_requests ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.api_requests FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.api_requests TO service_role;
+
+-- NULL: go on. {"busy": true}: the first press still runs. Else its answer.
+CREATE FUNCTION public.pos_request_claim(p_customer uuid, p_user text, p_key text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_row public.api_requests;
+BEGIN
+  -- A run that never ended (three minutes) does not block the next one.
+  DELETE FROM public.api_requests WHERE customer_id = p_customer
+    AND (created_at < now() - interval '1 day'
+      OR (answer IS NULL AND created_at < now() - interval '3 minutes'));
+  INSERT INTO public.api_requests (customer_id, user_id, request_key)
+  VALUES (p_customer, p_user, p_key) ON CONFLICT DO NOTHING;
+  IF FOUND THEN RETURN NULL; END IF;
+  SELECT * INTO v_row FROM public.api_requests
+  WHERE customer_id = p_customer AND request_key = p_key;
+  IF v_row.user_id IS DISTINCT FROM p_user THEN
+    RAISE EXCEPTION 'This request belongs to another user.';
+  END IF;
+  RETURN COALESCE(v_row.answer, '{"busy": true}'::jsonb);
+END;
+$$;
+-- A refused press leaves nothing behind.
+CREATE FUNCTION public.pos_request_done(p_customer uuid, p_key text, p_answer jsonb)
+RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
+  DELETE FROM public.api_requests
+  WHERE customer_id = p_customer AND request_key = p_key AND p_answer IS NULL;
+  UPDATE public.api_requests SET answer = p_answer
+  WHERE customer_id = p_customer AND request_key = p_key AND p_answer IS NOT NULL;
+$$;
+REVOKE ALL ON FUNCTION public.pos_request_claim(uuid, text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.pos_request_done(uuid, text, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pos_request_claim(uuid, text, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.pos_request_done(uuid, text, jsonb) TO service_role;

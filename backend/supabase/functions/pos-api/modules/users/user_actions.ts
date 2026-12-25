@@ -337,41 +337,20 @@ export async function deleteUser(db: any, ctx: Ctx, body: any) {
     }, 400);
   }
 
-  const counted = async (table: string, column: string): Promise<number> => {
-    const { count, error } = await db.from(table).select("*", {
-      count: "exact",
-      head: true,
-    })
-      .eq("customer_id", ctx.customerId).eq(column, target);
-    if (error) throw new Error(error.message);
-    return count ?? 0;
-  };
-  const records = (await counted("sales", "cashier_id")) +
-    (await counted("shifts", "cashier_id")) +
-    (await counted("cash_movements", "user_id")) +
-    (await counted("void_requests", "requested_by")) +
-    (await counted("void_requests", "decided_by"));
-
-  if (records > 0) {
-    const up = await db.from("pos_users").update(userStamp({
-      deleted_at: new Date().toISOString(),
-      token_version: (t.token_version ?? 0) + 1,
-    })).eq("customer_id", ctx.customerId).eq("id", target);
-    if (up.error) throw new Error(up.error.message);
-  } else {
-    const del = await db.from("pos_users").delete()
-      .eq("customer_id", ctx.customerId).eq("id", target);
-    if (del.error) throw new Error(del.error.message);
-  }
+  // Never a DELETE: the devices hear of it from this row, and one that was
+  // offline would keep letting the worker sign in.
+  const up = await db.from("pos_users").update(userStamp({
+    deleted_at: new Date().toISOString(),
+    token_version: (t.token_version ?? 0) + 1,
+  })).eq("customer_id", ctx.customerId).eq("id", target);
+  if (up.error) throw new Error(up.error.message);
   await revokeActorGrants(db, ctx.customerId, target, null);
   await audit(
     db,
     ctx.customerId,
     ctx.userId,
     "USER_DELETED",
-    `Account "${t.username}" was deleted${
-      records > 0 ? " (history retained)" : ""
-    }.`,
+    `Account "${t.username}" was deleted.`,
   );
-  return json({ ok: true, retained: records > 0 });
+  return json({ ok: true, retained: true });
 }

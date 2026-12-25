@@ -1,5 +1,6 @@
 import type { Ctx } from "./types.ts";
 import { loadActiveUser, OWNER } from "./auth.ts";
+import type { Session } from "./auth.ts";
 export type { Actor } from "./auth.ts";
 
 const FEATURE_KEYS = new Set([
@@ -30,12 +31,28 @@ const FEATURE_KEYS = new Set([
 // Permanently owner-only: a feature tick NEVER grants these. Money-integrity
 // and account-admin mutations stay reserved for the all-access OWNER account,
 // regardless of which tabs a staff account can see.
+/// All a grant-made session may call: the six void decisions, the three reads
+/// that check whether they still apply, and asking for the row once more.
+const VOID_RELEASE_ACTIONS = new Set([
+  "void_sale",
+  "approve_void",
+  "reject_void",
+  "void_purchase",
+  "approve_purchase_void",
+  "reject_purchase_void",
+  "search_sales",
+  "list_void_requests",
+  "get_direct_purchase",
+  "send_again",
+]);
+
 const OWNER_ONLY = new Set([
   // Voids: a cashier may request_void, only an owner may void/approve/reject.
   "void_sale",
   "approve_void",
   "reject_void",
   "void_purchase",
+  "send_again",
   "approve_purchase_void",
   "reject_purchase_void",
   // Reviewing the pending-void queue hydrates the whole sale behind every
@@ -107,6 +124,8 @@ const COST_REPORTS = new Set([
 // listed features. This replaces the old blanket OWNER_ONLY gate for the
 // readable/navigable actions so per-account ticks actually take effect. Keys
 // are action names; values are the feature keys that unlock them.
+// A page a tick opens must get the lists that page reads: the apps read them
+// from the device, so a browser that refuses them shows zeros instead.
 const ACTION_FEATURES: Record<string, string[]> = {
   // Dashboard
   dashboard_summary: ["dashboard"],
@@ -130,7 +149,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   register_day: ["register_history", "register"],
   register_days: ["register_history", "register"],
   // F1 collect-later ledger: the Pickups tick can record collection and refunds.
-  list_waiting_pickups: ["pickups"],
+  list_waiting_pickups: ["pickups", "dashboard", "reports"],
   list_done_pickups: ["pickups"],
   record_pickup: ["pickups"],
   list_warehouse_stores: ["pickups"],
@@ -140,8 +159,26 @@ const ACTION_FEATURES: Record<string, string[]> = {
   // F2 bulk orders: readers see the list/detail with either tick; the entry
   // tick edits, the take tick only ticks released rows. The owner-only money
   // and lifecycle actions sit in OWNER_ONLY above.
-  list_bulk_orders: ["bulk_orders", "bulk_orders_take", "pickups"],
-  get_bulk_order: ["bulk_orders", "bulk_orders_take", "pickups"],
+  list_bulk_orders: [
+    "bulk_orders",
+    "bulk_orders_take",
+    "pickups",
+    "warehouse",
+    "warehouse_fill",
+    "dashboard",
+    "history",
+    "register_history",
+  ],
+  get_bulk_order: [
+    "bulk_orders",
+    "bulk_orders_take",
+    "pickups",
+    "warehouse",
+    "warehouse_fill",
+    "dashboard",
+    "history",
+    "register_history",
+  ],
   save_bulk_order: ["bulk_orders"],
   release_bulk_order: ["bulk_orders"],
   cancel_bulk_order_lines: ["bulk_orders", "pickups"],
@@ -149,20 +186,48 @@ const ACTION_FEATURES: Record<string, string[]> = {
   take_bulk_order_line: ["bulk_orders_take", "pickups"],
   bulk_order_leave_for_pickup: ["bulk_orders", "bulk_orders_take"],
   bulk_orders_report: ["reports"],
-  list_bulk_customers: ["bulk_orders", "bulk_orders_take"],
-  list_faktur_cities: ["bulk_orders", "bulk_orders_take"],
+  list_bulk_customers: [
+    "bulk_orders",
+    "bulk_orders_take",
+    "pickups",
+    "warehouse",
+    "warehouse_fill",
+  ],
+  list_faktur_cities: [
+    "bulk_orders",
+    "bulk_orders_take",
+    "pickups",
+    "warehouse",
+    "warehouse_fill",
+  ],
   // F3 shop profile: readable by any signed-in user (printed on documents);
   // an empty feature list means "no feature tick needed". Saving is OWNER_ONLY.
   get_shop_profile: [],
   // Customer credit: the directory and the repayment ledger ride the same
   // till permission as the loan sales that create the debt.
-  list_credit_customers: ["pos"],
+  list_credit_customers: [
+    "pos",
+    "bulk_orders",
+    "bulk_orders_take",
+    "warehouse",
+    "warehouse_fill",
+    "dashboard",
+    "history",
+    "register_history",
+  ],
   save_credit_customer: ["pos"],
-  list_sellable_stores: ["pos"],
-  search_pos_products: ["pos"],
+  list_sellable_stores: [
+    "pos",
+    "bulk_orders",
+    "bulk_orders_take",
+    "pickups",
+    "warehouse",
+    "warehouse_fill",
+  ],
+  search_pos_products: ["pos", "bulk_orders", "bulk_orders_take"],
   // Register / shifts
-  get_shift: ["register"],
-  ensure_shift: ["register"],
+  get_shift: ["register", "pos"],
+  ensure_shift: ["register", "pos"],
   register_snapshot: ["register"],
   open_shift: ["register"],
   close_shift: ["register"],
@@ -189,30 +254,30 @@ const ACTION_FEATURES: Record<string, string[]> = {
   update_picklist_item: ["warehouse", "warehouse_fill"],
   delete_picklist_item: ["warehouse", "warehouse_fill"],
   delete_picklist: ["warehouse", "warehouse_fill"],
-  get_customers: ["warehouse"],
+  get_customers: ["warehouse", "warehouse_fill"],
   add_customer: ["warehouse"],
   toggle_picklist_item: ["warehouse", "warehouse_fill"],
   // History. search_sales is also needed by the Register History day drill-down
   // (which sales brought cash in that day), so register_history unlocks it too.
-  search_sales: ["history", "register_history"],
+  search_sales: ["history", "register_history", "dashboard", "reports"],
   // Requesting a void is a till action, not a history one: the cashier who rang
   // the sale asks for it from that sale's detail screen. Gating it on `history`
   // meant the default staff account (pos/register/reports) always got a 403.
   request_void: ["pos", "history", "register_history"],
   // Reports
-  report_summary: ["reports"],
+  report_summary: ["reports", "dashboard"],
   // Users (read-only list; mutations are OWNER_ONLY above)
   list_users: ["users"],
   // Audit
   list_audit: ["audit"],
   // Register History (cross-shift ledger browsing)
   shift_history: ["register_history", "register"],
-  list_cash_movements: ["register_history", "register"],
-  list_stores: ["inventory"],
+  list_cash_movements: ["register_history", "register", "reports"],
+  list_stores: ["inventory", "purchased"],
   create_store: ["inventory"],
   rename_store: ["inventory"],
   delete_store: ["inventory"],
-  list_inventory: ["inventory"],
+  list_inventory: ["inventory", "reports"],
   list_product_images: ["inventory"],
   replace_product_images: ["inventory"],
   create_inventory_product: ["inventory"],
@@ -238,9 +303,9 @@ const ACTION_FEATURES: Record<string, string[]> = {
   submit_purchase_order: ["inventory"],
   cancel_purchase_order: ["inventory"],
   post_purchase_receipt: ["inventory"],
-  list_purchase_receipts: ["inventory", "purchased"],
+  list_purchase_receipts: ["inventory", "purchased", "reports"],
   create_direct_purchase: ["inventory"],
-  list_direct_purchases: ["inventory", "purchased"],
+  list_direct_purchases: ["inventory", "purchased", "reports"],
   get_direct_purchase: ["inventory", "purchased"],
   last_purchase_cost: ["inventory", "purchased"],
   edit_purchase: ["inventory"],
@@ -256,10 +321,13 @@ const ACTION_FEATURES: Record<string, string[]> = {
 
 async function checkAuthorization(
   db: any,
-  session: { userId: string; customerId: string; tv: number } | null,
+  session: Session | null,
   action: string,
 ): Promise<{ ctx?: Ctx; error?: string; status?: number }> {
   if (!session) return { error: "Not signed in.", status: 401 };
+  if (session.voidsOnly && !VOID_RELEASE_ACTIONS.has(action)) {
+    return { error: "Sign in to do this.", status: 403 };
+  }
   const actor = await loadActiveUser(db, session.customerId, session.userId);
   if (!actor) return { error: "Session no longer valid.", status: 403 };
   if (session.tv !== actor.tokenVersion) {

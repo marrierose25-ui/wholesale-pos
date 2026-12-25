@@ -143,8 +143,6 @@ class StockPosting {
     required int seq,
     required String userId,
     required DateTime occurredAt,
-    String? saleId,
-    String? saleItemId,
 
     /// Cost per smallest unit (CostMath cost_mm scale) of stock arriving
     /// through this delta. Passing a value marks the movement as
@@ -215,8 +213,6 @@ class StockPosting {
     }
     await txn.insert('stock_movements', {
       'id': '$operationId:mv:$seq',
-      'sale_id': saleId,
-      'sale_item_id': saleItemId,
       'operation_id': operationId,
       'kind': isOut && deltaMilliunits < 0 ? inKindFor(kind) : kind,
       'store_id': stock['store_id'],

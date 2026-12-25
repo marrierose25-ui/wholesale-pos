@@ -268,6 +268,30 @@ BEGIN
   END LOOP;
 END; $$;
 
+-- The same press twice (pos-api request_key): one run, one answer.
+DO $$
+DECLARE
+  t uuid := gen_random_uuid();
+  got text;
+BEGIN
+  INSERT INTO public.customers (id, name) VALUES (t, 'Pressed twice');
+  got := concat_ws(' | ',
+    COALESCE(public.pos_request_claim(t, 'u', 'k')::text, 'go'),
+    COALESCE(public.pos_request_claim(t, 'u', 'k')::text, 'go'));
+  PERFORM public.pos_request_done(t, 'k', '{"ok": true}');
+  got := concat_ws(' | ', got, public.pos_request_claim(t, 'u', 'k')::text,
+    COALESCE(public.pos_request_claim(t, 'u', 'refused')::text, 'go'));
+  PERFORM public.pos_request_done(t, 'refused', NULL);
+  got := concat_ws(' | ', got, COALESCE(public.pos_request_claim(t, 'u', 'refused')::text, 'go'));
+  IF got <> 'go | {"busy": true} | {"ok": true} | go | go' THEN
+    RAISE EXCEPTION 'pressed twice: %', got;
+  END IF;
+  IF has_table_privilege('anon', 'public.api_requests', 'SELECT')
+     OR has_function_privilege('authenticated', 'public.pos_request_claim(uuid, text, text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'api_requests is open';
+  END IF;
+END; $$;
+
 -- 4. pos_sync_changed: the tables with rows past a device's cursors.
 DO $$
 DECLARE

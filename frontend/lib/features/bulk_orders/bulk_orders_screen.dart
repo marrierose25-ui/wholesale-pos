@@ -1082,7 +1082,6 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
               LinesTable(
                 key: const Key('bulk_customers_table'),
                 columns: const [
-                  LinesTableColumn('No.', width: 46),
                   LinesTableColumn('Customer', flex: 4),
                   LinesTableColumn('Number', width: 100),
                   LinesTableColumn(
@@ -1100,13 +1099,6 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                   final c = b.customer;
                   final last = _lastFaktur(c.id);
                   return [
-                    Text(
-                      '${i + 1}',
-                      style: TextStyle(
-                        color: AppDesign.textMuted,
-                        fontSize: 12.5,
-                      ),
-                    ),
                     InkWell(
                       key: ValueKey('bulk_customer_row_${c.id}'),
                       onTap: () => once(this, () => _openCustomer(b)),

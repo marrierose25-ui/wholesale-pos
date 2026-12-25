@@ -639,8 +639,6 @@ class SqflitePicklistRepository implements PicklistRepository {
       seq: 0,
       userId: createdBy,
       occurredAt: now,
-      saleId: line['sale_id'] as String,
-      saleItemId: saleItemId,
     );
     await _posting.applyBalanceDelta(
       txn,
@@ -652,8 +650,6 @@ class SqflitePicklistRepository implements PicklistRepository {
       seq: 1,
       userId: createdBy,
       occurredAt: now,
-      saleId: line['sale_id'] as String,
-      saleItemId: saleItemId,
     );
     final lineCost = (line['unit_cost_mm'] as num?)?.toInt();
     if (lineCost != null) {

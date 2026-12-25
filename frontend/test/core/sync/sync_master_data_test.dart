@@ -265,8 +265,16 @@ void main() {
       expect(row['selling_price_minor_units'], 140000);
     });
 
-    test('an older cloud copy never overwrites a newer local edit', () async {
+    test('a cloud copy never overwrites an unsent local edit', () async {
       await seedLocalProduct(id: 'prod-1', price: 1000);
+      await db.insert('sync_outbox', {
+        'id': 'unsent',
+        'entity_type': 'product',
+        'entity_id': 'prod-1',
+        'operation': 'UPSERT',
+        'payload': '{}',
+        'created_at': '2026-12-12T09:00:00.000',
+      });
 
       final report = await applier.apply(
         pageOf('products', [

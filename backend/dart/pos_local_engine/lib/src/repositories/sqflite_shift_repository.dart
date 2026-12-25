@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+import 'feature_gate.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/register.dart';
@@ -19,36 +20,9 @@ class SqfliteShiftRepository implements ShiftRepository {
     return !start.isBefore(DateTime(now.year, now.month, now.day));
   }
 
-  /// Owner always passes; staff must hold [feature] (or one of [aliases]).
-  static Future<void> _requireFeature(
-    DatabaseExecutor executor,
-    String? userId, {
-    required String feature,
-    List<String> aliases = const [],
-  }) async {
-    // No user identified (e.g. tests that predate this gate): skip the check.
-    if (userId == null || userId.isEmpty) return;
-    final rows = await executor.query(
-      'users',
-      columns: ['role', 'permissions'],
-      where: 'id = ? AND deleted_at IS NULL',
-      whereArgs: [userId],
-      limit: 1,
-    );
-    if (rows.isEmpty) {
-      throw Exception('User not found.');
-    }
-    if (rows.first['role'] == 'OWNER') return;
-    final held = User.decodePermissions(rows.first['permissions']);
-    final allowed = <String>{...held, ...aliases};
-    if (!allowed.contains(feature)) {
-      throw Exception('This account does not have access to $feature.');
-    }
-  }
-
   @override
   Future<Shift?> getActiveShift({String? userId}) async {
-    await _requireFeature(_db, userId, feature: 'register');
+    await requireFeature(_db, userId, feature: 'register', aliases: ['pos']);
     final maps = await _db.query(
       'shifts',
       where: 'status = ?',
@@ -61,7 +35,8 @@ class SqfliteShiftRepository implements ShiftRepository {
 
   @override
   Future<Shift> ensureActiveShift(String cashierId, {String? userId}) async {
-    await _requireFeature(_db, userId, feature: 'register');
+    // Whoever may sell needs the drawer their sale goes into.
+    await requireFeature(_db, userId, feature: 'register', aliases: ['pos']);
     final existing = await getActiveShift(userId: userId);
     if (existing != null) return existing;
     final shift = Shift(
@@ -98,7 +73,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     DateRange? period,
     String? status,
   }) async {
-    await _requireFeature(_db, userId, feature: 'register_history');
+    await requireFeature(_db, userId, feature: 'register_history');
     // A training account's register sessions are not the shop's history, and its
     // money never entered the drawer, so it is left out of the balance sums
     // below too: a till that trained all day still closes on real cash.
@@ -163,6 +138,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     required String userId,
     String? photo,
   }) async {
+    await requireFeature(_db, userId, feature: 'register');
     if (amount <= 0) throw Exception('Movement amount must be positive.');
     if (!{'WITHDRAWAL', 'DEPOSIT', 'EXPENSE'}.contains(type)) {
       throw Exception('Invalid cash movement type.');
@@ -232,13 +208,13 @@ class SqfliteShiftRepository implements ShiftRepository {
   }) async {
     // R3: the Register tab lists TODAY's credits/debits, so 'register' is
     // enough for a period that starts today; older days need history.
-    await _requireFeature(
+    await requireFeature(
       _db,
       userId,
       feature: 'register_history',
       aliases: period != null && _startsToday(period.start)
-          ? const ['register']
-          : const [],
+          ? const ['register', 'reports']
+          : const ['reports'],
     );
     final clauses = <String>[notDemoOperator('cm.user_id')];
     final args = <Object?>[];
@@ -310,7 +286,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     required String userId,
   }) async {
     if (reason.trim().isEmpty) throw Exception('A reason is required.');
-    await _requireFeature(_db, userId, feature: 'register');
+    await requireFeature(_db, userId, feature: 'register');
     final ownerRows = await _db.query(
       'users',
       columns: ['role'],
@@ -321,7 +297,10 @@ class SqfliteShiftRepository implements ShiftRepository {
     final isOwner = ownerRows.isNotEmpty && ownerRows.first['role'] == 'OWNER';
     final now = DateTime.now().toIso8601String();
     await _db.transaction((txn) async {
-      await _movementRow(txn, movementId);
+      final row = await _movementRow(txn, movementId);
+      if (const ['PENDING', 'APPROVED'].contains(row['void_status'])) {
+        throw Exception('This movement is already voided or waiting.');
+      }
       await txn.update(
         'cash_movements',
         {
@@ -329,8 +308,8 @@ class SqfliteShiftRepository implements ShiftRepository {
           'void_reason': reason.trim(),
           'void_requested_by': userId,
           'void_requested_at': now,
-          if (isOwner) 'voided_by': userId,
-          if (isOwner) 'voided_at': now,
+          'voided_by': isOwner ? userId : null,
+          'voided_at': isOwner ? now : null,
         },
         where: 'id = ?',
         whereArgs: [movementId],
@@ -354,7 +333,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         // bookkeeping in the same transaction, like approveCashMovementVoid.
         await _applyPayoutVoid(txn, movementId, userId, now);
       }
-      await _enqueueCashMovement(txn, movementId);
+      await _enqueueCashVoid(txn, movementId, userId);
     });
   }
 
@@ -389,7 +368,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       // audit row, in the same transaction — mirroring the server core.
       await _applyPayoutVoid(txn, movementId, userId, now);
 
-      await _enqueueCashMovement(txn, movementId);
+      await _enqueueCashVoid(txn, movementId, userId);
     });
   }
 
@@ -458,7 +437,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         'details': 'Rejected cash movement void $movementId.',
         'created_at': now,
       });
-      await _enqueueCashMovement(txn, movementId);
+      await _enqueueCashVoid(txn, movementId, userId);
     });
   }
 
@@ -601,7 +580,7 @@ class SqfliteShiftRepository implements ShiftRepository {
   }) async {
     // R3: today's drawer (Register tab) needs 'register'; older days need
     // 'register_history'.
-    await _requireFeature(
+    await requireFeature(
       _db,
       userId,
       feature: 'register_history',
@@ -743,7 +722,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     Shift shift, {
     String? userId,
   }) async {
-    await _requireFeature(_db, userId, feature: 'register');
+    await requireFeature(_db, userId, feature: 'register');
     // One OPEN shift is shared by every login on the device, so the practice
     // money a demo cashier rang up would otherwise sit in the real drawer's
     // expected cash. Excluded here and in every sum below, so the balance the
@@ -896,7 +875,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     DateRange day, {
     String? userId,
   }) async {
-    await _requireFeature(_db, userId, feature: 'register');
+    await requireFeature(_db, userId, feature: 'register');
     final shift = await getActiveShift(userId: userId);
     if (shift == null) {
       return {
@@ -1033,6 +1012,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     int closingCash, {
     String? userId,
   }) async {
+    await requireFeature(_db, userId, feature: 'register');
     if (closingCash < 0) throw Exception('Closing cash cannot be negative.');
     await _db.transaction((txn) async {
       final rows = await txn.query(
@@ -1148,6 +1128,31 @@ class SqfliteShiftRepository implements ShiftRepository {
       entityType: SyncEntities.shift,
       entityId: shiftId,
       payload: {'shift': rows.first},
+    );
+  }
+
+  Future<void> _enqueueCashVoid(
+    Transaction txn,
+    String movementId,
+    String userId,
+  ) async {
+    final row = await _movementRow(txn, movementId);
+    await SyncOutbox.upsert(
+      txn,
+      entityType: SyncEntities.cashVoid,
+      entityId: movementId,
+      payload: {
+        'actor_id': userId,
+        'cash_void': {
+          for (final column in const [
+            'void_status',
+            'void_reason',
+            'void_requested_by',
+            'void_requested_at',
+          ])
+            column: row[column],
+        },
+      },
     );
   }
 

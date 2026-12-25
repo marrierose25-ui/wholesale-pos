@@ -47,7 +47,7 @@ void main() {
     expect(row['tin'], '0012345');
   });
 
-  test('newer server row wins; an older one is ignored', () async {
+  test('the last server row wins, but not over an unsent change', () async {
     final applier = SyncPullApplier(db);
     await applier.apply(
       SyncPullResult(changes: {'shop_profile': [profileRow(name: 'Old')]}),
@@ -66,11 +66,28 @@ void main() {
       SyncPullResult(
         changes: {
           'shop_profile': [
-            profileRow(name: 'Stale', updatedAt: '2026-12-09T10:00:00+00:00'),
+            // From a device whose clock is behind: it still counts.
+            profileRow(name: 'Last', updatedAt: '2026-12-09T10:00:00+00:00'),
           ],
         },
       ),
     );
-    expect((await db.query('shop_profile')).single['name'], 'New');
+    expect((await db.query('shop_profile')).single['name'], 'Last');
+    await db.insert('sync_outbox', {
+      'id': 'unsent',
+      'entity_type': 'shop_profile',
+      'entity_id': 'shop',
+      'operation': 'UPSERT',
+      'payload': '{}',
+      'created_at': '2026-12-12T09:00:00.000',
+    });
+    await applier.apply(
+      SyncPullResult(
+        changes: {
+          'shop_profile': [profileRow(name: 'Other')],
+        },
+      ),
+    );
+    expect((await db.query('shop_profile')).single['name'], 'Last');
   });
 }

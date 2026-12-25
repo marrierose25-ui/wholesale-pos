@@ -14,7 +14,16 @@ function rpcJson(data: any): any {
 
 async function pickupOnly(db: any, ctx: Ctx): Promise<boolean> {
   if (ctx.role === "OWNER") return false;
-  const checks = await Promise.all(["bulk_orders", "bulk_orders_take"].map(
+  const whole = [
+    "bulk_orders",
+    "bulk_orders_take",
+    "warehouse",
+    "warehouse_fill",
+    "dashboard",
+    "history",
+    "register_history",
+  ];
+  const checks = await Promise.all(whole.map(
     (feature) =>
       db.rpc("pos_user_has_feature", {
         p_customer: ctx.customerId,

@@ -734,22 +734,18 @@ BEGIN
     pg_temp.line('item-same-batch', 'p-same-batch', 'store-same-batch', 250)));
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P51 same-batch classification defers first sale',
-    (v_result->>'applied')::integer = 1
+  -- The sale of a till lands whatever the store allows by now: its goods are
+  -- gone. It used to wait one pass for the store.
+  PERFORM pg_temp.expect_true('P51 same-batch classification and first sale land',
+    (v_result->>'applied')::integer = 2
     AND (v_result->>'rejected')::integer = 0
-    AND (v_result->>'deferred')::integer = 1
-    AND EXISTS (SELECT 1 FROM public.sync_mirror
-      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-        AND entity_id = 'sale-same-batch' AND apply_status = 'PENDING')
-    AND NOT EXISTS (SELECT 1 FROM public.sales
-      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-        AND id = 'sale-same-batch')
-    AND pg_temp.stock('store-same-batch', 'p-same-batch') = 1000);
+    AND (v_result->>'deferred')::integer = 0
+    AND pg_temp.stock('store-same-batch', 'p-same-batch') = 750);
 
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P52 deferred same-batch sale applies once',
-    (v_result->>'applied')::integer = 1
+  PERFORM pg_temp.expect_true('P52 same-batch sale applies once',
+    (v_result->>'applied')::integer = 0
     AND pg_temp.stock('store-same-batch', 'p-same-batch') = 750
     AND (SELECT count(*) = 1 FROM public.stock_movements
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'

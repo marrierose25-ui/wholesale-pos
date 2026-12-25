@@ -254,11 +254,20 @@ export async function rejectCashMovementVoid(db: any, ctx: Ctx, body: any) {
   return json({ ok: true });
 }
 
+/** The shop's calendar date (Addis, UTC+3, no summer time) of an instant. A
+ * plain date stays as it is. Cutting the UTC text instead gave yesterday: a
+ * browser's midnight in Addis is 21:00 UTC of the day before. */
+export function shopDate(value: unknown, shiftMs = 0): string {
+  const text = String(value ?? "");
+  const at = Date.parse(text);
+  if (!text.includes("T") || Number.isNaN(at)) return text.slice(0, 10);
+  return new Date(at + shiftMs + 3 * 3600000).toISOString().slice(0, 10);
+}
+
 export async function registerDay(db: any, ctx: Ctx, body: any) {
   const { data, error } = await db.rpc("pos_register_day", {
     p_customer: ctx.customerId,
-    // The SQL function takes an Addis calendar date, not a timestamp.
-    p_day: String(body?.day ?? "").slice(0, 10),
+    p_day: shopDate(body?.day),
   });
   if (error) return rpcFailure(error.message);
   return json({ ok: true, day: data ?? {} });
@@ -267,8 +276,9 @@ export async function registerDay(db: any, ctx: Ctx, body: any) {
 export async function registerDays(db: any, ctx: Ctx, body: any) {
   const { data, error } = await db.rpc("pos_register_days", {
     p_customer: ctx.customerId,
-    p_start: String(body?.period_start ?? "").slice(0, 10),
-    p_end: String(body?.period_end ?? "").slice(0, 10),
+    p_start: shopDate(body?.period_start),
+    // The period ends before this instant; the SQL counts its last day too.
+    p_end: shopDate(body?.period_end, -1),
   });
   if (error) return rpcFailure(error.message);
   return json({ ok: true, days: data ?? [] });

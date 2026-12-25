@@ -164,8 +164,9 @@ Deno.test("register_day hands over an Addis calendar date", async () => {
     },
   });
   const res = await callAs(db, "register_day", {
-    // A full timestamp from a client must be cut to the date part.
-    day: "2026-12-17T21:30:00.000Z",
+    // The browser sends the shop's midnight, which is 21:00 the evening
+    // before in UTC. Cutting off the date gave the shop yesterday's register.
+    day: "2026-12-16T21:00:00.000Z",
   }, { id: CASHIER_ID, role: "CASHIER" });
 
   assertEquals(res.status, 200);
@@ -185,7 +186,7 @@ Deno.test("register_days hands over calendar date bounds", async () => {
   });
   const res = await callAs(db, "register_days", {
     period_start: "2026-12-16T00:00:00.000Z",
-    period_end: "2026-12-17T23:59:59.000Z",
+    period_end: "2026-12-17T20:59:59.000Z",
   }, { id: CASHIER_ID, role: "CASHIER" });
 
   assertEquals(res.status, 200);

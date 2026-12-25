@@ -6,7 +6,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { b64url, startRest, text } from "./rest.ts";
 import { ed25519 } from "https://esm.sh/@noble/curves@1.4.0/ed25519";
 
-const [restUrl, port, jwtSecret, info] = Deno.args;
+const [restUrl, port, jwtSecret, info, count = "2"] = Deno.args;
 if (new URL(restUrl).hostname !== "127.0.0.1") throw new Error("local only");
 const hex = (b: Uint8Array) =>
   [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -25,7 +25,18 @@ Deno.env.set(
   hex(ed25519.getPublicKey(licenseKey)),
 );
 
-// A shop with one licence, two devices and three people.
+Deno.env.set("POS_API_JWT_SECRET", crypto.randomUUID() + crypto.randomUUID());
+Deno.env.set(
+  "POS_API_LICENSE_PUBLIC_KEY",
+  Deno.env.get("SYNC_LICENSE_PUBLIC_KEY")!,
+);
+const { hashPassword } = await import(
+  "../../functions/pos-api/shared/auth.ts"
+);
+const password = crypto.randomUUID();
+const { salt, hash } = await hashPassword(password);
+
+// A shop with one licence, its devices and three people.
 const db = createClient(url, serviceKey, { auth: { persistSession: false } });
 const must = async (q: PromiseLike<{ data: any; error: any }>) => {
   const { data, error } = await q;
@@ -56,8 +67,8 @@ await must(
       role,
       permissions,
       customer_id: customer,
-      pw_salt: "x",
-      pw_hash: "x",
+      pw_salt: salt,
+      pw_hash: hash,
       active: true,
     })),
   ),
@@ -66,12 +77,13 @@ await must(
   db.from("licenses").insert({
     activation_code: code,
     customer_id: customer,
-    seat_limit: 2,
+    seat_limit: Number(count),
     expires_at: expires,
   }),
 );
 const devices = [];
-for (const name of ["device-a", "device-b"]) {
+for (let i = 1; i <= Number(count); i++) {
+  const name = `device-${i}`;
   await must(
     db.from("device_registrations").insert({
       activation_code: code,
@@ -102,12 +114,22 @@ for (const name of ["device-a", "device-b"]) {
   });
 }
 
-const { handleSyncRequest } = await import("../../functions/sync/index.ts");
+const { handleSyncRequest, SETTLE } = await import(
+  "../../functions/sync/index.ts"
+);
+// Rows of the last seconds are sent twice in real life, and in the busy shops
+// with an even number. Elsewhere not, or a row the cloud forgets to send again
+// would look fine in a short test.
+if (Number(Deno.env.get("SEED") || 1) % 2) SETTLE.ms = 0;
+const { handleRequest } = await import("../../functions/pos-api/index.ts");
 Deno.serve(
   { hostname: "127.0.0.1", port: Number(port), onListen() {} },
-  (req) => handleSyncRequest(req),
+  (req) =>
+    new URL(req.url).pathname === "/pos-api"
+      ? handleRequest(req)
+      : handleSyncRequest(req),
 );
 await Deno.writeTextFile(
   info,
-  JSON.stringify({ url: `http://127.0.0.1:${port}`, devices }),
+  JSON.stringify({ url: `http://127.0.0.1:${port}`, code, password, devices }),
 );

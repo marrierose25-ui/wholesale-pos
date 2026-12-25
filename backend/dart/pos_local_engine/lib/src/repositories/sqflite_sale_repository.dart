@@ -213,7 +213,9 @@ class SqfliteSaleRepository implements SaleRepository {
           'unit_factor_milliunits': factor,
           'line_discount_minor_units': 0,
           'line_total_minor_units': lineTotal,
-          'notes': null,
+          'notes': oldItems
+              .where((i) => i['id'] == oldId)
+              .firstOrNull?['notes'],
           'unit_cost_mm': oldId == null
               ? (productRow['avg_cost_mm'] as num?)?.toInt()
               : snapshotCostByProduct[line.productId],
@@ -365,7 +367,8 @@ class SqfliteSaleRepository implements SaleRepository {
           'occurred_at': sale['created_at'],
           'created_at': iso,
           'created_by': userId,
-          'status': 'APPLIED',
+          // Counts in the visible stock until the cloud's copy arrives.
+          'status': 'PENDING',
         });
       }
 
@@ -400,7 +403,7 @@ class SqfliteSaleRepository implements SaleRepository {
         if (keepIds.contains(id)) continue;
         await removeSaleLine(txn, id);
       }
-      await _fitWarehouseListToSale(txn, sale, newItemMaps, iso);
+      await _fitWarehouseListToSale(txn, sale, newItemMaps, iso, revisionId);
       await txn.delete(
         'sale_payments',
         where: 'sale_id = ?',
@@ -531,6 +534,7 @@ class SqfliteSaleRepository implements SaleRepository {
     Map<String, Object?> sale,
     List<Map<String, dynamic>> newItems,
     String nowText,
+    String revisionId,
   ) async {
     // A collect-later sale keeps its goods in ቀሪ እቃ and guards them there.
     if (sale['collect_later'] == 1) return;
@@ -615,7 +619,12 @@ class SqfliteSaleRepository implements SaleRepository {
         where: 'id = ?',
         whereArgs: [open['id']],
       );
-      await _queueRow(txn, SyncEntities.picklistItem, open['id'] as String);
+      await _queueRow(
+        txn,
+        SyncEntities.picklistItem,
+        open['id'] as String,
+        revisionId,
+      );
     }
     for (final listId in touched) {
       final items = await txn.query(
@@ -643,7 +652,7 @@ class SqfliteSaleRepository implements SaleRepository {
         where: 'id = ?',
         whereArgs: [listId],
       );
-      await _queueRow(txn, SyncEntities.picklist, listId);
+      await _queueRow(txn, SyncEntities.picklist, listId, revisionId);
     }
     if (missing.isNotEmpty) {
       await _createAutoPicklistForSale(
@@ -667,20 +676,26 @@ class SqfliteSaleRepository implements SaleRepository {
     }
   }
 
+  /// Queued with the edit it belongs to: when the cloud refuses that edit, it
+  /// refuses this too.
   static Future<void> _queueRow(
     Transaction txn,
     String entityType,
     String id,
-  ) async => SyncOutbox.upsertRow(
+    String revisionId,
+  ) async => SyncOutbox.upsert(
     txn,
     entityType: entityType,
     entityId: id,
-    row: (await txn.query(
-      entityType == SyncEntities.picklist ? 'picklists' : 'picklist_items',
-      where: 'id = ?',
-      whereArgs: [id],
-      limit: 1,
-    )).single,
+    payload: {
+      SyncEntities.payloadKeys[entityType]!: (await txn.query(
+        entityType == SyncEntities.picklist ? 'picklists' : 'picklist_items',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      )).single,
+      'sale_edit_id': revisionId,
+    },
   );
 
   /// Deletes a line an edit dropped. Its deduction stays in the ledger as a
@@ -1989,7 +2004,8 @@ class SqfliteSaleRepository implements SaleRepository {
       _db,
       userId,
       feature: 'history',
-      aliases: const ['register_history'],
+      // Dashboard and Reports are made of these sales.
+      aliases: const ['register_history', 'dashboard', 'reports'],
     );
     final where = <String>[];
     final args = <dynamic>[];
@@ -2121,7 +2137,15 @@ class SqfliteSaleRepository implements SaleRepository {
       if (pending.isNotEmpty) {
         throw Exception('A void request is already pending for this sale.');
       }
-      final requestId = const Uuid().v4();
+      // The same id on every device: two people without a connection who ask
+      // for the same sale ask one question, not two.
+      final asked = await txn.query(
+        'void_requests',
+        columns: ['id'],
+        where: 'sale_id = ?',
+        whereArgs: [saleId],
+      );
+      final requestId = 'vr:$saleId:${asked.length}';
       await txn.insert('void_requests', {
         'id': requestId,
         'sale_id': saleId,

@@ -61,7 +61,7 @@ async function call(
 
 Deno.test("delete_store maps inventory-blocked RPC error to 409", async () => {
   const db = createMockDb(baseSeed(), {
-    pos_delete_store: () => ({ __error: "Store still has inventory records." }),
+    pos_delete_store: () => ({ __error: "This store still has stock." }),
   });
   const r = await call(db, "delete_store", { id: "st-1" });
   assertEquals(r.status, 409);

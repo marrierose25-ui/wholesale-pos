@@ -63,7 +63,7 @@ void main() {
       'demo',
       'CASHIER',
       isDemo: true,
-      permissions: ['pos'],
+      permissions: ['pos', 'register'],
     );
     await db.insert('devices', {
       'id': 'device-1',

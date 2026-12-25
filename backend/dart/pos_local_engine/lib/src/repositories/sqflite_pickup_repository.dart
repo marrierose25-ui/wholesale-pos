@@ -356,7 +356,15 @@ class SqflitePickupRepository implements PickupRepository {
     ];
   }
 
-  Future<void> _enqueuePickup(Transaction txn, String pickupId, String userId) async {
+  /// [firstId] and [lines] tell the cloud which cancellations belong together:
+  /// they are accepted or refused as one.
+  Future<void> _enqueuePickup(
+    Transaction txn,
+    String pickupId,
+    String userId, {
+    String? firstId,
+    List<Map<String, Object?>>? lines,
+  }) async {
     final rows = await txn.query(
       'sale_pickups',
       where: 'id = ?',
@@ -365,7 +373,12 @@ class SqflitePickupRepository implements PickupRepository {
     );
     if (rows.isEmpty) return;
     await SyncOutbox.upsert(txn, entityType: SyncEntities.salePickup, entityId: pickupId,
-      payload: {'actor_id': userId, 'sale_pickup': SyncOutbox.timestampsToUtc(rows.first)});
+      payload: {
+        'actor_id': userId,
+        'sale_pickup': SyncOutbox.timestampsToUtc(rows.first),
+        'first_id': ?firstId,
+        'lines': ?lines,
+      });
   }
 
   @override
@@ -645,7 +658,16 @@ class SqflitePickupRepository implements PickupRepository {
         createdAt: now,
         note: note,
       ).toMap());
-      await _enqueuePickup(txn, pickupId, userId);
+      await _enqueuePickup(
+        txn,
+        pickupId,
+        userId,
+        firstId: firstCancelId,
+        lines: [
+          for (final r in selected)
+            {'sale_item_id': r['itemId'], 'quantity_milliunits': r['qty']},
+        ],
+      );
       await _releaseAtWarehouse(
         txn,
         itemId,
@@ -678,8 +700,6 @@ class SqflitePickupRepository implements PickupRepository {
         seq: ++seq,
         userId: userId,
         occurredAt: now,
-        saleId: saleId,
-        saleItemId: itemId,
         inboundUnitCostMm: (item['unit_cost_mm'] as num?)?.toInt(),
       );
     }

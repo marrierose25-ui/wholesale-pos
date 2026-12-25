@@ -151,7 +151,11 @@ export const PULL_TABLES: Record<
   // F2 bulk orders: the mutable order header, its lines (children of the
   // order aggregate, pulled so consumers see the same shape), and the
   // append-only take/payment ledgers.
-  bulk_orders: { from: "bulk_orders", select: "*" },
+  bulk_orders: {
+    from: "bulk_orders",
+    select:
+      "customer_id, id, pos_customer_id, order_no, store_id, status, note, created_by, created_at, updated_at, checked_at, checked_by, released_at, released_by, cancelled_at, cancelled_by, received_at, paid_step_at, paid_step_by, front_balance_minor_units, discount_on, archived_at, archived_by, rest_moved_at, rest_moved_by",
+  },
   bulk_order_lines: { from: "bulk_order_lines", select: "*" },
   bulk_order_takes: { from: "bulk_order_takes", select: "*" },
   bulk_order_payments: { from: "bulk_order_payments", select: "*" },
@@ -242,6 +246,7 @@ const ENTITY_ALIAS: Record<string, string> = {
   sale_items: "sale",
   shifts: "shift",
   cash_movements: "cash_movement",
+  cash_void: "cash_void",
   void_requests: "void_request",
   sale: "sale",
   sale_edit: "sale_edit",
@@ -334,6 +339,8 @@ const ENTITY_ALIAS: Record<string, string> = {
 // older version forever. Two surfaces editing one account/saved name resolve in
 // `pos_sync_apply` on `updated_at`, not on who staged last.
 const MUTABLE_ENTITIES = new Set([
+  // Asked for, then decided.
+  "cash_void",
   "user",
   "product",
   // A picklist's status and its items' taken quantities change as workers tick
@@ -605,6 +612,82 @@ async function push(
   const staged: { entryId: string; entityId: string; entityType: string }[] =
     [];
 
+  // Applying is server-owned and idempotent: every staged entry is replayed
+  // through pos_create_sale / pos_add_cash_movement, which recompute the money
+  // and enforce the shift and receipt invariants. The third argument is the
+  // VERIFIED device fingerprint; pos_sync_apply refuses to resolve an actor
+  // for any row whose staged device does not match it.
+  async function applyStaged() {
+    if (staged.length === 0) return;
+    const { data, error } = await db.rpc("pos_sync_apply", {
+      p_customer: auth.customerId,
+      p_limit: Math.max(staged.length, 200),
+      p_device_fingerprint: auth.fingerprint,
+    });
+    if (error) {
+      // The entries are safely stored; report them retryable so the client
+      // keeps its outbox until the apply path works again. SEC-07: the raw
+      // database error is logged, never returned.
+      console.error(
+        "sync push apply failed:",
+        staged.map((s) => s.entryId).join(","),
+        error.message,
+      );
+      for (const s of staged) {
+        results.push({
+          entryId: s.entryId,
+          entityId: s.entityId,
+          status: "failed",
+          error: "APPLY_FAILED",
+        });
+      }
+    } else {
+      // Read back the verdict per staged entity: APPLIED, REJECTED (permanent,
+      // with the server's reason), DEFERRED (waiting for a valid actor grant —
+      // the client MUST keep the outbox row) or still PENDING (stored, will be
+      // applied on the next push).
+      const { data: rows, error: readErr } = await db.from("sync_mirror")
+        .select("entity_type, entity_id, device_id, apply_status, apply_error")
+        .eq("customer_id", auth.customerId)
+        .in("entity_id", staged.map((s) => s.entityId));
+      if (readErr) throw new Error(readErr.message);
+      const byKey: Record<string, any> = {};
+      for (const r of rows ?? []) byKey[`${r.entity_type}:${r.entity_id}`] = r;
+      for (const s of staged) {
+        const r = byKey[`${s.entityType}:${s.entityId}`];
+        const state = String(r?.apply_status ?? "PENDING");
+        const reason = String(r?.apply_error ?? "");
+        let status: string;
+        // Another device's change of the same record took its place before the
+        // answer was read: send ours again.
+        if (
+          r && r.device_id !== auth.fingerprint &&
+          MUTABLE_ENTITIES.has(s.entityType)
+        ) {
+          status = "failed";
+        } else if (state === "APPLIED") status = "applied";
+        else if (state === "REJECTED") status = "rejected";
+        else if (reason.startsWith("ACTOR_AUTH_REQUIRED")) status = "deferred";
+        else if (reason.startsWith("RETRYABLE:")) status = "retryable";
+        else if (reason.startsWith("DEFERRED:")) status = "deferred";
+        else if (reason.startsWith("INVENTORY_CONFLICT:")) status = "deferred";
+        else status = "stored";
+        if (status === "deferred") deferred++;
+        results.push({
+          entryId: s.entryId,
+          entityId: s.entityId,
+          status,
+          error: state === "REJECTED" || status === "deferred"
+            ? reason
+            : undefined,
+        });
+      }
+      // `data` is unused beyond its error; kept for parity with the RPC call.
+      void data;
+    }
+    staged.length = 0;
+  }
+
   for (const entry of entries) {
     const entryId = String(entry.entryId ?? "");
     const entityId = String(entry.entityId ?? "");
@@ -704,6 +787,12 @@ async function push(
     // otherwise the device would be told 'stored' for a row the cloud had already
     // applied and its edit would be silently dropped.
     const mutable = MUTABLE_ENTITIES.has(entityType);
+    // Two changes of one record in one batch: apply the first before the second
+    // takes its place. Each has its own author, and its own rights.
+    if (
+      mutable &&
+      staged.some((s) => s.entityType === entityType && s.entityId === entityId)
+    ) await applyStaged();
     const now = new Date().toISOString();
     const staging: Record<string, unknown> = {
       customer_id: auth.customerId,
@@ -768,72 +857,7 @@ async function push(
     staged.push({ entryId, entityId, entityType });
   }
 
-  // Applying is server-owned and idempotent: every staged entry is replayed
-  // through pos_create_sale / pos_add_cash_movement, which recompute the money
-  // and enforce the shift and receipt invariants. The third argument is the
-  // VERIFIED device fingerprint; pos_sync_apply refuses to resolve an actor
-  // for any row whose staged device does not match it.
-  if (staged.length > 0) {
-    const { data, error } = await db.rpc("pos_sync_apply", {
-      p_customer: auth.customerId,
-      p_limit: Math.max(staged.length, 200),
-      p_device_fingerprint: auth.fingerprint,
-    });
-    if (error) {
-      // The entries are safely stored; report them retryable so the client
-      // keeps its outbox until the apply path works again. SEC-07: the raw
-      // database error is logged, never returned.
-      console.error(
-        "sync push apply failed:",
-        staged.map((s) => s.entryId).join(","),
-        error.message,
-      );
-      for (const s of staged) {
-        results.push({
-          entryId: s.entryId,
-          entityId: s.entityId,
-          status: "failed",
-          error: "APPLY_FAILED",
-        });
-      }
-    } else {
-      // Read back the verdict per staged entity: APPLIED, REJECTED (permanent,
-      // with the server's reason), DEFERRED (waiting for a valid actor grant —
-      // the client MUST keep the outbox row) or still PENDING (stored, will be
-      // applied on the next push).
-      const { data: rows, error: readErr } = await db.from("sync_mirror")
-        .select("entity_type, entity_id, apply_status, apply_error")
-        .eq("customer_id", auth.customerId)
-        .in("entity_id", staged.map((s) => s.entityId));
-      if (readErr) throw new Error(readErr.message);
-      const byKey: Record<string, any> = {};
-      for (const r of rows ?? []) byKey[`${r.entity_type}:${r.entity_id}`] = r;
-      for (const s of staged) {
-        const r = byKey[`${s.entityType}:${s.entityId}`];
-        const state = String(r?.apply_status ?? "PENDING");
-        const reason = String(r?.apply_error ?? "");
-        let status: string;
-        if (state === "APPLIED") status = "applied";
-        else if (state === "REJECTED") status = "rejected";
-        else if (reason.startsWith("ACTOR_AUTH_REQUIRED")) status = "deferred";
-        else if (reason.startsWith("RETRYABLE:")) status = "retryable";
-        else if (reason.startsWith("DEFERRED:")) status = "deferred";
-        else if (reason.startsWith("INVENTORY_CONFLICT:")) status = "deferred";
-        else status = "stored";
-        if (status === "deferred") deferred++;
-        results.push({
-          entryId: s.entryId,
-          entityId: s.entityId,
-          status,
-          error: state === "REJECTED" || status === "deferred"
-            ? reason
-            : undefined,
-        });
-      }
-      // `data` is unused beyond its error; kept for parity with the RPC call.
-      void data;
-    }
-  }
+  await applyStaged();
 
   // No privileged transitions are applied from pushed payloads (see the
   // comment where terminalState used to live). A pushed VOIDED sale or a
@@ -1133,9 +1157,9 @@ function isValidCursor(cursor: Record<string, any>): boolean {
 
 /// A row is stamped when its transaction STARTS but appears when it commits, so
 /// a slow writer can surface a row older than one already handed out. The last
-/// page therefore never moves the cursor past the newest [SETTLE_MS]: those
+/// page therefore never moves the cursor past the newest [SETTLE]: those
 /// rows are simply sent again (every applier is idempotent) until they settle.
-const SETTLE_MS = 15_000;
+export const SETTLE = { ms: 15_000 };
 
 async function pullPage(
   db: any,
@@ -1206,7 +1230,7 @@ async function pullPage(
       has_more: hasMore,
     };
   }
-  const settled = Date.now() - SETTLE_MS;
+  const settled = Date.now() - SETTLE.ms;
   const last = hasMore
     ? rows[rows.length - 1]
     : rows.findLast((r: any) => !(Date.parse(r.received_at) > settled));

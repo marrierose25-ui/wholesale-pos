@@ -1534,7 +1534,6 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       emptyText: editable ? '' : 'No items',
       lastRow: search,
       columns: const [
-        LinesTableColumn('No.', width: 40),
         LinesTableColumn('Item', flex: 5),
         LinesTableColumn('Unit', width: 118),
         LinesTableColumn('Qty', width: 90, align: TextAlign.right),
@@ -1546,10 +1545,6 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         final e = _lines[i];
         final rowEditable = editable;
         return [
-          Text(
-            '${i + 1}',
-            style: TextStyle(color: AppDesign.textMuted, fontSize: 12.5),
-          ),
           LineItemCell(
             e.name,
             sub: _itemSub(e),

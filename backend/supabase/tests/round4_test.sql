@@ -324,11 +324,12 @@ SELECT public.pos_apply_direct_purchase(
 SELECT pg_temp.expect_true('direct purchase ledger carries workers price',
   (SELECT COALESCE(SUM(amount_minor_units), 0)
      FROM public.workers_pay_entries
-    WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a') = 10000);
+    -- 10 pieces at the 2000 the shop saw while buying, not today's 1000.
+    WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a') = 20000);
 
 SELECT pg_temp.expect_error('paying more than the ledger is refused',
   $q$SELECT public.pos_pay_workers(
-       '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner', 10001,
+       '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner', 20001,
        'too much', 'r4-mv-too-much')$q$,
   'more than the workers have earned');
 

@@ -13,25 +13,25 @@ production entry point; see "Production request path" below.
 
 | Category | Actions | Module |
 | ---------- | --------- | -------- |
-| Auth (unauthenticated) | 4 | shared/auth |
-| Auth (authenticated) | 1 | modules/auth |
+| Auth (5 of them without a session) | 6 | modules/auth |
 | Products / Catalog | 5 | modules/catalog |
-| Inventory / POS lookup / conflicts / images / categories / stock operations | 25 | modules/inventory |
-| Sales | 9 | modules/sales |
-| Register / Shifts | 9 | modules/register |
-| Finance | 14 | modules/finance |
+| Inventory / POS lookup / conflicts / images / categories / stock operations | 26 | modules/inventory |
+| Procurement (suppliers, purchase orders, receipts, direct purchases) | 23 | modules/procurement |
+| Sales | 11 | modules/sales |
+| Register / Shifts | 16 | modules/register |
 | Warehouse / Picklists | 10 | modules/warehouse |
-| Pickups / Collect later (F1) | 7 | modules/pickups |
-| Bulk Orders (F2) | 12 | modules/bulk_orders |
+| Customers / Credit | 3 | modules/credit |
+| Pickups / Collect later (F1) | 8 | modules/pickups |
+| Faktur, its customers and cities | 20 | modules/bulk_orders |
+| Salesman | 11 | modules/salesman |
 | Settings / Shop profile (F3) | 2 | modules/settings |
 | Reporting | 9 | modules/reporting |
 | Users | 7 | modules/users |
 | Devices / Licensing | 3 | modules/licensing |
-| Procurement (suppliers, purchase orders, receipts, direct purchases) | 15 | modules/procurement |
-| **Total** | **139** | |
+| **Total** | **160** | |
 
 > Counts match the `ACTIONS` dispatch table and `PUBLIC_ACTIONS` in
-> `index.ts`: 4 public + 107 feature/self-service + 28 owner-only = 139.
+> `index.ts`: 5 public + 113 feature/self-service + 42 owner-only = 160.
 > `docs/api/pos-api.md` carries the same totals and the per-module action
 > tables.
 
@@ -93,6 +93,7 @@ Run: `deno test --allow-env --allow-read backend/supabase/functions/pos-api/test
 | `login` | `(db, body) → Response` | Authenticate user by phone/username + password. Returns JWT token, role, permissions. Includes demo password rotation for first OWNER login. |
 | `setup_owner` | `(db, body) → Response` | Bootstrap owner account from activation code. Validates phone number, creates owner user via RPC `pos_setup_owner`. Sets up demo cashier account. |
 | `issue_actor_grant` | `(db, body) → Response` | Re-verify the user's password and signed device license, then mint a short-lived device-bound grant for sync. Public transport, but never a bypass of credential or license checks. |
+| `owner_void_session` | `(db, body) → Response` | An owner's actor grant and the signed license of the same device give a ten-minute session limited to void actions. Public transport, but never a bypass of either check. |
 
 **Behavior notes:**
 
@@ -295,7 +296,7 @@ by any signed-in user (empty feature list), `save_shop_profile` is OWNER_ONLY.
 | `setUserPhone` | `(db, ctx, body) → Response` | Update user phone number. OWNER_ONLY. Validates phone format. Audit: `USER_PHONE_CHANGED`. |
 | `resetPassword` | `(db, ctx, body) → Response` | Force password reset by owner. Generates random 14-char password. OWNER_ONLY. Audit: `PASSWORD_RESET`. |
 | `setUserActive` | `(db, ctx, body) → Response` | Activate/deactivate user account. OWNER_ONLY. Logs reason in audit. Audit: `USER_ACTIVATED` / `USER_DEACTIVATED`. |
-| `deleteUser` | `(db, ctx, body) → Response` | Hard delete user account. OWNER_ONLY. Cascade-deletes related rows. Audit: `USER_DELETED`. |
+| `deleteUser` | `(db, ctx, body) → Response` | Marks the account deleted (`deleted_at`) and keeps the row, so every device learns of it. OWNER_ONLY. Audit: `USER_DELETED`. |
 
 ### licensing — Device administration (owner-only)
 
@@ -337,12 +338,15 @@ by any signed-in user (empty feature list), `save_shop_profile` is OWNER_ONLY.
 | `list_audit` | `audit` |
 | `shift_history`, `list_cash_movements` | `register_history` |
 
+A page's tick also opens the lists that page reads; the full table is in
+[feature-ownership.md](feature-ownership.md) ("Reads that come with a page").
+
 ### Owner-Only Actions (`OWNER_ONLY`)
 
-These 34 actions reject any non-owner role with HTTP 403 regardless of feature permissions:
+These actions reject any non-owner role with HTTP 403 regardless of feature permissions:
 
 - `void_sale`, `approve_void`, `reject_void`, `list_void_requests`
-- `void_purchase`, `approve_purchase_void`, `reject_purchase_void`
+- `void_purchase`, `approve_purchase_void`, `reject_purchase_void`, `send_again`
 - `list_inventory_conflicts`, `resolve_inventory_conflict`, `set_store_pos_deduction`, `set_store_auto_picklist`
 - `reset_password`, `set_user_active`, `create_user`, `set_user_permissions`, `set_user_phone`, `delete_user`
 - `delete_credit_customer`

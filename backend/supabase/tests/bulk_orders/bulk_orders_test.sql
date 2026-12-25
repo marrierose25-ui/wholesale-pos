@@ -485,6 +485,9 @@ ALTER TABLE public.store_inventory DISABLE TRIGGER store_inventory_movement_guar
 UPDATE public.store_inventory SET on_hand_milliunits = 83000
  WHERE customer_id = '99999999-9999-9999-9999-999999999999'
    AND id = 'si-bo';
+-- What a stock change leaves for the end of the transaction runs now.
+SET CONSTRAINTS ALL IMMEDIATE;
+SET CONSTRAINTS ALL DEFERRED;
 ALTER TABLE public.store_inventory ENABLE TRIGGER store_inventory_movement_guard;
 
 SELECT pg_temp.expect_error('untake is owner-only',

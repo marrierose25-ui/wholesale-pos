@@ -623,8 +623,9 @@ BEGIN
       AND id = 'p-owner-create' AND bought_price_minor_units = 4321));
 END $$;
 
--- The same inventory-only actor cannot update an existing product: that is
--- catalogue editing and still requires 'pos'.
+-- The same inventory-only actor may also change an item, as in the browser
+-- (update_product asks for one of pos and inventory). The till refused it, so
+-- the change stayed on one device.
 SELECT pg_temp.stage(
   '11111111-1111-1111-1111-111111111111', 'product', 'p-a1',
   jsonb_build_object('product', jsonb_build_object(
@@ -637,17 +638,16 @@ SELECT pg_temp.stage(
 SELECT public.pos_sync_apply('11111111-1111-1111-1111-111111111111', 500, 'fp-inv1');
 DO $$
 BEGIN
-  PERFORM pg_temp.expect_true('I7 inventory-only product update rejected', EXISTS (
+  PERFORM pg_temp.expect_true('I7 inventory-only product update accepted', EXISTS (
     SELECT 1 FROM public.sync_mirror
     WHERE customer_id = '11111111-1111-1111-1111-111111111111'
       AND entity_type = 'product' AND entity_id = 'p-a1'
-      AND apply_status = 'REJECTED'
-      AND apply_error LIKE '%pos permission required%'));
-  PERFORM pg_temp.expect_true('I7 existing product untouched', EXISTS (
+      AND apply_status = 'APPLIED'));
+  PERFORM pg_temp.expect_true('I7 existing product changed', EXISTS (
     SELECT 1 FROM public.pos_products
     WHERE customer_id = '11111111-1111-1111-1111-111111111111'
-      AND id = 'p-a1' AND name = 'Berbere'
-      AND selling_price_minor_units = 12000));
+      AND id = 'p-a1' AND name = 'Berbere Renamed'
+      AND selling_price_minor_units = 13000));
 END $$;
 
 -- An actor with neither 'pos' nor 'inventory' cannot create product master

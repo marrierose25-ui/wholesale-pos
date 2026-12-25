@@ -756,10 +756,10 @@ void main() {
       expect(await avgCost('prod-cloud'), 123456);
     });
 
-    test('the server average wins even when the row loses updated_at',
+    test('the server average wins, and so does its row with nothing waiting here',
         () async {
-      // Local edit is newer than the cloud copy, so the product row itself
-      // is kept — but avg_cost_mm is server-derived and always converges.
+      // A newer clock here does not matter: nothing of this product waits to
+      // be sent, so the cloud's row is the truth (docs/CLOUD_SYNC.md).
       await seedProduct(
         id: 'prod-1',
         name: 'Local name',
@@ -791,7 +791,7 @@ void main() {
         whereArgs: ['prod-1'],
       ))
           .single;
-      expect(row['name'], 'Local name');
+      expect(row['name'], 'Cloud name');
       expect(row['avg_cost_mm'], 222);
     });
   });

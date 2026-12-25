@@ -16,7 +16,7 @@
 //   Existing customer projects must compare remote migration history before deployment.
 //
 // Transport (POST /functions/v1/pos-api):
-//   * Unauthenticated: { action: 'login' | 'setup_owner' | 'has_users' | 'issue_actor_grant', ... }
+//   * Unauthenticated: { action: 'login' | 'setup_owner' | 'has_users' | 'issue_actor_grant' | 'owner_void_session', ... }
 //   * Authenticated:   header `Authorization: Bearer <jwt>` + { action, ... }
 //   * Every response is { ok: true, ... } or { ok: false, error }.
 //
@@ -42,6 +42,7 @@ import {
   hasUsers,
   issueActorGrant,
   login,
+  ownerVoidSession,
   setupOwner,
   verifyJwt,
 } from "./shared/auth.ts";
@@ -83,6 +84,8 @@ const PUBLIC_ACTIONS: Record<string, PublicHandler> = {
   // Mint a delegated, device-bound sync credential after verifying the user's
   // password AND the signed device licence. See shared/auth.ts.
   issue_actor_grant: issueActorGrant,
+  // Releases the voids an owner recorded on this device.
+  owner_void_session: ownerVoidSession,
 };
 
 // pos-api bodies are small JSON action envelopes. 1 MB is far above any real
@@ -264,6 +267,7 @@ export const ACTIONS: Record<string, Handler> = {
   request_purchase_void: procurement.requestPurchaseVoid,
   void_purchase: procurement.voidPurchase,
   approve_purchase_void: procurement.approvePurchaseVoid,
+  send_again: procurement.sendAgain,
   reject_purchase_void: procurement.rejectPurchaseVoid,
   list_purchase_revisions: procurement.listPurchaseRevisions,
 
@@ -347,7 +351,31 @@ export async function handleRequest(
     if (!handler) {
       return json({ ok: false, error: `Unknown action: ${action}` }, 400);
     }
-    return await handler(client, ctx, body);
+    const key = str(body.request_key).slice(0, 64);
+    if (!key) return await handler(client, ctx, body);
+
+    // The same press again, because its answer got lost on the way.
+    const claim = await client.rpc("pos_request_claim", {
+      p_customer: ctx.customerId,
+      p_user: ctx.userId,
+      p_key: key,
+    });
+    if (claim.error) throw new Error(claim.error.message);
+    if (claim.data?.busy) {
+      return json(
+        { ok: false, error: "Still saving. Try again shortly." },
+        425,
+      );
+    }
+    if (claim.data) return json(claim.data);
+    const res = await handler(client, ctx, body);
+    const done = await client.rpc("pos_request_done", {
+      p_customer: ctx.customerId,
+      p_key: key,
+      p_answer: res.ok ? await res.clone().json() : null,
+    });
+    if (done.error) console.error("pos-api request key:", done.error);
+    return res;
   } catch (err) {
     console.error("pos-api error:", err);
     return json({ ok: false, error: "Internal error." }, 500);

@@ -67,7 +67,7 @@ Authorization: Bearer <jwt_token>
 
 JWT fields: `{ sub: userId, cid: customerId, role, tv: tokenVersion, exp }`.
 
-Four actions (`login`, `setup_owner`, `has_users`, `issue_actor_grant`) use unauthenticated transport. `issue_actor_grant` still requires the user's password and a signed device license.
+Five actions (`login`, `setup_owner`, `has_users`, `issue_actor_grant`, `owner_void_session`) use unauthenticated transport. `owner_void_session` requires a signed device license and an owner's actor grant. `issue_actor_grant` still requires the user's password and a signed device license.
 
 ## Rate Limits
 

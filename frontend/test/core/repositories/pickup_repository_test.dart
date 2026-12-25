@@ -186,8 +186,11 @@ void main() {
     expect(operations.single['status'], 'POSTED');
     final movements = await db.query(
       'stock_movements',
-      where: "kind = ? AND sale_item_id = ?",
-      whereArgs: ['ADJUSTMENT_IN', 'item-1'],
+      // Like the cloud's own row: it belongs to the cancellation.
+      where:
+          'kind = ? AND operation_id IN '
+          "(SELECT id FROM stock_operations WHERE source_kind = 'PICKUP_CANCEL')",
+      whereArgs: ['ADJUSTMENT_IN'],
     );
     expect(movements.single['quantity_milliunits'], 200);
   });
@@ -633,8 +636,11 @@ void main() {
     expect(stock.single['on_hand_milliunits'], 1000);
     final movement = await db.query(
       'stock_movements',
-      where: "kind = ? AND sale_item_id = ?",
-      whereArgs: ['ADJUSTMENT_IN', 'item-1'],
+      // Like the cloud's own row: it belongs to the cancellation.
+      where:
+          'kind = ? AND operation_id IN '
+          "(SELECT id FROM stock_operations WHERE source_kind = 'PICKUP_CANCEL')",
+      whereArgs: ['ADJUSTMENT_IN'],
     );
     expect(movement.single['unit_cost_mm'], 500000);
     // Slip shows the rest still waiting.

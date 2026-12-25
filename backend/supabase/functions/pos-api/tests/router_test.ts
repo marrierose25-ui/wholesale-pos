@@ -1048,6 +1048,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "request_purchase_void",
   "void_purchase",
   "approve_purchase_void",
+  "send_again",
   "reject_purchase_void",
   "dashboard_summary",
   "revenue_trend",
@@ -1293,4 +1294,56 @@ Deno.test("void_sale with nothing to refund needs no confirmation", async () => 
   });
   assertEquals(r.status, 200);
   assertEquals(calls, ["void"]);
+});
+
+Deno.test("a page opened by one tick gets every list that page reads", () => {
+  const pages: Record<string, string[]> = {
+    dashboard: ["report_summary", "search_sales"],
+    reports: [
+      "search_sales",
+      "list_direct_purchases",
+      "list_purchase_receipts",
+      "list_inventory",
+      "list_cash_movements",
+    ],
+    pickups: ["list_faktur_cities", "list_bulk_customers"],
+    warehouse: ["list_bulk_orders", "get_bulk_order", "list_faktur_cities"],
+    warehouse_fill: ["list_bulk_orders", "get_bulk_order", "get_customers"],
+    bulk_orders: ["list_credit_customers", "list_sellable_stores"],
+  };
+  for (const [tick, actions] of Object.entries(pages)) {
+    for (const action of actions) {
+      assert(ACTION_FEATURES[action].includes(tick), `${tick}: ${action}`);
+    }
+  }
+});
+
+Deno.test("a press sent again after a lost answer runs once", async () => {
+  let answer: unknown = null;
+  let runs = 0;
+  const db = createMockDb(baseSeed(), {
+    pos_request_claim: () => answer,
+    pos_request_done: (p) => {
+      answer = p.p_answer;
+      return null;
+    },
+    pos_add_cash_movement: () => {
+      runs++;
+      return { ok: true };
+    },
+  });
+  const press = () =>
+    ownerCall(db, "add_cash_movement", {
+      shift_id: "s1",
+      type: "DEPOSIT",
+      amount_minor_units: 100,
+      reason: "tea",
+      request_key: "k1",
+    });
+  const first = await press();
+  assertEquals(first.status, 200);
+  assertEquals(await press(), first);
+  assertEquals(runs, 1);
+  answer = { busy: true };
+  assertEquals((await press()).status, 425);
 });

@@ -809,6 +809,17 @@ export async function voidPurchase(db: any, ctx: Ctx, body: any) {
   return json({ ok: true, replay: data?.replay === true });
 }
 
+// A till voided without a connection and the shop decided otherwise: the next
+// pull brings that till the sale or purchase as it is here.
+export async function sendAgain(db: any, ctx: Ctx, body: any) {
+  const { error } = await db.rpc("pos_void_send_again", {
+    p_customer: ctx.customerId,
+    p_id: str(body.id),
+  });
+  if (error) return failure(error.message);
+  return json({ ok: true });
+}
+
 async function decideVoid(db: any, ctx: Ctx, body: any, approve: boolean) {
   const { data, error } = await db.rpc("pos_purchase_void_decide", {
     p_customer: ctx.customerId,

@@ -40,6 +40,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 | `product_images` (v25, rebuilt v34) | `ProductRepository` (`SqfliteProductRepository`) — composite PK `(product_id, image_id)`, legacy backfill `image_id='primary'`, `sort_order=0` | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `sales`, `sale_items` (incl. v37 `unit_factor_milliunits` billed→smallest-unit snapshot), `sale_payments` (v35), `counters` | `SaleRepository` (`SqfliteSaleRepository`) | `shift_repository` (summary), `finance_repository` (joins), `credit_repository` (reads LOAN tenders for balances), inventory deduction/void restoration inside the sale transaction, `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `pos_customers`, `credit_repayments` (v36) | `CreditRepository` (`SqfliteCreditRepository`) — receivables directory + append-only repayment ledger; balances derived, never stored | `sale_repository` (writes `sales.customer_id` link), `pickup_repository` (LOAN CANCEL rows net the debt), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `api_requests` (server only) | pos-api router (`index.ts`, `request_key`): the answer of a press, kept a day so the same press counts once | none | ❌ No | ❌ No |
 | `sale_pickups` (v46), `sales.collect_later`, `picklist_items.sale_item_id` | `PickupRepository` (`SqflitePickupRepository`; web: `CloudPickupRepository` over the pos-api pickup RPCs) — append-only PICKUP/CANCEL ledger for collect-later sales; `SqfliteSaleRepository` writes initial take-now PICKUP rows inside `saveSale`, `SqflitePicklistRepository.toggleItemTaken` appends a PICKUP for linked auto-picklist lines | `sale_repository` (initial pickups, void netting), `shift_repository` (CASH refund netting), `credit_repository`/`reporting_repository` (cancel-aware balances/reports), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments` (v48) | `BulkOrderRepository` (`SqfliteBulkOrderRepository` in `pos_local_engine`; web: `CloudBulkOrderRepository` over the pos-api bulk-order actions) — a big sale paid later: owner check → release lifecycle, lines carry list/unit/workers prices, append-only TAKE/RETURN take ledger posts `BULK_ORDER_*` stock operations through `stock_posting`, append-only PAYMENT/REFUND ledger split items/workers parts | `credit_repository` (unpaid items balance joins receivables), `shift_repository` (drawer nets CASH payments/refunds), `reporting_repository` (checked-order revenue + dashboard stats), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `faktur_cities` (v52), `bulk_customers`, `bulk_customer_prices` (v51) | `BulkOrderRepository` — the owner's faktur customer list (one city each), and city list. `bulk_customer_prices` is unused since Round 6 | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
@@ -131,7 +132,8 @@ buttons), `phone_line.dart` (cart line with its sheet) and `phone_band.dart`
 | `list_products`, `next_receipt_number`, `insert_sale`, `request_void`, `list_sellable_stores`, `search_pos_products` | `pos` | Cashier catalogue lookup / Sales | pos-api |
 | `list_credit_customers`, `save_credit_customer`, `delete_credit_customer` | `pos` | Customer directory | pos-api |
 | `save_product`, `update_product`, `deactivate_product`, `reactivate_product` | `inventory` | Catalogue management | pos-api |
-| `get_shift`, `ensure_shift`, `register_snapshot`, `open_shift`, `close_shift`, `add_cash_movement`, `shift_summary` | `register` | Shift / Register | pos-api |
+| `get_shift`, `ensure_shift` | `register` or `pos` (a sale needs its drawer) | Shift / Register | pos-api |
+| `register_snapshot`, `open_shift`, `close_shift`, `add_cash_movement`, `shift_summary` | `register` | Shift / Register | pos-api |
 | `finance_*` | `finance` | Finance | pos-api |
 | `list_picklists`, `get_picklist_items`, `create_picklist`, `update_picklist_items`, `update_picklist_item`, `toggle_picklist_item` | `warehouse`, `warehouse_fill` | Picklists/Customers | pos-api |
 | `delete_picklist_item`, `delete_picklist`, `get_customers`, `add_customer` | `warehouse`, `warehouse_fill` | Picklists/Customers | pos-api |
@@ -150,6 +152,7 @@ buttons), `phone_line.dart` (cart line with its sheet) and `phone_band.dart`
 | `save_faktur_city`, `delete_faktur_city`, `move_bulk_customer`, `faktur_pay`, `save_bulk_customer`, `remove_bulk_customer` | **OWNER_ONLY** | Faktur cities, customers and payments | pos-api + SQL |
 | `purchase_void_check`, `request_purchase_void` | `inventory` | Preview a purchase void and ask the owner (Round 6) | pos-api + SQL |
 | `void_purchase`, `approve_purchase_void`, `reject_purchase_void` | **OWNER_ONLY** | Void a purchase or decide a request (Round 6) | pos-api + SQL |
+| `send_again` | **OWNER_ONLY** | The next pull brings a sale or purchase whose offline void the shop decided otherwise | pos-api + SQL |
 | Sale to Home/Giveaway (`giveaway`) | `pos` | Free goods with a reason; price 0, no payment, cost on "Given away" (Round 6) | sales repositories + SQL |
 | `salesman_book`, `create_salesman_sale` | `salesman` | Read the Salesman book (bought price and profit for an owner only) and add a sale | pos-api + SQL |
 | `salesman_to_give`, `give_salesman_sale` | `warehouse`, `warehouse_fill` **or** `bulk_orders_take` | Released Salesman sales in Warehouse | pos-api + SQL |
@@ -163,6 +166,24 @@ buttons), `phone_line.dart` (cart line with its sheet) and `phone_band.dart`
 | `get_shop_profile` | any signed-in user (empty feature list) | Printed shop header read (F3) | pos-api |
 | `save_shop_profile` | **OWNER_ONLY** | Printed shop header save (F3) | pos-api + SQL |
 | `shift_history`, `list_cash_movements` | `register_history` | Shift history / Cash movements | pos-api |
+
+**Reads that come with a page (2026-12-25).** The apps read every list from
+the device, so a page opened by one tick shows all of it. The browser asks the
+server, which refused some of these lists, and the page then showed zeros.
+These reads are therefore also open to the tick that opens the page (writes are
+unchanged; costs stay hidden without `cost_profit`). On the device the same
+goes for the lists of sales (`dashboard`, `reports`) and of cash in and out
+(`reports`):
+
+| Tick | Also reads |
+| --- | --- |
+| `dashboard` | `report_summary`, `search_sales`, `list_credit_customers`, `list_bulk_orders`, `get_bulk_order`, `list_waiting_pickups` |
+| `reports` | `search_sales`, `list_direct_purchases`, `list_purchase_receipts`, `list_inventory`, `list_cash_movements`, `list_waiting_pickups` |
+| `history`, `register_history` | `list_credit_customers`, `list_bulk_orders`, `get_bulk_order` |
+| `purchased` | `list_stores` ("New purchase" shows only with `inventory`) |
+| `bulk_orders`, `bulk_orders_take` | `list_credit_customers`, `list_sellable_stores`, `search_pos_products` |
+| `pickups` | `list_bulk_customers`, `list_faktur_cities`, `list_sellable_stores` |
+| `warehouse`, `warehouse_fill` | `list_bulk_orders`, `get_bulk_order`, `list_bulk_customers`, `list_faktur_cities`, `list_credit_customers`, `list_sellable_stores`, `get_customers` |
 
 The five `pos_report_*` functions are the one place where a single tick is not
 enough, so they live in `COST_REPORTS` (not `ACTION_FEATURES`, which unlocks on

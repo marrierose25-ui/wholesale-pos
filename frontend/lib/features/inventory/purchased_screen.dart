@@ -75,7 +75,9 @@ class PurchasedScreenState extends State<PurchasedScreen>
     super.dispose();
   }
 
+  /// The tick opens the list; buying needs Inventory on every device.
   bool get _canPurchase =>
+      widget.currentUser.can('inventory') &&
       widget.directPurchaseRepository != null &&
       widget.inventoryRepository != null &&
       widget.productRepository != null;

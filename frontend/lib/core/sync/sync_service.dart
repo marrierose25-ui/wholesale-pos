@@ -212,6 +212,10 @@ class SyncService {
   /// already queued but not yet acked; both are prevented here.
   bool _inFlight = false;
 
+  /// Sends the owner's voids, between the push that brings their sales to the
+  /// cloud and the pull that brings the result back.
+  final Future<void> Function()? releaseVoids;
+
   /// Set by [halt]. A halted service never pushes or pulls again in this
   /// process (UI-04: after a backup restore the database no longer matches
   /// the cursors and session the running loop holds, so the app must be
@@ -232,6 +236,7 @@ class SyncService {
     this._backend, {
     this.puller,
     this.pullInterval = SyncIntervals.cycle,
+    this.releaseVoids,
     @visibleForTesting DateTime Function()? now,
   }) : _now = now ?? DateTime.now,
        status = ValueNotifier(SyncStatus(configured: _backend.isConfigured));
@@ -259,6 +264,12 @@ class SyncService {
       } catch (error) {
         failure = error;
         remaining = await _queuedSafely();
+      }
+      try {
+        if (failure == null) await releaseVoids?.call();
+      } catch (error) {
+        // They stay recorded and are tried again.
+        AppLogger.warn('Owner voids not sent yet: $error');
       }
       try {
         applied = await _pull(force: forcePull);

@@ -33,7 +33,12 @@ class ActorGrantStore {
   /// The signed-in user, set by the auth shell. Used as the fallback actor for
   /// outbox rows that carry no actor column (e.g. a product edit): the person
   /// operating the till is the actor.
-  String? currentUserId;
+  String? get currentUserId => _currentUserId;
+  String? _currentUserId;
+  set currentUserId(String? id) {
+    _currentUserId = id;
+    SyncOutbox.signedInUserId = id;
+  }
 
   // Not const: [currentUserId] is mutable session state.
   ActorGrantStore(this._db);
@@ -170,10 +175,10 @@ class ActorGrantStore {
       case SyncEntities.workersPayEntry:
         return {single('workers_pay_entry', 'created_by')}.nonNulls.toSet();
       // `user` is deliberately absent: the payload id is the ACCOUNT being
-      // edited, not the person editing it. Falling through to the signed-in
-      // user is what attributes an owner's offline cashier edit correctly.
+      // edited, not the person editing it. Falling through to who was
+      // signed in is what attributes an owner's offline cashier edit correctly.
       default:
-        return const {};
+        return {?_signedIn(payload)};
     }
   }
 
@@ -220,10 +225,16 @@ class ActorGrantStore {
       case SyncEntities.workersPayEntry:
         return read('workers_pay_entry', 'created_by');
       // `user` is deliberately absent: the payload id is the ACCOUNT being
-      // edited, not the person editing it. Falling through to the signed-in
-      // user is what attributes an owner's offline cashier edit correctly.
+      // edited, not the person editing it. Falling through to who was
+      // signed in is what attributes an owner's offline cashier edit correctly.
       default:
-        return null;
+        return _signedIn(payload);
     }
+  }
+
+  /// Who was signed in when the change was made.
+  static String? _signedIn(Map<String, dynamic> payload) {
+    final id = payload[SyncOutbox.signedInKey];
+    return id is String && id.isNotEmpty ? id : null;
   }
 }

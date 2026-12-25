@@ -489,6 +489,8 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
         SyncEntities.bulkCustomerPrice,
         SyncEntities.salePickup,
         SyncEntities.purchaseReceipt,
+        // In integration/busy_shop_local_test.dart.
+        SyncEntities.cashVoid,
       }.contains(t))
         t,
   });

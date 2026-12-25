@@ -562,8 +562,9 @@ enforced in code and covered by a test.
   drawer, an "Unknown register" device — and then keeps the sale.
 * **Only one-way transitions are applied.** A stale `COMPLETED` page can no
   longer un-void a sale; a void request only moves PENDING → decided; a shift
-  only moves OPEN → CLOSED. Anything still queued in this till's own outbox is
-  left alone, and the local row wins everywhere else.
+  only moves OPEN → CLOSED. A change still queued in this till's own outbox is
+  left alone; everywhere else the server's row wins, whatever its date (since
+  2026-12-25, see "One truth on every device").
 * **Cloud-owned account fields are adopted.** Role, `is_active`, `deleted_at`
   and `permissions` follow the cloud, so a cashier switched off (or a role
   changed) in the browser stops signing in on every till. A local password is
@@ -576,7 +577,7 @@ enforced in code and covered by a test.
   immediately before `sales` (a pulled loan sale finds its customer),
   `sale_payments` immediately after `sale_items`, `sale_pickups`
   immediately after `sale_payments`, the four `bulk_order*` tables
-  immediately after `sale_pickups` (orders/lines upsert newest-wins,
+  immediately after `sale_pickups` (orders/lines follow the server,
   takes/payments append), and `credit_repayments`
   immediately after `cash_movements`.
 * **A child row whose parent has not landed stops the page — it is never
@@ -1309,6 +1310,63 @@ Behaviour to know:
 - An edit carries the time the server received it, so an offline edit shows a
   later time on the other devices.
 - Suppliers, purchase orders and the audit log stay on their own device.
+
+## One truth on every device (2026-12-25)
+
+`SEED=<number> bash backend/supabase/tests/two_devices/run.sh` plays a busy
+shop: a random mix of browsers, phones and computers presses 57 different
+actions in random order while connections break and come back, and then every
+table and every screen number must be equal everywhere
+(`frontend/test/integration/busy_shop_local_test.dart`). CI plays four of
+them (`whole-shop`). It found that devices could stay different forever. The
+rules since then:
+
+- **The server's row wins on a device that has nothing unsent for it.** Dates
+  are not compared: a device whose clock runs ahead used to keep its own row
+  for good. An entry in the refused list does not count as unsent.
+- **Every answer brings the server's row.** When a staged change of a record
+  that can change is applied or refused, the trigger `send_again` on
+  `sync_mirror` stamps the row (`received_at`), so the next pull carries it. The
+  products of returned goods come too, for their average cost.
+- **A refused action is undone on its device** (`SyncPullApplier.undoRefused`):
+  sale edit, purchase edit, waiting goods given or cancelled, a warehouse list
+  line, a faktur's reservation. The entry stays in the refused list. Two people
+  who change the same sale or purchase offline: the first to arrive stays.
+- **Fakturs merge.** Two devices that edited different things on one faktur both
+  keep their change; the payload carries what the device started from.
+- **Goods sold twice offline.** The sale stays and the owner counts the item
+  (inventory conflicts). A faktur takes what there is, and `settle_short_fakturs`
+  gives it the rest when goods come in. Until the count, the apps show 0 and the
+  browser the recorded rest.
+- **Goods for later:** the first giving or cancelling to arrive counts. One
+  cancellation of several lines lands as a whole or not at all.
+- **A void needs no second password.** After each push the device sends the
+  owner's voids with that owner's actor grant (`owner_void_session`).
+- **A void the cloud decided otherwise.** A purchase whose goods were already
+  sold elsewhere, or that somebody changed first, stays: the void is undone on
+  its device and stands in the refused list with the reason. A sale somebody
+  else already voided keeps their name and reason. A request approved on one
+  device and turned down on another ends as voided, because the goods and the
+  money went back.
+- **A purchase edit carries no item name:** the server writes its own, and the
+  device that made the edit takes the server's lines too.
+- **A deleted worker keeps a row on the server** (`deleted_at`), also when it is
+  deleted on the web and never sold anything. Without it a phone that was
+  offline never heard of it and still let the worker sign in.
+- **A purchase, its lines and its edits come in separate pages.** An edit made
+  in between left old lines beside the new ones, so the last edit
+  (`purchase_revisions.new_lines_json`) says which lines count.
+- **A sale's totals and what was paid follow the cloud** when nothing about it
+  waits here and both have the same number of edits.
+- **A void whose answer got lost** asks for the cloud's row (`send_again`)
+  before its entry goes, because the pull passed over it while it waited.
+- **An entry says who was signed in** (`signed_in`), so an item the owner
+  changed offline is not refused because a cashier was signed in later.
+- **A sale made offline is accepted** although the item was hidden, its store
+  closed or its customer deleted meanwhile; the customer comes back.
+- **A store** can be deleted when nothing is in stock there; its empty stock
+  rows go with it. If another device brought goods meanwhile, it is refused and
+  the store comes back.
 
 ## Keeping the server small (2026-12-25)
 

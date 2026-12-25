@@ -38,6 +38,12 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
       releasedBy: order.releasedBy,
       cancelledAt: order.cancelledAt,
       cancelledBy: order.cancelledBy,
+      frontBalance: order.frontBalance,
+      discountOn: order.discountOn,
+      archivedAt: order.archivedAt,
+      archivedBy: order.archivedBy,
+      restMovedAt: order.restMovedAt,
+      restMovedBy: order.restMovedBy,
       customerName: json['customer_name'] as String?,
       lines: [
         for (final line in (lines as List? ?? const []))

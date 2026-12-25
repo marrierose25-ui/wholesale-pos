@@ -100,7 +100,8 @@ class DashboardScreenState extends State<DashboardScreen>
   void initState() {
     super.initState();
     _waitingPickupsFuture =
-        widget.pickupRepository?.listWaiting() ?? Future.value(const []);
+        (widget.pickupRepository?.listWaiting() ?? Future.value(const []))
+              ..ignore();
     _periodController.addListener(_onPeriodChanged);
     loadDashboard();
     _midnightWatcher = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -293,7 +294,8 @@ class DashboardScreenState extends State<DashboardScreen>
         _profit = profit;
         _prevProfit = prevProfit;
         _waitingPickupsFuture =
-            widget.pickupRepository?.listWaiting() ?? Future.value(const []);
+            (widget.pickupRepository?.listWaiting() ?? Future.value(const []))
+              ..ignore();
         _inventoryValue = inventoryValue;
         _topProfit = topProfit;
         _topSales = topSales;

@@ -568,6 +568,31 @@ void main() {
       expect(actions, ['insert_sale', 'get_sale']);
     });
 
+    test('the same press after a lost answer carries the same key', () async {
+      final keys = <Object?>[];
+      var lost = true;
+      final shifts = CloudShiftRepository(
+        CloudApiClient(
+          url: 'https://example.invalid/pos-api',
+          client: MockClient((req) async {
+            keys.add((jsonDecode(req.body) as Map)['request_key']);
+            if (lost) throw http.ClientException('connection reset');
+            return http.Response('{"ok":true}', 200);
+          }),
+        ),
+      );
+      Future<void> press(int amount) =>
+          shifts.addCashMovement('sh', 'DEPOSIT', amount, 'tea', userId: 'u');
+      await expectLater(press(100), throwsA(isA<CloudApiTimeoutException>()));
+      lost = false;
+      await press(200);
+      await press(100);
+      await press(100);
+      expect(keys, everyElement(isNotNull));
+      expect(keys[2], keys[0], reason: 'pressed again');
+      expect({keys[0], keys[1], keys[3]}, hasLength(3), reason: 'new ones');
+    });
+
     test('a server refusal is shown, with no lookup (WEB-01)', () async {
       final actions = <String>[];
       final repo = serverThatDrops(

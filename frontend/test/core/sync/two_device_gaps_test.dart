@@ -112,6 +112,31 @@ void main() {
     expect(stock['on_hand_milliunits'], 80000);
   });
 
+  test('a new phone number for signing in arrives', () async {
+    Future<void> phone(String name) => pull({
+      'users': [
+        {
+          'id': 'abel',
+          'customer_id': shop,
+          'username': name,
+          'role': 'CASHIER',
+          'active': true,
+          'created_at': at,
+        },
+      ],
+    });
+    Future<Object?> now() async => (await db.query(
+      'users',
+      where: "id = 'abel'",
+    )).single['username'];
+    await phone('0911111111');
+    await phone('0922222222');
+    expect(await now(), '0922222222');
+    // One that belongs to another account here does not break the page.
+    await phone('owner');
+    expect(await now(), '0922222222');
+  });
+
   test('a repayment, a faktur customer and the workers pay arrive', () async {
     await pull({
       'credit_repayments': [

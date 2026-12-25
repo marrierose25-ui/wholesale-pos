@@ -17,9 +17,9 @@ class OwnerActionReconcileResult {
   /// pos-api refused the owner's credentials — nothing was attempted.
   final bool authFailed;
 
-  /// Entries whose authoritative cloud state conflicts with the local
-  /// intent (e.g. a different owner already decided differently). These are
-  /// kept pending for operator resolution — never silently overwritten.
+  /// Entries the cloud had already decided another way. The cloud's decision
+  /// stands and this device takes it over; a purchase void it refused is also
+  /// in the list of refused changes.
   final int conflicts;
 
   /// First server/client error encountered, safe to show the operator.
@@ -52,9 +52,13 @@ class OwnerActionReconcileResult {
 ///     was lost, the next attempt sees a conflict. Instead of trusting the
 ///     error, the reconciler reads the authoritative state through pos-api
 ///     and confirms the entry only when it matches the exact intended
-///     action AND actor. A conflicting decision by anyone stays pending.
+///     action AND actor. For a conflicting decision the cloud's stands: the
+///     void made here is taken back and the entry is done ([_settle]).
 ///
-/// The owner re-authenticates with their pos-api (cloud) credentials — the
+/// The sync loop does this by itself with the owner's actor grant
+/// ([releaseWithGrants]); Settings keeps the way with a password for a device
+/// without one. There the owner re-authenticates with their pos-api (cloud)
+/// credentials — the
 /// same phone + password the web/PWA uses, NOT necessarily the local till
 /// password. [CloudApiClient] holds the returned JWT in memory only; the
 /// pending record's `localUserId` is audit context and is never sent as
@@ -156,6 +160,47 @@ class OwnerActionReconciler {
       );
     }
 
+    return _release(pending);
+  }
+
+  DateTime _notBefore = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Releases what waits without asking anyone: the grant this device got when
+  /// that owner signed in with their password says who voided. Called after
+  /// every push, so other devices see a void as soon as they see a sale.
+  Future<void> releaseWithGrants({
+    required Future<String?> Function() license,
+    required Future<String?> Function(String userId) grantFor,
+  }) async {
+    if (!api.isConfigured || DateTime.now().isBefore(_notBefore)) return;
+    final pending = await PendingOwnerActions.load(db);
+    if (pending.isEmpty) return;
+    // What stays (a refusal, a conflict, no grant) is not tried every cycle.
+    _notBefore = DateTime.now().add(const Duration(minutes: 1));
+    final signed = await license();
+    if (signed == null || signed.isEmpty) return;
+    for (final owner in {for (final a in pending) a.localUserId}) {
+      final grant = await grantFor(owner);
+      if (grant == null) continue;
+      final json = await api.call('owner_void_session', {
+        'license': signed,
+        'grant': grant,
+      });
+      api.token = json['token'] as String;
+      _authedUserId = json['user_id'] as String;
+      final result = await _release([
+        for (final a in pending)
+          if (a.localUserId == owner) a,
+      ]);
+      if (result.stillPending == 0) {
+        _notBefore = DateTime.fromMillisecondsSinceEpoch(0);
+      }
+    }
+  }
+
+  Future<OwnerActionReconcileResult> _release(
+    List<PendingOwnerAction> pending,
+  ) async {
     final confirmed = <String>{};
     var conflicts = 0;
     String? firstError;
@@ -166,8 +211,10 @@ class OwnerActionReconciler {
       // A target that already reflects this exact action is confirmed
       // without a second privileged call; a conflicting decision is kept
       // pending and surfaced; a missing target waits for the sync pipeline.
-      await _ensureOutboxTarget(action);
       var verdict = await _assess(action);
+      if (verdict == Verdict.waitingForTarget) {
+        await _ensureOutboxTarget(action);
+      }
       if (verdict == Verdict.waitingForTarget ||
           verdict == Verdict.retryableFailure) {
         if (verdict == Verdict.retryableFailure) {
@@ -177,11 +224,14 @@ class OwnerActionReconciler {
         continue; // stays pending; retried on the next pass
       }
       if (verdict == Verdict.confirmed) {
-        confirmed.add(action.dedupeKey);
+        if (await _sendAgain(action.targetId)) confirmed.add(action.dedupeKey);
         continue;
       }
       if (verdict == Verdict.conflict) {
         conflicts++;
+        if (await _settle(action, 'Somebody else changed it first.')) {
+          confirmed.add(action.dedupeKey);
+        }
         continue;
       }
       // readyToExecute — attempt the privileged transition.
@@ -199,13 +249,17 @@ class OwnerActionReconciler {
         // authoritative state rather than trusting the error.
         verdict = await _assess(action);
         if (verdict == Verdict.confirmed) {
-          confirmed.add(action.dedupeKey);
+          if (await _sendAgain(action.targetId)) {
+            confirmed.add(action.dedupeKey);
+          }
         } else if (verdict == Verdict.conflict ||
             // The server answered and refused a purchase void: another till
-            // already sold its goods. The owner has to look at it.
+            // already sold its goods.
             (verdict == Verdict.readyToExecute &&
+                const [400, 409].contains(e.statusCode) &&
                 PendingOwnerActions.purchaseKinds.contains(action.kind))) {
           conflicts++;
+          if (await _settle(action, e.message)) confirmed.add(action.dedupeKey);
         } else {
           stop = true; // waitingForTarget/retryableFailure: keep queued
         }
@@ -220,6 +274,53 @@ class OwnerActionReconciler {
       conflicts: conflicts,
       error: firstError,
     );
+  }
+
+  /// Done in the cloud already, its answer got lost: while the entry waited, the
+  /// pull passed over the cloud's row (its time, its name), so it comes again.
+  Future<bool> _sendAgain(String target) async {
+    try {
+      await api.call('send_again', {'id': target});
+      return true;
+    } on CloudApiException {
+      return false;
+    }
+  }
+
+  /// The cloud decided otherwise. Every device must show the same, so what
+  /// was done here is taken back and the cloud sends its own rows again.
+  /// False when that did not work out; the entry then waits.
+  Future<bool> _settle(PendingOwnerAction action, String why) async {
+    try {
+      var target = action.targetId;
+      if (action.kind == PendingOwnerActions.approveVoid) {
+        // Turned down on one device, approved on another: the goods and the
+        // money went back, so the sale is voided.
+        final req = await _findVoidRequest(target);
+        if ('${req?['status']}' == 'REJECTED') {
+          await api.call('void_sale', {
+            'sale_id': req!['sale_id'],
+            'reason': req['reason'] ?? 'Void request approved',
+            'refund_confirmed': true,
+          });
+        }
+      }
+      String? undo;
+      if (action.kind == PendingOwnerActions.voidPurchase ||
+          action.kind == PendingOwnerActions.approvePurchaseVoid) {
+        undo = (await _localPurchase(db, action))?['id'] as String?;
+        target = undo ?? target;
+      }
+      await api.call('send_again', {'id': target});
+      if (undo != null) {
+        await db.transaction(
+          (txn) => SyncPullApplier(db).undoPurchaseVoid(txn, undo!, why),
+        );
+      }
+      return true;
+    } on CloudApiException {
+      return false;
+    }
   }
 
   Future<void> _callAction(PendingOwnerAction action) {

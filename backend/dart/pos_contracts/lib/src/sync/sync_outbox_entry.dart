@@ -80,6 +80,11 @@ abstract final class SyncEntities {
   static const String sale = 'sale';
   static const String shift = 'shift';
   static const String cashMovement = 'cash_movement';
+
+  /// Asking for, approving or refusing the void of a cash movement. The
+  /// movement itself is sent once and never restated, so this travels apart
+  /// from it, under the movement's id.
+  static const String cashVoid = 'cash_void';
   static const String voidRequest = 'void_request';
   static const String user = 'user';
   static const String product = 'product';
@@ -135,6 +140,7 @@ abstract final class SyncEntities {
 
   /// Entities whose payload names its writer in `actor_id`.
   static const Set<String> actorStamped = {
+    cashVoid,
     bulkOrder,
     bulkOrderTake,
     bulkOrderPayment,
@@ -162,6 +168,7 @@ abstract final class SyncEntities {
   /// Master data: the newest payload wins, so a later edit of the same id must
   /// replace what is already staged rather than be dropped as a duplicate.
   static const Set<String> mutable = {
+    cashVoid,
     user,
     product,
     // A picklist's status and its items' taken quantities change over time as
@@ -208,6 +215,7 @@ abstract final class SyncEntities {
     sale: 'sale',
     shift: 'shift',
     cashMovement: 'cash_movement',
+    cashVoid: 'cash_void',
     voidRequest: 'void_request',
     user: 'user',
     product: 'product',

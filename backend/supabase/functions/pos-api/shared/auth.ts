@@ -66,8 +66,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
   get_sale: ["pos"],
-  get_shift: ["register"],
-  ensure_shift: ["register"],
+  get_shift: ["register", "pos"],
+  ensure_shift: ["register", "pos"],
   register_snapshot: ["register"],
   open_shift: ["register"],
   close_shift: ["register"],
@@ -365,13 +365,29 @@ async function derive(
   return new Uint8Array(bits);
 }
 
+export interface Session {
+  userId: string;
+  customerId: string;
+  tv: number;
+  /// Set on the session a device gets for its actor grant: it may only release
+  /// the owner's voids (see VOID_RELEASE_ACTIONS).
+  voidsOnly?: boolean;
+}
+
 // --- JWT signing/verification -------------------------------------------------
 async function signJwt(
-  claims: { sub: string; cid: string; role: string; tv: number },
+  claims: {
+    sub: string;
+    cid: string;
+    role: string;
+    tv: number;
+    voidsOnly?: boolean;
+  },
+  ttlSeconds = SESSION_TTL_SECONDS,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: "HS256", typ: "JWT" };
-  const payload = { ...claims, iat: now, exp: now + SESSION_TTL_SECONDS };
+  const payload = { ...claims, iat: now, exp: now + ttlSeconds };
   const head = b64uStr(JSON.stringify(header));
   const body = b64uStr(JSON.stringify(payload));
   const sig = await hmac(`${head}.${body}`);
@@ -380,7 +396,7 @@ async function signJwt(
 
 async function verifyJwt(
   token: string,
-): Promise<{ userId: string; customerId: string; tv: number } | null> {
+): Promise<Session | null> {
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const expectSig = await hmac(`${parts[0]}.${parts[1]}`);
@@ -400,6 +416,7 @@ async function verifyJwt(
     userId: String(payload.sub),
     customerId: String(payload.cid),
     tv: Number(payload.tv ?? 0),
+    voidsOnly: payload.voidsOnly === true,
   };
 }
 
@@ -797,6 +814,50 @@ async function issueActorGrant(db: any, body: any): Promise<Response> {
   });
 }
 
+/// Trades an OWNER's actor grant for a ten-minute session that can do nothing
+/// but release voids. The grant was minted from that owner's password on this
+/// very device, and it is what already proves who sold or changed a price, so
+/// a void does not need the password a second time.
+async function ownerVoidSession(db: any, body: any): Promise<Response> {
+  const license = String(body.license ?? "");
+  const grant = String(body.grant ?? "");
+  if (!license || !grant) {
+    return json({ ok: false, error: "Missing fields" }, 400);
+  }
+  if (license.length > MAX_LICENSE_LENGTH || grant.length > 256) {
+    return json({ ok: false, error: "Invalid credentials." }, 400);
+  }
+  const proof = await verifyStandaloneDeviceLicense(db, license);
+  if (!proof.ok) return json({ ok: false, error: proof.error }, proof.status);
+  const blocked = await probeAllowed(db, "posapi:grant", proof.activationCode);
+  if (blocked) return blocked;
+
+  const hash = await db.rpc("pos_actor_grant_hash", { p_token: grant });
+  if (hash.error) throw new Error(hash.error.message);
+  const { data, error } = await db.rpc("pos_resolve_actor_grant", {
+    p_customer: proof.customerId,
+    p_grant_hash: hash.data,
+    p_device_fingerprint: proof.deviceFingerprint,
+  });
+  if (error) throw new Error(error.message);
+  const actor = Array.isArray(data) ? data[0] : data;
+  const user = actor?.user_id
+    ? await loadActiveUser(db, proof.customerId, actor.user_id)
+    : null;
+  if (!user) return json({ ok: false, error: "Invalid credentials." }, 401);
+  if (user.role !== OWNER) {
+    return json({ ok: false, error: "Owner access required." }, 403);
+  }
+  const token = await signJwt({
+    sub: actor.user_id,
+    cid: proof.customerId,
+    role: OWNER,
+    tv: user.tokenVersion,
+    voidsOnly: true,
+  }, 600);
+  return json({ ok: true, token, user_id: actor.user_id });
+}
+
 /// Best-effort grant revocation. Token-version bumps already invalidate grants
 /// for credential/status changes; this reclaims the rows and covers device
 /// deactivation, which does not change token_version.
@@ -1129,6 +1190,7 @@ export {
   normalizePhone,
   OWNER,
   OWNER_ONLY,
+  ownerVoidSession,
   PBKDF2_ITERATIONS,
   PBKDF2_SUPPORTED_ITERATIONS,
   publicSourceAllowed,

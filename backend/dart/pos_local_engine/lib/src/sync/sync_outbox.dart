@@ -22,6 +22,13 @@ class _LedgerOwner {
 class SyncOutbox {
   SyncOutbox._();
 
+  /// Who is signed in on this device, kept with every queued change. A product
+  /// or customer row does not say who changed it, and by the time it is sent
+  /// somebody else may be signed in: the cloud would check that person's
+  /// rights and refuse the owner's work for good.
+  static String? signedInUserId;
+  static const String signedInKey = 'signed_in';
+
   /// Money a training account rang up belongs to that till alone: its sales,
   /// shifts, deposits, void requests and collections are never pushed, because
   /// once they reach the cloud they land in every device's dashboard, sales
@@ -34,6 +41,7 @@ class SyncOutbox {
     SyncEntities.sale: _LedgerOwner('sales', ['cashier_id']),
     SyncEntities.shift: _LedgerOwner('shifts', ['cashier_id']),
     SyncEntities.cashMovement: _LedgerOwner('cash_movements', ['user_id']),
+    SyncEntities.cashVoid: _LedgerOwner('cash_movements', ['user_id']),
     SyncEntities.voidRequest: _LedgerOwner('void_requests', ['requested_by']),
     // A debt collection is money like any other: a training account's
     // repayments stay on its own till.
@@ -186,7 +194,10 @@ class SyncOutbox {
       'entity_type': entityType,
       'entity_id': entityId,
       'operation': SyncOperations.upsert,
-      'payload': jsonEncode(payloadTimestampsToUtc(payload)),
+      'payload': jsonEncode({
+        ...payloadTimestampsToUtc(payload),
+        signedInKey: ?signedInUserId,
+      }),
       'created_at': DateTime.now().toIso8601String(),
       'synced_at': null,
     });
@@ -205,7 +216,7 @@ class SyncOutbox {
       'entity_type': entityType,
       'entity_id': entityId,
       'operation': SyncOperations.delete,
-      'payload': jsonEncode({'id': entityId}),
+      'payload': jsonEncode({'id': entityId, signedInKey: ?signedInUserId}),
       'created_at': DateTime.now().toIso8601String(),
       'synced_at': null,
     });

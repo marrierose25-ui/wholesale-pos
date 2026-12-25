@@ -116,6 +116,14 @@ Mint a short-lived, device-bound grant for native synchronization after verifyin
 
 Send the raw grant as `actorGrant` on sync outbox entries. The gateway stores only its SHA-256 digest. Password or token-version changes, user deactivation, and device deactivation invalidate grants. Invalid credentials return 401; repeated failures return 429.
 
+### `owner_void_session`
+
+A session for ten minutes that can only void and decide voids, for a device that sends an owner's offline voids. It takes the signed device license and that owner's actor grant for this device; no password. A cashier's grant is refused (403), an unknown or expired one too (401).
+
+**Body:** `{ "license": "<signedLicenseCode>", "grant": "<opaqueGrant>" }`
+
+**Response:** `{ "ok": true, "token": "<jwt>", "user_id": "uuid" }`
+
 ---
 
 ## Session Management

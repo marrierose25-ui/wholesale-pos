@@ -255,6 +255,9 @@ staging first, after `20270123000000_round6.sql`.
 - `pos_salesman_book` and `pos_salesman_to_give` (reads; the bought price only
   for an owner), `pos_salesman_write` (every web action) and the sync branches
   that apply a tablet's rows for the actor of its stored grant.
+- One truth on every device (`docs/CLOUD_SYNC.md`): the triggers `send_again`,
+  `touch_received_at` and `settle_short_fakturs`, the faktur merge, cash voids,
+  waiting goods and store deletes from a device that was offline.
 
-Tests: `backend/supabase/tests/salesman_test.sql`; `round6_week.json` also
+Tests: `backend/supabase/tests/salesman_test.sql`, `two_devices/run.sh`; `round6_week.json` also
 carries a week of Salesman work from the tablet.

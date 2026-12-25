@@ -74,6 +74,51 @@ void main() {
     await db.close();
   });
 
+  // A worker with only POS ticked filled in a sale and was refused at Save;
+  // one with only Register ticked was refused on the Register page itself.
+  test('one tick is enough for its own page', () async {
+    Future<void> tick(String feature) => db.update(
+      'users',
+      {'permissions': '["$feature"]'},
+      where: "id = 'cashier-1'",
+    );
+    final today = DateRange(start: todayOpen, end: todayOpen.add(const Duration(days: 1)));
+    final whole = DateRange(start: yesterdayOpen, end: today.end);
+    await tick('pos');
+    final shift = await repository.ensureActiveShift(
+      'cashier-1',
+      userId: 'cashier-1',
+    );
+    expect(shift.id, 'today');
+    expect(
+      repository.getCashMovements(userId: 'cashier-1', period: today),
+      throwsException,
+    );
+    await tick('register');
+    await repository.getCashMovements(userId: 'cashier-1', period: today);
+    await repository.listRegisterDays(
+      DateRange(start: DateTime(now.year, now.month, now.day), end: today.end),
+      userId: 'cashier-1',
+    );
+    await expectLater(
+      repository.listRegisterDays(whole, userId: 'cashier-1'),
+      throwsException,
+    );
+    // Reports is made of the sales and the cash out, Dashboard of the sales.
+    final sales = SqfliteSaleRepository(db);
+    await tick('reports');
+    await repository.getCashMovements(userId: 'cashier-1', period: whole);
+    await sales.getSales(userId: 'cashier-1', period: whole);
+    await tick('dashboard');
+    await sales.getSales(userId: 'cashier-1', period: whole);
+    await SqfliteReportingRepository(db).getProductSalesSummary(
+      userId: 'cashier-1',
+      period: whole,
+    );
+    await tick('warehouse');
+    await expectLater(sales.getSales(userId: 'cashier-1'), throwsException);
+  });
+
   test('returns all shifts newest-first with the cashier name', () async {
     final shifts = await repository.getShiftHistory();
 

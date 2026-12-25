@@ -47,6 +47,7 @@ export async function editSale(db: any, ctx: Ctx, body: any) {
     lines: Array.isArray(body?.lines) ? body.lines : [],
     payments,
     actor: ctx.userId,
+    live: true,
   };
   const { error } = await db.rpc("pos_sale_edit_apply_core", {
     p_customer: ctx.customerId,
@@ -458,7 +459,12 @@ export async function requestVoid(db: any, ctx: Ctx, body: any) {
       error: "A void request is already pending for this sale.",
     }, 409);
   }
-  const id = crypto.randomUUID();
+  // The id a till without a connection would give the same question.
+  const { data: asked, error: askedErr } = await db.from("void_requests")
+    .select("id").eq("customer_id", ctx.customerId)
+    .eq("sale_id", String(body.sale_id ?? ""));
+  if (askedErr) throw new Error(askedErr.message);
+  const id = `vr:${body.sale_id}:${(asked ?? []).length}`;
   const ins = await db.from("void_requests").insert({
     id,
     customer_id: ctx.customerId,

@@ -153,11 +153,20 @@ Future<void> _startup() async {
     db: db,
     currentUserId: () => actorGrantStore.currentUserId,
   );
+  final ownerVoids = OwnerActionReconciler(
+    db: db,
+    api: CloudApiClient(url: actorGrantService.apiUrl),
+    activationCode: '',
+  );
   final syncService = SyncService(
     outbox,
     syncBackend,
     puller: puller,
     pullInterval: SyncIntervals.cycle,
+    releaseVoids: () => ownerVoids.releaseWithGrants(
+      license: actorGrantService.licenseProvider,
+      grantFor: actorGrantStore.grantFor,
+    ),
   );
   final runtime = SyncRuntime(service: syncService, puller: puller);
   if (syncBackend.isConfigured) {
@@ -553,8 +562,6 @@ class AuthWrapper extends StatefulWidget {
 class _AuthWrapperState extends State<AuthWrapper> {
   User? _currentUser;
   bool _restoring = true;
-  bool _ownerAuthPromptShown = false;
-  DateTime _lastOwnerPromptAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _ownerActionTimer;
   late final SessionStore _sessions = SettingsSessionStore(widget.db);
 
@@ -596,13 +603,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
   void initState() {
     super.initState();
     _restoreSession();
-    // Stage 4.1.3: pending owner transitions are recoverable — re-check on a
-    // slow cadence so a void recorded offline is offered for authorization
-    // again once the sync loop has delivered its prerequisite to the cloud,
-    // not only once per session. Owner-role gated: a cashier login never
-    // sees the prompt (authorization itself is still enforced server-side).
+    // A grant may only become renewable once the network is back.
     _ownerActionTimer = Timer.periodic(const Duration(minutes: 2), (_) {
-      _maybePromptOwnerAuthorization();
       _maybePromptGrantRenewal();
       unawaited(_ownerBootstrap.reconcile());
       unawaited(_backUpToDrive());
@@ -655,7 +657,6 @@ class _AuthWrapperState extends State<AuthWrapper> {
       _currentUser = restored;
       _restoring = false;
     });
-    _maybePromptOwnerAuthorization();
     _maybePromptGrantRenewal();
     unawaited(_ownerBootstrap.reconcile());
   }
@@ -737,120 +738,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
     );
   }
 
-  /// Stage 4.1: voids/decisions recorded while offline await authoritative
-  /// owner authorization through pos-api. When the till can reach it, ask the
-  /// owner to re-authenticate once per session; every pending record survives
-  /// restarts until the server confirms it.
-  Future<void> _maybePromptOwnerAuthorization() async {
-    // Only an owner can release these; a cashier session must never see the
-    // prompt (the server would refuse anyway, but don't even offer it).
-    if (_currentUser?.role != 'OWNER') return;
-    if (_ownerAuthPromptShown) return;
-    // Re-prompt at most every 10 minutes while work stays pending, so the
-    // dialog is persistent without nagging every sync cycle.
-    if (DateTime.now().difference(_lastOwnerPromptAt) <
-        const Duration(minutes: 10)) {
-      return;
-    }
-    final apiUrl = const String.fromEnvironment('WHOLESALE_POS_API_URL');
-    if (apiUrl.isEmpty) return;
-    final activationCode =
-        await LocalDatabase.getSetting(
-          widget.db,
-          DeviceActivation.activationCodeKey,
-        ) ??
-        '';
-    if (activationCode.isEmpty) return;
-    final reconciler = OwnerActionReconciler(
-      db: widget.db,
-      api: CloudApiClient(url: apiUrl, activationCode: activationCode),
-      activationCode: activationCode,
-    );
-    if (!await reconciler.hasPending()) return;
-    if (!mounted) return;
-    _ownerAuthPromptShown = true;
-    _lastOwnerPromptAt = DateTime.now();
-    await _showOwnerAuthorizationDialog(reconciler);
-    // If work remains (deferral, failure, or still-waiting targets), allow a
-    // later retry once the cooldown elapses — nothing is ever discarded.
-    if (mounted && await reconciler.pendingCount() != 0) {
-      _ownerAuthPromptShown = false;
-    }
-  }
-
-  Future<void> _showOwnerAuthorizationDialog(
-    OwnerActionReconciler reconciler,
-  ) async {
-    final usernameController = TextEditingController();
-    final passwordController = TextEditingController();
-    final authorized = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        scrollable: true,
-        title: const Text('Authorize pending voids'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'Voids recorded while offline need owner authorization '
-              'before the cloud accepts them. Sign in with your cloud '
-              'account to release them.',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: usernameController,
-              decoration: const InputDecoration(labelText: 'Username'),
-            ),
-            TextField(
-              controller: passwordController,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Password'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Later'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Authorize'),
-          ),
-        ],
-      ),
-    );
-    if (authorized != true || !mounted) return;
-    final result = await reconciler.reconcile(
-      username: usernameController.text.trim(),
-      password: passwordController.text,
-    );
-    passwordController.dispose();
-    usernameController.dispose();
-    if (!mounted) return;
-    if (result.error != null) {
-      await showResult(
-        context,
-        ok: false,
-        title: 'Authorization failed',
-        detail: result.error!,
-      );
-    } else if (result.confirmed > 0) {
-      await showResult(
-        context,
-        ok: true,
-        title: 'Owner actions authorized',
-        detail:
-            '${result.confirmed} pending void'
-            '${result.confirmed == 1 ? '' : 's'} authorized.',
-      );
-    }
-  }
-
   Future<void> _onLoginSuccess(User user) async {
     setState(() => _currentUser = user);
-    _maybePromptOwnerAuthorization();
     _maybePromptGrantRenewal();
     unawaited(_ownerBootstrap.reconcile());
     // "Sign in and see the whole shop": refresh immediately instead of waiting
@@ -902,9 +791,6 @@ class _AuthWrapperState extends State<AuthWrapper> {
   }
 
   Future<void> _onLogout() async {
-    // Re-arm the owner-authorization prompt: pending void transitions must be
-    // recoverable after sign-out, not only once per app launch.
-    _ownerAuthPromptShown = false;
     widget.actorGrantService?.store.currentUserId = null;
     await _sessions.clear();
     if (!mounted) return;
