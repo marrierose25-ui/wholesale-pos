@@ -46,7 +46,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 53;
+  static const int schemaVersion = 54;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -1198,6 +1198,7 @@ class LocalDatabase {
       await _applyRound5(db);
     }
     if (oldVersion < 53) await _applyRound6(db);
+    if (oldVersion < 54) await _applySalesman(db);
     if (pause != null) await pause('late');
   }
 
@@ -1361,6 +1362,108 @@ class LocalDatabase {
     }
     await _applyRound4PurchaseEdit(db);
     await _applyRound4BulkCustomers(db);
+  }
+
+  /// The Salesman tables (v54), parents first. Their rows never point at
+  /// products, stores, sales or shifts.
+  static const salesmanTables = [
+    'salesman_items',
+    'salesman_item_costs',
+    'salesman_customers',
+    'salesman_sales',
+    'salesman_payments',
+    'salesman_adjustments',
+  ];
+
+  static Future<void> _applySalesman(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS salesman_items (
+        id TEXT PRIMARY KEY,
+        base_name TEXT NOT NULL,
+        batch_no INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        selling_price_minor_units INTEGER NOT NULL
+          CHECK (selling_price_minor_units >= 0),
+        quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+        came_at TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+    // The bought price is secret: owner only, and never in the device pull.
+    // `id` is the item's id.
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS salesman_item_costs (
+        id TEXT PRIMARY KEY,
+        bought_price_minor_units INTEGER NOT NULL
+          CHECK (bought_price_minor_units >= 0),
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS salesman_customers (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        phone TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS salesman_sales (
+        id TEXT PRIMARY KEY,
+        sale_no INTEGER NOT NULL,
+        item_id TEXT NOT NULL REFERENCES salesman_items(id),
+        customer_id TEXT NOT NULL REFERENCES salesman_customers(id),
+        quantity_milliunits INTEGER NOT NULL CHECK (quantity_milliunits > 0),
+        unit_price_minor_units INTEGER NOT NULL
+          CHECK (unit_price_minor_units >= 0),
+        released_at TEXT,
+        released_by TEXT,
+        given_at TEXT,
+        given_by TEXT,
+        cancelled_at TEXT,
+        cancelled_by TEXT,
+        archived_at TEXT,
+        archived_by TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS salesman_payments (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL REFERENCES salesman_sales(id),
+        method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK')),
+        amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0),
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS salesman_adjustments (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL REFERENCES salesman_items(id),
+        delta_milliunits INTEGER NOT NULL CHECK (delta_milliunits <> 0),
+        reason TEXT NOT NULL CHECK (trim(reason) <> ''),
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    for (final (table, column) in const [
+      ('salesman_sales', 'item_id'),
+      ('salesman_payments', 'sale_id'),
+      ('salesman_adjustments', 'item_id'),
+    ]) {
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS ${table}_$column ON $table($column)',
+      );
+    }
   }
 
   static Future<void> _applyRound6(Database db) async {
@@ -2770,6 +2873,7 @@ class LocalDatabase {
     await _applyRound4BulkCustomers(db);
     await _applyRound5(db);
     await _applyRound6(db);
+    await _applySalesman(db);
   }
 
   /// Schema v46 (F1): collect-later header flag, append-only pickup ledger and

@@ -1175,8 +1175,8 @@ BEGIN
     (id, customer_id, username, role, pw_salt, pw_hash, active, permissions) VALUES
     ('owner-1', t, 'owner', 'OWNER', '', '', true, '[]'),
     ('seller-1', t, 'sara', 'CASHIER', '', '', true,
-     '["pos","bulk_orders","bulk_orders_take","inventory","purchased","picklist"]'),
-    ('helper-1', t, 'abel', 'CASHIER', '', '', true, '["pickups"]');
+     '["pos","bulk_orders","bulk_orders_take","inventory","purchased","picklist","salesman"]'),
+    ('helper-1', t, 'abel', 'CASHIER', '', '', true, '["pickups","warehouse"]');
   SELECT jsonb_object_agg(id, public.pos_actor_grant_hash(gen_random_uuid()::text))
     INTO g FROM public.pos_users WHERE customer_id = t;
   INSERT INTO public.actor_grants
@@ -1193,11 +1193,12 @@ BEGIN
     END IF;
     INSERT INTO public.sync_mirror
       (customer_id, entity_type, entity_id, operation, device_id, payload,
-       actor_grant_hash, actor_grant_hashes, apply_status)
+       actor_grant_hash, actor_grant_hashes, apply_status, received_at)
+      -- The gateway stages one row per request, so each has its own time.
       VALUES (t, e->>'type', e->>'id', e->>'op', 'week-device', e->'payload',
-        g->>(e->>'actor'), g, 'PENDING')
+        g->>(e->>'actor'), g, 'PENDING', clock_timestamp())
       ON CONFLICT (customer_id, entity_type, entity_id) DO UPDATE
-        SET payload = EXCLUDED.payload, operation = EXCLUDED.operation,
+        SET received_at = EXCLUDED.received_at, payload = EXCLUDED.payload, operation = EXCLUDED.operation,
             apply_status = 'PENDING',
             actor_grant_hash = EXCLUDED.actor_grant_hash;
   END LOOP;
@@ -1223,7 +1224,25 @@ BEGIN
       'drawer', (SELECT SUM(public.pos_expected_cash(t, id)) FROM public.shifts
         WHERE customer_id = t),
       'avg_cost', (SELECT jsonb_object_agg(id, avg_cost_mm) FROM public.pos_products
-        WHERE customer_id = t));
+        WHERE customer_id = t),
+      'salesman', (SELECT jsonb_build_object(
+          'left', (SELECT SUM(public.pos_salesman_left(t, id, NULL)) FROM public.salesman_items WHERE customer_id = t),
+          'profit', SUM(public.pos_salesman_amount(s.quantity_milliunits, s.unit_price_minor_units)
+            - public.pos_salesman_amount(s.quantity_milliunits, k.bought_price_minor_units)),
+          'cash', (SELECT SUM(amount_minor_units) FROM public.salesman_payments WHERE customer_id = t AND method = 'CASH'),
+          'bank', (SELECT SUM(amount_minor_units) FROM public.salesman_payments WHERE customer_id = t AND method = 'BANK'),
+          'done', COUNT(*) FILTER (WHERE s.archived_at IS NOT NULL))
+        FROM public.salesman_sales s JOIN public.salesman_item_costs k
+          ON k.customer_id = t AND k.id = s.item_id
+        WHERE s.customer_id = t AND s.cancelled_at IS NULL));
+    -- The server books the week's purchases before its fakturs, the tablet in
+    -- the order they happened: the last rounding of an average cost (a
+    -- thousandth of a santim) may differ by one.
+    IF EXISTS (SELECT 1 FROM jsonb_each_text(got->'avg_cost') a
+        WHERE abs(a.value::bigint - (want->'avg_cost'->>a.key)::bigint) > 1) THEN
+      RAISE EXCEPTION 'week: average cost, server % tablet %', got, want;
+    END IF;
+    got := got || jsonb_build_object('avg_cost', want->'avg_cost');
     IF got <> want THEN
       RAISE EXCEPTION 'week: server % tablet %', got, want;
     END IF;

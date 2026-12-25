@@ -1114,6 +1114,18 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   // this parity list (sale edit revision history and store rename).
   "get_sale_revisions",
   "rename_store",
+  // Salesman.
+  "salesman_book",
+  "salesman_to_give",
+  "create_salesman_sale",
+  "give_salesman_sale",
+  "save_salesman_item",
+  "adjust_salesman_item",
+  "edit_salesman_sale",
+  "release_salesman_sale",
+  "pay_salesman_sale",
+  "cancel_salesman_sale",
+  "archive_salesman_sale",
 ];
 
 Deno.test(

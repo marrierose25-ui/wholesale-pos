@@ -314,6 +314,8 @@ class DataExporter {
       'bulk_customers': bulkCustomers,
       'bulk_customer_prices': bulkCustomerPrices,
       'faktur_cities': fakturCities,
+      for (final table in LocalDatabase.salesmanTables)
+        table: await db.query(table),
       'product_images': productImages,
       'product_categories': productCategories,
       'pos_customers': posCustomers,

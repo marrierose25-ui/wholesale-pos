@@ -1,0 +1,360 @@
+import '../../shared/cost_math.dart';
+
+/// Salesman (schema v54): loads that are sold outside the shop's own stock.
+/// Nothing here touches products, stores, sales, shifts or the drawer.
+int _int(Object? v) => (v as num?)?.toInt() ?? 0;
+DateTime? _date(Object? v) =>
+    v == null || v == '' ? null : DateTime.parse(v as String).toLocal();
+DateTime _day(Object? v) => _date(v) ?? DateTime.now();
+
+/// One load ("batch"). The bought price is not here on purpose: see
+/// [SalesmanBook.costs].
+class SalesmanItem {
+  final String id;
+  final String baseName;
+  final int batchNo;
+  final String name;
+  final String unit;
+  final int sellingPriceMinorUnits;
+
+  /// The quantity that came.
+  final int quantityMilliunits;
+  final DateTime cameAt;
+
+  const SalesmanItem({
+    required this.id,
+    required this.baseName,
+    required this.batchNo,
+    required this.name,
+    required this.unit,
+    required this.sellingPriceMinorUnits,
+    required this.quantityMilliunits,
+    required this.cameAt,
+  });
+
+  factory SalesmanItem.fromMap(Map<String, Object?> m) => SalesmanItem(
+    id: m['id'] as String,
+    baseName: m['base_name'] as String,
+    batchNo: _int(m['batch_no']),
+    name: m['name'] as String,
+    unit: m['unit'] as String,
+    sellingPriceMinorUnits: _int(m['selling_price_minor_units']),
+    quantityMilliunits: _int(m['quantity_milliunits']),
+    cameAt: _day(m['came_at']),
+  );
+}
+
+class SalesmanCustomer {
+  final String id;
+  final String name;
+  final String? phone;
+
+  const SalesmanCustomer({required this.id, required this.name, this.phone});
+
+  factory SalesmanCustomer.fromMap(Map<String, Object?> m) => SalesmanCustomer(
+    id: m['id'] as String,
+    name: m['name'] as String,
+    phone: m['phone'] as String?,
+  );
+}
+
+class SalesmanPayment {
+  final String saleId;
+
+  /// CASH or BANK.
+  final String method;
+  final int amountMinorUnits;
+  final DateTime createdAt;
+
+  const SalesmanPayment({
+    required this.saleId,
+    required this.method,
+    required this.amountMinorUnits,
+    required this.createdAt,
+  });
+
+  factory SalesmanPayment.fromMap(Map<String, Object?> m) => SalesmanPayment(
+    saleId: m['sale_id'] as String,
+    method: m['method'] as String,
+    amountMinorUnits: _int(m['amount_minor_units']),
+    createdAt: _day(m['created_at']),
+  );
+}
+
+class SalesmanAdjustment {
+  final String itemId;
+  final int deltaMilliunits;
+  final String reason;
+  final DateTime createdAt;
+
+  const SalesmanAdjustment({
+    required this.itemId,
+    required this.deltaMilliunits,
+    required this.reason,
+    required this.createdAt,
+  });
+
+  factory SalesmanAdjustment.fromMap(Map<String, Object?> m) =>
+      SalesmanAdjustment(
+        itemId: m['item_id'] as String,
+        deltaMilliunits: _int(m['delta_milliunits']),
+        reason: m['reason'] as String? ?? '',
+        createdAt: _day(m['created_at']),
+      );
+}
+
+class SalesmanSale {
+  final String id;
+  final int saleNo;
+  final String itemId;
+  final String itemName;
+  final String unit;
+  final String customerId;
+  final String customerName;
+  final int quantityMilliunits;
+  final int unitPriceMinorUnits;
+  final DateTime createdAt;
+  final String? createdByName;
+  final DateTime? releasedAt;
+  final DateTime? givenAt;
+  final DateTime? cancelledAt;
+  final DateTime? archivedAt;
+  final List<SalesmanPayment> payments;
+
+  const SalesmanSale({
+    required this.id,
+    required this.saleNo,
+    required this.itemId,
+    required this.itemName,
+    required this.unit,
+    required this.customerId,
+    required this.customerName,
+    required this.quantityMilliunits,
+    required this.unitPriceMinorUnits,
+    required this.createdAt,
+    this.createdByName,
+    this.releasedAt,
+    this.givenAt,
+    this.cancelledAt,
+    this.archivedAt,
+    this.payments = const [],
+  });
+
+  /// A row of `salesman_sales` joined with `item_name`, `unit` and
+  /// `customer_name`.
+  factory SalesmanSale.fromMap(
+    Map<String, Object?> m, {
+    List<SalesmanPayment> payments = const [],
+  }) => SalesmanSale(
+    id: m['id'] as String,
+    saleNo: _int(m['sale_no']),
+    itemId: m['item_id'] as String,
+    itemName: m['item_name'] as String? ?? '',
+    unit: m['unit'] as String? ?? '',
+    customerId: m['customer_id'] as String,
+    customerName: m['customer_name'] as String? ?? '',
+    quantityMilliunits: _int(m['quantity_milliunits']),
+    unitPriceMinorUnits: _int(m['unit_price_minor_units']),
+    createdAt: _day(m['created_at']),
+    createdByName: m['created_by_name'] as String?,
+    releasedAt: _date(m['released_at']),
+    givenAt: _date(m['given_at']),
+    cancelledAt: _date(m['cancelled_at']),
+    archivedAt: _date(m['archived_at']),
+    payments: payments,
+  );
+
+  String get numberLabel => 'S-${saleNo.toString().padLeft(5, '0')}';
+  bool get isCancelled => cancelledAt != null;
+  int get total => SalesmanMath.amount(quantityMilliunits, unitPriceMinorUnits);
+  int paidBy(String method) => payments.fold(
+    0,
+    (sum, p) => p.method == method ? sum + p.amountMinorUnits : sum,
+  );
+  int get paid => payments.fold(0, (sum, p) => sum + p.amountMinorUnits);
+  int get remaining => total - paid;
+  bool get isPaid => remaining <= 0;
+
+  bool get canRelease =>
+      releasedAt == null && !isCancelled && archivedAt == null;
+  bool get canEdit => givenAt == null && !isCancelled && archivedAt == null;
+  bool get canCancel => canEdit;
+  bool get canPay => !isPaid && !isCancelled && archivedAt == null;
+  bool get canArchive =>
+      givenAt != null && isPaid && !isCancelled && archivedAt == null;
+
+  /// History holds the archived sales and the cancelled ones.
+  bool get isHistory => archivedAt != null || isCancelled;
+}
+
+abstract final class SalesmanMath {
+  /// `round_half_up(quantity * price)`: a sale's total, or its cost.
+  static int amount(int quantityMilliunits, int priceMinorUnits) =>
+      CostMath.scaleByRatio(priceMinorUnits, quantityMilliunits, 1000);
+
+  static String label(String baseName, int batchNo) =>
+      batchNo <= 1 ? baseName : '$baseName $batchNo';
+
+  /// The base name and number a new load called [typed] gets next to
+  /// [existing] rows (base_name, batch_no, name): Sosi, Sosi 2, Sosi 3.
+  static (String, int) nextBatch(
+    String typed,
+    List<Map<String, Object?>> existing,
+  ) {
+    bool same(Object? a, String b) =>
+        (a as String).toLowerCase() == b.toLowerCase();
+    var base = typed.trim();
+    var batch = 1;
+    for (final row in existing) {
+      if (!same(row['base_name'], base)) continue;
+      base = row['base_name'] as String;
+      final no = _int(row['batch_no']);
+      if (no >= batch) batch = no + 1;
+    }
+    while (existing.any((row) => same(row['name'], label(base, batch)))) {
+      batch++;
+    }
+    return (base, batch);
+  }
+}
+
+/// Totals of one item, or of all items together.
+class SalesmanTotals {
+  final int cameMilliunits;
+  final int soldMilliunits;
+  final int adjustedMilliunits;
+  final int salesMinor;
+
+  /// Null while a bought price is unknown on this device: shown as "–".
+  final int? profitMinor;
+  final int? stockValueMinor;
+  final int saleCount;
+
+  const SalesmanTotals({
+    this.cameMilliunits = 0,
+    this.soldMilliunits = 0,
+    this.adjustedMilliunits = 0,
+    this.salesMinor = 0,
+    this.profitMinor = 0,
+    this.stockValueMinor = 0,
+    this.saleCount = 0,
+  });
+
+  int get leftMilliunits =>
+      cameMilliunits + adjustedMilliunits - soldMilliunits;
+
+  SalesmanTotals operator +(SalesmanTotals o) => SalesmanTotals(
+    cameMilliunits: cameMilliunits + o.cameMilliunits,
+    soldMilliunits: soldMilliunits + o.soldMilliunits,
+    adjustedMilliunits: adjustedMilliunits + o.adjustedMilliunits,
+    salesMinor: salesMinor + o.salesMinor,
+    profitMinor: profitMinor == null || o.profitMinor == null
+        ? null
+        : profitMinor! + o.profitMinor!,
+    stockValueMinor: stockValueMinor == null || o.stockValueMinor == null
+        ? null
+        : stockValueMinor! + o.stockValueMinor!,
+    saleCount: saleCount + o.saleCount,
+  );
+}
+
+/// Everything the Salesman pages show, read in one go. Every number is
+/// computed from the rows; nothing is stored.
+class SalesmanBook {
+  final List<SalesmanItem> items;
+  final List<SalesmanCustomer> customers;
+  final List<SalesmanSale> sales;
+  final List<SalesmanAdjustment> adjustments;
+
+  /// Bought price per item id. Filled for an owner only.
+  final Map<String, int> costs;
+
+  const SalesmanBook({
+    this.items = const [],
+    this.customers = const [],
+    this.sales = const [],
+    this.adjustments = const [],
+    this.costs = const {},
+  });
+
+  /// Raw rows, as SQLite and the server both return them.
+  factory SalesmanBook.fromRows(Map<String, Object?> json) {
+    List<Map<String, Object?>> rows(String key) => [
+      for (final r in (json[key] as List? ?? const []))
+        Map<String, Object?>.from(r as Map),
+    ];
+    final paid = <String, List<SalesmanPayment>>{};
+    for (final r in rows('payments')) {
+      final p = SalesmanPayment.fromMap(r);
+      (paid[p.saleId] ??= []).add(p);
+    }
+    return SalesmanBook(
+      items: [for (final r in rows('items')) SalesmanItem.fromMap(r)],
+      customers: [
+        for (final r in rows('customers')) SalesmanCustomer.fromMap(r),
+      ],
+      sales: [
+        for (final r in rows('sales'))
+          SalesmanSale.fromMap(r, payments: paid[r['id']] ?? const []),
+      ],
+      adjustments: [
+        for (final r in rows('adjustments')) SalesmanAdjustment.fromMap(r),
+      ],
+      costs: {
+        for (final r in rows('costs'))
+          r['id'] as String: _int(r['bought_price_minor_units']),
+      },
+    );
+  }
+
+  SalesmanItem item(String id) => items.firstWhere((i) => i.id == id);
+  SalesmanSale sale(String id) => sales.firstWhere((s) => s.id == id);
+  List<SalesmanSale> salesOf(String itemId) =>
+      sales.where((s) => s.itemId == itemId).toList();
+  List<SalesmanAdjustment> adjustmentsOf(String itemId) =>
+      adjustments.where((a) => a.itemId == itemId).toList();
+
+  Iterable<SalesmanSale> get _live => sales.where((s) => !s.isCancelled);
+
+  SalesmanTotals totalsOf(SalesmanItem item) {
+    final cost = costs[item.id];
+    final live = _live.where((s) => s.itemId == item.id).toList();
+    final sold = live.fold(0, (sum, s) => sum + s.quantityMilliunits);
+    final adjusted = adjustmentsOf(
+      item.id,
+    ).fold(0, (sum, a) => sum + a.deltaMilliunits);
+    final left = item.quantityMilliunits + adjusted - sold;
+    return SalesmanTotals(
+      cameMilliunits: item.quantityMilliunits,
+      soldMilliunits: sold,
+      adjustedMilliunits: adjusted,
+      salesMinor: live.fold(0, (sum, s) => sum + s.total),
+      profitMinor: cost == null
+          ? null
+          : live.fold<int>(
+              0,
+              (sum, s) =>
+                  sum +
+                  s.total -
+                  SalesmanMath.amount(s.quantityMilliunits, cost),
+            ),
+      stockValueMinor: cost == null
+          ? null
+          : SalesmanMath.amount(left < 0 ? 0 : left, cost),
+      saleCount: live.length,
+    );
+  }
+
+  int leftOf(SalesmanItem item) => totalsOf(item).leftMilliunits;
+
+  SalesmanTotals get all => items.fold(
+    const SalesmanTotals(),
+    (sum, item) => sum + totalsOf(item),
+  );
+
+  int get notPaidMinor =>
+      _live.fold(0, (sum, s) => s.remaining > 0 ? sum + s.remaining : sum);
+  int get notPaidCount => _live.where((s) => !s.isPaid).length;
+  int received(String method) =>
+      _live.fold(0, (sum, s) => sum + s.paidBy(method));
+}

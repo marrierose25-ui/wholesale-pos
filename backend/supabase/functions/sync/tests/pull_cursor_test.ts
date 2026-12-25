@@ -439,3 +439,40 @@ Deno.test("pull: missing id and k is still rejected", async () => {
   assertEquals(status, 400);
   assertEquals(body.error, "Invalid cursor.");
 });
+
+// ---------------------------------------------------------------------------
+// Salesman: the bought price needs an owner's live grant, not just a licence.
+// ---------------------------------------------------------------------------
+Deno.test("pull: salesman_item_costs only for a signed-in owner", async () => {
+  for (
+    const [role, grant, expected] of [
+      ["OWNER", "g", 1],
+      ["CASHIER", "g", 0],
+      [null, "g", 0],
+      ["OWNER", undefined, 0],
+    ] as const
+  ) {
+    const db = new RecordingDb();
+    db.rows.salesman_item_costs = [{
+      customer_id: "cust-1",
+      id: "i1",
+      bought_price_minor_units: 90000,
+      received_at: "2026-12-25T00:00:00Z",
+    }];
+    const rpc = db.rpc.bind(db);
+    db.rpc = (fn: string, p: Record<string, unknown>) =>
+      fn === "pos_resolve_actor_grant"
+        ? Promise.resolve({ data: role ? [{ role }] : [], error: null }) as any
+        : rpc(fn, p);
+    const { status, body } = await pull(db, "salesman_item_costs", {
+      actorGrant: grant,
+    });
+    assertEquals(status, 200);
+    assertEquals(body.changes.salesman_item_costs.length, expected);
+  }
+  // No other table carries a bought price of the Salesman.
+  for (const t of Object.keys(PULL_TABLES).filter((t) => /^salesman/.test(t))) {
+    if (t === "salesman_item_costs") continue;
+    for (const c of await tableColumns(t)) assert(!/bought|cost/.test(c), t);
+  }
+});

@@ -134,9 +134,17 @@ Future<void> _startup() async {
     licenseProvider: () =>
         LocalDatabase.getSetting(db, SyncGatewayBackend.licenseSettingKey),
     grantProvider: actorGrantStore.grantsForEntry,
+    userGrantProvider: () async {
+      final id = actorGrantStore.currentUserId;
+      return id == null ? null : actorGrantStore.grantFor(id);
+    },
   );
   final outbox = SqfliteSyncOutboxRepository(db);
-  final puller = CloudSyncPuller(backend: syncBackend, db: db);
+  final puller = CloudSyncPuller(
+    backend: syncBackend,
+    db: db,
+    currentUserId: () => actorGrantStore.currentUserId,
+  );
   final syncService = SyncService(
     outbox,
     syncBackend,

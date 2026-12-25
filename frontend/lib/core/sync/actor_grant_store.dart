@@ -143,8 +143,7 @@ class ActorGrantStore {
     }
 
     String? single(String objectKey, String field) => read(objectKey, field);
-    if (const {SyncEntities.bulkOrder, SyncEntities.bulkOrderTake, SyncEntities.bulkOrderPayment,
-      SyncEntities.bulkOrderReserve, SyncEntities.salePickup}.contains(entry.entityType)) {
+    if (SyncEntities.actorStamped.contains(entry.entityType)) {
       final id = payload['actor_id'];
       if (id is String && id.isNotEmpty) return {id};
       final key = SyncEntities.payloadKeys[entry.entityType];
@@ -193,8 +192,7 @@ class ActorGrantStore {
       return null;
     }
 
-    if (const {SyncEntities.bulkOrder, SyncEntities.bulkOrderTake, SyncEntities.bulkOrderPayment,
-      SyncEntities.bulkOrderReserve, SyncEntities.salePickup}.contains(entry.entityType)) {
+    if (SyncEntities.actorStamped.contains(entry.entityType)) {
       final id = payload['actor_id'];
       if (id is String && id.isNotEmpty) return id;
       final key = SyncEntities.payloadKeys[entry.entityType];

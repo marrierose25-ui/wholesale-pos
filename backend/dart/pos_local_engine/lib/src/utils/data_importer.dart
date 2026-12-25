@@ -573,6 +573,9 @@ class DataImporter {
       await txn.delete('bulk_customer_prices');
       await txn.delete('bulk_customers');
       await txn.delete('faktur_cities');
+      for (final table in LocalDatabase.salesmanTables.reversed) {
+        await txn.delete(table);
+      }
       await txn.delete('credit_repayments');
       await txn.delete('pos_customers');
       await txn.delete('shifts');
@@ -804,6 +807,12 @@ class DataImporter {
           'credit_repayments',
           Map<String, dynamic>.from(row as Map),
         );
+      }
+      // Salesman (v54). Optional: older backups carry none of its tables.
+      for (final table in LocalDatabase.salesmanTables) {
+        for (final row in (data[table] as List? ?? const [])) {
+          await txn.insert(table, Map<String, dynamic>.from(row as Map));
+        }
       }
       for (var row in fakturCities) {
         await txn.insert(

@@ -38,12 +38,18 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
   /// never stored in the outbox payload itself.
   final SyncGrantProvider? _grantProvider;
 
+  /// The signed-in person's grant, sent with a pull of
+  /// [ownerTables] only: those rows need an owner, not just a licence.
+  final Future<String?> Function()? _userGrantProvider;
+  static const ownerTables = {'salesman_item_costs'};
+
   final http.Client _client;
 
   SyncGatewayBackend({
     required String fnUrl,
     required this._licenseProvider,
     this._grantProvider,
+    this._userGrantProvider,
     http.Client? client,
   }) : _fnUrl = fnUrl.endsWith('/')
            ? fnUrl.substring(0, fnUrl.length - 1)
@@ -96,12 +102,14 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
     required bool isMobile,
     required Future<String?> Function() licenseProvider,
     SyncGrantProvider? grantProvider,
+    Future<String?> Function()? userGrantProvider,
   }) {
     if (gatewayUrl.isNotEmpty) {
       return SyncGatewayBackend(
         fnUrl: gatewayUrl,
         licenseProvider: licenseProvider,
         grantProvider: grantProvider,
+        userGrantProvider: userGrantProvider,
       );
     }
     final hasSecret = secretUrl.isNotEmpty && secretKey.isNotEmpty;
@@ -434,6 +442,9 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
       );
     }
 
+    final grant = (tables ?? const []).any(ownerTables.contains)
+        ? await _userGrantProvider?.call()
+        : null;
     final res = await _client
         .post(
           Uri.parse(_fnUrl),
@@ -443,6 +454,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
           },
           body: jsonEncode({
             'action': 'pull',
+            'actorGrant': ?grant,
             'license': license.trim(),
             'limit': limit,
             if (tables != null && tables.isNotEmpty) 'tables': tables,

@@ -69,6 +69,7 @@ import * as pickups from "./modules/pickups/pickup_actions.ts";
 import * as shopProfile from "./modules/settings/shop_profile_actions.ts";
 import * as users from "./modules/users/index.ts";
 import * as warehouse from "./modules/warehouse/index.ts";
+import * as salesman from "./modules/salesman/salesman_actions.ts";
 
 type Handler = (db: any, ctx: Ctx, body: any) => Promise<Response>;
 type PublicHandler = (db: any, body: any) => Promise<Response>;
@@ -150,6 +151,19 @@ export const ACTIONS: Record<string, Handler> = {
   save_faktur_city: bulkCustomers.saveFakturCity,
   delete_faktur_city: bulkCustomers.deleteFakturCity,
   move_bulk_customer: bulkCustomers.moveBulkCustomer,
+
+  // Salesman: loads sold outside the shop's own stock.
+  salesman_book: salesman.salesmanBook,
+  salesman_to_give: salesman.salesmanToGive,
+  create_salesman_sale: salesman.salesmanWrite("create_salesman_sale"),
+  give_salesman_sale: salesman.salesmanWrite("give_salesman_sale"),
+  save_salesman_item: salesman.salesmanWrite("save_salesman_item"),
+  adjust_salesman_item: salesman.salesmanWrite("adjust_salesman_item"),
+  edit_salesman_sale: salesman.salesmanWrite("edit_salesman_sale"),
+  release_salesman_sale: salesman.salesmanWrite("release_salesman_sale"),
+  pay_salesman_sale: salesman.salesmanWrite("pay_salesman_sale"),
+  cancel_salesman_sale: salesman.salesmanWrite("cancel_salesman_sale"),
+  archive_salesman_sale: salesman.salesmanWrite("archive_salesman_sale"),
 
   // F3 shop profile (owner-only save; read for every signed-in user)
   get_shop_profile: shopProfile.getShopProfile,

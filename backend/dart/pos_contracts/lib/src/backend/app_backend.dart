@@ -18,6 +18,7 @@ import '../repositories/bulk_order_repository.dart';
 import '../repositories/stock_operations_repository.dart';
 import '../repositories/shift_repository.dart';
 import '../repositories/user_repository.dart';
+import '../repositories/salesman_repository.dart';
 import '../repositories/workers_pay_repository.dart';
 
 /// The storage + platform seam every shell widget talks to instead of a raw
@@ -104,6 +105,9 @@ abstract class AppBackend {
   /// Round 4 H1: the workers' pay ledger. Null by default — a backend
   /// without the feature exposes no workers'-pay pill in Register.
   WorkersPayRepository? get workersPay => null;
+
+  /// Salesman (v54). Null by default: a backend without it shows no page.
+  SalesmanRepository? get salesman => null;
 
   /// Persists the opaque "stay signed in" session.
   SessionStore get session;

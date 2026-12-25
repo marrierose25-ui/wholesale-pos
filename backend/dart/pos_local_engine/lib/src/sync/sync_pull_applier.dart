@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 
+import '../repositories/sqflite_salesman_repository.dart';
 import '../repositories/sqflite_sale_repository.dart';
 import 'pending_owner_actions.dart';
 import 'stock_projection.dart';
@@ -108,6 +109,9 @@ class SyncApplyReport {
   final int bulkCustomers;
   final int fakturCities;
   final int shopProfile;
+
+  /// Rows of the Salesman tables.
+  final int salesman;
   final int skipped;
 
   /// Set when a child row's parent has not landed: the page committed only
@@ -147,6 +151,7 @@ class SyncApplyReport {
     this.fakturCities = 0,
     this.saleRevisions = 0,
     this.shopProfile = 0,
+    this.salesman = 0,
     this.skipped = 0,
     this.orphanStop,
   });
@@ -185,6 +190,7 @@ class SyncApplyReport {
       bulkCustomers +
       fakturCities +
       saleRevisions +
+      salesman +
       shopProfile;
 
   SyncApplyReport operator +(SyncApplyReport other) => SyncApplyReport(
@@ -221,6 +227,7 @@ class SyncApplyReport {
     fakturCities: fakturCities + other.fakturCities,
     saleRevisions: saleRevisions + other.saleRevisions,
     shopProfile: shopProfile + other.shopProfile,
+    salesman: salesman + other.salesman,
     skipped: skipped + other.skipped,
   );
 
@@ -354,6 +361,7 @@ class SyncPullApplier {
         bulkCustomers = 0,
         fakturCities = 0,
         saleRevisions = 0,
+        salesman = 0,
         shopProfile = 0,
         skipped = 0;
 
@@ -491,6 +499,9 @@ class SyncPullApplier {
         txn,
         page.changes['shop_profile'] ?? const [],
       );
+      for (final table in _salesmanEntities.keys) {
+        salesman += await _applySalesman(txn, table, page.changes[table]);
+      }
       // Stock operations land before their movements: a movement's
       // operation_id foreign-keys stock_operations, and a POSTED echo is
       // what tells this device its own queued op reached the cloud.
@@ -602,6 +613,7 @@ class SyncPullApplier {
       fakturCities: fakturCities,
       saleRevisions: saleRevisions,
       shopProfile: shopProfile,
+      salesman: salesman,
       productCategories: productCategories,
       skipped: skipped,
       orphanStop: _orphanStop,
@@ -1429,6 +1441,81 @@ class SyncPullApplier {
           whereArgs: [id],
         );
       });
+      count++;
+    }
+    return count;
+  }
+
+  /// Salesman tables, parents first, with the outbox entity of each.
+  static const _salesmanEntities = {
+    'salesman_items': SyncEntities.salesmanItem,
+    'salesman_item_costs': SyncEntities.salesmanItemCost,
+    'salesman_customers': SyncEntities.salesmanCustomer,
+    'salesman_sales': SyncEntities.salesmanSale,
+    'salesman_payments': SyncEntities.salesmanPayment,
+    'salesman_adjustments': SyncEntities.salesmanAdjustment,
+  };
+
+  /// The server's copy wins unless this device still has a change of the row
+  /// to send, or holds a newer one. The S-number and the batch name are given
+  /// by the server, so an equally old copy replaces the local one too.
+  Future<int> _applySalesman(
+    Transaction txn,
+    String table,
+    List<Map<String, dynamic>>? rows,
+  ) async {
+    if (rows == null || rows.isEmpty) return 0;
+    final columns = [
+      for (final c in await txn.rawQuery('PRAGMA table_info($table)'))
+        c['name'] as String,
+    ];
+    var count = 0;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      final id = _str(row['id']);
+      if (id == null) continue;
+      // The row's customer_id is the shop; the buyer travels beside it.
+      final values = {
+        for (final c in columns)
+          c: c == 'customer_id'
+              ? row['salesman_customer_id']
+              : c.endsWith('_at')
+              ? _localIso(row[c])
+              : row[c],
+      };
+      // A refused change must not keep the server's answer away, so only a
+      // change that is still on its way counts here.
+      final waiting = await txn.query(
+        'sync_outbox',
+        columns: const ['id'],
+        where:
+            'entity_type = ? AND entity_id = ? AND synced_at IS NULL '
+            "AND COALESCE(status, '') <> 'quarantined'",
+        whereArgs: [_salesmanEntities[table], id],
+        limit: 1,
+      );
+      if (waiting.isNotEmpty) continue;
+      final local = await txn.query(table, where: 'id = ?', whereArgs: [id]);
+      if (local.isEmpty) {
+        final itemId = values['item_id'], saleId = values['sale_id'];
+        final buyerId = values['customer_id'];
+        if ((itemId != null &&
+                !await _exists(txn, 'salesman_items', '$itemId')) ||
+            (saleId != null &&
+                !await _exists(txn, 'salesman_sales', '$saleId')) ||
+            (buyerId != null &&
+                !await _exists(txn, 'salesman_customers', '$buyerId'))) {
+          _noteOrphan(table, i, row);
+          break;
+        }
+        await txn.insert(table, values);
+      } else {
+        if (!_outdated(local.single['updated_at'], values['updated_at'])) {
+          continue;
+        }
+        if (columns.every((c) => local.single[c] == values[c])) continue;
+        await txn.update(table, values, where: 'id = ?', whereArgs: [id]);
+      }
       count++;
     }
     return count;
@@ -4413,6 +4500,10 @@ class CloudSyncPuller {
     // PURCHASE_RECEIPT movements always find operation headers and stock.
     'direct_purchases',
     'direct_purchase_lines',
+    // Round 4: edits of a purchase and the workers' pay ledger. Both were
+    // served and applied but never asked for until Round 7.
+    'purchase_revisions',
+    'workers_pay_entries',
     'stock_movements',
     'inventory_sync_conflicts',
     'inventory_stock_adjustments',
@@ -4422,6 +4513,12 @@ class CloudSyncPuller {
     'credit_repayments',
     'void_requests',
     'shop_profile',
+    // The bought prices are not in this list: see [pullNow].
+    'salesman_items',
+    'salesman_customers',
+    'salesman_sales',
+    'salesman_payments',
+    'salesman_adjustments',
   ];
 
   /// Prefix of the settings key holding one table's last committed cursor.
@@ -4439,7 +4536,15 @@ class CloudSyncPuller {
   final SyncBackend backend;
   final Database db;
 
-  const CloudSyncPuller({required this.backend, required this.db});
+  /// Who is signed in. Only an owner's device keeps the Salesman bought
+  /// prices; the server checks that person's grant again.
+  final String? Function()? currentUserId;
+
+  const CloudSyncPuller({
+    required this.backend,
+    required this.db,
+    this.currentUserId,
+  });
 
   static String cursorKeyFor(String table) => '$cursorSettingKey.$table';
 
@@ -4461,9 +4566,30 @@ class CloudSyncPuller {
     for (final table in tableOrder) {
       final (report, complete) = await _pullTable(table, pageSize);
       total = total + report;
-      if (!complete) break;
+      if (!complete) return total;
     }
-    return total;
+    return total + await _syncSalesmanCosts(pageSize);
+  }
+
+  Future<SyncApplyReport> _syncSalesmanCosts(int pageSize) async {
+    const table = 'salesman_item_costs';
+    final userId = currentUserId?.call();
+    if (userId == null) return SyncApplyReport.empty;
+    final owner = await db.query(
+      'users',
+      columns: const ['id'],
+      where: "id = ? AND role = 'OWNER' AND is_active = 1",
+      whereArgs: [userId],
+    );
+    if (owner.isNotEmpty) return (await _pullTable(table, pageSize)).$1;
+    if (await SqfliteSalesmanRepository(db).forgetCosts() > 0) {
+      await db.delete(
+        'settings',
+        where: 'key = ?',
+        whereArgs: [cursorKeyFor(table)],
+      );
+    }
+    return SyncApplyReport.empty;
   }
 
   /// Returns `(applied, exhaustedTheTable)`. `false` means the table still had

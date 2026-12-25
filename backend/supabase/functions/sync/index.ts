@@ -104,7 +104,7 @@ const PUBLIC_KEY_HEX = requireEnv("SYNC_LICENSE_PUBLIC_KEY", 64);
 // main module, so the export changes nothing in production.
 export const PULL_TABLES: Record<
   string,
-  { from: string; select: string; keys?: string[] }
+  { from: string; select: string; keys?: string[]; ownerOnly?: boolean }
 > = {
   users: {
     from: "pos_users",
@@ -219,6 +219,18 @@ export const PULL_TABLES: Record<
   // as plain rows like pos_customers.
   bulk_customers: { from: "bulk_customers", select: "*" },
   faktur_cities: { from: "faktur_cities", select: "*" },
+  // Salesman. The bought price is the owner's secret: a licence alone never
+  // gets it, only a device where an owner is signed in (see pull).
+  salesman_item_costs: {
+    from: "salesman_item_costs",
+    select: "id, bought_price_minor_units, updated_by, updated_at, received_at",
+    ownerOnly: true,
+  },
+  salesman_items: { from: "salesman_items", select: "*" },
+  salesman_customers: { from: "salesman_customers", select: "*" },
+  salesman_sales: { from: "salesman_sales", select: "*" },
+  salesman_payments: { from: "salesman_payments", select: "*" },
+  salesman_adjustments: { from: "salesman_adjustments", select: "*" },
 };
 const TABLES = Object.keys(PULL_TABLES);
 
@@ -306,6 +318,12 @@ const ENTITY_ALIAS: Record<string, string> = {
   bulkOrderPayments: "bulk_order_payment",
   shop_profile: "shop_profile",
   shopProfile: "shop_profile",
+  salesman_item: "salesman_item",
+  salesman_item_cost: "salesman_item_cost",
+  salesman_customer: "salesman_customer",
+  salesman_sale: "salesman_sale",
+  salesman_payment: "salesman_payment",
+  salesman_adjustment: "salesman_adjustment",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is
@@ -362,6 +380,11 @@ const MUTABLE_ENTITIES = new Set([
   "bulk_customer_price",
   // Round 5 C3: faktur cities are renamed in place.
   "faktur_city",
+  // Salesman: loads, their bought price and the steps of a sale change after
+  // creation. Payments, corrections and customers are written once.
+  "salesman_item",
+  "salesman_item_cost",
+  "salesman_sale",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).
@@ -952,6 +975,24 @@ async function recover(
   return json({ ok: true, results });
 }
 
+// True when the presented actor grant is live on this device and names an
+// owner of this shop. Anything else reads as "no": the page is just empty.
+async function isOwnerGrant(
+  db: any,
+  auth: { customerId: string; fingerprint: string },
+  rawGrant: unknown,
+): Promise<boolean> {
+  const grant = String(rawGrant ?? "").trim();
+  if (!grant || grant.length > MAX_GRANT_LENGTH) return false;
+  const { data, error } = await db.rpc("pos_resolve_actor_grant", {
+    p_customer: auth.customerId,
+    p_grant_hash: await sha256Hex(grant),
+    p_device_fingerprint: auth.fingerprint,
+  });
+  if (error) throw new Error(`owner grant: ${error.message}`);
+  return data?.[0]?.role === "OWNER";
+}
+
 // ---------------------------------------------------------------------------
 // Action: pull — delta feed so every device of a shop sees the same ledger.
 // Clients page ONE table at a time (a keyset cursor is only ordered within a
@@ -1053,6 +1094,10 @@ async function pull(
   for (const t of wanted) {
     const spec = PULL_TABLES[t];
     const keys = spec.keys ?? ["id"];
+    if (spec.ownerOnly && !await isOwnerGrant(db, auth, body.actorGrant)) {
+      changes[t] = [];
+      continue;
+    }
     let q = db.from(spec.from).select(spec.select).eq(
       "customer_id",
       auth.customerId,

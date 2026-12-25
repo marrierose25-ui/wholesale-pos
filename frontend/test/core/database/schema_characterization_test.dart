@@ -47,7 +47,7 @@ void main() {
       );
 
       final tables = (fresh['tables'] as Map).keys.toSet();
-      expect(tables, hasLength(48)); // Round 5: C3 (faktur_cities)
+      expect(tables, hasLength(54)); // Salesman: six tables
       expect(
         tables,
         containsAll([
@@ -72,6 +72,7 @@ void main() {
           'bulk_customers',
           'bulk_customer_prices',
           'faktur_cities',
+          ...LocalDatabase.salesmanTables,
           'pos_customers',
           'shop_profile',
           'credit_repayments',

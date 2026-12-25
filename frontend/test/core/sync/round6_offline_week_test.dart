@@ -16,7 +16,7 @@ import 'package:wholesale_pos_app/core/sync/actor_grant_store.dart';
 void main() {
   const owner = 'owner-1';
   const seller = 'seller-1'; // pos, bulk_orders, bulk_orders_take, purchased
-  const helper = 'helper-1'; // pickups only
+  const helper = 'helper-1'; // pickups, warehouse
   int br(int birr) => birr * 100;
 
   test('an offline week ends with these numbers', () async {
@@ -40,9 +40,9 @@ void main() {
         seller,
         'sara',
         'CASHIER',
-        '["pos","bulk_orders","bulk_orders_take","inventory","purchased","picklist"]',
+        '["pos","bulk_orders","bulk_orders_take","inventory","purchased","picklist","salesman"]',
       ),
-      (helper, 'abel', 'CASHIER', '["pickups"]'),
+      (helper, 'abel', 'CASHIER', '["pickups","warehouse"]'),
     ]) {
       await db.insert('users', {
         'id': id,
@@ -366,6 +366,42 @@ void main() {
     await faktur('fd', 10, seller);
     await workers.payWorkers(amountMinor: br(300), userId: owner);
 
+    // Salesman: sold by the seller, released by the owner, given by the
+    // helper, paid; a second sale is cancelled. It changes no other number.
+    final salesman = SqfliteSalesmanRepository(db);
+    final load = await salesman.saveItem(
+      name: 'Sosi',
+      unit: 'carton',
+      boughtPriceMinorUnits: br(900),
+      sellingPriceMinorUnits: br(1000),
+      quantityMilliunits: 400000,
+      userId: owner,
+    );
+    await salesman.adjustItem(
+      itemId: load,
+      deltaMilliunits: -20000,
+      reason: 'megazen',
+      userId: owner,
+    );
+    Future<String> sellLoad(int qty) => salesman.saveSale(
+      itemId: load,
+      customerName: 'Omer',
+      quantityMilliunits: qty * 1000,
+      unitPriceMinorUnits: br(1000),
+      userId: seller,
+    );
+    final sold = await sellLoad(50);
+    await salesman.release(sold, userId: owner);
+    await salesman.give(sold, userId: helper);
+    await salesman.pay(
+      sold,
+      cashMinor: br(20000),
+      bankMinor: br(30000),
+      userId: owner,
+    );
+    await salesman.archive(sold, userId: owner);
+    await salesman.cancel(await sellLoad(10), userId: owner);
+
     final now = DateTime.now();
     final register = await shifts.getRegisterDay(
       DateTime(now.year, now.month, now.day),
@@ -411,7 +447,24 @@ void main() {
       'avg_cost': {
         for (final r in await db.query('products')) r['id']: r['avg_cost_mm'],
       },
+      'salesman': await () async {
+        final book = await salesman.book(userId: owner);
+        return {
+          'left': book.all.leftMilliunits,
+          'profit': book.all.profitMinor,
+          'cash': book.received('CASH'),
+          'bank': book.received('BANK'),
+          'done': book.sales.where((s) => s.archivedAt != null).length,
+        };
+      }(),
     };
+    expect(expected['salesman'], {
+      'left': 330000,
+      'profit': br(5000),
+      'cash': br(20000),
+      'bank': br(30000),
+      'done': 1,
+    });
 
     final entries = await SqfliteSyncOutboxRepository(db).pending();
     // Every kind of record this round's sync file handles. credit_repayment

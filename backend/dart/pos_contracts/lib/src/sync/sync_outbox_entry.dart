@@ -124,6 +124,30 @@ abstract final class SyncEntities {
   static const String bulkCustomerPrice = 'bulk_customer_price';
   static const String fakturCity = 'faktur_city';
 
+  /// Salesman (v54). Items, bought prices and sales are edited in place;
+  /// customers, payments and adjustments are written once.
+  static const String salesmanItem = 'salesman_item';
+  static const String salesmanItemCost = 'salesman_item_cost';
+  static const String salesmanCustomer = 'salesman_customer';
+  static const String salesmanSale = 'salesman_sale';
+  static const String salesmanPayment = 'salesman_payment';
+  static const String salesmanAdjustment = 'salesman_adjustment';
+
+  /// Entities whose payload names its writer in `actor_id`.
+  static const Set<String> actorStamped = {
+    bulkOrder,
+    bulkOrderTake,
+    bulkOrderPayment,
+    bulkOrderReserve,
+    salePickup,
+    salesmanItem,
+    salesmanItemCost,
+    salesmanCustomer,
+    salesmanSale,
+    salesmanPayment,
+    salesmanAdjustment,
+  };
+
   /// F2 bulk orders. The order itself is mutable (owner edits, check,
   /// release, cancel re-stage newest-wins); takes and payments are
   /// append-only ledger rows like [salePickup].
@@ -171,6 +195,9 @@ abstract final class SyncEntities {
     bulkCustomer,
     bulkCustomerPrice,
     fakturCity,
+    salesmanItem,
+    salesmanItemCost,
+    salesmanSale,
     // The owner edits the shop header in place; newest payload wins.
     shopProfile,
   };
@@ -209,6 +236,12 @@ abstract final class SyncEntities {
     bulkCustomer: 'bulk_customer',
     bulkCustomerPrice: 'bulk_customer_price',
     fakturCity: 'faktur_city',
+    salesmanItem: 'salesman_item',
+    salesmanItemCost: 'salesman_item_cost',
+    salesmanCustomer: 'salesman_customer',
+    salesmanSale: 'salesman_sale',
+    salesmanPayment: 'salesman_payment',
+    salesmanAdjustment: 'salesman_adjustment',
   };
 }
 

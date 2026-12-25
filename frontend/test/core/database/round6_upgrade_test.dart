@@ -87,7 +87,7 @@ void main() {
     await old.execute('COMMIT');
     await old.close();
     final db = await LocalDatabase.openAt(path);
-    expect(await db.getVersion(), 53);
+    expect(await db.getVersion(), LocalDatabase.schemaVersion);
     expect(
       (await db.query('products')).single['selling_price_minor_units'],
       100,

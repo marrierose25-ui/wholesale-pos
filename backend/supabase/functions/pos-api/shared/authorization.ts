@@ -23,6 +23,8 @@ const FEATURE_KEYS = new Set([
   // F2 bulk orders: entry/edit vs the worker take tick.
   "bulk_orders",
   "bulk_orders_take",
+  // Loads sold outside the shop's own stock.
+  "salesman",
 ]);
 
 // Permanently owner-only: a feature tick NEVER grants these. Money-integrity
@@ -79,6 +81,14 @@ const OWNER_ONLY = new Set([
   // R3-B: only the owner decides cash-movement void requests.
   "approve_cash_void",
   "reject_cash_void",
+  // Salesman: a seller only adds sales; the SQL repeats every check.
+  "save_salesman_item",
+  "adjust_salesman_item",
+  "edit_salesman_sale",
+  "release_salesman_sale",
+  "pay_salesman_sale",
+  "cancel_salesman_sale",
+  "archive_salesman_sale",
 ]);
 
 // The cost_profit reports need BOTH ticks, which no OTHER entry can express:
@@ -237,6 +247,11 @@ const ACTION_FEATURES: Record<string, string[]> = {
   purchase_void_check: ["inventory"],
   request_purchase_void: ["inventory"],
   list_purchase_revisions: ["inventory", "purchased"],
+  // Salesman: the book carries bought prices for an owner only (SQL).
+  salesman_book: ["salesman"],
+  create_salesman_sale: ["salesman"],
+  salesman_to_give: ["warehouse", "warehouse_fill", "bulk_orders_take"],
+  give_salesman_sale: ["warehouse", "warehouse_fill", "bulk_orders_take"],
 };
 
 async function checkAuthorization(

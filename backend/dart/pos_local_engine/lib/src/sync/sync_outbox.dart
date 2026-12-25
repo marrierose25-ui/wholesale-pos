@@ -57,6 +57,20 @@ class SyncOutbox {
     SyncEntities.bulkCustomerPrice: _LedgerOwner('bulk_customer_prices', [
       'updated_by',
     ]),
+    SyncEntities.salesmanItem: _LedgerOwner('salesman_items', ['created_by']),
+    SyncEntities.salesmanItemCost: _LedgerOwner('salesman_item_costs', [
+      'updated_by',
+    ]),
+    SyncEntities.salesmanCustomer: _LedgerOwner('salesman_customers', [
+      'created_by',
+    ]),
+    SyncEntities.salesmanSale: _LedgerOwner('salesman_sales', ['created_by']),
+    SyncEntities.salesmanPayment: _LedgerOwner('salesman_payments', [
+      'created_by',
+    ]),
+    SyncEntities.salesmanAdjustment: _LedgerOwner('salesman_adjustments', [
+      'created_by',
+    ]),
   };
 
   /// True when this row was written by an account flagged `is_demo`.
