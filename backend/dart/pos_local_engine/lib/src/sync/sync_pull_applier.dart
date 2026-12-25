@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
 import '../repositories/sqflite_sale_repository.dart';
+import 'pending_owner_actions.dart';
 import 'stock_projection.dart';
 
 /// Where a page stopped because a child row's parent has not landed yet.
@@ -459,10 +460,6 @@ class SyncPullApplier {
       bulkCustomers += await _applyBulkCustomers(
         txn,
         page.changes['bulk_customers'] ?? const [],
-      );
-      bulkCustomers += await _applyBulkCustomerPrices(
-        txn,
-        page.changes['bulk_customer_prices'] ?? const [],
       );
       // F2 bulk orders land with the other sale children: orders and lines
       // upsert newest-wins, takes and payments append. A pulled take never
@@ -1425,7 +1422,12 @@ class SyncPullApplier {
         continue;
       }
       await _safely(txn, () async {
-        await txn.update('faktur_cities', values, where: 'id = ?', whereArgs: [id]);
+        await txn.update(
+          'faktur_cities',
+          values,
+          where: 'id = ?',
+          whereArgs: [id],
+        );
       });
       count++;
     }
@@ -1498,73 +1500,6 @@ class SyncPullApplier {
     return count;
   }
 
-  /// Round 4 I1: fixed customer prices, same newest-wins upsert.
-  Future<int> _applyBulkCustomerPrices(
-    Transaction txn,
-    List<Map<String, dynamic>> rows,
-  ) async {
-    if (rows.isEmpty) return 0;
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'bulk_customer_prices'",
-    );
-    if (tables.isEmpty) return 0;
-    var count = 0;
-    for (final row in rows) {
-      final id = _str(row['id']);
-      final customerId = _str(row['customer_id']);
-      final productId = _str(row['product_id']);
-      final updatedBy = _str(row['updated_by']);
-      if (id == null ||
-          id.isEmpty ||
-          customerId == null ||
-          productId == null ||
-          updatedBy == null) {
-        continue;
-      }
-      final values = <String, Object?>{
-        'id': id,
-        'customer_id': customerId,
-        'product_id': productId,
-        'price_minor_units': (row['price_minor_units'] as num?)?.toInt() ?? 0,
-        'updated_by': updatedBy,
-        'created_at': _localIso(row['created_at']) ?? _nowIso(),
-        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
-        'deleted_at': _localIso(row['deleted_at']),
-      };
-      if (!await _exists(txn, 'bulk_customer_prices', id)) {
-        if (await _hasPending(txn, 'bulk_customer_price', id)) continue;
-        await _safely(txn, () async {
-          await txn.insert('bulk_customer_prices', values);
-        });
-        count++;
-        continue;
-      }
-      if (await _hasPending(txn, 'bulk_customer_price', id)) continue;
-      final local = await txn.query(
-        'bulk_customer_prices',
-        columns: const ['updated_at'],
-        where: 'id = ?',
-        whereArgs: [id],
-        limit: 1,
-      );
-      if (local.isEmpty ||
-          !_outdated(local.first['updated_at'], values['updated_at'])) {
-        continue;
-      }
-      await _safely(txn, () async {
-        await txn.update(
-          'bulk_customer_prices',
-          values,
-          where: 'id = ?',
-          whereArgs: [id],
-        );
-      });
-      count++;
-    }
-    return count;
-  }
-
   /// F2 bulk orders are mutable master data: the server row wins when it is
   /// newer, gated by [_hasPending] on the order entity so an un-acked local
   /// edit is never clobbered. `order_no` and `unit_cost_mm` come from the
@@ -1613,6 +1548,14 @@ class SyncPullApplier {
         'paid_step_by': _str(row['paid_step_by']),
         'cancelled_at': _localIso(row['cancelled_at']),
         'cancelled_by': _str(row['cancelled_by']),
+        'front_balance_minor_units': _int(row['front_balance_minor_units']),
+        'discount_on': row['discount_on'] == true || row['discount_on'] == 1
+            ? 1
+            : 0,
+        'archived_at': _localIso(row['archived_at']),
+        'archived_by': _str(row['archived_by']),
+        'rest_moved_at': _localIso(row['rest_moved_at']),
+        'rest_moved_by': _str(row['rest_moved_by']),
       };
       if (!await _exists(txn, 'bulk_orders', id)) {
         count += await _insert(txn, 'bulk_orders', values);
@@ -2006,7 +1949,10 @@ class SyncPullApplier {
       // applying it again would double the adjustment.
       await _safely(txn, () async {
         await _rewriteSaleFromRevision(
-          txn, saleId, _jsonText(row['after_json']) ?? '{}', revisionNo,
+          txn,
+          saleId,
+          _jsonText(row['after_json']) ?? '{}',
+          revisionNo,
           _localIso(row['edited_at']) ?? _nowIso(),
         );
       });
@@ -2068,8 +2014,7 @@ class SyncPullApplier {
     for (final entry in lines) {
       if (entry is! Map) continue;
       final item = Map<String, dynamic>.from(entry);
-      if (_str(item['id']) == null ||
-          (_str(item['id']) ?? '').isEmpty) {
+      if (_str(item['id']) == null || (_str(item['id']) ?? '').isEmpty) {
         continue;
       }
       final values = {
@@ -2081,10 +2026,10 @@ class SyncPullApplier {
         'unit_price_snapshot_minor_units':
             _int(item['unit_price_snapshot_minor_units']) ?? 0,
         'quantity_text': _str(item['quantity_text']) ?? '0',
-        'billing_quantity_milliunits':
-            _int(item['billing_quantity_milliunits']),
-        'unit_factor_milliunits':
-            _int(item['unit_factor_milliunits']) ?? 1000,
+        'billing_quantity_milliunits': _int(
+          item['billing_quantity_milliunits'],
+        ),
+        'unit_factor_milliunits': _int(item['unit_factor_milliunits']) ?? 1000,
         'line_discount_minor_units':
             _int(item['line_discount_minor_units']) ?? 0,
         'line_total_minor_units': _int(item['line_total_minor_units']) ?? 0,
@@ -2146,7 +2091,8 @@ class SyncPullApplier {
         : 'CASH';
 
     final subtotal = _int(totals['subtotal']) ?? 0;
-    final total = _int(totals['total']) ?? (subtotal - (_int(totals['discount']) ?? 0));
+    final total =
+        _int(totals['total']) ?? (subtotal - (_int(totals['discount']) ?? 0));
     await txn.update(
       'sales',
       {
@@ -2332,6 +2278,9 @@ class SyncPullApplier {
         'category': _str(row['category']),
         'unit': _str(row['unit']) ?? '',
         'selling_price_minor_units': _int(row['selling_price_minor_units']),
+        'discount_price_minor_units': _nullableInt(
+          row['discount_price_minor_units'],
+        ),
         'bought_price_minor_units': _int(row['bought_price_minor_units']),
         'workers_price_minor_units': _int(row['workers_price_minor_units']),
         // Server-authoritative derived cost: written on insert and on
@@ -2445,7 +2394,6 @@ class SyncPullApplier {
     }
     return count;
   }
-
 
   // Warehouse Picklists: mutable master-style rows, applied newest-wins, exactly
   // like saved names and money persons. A picklist header and its items are
@@ -3065,6 +3013,24 @@ class SyncPullApplier {
           _localIso(row['created_at']) ?? purchasedAt,
         ],
       );
+      if (!await _hasPending(txn, 'direct_purchase', id) &&
+          !await _hasPendingPurchaseVoid(txn, id)) {
+        await txn.update(
+          'direct_purchases',
+          {
+            'status': _str(row['status']) ?? 'POSTED',
+            'void_status': _str(row['void_status']),
+            'void_request_id': _str(row['void_request_id']),
+            'void_reason': _str(row['void_reason']),
+            'void_requested_by': _str(row['void_requested_by']),
+            'void_requested_at': _localIso(row['void_requested_at']),
+            'void_decided_by': _str(row['void_decided_by']),
+            'void_decided_at': _localIso(row['void_decided_at']),
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
       // Round 4 G1: an edited purchase pulls its replacement wholesale.
       // When the pulled header's edit_count is greater than the local one,
       // another device's edit landed: drop the local lines (their ids are
@@ -3218,6 +3184,32 @@ class SyncPullApplier {
   /// Round 4 H1: the append-only workers' pay ledger. INSERT OR IGNORE by
   /// id; the deterministic entry ids mean the device row and its server
   /// copy are the same row, so a replay never double-counts.
+  /// True while this device's own void request or owner decision on the
+  /// purchase has not reached the server: the pulled row is still the old one.
+  Future<bool> _hasPendingPurchaseVoid(Transaction txn, String id) async {
+    final rows = await txn.query(
+      'direct_purchases',
+      columns: const ['void_request_id'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    final requestId = rows.firstOrNull?['void_request_id'] as String?;
+    if (requestId != null &&
+        await _hasPending(txn, SyncEntities.purchaseVoidRequest, requestId)) {
+      return true;
+    }
+    try {
+      return (await PendingOwnerActions.load(txn)).any(
+        (a) =>
+            PendingOwnerActions.purchaseKinds.contains(a.kind) &&
+            (a.targetId == id || a.targetId == requestId),
+      );
+    } on PendingOwnerActionsCorrupt {
+      return true;
+    }
+  }
+
   Future<int> _applyWorkersPayEntries(
     Transaction txn,
     List<Map<String, dynamic>> rows,
@@ -4417,7 +4409,6 @@ class CloudSyncPuller {
     'bulk_order_payments',
     'faktur_cities',
     'bulk_customers',
-    'bulk_customer_prices',
     // Posted procurement documents land before stock_movements so their
     // PURCHASE_RECEIPT movements always find operation headers and stock.
     'direct_purchases',

@@ -131,7 +131,7 @@ Future<PosCustomer?> _createPosCustomer(
   final created = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      title: const Text('New credit customer'),
+      title: const Text('New customer'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

@@ -99,7 +99,7 @@ Future<pw.Document> buildDayReportPrint({
           MapEntry('Total sales', MoneyUtils.formatBr(salesTotal)),
           MapEntry('Cash', MoneyUtils.formatBr(r.cashSales)),
           MapEntry('Bank', MoneyUtils.formatBr(r.bankSales)),
-          MapEntry('Credit', MoneyUtils.formatBr(creditTotal)),
+          MapEntry('Loan', MoneyUtils.formatBr(creditTotal)),
         ],
         boldTotals: const {'Total sales'},
       ),

@@ -951,11 +951,11 @@ counter with TTL). This is a real decision for scale, not a bug.
 * `pos_create_sale` gains a 13th argument `p_credit_customer_id`
   (defaulted): when present it stamps `sales.credit_customer_id`, which
   is what puts the loan portion on the customer's account.
-* pos-api credit actions (`list_credit_customers`,
-  `list_credit_customer_credits`, `credit_customer_balance`,
-  `save_credit_customer`, `delete_credit_customer`,
-  `list_credit_repayments`, `record_credit_repayment`) are gated on the
-  `pos` feature — the same tick as the loan sales that create the debt.
+* pos-api credit actions (`list_credit_customers`, `save_credit_customer`,
+  `delete_credit_customer`) are gated on the `pos` feature — the same tick as
+  the POS sales that use the customer directory. The removed credit-tracking
+  actions (`list_credit_customer_credits`, `credit_customer_balance`,
+  `list_credit_repayments`, `record_credit_repayment`) are no longer exposed.
   `insert_sale` forwards `sale.customer_id` as `p_credit_customer_id`.
 * Pull order: `pos_customers` before `sales`, `credit_repayments` after
   `cash_movements`; the applier stops the page at a repayment whose
@@ -974,10 +974,12 @@ counter with TTL). This is a real decision for scale, not a bug.
   branch applies only when the incoming `updated_at` is strictly newer than
   the stored one (a tie keeps the stored row), and requires the resolved
   actor to hold `pos`.
-* **Removing a customer is an owner act and needs a settled balance.** Both
+* **Removing a customer is an owner act; an open faktur blocks it.** Both
   the pos-api action (`OWNER_ONLY`) and the sync branch refuse a tombstone
-  from a non-owner or while `pos_credit_customer_balances` is non-zero, so a
-  debtor can never be hidden from the receivables list.
+  from a non-owner or while the customer still has a faktur that is not
+  archived and not cancelled. A loan never blocks deletion. The fixed
+  customers `walk-in` (Berari) and `giveaway` (Home/Giveaway) can never be
+  deleted or renamed, and an older device's name for them is ignored.
 * **A MIXED sale needs its allocations.** `pos_create_sale` refuses a MIXED
   header with no `sale_payments` rows and a LOAN part with no live credit
   customer.
@@ -1035,7 +1037,8 @@ counter with TTL). This is a real decision for scale, not a bug.
   `CollectLaterMath` and the Task 2.1 discount allocation. The tenant comes
   from the verified caller (pos-api passes it after JWT verification),
   EXECUTE is revoked from PUBLIC/anon/authenticated, `pickups` feature is
-  checked inside record/list, and cancel/swap additionally require OWNER.
+  checked inside record/list, and cancel requires `pickups` while swap
+  additionally requires OWNER.
   pos-api's pickup actions are thin RPC wrappers — no money math in JS.
 * **Quantities are smallest-unit milliunits everywhere.** The API contract,
   `sale_pickups.quantity_milliunits`, `pos_list_waiting_pickups` output and
@@ -1201,3 +1204,41 @@ counter with TTL). This is a real decision for scale, not a bug.
   (`void-edit:<sale id>:...`) for what the edits moved.
 
 This replaces the Phase 5 and Round 3 text above where they differ.
+
+## Round 6 faktur sync
+
+Faktur rows carry front balance, discount, archive and rest-moved fields.
+Each payment belongs to one faktur. Front balance never contributes to revenue,
+cost or profit. The discount is per biggest unit and falls back to the normal
+price when absent.
+
+Faktur, take, payment, reserve and pickup outbox entries carry the writer's
+actor ID to select the stored grant. The server resolves the grant to the
+actor. A batch ends before the same entity is sent with a different writer.
+Sync accepts historical payments and LATER quantities against the final
+faktur state while retaining refund and permission checks.
+
+* **`purchase_void_request` (append-only):** one entry when a void is asked for
+  and one when the owner decides (`PENDING`, `APPROVED`, `REJECTED`). The server
+  moves the stock back itself through `pos_purchase_void_core`; other devices
+  learn it from the pulled `direct_purchases` columns and stock movements.
+* **Pulled columns:** `pos_products.discount_price_minor_units`, the new
+  `bulk_orders` columns and the `direct_purchases` void columns. A key that is
+  missing in an older device's payload changes nothing; an explicit null clears.
+* **`bulk_customer_prices` is no longer pulled** and the app writes no new rows. Fixed prices per
+  customer were replaced by the product's discount price.
+* **Cash on a faktur:** a tablet's shift id does not exist on the server, so cash
+  payments and refunds of a faktur, and a ቀሪ እቃ cash refund, are booked on the
+  shop's open server shift (`pos_ensure_shift`).
+* **Waiting for the sale:** `sale_edit`, `void_request` and `sale_pickup` are
+  deferred, not refused, while their sale has not arrived yet.
+* **`sale_edit` snapshots:** `before_json` / `after_json` may arrive as text or
+  as JSON; the server reads both.
+* **Order in the outbox:** a cancelled or edited faktur is queued before its
+  refund.
+* **Home/Giveaway:** a sale to `giveaway` must have price 0, no payment and a
+  reason; a zero price for any other customer, a loan or a faktur for it is
+  refused.
+
+Known limit: a purchase order that is fully received before its first push is
+refused by the server. No screen creates purchase orders any more.

@@ -846,6 +846,7 @@ class EditorBottomBar extends StatelessWidget {
 /// Shared dialog chrome for every round-3 dialog: title (+ badge), body,
 /// hairline, right-aligned buttons.
 class KitDialog extends StatelessWidget {
+  final double maxWidth;
   final String title;
   final Widget? badge;
   final List<Widget> body;
@@ -855,6 +856,7 @@ class KitDialog extends StatelessWidget {
     super.key,
     required this.title,
     this.badge,
+    this.maxWidth = 400,
     required this.body,
     required this.actions,
   });
@@ -865,7 +867,7 @@ class KitDialog extends StatelessWidget {
       backgroundColor: AppDesign.card,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 400),
+        constraints: BoxConstraints(maxWidth: maxWidth),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

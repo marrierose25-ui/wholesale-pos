@@ -4,6 +4,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
+import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
@@ -14,6 +15,9 @@ class _FakeBulk implements BulkOrderRepository {
   List<BulkCustomer> customers = [];
   List<FakturCity> cities = [];
   final moved = <String>[];
+
+  @override
+  Future<BulkOrder> get(String id) async => orders.firstWhere((o) => o.id == id);
 
   @override
   Future<List<BulkOrder>> list({String? status, String? search}) async =>
@@ -88,25 +92,6 @@ BulkOrder _faktur(
   ],
 );
 
-BulkOrderPayment _pay(
-  String id,
-  String orderId,
-  int amount, {
-  required int day,
-  String kind = 'PAYMENT',
-}) => BulkOrderPayment(
-  id: id,
-  orderId: orderId,
-  kind: kind,
-  method: 'CASH',
-  amountMinorUnits: amount,
-  itemsPartMinorUnits: amount,
-  workersPartMinorUnits: 0,
-  groupId: 'group-$id',
-  createdBy: 'owner-1',
-  createdAt: _day(day, 10),
-);
-
 PosCustomer _customer(String id, String name) =>
     PosCustomer(id: id, name: name, createdAt: _day(1));
 
@@ -153,106 +138,42 @@ void main() {
     ]
     ..orders = orders;
 
-  Finder dayCard(int day) =>
-      find.byKey(ValueKey('faktur_day_${DateTime(2026, 12, day)}'
-          .replaceFirst(' ', 'T')));
-
-  Finder inDay(int day, String text) =>
-      find.descendant(of: dayCard(day), matching: find.text(text));
-
-  testWidgets('D-fix8 pay 40 then 60 of 100: Paid toward, then Cleared', (
-    tester,
-  ) async {
-    await openCustomer(
-      tester,
-      repoWith([
-        _faktur(
-          'f1',
-          11,
-          day: 17,
-          price: 10000,
-          payments: [
-            _pay('p1', 'f1', 4000, day: 17),
-            _pay('p2', 'f1', 6000, day: 18),
-          ],
-        ),
-      ]),
-    );
-
-    expect(inDay(17, 'Faktur 100.00 Paid 40.00'), findsOneWidget);
-    expect(inDay(17, 'Owes after: 60.00'), findsOneWidget);
-    expect(inDay(18, 'Faktur 0.00 Paid 60.00'), findsOneWidget);
-    expect(inDay(18, 'Owes after: 0.00'), findsOneWidget);
-
-    expect(find.text('Cleared F-00011 (oldest first)'), findsOneWidget);
-    await tester.tap(dayCard(17));
-    await tester.pumpAndSettle();
-    expect(find.text('Paid toward F-00011'), findsOneWidget);
-    expect(find.text('Cleared F-00011 (oldest first)'), findsNothing);
+  testWidgets('one open faktur opens directly', (tester) async {
+    await openCustomer(tester, repoWith([_faktur('f1', 11, day: 17, price: 5000)]));
+    expect(find.byType(BulkOrderEditorScreen), findsOneWidget);
   });
 
-  testWidgets(
-    'D-fix8 a cancelled, refunded faktur never changes what others owe',
-    (tester) async {
-      await openCustomer(
-        tester,
-        repoWith([
-          _faktur('f1', 11, day: 17, price: 5000),
-          _faktur(
-            'f2',
-            12,
-            day: 18,
-            price: 10000,
-            cancelled: true,
-            payments: [
-              _pay('p1', 'f2', 4000, day: 18),
-              _pay('r1', 'f2', 4000, day: 19, kind: 'REFUND'),
-            ],
+  testWidgets('several open fakturs show individual balances', (tester) async {
+    await openCustomer(tester, repoWith([
+      _faktur(
+        'f1',
+        11,
+        day: 17,
+        price: 5000,
+        payments: [
+          BulkOrderPayment(
+            id: 'p1',
+            orderId: 'f1',
+            kind: 'PAYMENT',
+            method: 'CASH',
+            amountMinorUnits: 2000,
+            itemsPartMinorUnits: 2000,
+            workersPartMinorUnits: 0,
+            createdBy: 'owner-1',
+            createdAt: _day(17, 8),
           ),
-        ]),
-      );
-
-      // F-00011 (50.00) stays owed on every day.
-      for (final day in [17, 18, 19]) {
-        if (day == 17) {
-          expect(inDay(day, 'Faktur 50.00 Paid 0.00'), findsOneWidget);
-        }
-        if (dayCard(day).evaluate().isNotEmpty) {
-          expect(inDay(day, 'Owes after: 50.00'), findsOneWidget);
-        }
-      }
-      expect(inDay(18, 'Faktur 0.00 Paid 40.00'), findsOneWidget);
-      expect(inDay(19, 'Faktur 0.00 Paid -40.00'), findsOneWidget);
-      expect(find.text('Refunded F-00012'), findsOneWidget);
-
-      // Last payment is the real payment, not the later refund.
-      expect(find.textContaining('PAY-GROUP-'), findsWidgets);
-      expect(find.textContaining('-40.00 Br'), findsWidgets);
-      expect(find.text('40.00'), findsOneWidget);
-
-      await tester.tap(dayCard(18));
-      await tester.pumpAndSettle();
-      expect(find.text('Paid toward F-00012'), findsOneWidget);
-      expect(find.textContaining('Cleared F-00012'), findsNothing);
-    },
-  );
-
-  testWidgets('D-fix7 Move to another city updates the page', (tester) async {
-    final repo = repoWith([_faktur('f1', 11, day: 17, price: 5000)]);
-    await openCustomer(tester, repo);
-    expect(find.textContaining('· Jigjiga'), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('more-menu-button')).last);
-    await tester.pumpAndSettle();
-    expect(find.text('Remove from faktur'), findsOneWidget);
-    await tester.tap(find.text('Move to another city'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Move'));
-    await tester.pumpAndSettle();
-
-    expect(repo.moved, ['c-1>dd']);
-    expect(find.textContaining('· Dire Dawa'), findsOneWidget);
-    expect(find.textContaining('· Jigjiga'), findsNothing);
+        ],
+      ),
+      _faktur('f2', 12, day: 18, price: 10000),
+    ]));
+    expect(find.text('F-00011'), findsOneWidget);
+    expect(find.text('F-00012'), findsOneWidget);
+    // Round 6: C5 the card shows Remaining only when it differs from the total.
+    expect(find.text('Remaining 30'), findsOneWidget);
+    expect(find.textContaining('Remaining'), findsOneWidget);
+    expect(find.text('Open fakturs'), findsOneWidget);
+    expect(find.text('17 Dec · 11:00'), findsOneWidget);
+    expect(find.text('Created'), findsNWidgets(2));
   });
 
   testWidgets('D-fix6 a customer of another city shows as already there', (

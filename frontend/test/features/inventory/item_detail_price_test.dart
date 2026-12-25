@@ -168,18 +168,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Average cost'), findsOneWidget);
-    expect(find.text('80.00 / kg'), findsOneWidget);
+    expect(find.text('80 / kg'), findsOneWidget);
     expect(find.text('Stock value'), findsOneWidget);
-    expect(find.text('400.00'), findsOneWidget);
+    expect(find.text('400'), findsOneWidget);
     expect(find.text('Last purchase price'), findsOneWidget);
-    expect(find.text('85.00 / kg'), findsOneWidget);
+    expect(find.text('85 / kg'), findsOneWidget);
     expect(find.text('Selling Price'), findsOneWidget);
-    expect(find.text('999.00'), findsOneWidget);
+    expect(find.text('999'), findsOneWidget);
     expect(find.text('Margin %'), findsOneWidget);
     expect(find.text('92.0%'), findsOneWidget);
     expect(find.text('Target margin %'), findsOneWidget);
     // The stored bought price must not leak through as a cost row.
-    expect(find.text('888.00'), findsNothing);
+    expect(find.text('888'), findsNothing);
     expect(find.text('Buying Price'), findsNothing);
   });
 
@@ -200,7 +200,7 @@ void main() {
 
     expect(find.text('Average cost'), findsOneWidget);
     expect(find.text('Margin %'), findsOneWidget);
-    expect(find.text('999.00'), findsOneWidget);
+    expect(find.text('999'), findsOneWidget);
   });
 
   testWidgets('staff without cost_profit sees only the selling price', (
@@ -224,10 +224,10 @@ void main() {
     ]) {
       expect(find.text(label), findsNothing, reason: label);
     }
-    expect(find.text('80.00 / kg'), findsNothing);
-    expect(find.text('400.00'), findsNothing);
+    expect(find.text('80 / kg'), findsNothing);
+    expect(find.text('400'), findsNothing);
     expect(find.text('Selling Price'), findsOneWidget);
-    expect(find.text('999.00'), findsOneWidget);
+    expect(find.text('999'), findsOneWidget);
   });
 
   testWidgets('no signed-in user hides every cost row', (tester) async {
@@ -260,7 +260,7 @@ void main() {
     expect(find.text('—'), findsWidgets);
     expect(find.text('Margin %'), findsNothing);
     expect(find.text('Target margin %'), findsNothing);
-    expect(find.text('999.00'), findsOneWidget);
+    expect(find.text('999'), findsOneWidget);
   });
 
   testWidgets('unit switch re-expresses the average cost per unit', (
@@ -280,13 +280,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('120.00 / Carton'), findsOneWidget);
+    expect(find.text('120 / Carton'), findsOneWidget);
 
     await tester.tap(find.text('Piece'));
     await tester.pumpAndSettle();
 
-    expect(find.text('20.00 / Piece'), findsOneWidget);
-    expect(find.text('120.00 / Carton'), findsNothing);
+    expect(find.text('20 / Piece'), findsOneWidget);
+    expect(find.text('120 / Carton'), findsNothing);
   });
 
   testWidgets('target margin shows the implied selling price', (
@@ -301,9 +301,9 @@ void main() {
     await tester.enterText(find.byType(TextField), '50');
     await tester.pumpAndSettle();
 
-    expect(find.text('160.00'), findsOneWidget);
+    expect(find.text('160'), findsOneWidget);
     // Read-only: the catalog selling price is untouched.
-    expect(find.text('999.00'), findsOneWidget);
+    expect(find.text('999'), findsOneWidget);
   });
 
   testWidgets('the unused Weight row is not shown', (tester) async {
@@ -366,8 +366,8 @@ void main() {
       }
     });
 
-    expect(find.text('80.00 / kg'), findsOneWidget);
-    expect(find.text('400.00'), findsOneWidget);
+    expect(find.text('80 / kg'), findsOneWidget);
+    expect(find.text('400'), findsOneWidget);
   });
 
   testWidgets('Profit And Loss tab shows period KPIs and per-day totals', (
@@ -402,8 +402,8 @@ void main() {
       expect(find.text(label), findsWidgets, reason: label);
     }
     expect(find.byType(PeriodButton), findsOneWidget);
-    expect(find.text('500.00 Br'), findsWidgets);
-    expect(find.text('200.00 Br'), findsWidgets);
+    expect(find.text('500 Br'), findsWidgets);
+    expect(find.text('200 Br'), findsWidgets);
     expect(find.text('60.0%'), findsOneWidget);
     expect(find.text('10'), findsOneWidget);
   });

@@ -17,7 +17,6 @@ import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/dashboard_screen.dart';
 import 'package:wholesale_pos_app/features/users/user_management_screen.dart';
-import 'package:wholesale_pos_app/features/credit/customer_credit_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/sales_by_day_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_screen.dart';
 import 'package:wholesale_pos_app/features/sales/history/sale_history_source.dart';
@@ -312,7 +311,6 @@ void main() {
       ),
       userId: 'u-owner',
     );
-    await bulk.markPaidStep('bo-1', userId: 'u-owner');
     await bulk.release('bo-1', userId: 'u-owner');
     bulkOrder = await bulk.get('bo-1');
     // R3: a credit with a photo and a debit so the register screens show
@@ -414,11 +412,6 @@ void main() {
       ).inventoryConflicts!,
       currentUser: owner,
     ),
-    'Customers owing': () => CustomersScreen(
-      creditRepository: SqfliteCreditRepository(db),
-      currentUser: owner,
-      owesOnly: true,
-    ),
     'Customers': () => CustomersScreen(
       creditRepository: SqfliteCreditRepository(db),
       currentUser: owner,
@@ -431,21 +424,6 @@ void main() {
       saleRepository: SqfliteSaleRepository(db),
       currentUser: owner,
       creditRepository: SqfliteCreditRepository(db),
-    ),
-    'Customer credit': () => CustomerCreditScreen(
-      customer: PosCustomer(
-        id: 'cust-1',
-        name: 'Abebe Kebede Wholesale Merchant and Sons PLC',
-        phone: '+251 911 111 111',
-        customerNo: 12,
-        createdAt: DateTime.now(),
-      ),
-      deps: CustomerScreensDeps(
-        credit: SqfliteCreditRepository(db),
-        currentUser: owner,
-        shifts: SqfliteShiftRepository(db),
-        sales: SqfliteSaleRepository(db),
-      ),
     ),
     'New sale': () => NewSaleScreen(
       saleRepository: SqfliteSaleRepository(db),

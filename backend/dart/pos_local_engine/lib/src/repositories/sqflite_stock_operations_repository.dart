@@ -389,7 +389,23 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
       limit: limit,
       offset: offset < 0 ? 0 : offset,
     );
-    final entries = rows.map(StockMovementEntry.fromMap).toList();
+    final operationIds = {
+      for (final row in rows)
+        if (row['operation_id'] != null) row['operation_id'] as String,
+    };
+    final kinds = <String, String>{};
+    if (operationIds.isNotEmpty) {
+      final marks = List.filled(operationIds.length, '?').join(',');
+      for (final op in await _db.rawQuery(
+        'SELECT id, source_kind FROM stock_operations WHERE id IN ($marks)',
+        operationIds.toList(),
+      )) {
+        if (op['source_kind'] != null) kinds[op['id'] as String] = op['source_kind'] as String;
+      }
+    }
+    final entries = rows.map(StockMovementEntry.fromMap).map(
+      (e) => e.copyWith(sourceKind: kinds[e.operationId]),
+    ).toList();
     return _hydrateSaleContext(entries);
   }
 

@@ -189,6 +189,13 @@ class _ItemSearchRowState<T extends Object> extends State<ItemSearchRow<T>> {
   Widget _buildPanel(BuildContext overlayContext) {
     final box = context.findRenderObject() as RenderBox?;
     final width = box?.size.width ?? 420;
+    final top = box?.localToGlobal(Offset.zero).dy ?? 0;
+    final keyboardTop = MediaQuery.sizeOf(overlayContext).height -
+        MediaQuery.viewInsetsOf(overlayContext).bottom;
+    final below = keyboardTop - top - (box?.size.height ?? 44) - 4;
+    final above = top - MediaQuery.paddingOf(overlayContext).top - 4;
+    final opensAbove = below < 160;
+    final available = (opensAbove ? above : below).clamp(0.0, 300.0);
     Widget body;
     if (_searching && _results.isEmpty) {
       body = const Padding(
@@ -277,14 +284,16 @@ class _ItemSearchRowState<T extends Object> extends State<ItemSearchRow<T>> {
       child: CompositedTransformFollower(
         link: _link,
         showWhenUnlinked: false,
-        offset: const Offset(0, 48),
+        targetAnchor: opensAbove ? Alignment.topLeft : Alignment.bottomLeft,
+        followerAnchor: opensAbove ? Alignment.bottomLeft : Alignment.topLeft,
+        offset: Offset(0, opensAbove ? -4 : 4),
         child: Material(
           color: AppDesign.card,
           elevation: 8,
           shadowColor: Colors.black26,
           borderRadius: BorderRadius.circular(12),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 300),
+            constraints: BoxConstraints(maxHeight: available),
             child: body,
           ),
         ),

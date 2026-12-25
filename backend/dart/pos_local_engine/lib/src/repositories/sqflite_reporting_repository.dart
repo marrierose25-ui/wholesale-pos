@@ -43,7 +43,7 @@ class SqfliteReportingRepository implements ReportingRepository {
       '''
       SELECT substr(created_at, 1, 10) AS day,
         COUNT(*) AS count,
-        COALESCE(SUM(sales.total_minor_units), 0) AS total
+        COALESCE(SUM(sales.total_minor_units - COALESCE((SELECT SUM(pk.refund_minor_units) FROM sale_pickups pk WHERE pk.sale_id = sales.id AND pk.kind = 'CANCEL'), 0)), 0) AS total
       FROM sales
       WHERE status = 'COMPLETED'
         AND ${notDemoOperator('cashier_id')}
@@ -112,7 +112,7 @@ class SqfliteReportingRepository implements ReportingRepository {
     // fallback for pre-v35 sales).
     final revenueRow = await _db.rawQuery('''
       SELECT COUNT(*) AS count,
-             COALESCE(SUM(sales.total_minor_units), 0) AS total
+             COALESCE(SUM(sales.total_minor_units - COALESCE((SELECT SUM(pk.refund_minor_units) FROM sale_pickups pk WHERE pk.sale_id = sales.id AND pk.kind = 'CANCEL'), 0)), 0) AS total
       FROM sales
       WHERE $completed
     ''', rangeArgs);
@@ -126,6 +126,8 @@ class SqfliteReportingRepository implements ReportingRepository {
       SELECT COALESCE(SUM(${_tenderSql('BANK')}), 0) AS total
       FROM sales WHERE $completed AND payment_method <> 'LOAN'
     ''', rangeArgs);
+    final cashRefundRow = await _db.rawQuery("SELECT COALESCE(SUM(pk.refund_minor_units),0) AS total FROM sale_pickups pk JOIN sales s ON s.id=pk.sale_id WHERE pk.kind='CANCEL' AND pk.refund_method='CASH' AND s.status='COMPLETED' AND ${notDemoOperator('s.cashier_id')} AND pk.created_at >= ? AND pk.created_at < ?", rangeArgs);
+    final bankRefundRow = await _db.rawQuery("SELECT COALESCE(SUM(pk.refund_minor_units),0) AS total FROM sale_pickups pk JOIN sales s ON s.id=pk.sale_id WHERE pk.kind='CANCEL' AND pk.refund_method='BANK' AND s.status='COMPLETED' AND ${notDemoOperator('s.cashier_id')} AND pk.created_at >= ? AND pk.created_at < ?", rangeArgs);
 
     // Round 5 A14: faktur payments (cash / bank) made in the range add to
     // the collected tiles; refunds subtract.
@@ -208,9 +210,9 @@ class SqfliteReportingRepository implements ReportingRepository {
       'revenue': revenue + bulkRevenue,
       'sales_count': salesCount + bulkCount,
       'cash_revenue':
-          (cashRow.first['total'] as int) + await fakturPayments('CASH'),
+          (cashRow.first['total'] as int) - (cashRefundRow.first['total'] as int) + await fakturPayments('CASH'),
       'bank_revenue':
-          (bankRow.first['total'] as int) + await fakturPayments('BANK'),
+          (bankRow.first['total'] as int) - (bankRefundRow.first['total'] as int) + await fakturPayments('BANK'),
       'average_sale': salesCount + bulkCount == 0
           ? 0
           : (revenue + bulkRevenue) ~/ (salesCount + bulkCount),
@@ -277,8 +279,9 @@ class SqfliteReportingRepository implements ReportingRepository {
               THEN si.billing_quantity_milliunits
             ELSE (si.billing_quantity_milliunits
                   * si.unit_factor_milliunits + 500) / 1000
-          END AS total_qty_milliunits,
-          si.line_total_minor_units AS line_total,
+          END - COALESCE((SELECT SUM(pk.quantity_milliunits) FROM sale_pickups pk WHERE pk.sale_id = si.sale_id AND pk.sale_item_id = si.id AND pk.kind = 'CANCEL'), 0) AS total_qty_milliunits,
+          si.line_total_minor_units - COALESCE((SELECT SUM(pk.refund_minor_units)
+            FROM sale_pickups pk WHERE pk.sale_id = si.sale_id AND pk.sale_item_id = si.id AND pk.kind = 'CANCEL'), 0) AS line_total,
           si.product_id AS product_id
         FROM sale_items si
         JOIN sales ON si.sale_id = sales.id
@@ -376,6 +379,8 @@ class SqfliteReportingRepository implements ReportingRepository {
       trackingStartedAt: tracking,
     );
     final totals = _ProfitTotals()..addAll(lines);
+    final giveawayCost = lines.where((l) => l.giveaway && l.tracked)
+        .fold<int>(0, (sum, l) => sum + (l.costMinor ?? 0));
     final tracked = _periodIsTracked(to, tracking);
     final stockLoss = await _stockLossMinor(
       from: from,
@@ -384,8 +389,9 @@ class SqfliteReportingRepository implements ReportingRepository {
     );
     return ProfitSummary(
       revenueMinor: totals.revenueMinor,
-      costMinor: tracked ? totals.costMinor : null,
-      grossProfitMinor: tracked ? totals.grossProfitMinor : null,
+      costMinor: tracked ? totals.costMinor - giveawayCost : null,
+      giveawayCostMinor: giveawayCost,
+      grossProfitMinor: tracked ? totals.grossProfitMinor + giveawayCost : null,
       stockLossMinor: stockLoss,
       netProfitMinor: tracked ? totals.grossProfitMinor - stockLoss : null,
       marginBasisPoints: tracked
@@ -577,6 +583,7 @@ class SqfliteReportingRepository implements ReportingRepository {
     final rows = await _db.rawQuery(
       '''
       SELECT s.id AS sale_id,
+             s.customer_id AS customer_id,
              s.created_at AS created_at,
              s.discount_minor_units AS header_discount,
              si.id AS line_id,
@@ -661,11 +668,12 @@ class SqfliteReportingRepository implements ReportingRepository {
             (cancel?.refundMinor ?? 0);
         lines.add(
           _RevenueLine(
+            giveaway: row['customer_id'] == 'giveaway',
             saleId: saleId,
             productId: row['product_id'] as String,
             productName: row['product_name'] as String? ?? '',
             occurredAt: occurredAt,
-            qtyMilli: qtyMilli,
+            qtyMilli: qtyMilli - cancelQty,
             revenueMinor: revenueMinor,
             costMinor: unitCostMm == null
                 ? null
@@ -868,7 +876,8 @@ class SqfliteReportingRepository implements ReportingRepository {
         ? ''
         : ' AND sales.created_at >= ? AND sales.created_at < ?';
     return _db.rawQuery('''
-      SELECT users.username, COUNT(sales.id) AS total_sales, COALESCE(SUM(sales.total_minor_units), 0) AS total_revenue
+      SELECT users.username, COUNT(sales.id) AS total_sales, COALESCE(SUM(sales.total_minor_units - COALESCE((SELECT SUM(pk.refund_minor_units)
+        FROM sale_pickups pk WHERE pk.sale_id = sales.id AND pk.kind = 'CANCEL'), 0)), 0) AS total_revenue
       FROM sales
       JOIN users ON sales.cashier_id = users.id
       WHERE sales.status = 'COMPLETED'
@@ -883,6 +892,7 @@ class SqfliteReportingRepository implements ReportingRepository {
 /// One completed sale line, ready for the profit reports.
 class _RevenueLine {
   _RevenueLine({
+    this.giveaway = false,
     required this.saleId,
     required this.productId,
     required this.productName,
@@ -892,6 +902,8 @@ class _RevenueLine {
     required this.costMinor,
     required this.tracked,
   });
+
+  final bool giveaway;
 
   final String saleId;
   final String productId;

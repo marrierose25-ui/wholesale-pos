@@ -72,8 +72,12 @@ The two lookup actions grant no catalogue, stock, or store-management capability
 | `post_purchase_receipt` | POST | INVENTORY | Receive order lines into a store through `pos_apply_purchase_receipt`; quantities convert through the product's unit chain; without `receipt_id` the native idempotency key is derived, so a retry returns the first receipt |
 | `list_purchase_receipts` | POST | INVENTORY or PURCHASED | Receipts with lines; filters `id`, `order_id`, `store_id` |
 | `create_direct_purchase` | POST | INVENTORY | Buy-and-stock with no supplier or order through `pos_apply_direct_purchase`; a retry with the same `purchase_id` returns the stored purchase |
-| `list_direct_purchases` | POST | INVENTORY or PURCHASED | Direct purchases with lines, newest first |
+| `list_direct_purchases` | POST | INVENTORY or PURCHASED | Direct purchases with lines, newest first; `void_pending: true` returns only those waiting for the owner |
 | `get_direct_purchase` | POST | INVENTORY or PURCHASED | One direct purchase (`purchase: null` when missing) |
+| `purchase_void_check` | POST | INVENTORY | What voiding `purchase_id` would do: stock left per store and product, sales since then, and what is short |
+| `request_purchase_void` | POST | INVENTORY | Ask the owner to void (`purchase_id`, `request_id`, `reason`); a retry with the same `request_id` changes nothing |
+| `void_purchase` | POST | OWNER_ONLY | Void now (`purchase_id`, `reason`, `expected_edit_count`); refused when a store has less left than the purchase brought |
+| `approve_purchase_void`, `reject_purchase_void` | POST | OWNER_ONLY | Decide a waiting request |
 | `last_purchase_cost` | POST | INVENTORY or PURCHASED | `cost_mm` per smallest unit of the newest purchase line for `product_id` across direct purchases and receipts; with no purchase history it falls back to the product's bought price converted by the biggest-unit factor (`null` only when neither exists); powers purchase price pre-fill |
 
 Web procurement (web/app parity, 2026-12-13): suppliers and purchase orders
@@ -113,21 +117,11 @@ Native sales arrive through `sync` with the list the till already made.
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `list_credit_customers` | POST | POS | Credit customer directory (includes `customer_no`) |
-| `list_credit_customer_credits` | POST | POS | Every customer with their derived balance |
-| `credit_customer_balance` | POST | POS | One customer's debt / repaid / outstanding |
-| `save_credit_customer` | POST | POS | Create or rename a credit customer; returns `warning` when the phone matches another customer |
-| `delete_credit_customer` | POST | OWNER_ONLY | Soft-delete a customer whose balance is zero |
-| `list_credit_repayments` | POST | POS | Repayment ledger, newest first |
-| `record_credit_repayment` | POST | POS | Collect cash and/or bank against a debt |
+| `list_credit_customers` | POST | POS | Customer directory (includes `customer_no`) |
+| `save_credit_customer` | POST | POS | Create or rename a customer; returns `warning` when the phone matches another customer |
+| `delete_credit_customer` | POST | OWNER_ONLY | Soft-delete a customer with no open faktur |
 
-Balances are always derived (`SUM(LOAN sale_payments on COMPLETED sales) −
-SUM(credit_repayments)`), never stored. `delete_credit_customer` returns HTTP
-409 `"This customer still owes money. Settle the balance first."` when the
-outstanding figure is non-zero — a debtor must not vanish from the
-receivables list. `record_credit_repayment` refuses an amount above the
-outstanding balance and, for a cash collection, needs an open shift to put
-the drawer leg on. Customer numbers are assigned by the database trigger
+Loans remain on their sales. Customer numbers are assigned by the database trigger
 (`pos_customers_assign_no`); duplicate phones do not block the save, they
 return `warning` naming the existing customer number and name.
 
@@ -163,34 +157,24 @@ check runs inside the RPC as well as at the gateway.
 ## Bulk Orders Module (F2)
 
 | Action | Method | Requires Auth | Summary |
-| -------- | -------- | -------------- | --------- |
-| `list_bulk_orders` | POST | BULK_ORDERS (entry) or BULK_ORDERS_TAKE (worker) | Paginated list of orders with items/workers paid/balance |
-| `get_bulk_order` | POST | BULK_ORDERS (entry) or BULK_ORDERS_TAKE (worker) | One order with lines, takes, payments, and `pos_bulk_order_json` totals |
-| `save_bulk_order` | POST | BULK_ORDERS (entry) | Create or edit order/lines; lines get `unit_cost_mm` when checked |
-| `check_bulk_order` | POST | OWNER_ONLY | Owner check: freezes order, stamps costs on lines |
-| `uncheck_bulk_order` | POST | OWNER_ONLY | Owner uncheck: unfreezes order, clears cost stamps |
-| `release_bulk_order` | POST | OWNER_ONLY | Owner release: order becomes takable, payments allowed |
-| `unrelease_bulk_order` | POST | OWNER_ONLY | Owner unrelease: order no longer takable, payments blocked |
-| `take_bulk_order_line` | POST | BULK_ORDERS_TAKE (worker) | Tick released order line: append TAKE row, post `BULK_ORDER_TAKE` stock operation |
-| `untake_bulk_order_line` | POST | OWNER_ONLY | Untake line: append RETURN row, post cost-bearing `BULK_ORDER_RETURN` stock operation |
-| `pay_bulk_order` | POST | OWNER_ONLY | Record payment/refund split into items/workers parts; drawer nets CASH |
-| `cancel_bulk_order_lines` | POST | OWNER_ONLY | Cancel selected lines: increase `cancelled_milliunits`, refund paid portion. Without `lines` the whole order is cancelled; an empty or invalid `lines` list is refused |
-| `bulk_orders_report` | POST | REPORTS | Revenue lines for a date range (checked orders count) |
+| --- | --- | --- | --- |
+| `list_bulk_orders`, `get_bulk_order` | POST | bulk_orders or bulk_orders_take | Orders, lines, takes, payments and derived totals |
+| `save_bulk_order` | POST | bulk_orders | Create or edit; owner only after release |
+| `release_bulk_order` | POST | bulk_orders | Release for taking |
+| `unrelease_bulk_order`, `untake_bulk_order_line` | POST | OWNER_ONLY | Undo release or return goods |
+| `take_bulk_order_line` | POST | bulk_orders_take | Record goods handed over |
+| `bulk_order_leave_for_pickup` | POST | bulk_orders or bulk_orders_take | Send untaken goods to ቀሪ እቃ |
+| `archive_bulk_order` | POST | bulk_orders | Save a finished, fully paid faktur to history |
+| `set_bulk_order_rest_moved` | POST | OWNER_ONLY | Mark or undo the rest moved to a new faktur |
+| `faktur_pay` | POST | OWNER_ONLY | Pay one faktur by cash or bank |
+| `cancel_bulk_order_lines` | POST | bulk_orders or pickups for ቀሪ እቃ goods, otherwise OWNER_ONLY | Cancel untaken quantities and refund in the same transaction |
+| `bulk_orders_report` | POST | reports | Faktur items, workers' price paid and unpaid balances |
 
-All bulk-order actions are thin wrappers over the `SECURITY DEFINER` RPCs in
-migration `20270118000000_bulk_orders.sql` (`pos_bulk_order_save`,
-`pos_bulk_order_check`, `pos_bulk_order_release`, `pos_bulk_order_take`,
-`pos_bulk_order_untake`, `pos_bulk_order_pay`, `pos_bulk_order_cancel_lines`,
-`pos_list_bulk_orders`, `pos_bulk_order_json`, `pos_bulk_orders_report`);
-the tenant comes from the verified caller and EXECUTE is revoked from
-PUBLIC/anon/authenticated. Quantities are smallest-unit milliunits; prices
-are minor units. `pay_bulk_order` requires an open shift for CASH
-(`pos_bulk_order_pay` resolves the actor's open shift like the local repo).
-`take_bulk_order_line` requires a released open order and remaining untaken
-quantity; untake requires a prior take. The owner checks run inside the RPCs
-as well as at the gateway. Items/workers paid and balances are derived from
-the append-only `bulk_order_payments` ledger via `BulkOrderMath` (Dart) or
-`pos_bulk_order_json` (SQL); nothing stores a running total.
+Cash payments and refunds require the actor's open shift. Each payment belongs
+to one faktur. The typed የፊት ቀሪ is included in the total and remaining balance,
+and excluded from revenue, cost and profit. Paid parts are derived from the
+payment amounts. Archived orders allow only handover and cancellation of their
+ቀሪ እቃ goods. The gateway and SQL both enforce permissions.
 
 ## Settings Module (F3 shop profile)
 

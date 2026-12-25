@@ -416,7 +416,7 @@ const Map<String, String> _exactMessages = {
   'A loan refund needs the sale customer.':
       'This refund needs the customer on the sale.',
   'A swap replacement must be collect-later.':
-      'The replacement must be a collect-later sale.',
+      'The replacement must be a ቀሪ እቃ sale.',
   'A swap must keep the same customer.':
       'Keep the same customer for the replacement.',
   'A swap replacement uses the caller’s open shift.':
@@ -426,7 +426,7 @@ const Map<String, String> _exactMessages = {
   'Send quantity must be positive.': 'Quantity must be more than zero.',
   'Send exceeds the free waiting quantity.':
       'That is more than the free waiting quantity.',
-  'The loan tender on this sale cannot cover the refund. Cancel with CASH or BANK instead.': 'The credit on this sale cannot cover the refund. Use Cash or Bank instead.',
+  'The loan tender on this sale cannot cover the refund. Cancel with CASH or BANK instead.': 'The loan on this sale cannot cover the refund. Use Cash or Bank instead.',
   'The customer owes less than the refund. Cancel with CASH or BANK instead.':
       'The customer owes less than the refund. Use Cash or Bank instead.',
 
@@ -484,9 +484,16 @@ const Map<String, String> _exactMessages = {
   'Sale totals do not match the line items or payment.':
       'The sale totals do not match the items or payment.',
   'A mixed sale needs at least one payment row.': 'Add at least one payment.',
-  'A credit sale needs a customer.': 'Choose a customer for a credit sale.',
+  'A loan sale needs a customer.': 'Choose a customer for a loan sale.',
+  'A loan sale needs an existing customer.':
+      'Choose a saved customer for a loan sale.',
+  'A credit sale needs a customer.': 'Choose a customer for a loan sale.',
   'A credit sale needs an existing customer.':
-      'Choose a saved customer for a credit sale.',
+      'Choose a saved customer for a loan sale.',
+  'Pick a saved customer to leave money on credit.':
+      'Choose a saved customer for a loan sale.',
+  'Pick a saved customer to leave money on loan.':
+      'Choose a saved customer for a loan sale.',
   'Sale contains an invalid line item.': 'One of the sale items is not valid.',
   'A line item total is too large.': 'A line total is too large.',
   'Sale contains an invalid payment.': 'One of the payments is not valid.',

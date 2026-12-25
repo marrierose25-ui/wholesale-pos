@@ -304,6 +304,8 @@ class SqflitePickupRepository implements PickupRepository {
         );
         fromWarehouseStore = _int(storeRows.firstOrNull?['auto_picklist']) == 1;
       }
+      final saleLoan = await _saleLoanMinorUnits(_db, sale);
+      final earlierLoan = await _loanCancelRefunds(_db, saleId);
       result.add(WaitingPickupOrder(
         saleId: saleId,
         receiptNumber: receipt,
@@ -315,6 +317,9 @@ class SqflitePickupRepository implements PickupRepository {
         saleDate: DateTime.parse(sale['created_at'] as String),
         lines: lines,
         waitingItemCount: done ? 0 : waitingCount,
+        loanMinorUnits: saleLoan,
+        loanAvailableMinorUnits:
+            saleLoan > earlierLoan ? saleLoan - earlierLoan : 0,
       ));
     }
     return result;
@@ -351,7 +356,7 @@ class SqflitePickupRepository implements PickupRepository {
     ];
   }
 
-  Future<void> _enqueuePickup(Transaction txn, String pickupId) async {
+  Future<void> _enqueuePickup(Transaction txn, String pickupId, String userId) async {
     final rows = await txn.query(
       'sale_pickups',
       where: 'id = ?',
@@ -359,12 +364,8 @@ class SqflitePickupRepository implements PickupRepository {
       limit: 1,
     );
     if (rows.isEmpty) return;
-    await SyncOutbox.upsertRow(
-      txn,
-      entityType: SyncEntities.salePickup,
-      entityId: pickupId,
-      row: rows.first,
-    );
+    await SyncOutbox.upsert(txn, entityType: SyncEntities.salePickup, entityId: pickupId,
+      payload: {'actor_id': userId, 'sale_pickup': SyncOutbox.timestampsToUtc(rows.first)});
   }
 
   @override
@@ -425,7 +426,7 @@ class SqflitePickupRepository implements PickupRepository {
           createdBy: userId,
           createdAt: now,
         ).toMap());
-        await _enqueuePickup(txn, pickupId);
+        await _enqueuePickup(txn, pickupId, userId);
       }
       await _posting.audit(
         txn,
@@ -481,7 +482,6 @@ class SqflitePickupRepository implements PickupRepository {
     required String userId,
     String? note,
   }) async {
-    await _requireOwner(txn, userId);
     await requireFeature(txn, userId, feature: 'pickups');
     if (!{'CASH', 'BANK', 'LOAN'}.contains(refundMethod)) {
       throw Exception('Invalid refund method.');
@@ -580,9 +580,7 @@ class SqflitePickupRepository implements PickupRepository {
     } else {
       // D-LOAN: a LOAN cancel credits the customer's debt — it pays nothing
       // back and writes no credit_repayments row. It is refused when the
-      // credit would exceed what this sale's loan can carry or what the
-      // customer still owes; the owner is told to use CASH or BANK for the
-      // rest. share == refunded always, so the whole call is refused.
+      // credit would exceed this sale's remaining loan headroom.
       final customerId = sale['customer_id'] as String?;
       if (customerId == null || customerId.isEmpty) {
         throw Exception('A loan refund needs the sale customer.');
@@ -596,19 +594,9 @@ class SqflitePickupRepository implements PickupRepository {
           'Cancel with CASH or BANK instead.',
         );
       }
-      final outstanding =
-          await SqfliteSaleRepository.customerOutstandingMinorUnits(
-        txn,
-        customerId,
-      );
-      if (totalRefund > outstanding) {
-        throw Exception(
-          'The customer owes less than the refund. '
-          'Cancel with CASH or BANK instead.',
-        );
-      }
-    }
 
+
+    }
     final now = DateTime.now();
     final operationId = _uuid.v4();
     final firstCancelId = _uuid.v4();
@@ -657,7 +645,7 @@ class SqflitePickupRepository implements PickupRepository {
         createdAt: now,
         note: note,
       ).toMap());
-      await _enqueuePickup(txn, pickupId);
+      await _enqueuePickup(txn, pickupId, userId);
       await _releaseAtWarehouse(
         txn,
         itemId,

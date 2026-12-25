@@ -138,14 +138,14 @@ void main() {
       expect(find.text('Almaz'), findsNothing);
       await tester.tap(find.text('Faktur').first);
       await frames();
+      await tester.tap(find.text('Jigjiga')); // Round 6: D7
+      await frames();
       expect(find.text('Almaz'), findsOneWidget);
       expect(find.textContaining('1 item left'), findsOneWidget);
       await tester.tap(find.text('Almaz'));
       await frames();
-      expect(
-        find.textContaining('Given by warehouse: Duket 30 bag'),
-        findsOneWidget,
-      );
+      // Round 6: D3 — the faktur ቀሪ እቃ page has no history card.
+      expect(find.textContaining('Given by warehouse'), findsNothing);
       await tester.tap(find.text('All'));
       await frames(3);
       await tester.tap(find.text('Hand over'));
@@ -285,17 +285,16 @@ void main() {
       );
       await tester.tap(find.text('Faktur').first);
       await frames(tester);
+      await tester.tap(find.text('Jigjiga')); // Round 6: D7
+      await frames(tester);
       await tester.tap(find.text('Bekele'));
       await frames(tester);
       // No phone on this customer: the header is the city alone.
       expect(find.text('Jigjiga'), findsOneWidget);
       expect(find.text('Rice'), findsOneWidget);
       expect(find.text('Sugar'), findsNothing);
-      expect(
-        find.textContaining('Given by warehouse: Sugar 10 bag'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('· Hodan'), findsOneWidget);
+      // Round 6: D3 — no history card on the faktur ቀሪ እቃ page.
+      expect(find.textContaining('Given by warehouse'), findsNothing);
       expect(find.textContaining('worker-id'), findsNothing);
 
       await tester.enterText(find.byType(TextField).last, '5');
@@ -305,22 +304,23 @@ void main() {
       if (find.text('Handed over').evaluate().isNotEmpty) {
         await tester.tapAt(const Offset(10, 100));
       }
-      await frames(tester, 40);
+      for (var i = 0; i < 10 && find.text('15 bag').evaluate().isEmpty; i++) {
+        await frames(tester, 20);
+      }
       expect(find.text('15 bag'), findsOneWidget);
-      expect(find.textContaining('Handed over: Rice 5 bag'), findsOneWidget);
+      // Round 6: D3 — history card stays off the faktur ቀሪ እቃ page.
+      expect(find.textContaining('Handed over: Rice'), findsNothing);
       final texts = tester
           .widgetList<Text>(find.byType(Text))
           .map((t) => t.data ?? '')
           .where((t) => t.startsWith('● '))
           .toList();
-      expect(texts, hasLength(3));
-      expect(texts[0], startsWith('● Handed over'));
-      expect(texts[1], startsWith('● Left for pickup'));
-      expect(texts[2], startsWith('● Given by warehouse'));
+      expect(texts, isEmpty);
     });
   });
 
-  testWidgets('a user with only pickups never asks for fakturs', (
+  // Round 6: M14 'pickups' covers everything on ቀሪ እቃ, fakturs included.
+  testWidgets('a user with only pickups also gets the fakturs', (
     tester,
   ) async {
     await tester.runAsync(() async {
@@ -330,11 +330,11 @@ void main() {
         user: worker(const ['pickups']),
         bulkOrders: refused,
       );
-      expect(find.text('Normal'), findsOneWidget);
-      expect(find.text('Faktur'), findsNothing);
+      expect(find.text('Orders'), findsOneWidget); // Round 6: D4
+      expect(find.text('Faktur'), findsOneWidget);
       expect(find.text('No customers waiting to collect'), findsOneWidget);
       expect(find.textContaining('denied'), findsNothing);
-      expect(refused.calls, 0);
+      expect(refused.calls, greaterThan(0));
     });
   });
 

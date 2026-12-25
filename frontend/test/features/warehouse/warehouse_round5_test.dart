@@ -154,13 +154,15 @@ void main() {
       expect(find.text('Almaz'), findsNothing);
       await tester.tap(find.textContaining('Faktur').first);
       await frames(3);
+      await tester.tap(find.text('Jigjiga')); // Round 6: D7
+      await frames();
       expect(find.text('Almaz'), findsOneWidget);
       expect(find.text('Abdi'), findsNothing);
       await tester.tap(find.text('Almaz'));
       await frames();
-      await tester.tap(find.text('Customer takes the rest later'));
+      await tester.tap(find.text('Send to ቀሪ እቃ')); // Round 6: D4
       await frames(4);
-      await tester.tap(find.text('Leave for pickup'));
+      await tester.tap(find.text('Send to ቀሪ እቃ').last); // Round 6: D4
       await frames(80);
       expect(
         await db.query('bulk_order_takes', where: "kind = 'LATER'"),
@@ -168,8 +170,8 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 2));
       await frames();
-      if (find.text('Left for pickup').evaluate().isNotEmpty) {
-        await tester.tap(find.text('Left for pickup'));
+      if (find.text('Sent to ቀሪ እቃ').evaluate().isNotEmpty) {
+        await tester.tap(find.text('Sent to ቀሪ እቃ')); // Round 6: D4
         await frames();
       }
       await tester.tap(find.byTooltip('Back'));
@@ -266,6 +268,8 @@ void main() {
         await frames();
         await tester.tap(find.textContaining('Faktur').first);
         await frames();
+        await tester.tap(find.text('Jigjiga')); // Round 6: D7
+        await frames();
         expect(find.textContaining('product 15 bag'), findsOneWidget);
         expect(find.textContaining('second 15 bag'), findsOneWidget);
         expect(find.textContaining('third 15 bag'), findsNothing);
@@ -337,7 +341,7 @@ void main() {
       await frames();
       await tester.tap(find.byTooltip('Warehouse options'));
       await frames();
-      await tester.tap(find.text('History'));
+      await tester.tap(find.text('Warehouse history')); // Round 6: D2
       await frames(40); // past the page transition, so only history is on stage
       expect(find.text('Warehouse history'), findsOneWidget);
       expect(find.text('Abdi'), findsOneWidget);

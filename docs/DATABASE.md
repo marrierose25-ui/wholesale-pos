@@ -430,7 +430,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `52`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `53`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -487,6 +487,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v50: Round 3 data add-ons — `products.workers_price_minor_units`, `bulk_orders.paid_step_at`/`paid_step_by`, cash-movement void columns, `sales.edited_at`/`edit_count`, and the `sale_revisions` / `sale_payment_changes` ledgers.
 - v51: Round 4 — removes the money-tracking tables (`finance_categories`, `finance_entries`) and their outbox rows, drops `cash_movements.source_finance_entry_id` where SQLite supports DROP COLUMN (≥ 3.35, otherwise only nulls it), adds purchase-edit columns/tables (`direct_purchases.edited_at`/`edit_count`, `direct_purchase_lines.workers_price_minor_units`, `purchase_revisions`), `cash_movements.purpose`, `workers_pay_entries`, `bulk_customers` and `bulk_customer_prices`, and repairs take-now picklist line totals.
 - v52: Round 5 (faktur) — seeds the fixed customer Berari (`pos_customers.id = 'walk-in'`), numbers every customer without a `customer_no`, adds `faktur_cities` and `bulk_customers.city_id`, rebuilds `bulk_order_takes` (nullable `stock_operation_id`, new kind `LATER`) and adds `bulk_order_payments.group_id`. See "Schema v52" below.
+- v53: Round 6 — adds `products.discount_price_minor_units`, six columns on `bulk_orders` (front balance, discount, archived, rest moved), seven void columns on `direct_purchases`, and the fixed customer Home/Giveaway. See "Schema v53" below.
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -693,6 +694,27 @@ backups through the `settings` export. Cloud counterparts land in
   unit). Both outbox entities are `bulk_customer` and `bulk_customer_price`.
 - Mark Paid is the only step that stamps `checked_at` / `checked_by` and line
   `unit_cost_mm`; `release` requires `paid_step_at`.
+
+## Schema v53 (Round 6)
+
+`_applyRound6` only adds columns (each guarded by `PRAGMA table_info`) and one
+fixed customer. Existing rows stay as they are.
+
+- `products.discount_price_minor_units`: price per biggest unit for a discount
+  faktur. NULL means the normal price is used.
+- `bulk_orders`: `front_balance_minor_units` (የፊት ቀሪ, typed on the faktur; part
+  of its total, never revenue, cost or profit), `is_discount`, `archived_at` /
+  `archived_by` (history), `rest_moved_at` / `rest_moved_by` (the unpaid rest
+  continues on a new faktur).
+- `direct_purchases`: `void_status` (`PENDING` / `APPROVED` / `REJECTED`),
+  `void_request_id`, `void_reason`, `void_requested_by` / `_at`,
+  `void_decided_by` / `_at`. A voided purchase gets `status = 'VOIDED'`; its
+  stock leaves again and the average cost is worked out without it.
+- `pos_customers.id = 'giveaway'` (Home/Giveaway), fixed like Berari. Its sales
+  have price 0, no payment and a reason on every line. Their cost is shown on
+  its own line, "Given away", and lowers the profit.
+
+`bulk_customer_prices` stays in the file for old backups but nothing reads it.
 
 ## Schema v52 (Round 5: faktur and Berari)
 

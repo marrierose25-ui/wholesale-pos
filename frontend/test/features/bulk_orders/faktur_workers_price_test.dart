@@ -154,6 +154,10 @@ void main() {
       await frames(12);
       await tester.tap(find.text('Sugar').last);
       await frames();
+      await tester.tap(find.text('Pick unit'));
+      await frames();
+      await tester.tap(find.text('kuntal').last);
+      await frames();
       BusyButton saveButton() =>
           tester.widget<BusyButton>(find.byKey(const Key('bulk_save')));
       // Empty qty (hint 0): not ready.

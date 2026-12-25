@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -112,6 +114,118 @@ void main() {
       expect(result.confirmed, 1);
       expect(result.stillPending, 0);
       expect(await PendingOwnerActions.load(db), isEmpty);
+    });
+
+    group('purchase void (Round 6 M13)', () {
+      Future<OwnerActionReconcileResult> run(
+        String kind,
+        String target, {
+        required Map<String, Object?>? Function() cloud,
+        http.Response Function()? decide,
+      }) async {
+        final now = DateTime.now().toIso8601String();
+        await db.insert('users', {
+          'id': 'owner-1',
+          'username': 'owner',
+          'password_hash': 'x',
+          'salt': 'y',
+          'role': 'OWNER',
+          'permissions': '[]',
+          'created_at': now,
+        });
+        await db.insert('stores', {
+          'id': 'st',
+          'name': 'Main',
+          'code': 'M',
+          'created_at': now,
+          'updated_at': now,
+        });
+        await db.insert('direct_purchases', {
+          'id': 'p1',
+          'store_id': 'st',
+          'payment_method': 'CASH',
+          'purchased_by': 'owner-1',
+          'purchased_at': now,
+          'created_at': now,
+          'edit_count': 1,
+          'void_request_id': 'req-1',
+        });
+        await db.transaction(
+          (txn) => PendingOwnerActions.record(
+            txn,
+            kind: kind,
+            targetId: target,
+            localUserId: 'owner-1',
+            reason: 'wrong store',
+          ),
+        );
+        final client = MockClient((req) async {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          return switch (body['action']) {
+            'login' => http.Response('{"ok":true,"token":"jwt"}', 200),
+            'get_direct_purchase' => http.Response(
+              jsonEncode({'ok': true, 'purchase': cloud()}),
+              200,
+            ),
+            _ => decide?.call() ?? http.Response('{"ok":true}', 200),
+          };
+        });
+        return reconcilerWith(client).reconcile(username: 'o', password: 'p');
+      }
+
+      Map<String, Object?> posted({int edits = 1, String? status}) => {
+        'id': 'p1',
+        'status': 'POSTED',
+        'edit_count': edits,
+        'void_request_id': 'req-1',
+        'void_status': status,
+      };
+
+      test('runs once the purchase and its edits are in the cloud', () async {
+        final result = await run('void_purchase', 'p1', cloud: posted);
+        expect(result.confirmed, 1);
+        expect(await PendingOwnerActions.load(db), isEmpty);
+      });
+
+      test('waits while the edit is still in the queue', () async {
+        final result = await run(
+          'void_purchase',
+          'p1',
+          cloud: () => posted(edits: 0),
+        );
+        expect((result.confirmed, result.conflicts), (0, 0));
+        expect(result.stillPending, 1);
+      });
+
+      test('goods sold on another till: a conflict, nothing is lost', () async {
+        final result = await run(
+          'approve_purchase_void',
+          'req-1',
+          cloud: () => posted(status: 'PENDING'),
+          decide: () => http.Response(
+            '{"ok":false,"error":"This purchase can\'t be voided."}',
+            409,
+          ),
+        );
+        expect(result.conflicts, 1);
+        expect(await PendingOwnerActions.load(db), hasLength(1));
+      });
+
+      test('a lost answer is confirmed from the cloud state', () async {
+        var voided = false;
+        final result = await run(
+          'approve_purchase_void',
+          'req-1',
+          cloud: () => voided
+              ? {...posted(), 'status': 'VOIDED'}
+              : posted(status: 'PENDING'),
+          decide: () {
+            voided = true;
+            return http.Response('{"ok":false,"error":"timeout"}', 500);
+          },
+        );
+        expect(result.confirmed, 1);
+      });
     });
 
     test('failed login keeps everything pending', () async {

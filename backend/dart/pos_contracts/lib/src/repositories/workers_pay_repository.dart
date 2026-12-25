@@ -10,7 +10,7 @@ abstract class WorkersPayRepository {
   Future<int> balance();
 
   /// Ledger entries, newest first, optionally in a created-at window.
-  Future<List<WorkersPayEntry>> entries({DateTime? from, DateTime? to});
+  Future<List<WorkersPayEntry>> entries({DateTime? from, DateTime? to, bool window = false});
 
   /// Owner only (device and server): pays workers from the register. ONE
   /// transaction inserting a WITHDRAWAL cash movement with purpose

@@ -355,7 +355,7 @@ void main() {
     }
     expect(find.byType(PeriodButton), findsOneWidget);
     // Revenue = cash collected (the 30,000 cash sale; the loan is credit).
-    expect(find.text('300.00'), findsWidgets);
+    expect(find.text('300'), findsWidgets);
     expect(spy.profitSummaryCalls, greaterThan(0));
     expect(spy.itemProfitCalls, greaterThan(0));
     expect(spy.inventoryValueCalls, greaterThan(0));

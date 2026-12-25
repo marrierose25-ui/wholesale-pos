@@ -83,7 +83,7 @@ class NewSaleScreen extends StatefulWidget {
   });
 
   @override
-  State<NewSaleScreen> createState() => _NewSaleScreenState();
+  NewSaleScreenState createState() => NewSaleScreenState();
 }
 
 /// One editable sale line: a store-scoped product pick + quantity + price.
@@ -94,7 +94,7 @@ class _SaleLine {
   /// (the biggest unit prices are quoted per), 1..n are [Product.packUnits]
   /// biggest → smallest. Stock always deducts in smallest-unit milliunits
   /// via [unitFactorMilliunits].
-  int billedUnitIndex = 0;
+  int? billedUnitIndex = 0;
   final TextEditingController quantity = TextEditingController();
   final TextEditingController price = TextEditingController();
   final FocusNode qtyFocus = FocusNode();
@@ -111,8 +111,8 @@ class _SaleLine {
   /// Unit label the quantity/price are quoted per.
   String get billingUnit {
     final p = product;
-    if (p == null) return '';
-    return p.unitLabelAt(billedUnitIndex.clamp(0, p.unitOptionCount - 1));
+    if (p == null || billedUnitIndex == null) return '';
+    return p.unitLabelAt(billedUnitIndex!.clamp(0, p.unitOptionCount - 1));
   }
 
   /// Smallest-unit milliunits deducted per 1000 billed milliunits — the
@@ -121,7 +121,7 @@ class _SaleLine {
     final p = product;
     if (p == null) return 1000;
     return p.unitFactorMilliunitsAt(
-      billedUnitIndex.clamp(0, p.unitOptionCount - 1),
+      (billedUnitIndex ?? 0).clamp(0, p.unitOptionCount - 1),
     );
   }
 
@@ -132,7 +132,7 @@ class _SaleLine {
     if (p == null || p.unitOptionCount <= 1) {
       return p?.sellingPriceMinorUnits ?? 0;
     }
-    return p.priceForUnitIndex(billedUnitIndex.clamp(0, p.unitOptionCount - 1));
+    return p.priceForUnitIndex((billedUnitIndex ?? 0).clamp(0, p.unitOptionCount - 1));
   }
 
   /// Converts a billed quantity into base-unit milliunits — the same
@@ -194,7 +194,7 @@ class _ReviewLine {
   });
 }
 
-class _NewSaleScreenState extends State<NewSaleScreen> {
+class NewSaleScreenState extends State<NewSaleScreen> {
   static const _uuid = Uuid();
 
   /// The id this draft is posted under, kept across retries (WEB-01).
@@ -213,7 +213,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   final List<_SaleLine> _lines = [];
   final FocusNode _searchFocus = FocusNode();
 
-  /// Display-only mirror of the computed "On credit" amount.
+  /// Display-only mirror of the computed "On loan" amount.
   final TextEditingController _creditDisplay = TextEditingController();
   final _reasonController = TextEditingController();
   final _cashController = TextEditingController();
@@ -228,6 +228,13 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// every sale — walk-in sales use the seeded [walkInCustomerId] record.
   PosCustomer? _creditCustomer;
   List<PosCustomer> _creditCustomers = const [];
+
+  Future<void> refresh() async {
+    await Future.wait([
+      _loadStores(selectFallback: true),
+      _loadCreditCustomers(),
+    ]);
+  }
 
   /// Checkout step: 0 = store + items + customer, 1 = payment.
   int _step = 0;
@@ -274,6 +281,10 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       }
       if (!mounted) return;
       setState(() {
+        customers.sort((a, b) {
+          int rank(String id) => id == 'walk-in' ? 0 : id == 'giveaway' ? 1 : 2;
+          return rank(a.id).compareTo(rank(b.id));
+        });
         _creditCustomers = customers;
         final swap = widget.swap;
         if (swap != null) {
@@ -312,18 +323,27 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     super.dispose();
   }
 
-  Future<void> _loadStores() async {
+  Future<void> _loadStores({bool selectFallback = false}) async {
     try {
       final stores = await widget.inventoryRepository.getSellableStores();
       if (!mounted) return;
       setState(() {
         _stores = stores;
+        _loadError = null;
+        if (selectFallback && _store != null) {
+          final matches = stores.where((s) => s.id == _store!.id);
+          if (matches.isNotEmpty) {
+            _store = matches.first;
+          } else if (_lines.isEmpty) {
+            _store = stores.isEmpty ? null : stores.first;
+          }
+        }
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _loadError = friendlyError(e);
+        if (_stores.isEmpty) _loadError = friendlyError(e);
         _loading = false;
       });
     }
@@ -391,13 +411,17 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         fail('Select a product on every row.');
         continue;
       }
+      if (row.billedUnitIndex == null) {
+        fail('Pick the unit of ${match.product.name} to go on.');
+        continue;
+      }
       final qty = MoneyUtils.stringToMilliunits(row.quantity.text.trim());
       if (qty == null || qty <= 0) {
         fail('Enter a quantity for ${match.product.name}.');
         continue;
       }
-      final price = MoneyUtils.stringToMinorUnits(row.price.text.trim());
-      if (price == null || price <= 0) {
+      final price = _isGiveaway ? 0 : MoneyUtils.stringToMinorUnits(row.price.text.trim());
+      if (price == null || (price <= 0 && !_isGiveaway)) {
         fail('Enter a valid unit price.');
         continue;
       }
@@ -515,15 +539,16 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   }
 
   /// True when the walk-in customer (Berari) is selected: Berari pays in
-  /// full, never on credit (Round 5 B1).
+  /// full, never on loan (Round 5 B1).
   bool get _isBerari => _creditCustomer?.id == walkInCustomerId;
+  bool get _isGiveaway => _creditCustomer?.id == 'giveaway';
 
   /// A credit remainder must land on a saved customer, never Walk-in.
   bool get _loanNeedsCustomer {
     final loan = _loanRemainder ?? 0;
     if (loan <= 0 || widget.swap != null) return false;
     final customer = _creditCustomer;
-    return customer == null || customer.id == walkInCustomerId;
+    return customer == null || customer.id == walkInCustomerId || customer.id == 'giveaway';
   }
 
   bool get _takeNowValid {
@@ -576,6 +601,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// The note is optional (round-3 rule): it never blocks the sale.
   bool get _canPost {
     return _canNext &&
+        (!_isGiveaway || _reasonController.text.trim().isNotEmpty) &&
         _loanRemainder != null &&
         !_loanNeedsCustomer &&
         _takeNowValid &&
@@ -584,8 +610,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         (_bankTender ?? 0) <= _grandTotal &&
         // Berari pays in full: cash + bank must cover the total (change
         // is allowed, exactly as for other customers).
-        (!_isBerari ||
-            (_cashTender ?? 0) + (_bankTender ?? 0) >= _grandTotal);
+        (!_isBerari || (_cashTender ?? 0) + (_bankTender ?? 0) >= _grandTotal);
   }
 
   Future<void> _post() async {
@@ -593,19 +618,21 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     final review = _review;
     final canCosts = canSeeCosts(widget.currentUser);
     final belowCost = <String>[];
-    for (final line in review.lines) {
-      final product = line.row.match!.product;
-      final avg = product.avgCostMm;
-      if (avg == null) continue;
-      final cost = CostMath.priceForUnitMinor(
-        avg,
-        line.row.unitFactorMilliunits,
-      );
-      if (line.unitPriceMinorUnits < cost) {
-        belowCost.add(
-          '${product.name}: price ${formatMoney(line.unitPriceMinorUnits)} '
-          'is below cost${canCosts ? ' (${formatMoney(cost)})' : ''}',
+    if (!_isGiveaway) {
+      for (final line in review.lines) {
+        final product = line.row.match!.product;
+        final avg = product.avgCostMm;
+        if (avg == null) continue;
+        final cost = CostMath.priceForUnitMinor(
+          avg,
+          line.row.unitFactorMilliunits,
         );
+        if (line.unitPriceMinorUnits < cost) {
+          belowCost.add(
+            '${product.name}: price ${formatMoney(line.unitPriceMinorUnits)} '
+            'is below cost${canCosts ? ' (${formatMoney(cost)})' : ''}',
+          );
+        }
       }
     }
     if (belowCost.isNotEmpty) {
@@ -706,7 +733,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
             createdAt: now,
           ),
       ];
-      final method = deriveSalePaymentMethod(salePayments);
+      final method = _isGiveaway ? 'CASH' : deriveSalePaymentMethod(salePayments);
       final swapReq = widget.swap;
       final sale = Sale(
         id: saleId,
@@ -866,7 +893,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                 onTap: widget.onOpenSalesHistory,
               ),
             if (widget.onOpenPickups != null)
-              MoreMenuItem(label: 'Pickups', onTap: widget.onOpenPickups),
+              MoreMenuItem(label: 'ቀሪ እቃ', onTap: widget.onOpenPickups),
             MoreMenuItem(
               label: 'Clear sale',
               danger: true,
@@ -1023,7 +1050,16 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
       hint: 'Choose customer',
       locked: widget.swap != null || widget.creditRepository == null,
       onChanged: (c) => setState(() {
+        final wasGiveaway = _creditCustomer?.id == 'giveaway';
         _creditCustomer = c;
+        if (c.id == 'giveaway') {
+          _collectLater = false;
+          _cashController.text = '0';
+          _bankController.text = '0';
+        } else if (wasGiveaway) {
+          _cashController.clear();
+          _bankController.clear();
+        }
       }),
       onCreated: (c) => setState(() {
         if (!_creditCustomers.any((x) => x.id == c.id)) {
@@ -1121,23 +1157,13 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// otherwise a new row with qty 1 and the catalogue price for the
   /// biggest unit; focus moves to that row's Qty cell.
   void _addProduct(PosInventoryProductMatch match) {
-    final used = <int>{
-      for (final line in _lines)
-        if (line.productId == match.product.id) line.billedUnitIndex,
-    };
-    var unitIndex = 0;
-    for (var i = 0; i < match.product.unitOptionCount; i++) {
-      if (!used.contains(i)) {
-        unitIndex = i;
-        break;
-      }
-    }
+    final int? unitIndex = match.product.unitOptionCount == 1 ? 0 : null;
     final line = _SaleLine()
       ..match = match
       ..billedUnitIndex = unitIndex
       ..priceIsAuto = true;
     line.quantity.text = '';
-    line.price.text = MoneyUtils.minorUnitsToString(line.priceForUnit());
+    line.price.text = unitIndex == null ? '' : MoneyUtils.minorUnitsToString(line.priceForUnit());
     setState(() {
       _lines.add(line);
     });
@@ -1175,6 +1201,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     final product = row.product!;
     return KitSelect<int>(
       value: row.billedUnitIndex,
+      hint: 'Pick unit',
       options: [
         for (var i = 0; i < product.unitOptionCount; i++)
           KitOption(
@@ -1308,6 +1335,8 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
 
   Widget _priceField(_SaleLine row) => KitTextField(
     controller: row.price,
+    hint: '–',
+    enabled: row.billedUnitIndex != null,
     numeric: true,
     alignRight: true,
     onChanged: (_) => setState(() {
@@ -1363,6 +1392,9 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                     fontFamily: AppDesign.fontBody,
                   ),
                 ),
+                if (row.billedUnitIndex == null)
+                  Text('Pick the unit of ${row.product!.name} to go on.',
+                    style: TextStyle(color: AppDesign.amountAmber)),
               ],
             ),
           ),
@@ -1371,12 +1403,12 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
           const SizedBox(width: 8),
           SizedBox(width: 90, child: _qtyField(row)),
           const SizedBox(width: 8),
-          SizedBox(width: 120, child: _priceField(row)),
+          if (!_isGiveaway) SizedBox(width: 120, child: _priceField(row)),
           const SizedBox(width: 8),
           Expanded(
             flex: 3,
             child: Text(
-              total == null ? '—' : formatMoney(total),
+              total == null ? '–' : formatMoney(total),
               textAlign: TextAlign.right,
               style: AppDesign.data(
                 fontSize: 13.5,
@@ -1433,11 +1465,14 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                         fontFamily: AppDesign.fontBody,
                       ),
                     ),
+                    if (row.billedUnitIndex == null)
+                      Text('Pick the unit of ${row.product!.name} to go on.',
+                        style: TextStyle(color: AppDesign.amountAmber)),
                   ],
                 ),
               ),
               Text(
-                total == null ? '—' : formatMoney(total),
+                total == null ? '–' : formatMoney(total),
                 style: AppDesign.data(
                   fontSize: 14,
                   weight: FontWeight.w700,
@@ -1464,7 +1499,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                 onChanged: (_) => setState(() {}),
               ),
               SizedBox(width: 110, child: _unitSelect(row)),
-              SizedBox(width: 120, child: _priceField(row)),
+              if (!_isGiveaway) SizedBox(width: 120, child: _priceField(row)),
             ],
           ),
         ],
@@ -1502,16 +1537,18 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     );
     return EditorLayout(
       main: [
-        _paidCard(),
-        _collectLaterCard(review),
+        if (!_isGiveaway) ...[
+          _paidCard(),
+          _collectLaterCard(review),
+        ],
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const KitLabel('Note (optional)'),
+            KitLabel(_isGiveaway ? 'Reason (required)' : 'Note (optional)'),
             KitTextField(
               fieldKey: const Key('pos_note'),
               controller: _reasonController,
-              hint: 'Add a note',
+              hint: _isGiveaway ? 'For example: taken home' : 'Add a note',
               onChanged: (_) => setState(() {}),
             ),
           ],
@@ -1529,17 +1566,28 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                   '${formatMoney(line.unitPriceMinorUnits)}',
                   formatMoney(line.totalMinorUnits),
                 ),
+              if (_isGiveaway)
+                SummaryRow('Normal price', formatMoney(review.lines.fold<int>(0,
+                  (sum, line) => sum + (MoneyUtils.tryLineTotalMinorUnits(
+                    MoneyUtils.stringToMinorUnits(line.row.price.text) ?? 0,
+                    line.quantityMilliunits) ?? 0)))),
               const KitDivider(),
               SummaryRow(
-                'Total',
+                _isGiveaway ? 'To pay' : 'Total',
                 MoneyUtils.formatBr(total),
                 big: true,
                 tone: SummaryTone.green,
               ),
-              SummaryRow('Paid', formatMoney(collected)),
+              if (_isGiveaway)
+                Text(
+                  'Stock goes down as in a normal sale. No money is counted.',
+                  style: TextStyle(color: AppDesign.textMuted, fontSize: 13),
+                )
+              else
+                SummaryRow('Paid', formatMoney(collected)),
               if (loan > 0)
                 SummaryRow(
-                  'Left on credit',
+                  'On loan',
                   formatMoney(loan),
                   tone: SummaryTone.amber,
                 ),
@@ -1551,7 +1599,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                 ),
               if (laterParts.isNotEmpty)
                 SummaryRow(
-                  'To collect later',
+                  'To ቀሪ እቃ',
                   laterParts.join(' · '),
                   tone: SummaryTone.amber,
                 ),
@@ -1585,6 +1633,9 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
   /// Why Complete sale is disabled, in one plain sentence (null = ready).
   String? get _postBlocker {
     if (_canPost) return null;
+    if (_isGiveaway && _reasonController.text.trim().isEmpty) {
+      return 'Write the reason to complete the sale.';
+    }
     if (_cashTender == null || _bankTender == null) {
       return 'Enter amounts like 1500 or 1500.50.';
     }
@@ -1597,7 +1648,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
             '${formatMoney(_grandTotal)}.';
       }
     } else if (_loanNeedsCustomer) {
-      return 'Pick a saved customer to leave money on credit.';
+      return 'Pick a saved customer to leave money on loan.';
     }
     if (!_takeNowValid) return 'Takes now can not be more than bought.';
     return null;
@@ -1618,7 +1669,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         numeric: true,
         alignRight: true,
         bold: true,
-        hint: '0.00',
+        hint: '0',
         height: 46,
         onChanged: (_) => setState(() {}),
       ),
@@ -1631,13 +1682,13 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
         numeric: true,
         alignRight: true,
         bold: true,
-        hint: '0.00',
+        hint: '0',
         height: 46,
         onChanged: (_) => setState(() {}),
       ),
     );
     final credit = field(
-      'On credit',
+      'On loan',
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1741,7 +1792,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     final locked = widget.swap != null;
     final goesTo = (_store?.autoPicklist ?? false)
         ? 'Warehouse list'
-        : 'Pickups';
+        : 'ቀሪ እቃ';
     return KitCard(
       padding: EdgeInsets.zero,
       child: Column(
@@ -1750,7 +1801,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 10, 12, 10),
             child: KitCardTitle(
-              'Customer collects later',
+              'Send to ቀሪ እቃ',
               trailing: Switch(
                 key: const Key('pos_collect_later'),
                 value: _collectLater,
@@ -1779,7 +1830,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                   SizedBox(width: 170, child: KitHeadCell('Takes now')),
                   Expanded(
                     flex: 2,
-                    child: KitHeadCell('Later', align: TextAlign.right),
+                    child: KitHeadCell('ቀሪ እቃ', align: TextAlign.right),
                   ),
                   SizedBox(width: 12),
                   SizedBox(width: 118, child: KitHeadCell('Goes to')),
@@ -1793,7 +1844,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
               child: Wrap(
                 spacing: 10,
                 children: [
-                  _smallPill('All later', () => _setAllTakeNow(false)),
+                  _smallPill('Send all to ቀሪ እቃ', () => _setAllTakeNow(false)),
                   _smallPill('All now', () => _setAllTakeNow(true)),
                 ],
               ),
@@ -1900,7 +1951,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
                   spacing: 12,
                   runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [stepper, const Text('Later'), laterText, chip],
+                  children: [stepper, const Text('ቀሪ እቃ'), laterText, chip],
                 ),
               ],
             );

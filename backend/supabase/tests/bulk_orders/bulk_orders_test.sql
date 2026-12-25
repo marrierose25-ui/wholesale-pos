@@ -349,6 +349,10 @@ SELECT pg_temp.expect_true('save: order created OPEN checked at create',
   AND (SELECT count(*) FROM public.bulk_order_lines
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
           AND order_id = 'bo-1' AND deleted_at IS NULL) = 2);
+SELECT pg_temp.expect_true('save: faktur line cost is stamped at create', -- Round 6: C1
+  (SELECT unit_cost_mm = 300000 FROM public.bulk_order_lines
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+      AND order_id = 'bo-1' AND deleted_at IS NULL LIMIT 1));
 SELECT pg_temp.expect_true('save: create reserves stock at once',
   pg_temp.stock() = 85000, pg_temp.stock()::text); -- Round 5: C4
 
@@ -386,21 +390,7 @@ SELECT pg_temp.expect_true('edit: reserve delta moves stock',
   pg_temp.stock() = 83000, pg_temp.stock()::text); -- Round 5: C4
 
 -- =========================================================== CHECK ========
--- Round 4: I2 - Check removed; mark_paid_step does it and stamps checked_at.
-SELECT pg_temp.expect_error('check is owner-only',
-  $q$SELECT public.pos_bulk_order_mark_paid_step(
-       '99999999-9999-9999-9999-999999999999', 'bo-entry', 'bo-1')$q$,
-  'owner');
-
-SELECT public.pos_bulk_order_mark_paid_step(
-  '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1');
-
-SELECT pg_temp.expect_true('paid step stamps unit_cost_mm from avg_cost_mm',
-  (SELECT count(*) FROM public.bulk_order_lines
-    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
-      AND order_id = 'bo-1' AND deleted_at IS NULL
-      AND unit_cost_mm = 300000) = 2);
-
+-- Round 6: E4 - pos_bulk_order_mark_paid_step was removed.
 DO $$
 BEGIN
   PERFORM public.pos_bulk_order_save_core(
@@ -413,12 +403,6 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
   RAISE EXCEPTION 'FAIL non-owner edit while unreleased: %', SQLERRM;
 END $$; -- Round 5: C5
-
--- Round 4: I2 - uncheck removed; the Paid step is one-way.
-SELECT pg_temp.expect_error('paid step is one-way',
-  $q$SELECT public.pos_bulk_order_mark_paid_step(
-       '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1')$q$,
-  'already marked paid');
 
 -- ========================================================== RELEASE/TAKE ==
 SELECT pg_temp.expect_error('take refused while unreleased',
@@ -541,17 +525,18 @@ SELECT pg_temp.expect_error('take needs bulk_orders_take for non-owners',
   'bulk_orders_take');
 
 -- =============================================================== PAY ======
+-- Round 6: E4 - pos_bulk_order_pay replaced by pos_faktur_pay (8-arg).
 SELECT pg_temp.expect_error('pay is owner-only',
-  $q$SELECT public.pos_bulk_order_pay(
+  $q$SELECT public.pos_faktur_pay(
        '99999999-9999-9999-9999-999999999999', 'bo-entry', 'bo-1',
-       1000, 0, NULL)$q$,
+       1000, 0, false, NULL, NULL)$q$,
   'owner');
 
 -- Round 4: I1 - items total 8500 (l1 12000*500/1000=6000 + l2 5000*500/1000=2500,
 -- sent prices forced), workers balance 1200 (12000*100/1000). Cash first, then bank.
-SELECT public.pos_bulk_order_pay(
+SELECT public.pos_faktur_pay(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1',
-  6000, 1000, NULL);
+  6000, 1000, false, NULL, NULL);
 
 SELECT pg_temp.expect_true('pay: cash resolves the caller open shift',
   (SELECT shift_id FROM public.bulk_order_payments
@@ -578,20 +563,13 @@ SELECT pg_temp.expect_true('pay: balances after split tender',
   public.pos_bulk_order_totals(
     '99999999-9999-9999-9999-999999999999', 'bo-1')::text);
 
-SELECT pg_temp.expect_error('pay_core refuses an allocation mismatch',
-  $q$SELECT public.pos_bulk_order_pay_core(
-       '99999999-9999-9999-9999-999999999999', 'bo-owner',
-       jsonb_build_object('bulk_order_payment', jsonb_build_object(
-         'id', 'bo-pay-bad', 'order_id', 'bo-1', 'kind', 'PAYMENT',
-         'method', 'BANK', 'amount_minor_units', 500,
-         'items_part_minor_units', 400, 'workers_part_minor_units', 100,
-         'created_by', 'bo-owner', 'created_at', now())))$q$,
-  'allocation mismatch');
+-- Round 6: E1 - allocation mismatch check was removed (only sum check remains).
 
+-- Round 6: E4 - pos_bulk_order_pay replaced by pos_faktur_pay (8-arg).
 SELECT pg_temp.expect_error('pay refuses more than the balance',
-  $q$SELECT public.pos_bulk_order_pay(
+  $q$SELECT public.pos_faktur_pay(
        '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1',
-       0, 5000, NULL)$q$,
+       0, 5000, false, NULL, NULL)$q$,
   'balance');
 
 -- ============================================================ CANCEL ======
@@ -602,8 +580,9 @@ SELECT pg_temp.expect_error('cancel is owner-only',
   'owner');
 
 -- Cancel l2's whole 5000 billed units: items_total 8500 -> 6000 while
--- items_paid stays 7000, so a 1000 items refund is forced. l1 keeps its
--- taken 3000, so the order stays OPEN.
+-- items_paid stays 7000, so a 2500 items refund is forced (Round 6: E4,
+-- M9: min(2500, 7000) = 2500). l1 keeps its taken 3000, so the order
+-- stays OPEN.
 SELECT public.pos_bulk_order_cancel_lines(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1',
   jsonb_build_array(jsonb_build_object(
@@ -612,7 +591,7 @@ SELECT public.pos_bulk_order_cancel_lines(
 
 SELECT pg_temp.expect_true('cancel: refund row written, order stays OPEN',
   (SELECT kind = 'REFUND' AND method = 'BANK'
-          AND items_part_minor_units = 1000
+          AND items_part_minor_units = 2500
           AND workers_part_minor_units = 0
    FROM public.bulk_order_payments
    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
@@ -633,12 +612,7 @@ SELECT pg_temp.expect_error('refund cannot exceed refundNeeded',
          'created_by', 'bo-owner', 'created_at', now())))$q$,
   'efund exceeds');
 
--- Round 4: I2 - uncheck removed; a Paid order keeps its stamp.
-SELECT pg_temp.expect_true('paid step cannot be cleared after money moved',
-  (SELECT paid_step_at IS NOT NULL AND checked_at IS NOT NULL
-     FROM public.bulk_orders
-    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
-      AND id = 'bo-1'));
+-- Round 6: E4 - paid step removed; cost is stamped at create instead.
 
 -- ===================================================== MONEY: drawer =====
 -- Cash payments items part 6000, cash refunds 0 -> expected cash 6000.
@@ -654,9 +628,6 @@ SELECT public.pos_bulk_order_save_core(
   pg_temp.bo_payload('bo-2', jsonb_build_array(
     pg_temp.bo_line('bo-l9', 1, 6000, 500))),
   false);
-SELECT public.pos_bulk_order_mark_paid_step(
-  '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-2');
-
 SELECT pg_temp.expect_true('credit: faktur debt is not customer credit',
   pg_temp.outstanding() = 0, pg_temp.outstanding()::text); -- Round 5: C10 M5
 
@@ -711,9 +682,7 @@ SELECT pg_temp.expect_true('sync: bulk_order entity applies',
 
 -- Takes need a released order; release it the way the owner button does.
 -- R3-B: the Release guard requires Check + Paid first.
--- Round 4: I2 - mark_paid_step alone covers the removed Check step.
-SELECT public.pos_bulk_order_mark_paid_step(
-  '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-sync-1');
+-- Round 6: E4 - mark_paid_step removed; release does not need it.
 SELECT public.pos_bulk_order_release(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-sync-1');
 
@@ -811,19 +780,6 @@ SELECT pg_temp.expect_true('sync: payment entity applies',
           AND id = 'bo-spay-1') = 'bo-owner',
   pg_temp.verdict('bulk_order_payment', 'bo-spay-1'));
 
--- A mismatched allocation is refused, not stored.
-SELECT pg_temp.stage(
-  '99999999-9999-9999-9999-999999999999', 'bulk_order_payment', 'bo-spay-bad',
-  jsonb_build_object(
-    'bulk_order_payment', jsonb_build_object(
-      'id', 'bo-spay-bad', 'order_id', 'bo-sync-1', 'kind', 'PAYMENT',
-      'method', 'BANK', 'amount_minor_units', 100,
-      'items_part_minor_units', 50, 'workers_part_minor_units', 50,
-      'created_by', 'bo-owner', 'created_at', '2026-01-14T09:00:00Z')),
-  pg_temp.grant('owner'));
-SELECT pg_temp.apply();
-SELECT pg_temp.expect_true('sync: allocation mismatch rejected',
-  pg_temp.verdict('bulk_order_payment', 'bo-spay-bad') LIKE 'REJECTED:%',
-  pg_temp.verdict('bulk_order_payment', 'bo-spay-bad'));
+-- Round 6: E1 - allocation mismatch check removed; only sum check remains.
 
 COMMIT;

@@ -324,9 +324,6 @@ class _MainScaffoldState extends State<MainScaffold>
       GlobalKey<inventory_ui.InventoryScreenState>();
   final GlobalKey<purchased_ui.PurchasedScreenState> _purchasedKey =
       GlobalKey<purchased_ui.PurchasedScreenState>();
-  // The Pickups screen owns its own refresh after a detail write; an untyped
-  // key is enough to keep the instance stable across tab rebuilds.
-  final GlobalKey _pickupsKey = GlobalKey();
   // Round 4 J3: untyped keys for the screens with private state classes.
   final GlobalKey _customersKey = GlobalKey();
   final GlobalKey _bulkOrdersKey = GlobalKey();
@@ -481,7 +478,6 @@ class _MainScaffoldState extends State<MainScaffold>
       'warehouse' => _warehouseKey.currentState,
       'inventory' => _inventoryKey.currentState,
       'purchased' => _purchasedKey.currentState,
-      'pickups' => _pickupsKey.currentState,
       'customers' => _customersKey.currentState,
       'bulk_orders' => _bulkOrdersKey.currentState,
       _ => null,
@@ -572,9 +568,10 @@ class _MainScaffoldState extends State<MainScaffold>
   /// keeps its own, normal back behaviour.
   Widget _backGuard(Widget child) {
     return PopScope(
-      canPop: _selectedIndex == 0,
+      canPop: _selectedIndex == 0 && !(_navFeatureKeys[_selectedIndex] == 'warehouse' && (_warehouseKey.currentState?.hasOpenCity ?? false)),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_navFeatureKeys[_selectedIndex] == 'warehouse' && (_warehouseKey.currentState?.closeCity() ?? false)) return;
         _selectTab(0);
       },
       child: child,
@@ -623,7 +620,7 @@ class _MainScaffoldState extends State<MainScaffold>
               ),
             )
           : null,
-      onOpenPickups: openTab('pickups'),
+      onOpenPickups: () { _warehouseKey.currentState?.openPickups(); openTab('warehouse')?.call(); },
     );
     final registerScreen = RegisterScreen(
       key: _registerKey,
@@ -635,6 +632,7 @@ class _MainScaffoldState extends State<MainScaffold>
       creditRepository: backend.credit,
       inventoryRepository: backend.posInventory,
       workersPayRepository: backend.workersPay,
+      directPurchaseRepository: backend.directPurchases,
       onPrintDayReport: (context, day) => printDocument(
         context,
         () async => loadAndBuildDayReport(
@@ -681,60 +679,36 @@ class _MainScaffoldState extends State<MainScaffold>
           if (idx >= 0) _selectTab(idx);
         },
         onOpenPickups: () {
-          final idx = _navFeatureKeys.indexOf('pickups');
+          _warehouseKey.currentState?.openPickups();
+          final idx = _navFeatureKeys.indexOf('warehouse');
           if (idx >= 0) _selectTab(idx);
         },
       ),
     );
     add('pos', salesScreen);
-
-    // Credit / receivables rides the same till permission as the loan sales
-    // that create the debt (pos-api gates the credit actions on 'pos' too).
-    final credit = backend.credit;
-    if (credit != null && user.can('pos')) {
-      // The customer directory feeds the checkout picker and the Credit
-      // desk — same till permission, same repository.
-      entries.add(
-        _ShellDestination(
-          'customers',
-          'Customers',
-          CupertinoIcons.person_2,
-          customers_screen.CustomersScreen(
-            key: _customersKey,
-            creditRepository: credit,
-            currentUser: user,
-            onDataChanged: _refreshDataScreens,
-            shiftRepository: backend.shifts,
-            bulkOrders: backend.bulkOrders,
-            saleRepository: backend.sales,
-          ),
-        ),
-      );
-    }
-
-    // Purchase history is a separate destination, gated by the existing
-    // Purchased permission and by a backend with a persisted purchase source.
-    final directPurchases = backend.directPurchases;
-    if (user.can('purchased') && directPurchases != null) {
-      entries.add(
-        _ShellDestination(
-          'purchased',
-          'Purchased',
-          CupertinoIcons.bag,
-          purchased_ui.PurchasedScreen(
-            key: _purchasedKey,
-            directPurchaseRepository: directPurchases,
-            productRepository: backend.products,
-            inventoryRepository: backend.inventory,
-            onDataChanged: _refreshDataScreens,
-            embedded: true,
-            currentUser: user,
-          ),
-        ),
-      );
-    }
-
     add('register', registerScreen);
+    final bulkOrders = backend.bulkOrders;
+    if (bulkOrders != null &&
+        (user.can('bulk_orders') || user.can('bulk_orders_take'))) {
+      final def = kFeatures.firstWhere((f) => f.key == 'bulk_orders');
+      entries.add(
+        _ShellDestination(
+          'bulk_orders',
+          def.label,
+          def.icon,
+          bulk_ui.BulkOrdersScreen(
+            key: _bulkOrdersKey,
+            repository: bulkOrders,
+            currentUser: user,
+            creditRepository: backend.credit,
+            posInventory: backend.posInventory,
+            saleRepository: backend.sales,
+            productRepository: backend.products,
+            onDataChanged: _refreshDataScreens,
+          ),
+        ),
+      );
+    }
     // Warehouse Picklists. Only rendered when the backend seam exposes a
     // repository. The tab is shown for the warehouse tick, the warehouse-fill
     // tick OR bulk_orders_take (Round 4 F1), so workers who only load bulk
@@ -744,7 +718,8 @@ class _MainScaffoldState extends State<MainScaffold>
     if (picklists != null &&
         (user.can(FeatureDef.warehouse) ||
             user.can(FeatureDef.warehouseFill) ||
-            user.can('bulk_orders_take'))) {
+        user.can('bulk_orders_take') ||
+        user.can('pickups'))) {
       final def = kFeatures.firstWhere((f) => f.key == FeatureDef.warehouse);
       entries.add(
         _ShellDestination(
@@ -752,12 +727,16 @@ class _MainScaffoldState extends State<MainScaffold>
           def.label,
           def.icon,
           WarehouseScreen(
+            embedded: true,
+            onCityChanged: () { if (mounted) setState(() {}); },
             key: _warehouseKey,
             repository: picklists,
             currentUser: user,
             bulkOrders: backend.bulkOrders,
             credit: backend.credit,
             posInventory: backend.posInventory,
+            pickupRepository: backend.pickups,
+            swapLauncher: _pickupSwapLauncher(backend, user),
             onToGiveCountChanged: _onWarehouseToGiveCount,
             onDataChanged: _refreshDataScreens,
           ),
@@ -789,43 +768,42 @@ class _MainScaffoldState extends State<MainScaffold>
         ),
       );
     }
-    final pickups = backend.pickups;
-    if (pickups != null && user.can('pickups')) {
-      final def = kFeatures.firstWhere((f) => f.key == 'pickups');
+    // Purchase history is a separate destination, gated by the existing
+    // Purchased permission and by a backend with a persisted purchase source.
+    final directPurchases = backend.directPurchases;
+    if (user.can('purchased') && directPurchases != null) {
       entries.add(
         _ShellDestination(
-          'pickups',
-          def.label,
-          def.icon,
-          pickups_ui.PickupsScreen(
-            key: _pickupsKey,
-            repository: pickups,
-            bulkOrders: backend.bulkOrders,
-            posInventory: backend.posInventory,
-            currentUser: user,
+          'purchased',
+          'Purchased',
+          CupertinoIcons.bag,
+          purchased_ui.PurchasedScreen(
+            key: _purchasedKey,
+            directPurchaseRepository: directPurchases,
+            productRepository: backend.products,
+            inventoryRepository: backend.inventory,
             onDataChanged: _refreshDataScreens,
-            swapLauncher: _pickupSwapLauncher(backend, user),
+            embedded: true,
+            currentUser: user,
           ),
         ),
       );
     }
-    final bulkOrders = backend.bulkOrders;
-    if (bulkOrders != null &&
-        (user.can('bulk_orders') || user.can('bulk_orders_take'))) {
-      final def = kFeatures.firstWhere((f) => f.key == 'bulk_orders');
+    // Credit / receivables rides the same till permission as the loan sales
+    // that create the debt (pos-api gates the credit actions on 'pos' too).
+    final credit = backend.credit;
+    if (credit != null && user.can('pos')) {
+      // The customer directory feeds the checkout picker and the Credit
+      // desk — same till permission, same repository.
       entries.add(
         _ShellDestination(
-          'bulk_orders',
-          def.label,
-          def.icon,
-          bulk_ui.BulkOrdersScreen(
-            key: _bulkOrdersKey,
-            repository: bulkOrders,
+          'customers',
+          'Customers',
+          CupertinoIcons.person_2,
+          customers_screen.CustomersScreen(
+            key: _customersKey,
+            creditRepository: credit,
             currentUser: user,
-            creditRepository: backend.credit,
-            posInventory: backend.posInventory,
-            saleRepository: backend.sales,
-            productRepository: backend.products,
             onDataChanged: _refreshDataScreens,
           ),
         ),
@@ -1351,12 +1329,11 @@ class _NavBadge extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 18),
       height: 18,
       padding: const EdgeInsets.symmetric(horizontal: 5),
-      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: onPill ? Colors.white : AppDesign.amountRed,
         borderRadius: BorderRadius.circular(9),
       ),
-      child: Text(
+      child: Center(widthFactor: 1, child: Text(
         count > 99 ? '99+' : '$count',
         style: TextStyle(
           color: onPill ? AppDesign.amountRed : Colors.white,
@@ -1365,7 +1342,7 @@ class _NavBadge extends StatelessWidget {
           fontFamily: AppDesign.fontBody,
           height: 1.1,
         ),
-      ),
+      )),
     );
   }
 }

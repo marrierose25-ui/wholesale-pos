@@ -33,6 +33,9 @@ const OWNER_ONLY = new Set([
   "void_sale",
   "approve_void",
   "reject_void",
+  "void_purchase",
+  "approve_purchase_void",
+  "reject_purchase_void",
   // Reviewing the pending-void queue hydrates the whole sale behind every
   // request (items, totals, customer). That is an owner surface: a cashier
   // could otherwise read every other operator's sales from the Register tab.
@@ -58,24 +61,19 @@ const OWNER_ONLY = new Set([
   "list_devices",
   "deactivate_device",
   "reactivate_device",
-  // F1: cancelling and swapping collect-later sales moves stock and money.
-  "cancel_pickup_remainder",
   "swap_collect_later",
   // F2: check/release/paid/cancel move revenue, stock release and money.
-  "release_bulk_order",
   "unrelease_bulk_order",
+  "set_bulk_order_rest_moved",
   "untake_bulk_order_line",
-  "pay_bulk_order",
-  "cancel_bulk_order_lines",
+  "faktur_pay",
   // Round 4 I1: only the owner edits the bulk-order customer list/prices.
   "save_bulk_customer",
   "remove_bulk_customer",
-  "save_bulk_customer_prices",
   // Round 5 C3/C7: faktur cities and faktur payments are owner-only.
   "save_faktur_city",
   "delete_faktur_city",
   "move_bulk_customer",
-  "faktur_pay",
   // F3: the shop print header is an owner setting.
   "save_shop_profile",
   // R3-B: only the owner decides cash-movement void requests.
@@ -116,43 +114,40 @@ const ACTION_FEATURES: Record<string, string[]> = {
   edit_sale: ["pos"],
   // R3: the sale's own cashier or the owner (checked in the handler).
   get_sale_revisions: ["pos"],
-  mark_bulk_order_paid_step: ["bulk_orders"],
   request_cash_void: ["register"],
   // R3: the Register screen reads these with the `register` tick, so it is
   // accepted alongside the dedicated Register History tick.
   register_day: ["register_history", "register"],
   register_days: ["register_history", "register"],
-  // F1 collect-later ledger: cashiers with the Pickups tick may record what
-  // a customer collected; cancellation/swap are owner-only above.
+  // F1 collect-later ledger: the Pickups tick can record collection and refunds.
   list_waiting_pickups: ["pickups"],
   list_done_pickups: ["pickups"],
   record_pickup: ["pickups"],
   list_warehouse_stores: ["pickups"],
+  cancel_pickup_remainder: ["pickups"],
   send_pickup_to_warehouse: ["pickups"],
   pickup_history: ["pickups"],
   // F2 bulk orders: readers see the list/detail with either tick; the entry
   // tick edits, the take tick only ticks released rows. The owner-only money
   // and lifecycle actions sit in OWNER_ONLY above.
-  list_bulk_orders: ["bulk_orders", "bulk_orders_take"],
-  get_bulk_order: ["bulk_orders", "bulk_orders_take"],
+  list_bulk_orders: ["bulk_orders", "bulk_orders_take", "pickups"],
+  get_bulk_order: ["bulk_orders", "bulk_orders_take", "pickups"],
   save_bulk_order: ["bulk_orders"],
-  take_bulk_order_line: ["bulk_orders_take"],
-  bulk_order_leave_for_pickup: ["bulk_orders_take"],
+  release_bulk_order: ["bulk_orders"],
+  cancel_bulk_order_lines: ["bulk_orders", "pickups"],
+  archive_bulk_order: ["bulk_orders"],
+  take_bulk_order_line: ["bulk_orders_take", "pickups"],
+  bulk_order_leave_for_pickup: ["bulk_orders", "bulk_orders_take"],
   bulk_orders_report: ["reports"],
-  list_bulk_customers: ["bulk_orders"],
-  list_faktur_cities: ["bulk_orders"],
+  list_bulk_customers: ["bulk_orders", "bulk_orders_take"],
+  list_faktur_cities: ["bulk_orders", "bulk_orders_take"],
   // F3 shop profile: readable by any signed-in user (printed on documents);
   // an empty feature list means "no feature tick needed". Saving is OWNER_ONLY.
   get_shop_profile: [],
   // Customer credit: the directory and the repayment ledger ride the same
   // till permission as the loan sales that create the debt.
   list_credit_customers: ["pos"],
-  list_credit_customer_credits: ["pos"],
-  credit_customer_balance: ["pos"],
   save_credit_customer: ["pos"],
-  list_credit_repayments: ["pos"],
-  loan_cancel_credits: ["pos"],
-  record_credit_repayment: ["pos"],
   list_sellable_stores: ["pos"],
   search_pos_products: ["pos"],
   // Register / shifts
@@ -239,6 +234,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   get_direct_purchase: ["inventory", "purchased"],
   last_purchase_cost: ["inventory", "purchased"],
   edit_purchase: ["inventory"],
+  purchase_void_check: ["inventory"],
+  request_purchase_void: ["inventory"],
   list_purchase_revisions: ["inventory", "purchased"],
 };
 

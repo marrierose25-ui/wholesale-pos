@@ -1,4 +1,5 @@
 export {
+  approvePurchaseVoid,
   cancelPurchaseOrder,
   createDirectPurchase,
   editPurchase,
@@ -12,8 +13,12 @@ export {
   listPurchaseRevisions,
   listSuppliers,
   postPurchaseReceipt,
+  purchaseVoidCheck,
+  rejectPurchaseVoid,
+  requestPurchaseVoid,
   savePurchaseOrder,
   saveSupplier,
   setSupplierArchived,
   submitPurchaseOrder,
+  voidPurchase,
 } from "./procurement_actions.ts";

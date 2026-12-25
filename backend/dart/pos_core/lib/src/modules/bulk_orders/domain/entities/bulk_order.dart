@@ -31,6 +31,12 @@ class BulkOrder {
   final String? releasedBy;
   final DateTime? cancelledAt;
   final String? cancelledBy;
+  final int frontBalance;
+  final bool discountOn;
+  final DateTime? archivedAt;
+  final String? archivedBy;
+  final DateTime? restMovedAt;
+  final String? restMovedBy;
 
   /// Display name of the customer, joined by the repository — never stored.
   final String? customerName;
@@ -58,6 +64,12 @@ class BulkOrder {
     this.releasedBy,
     this.cancelledAt,
     this.cancelledBy,
+    this.frontBalance = 0,
+    this.discountOn = false,
+    this.archivedAt,
+    this.archivedBy,
+    this.restMovedAt,
+    this.restMovedBy,
     this.customerName,
     this.lines = const [],
     this.takes = const [],
@@ -80,8 +92,6 @@ class BulkOrder {
       return BulkOrderStep.finished;
     }
     if (isReleased) return BulkOrderStep.released;
-    if (isPaidStep) return BulkOrderStep.paid;
-    if (isChecked) return BulkOrderStep.checked;
     return BulkOrderStep.created;
   }
 
@@ -105,7 +115,7 @@ class BulkOrder {
   int get workersBalance => totals.workersBalance;
 
   /// `itemsBalance + workersBalance` — the unpaid part shown as credit.
-  int get balance => itemsBalance + workersBalance;
+  int get balance => totals.balance;
 
   Map<String, dynamic> toMap() => {
     'id': id,
@@ -125,6 +135,12 @@ class BulkOrder {
     'released_by': releasedBy,
     'cancelled_at': cancelledAt?.toIso8601String(),
     'cancelled_by': cancelledBy,
+    'front_balance_minor_units': frontBalance,
+    'discount_on': discountOn ? 1 : 0,
+    'archived_at': archivedAt?.toIso8601String(),
+    'archived_by': archivedBy,
+    'rest_moved_at': restMovedAt?.toIso8601String(),
+    'rest_moved_by': restMovedBy,
   };
 
   factory BulkOrder.fromMap(Map<String, dynamic> map) => BulkOrder(
@@ -153,6 +169,12 @@ class BulkOrder {
         ? null
         : DateTime.parse(map['cancelled_at'] as String),
     cancelledBy: map['cancelled_by'] as String?,
+    frontBalance: (map['front_balance_minor_units'] as num?)?.toInt() ?? 0,
+    discountOn: map['discount_on'] == true || map['discount_on'] == 1,
+    archivedAt: DateTime.tryParse(map['archived_at'] as String? ?? ''),
+    archivedBy: map['archived_by'] as String?,
+    restMovedAt: DateTime.tryParse(map['rest_moved_at'] as String? ?? ''),
+    restMovedBy: map['rest_moved_by'] as String?,
   );
 }
 
@@ -375,13 +397,11 @@ class BulkCustomer {
   final PosCustomer customer;
   final String? cityId;
   final int openOrders;
-  final int owed;
 
   const BulkCustomer({
     required this.customer,
     this.cityId,
     this.openOrders = 0,
-    this.owed = 0,
   });
 }
 

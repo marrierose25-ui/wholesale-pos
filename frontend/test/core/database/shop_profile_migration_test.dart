@@ -55,7 +55,7 @@ void main() {
       (await db.rawQuery('PRAGMA user_version')).first.values.first,
       LocalDatabase.schemaVersion,
     );
-    expect(LocalDatabase.schemaVersion, 52); // Round 5
+    expect(LocalDatabase.schemaVersion, 53); // Round 6
     // Pre-existing rows survive the upgrade.
     expect((await db.query('products')).single['id'], 'p-1');
 

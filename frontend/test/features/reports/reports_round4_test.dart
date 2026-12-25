@@ -179,9 +179,9 @@ void main() {
     await settle(tester);
     expect(tester.takeException(), isNull);
     expect(find.text('Shop rent'), findsWidgets);
-    expect(find.text('15.00 Br'), findsWidgets);
+    expect(find.text('15 Br'), findsWidgets);
 
-    await tester.tap(tabFinder('Pickups'));
+    await tester.tap(tabFinder('ቀሪ እቃ')); // Round 6: D4
     await settle(tester);
     expect(tester.takeException(), isNull);
     expect(find.text('Abebe Kebede'), findsWidgets);

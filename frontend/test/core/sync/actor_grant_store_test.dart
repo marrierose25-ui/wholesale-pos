@@ -80,4 +80,18 @@ void main() {
     expect(grants!.primary, 'grant-a');
   });
 
+  test('faktur payment selects the writer grant while a cashier is signed in', () async {
+    await store.save('owner', grant: 'grant-owner');
+    await store.save('cashier', grant: 'grant-cashier');
+    store.currentUserId = 'cashier';
+    final payment = entry(SyncEntities.bulkOrderPayment, 'payment', {
+      'actor_id': 'owner',
+      'bulk_order_payment': {'id': 'payment', 'created_by': 'owner'},
+    });
+    final grants = await store.grantsForEntry(payment);
+    expect(grants!.primary, 'grant-owner');
+    expect(grants.byActor.keys, contains('owner'));
+  });
+
+
 }

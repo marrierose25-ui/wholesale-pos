@@ -148,6 +148,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   final List<_PackUnitRow> _packRows = [];
   final _boughtController = TextEditingController();
   final _sellingController = TextEditingController();
+  final _discountController = TextEditingController();
   final _workersController = TextEditingController();
   final _descriptionController = TextEditingController();
   bool _isActive = true;
@@ -211,6 +212,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     _sellingController.text = MoneyUtils.minorUnitsToString(
       existing.sellingPriceMinorUnits,
     );
+    _discountController.text = (existing.discountPriceMinorUnits ?? 0) > 0 ? MoneyUtils.minorUnitsToString(existing.discountPriceMinorUnits!) : '';
     _workersController.text = MoneyUtils.minorUnitsToString(
       existing.workersPriceMinorUnits,
     );
@@ -242,6 +244,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       _unitController,
       _boughtController,
       _sellingController,
+      _discountController,
       _workersController,
       _descriptionController,
       _skuController,
@@ -487,7 +490,9 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     return ok == true;
   }
 
-  String get _effectiveCategory => _categoryController.text.trim();
+  String get _effectiveCategory => _categoryController.text.trim().isEmpty ||
+      _categoryController.text.trim().toLowerCase() == 'others'
+      ? 'Others' : _categoryController.text.trim();
 
   bool get _step1Valid {
     if (_nameController.text.trim().isEmpty) return false;
@@ -561,6 +566,13 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     }
     if (MoneyUtils.stringToMinorUnits(_sellingController.text) == null) {
       return 'Selling price must be a non-negative amount.';
+    }
+    if (_discountController.text.trim().isNotEmpty) {
+      final discount = MoneyUtils.stringToMinorUnits(_discountController.text);
+      if (discount == null) return 'Discount must be a non-negative amount.';
+      if (discount > MoneyUtils.stringToMinorUnits(_sellingController.text)!) {
+        return 'Discount cannot be above the selling price.';
+      }
     }
     if (_workersController.text.trim().isNotEmpty &&
         MoneyUtils.stringToMinorUnits(_workersController.text) == null) {
@@ -762,7 +774,8 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
               : _descriptionController.text.trim(),
           unit: _effectiveUnit,
           packUnits: _packUnits,
-          sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
+          discountPriceMinorUnits: MoneyUtils.stringToMinorUnits(_discountController.text),
+        sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
             _sellingController.text,
           )!,
           boughtPriceMinorUnits: _canSeeCosts
@@ -797,6 +810,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             : _descriptionController.text.trim(),
         unit: _effectiveUnit,
         packUnits: _packUnits,
+        discountPriceMinorUnits: MoneyUtils.stringToMinorUnits(_discountController.text),
         sellingPriceMinorUnits: MoneyUtils.stringToMinorUnits(
           _sellingController.text,
         )!,
@@ -1144,10 +1158,18 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
           hint: hint,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
+            if (controller != _discountController)
+              FilteringTextInputFormatter.allow(RegExp(r'[\d.,]')),
           ],
           onChanged: (_) => setState(() {}),
         ),
+        if (controller == _discountController && controller.text.trim().isNotEmpty &&
+            MoneyUtils.stringToMinorUnits(controller.text) == null)
+          _errorText('Discount must be a non-negative amount.')
+        else if (controller == _discountController &&
+            (MoneyUtils.stringToMinorUnits(controller.text) ?? 0) >
+            (MoneyUtils.stringToMinorUnits(_sellingController.text) ?? 0))
+          _errorText('Discount cannot be above the selling price.'),
       ],
     );
   }
@@ -1163,6 +1185,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
       if (_canSeeCosts)
         _priceField('Bought Price *', _boughtController, 'Bought price'),
       _priceField('Selling Price *', _sellingController, 'Selling price'),
+      _priceField('Discount', _discountController, 'Discount price'),
       _priceField("Workers' Price", _workersController, "Workers' price"),
     ];
     final preview = _scaledPreview();
@@ -1636,7 +1659,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
                           _fieldLabel('Category'),
                           _SuggestionField(
                             controller: _categoryController,
-                            hint: 'Enter category',
+                            hint: 'Leave empty for Others',
                             options: _existingCategories,
                             onChanged: (_) => setState(() {}),
                           ),

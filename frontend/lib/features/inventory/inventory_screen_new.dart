@@ -18,6 +18,7 @@ import 'item_detail_screen.dart';
 import 'stores_screen.dart';
 import 'inventory_conflicts_screen.dart';
 import 'stock_operations_screen.dart';
+
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
 /// Inventory (Round 3, D7, mockup 19): search + store select, category
@@ -195,7 +196,8 @@ class InventoryScreenState extends State<InventoryScreen>
     // Category filter
     if (_selectedCategory != null && _selectedCategory!.isNotEmpty) {
       filtered = filtered
-          .where((item) => item.product.category == _selectedCategory)
+          .where((item) => (item.product.category?.trim().isNotEmpty ?? false
+              ? item.product.category : 'Others') == _selectedCategory)
           .toList();
     }
 
@@ -352,7 +354,7 @@ class InventoryScreenState extends State<InventoryScreen>
     }
     final categories = <String>{
       for (final p in products)
-        if (p.category?.isNotEmpty ?? false) p.category!,
+        if (p.category?.trim().isNotEmpty ?? false) p.category! else 'Others',
     }.toList()..sort();
     if (!mounted) return;
 
@@ -381,7 +383,7 @@ class InventoryScreenState extends State<InventoryScreen>
                   style: TextStyle(color: AppDesign.textHi),
                 ),
                 content: Text(
-                  'Products in this category become uncategorized. '
+                  'Products in this category move to "Others". '
                   'Products and stock history are preserved.',
                   style: TextStyle(color: AppDesign.textLo, fontSize: 13),
                 ),
@@ -413,12 +415,14 @@ class InventoryScreenState extends State<InventoryScreen>
                       id: p.id,
                       name: p.name,
                       code: p.code,
-                      category: null,
+                      category: 'Others',
+                      workersPriceMinorUnits: p.workersPriceMinorUnits,
                       weightText: p.weightText,
                       descriptionText: p.descriptionText,
                       unit: p.unit,
                       packUnits: p.packUnits,
                       sellingPriceMinorUnits: p.sellingPriceMinorUnits,
+                      discountPriceMinorUnits: p.discountPriceMinorUnits,
                       boughtPriceMinorUnits: p.boughtPriceMinorUnits,
                       avgCostMm: p.avgCostMm,
                       imageData: p.imageData,
@@ -539,7 +543,7 @@ class InventoryScreenState extends State<InventoryScreen>
                     row(
                       label: cat,
                       selected: _selectedCategory == cat,
-                      deletable: true,
+                      deletable: cat.toLowerCase() != 'others',
                       onTap: () => applyFilter(cat),
                     ),
                 ],
@@ -598,7 +602,7 @@ class InventoryScreenState extends State<InventoryScreen>
     if (products.isEmpty) products = [for (final i in _allItems) i.product];
     final categories = <String>{
       for (final p in products)
-        if (p.category?.isNotEmpty ?? false) p.category!,
+        if (p.category?.trim().isNotEmpty ?? false) p.category! else 'Others',
     }.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     if (mounted) setState(() => _categories = categories);
   }
@@ -831,12 +835,12 @@ class InventoryScreenState extends State<InventoryScreen>
     final perStore = _storeFilter == null && item.stocks.length > 1
         ? [
             for (final s in item.stocks)
-              '${s.storeName} ${MoneyUtils.milliunitsToString(s.onHandMilliunits)}',
+              '${s.storeName} ${product.formatStockBreakdown(s.onHandMilliunits)}',
           ].join(' · ')
         : null;
     final sub = [
       if (product.code.isNotEmpty) product.code,
-      if (product.category?.isNotEmpty ?? false) product.category!,
+      if (product.category?.trim().isNotEmpty ?? false) product.category! else 'Others',
     ].join(' · ');
     final price = Column(
       crossAxisAlignment: CrossAxisAlignment.end,

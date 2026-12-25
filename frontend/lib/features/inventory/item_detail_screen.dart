@@ -16,7 +16,6 @@ import '../../core/history/history.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
 import '../../core/printing/print_table.dart';
-import '../../core/utils/plural.dart';
 import '../../core/feedback/feedback.dart';
 import 'product_wizard_v2.dart';
 import 'stock_operations_screen.dart';
@@ -657,6 +656,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           value: _formatPrice(_product.sellingPriceMinorUnits),
           showDivider: _showMarginRows,
         ),
+        if ((_product.discountPriceMinorUnits ?? 0) > 0)
+          _LabelValueRow(label: 'Discount price', value: _formatPrice(_product.discountPriceMinorUnits!)),
         if (_showMarginRows) ..._buildMarginRows(),
       ],
     );
@@ -1070,7 +1071,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Sold Items',
+                        'Sold items in ${_product.unit}',
                         style: TextStyle(
                           color: AppDesign.textHi,
                           fontSize: 13,
@@ -1163,14 +1164,32 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               ? _buildEmptyLedger()
               : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Align(alignment: Alignment.centerRight, child: _ledgerPrint()),
-                  HistoryDayLayout(
-                    embedded: true,
-                    entries: _ledgerHistory(),
-                    filters: const [],
-                    summarize: (entries) => HistorySummary([
-                      HistorySummaryItem(plural(entries.length, 'entry', 'entries'), ''),
-                    ]),
-                    onOpen: _openLedgerEntry,
+                  LinesTable(
+                    columns: [
+                      for (final label in _ledgerColumns.skip(1))
+                        LinesTableColumn(label, flex: label == 'Partner' ? 2 : 1),
+                    ],
+                    rowCount: _shownLedger.length,
+                    cells: (n) => [
+                      for (final cell in _ledgerCells(_shownLedger[n]))
+                        InkWell(
+                          onTap: () => _openLedgerEntry(_ledgerHistoryEntry(_shownLedger[n])),
+                          child: Text(cell),
+                        ),
+                    ],
+                    phoneRow: (n) {
+                      final i = _shownLedger[n];
+                      return InkWell(
+                        onTap: () => _openLedgerEntry(_ledgerHistoryEntry(i)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${n + 1}. ${_ledgerCells(i)[0]} · ${_ledgerCells(i)[1]}'),
+                            Text(_ledgerCells(i).skip(2).join(' · ')),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                   if (_hasMoreLedger)
                     Center(
@@ -1196,6 +1215,20 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     'No.', 'Partner', 'Type', 'Date', 'Before', 'Qty', 'After', 'Price', 'Total',
   ];
 
+  List<String> _ledgerCells(int i) {
+    final row = _ledger[i];
+    return [
+      _ledgerPartner(i), _ledgerType(i), formatAddisDate(row.occurredAt),
+      _product.formatStockBreakdown(_beforeBalance(i)), _ledgerQty(i),
+      _product.formatStockBreakdown(_afterBalance(i)),
+      row.unitPriceMinorUnits == null ? '—' : _formatPrice(row.unitPriceMinorUnits!),
+      row.lineTotalMinorUnits == null ? '—' : _formatPrice(row.lineTotalMinorUnits!),
+    ];
+  }
+
+  String _ledgerType(int i) => _ledger[i].sourceKind?.startsWith('BULK_ORDER') == true
+      ? 'Faktur' : _kindLabel(_ledger[i].kind);
+
   String _ledgerPartner(int i) => _ledger[i].partnerName ??
       (_ledger[i].saleId != null
           ? 'Berari'
@@ -1208,15 +1241,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         '${_product.formatStockBreakdown(delta.abs())}';
   }
 
-  List<HistoryEntry> _ledgerHistory() => [
-    for (final i in _shownLedger) _ledgerHistoryEntry(i),
-  ];
-
   HistoryEntry _ledgerHistoryEntry(int i) {
     final row = _ledger[i];
     final time = toAddisAbabaTime(row.occurredAt);
     final partner = _ledgerPartner(i);
-    final type = _kindLabel(row.kind);
+    final type = _ledgerType(i);
     return HistoryEntry(
       id: 'ledger:$i',
       partyName: partner,
@@ -1261,7 +1290,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     final rows = [
       for (final (n, i) in _shownLedger.indexed)
         [
-          '${n + 1}', _ledgerPartner(i), _kindLabel(_ledger[i].kind),
+          '${n + 1}', _ledgerPartner(i), _ledgerType(i),
           formatAddisDate(_ledger[i].occurredAt),
           _product.formatStockBreakdown(_beforeBalance(i)), _ledgerQty(i),
           _product.formatStockBreakdown(_afterBalance(i)),

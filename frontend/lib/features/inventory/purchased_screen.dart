@@ -16,6 +16,7 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
 import '../purchasing/new_purchase_screen.dart';
+import 'purchase_void_flow.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
 /// Purchased (Round 3, D11, mockup 23): direct purchases on the shared
@@ -142,16 +143,6 @@ class _Reload extends ChangeNotifier {
   void fire() => notifyListeners();
 }
 
-/// "Cash" / "Bank" / "Credit" for a purchase payment method.
-String purchasePaymentLabel(String method) => switch (method.toUpperCase()) {
-  'BANK' => 'Bank',
-  'LOAN' => 'Credit',
-  _ => 'Cash',
-};
-
-/// Short reference shown on cards, previews and prints.
-String purchaseReference(DirectPurchase p) =>
-    'DP-${p.id.substring(0, p.id.length < 8 ? p.id.length : 8).toUpperCase()}';
 
 /// The old purchase card header colour family (light #EEF2F7).
 const Color kPurchaseHeaderTint = Color(0xFFEEF2F7);
@@ -184,11 +175,7 @@ class PurchaseHistorySource implements HistorySource {
   static const int _pageSize = 200;
 
   @override
-  List<HistoryFilter> get filters => const [
-    HistoryFilter('cash', 'Cash'),
-    HistoryFilter('bank', 'Bank'),
-    HistoryFilter('credit', 'Credit'),
-  ];
+  List<HistoryFilter> get filters => const [];
 
   String storeName(String id) => _storeNames[id] ?? 'Store';
 
@@ -231,17 +218,16 @@ class PurchaseHistorySource implements HistorySource {
   HistoryEntry _entryFor(DirectPurchase p) {
     final store = storeName(p.storeId);
     final party = 'Into $store';
-    final pay = purchasePaymentLabel(p.paymentMethod);
-    final by = p.purchasedBy == currentUser.id ? currentUser.username : null;
+
+    final by = p.purchasedByName ??
+        (p.purchasedBy == currentUser.id ? currentUser.username : null);
     final time = toAddisAbabaTime(p.purchasedAt);
     final ref = purchaseReference(p);
-    final cancelled = p.status.toUpperCase() == 'CANCELLED' ||
-        p.status.toUpperCase() == 'VOIDED';
     return HistoryEntry(
       id: p.id,
       partyName: party,
       partyInitial: store.isEmpty ? 'P' : store[0].toUpperCase(),
-      partySub: [?by, pay].join(' · '),
+      partySub: by ?? '',
       docNo: ref,
       time: time,
       headerTint: kPurchaseHeaderTint,
@@ -254,62 +240,44 @@ class PurchaseHistorySource implements HistorySource {
           ),
       ],
       chips: [
-        StatusChipData(
-          pay,
-          tone: pay == 'Credit' ? StatusTone.amber : StatusTone.green,
-        ),
+        ...purchaseVoidChips(p),
         // Round 4 G1: a corrected purchase carries the grey "Edited" tag.
         if (p.editCount > 0) const StatusChipData('Edited', tone: StatusTone.grey),
         if ((p.notes ?? '').trim().isNotEmpty)
           const StatusChipData('Note', tone: StatusTone.grey),
       ],
       totalMinor: p.totalMinorUnits,
-      totalTone: cancelled
+      totalTone: p.isVoided
           ? HistoryTotalTone.greyStruck
           : HistoryTotalTone.green,
+      partyStruck: p.isVoided,
+      voidNote: p.isVoided
+          ? 'Voided by ${p.voidDecidedByName ?? 'the owner'}: ${p.voidReason}'
+          : null,
       searchText: [
         party,
         ref,
-        pay,
         p.notes ?? '',
         for (final l in p.lines) l.productName,
       ].join(' ').toLowerCase(),
-      filterKeys: {pay.toLowerCase()},
+      filterKeys: const {},
       day: DateTime(time.year, time.month, time.day),
     );
   }
 
   @override
   HistorySummary summarize(List<HistoryEntry> visible) {
-    var total = 0, cash = 0, bank = 0, credit = 0;
+    var total = 0;
+    var count = 0;
     for (final e in visible) {
-      final p = _byId[e.id];
-      if (p == null) continue;
-      total += p.totalMinorUnits;
-      switch (p.paymentMethod.toUpperCase()) {
-        case 'BANK':
-          bank += p.totalMinorUnits;
-        case 'LOAN':
-          credit += p.totalMinorUnits;
-        default:
-          cash += p.totalMinorUnits;
-      }
+      final purchase = _byId[e.id];
+      if (purchase == null || purchase.isVoided) continue;
+      count++;
+      total += purchase.totalMinorUnits;
     }
     return HistorySummary([
-      HistorySummaryItem(plural(visible.length, 'purchase'), ''),
-      HistorySummaryItem(
-        'Total',
-        formatMoney(total),
-        tone: HistorySummaryTone.green,
-      ),
-      HistorySummaryItem('Cash', formatMoney(cash)),
-      HistorySummaryItem('Bank', formatMoney(bank)),
-      if (credit > 0)
-        HistorySummaryItem(
-          'Credit',
-          formatMoney(credit),
-          tone: HistorySummaryTone.amber,
-        ),
+      HistorySummaryItem(plural(count, 'purchase'), ''),
+      HistorySummaryItem('Total', formatMoney(total), tone: HistorySummaryTone.green),
     ]);
   }
 
@@ -326,9 +294,11 @@ class PurchaseHistorySource implements HistorySource {
         builder: (_) => PurchasePreviewScreen(
           purchase: purchase!,
           storeName: storeName(purchase.storeId),
-          byName: purchase.purchasedBy == currentUser.id
-              ? currentUser.username
-              : null,
+          byName: purchase.purchasedByName ??
+              (purchase.purchasedBy == currentUser.id
+                  ? currentUser.username
+                  : null),
+          currentUser: currentUser,
           repository: repository,
           onEditPurchase: onEditPurchase,
         ),
@@ -362,6 +332,9 @@ class PurchasePreviewScreen extends StatefulWidget {
   final Future<bool?> Function(BuildContext context, DirectPurchase purchase)?
       onEditPurchase;
 
+  /// Round 6 M13: who may void (owner) or ask to void ('inventory').
+  final User? currentUser;
+
   const PurchasePreviewScreen({
     super.key,
     required this.purchase,
@@ -369,6 +342,7 @@ class PurchasePreviewScreen extends StatefulWidget {
     this.byName,
     this.repository,
     this.onEditPurchase,
+    this.currentUser,
   });
 
   @override
@@ -410,22 +384,45 @@ class _PurchasePreviewScreenState extends State<PurchasePreviewScreen> {
     }
   }
 
+  Future<void> _void() async {
+    if (await showVoidPurchaseDialog(
+          context,
+          repository: widget.repository!,
+          purchase: purchase,
+          user: widget.currentUser!,
+        ) &&
+        mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final pay = purchasePaymentLabel(purchase.paymentMethod);
+    final user = widget.currentUser;
+    final open = !purchase.isVoided && !purchase.isVoidPending;
     return HistoryPreviewScaffold(
       title: _reference,
+      below: open &&
+              widget.repository != null &&
+              user != null &&
+              (user.role == 'OWNER' || user.can('inventory'))
+          ? BusyButton(
+              key: const Key('purchase_void'),
+              label: user.role == 'OWNER' ? 'Void purchase' : 'Ask to void',
+              style: BusyButtonStyle.outline,
+              onPressed: _void,
+            )
+          : null,
       chips: [
-        StatusChipData(
-          pay,
-          tone: pay == 'Credit' ? StatusTone.amber : StatusTone.green,
-        ),
+        ...purchaseVoidChips(purchase),
         if (purchase.editCount > 0)
           const StatusChipData('Edited', tone: StatusTone.grey),
       ],
       onPrint: () => printDocument(context, _buildDoc, _fileName),
       moreItems: [
-        if (widget.repository != null && widget.onEditPurchase != null)
+        if (open &&
+            widget.repository != null &&
+            widget.onEditPurchase != null)
           MoreMenuItem(
             label: 'Edit purchase',
             onTap: () => _openEditor(context),
@@ -443,11 +440,21 @@ class _PurchasePreviewScreenState extends State<PurchasePreviewScreen> {
         HistoryDetail('Store', widget.storeName),
         HistoryDetail('Date', formatAddisDateTime(purchase.purchasedAt)),
         if (widget.byName != null) HistoryDetail('By', widget.byName!),
-        HistoryDetail('Payment', pay),
         if ((purchase.notes ?? '').trim().isNotEmpty)
           HistoryDetail('Notes', purchase.notes!.trim()),
         if (purchase.editCount > 0)
           HistoryDetail('Edits', '${purchase.editCount}'),
+        if (purchase.isVoided)
+          HistoryDetail(
+            'Voided by ${purchase.voidDecidedByName ?? 'the owner'}',
+            purchase.voidReason ?? '',
+            tone: AppDesign.danger,
+          )
+        else if (purchase.voidStatus != null)
+          HistoryDetail(
+            purchase.isVoidPending ? 'Asked to void' : 'Void rejected',
+            purchase.voidReason ?? '',
+          ),
         HistoryDetail(
           'Total',
           MoneyUtils.formatBr(purchase.totalMinorUnits),

@@ -46,7 +46,7 @@ class MoneyUtils {
     final absValue = minorUnits.abs();
     final wholeUnits = absValue ~/ 100;
     final fraction = (absValue % 100).toString().padLeft(2, '0');
-    final formatted = '$wholeUnits.$fraction';
+    final formatted = fraction == '00' ? '$wholeUnits' : '$wholeUnits.$fraction';
     return isNegative ? '-$formatted' : formatted;
   }
 
@@ -58,7 +58,7 @@ class MoneyUtils {
     final unsigned = isNegative ? plain.substring(1) : plain;
     final parts = unsigned.split('.');
     final grouped = _groupThousands(parts[0]);
-    final formatted = '$grouped.${parts[1]} Br';
+    final formatted = parts.length == 1 ? '$grouped Br' : '$grouped.${parts[1]} Br';
     return isNegative ? '-$formatted' : formatted;
   }
 

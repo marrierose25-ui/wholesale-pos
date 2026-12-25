@@ -4,7 +4,6 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/printing/print_document.dart';
 import 'package:wholesale_pos_app/core/printing/templates/bulk_order_print.dart';
-import 'package:wholesale_pos_app/core/printing/templates/credit_statement_print.dart';
 import 'package:wholesale_pos_app/core/printing/templates/pickup_slip_print.dart';
 import 'package:wholesale_pos_app/core/printing/templates/purchase_print.dart';
 import 'package:wholesale_pos_app/core/printing/templates/sale_receipt_print.dart';
@@ -19,9 +18,6 @@ void main() {
   final date = DateTime(2026, 12, 10, 9, 30);
   final header = PrintHeader(
     name: _amharicShop,
-    phone: '+251911000111',
-    address: 'አዲስ አበባ',
-    tin: '0012345',
     footerNote: 'እናመሰግናለን',
   );
 
@@ -116,8 +112,8 @@ void main() {
       ),
     );
     expect(model.rows, [
-      ['1', 'sugar', '200 kuntal', '8,350.00 Br', '1,670,000.00 Br'],
-      ['2', _amharicProduct, '330', '8,350.00 Br', '2,755,500.00 Br'],
+      ['1', 'sugar', '200 kuntal', '8,350 Br', '1,670,000 Br'],
+      ['2', _amharicProduct, '330', '8,350 Br', '2,755,500 Br'],
     ]);
     final doc = await buildBulkOrderPrint(
       model: model,
@@ -156,7 +152,6 @@ void main() {
             ),
           ],
         );
-    final older = order('bo-11', 11, DateTime(2026, 12, 9, 9, 0), 2000);
     final currentBase = order('bo-12', 12, date, 1000);
     final current = BulkOrder(
       id: currentBase.id,
@@ -167,6 +162,7 @@ void main() {
       createdAt: currentBase.createdAt,
       updatedAt: currentBase.updatedAt,
       customerName: currentBase.customerName,
+      frontBalance: 3000,
       lines: currentBase.lines,
       payments: [
         BulkOrderPayment(
@@ -182,19 +178,59 @@ void main() {
         ),
       ],
     );
-    final model = BulkOrderPrintModel.fromOrder(
-      current,
-      customerOrders: [older, current],
-    );
-    expect(model.previousBalance, 10000);
-    expect(model.previousLabels, 'F-00011');
-    expect(model.grandTotal, MoneyUtils.formatBr(15000));
+    final model = BulkOrderPrintModel.fromOrder(current);
+    expect(model.frontBalance, 3000);
+    expect(model.grandTotal, MoneyUtils.formatBr(8000));
     final totals = {for (final e in model.totals) e.key: e.value};
-    expect(totals.keys.any((k) => k.startsWith('Previous balance')), isTrue);
-    final paidKey = totals.keys.firstWhere((k) => k.startsWith('Paid'));
-    expect(paidKey, contains('cash'));
-    expect(totals[paidKey], MoneyUtils.formatBr(3000));
-    expect(model.remaining, MoneyUtils.formatBr(15000 - 3000));
+    // Round 6 F2: these lines in this order, no "Items total".
+    expect(totals.keys, [
+      "Workers' price",
+      'የፊት ቀሪ',
+      'Total (Br)',
+      'Paid',
+      'Remaining',
+    ]);
+    expect(totals['Paid'], MoneyUtils.formatBr(3000));
+    expect(model.remaining, MoneyUtils.formatBr(5000));
+    // Nothing paid: no Paid line; a zero workers' price still prints.
+    final unpaid = BulkOrderPrintModel.fromOrder(currentBase);
+    expect(unpaid.totals.map((e) => e.key), isNot(contains('Paid')));
+    expect(unpaid.totals.first.value, MoneyUtils.formatBr(0));
+  });
+
+  test('Round 6 G3: a free receipt names the reason and no payment', () {
+    final sale = Sale(
+      id: 'g',
+      receiptNumber: 'R-2',
+      cashierId: 'u-1',
+      deviceId: 'd-1',
+      shiftId: 'sh-1',
+      customerId: 'giveaway',
+      customerName: 'Home/Giveaway',
+      paymentMethod: 'CASH',
+      subtotalMinorUnits: 0,
+      discountMinorUnits: 0,
+      totalMinorUnits: 0,
+      amountPaidMinorUnits: 0,
+      changeMinorUnits: 0,
+      createdAt: date,
+      items: [
+        SaleItem(
+          id: 'g1',
+          saleId: 'g',
+          productId: 'zeyt',
+          productNameSnapshot: 'zeyt',
+          unitPriceSnapshotMinorUnits: 0,
+          quantityText: '3 carton',
+          billingQuantityMilliunits: 3000,
+          lineTotalMinorUnits: 0,
+          notes: 'home',
+        ),
+      ],
+    );
+    final model = SaleReceiptModel.fromSale(sale);
+    expect(model.isGiveaway, isTrue);
+    expect(model.freeReason, 'home');
   });
 
   test('sale receipt print builds with Amharic names and 120 rows', () async {
@@ -231,7 +267,6 @@ void main() {
     );
     final model = SaleReceiptModel.fromSale(
       sale,
-      creditBalanceMinorUnits: 2400000,
     );
     expect(model.lines, hasLength(120));
     final doc = await buildSaleReceiptPrint(
@@ -240,6 +275,62 @@ void main() {
       generatedAt: date,
     );
     expect(doc.document.pdfPageList.pages.length, greaterThan(1));
+  });
+
+  test('Round 6 C2: the receipt lists what is still to be collected', () async {
+    SaleItem item(String id, String name, int cartons) => SaleItem(
+      id: id,
+      saleId: 's',
+      productId: id,
+      productNameSnapshot: name,
+      unitPriceSnapshotMinorUnits: 1000,
+      quantityText: '$cartons carton',
+      billingQuantityMilliunits: cartons * 1000,
+      unitFactorMilliunits: 12000,
+      lineTotalMinorUnits: cartons * 1000,
+    );
+    final sale = Sale(
+      id: 's',
+      receiptNumber: 'R-1',
+      cashierId: 'u-1',
+      deviceId: 'd-1',
+      shiftId: 'sh-1',
+      paymentMethod: 'CASH',
+      collectLater: true,
+      subtotalMinorUnits: 15000,
+      discountMinorUnits: 0,
+      totalMinorUnits: 15000,
+      amountPaidMinorUnits: 15000,
+      changeMinorUnits: 0,
+      createdAt: date,
+      items: [item('a', 'Pasta 500g', 10), item('b', 'Zeyt', 5)],
+    );
+    PickupHistoryRow row(String line, String kind, int cartons) =>
+        PickupHistoryRow(
+          id: '$line$kind',
+          saleItemId: line,
+          kind: kind,
+          quantityMilliunits: cartons * 12000,
+          refundMinorUnits: 0,
+          createdBy: 'u-1',
+          createdAt: date,
+        );
+    final left = saleRowsStillToCollect(sale, [
+      row('a', 'PICKUP', 6),
+      row('b', 'PICKUP', 3),
+      row('b', 'CANCEL', 2),
+    ]);
+    expect(left, [(item: 'Pasta 500g', qty: '4 carton')]);
+    expect(
+      saleRowsStillToCollect(sale, [row('a', 'PICKUP', 10), row('b', 'PICKUP', 5)]),
+      isEmpty,
+    );
+    final doc = await buildSaleReceiptPrint(
+      model: SaleReceiptModel.fromSale(sale, collectLater: left),
+      header: header,
+      generatedAt: date,
+    );
+    expect(doc.document.pdfPageList.pages, hasLength(1));
   });
 
   test('pickup slip print builds with Amharic names and 120 rows', () async {
@@ -293,38 +384,6 @@ void main() {
     expect(doc.document.pdfPageList.pages.length, greaterThan(1));
   });
 
-  test('credit statement print builds with Amharic names and 120 rows',
-      () async {
-    final customer = PosCustomer(
-      id: 'c-1',
-      name: _amharicCustomer,
-      phone: '+251911000999',
-      customerNo: 1,
-      createdAt: date,
-    );
-    final credit = CustomerCredit(customer: customer, outstandingMinorUnits: 50000);
-    final repayments = [
-      for (var i = 0; i < 120; i++)
-        CreditRepayment(
-          id: 'r-$i',
-          customerId: 'c-1',
-          cashMinorUnits: 1000,
-          bankMinorUnits: 0,
-          createdBy: 'u-1',
-          createdAt: date,
-        ),
-    ];
-    final model = CreditStatementModel.fromCustomer(
-      credit: credit,
-      repayments: repayments,
-    );
-    final doc = await buildCreditStatementPrint(
-      model: model,
-      header: header,
-      generatedAt: date,
-    );
-    expect(doc.document.pdfPageList.pages.length, greaterThan(1));
-  });
 
   test('monthly report print builds with Amharic names and 120 rows (3+ pages)',
       () async {
@@ -342,7 +401,6 @@ void main() {
         netProfitMinor: 890000,
         marginBasisPoints: 3750,
         purchasesTotalMinorUnits: 1500000,
-        creditOutstandingMinorUnits: 50000,
         bulkOrdersCount: 2,
         bulkOrdersItemsTotalMinorUnits: 300000,
         bulkOrdersWorkersPaidMinorUnits: 20000,
@@ -398,15 +456,6 @@ void main() {
             item: '$_amharicProduct $i',
             qty: '1',
             loss: MoneyUtils.formatBr(1000),
-          ),
-      ],
-      customersOwing: [
-        for (var i = 0; i < 10; i++)
-          MonthlyCustomerRow(
-            customer: '$_amharicCustomer $i',
-            number: 'C-${i + 1}',
-            phone: '+251911000111',
-            outstanding: MoneyUtils.formatBr(5000),
           ),
       ],
       bulkOrders: [

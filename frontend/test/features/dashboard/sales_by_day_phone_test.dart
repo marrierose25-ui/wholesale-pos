@@ -127,7 +127,7 @@ void main() {
         findsOneWidget,
       );
       // Round 5: G0
-      expect(find.textContaining('2 sales · 100.00'), findsOneWidget);
+      expect(find.textContaining('2 sales · 100'), findsOneWidget);
       await tester.tap(find.textContaining('${yesterday.day} Dec').first);
       await tester.pumpAndSettle();
       expect(find.textContaining('2 sales'), findsWidgets);
@@ -136,7 +136,7 @@ void main() {
       expect(find.text('Sugar-v1'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('50.00'), findsWidgets);
+      expect(find.textContaining('50'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
   });

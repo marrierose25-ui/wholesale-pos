@@ -467,19 +467,8 @@ SELECT pg_temp.expect_true('one save can check, pay and release',
        AND id = 'r3-bo-1' AND released_at IS NOT NULL
        AND paid_step_at IS NOT NULL AND checked_at IS NOT NULL));
 
--- Zero-cash Paid confirmation is a one-way owner stamp.
-SELECT public.pos_bulk_order_mark_paid_step(
-  '88888888-8888-8888-8888-888888888888', 'r3-owner', 'r3-bo-2');
-SELECT pg_temp.expect_true('zero-cash paid step stamped',
-  EXISTS (
-    SELECT 1 FROM public.bulk_orders
-     WHERE customer_id = '88888888-8888-8888-8888-888888888888'
-       AND id = 'r3-bo-2' AND paid_step_at IS NOT NULL
-       AND paid_step_by = 'r3-owner'));
-SELECT pg_temp.expect_error('paid step is one-way',
-  $q$SELECT public.pos_bulk_order_mark_paid_step(
-       '88888888-8888-8888-8888-888888888888', 'r3-owner', 'r3-bo-2')$q$,
-  'already marked paid'); -- Round 4: I2
+-- Round 6: E4 - pos_bulk_order_mark_paid_step was removed.
+-- (Zero-cash Paid confirmation step removed; payment belongs to one faktur.)
 
 -- Sync: land the two open orders first, then push the release stamps — the
 -- guard fires on the UPDATE path a native device takes.
@@ -866,7 +855,12 @@ SELECT pg_temp.expect_true('register day carries the day flows',
         (now() AT TIME ZONE 'Africa/Addis_Ababa')::date)) x
      WHERE (x->>'cash_sales')::bigint = 7500
        AND (x->>'sales_count')::bigint = 1
-       AND (x->>'cash_payment_changes')::bigint = -2500
+       -- Round 6: E-fix1. Was -2500, on top of cash_sales that already hold
+       -- the edited 7,500: the drawer lost the change twice.
+       AND (x->>'cash_payment_changes')::bigint = 0
+       AND (x->>'drawer_end')::bigint - (x->>'drawer_start')::bigint
+         = 7500 + (x->>'credits_in')::bigint - (x->>'debits_out')::bigint
+           - (x->>'cash_refunds')::bigint
        AND (x->>'credits_in')::bigint = 4000
        AND (x->>'debits_count')::bigint = 0
        AND (x->>'voided_count')::bigint = 0));

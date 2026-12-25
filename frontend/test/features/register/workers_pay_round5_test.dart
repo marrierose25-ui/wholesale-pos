@@ -111,6 +111,35 @@ void main() {
 
   tearDown(() async => db.close());
 
+  test('Round 6: purchase pay shows each current line and edit difference', () async {
+    await db.insert('direct_purchases', {
+      'id': 'purchase', 'store_id': 'st1', 'payment_method': 'CASH',
+      'purchased_by': 'owner', 'purchased_at': now, 'created_at': now,
+    });
+    await db.insert('direct_purchase_lines', {
+      'id': 'line', 'purchase_id': 'purchase', 'line_no': 1,
+      'product_id': 'p1', 'product_name': 'pasta', 'unit': 'carton',
+      'quantity_milliunits': 80000, 'unit_cost_minor_units': 100,
+      'workers_price_minor_units': 500,
+    });
+    await db.insert('workers_pay_entries', {
+      'id': 'pay', 'kind': 'PURCHASE', 'source_id': 'purchase',
+      'amount_minor_units': 40000, 'created_by': 'owner', 'created_at': now,
+    });
+    final rows = await workersPay.entries();
+    expect(rows.single.item, 'pasta');
+    expect(rows.single.quantityMilliunits, 80000);
+    expect(rows.single.unit, 'carton');
+    expect(rows.single.rateMinorUnits, 500);
+    expect(rows.single.amountMinorUnits, 40000);
+    await db.update('direct_purchase_lines', {'quantity_milliunits': 60000},
+      where: 'id = ?', whereArgs: ['line']);
+    final edited = await workersPay.entries();
+    expect(edited.fold<int>(0, (s, e) => s + e.amountMinorUnits), 40000);
+    expect(edited.last.description, 'Purchase edit');
+    expect(edited.last.amountMinorUnits, 10000);
+  });
+
   test('owner pays workers from the drawer; cashier is refused', () async {
     await bulkOrders.release('bo-1', userId: 'owner');
     await bulkOrders.take(

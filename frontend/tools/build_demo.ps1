@@ -16,17 +16,11 @@
 # android/settings.gradle.kts for the duration of the build; all files are
 # restored afterwards, so the working tree keeps the production identity.
 #
-# IMPORTANT: the demo APK also needs the DataImporter credential-handoff
-# fallback (a fresh-install owner restoring a seed backup that does not
-# contain their account id). That change is NOT part of this script - apply
-# it to backend/dart/pos_local_engine/lib/src/utils/data_importer.dart
-# before building, and revert it afterwards if the tree must stay clean.
-#
 # Usage (from anywhere):
 #   powershell -File tools\build_demo.ps1 apk
 #
 # Regenerate the seed first if the schema or seed data changed:
-#   flutter test test\tools\generate_demo_seed_test.dart
+#   $env:UPDATE_DEMO_SEED="1"; flutter test test\tools\generate_demo_seed_test.dart; Remove-Item Env:UPDATE_DEMO_SEED
 #
 # The finished APK is copied to ..\..\demo_app\dist\Wholesale_POS_Full_Demo.apk.
 
@@ -64,6 +58,9 @@ function Restore-DemoPatch {
     }
 }
 
+# A build that was killed leaves its .demo-bak files behind. Put them back
+# first, or the demo identity would be backed up as the production one.
+Restore-DemoPatch
 try {
     # --- Apply the demo identity patch -------------------------------------
     Copy-Item $gradleFile $gradleBackup
@@ -102,8 +99,11 @@ try {
 
     switch ($Platform) {
         'apk' {
-            flutter build apk --release @defines
             $apk = 'build\app\outputs\flutter-apk\app-release.apk'
+            # A failed build must never hand over an older APK.
+            if (Test-Path $apk) { Remove-Item $apk -Force }
+            flutter build apk --release @defines
+            if ($LASTEXITCODE -ne 0) { throw "flutter build apk failed (exit $LASTEXITCODE)." }
             if (Test-Path $apk) {
                 $distDir = Join-Path $AppDir '..\demo_app\dist'
                 New-Item -ItemType Directory -Force $distDir | Out-Null

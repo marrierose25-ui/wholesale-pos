@@ -46,7 +46,7 @@ class UnsupportedDatabaseVersionException implements Exception {
 
 class LocalDatabase {
   static const String databaseName = 'wholesale_pos.db';
-  static const int schemaVersion = 52;
+  static const int schemaVersion = 53;
   static const String deviceIdFileName = 'device_id.txt';
   static const String themeSettingKey = 'theme_mode';
 
@@ -1197,6 +1197,7 @@ class LocalDatabase {
     if (oldVersion < 52) {
       await _applyRound5(db);
     }
+    if (oldVersion < 53) await _applyRound6(db);
     if (pause != null) await pause('late');
   }
 
@@ -1313,7 +1314,9 @@ class LocalDatabase {
     await db.execute('DROP INDEX IF EXISTS finance_entries_entry_date');
     await db.execute('DROP TABLE IF EXISTS finance_entries');
     await db.execute('DROP TABLE IF EXISTS finance_categories');
-    final movementColumns = await db.rawQuery('PRAGMA table_info(cash_movements)');
+    final movementColumns = await db.rawQuery(
+      'PRAGMA table_info(cash_movements)',
+    );
     if (movementColumns.any(
       (row) => row['name'] == 'source_finance_entry_id',
     )) {
@@ -1322,15 +1325,19 @@ class LocalDatabase {
       );
     }
     final versionRows = await db.rawQuery('SELECT sqlite_version() AS v');
-    final version = (versionRows.first['v'] as String).split('.').map(
-      (part) => int.tryParse(part) ?? 0,
-    ).toList();
-    final atLeast335 = version.length >= 3 &&
+    final version = (versionRows.first['v'] as String)
+        .split('.')
+        .map((part) => int.tryParse(part) ?? 0)
+        .toList();
+    final atLeast335 =
+        version.length >= 3 &&
         (version[0] > 3 ||
             (version[0] == 3 && version[1] > 35) ||
             (version[0] == 3 && version[1] == 35 && version[2] >= 0));
     if (atLeast335 &&
-        movementColumns.any((row) => row['name'] == 'source_finance_entry_id')) {
+        movementColumns.any(
+          (row) => row['name'] == 'source_finance_entry_id',
+        )) {
       await db.execute(
         'ALTER TABLE cash_movements DROP COLUMN source_finance_entry_id',
       );
@@ -1356,11 +1363,47 @@ class LocalDatabase {
     await _applyRound4BulkCustomers(db);
   }
 
+  static Future<void> _applyRound6(Database db) async {
+    const additions = {
+      'products': {'discount_price_minor_units': 'INTEGER'},
+      'bulk_orders': {
+        'front_balance_minor_units': 'INTEGER NOT NULL DEFAULT 0',
+        'discount_on': 'INTEGER NOT NULL DEFAULT 0',
+        'archived_at': 'TEXT',
+        'archived_by': 'TEXT',
+        'rest_moved_at': 'TEXT',
+        'rest_moved_by': 'TEXT',
+      },
+      'direct_purchases': {
+        'void_status': 'TEXT',
+        'void_request_id': 'TEXT',
+        'void_reason': 'TEXT',
+        'void_requested_by': 'TEXT',
+        'void_requested_at': 'TEXT',
+        'void_decided_by': 'TEXT',
+        'void_decided_at': 'TEXT',
+      },
+    };
+    for (final table in additions.entries) {
+      final columns = await db.rawQuery('PRAGMA table_info(${table.key})');
+      final names = columns.map((c) => c['name']).toSet();
+      for (final column in table.value.entries) {
+        if (!names.contains(column.key)) {
+          await db.execute(
+            'ALTER TABLE ${table.key} ADD COLUMN ${column.key} ${column.value}',
+          );
+        }
+      }
+    }
+    await ensureBerari(db);
+  }
+
   /// Round 5 v52: Berari seed, customer numbers, faktur cities and city_id,
   /// the faktur takes rebuild and payment group ids. Every step is guarded so
   /// a fresh install and an upgrade converge.
   static Future<void> _applyRound5(Database db) async {
-    await ensureBerari(db);
+    await _seedFixedCustomer(db, 'walk-in', 'Berari');
+    await _applyRound5CustomerNumbers(db);
     await _applyRound5C3(db);
     await _applyRound5C4(db);
     await _applyRound5C7(db);
@@ -1370,39 +1413,41 @@ class LocalDatabase {
   /// (named "Berari", live, no phone, numbered). Also run after a JSON
   /// restore, because an older backup can hold the old name or no row.
   static Future<void> ensureBerari(DatabaseExecutor db) async {
-    await _applyRound5Berari(db);
+    await _seedFixedCustomer(db, 'walk-in', 'Berari');
+    await _seedFixedCustomer(db, 'giveaway', 'Home/Giveaway');
     await _applyRound5CustomerNumbers(db);
   }
 
   /// Round 5 B1: the fixed walk-in customer "Berari" (id 'walk-in').
-  static Future<void> _applyRound5Berari(DatabaseExecutor db) async {
+  static Future<void> _seedFixedCustomer(
+    DatabaseExecutor db,
+    String id,
+    String name,
+  ) async {
     final cols = await db.rawQuery('PRAGMA table_info(pos_customers)');
     if (cols.isEmpty) return;
     final rows = await db.query(
       'pos_customers',
       columns: ['id', 'name', 'phone', 'deleted_at'],
-      where: "id = 'walk-in'",
+      where: 'id = ?',
+      whereArgs: [id],
       limit: 1,
     );
     final now = DateTime.now().toIso8601String();
     var changed = false;
     if (rows.isEmpty) {
-      await db.insert(
-        'pos_customers',
-        {
-          'id': 'walk-in',
-          'name': 'Berari',
-          'phone': null,
-          'created_at': now,
-          'updated_at': now,
-        },
-        conflictAlgorithm: ConflictAlgorithm.ignore,
-      );
+      await db.insert('pos_customers', {
+        'id': id,
+        'name': name,
+        'phone': null,
+        'created_at': now,
+        'updated_at': now,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
       changed = true;
     } else {
       final row = rows.first;
       final updates = <String, Object?>{};
-      if (row['name'] != 'Berari') updates['name'] = 'Berari';
+      if (row['name'] != name) updates['name'] = name;
       if (row['phone'] != null) updates['phone'] = null;
       if (row['deleted_at'] != null) updates['deleted_at'] = null;
       if (updates.isNotEmpty) {
@@ -1410,7 +1455,8 @@ class LocalDatabase {
         await db.update(
           'pos_customers',
           updates,
-          where: "id = 'walk-in'",
+          where: 'id = ?',
+          whereArgs: [id],
         );
         changed = true;
       }
@@ -1423,14 +1469,15 @@ class LocalDatabase {
     if (outbox.isEmpty) return;
     final fresh = await db.query(
       'pos_customers',
-      where: "id = 'walk-in'",
+      where: 'id = ?',
+      whereArgs: [id],
       limit: 1,
     );
     if (fresh.isEmpty) return;
     await SyncOutbox.upsert(
       db,
       entityType: SyncEntities.posCustomer,
-      entityId: 'walk-in',
+      entityId: id,
       payload: {'customer': fresh.first},
     );
   }
@@ -1476,8 +1523,7 @@ class LocalDatabase {
       'ON faktur_cities(lower(name)) WHERE deleted_at IS NULL',
     );
     final bcCols = await db.rawQuery('PRAGMA table_info(bulk_customers)');
-    if (bcCols.isNotEmpty &&
-        !bcCols.any((c) => c['name'] == 'city_id')) {
+    if (bcCols.isNotEmpty && !bcCols.any((c) => c['name'] == 'city_id')) {
       await db.execute('ALTER TABLE bulk_customers ADD COLUMN city_id TEXT');
     }
   }
@@ -1512,7 +1558,9 @@ class LocalDatabase {
         FROM bulk_order_takes
     ''');
     await db.execute('DROP TABLE bulk_order_takes');
-    await db.execute('ALTER TABLE bulk_order_takes_new RENAME TO bulk_order_takes');
+    await db.execute(
+      'ALTER TABLE bulk_order_takes_new RENAME TO bulk_order_takes',
+    );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS bulk_order_takes_line_id '
       'ON bulk_order_takes(line_id)',
@@ -1647,11 +1695,7 @@ class LocalDatabase {
       await db.execute('ALTER TABLE $table ADD COLUMN $ddl');
     }
 
-    await addColumnIfMissing(
-      'direct_purchases',
-      'edited_at',
-      'edited_at TEXT',
-    );
+    await addColumnIfMissing('direct_purchases', 'edited_at', 'edited_at TEXT');
     await addColumnIfMissing(
       'direct_purchases',
       'edit_count',
@@ -2725,6 +2769,7 @@ class LocalDatabase {
     await _applyRound4PurchaseEdit(db);
     await _applyRound4BulkCustomers(db);
     await _applyRound5(db);
+    await _applyRound6(db);
   }
 
   /// Schema v46 (F1): collect-later header flag, append-only pickup ledger and

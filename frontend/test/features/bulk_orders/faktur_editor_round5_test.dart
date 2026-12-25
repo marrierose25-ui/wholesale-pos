@@ -90,16 +90,6 @@ class _FakeBulk implements BulkOrderRepository {
   }) async {}
 
   @override
-  Future<Map<String, int>> customerPrices(String customerId) async => const {};
-
-  @override
-  Future<void> saveCustomerPrices(
-    String customerId,
-    Map<String, int> pricesByProduct, {
-    required String userId,
-  }) async {}
-
-  @override
   Future<void> release(String orderId, {required String userId}) async {}
 
   @override
@@ -119,21 +109,16 @@ class _FakeBulk implements BulkOrderRepository {
     required String userId,
   }) async {}
 
-  @override
-  Future<void> pay({
-    required String orderId,
-    required int cashMinorUnits,
-    required int bankMinorUnits,
-    required String userId,
-  }) async {}
+
 
   @override
-  Future<void> markPaidStep(String orderId, {required String userId}) async {}
+  Future<void> archive(String orderId, {required String userId}) async {}
+  @override
+  Future<void> setRestMoved(String orderId, bool moved, {required String userId}) async {}
 
   @override
   Future<String> payFaktur({
-    required String customerId,
-    String? upToOrderId,
+    required String orderId,
     required int cashMinor,
     required int bankMinor,
     required bool full,
@@ -298,7 +283,9 @@ void main() {
         ),
       )
       ..results['store-1'] = [
-        _match(_product('sugar', 'sugar', 850000, 3000), 200000),
+        _match(_product('sugar', 'sugar', 850000, 3000).copyWith(
+          packUnits: const [ProductPackUnit(unit: 'piece', factorMilliunits: 12000)],
+        ), 2000000),
         _match(_product('duket', 'duket', 1500000, 3000), 200000),
         _match(_product('zeyt', 'zeyt', 210000, 500), 200000),
       ];
@@ -341,6 +328,20 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text(name).last);
       await tester.pumpAndSettle();
+      if (name == 'sugar') {
+        // Round 6: B5, choose the unit before saving.
+        expect(find.text('Pick unit'), findsOneWidget);
+        expect(createButton().onPressed, isNull);
+        // Round 6: B-fix4, a quantity without a unit earns no workers' pay.
+        await tester.enterText(find.byKey(const ValueKey('bulk_qty_0')), '5');
+        await tester.pump();
+        expect(find.text('150'), findsNothing);
+        await tester.enterText(find.byKey(const ValueKey('bulk_qty_0')), '');
+        await tester.tap(find.text('Pick unit'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('kuntal').last);
+        await tester.pumpAndSettle();
+      }
     }
 
     // D5: qty starts empty, price cell is read-only even for the owner.
@@ -365,10 +366,10 @@ void main() {
     await tester.pump();
 
     expect(createButton().onPressed, isNotNull);
-    expect(find.text('935,000.00'), findsWidgets);
-    expect(find.text('2,600.00'), findsWidgets);
-    expect(find.text('39,600.00'), findsWidgets);
-    expect(find.textContaining('977,200.00'), findsWidgets);
+    // Round 6: B1, whole amounts omit cents.
+    expect(find.text('935,000'), findsWidgets);
+    expect(find.text('2,600'), findsWidgets);
+    expect(find.textContaining('937,600'), findsWidgets);
   });
 
   testWidgets('D6 Full mark paid stays disabled until cash + bank == due', (
@@ -400,6 +401,7 @@ void main() {
       ),
     );
 
+    await tester.ensureVisible(find.byKey(const Key('bulk_step_paid')));
     await tester.tap(find.byKey(const Key('bulk_step_paid')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -407,7 +409,7 @@ void main() {
     BusyButton saveButton() =>
         tester.widget<BusyButton>(find.byKey(const Key('bulk_pay_save')));
     expect(saveButton().onPressed, isNull);
-    expect(find.text('To pay (incl. previous balance)'), findsOneWidget);
+    expect(find.text('To pay'), findsOneWidget);
 
     await tester.tap(find.text('All cash'));
     await tester.pump();

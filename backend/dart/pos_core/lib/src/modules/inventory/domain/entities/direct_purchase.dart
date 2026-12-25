@@ -38,7 +38,26 @@ class DirectPurchase {
   /// Old rows read as never-edited / 0.
   final DateTime? editedAt;
   final int editCount;
+
+  /// Round 6 M13: the void request and its decision. [voidStatus] is null,
+  /// 'PENDING', 'APPROVED' or 'REJECTED'; [status] turns 'VOIDED' with an
+  /// approval and the purchase then counts nowhere.
+  final String? voidStatus;
+  final String? voidRequestId;
+  final String? voidReason;
+  final String? voidRequestedBy;
+  final DateTime? voidRequestedAt;
+  final String? voidDecidedBy;
+  final DateTime? voidDecidedAt;
+
+  /// Display names, resolved when read and never stored.
+  final String? purchasedByName;
+  final String? voidRequestedByName;
+  final String? voidDecidedByName;
   final List<DirectPurchaseLine> lines;
+
+  bool get isVoided => status == 'VOIDED';
+  bool get isVoidPending => !isVoided && voidStatus == 'PENDING';
 
   const DirectPurchase({
     required this.id,
@@ -51,6 +70,16 @@ class DirectPurchase {
     required this.createdAt,
     this.editedAt,
     this.editCount = 0,
+    this.voidStatus,
+    this.voidRequestId,
+    this.voidReason,
+    this.voidRequestedBy,
+    this.voidRequestedAt,
+    this.voidDecidedBy,
+    this.voidDecidedAt,
+    this.purchasedByName,
+    this.voidRequestedByName,
+    this.voidDecidedByName,
     this.lines = const [],
   });
 
@@ -61,7 +90,10 @@ class DirectPurchase {
         (sum, l) => sum + l.lineTotalMinorUnits,
       );
 
-  factory DirectPurchase.fromMap(Map<String, dynamic> map) => DirectPurchase(
+  factory DirectPurchase.fromMap(
+    Map<String, dynamic> map, {
+    List<DirectPurchaseLine> lines = const [],
+  }) => DirectPurchase(
         id: map['id'] as String,
         storeId: map['store_id'] as String,
         paymentMethod: map['payment_method'] as String,
@@ -74,7 +106,130 @@ class DirectPurchase {
             ? null
             : DateTime.parse(map['edited_at'] as String),
         editCount: (map['edit_count'] as num?)?.toInt() ?? 0,
+        voidStatus: map['void_status'] as String?,
+        voidRequestId: map['void_request_id'] as String?,
+        voidReason: map['void_reason'] as String?,
+        voidRequestedBy: map['void_requested_by'] as String?,
+        voidRequestedAt: DateTime.tryParse('${map['void_requested_at']}'),
+        voidDecidedBy: map['void_decided_by'] as String?,
+        voidDecidedAt: DateTime.tryParse('${map['void_decided_at']}'),
+        purchasedByName: map['purchased_by_name'] as String?,
+        voidRequestedByName: map['void_requested_by_name'] as String?,
+        voidDecidedByName: map['void_decided_by_name'] as String?,
+        lines: lines,
       );
+}
+
+/// Round 6 M13: can this purchase be taken back? Blocked only when its store
+/// holds less of a product than the purchase brought.
+class PurchaseVoidCheck {
+  final List<PurchaseVoidLine> lines;
+
+  /// The sales and fakturs that took the short products since the purchase,
+  /// newest first. Empty when nothing is short.
+  final List<PurchaseVoidTaker> takers;
+
+  const PurchaseVoidCheck({required this.lines, this.takers = const []});
+
+  bool get isBlocked => lines.any((l) => l.shortMilliunits > 0);
+
+  factory PurchaseVoidCheck.fromMap(Map<String, dynamic> map) {
+    List<Map<String, dynamic>> maps(Object? raw) => [
+      for (final r in (raw as List? ?? const []))
+        Map<String, dynamic>.from(r as Map),
+    ];
+    return PurchaseVoidCheck(
+      lines: [for (final m in maps(map['lines'])) PurchaseVoidLine.fromMap(m)],
+      takers: [
+        for (final m in maps(map['takers'])) PurchaseVoidTaker.fromMap(m),
+      ],
+    );
+  }
+}
+
+/// One product of the purchase. Quantities are smallest-unit milliunits;
+/// [unit] and [unitFactorMilliunits] are the unit the purchase billed in.
+class PurchaseVoidLine {
+  final String productId;
+  final String productName;
+  final String unit;
+  final int unitFactorMilliunits;
+  final int boughtMilliunits;
+  final int onHandMilliunits;
+
+  const PurchaseVoidLine({
+    required this.productId,
+    required this.productName,
+    required this.unit,
+    required this.unitFactorMilliunits,
+    required this.boughtMilliunits,
+    required this.onHandMilliunits,
+  });
+
+  int get shortMilliunits => boughtMilliunits > onHandMilliunits
+      ? boughtMilliunits - onHandMilliunits
+      : 0;
+
+  factory PurchaseVoidLine.fromMap(Map<String, dynamic> m) => PurchaseVoidLine(
+    productId: m['product_id'] as String,
+    productName: m['product_name'] as String,
+    unit: m['unit'] as String,
+    unitFactorMilliunits: (m['unit_factor_milliunits'] as num).toInt(),
+    boughtMilliunits: (m['bought_milliunits'] as num).toInt(),
+    onHandMilliunits: (m['on_hand_milliunits'] as num).toInt(),
+  );
+}
+
+class PurchaseVoidTaker {
+  /// 'SALE' or 'FAKTUR'.
+  final String kind;
+  final String id;
+
+  /// The receipt number or the faktur number (F-00012).
+  final String reference;
+  final String customerName;
+  final DateTime createdAt;
+  final String productId;
+  final String productName;
+
+  /// Smallest-unit milliunits still with the customer.
+  final int quantityMilliunits;
+
+  const PurchaseVoidTaker({
+    required this.kind,
+    required this.id,
+    required this.reference,
+    required this.customerName,
+    required this.createdAt,
+    required this.productId,
+    required this.productName,
+    required this.quantityMilliunits,
+  });
+
+  factory PurchaseVoidTaker.fromMap(Map<String, dynamic> m) =>
+      PurchaseVoidTaker(
+        kind: m['kind'] as String,
+        id: m['id'] as String,
+        reference: m['reference'] as String,
+        customerName: m['customer_name'] as String,
+        createdAt: DateTime.parse(m['created_at'] as String),
+        productId: m['product_id'] as String,
+        productName: m['product_name'] as String,
+        quantityMilliunits: (m['quantity_milliunits'] as num).toInt(),
+      );
+}
+
+/// Thrown by every void path when goods of the purchase have already left.
+class PurchaseVoidBlocked implements Exception {
+  final PurchaseVoidCheck check;
+  const PurchaseVoidBlocked(this.check);
+
+  @override
+  String toString() {
+    final short = check.lines.firstWhere((l) => l.shortMilliunits > 0);
+    return "This purchase can't be voided. Some of its ${short.productName} "
+        'is already sold.';
+  }
 }
 
 /// One purchased product line. [productName] and [unit] are snapshots taken

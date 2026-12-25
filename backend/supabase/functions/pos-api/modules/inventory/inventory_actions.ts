@@ -1,4 +1,5 @@
 import type { Ctx } from "../../shared/types.ts";
+import { ensureCategory } from "../catalog/product_actions.ts";
 import {
   audit,
   json,
@@ -79,7 +80,7 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
   const productIds = [...new Set(stock.map((row: any) => row.product_id))];
   let productQuery = db.from("pos_products")
     .select(
-      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, workers_price_minor_units, is_active, created_at, updated_at",
+      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, discount_price_minor_units, workers_price_minor_units, is_active, created_at, updated_at",
     )
     .eq("customer_id", ctx.customerId)
     .eq("is_active", 1)
@@ -115,6 +116,7 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
         unit: row.unit,
         pack_units_json: row.pack_units_json ?? null,
         selling_price_minor_units: row.selling_price_minor_units,
+        discount_price_minor_units: row.discount_price_minor_units,
         workers_price_minor_units: row.workers_price_minor_units,
         is_active: row.is_active,
         created_at: row.created_at,
@@ -801,6 +803,7 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
   const storeId = str(body.store_id);
   if (!storeId) return json({ ok: false, error: "A store is required." }, 400);
 
+  await ensureCategory(db, ctx, p.category);
   const { data, error } = await db.rpc("pos_create_inventory_product", {
     p_customer: ctx.customerId,
     p_user: ctx.userId,
@@ -811,6 +814,7 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
       category: str(p.category) || undefined,
       unit: str(p.unit),
       selling_price_minor_units: sell,
+      discount_price_minor_units: p.discount_price_minor_units ?? null,
       // F1: cost field — the RPC also enforces this; send 0 without the tick.
       bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
       pack_units_json: typeof p.pack_units_json === "string"
@@ -890,6 +894,7 @@ export async function createInventoryProductMulti(
     }
   }
 
+  await ensureCategory(db, ctx, p.category);
   const { data, error } = await db.rpc("pos_create_inventory_product_multi", {
     p_customer: ctx.customerId,
     p_user: ctx.userId,
@@ -900,6 +905,7 @@ export async function createInventoryProductMulti(
       category: str(p.category) || undefined,
       unit: str(p.unit),
       selling_price_minor_units: sell,
+      discount_price_minor_units: p.discount_price_minor_units ?? null,
       // F1: cost field — the RPC also enforces this; send 0 without the tick.
       bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
       weight_text: str(p.weight_text) || undefined,

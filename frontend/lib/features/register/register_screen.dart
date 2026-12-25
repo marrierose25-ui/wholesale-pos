@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
@@ -9,6 +10,7 @@ import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
+import '../inventory/purchase_void_flow.dart';
 import '../sales/history/sale_edit_flows.dart';
 import '../sales/history/sale_history_source.dart';
 import 'register_history_screen.dart';
@@ -29,6 +31,9 @@ class RegisterScreen extends StatefulWidget {
   /// Round 4 H2: the workers' pay ledger. Null on backends without the
   /// feature — the pill then never shows.
   final WorkersPayRepository? workersPayRepository;
+
+  /// Round 6 M13: purchase voids wait for the owner next to the sale voids.
+  final DirectPurchaseRepository? directPurchaseRepository;
   final VoidCallback onShiftUpdated;
 
   /// Opens the day report print (R3-E). The ⋮ item is hidden when null.
@@ -43,6 +48,7 @@ class RegisterScreen extends StatefulWidget {
     this.creditRepository,
     this.inventoryRepository,
     this.workersPayRepository,
+    this.directPurchaseRepository,
     required this.onShiftUpdated,
     this.onPrintDayReport,
   });
@@ -64,6 +70,7 @@ class RegisterScreenState extends State<RegisterScreen>
   List<CashMovement> _movements = const [];
   List<VoidRequest> _saleVoids = const [];
   List<CashMovement> _cashVoids = const [];
+  List<DirectPurchase> _purchaseVoids = const [];
 
   // Round 4 H2: the workers' pay pill state (balance + the last 30 days of
   // ledger rows for the since-last-zero window). Null when the backend has
@@ -131,7 +138,15 @@ class RegisterScreenState extends State<RegisterScreen>
       }
       var saleVoids = const <VoidRequest>[];
       var cashVoids = const <CashMovement>[];
+      var purchaseVoids = const <DirectPurchase>[];
       if (_isOwner) {
+        try {
+          purchaseVoids =
+              await widget.directPurchaseRepository?.pendingPurchaseVoids() ??
+              const [];
+        } catch (_) {
+          // An older server: the other requests still show.
+        }
         saleVoids = await widget.saleRepository.getPendingVoidRequests(
           userId: userId,
         );
@@ -147,9 +162,7 @@ class RegisterScreenState extends State<RegisterScreen>
       if (workersPay != null) {
         try {
           workersBalance = await workersPay.balance();
-          workersEntries = await workersPay.entries(
-            from: DateTime.now().subtract(const Duration(days: 30)),
-          );
+          workersEntries = await workersPay.entries(window: true);
         } catch (_) {
           // Older backends without the ledger: the pill stays hidden.
         }
@@ -163,6 +176,7 @@ class RegisterScreenState extends State<RegisterScreen>
           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
         _saleVoids = saleVoids;
         _cashVoids = cashVoids;
+        _purchaseVoids = purchaseVoids;
         _workersBalance = workersBalance;
         _workersEntries = workersEntries;
         _isLoading = false;
@@ -284,6 +298,19 @@ class RegisterScreenState extends State<RegisterScreen>
     if (ok == true) await loadData(silent: true);
   }
 
+  Future<void> _decidePurchaseVoid(DirectPurchase p, bool approve) async {
+    if (await decidePurchaseVoid(
+      context,
+      repository: widget.directPurchaseRepository!,
+      purchase: p,
+      user: widget.currentUser,
+      approve: approve,
+    )) {
+      widget.onShiftUpdated();
+      await loadData(silent: true);
+    }
+  }
+
   Future<void> _decideCashVoid(CashMovement m, bool approve) async {
     final ok = await runAction<bool>(
       context,
@@ -395,7 +422,9 @@ class RegisterScreenState extends State<RegisterScreen>
             children: [
               _drawerCard(),
               if (_isOwner &&
-                  (_saleVoids.isNotEmpty || _cashVoids.isNotEmpty)) ...[
+                  (_saleVoids.isNotEmpty ||
+                      _cashVoids.isNotEmpty ||
+                      _purchaseVoids.isNotEmpty)) ...[
                 const SizedBox(height: 14),
                 _waitingCard(),
               ],
@@ -580,10 +609,6 @@ class RegisterScreenState extends State<RegisterScreen>
           const SizedBox(height: 8),
           SummaryRow('From yesterday', formatMoney(day.drawerStart)),
           SummaryRow('Cash sales', money(day.cashSales)),
-          SummaryRow(
-            'Credit repayments (cash)',
-            money(day.creditRepaymentsCash),
-          ),
           if (day.bulkOrderCash != 0)
             SummaryRow('Faktur payments (cash)', money(day.bulkOrderCash)),
           SummaryRow('Cash in', money(day.creditsIn)),
@@ -593,7 +618,7 @@ class RegisterScreenState extends State<RegisterScreen>
           if (day.voidRefundsCash != 0)
             SummaryRow('Refunds for voided sales', money(-day.voidRefundsCash)),
           if (day.cashRefunds != 0)
-            SummaryRow('Pickup cash refunds', money(-day.cashRefunds)),
+            SummaryRow('ቀሪ እቃ refunds', money(-day.cashRefunds)),
           if (day.cashPaymentChanges != 0)
             SummaryRow(
               'Cash changes from edits',
@@ -623,13 +648,15 @@ class RegisterScreenState extends State<RegisterScreen>
   }
 
   Widget _waitingCard() {
-    final count = _saleVoids.length + _cashVoids.length;
+    final count =
+        _saleVoids.length + _cashVoids.length + _purchaseVoids.length;
     Widget item(
       String title,
       String sub,
       Future<void> Function() reject,
-      Future<void> Function() approve,
-    ) {
+      Future<void> Function() approve, {
+      String? effect,
+    }) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Column(
@@ -654,6 +681,17 @@ class RegisterScreenState extends State<RegisterScreen>
                 fontFamily: AppDesign.fontBody,
               ),
             ),
+            if (effect != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                effect,
+                style: TextStyle(
+                  color: AppDesign.textSecondary,
+                  fontSize: 11.5,
+                  fontFamily: AppDesign.fontBody,
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             Row(
               children: [
@@ -691,6 +729,14 @@ class RegisterScreenState extends State<RegisterScreen>
           '${m.userName ?? ''} · "${m.voidReason ?? ''}"',
           () => _decideCashVoid(m, false),
           () => _decideCashVoid(m, true),
+        ),
+      for (final p in _purchaseVoids)
+        item(
+          'Void purchase ${purchaseReference(p)}',
+          '${p.voidRequestedByName ?? ''} · "${p.voidReason ?? ''}"',
+          () => _decidePurchaseVoid(p, false),
+          () => _decidePurchaseVoid(p, true),
+          effect: purchaseVoidEffect(p),
         ),
     ];
     return KitCard(

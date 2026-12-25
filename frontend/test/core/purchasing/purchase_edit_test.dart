@@ -232,7 +232,7 @@ void main() {
       'audit_logs',
       where: "action = 'PURCHASE_EDITED'",
     );
-    expect(audit.single['details'], contains('960.00'));
+    expect(audit.single['details'], contains('960'));
   });
 
   test('edit to 3 is refused: only 4 left, stock cannot go negative', () async {

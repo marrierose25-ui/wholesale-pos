@@ -248,7 +248,7 @@ void main() {
       expect(inDay('Berari'), findsOneWidget);
       expect(inDay('Sugar 50kg'), findsOneWidget);
       expect(inDayContaining('1 bag'), findsWidgets);
-      expect(inDayContaining('120.00'), findsWidgets);
+      expect(inDayContaining('120'), findsWidgets);
       expect(inDay('Drawer start'), findsOneWidget);
       expect(inDay('Money in'), findsOneWidget);
       expect(inDay('Money out'), findsOneWidget);
@@ -265,7 +265,7 @@ void main() {
       });
       expect(inDay('Cash in 1'), findsOneWidget);
       expect(inDay('Float top-up'), findsOneWidget);
-      expect(inDayContaining('50.00'), findsWidgets);
+      expect(inDayContaining('50'), findsWidgets);
       expect(inDay('Bank drop'), findsNothing);
       expect(inDay('Sugar 50kg'), findsNothing);
 
@@ -275,7 +275,7 @@ void main() {
       });
       expect(inDay('Cash out 1'), findsOneWidget);
       expect(inDay('Bank drop'), findsOneWidget);
-      expect(inDayContaining('20.00'), findsWidgets);
+      expect(inDayContaining('20'), findsWidgets);
       expect(inDay('Float top-up'), findsNothing);
     },
   );

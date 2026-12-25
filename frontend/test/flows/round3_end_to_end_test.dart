@@ -281,7 +281,6 @@ void main() {
       'updated_at': now.toIso8601String(),
     });
     await bulkOrders.save(order: bulk, userId: owner.id);
-    await bulkOrders.markPaidStep('bo-1', userId: owner.id);
     final report = await bulkOrders.report(
       // check() stamps "now", so use a range that includes the test clock.
       from: DateTime(2026, 1, 1),

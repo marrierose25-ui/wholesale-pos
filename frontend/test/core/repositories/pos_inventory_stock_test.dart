@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pos_core/pos_core.dart';
+import 'package:pos_contracts/pos_contracts.dart' show MultiStoreStock;
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -121,6 +122,24 @@ void main() {
     } catch (_) {
       // Windows can retain SQLite/path-provider handles briefly.
     }
+  });
+
+  test('Round 6: stock creation queues the Others category once', () async {
+    final now = DateTime.now();
+    final inventory = SqfliteInventoryRepository(db);
+    for (final id in ['new-1', 'new-2']) {
+      await inventory.createProductWithStockMulti(
+        product: Product(id: id, name: id, code: id, category: 'Others',
+          unit: 'piece', sellingPriceMinorUnits: 100, boughtPriceMinorUnits: 50,
+          createdAt: now, updatedAt: now),
+        storeStocks: const [MultiStoreStock(storeId: 'store-direct',
+          onHandMilliunits: 1000, reorderMilliunits: 0)],
+      );
+    }
+    expect(await db.query('product_categories', where: 'name = ?',
+      whereArgs: ['Others']), hasLength(1));
+    expect(await db.query('sync_outbox', where: 'entity_type = ?',
+      whereArgs: ['product_category']), hasLength(1));
   });
 
   Sale buildSale({

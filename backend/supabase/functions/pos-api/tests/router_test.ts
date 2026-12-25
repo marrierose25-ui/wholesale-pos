@@ -679,7 +679,12 @@ Deno.test("insert_sale validates items and payment method", async () => {
       payment_method: "cash",
       shift_id: "shift-1",
     },
-    items: [{ product_name: "Flour", quantity: 2 }],
+    // Round 6: only Home/Giveaway may have no price.
+    items: [{
+      product_name: "Flour",
+      quantity: 2,
+      unit_price_minor_units: 100,
+    }],
     device_id: "dev-9",
   });
   assertEquals(ok.status, 200);
@@ -706,6 +711,12 @@ function creditDb(
   return createMockDb(
     {
       ...baseSeed(),
+      bulk_orders: orders.map((o) => ({
+        ...o,
+        customer_id: CID,
+        pos_customer_id: "c1",
+        archived_at: null,
+      })),
       pos_customers: [{
         id: "c1",
         customer_id: CID,
@@ -738,14 +749,12 @@ Deno.test("bulk order money actions are owner-only", async () => {
   const db = await cashierDb(["pos", "bulk_orders", "bulk_orders_take"]);
   for (
     const action of [
-      "release_bulk_order",
+      "faktur_pay",
+      "set_bulk_order_rest_moved",
       "unrelease_bulk_order",
       "untake_bulk_order_line",
-      "pay_bulk_order",
-      "cancel_bulk_order_lines",
       "save_bulk_customer",
       "remove_bulk_customer",
-      "save_bulk_customer_prices",
     ]
   ) {
     const r = await cashierCall(db, action, { order_id: "bo-1" });
@@ -808,76 +817,94 @@ Deno.test("delete_credit_customer is owner-only", async () => {
   assertEquals(live.length, 1);
 });
 
-Deno.test("delete_credit_customer refuses a customer who still owes money", async () => {
+Deno.test("a loan does not block deleting a customer", async () => {
   const db = creditDb(5000);
   const r = await ownerCall(db, "delete_credit_customer", { id: "c1" });
-  assertEquals(r.status, 409);
-  assertEquals(
-    r.json.error,
-    "This customer still owes money. Settle the balance first.",
-  );
-  const live = db.table("pos_customers").filter((c) => c.deleted_at === null);
-  assertEquals(live.length, 1, "a debtor must not be soft-deleted");
-});
-
-Deno.test("delete_credit_customer soft-deletes a settled customer", async () => {
-  const db = creditDb(0);
-  const r = await ownerCall(db, "delete_credit_customer", { id: "c1" });
   assertEquals(r.status, 200);
-  assertEquals(r.json.ok, true);
-  const row = db.table("pos_customers").find((c) => c.id === "c1");
-  assert(row, "customer row must still exist (soft delete)");
-  assert(row!.deleted_at, "expected deleted_at to be set");
 });
 
-Deno.test("delete_credit_customer refuses a customer who owes on a faktur", async () => {
-  // Round 5 C10: 10 x 5,000 + 10 x 200 workers' price; 50,000 paid leaves 2,000.
-  const order = (paidItems: number, paidWorkers: number) => ({
-    id: "f1",
-    customer_id: "c1",
-    status: "OPEN",
-    cancelled_at: null,
-    lines: [{
-      quantity_milliunits: 10000,
-      cancelled_milliunits: 0,
-      unit_price_minor_units: 5000,
-      workers_price_minor_units: 200,
-      deleted_at: null,
-    }],
-    payments: [{
-      kind: "PAYMENT",
-      items_part_minor_units: paidItems,
-      workers_part_minor_units: paidWorkers,
-    }],
-  });
-  const owing = creditDb(0, [order(50000, 0)]);
-  const refused = await ownerCall(owing, "delete_credit_customer", {
-    id: "c1",
-  });
-  assertEquals(refused.status, 409);
-  assertEquals(
-    refused.json.error,
-    "This customer still owes on faktur. Settle it first.",
-  );
-  assertEquals(owing.table("pos_customers")[0].deleted_at, null);
-
-  const paid = creditDb(0, [order(50000, 2000)]);
-  const ok = await ownerCall(paid, "delete_credit_customer", { id: "c1" });
-  assertEquals(ok.status, 200);
+Deno.test("an open faktur blocks deletion even when paid", async () => {
+  const db = creditDb(0, [{ id: "f1" }]);
+  const r = await ownerCall(db, "delete_credit_customer", { id: "c1" });
+  assertEquals(r.status, 409);
+  assertEquals(r.json.error, "This customer still has an open faktur.");
 });
 
-Deno.test("Berari cannot be renamed or removed", async () => {
+Deno.test("fixed customers cannot be renamed or removed", async () => {
   // Round 5 B1: the walk-in customer is fixed, for the owner too.
   const db = creditDb(0);
   const removed = await ownerCall(db, "delete_credit_customer", {
     id: "walk-in",
   });
   assertEquals(removed.status, 400);
+  assertEquals(removed.json.error, "Berari cannot be removed.");
+  const removedGiveaway = await ownerCall(db, "delete_credit_customer", {
+    id: "giveaway",
+  });
+  assertEquals(removedGiveaway.status, 400);
+  assertEquals(removedGiveaway.json.error, "Home/Giveaway cannot be removed.");
   const renamed = await ownerCall(db, "save_credit_customer", {
     customer: { id: "walk-in", name: "Someone" },
   });
   assertEquals(renamed.status, 400);
   assertEquals(renamed.json.error, "Berari cannot be renamed.");
+  const renamedGiveaway = await ownerCall(db, "save_credit_customer", {
+    customer: { id: "giveaway", name: "Someone" },
+  });
+  assertEquals(renamedGiveaway.status, 400);
+  assertEquals(renamedGiveaway.json.error, "Home/Giveaway cannot be renamed.");
+});
+
+Deno.test("D7 bulk_orders_take reads faktur cities and customers but not save", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_users: [
+      userRow(),
+      userRow({
+        id: CASHIER_ID,
+        username: "0922222222",
+        role: "CASHIER",
+        permissions: ["bulk_orders_take"],
+      }),
+    ],
+    faktur_cities: [{
+      id: "city-1",
+      customer_id: CID,
+      name: "Adama",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      deleted_at: null,
+    }],
+  }, {
+    pos_list_bulk_orders: () => ({ orders: [] }),
+  });
+  const cities = await cashierCall(db, "list_faktur_cities");
+  assertEquals(cities.status, 200);
+  assertEquals(cities.json.ok, true);
+  const customers = await cashierCall(db, "list_bulk_customers");
+  assertEquals(customers.status, 200);
+  assertEquals(customers.json.ok, true);
+  assertEquals(
+    (await cashierCall(db, "save_faktur_city", { name: "Moyale" })).status,
+    403,
+  );
+
+  for (
+    const action of [
+      "list_faktur_cities",
+      "list_bulk_customers",
+      "save_faktur_city",
+    ]
+  ) {
+    const refused = await cashierCall(cashierDb(["pos"]), action, {
+      name: "Moyale",
+    });
+    assertEquals(
+      refused.status,
+      403,
+      `${action} must refuse a pos-only cashier`,
+    );
+  }
 });
 
 Deno.test("next_receipt_number returns string receipt", async () => {
@@ -941,12 +968,8 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "insert_sale",
   "get_sale",
   "list_credit_customers",
-  "list_credit_customer_credits",
-  "credit_customer_balance",
   "save_credit_customer",
   "delete_credit_customer",
-  "list_credit_repayments",
-  "record_credit_repayment",
   "search_sales",
   "void_sale",
   "request_void",
@@ -1021,6 +1044,11 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "last_purchase_cost",
   "edit_purchase",
   "list_purchase_revisions",
+  "purchase_void_check",
+  "request_purchase_void",
+  "void_purchase",
+  "approve_purchase_void",
+  "reject_purchase_void",
   "dashboard_summary",
   "revenue_trend",
   "report_summary",
@@ -1050,17 +1078,17 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "get_bulk_order",
   "save_bulk_order",
   "release_bulk_order",
+  "archive_bulk_order",
+  "set_bulk_order_rest_moved",
   "unrelease_bulk_order",
   "take_bulk_order_line",
   "untake_bulk_order_line",
-  "pay_bulk_order",
   "cancel_bulk_order_lines",
   "bulk_orders_report",
   // Round 4 I1: bulk-order customer list and fixed prices.
   "list_bulk_customers",
   "save_bulk_customer",
   "remove_bulk_customer",
-  "save_bulk_customer_prices",
   // Round 5: faktur cities, oldest-first payment, left for pickup, and the
   // cancel credits behind the customer tiles.
   "list_faktur_cities",
@@ -1069,13 +1097,11 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "move_bulk_customer",
   "faktur_pay",
   "bulk_order_leave_for_pickup",
-  "loan_cancel_credits",
   // F3 shop profile
   "get_shop_profile",
   "save_shop_profile",
   // R3-B: sale edits, cash voids and register days.
   "edit_sale",
-  "mark_bulk_order_paid_step",
   "request_cash_void",
   "approve_cash_void",
   "reject_cash_void",

@@ -23,6 +23,9 @@ class HistoryLine {
 class HistoryEntry {
   final String id;
   final String partyName;
+
+  /// Strikes [partyName] through (a voided purchase).
+  final bool partyStruck;
   final String partyInitial;
   final String partySub;
   final String docNo;
@@ -57,6 +60,7 @@ class HistoryEntry {
   const HistoryEntry({
     required this.id,
     required this.partyName,
+    this.partyStruck = false,
     required this.partyInitial,
     required this.partySub,
     required this.docNo,

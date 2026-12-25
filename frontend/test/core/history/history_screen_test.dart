@@ -31,7 +31,7 @@ class _FakeSource implements HistorySource {
     HistorySummaryItem('${visible.length} sales', ''),
     const HistorySummaryItem(
       'Total',
-      '9,431,600.00 Br',
+      '9,431,600 Br',
       tone: HistorySummaryTone.green,
     ),
   ]);
@@ -275,7 +275,7 @@ void main() {
     await selectDay(tester, 'Wed 16 Dec'); // Round 5: G0
 
     final totals = tester
-        .widgetList<Text>(find.text('4,200.00 Br'))
+        .widgetList<Text>(find.text('4,200 Br'))
         .where((t) => t.style?.decoration == TextDecoration.lineThrough)
         .toList();
     expect(totals, hasLength(1));

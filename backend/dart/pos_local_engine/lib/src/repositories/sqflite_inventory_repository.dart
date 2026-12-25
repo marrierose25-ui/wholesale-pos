@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+import 'ensure_product_category.dart';
 import 'sqflite_stock_operations_repository.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
@@ -488,6 +489,7 @@ class SqfliteInventoryRepository
           'unit',
           'pack_units_json',
           'selling_price_minor_units',
+          'discount_price_minor_units',
           'bought_price_minor_units',
           'workers_price_minor_units',
           'avg_cost_mm',
@@ -632,6 +634,7 @@ class SqfliteInventoryRepository
     unit: p.unit,
     packUnits: p.packUnits,
     sellingPriceMinorUnits: p.sellingPriceMinorUnits,
+    discountPriceMinorUnits: p.discountPriceMinorUnits,
     boughtPriceMinorUnits: p.boughtPriceMinorUnits,
     workersPriceMinorUnits: p.workersPriceMinorUnits,
     avgCostMm: p.avgCostMm,
@@ -658,6 +661,7 @@ class SqfliteInventoryRepository
     if (product.unit.trim().isEmpty) {
       throw Exception('A unit is required.');
     }
+    if ((product.discountPriceMinorUnits ?? 0) > product.sellingPriceMinorUnits) throw Exception('The discount price is above the selling price.');
     if (product.sellingPriceMinorUnits < 0 ||
         product.boughtPriceMinorUnits < 0 ||
         product.workersPriceMinorUnits < 0) {
@@ -682,6 +686,7 @@ class SqfliteInventoryRepository
       unit: product.unit.trim(),
       packUnits: product.packUnits,
       sellingPriceMinorUnits: product.sellingPriceMinorUnits,
+      discountPriceMinorUnits: product.discountPriceMinorUnits,
       boughtPriceMinorUnits: product.boughtPriceMinorUnits,
       workersPriceMinorUnits: product.workersPriceMinorUnits,
       imageData: product.imageData,
@@ -731,6 +736,7 @@ class SqfliteInventoryRepository
         throw Exception('The selected store no longer exists.');
       }
 
+      await ensureProductCategory(txn, resolved.category);
       await txn.insert('products', resolved.toMap());
       await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row —
@@ -799,6 +805,7 @@ class SqfliteInventoryRepository
     if (product.unit.trim().isEmpty) {
       throw Exception('A unit is required.');
     }
+    if ((product.discountPriceMinorUnits ?? 0) > product.sellingPriceMinorUnits) throw Exception('The discount price is above the selling price.');
     if (product.sellingPriceMinorUnits < 0 ||
         product.boughtPriceMinorUnits < 0 ||
         product.workersPriceMinorUnits < 0) {
@@ -824,6 +831,7 @@ class SqfliteInventoryRepository
       unit: product.unit.trim(),
       packUnits: product.packUnits,
       sellingPriceMinorUnits: product.sellingPriceMinorUnits,
+      discountPriceMinorUnits: product.discountPriceMinorUnits,
       boughtPriceMinorUnits: product.boughtPriceMinorUnits,
       workersPriceMinorUnits: product.workersPriceMinorUnits,
       imageData: product.imageData,
@@ -866,6 +874,7 @@ class SqfliteInventoryRepository
         }
       }
 
+      await ensureProductCategory(txn, resolved.category);
       await txn.insert('products', resolved.toMap());
       await _seedProductAverageCost(txn, resolved);
       // Photo bytes live in product_images (BLOB), never on the product row.

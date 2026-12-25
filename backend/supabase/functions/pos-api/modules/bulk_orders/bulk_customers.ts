@@ -25,14 +25,6 @@ export async function listBulkCustomers(
     .eq("customer_id", ctx.customerId)
     .is("deleted_at", null);
   if (cErr) return rpcFailure(cErr.message);
-  const { data: prices, error: pErr } = await db
-    .from("bulk_customer_prices").select("*")
-    .eq("customer_id", ctx.customerId)
-    .is("deleted_at", null);
-  if (pErr) return rpcFailure(pErr.message);
-  // Round 5 C10 (M5): owed and openOrders come from fakturs, never from
-  // Customers credit. Compute per-order balance and Finished status from the
-  // hydrated order json (same math as BulkOrderMath on the native tills).
   const { data: orderData, error: oErr } = await db.rpc(
     "pos_list_bulk_orders",
     { p_customer: ctx.customerId, p_status: null, p_search: null },
@@ -46,67 +38,10 @@ export async function listBulkCustomers(
     (customers ?? []).map((c: any) => [c.id, c]),
   );
   const openByCustomer = new Map<string, number>();
-  const owedByCustomer = new Map<string, number>();
-  const scale = (qty: number, price: number) =>
-    Math.floor((qty * price + 500) / 1000);
   for (const o of orders) {
-    if (o.status !== "OPEN" || o.cancelled_at != null) continue;
+    if (o.status !== "OPEN" || o.archived_at != null) continue;
     const cid = String(o.customer_id ?? "");
-    const lines: any[] = Array.isArray(o.lines) ? o.lines : [];
-    const takes: any[] = Array.isArray(o.takes) ? o.takes : [];
-    const payments: any[] = Array.isArray(o.payments) ? o.payments : [];
-    var itemsTotal = 0;
-    var workersTotal = 0;
-    var itemsPaid = 0;
-    var workersPaid = 0;
-    var any = false;
-    var allFulfilled = true;
-    for (const l of lines) {
-      if (l.deleted_at != null) continue;
-      const qty = Number(l.quantity_milliunits ?? 0) -
-        Number(l.cancelled_milliunits ?? 0);
-      itemsTotal += scale(qty, Number(l.unit_price_minor_units ?? 0));
-      workersTotal += scale(qty, Number(l.workers_price_minor_units ?? 0));
-      const lineTakes = takes.filter((t: any) =>
-        String(t.line_id) === String(l.id)
-      );
-      var taken = 0;
-      var hasLater = false;
-      for (const t of lineTakes) {
-        if (t.kind === "TAKE") taken += Number(t.quantity_milliunits ?? 0);
-        else if (t.kind === "RETURN") {
-          taken -= Number(t.quantity_milliunits ?? 0);
-        } else if (t.kind === "LATER") hasLater = true;
-      }
-      const untaken = qty - taken;
-      if (untaken > 0 && !hasLater) {
-        any = true;
-        allFulfilled = false;
-      } else if (qty > 0) {
-        any = true;
-      }
-    }
-    for (const p of payments) {
-      const sign = p.kind === "PAYMENT" ? 1 : -1;
-      itemsPaid += sign * Number(p.items_part_minor_units ?? 0);
-      workersPaid += sign * Number(p.workers_part_minor_units ?? 0);
-    }
-    const balance = (itemsTotal - itemsPaid) + (workersTotal - workersPaid);
-    owedByCustomer.set(
-      cid,
-      (owedByCustomer.get(cid) ?? 0) + Math.max(balance, 0),
-    );
-    const finished = o.released_at != null && lines.length > 0 && any &&
-      allFulfilled;
-    if (!finished) {
-      openByCustomer.set(cid, (openByCustomer.get(cid) ?? 0) + 1);
-    }
-  }
-  const pricesByCustomer = new Map<string, Record<string, number>>();
-  for (const p of prices ?? []) {
-    const map = pricesByCustomer.get(p.pos_customer_id) ?? {};
-    map[p.product_id] = Number(p.price_minor_units ?? 0);
-    pricesByCustomer.set(p.pos_customer_id, map);
+    openByCustomer.set(cid, (openByCustomer.get(cid) ?? 0) + 1);
   }
 
   const rows = [];
@@ -124,8 +59,6 @@ export async function listBulkCustomers(
       deleted_at: c.deleted_at ?? null,
       city_id: link.city_id ?? null,
       open_orders: openByCustomer.get(c.id) ?? 0,
-      owed: owedByCustomer.get(c.id) ?? 0,
-      prices: pricesByCustomer.get(c.id) ?? {},
     });
   }
   rows.sort((a, b) =>
@@ -144,9 +77,12 @@ export async function saveBulkCustomer(
     return json({ ok: false, error: "Customer id required." }, 400);
   }
   const cityId = str(body?.city_id);
-  if (customerId === "walk-in") {
+  if (customerId === "walk-in" || customerId === "giveaway") {
     return json(
-      { ok: false, error: "Berari cannot be on the faktur list." },
+      {
+        ok: false,
+        error: "Berari and Home/Giveaway cannot be on the faktur list.",
+      },
       400,
     );
   }
@@ -335,69 +271,5 @@ export async function moveBulkCustomer(
     .eq("pos_customer_id", customerId)
     .is("deleted_at", null);
   if (error) return rpcFailure(error.message);
-  return json({ ok: true });
-}
-
-export async function saveBulkCustomerPrices(
-  db: any,
-  ctx: Ctx,
-  body: any,
-): Promise<Response> {
-  const customerId = str(body?.customer_id);
-  if (!customerId) {
-    return json({ ok: false, error: "Customer id required." }, 400);
-  }
-  const raw = body?.prices;
-  const prices: Record<string, number> = {};
-  if (raw != null && typeof raw === "object" && !Array.isArray(raw)) {
-    for (const [productId, value] of Object.entries(raw)) {
-      const price = Number(value);
-      if (!Number.isFinite(price) || price < 0) continue;
-      prices[productId] = Math.round(price);
-    }
-  }
-  const { data: live, error: lErr } = await db
-    .from("bulk_customer_prices").select("*")
-    .eq("customer_id", ctx.customerId)
-    .eq("pos_customer_id", customerId)
-    .is("deleted_at", null);
-  if (lErr) return rpcFailure(lErr.message);
-  const liveByProduct = new Map<string, any>(
-    (live ?? []).map((r: any) => [r.product_id, r]),
-  );
-  const now = nowIso();
-  for (const [productId, price] of Object.entries(prices)) {
-    const existing = liveByProduct.get(productId);
-    if (existing) {
-      liveByProduct.delete(productId);
-      const { error } = await db.from("bulk_customer_prices").update({
-        price_minor_units: price,
-        updated_by: ctx.userId,
-        updated_at: now,
-      }).eq("customer_id", ctx.customerId).eq("id", existing.id);
-      if (error) return rpcFailure(error.message);
-    } else {
-      const { error } = await db.from("bulk_customer_prices").upsert({
-        id: `bcp:${customerId}:${productId}`,
-        customer_id: ctx.customerId,
-        pos_customer_id: customerId,
-        product_id: productId,
-        price_minor_units: price,
-        updated_by: ctx.userId,
-        created_at: now,
-        updated_at: now,
-        deleted_at: null,
-      }, { onConflict: "customer_id,id" });
-      if (error) return rpcFailure(error.message);
-    }
-  }
-  for (const removed of liveByProduct.values()) {
-    const { error } = await db.from("bulk_customer_prices").update({
-      deleted_at: now,
-      updated_at: now,
-      updated_by: ctx.userId,
-    }).eq("customer_id", ctx.customerId).eq("id", removed.id);
-    if (error) return rpcFailure(error.message);
-  }
   return json({ ok: true });
 }

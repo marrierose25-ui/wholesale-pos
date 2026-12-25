@@ -2,16 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:wholesale_pos_app/core/theme/app_theme.dart';
-import 'package:wholesale_pos_app/core/theme/ui_kit/more_menu.dart';
-import 'package:wholesale_pos_app/features/credit/customer_credit_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
@@ -145,6 +141,10 @@ void main() {
       credit.deleteCustomer('walk-in', actorUserId: 'user-1'),
       throwsA(predicate((e) => e.toString().contains('Berari cannot be removed.'))),
     );
+    await expectLater(
+      credit.deleteCustomer('giveaway', actorUserId: 'user-1'),
+      throwsA(predicate((e) => e.toString().contains('Home/Giveaway cannot be removed.'))),
+    );
   });
 
   test('rename is refused; saving Berari again keeps it live', () async {
@@ -161,6 +161,16 @@ void main() {
         predicate((e) => e.toString().contains('Berari cannot be renamed.')),
       ),
     );
+    await expectLater(
+      credit.saveCustomer(PosCustomer(
+        id: 'giveaway',
+        name: 'Someone',
+        createdAt: DateTime.now(),
+      )),
+      throwsA(
+        predicate((e) => e.toString().contains('Home/Giveaway cannot be renamed.')),
+      ),
+    );
     await credit.saveCustomer(berari('Berari'));
     final row = (await credit.listCustomers()).singleWhere(
       (c) => c.id == 'walk-in',
@@ -169,49 +179,6 @@ void main() {
     expect(row.phone, isNull);
   });
 
-  testWidgets('the owner has no rename or remove for Berari', (tester) async {
-    await tester.runAsync(() async {
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await credit.saveCustomer(
-        PosCustomer(id: 'c-1', name: 'Abebe', createdAt: DateTime.now()),
-      );
-      final customers = await credit.listCustomers();
-      for (final id in ['walk-in', 'c-1']) {
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: AppTheme.dark(),
-            home: CustomerCreditScreen(
-              key: ValueKey(id),
-              customer: customers.singleWhere((c) => c.id == id),
-              deps: CustomerScreensDeps(
-                credit: credit,
-                currentUser: User(
-                  id: 'user-1',
-                  username: 'owner',
-                  passwordHash: 'x',
-                  salt: 'x',
-                  role: 'OWNER',
-                  permissions: const [],
-                ),
-                shifts: SqfliteShiftRepository(db),
-                sales: sales,
-              ),
-            ),
-          ),
-        );
-        for (var i = 0; i < 15; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 30));
-          await tester.pump(const Duration(milliseconds: 30));
-        }
-        expect(
-          find.byType(MoreMenu),
-          id == 'walk-in' ? findsNothing : findsOneWidget,
-        );
-      }
-    });
-  });
 
   test('restoring an old backup brings Berari back', () async {
     final dir = await Directory.systemTemp.createTemp('round5_restore_');
@@ -224,7 +191,7 @@ void main() {
       final file = File(path);
       final backup = jsonDecode(await file.readAsString()) as Map;
       final row = Map<String, dynamic>.from(
-        (backup['pos_customers'] as List).single as Map,
+        (backup['pos_customers'] as List).firstWhere((c) => c['id'] == 'walk-in') as Map,
       );
       for (final customers in [
         <Object>[],
@@ -239,7 +206,7 @@ void main() {
           path,
           requestingUserId: 'user-1',
         );
-        final restored = (await db.query('pos_customers')).single;
+        final restored = (await db.query('pos_customers', where: 'id = ?', whereArgs: ['walk-in'])).single;
         expect(restored['id'], 'walk-in');
         expect(restored['name'], 'Berari');
         expect(restored['customer_no'], 1);
@@ -255,7 +222,7 @@ void main() {
       throwsA(
         predicate(
           (e) => e.toString().contains(
-            'Berari pays in full. Pick a saved customer to leave money on credit.',
+            'Berari pays in full. Pick a saved customer to leave money on loan.',
           ),
         ),
       ),

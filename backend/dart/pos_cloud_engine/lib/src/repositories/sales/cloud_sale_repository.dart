@@ -367,7 +367,13 @@ class CloudSaleRepository implements SaleRepository {
                 .toList()
           : const [],
       payments: _paymentsFromRow(row['payments']),
+      refundsByMethodMinorUnits: _refundsFromRow(row['pickup_refunds']),
     );
+  }
+
+  static Map<String, int> _refundsFromRow(Object? value) {
+    if (value is! Map) return const {};
+    return {for (final entry in value.entries) entry.key.toString(): _asInt(entry.value)};
   }
 
   /// The server hydrates `payments` alongside `items` for mixed-payment

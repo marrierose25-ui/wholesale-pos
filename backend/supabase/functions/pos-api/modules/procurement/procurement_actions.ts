@@ -487,8 +487,24 @@ async function hydratePurchases(db: any, ctx: Ctx, purchases: any[]) {
   for (const list of byPurchase.values()) {
     list.sort((a, b) => Number(a.line_no) - Number(b.line_no));
   }
+  const actors = ["purchased_by", "void_requested_by", "void_decided_by"];
+  const { data: users, error: userErr } = await db.from("pos_users")
+    .select("id, username").eq("customer_id", ctx.customerId)
+    .in(
+      "id",
+      [
+        ...new Set(purchases.flatMap((p) => actors.map((a) => p[a]))),
+      ].filter(Boolean),
+    );
+  if (userErr) throw new Error(userErr.message);
+  const names = new Map<string, string>(
+    (users ?? []).map((u: any) => [u.id, u.username]),
+  );
   return purchases.map((p) => ({
     ...drop(p, "received_at"),
+    ...Object.fromEntries(
+      actors.map((a) => [`${a}_name`, names.get(p[a]) ?? null]),
+    ),
     lines: byPurchase.get(p.id) ?? [],
   }));
 }
@@ -644,8 +660,12 @@ export async function listDirectPurchases(db: any, ctx: Ctx, body: any) {
   let q = db.from("direct_purchases").select("*")
     .eq("customer_id", ctx.customerId);
   if (str(body.store_id)) q = q.eq("store_id", str(body.store_id));
+  if (body.void_pending === true) {
+    q = q.eq("status", "POSTED").eq("void_status", "PENDING");
+  }
   const { data, error } = await q
     .order("purchased_at", { ascending: false })
+    .order("id", { ascending: true })
     .range(offset, offset + limit - 1);
   if (error) throw new Error(error.message);
   return json({
@@ -711,6 +731,100 @@ export async function editPurchase(db: any, ctx: Ctx, body: any) {
     replay: res.replay === true,
   });
 }
+
+// --------------------------------------------------------- purchase void --
+
+// Round 6 M13. The SQL functions own every check, the stock, the average
+// cost and the workers' pay; the owner comes from the verified session.
+async function voidCheck(db: any, ctx: Ctx, purchaseId: string) {
+  const { data, error } = await db.rpc("pos_purchase_void_check", {
+    p_customer: ctx.customerId,
+    p_purchase_id: purchaseId,
+  });
+  if (error) return { error: error.message as string };
+  const lines = (data?.lines ?? []).map((l: any) => drop(l, "bought_value"));
+  return { check: { lines, takers: data?.takers ?? [] } };
+}
+
+export async function purchaseVoidCheck(db: any, ctx: Ctx, body: any) {
+  const res = await voidCheck(db, ctx, str(body.purchase_id));
+  return res.error ? failure(res.error) : json({ ok: true, check: res.check });
+}
+
+export async function requestPurchaseVoid(db: any, ctx: Ctx, body: any) {
+  const purchase = await loadPurchase(db, ctx, str(body.purchase_id));
+  if (!purchase) return json({ ok: false, error: "Purchase not found." }, 409);
+  const requestId = str(body.request_id);
+  if (!requestId) {
+    return json({ ok: false, error: "request_id is required." }, 400);
+  }
+  if (purchase.void_request_id === requestId) return json({ ok: true });
+  if (purchase.status === "VOIDED") {
+    return json({ ok: false, error: "This purchase is already voided." }, 409);
+  }
+  if (purchase.void_status === "PENDING") {
+    return json({
+      ok: false,
+      error: "A void is already waiting for this purchase.",
+    }, 409);
+  }
+  const res = await voidCheck(db, ctx, purchase.id);
+  if (res.error) return failure(res.error);
+  const short = res.check!.lines.find((l: any) =>
+    Number(l.on_hand_milliunits) < Number(l.bought_milliunits)
+  );
+  if (short) {
+    return json({
+      ok: false,
+      error:
+        `This purchase can't be voided. Some of its ${short.product_name} is already sold.`,
+    }, 409);
+  }
+  const { error } = await db.rpc("pos_purchase_void_request", {
+    p_customer: ctx.customerId,
+    p_user: ctx.userId,
+    p_request_id: requestId,
+    p_purchase_id: purchase.id,
+    p_reason: str(body.reason),
+    p_requested_at: new Date().toISOString(),
+  });
+  return error ? failure(error.message) : json({ ok: true });
+}
+
+function editCount(body: any): number | null {
+  return Number.isSafeInteger(body.expected_edit_count)
+    ? body.expected_edit_count
+    : null;
+}
+
+export async function voidPurchase(db: any, ctx: Ctx, body: any) {
+  const { data, error } = await db.rpc("pos_purchase_void_core", {
+    p_customer: ctx.customerId,
+    p_user: ctx.userId,
+    p_purchase_id: str(body.purchase_id),
+    p_reason: str(body.reason),
+    p_expected_edit_count: editCount(body),
+  });
+  if (error) return failure(error.message);
+  return json({ ok: true, replay: data?.replay === true });
+}
+
+async function decideVoid(db: any, ctx: Ctx, body: any, approve: boolean) {
+  const { data, error } = await db.rpc("pos_purchase_void_decide", {
+    p_customer: ctx.customerId,
+    p_user: ctx.userId,
+    p_request_id: str(body.request_id),
+    p_approve: approve,
+    p_expected_edit_count: editCount(body),
+  });
+  if (error) return failure(error.message);
+  return json({ ok: true, replay: data?.replay === true });
+}
+
+export const approvePurchaseVoid = (db: any, ctx: Ctx, body: any) =>
+  decideVoid(db, ctx, body, true);
+export const rejectPurchaseVoid = (db: any, ctx: Ctx, body: any) =>
+  decideVoid(db, ctx, body, false);
 
 // Round 4 G1 "Changes" tab: the purchase-edit revisions of one purchase,
 // oldest first. Read-only display rows — a plain scoped select, no money

@@ -190,8 +190,7 @@ void main() {
     await sales.saveSale(collectLater);
     pickupOrder = (await SqflitePickupRepository(db).listWaiting()).single;
 
-    final credit = SqfliteCreditRepository(db);
-    await credit.recordRepayment(
+    await insertLegacyRepayment(db,
       id: 'rep-1',
       customerId: 'cust-1',
       cashMinorUnits: 5000,
@@ -255,7 +254,6 @@ void main() {
       ),
       userId: 'u-owner',
     );
-    await bulk.markPaidStep('bo-1', userId: 'u-owner');
     await bulk.release('bo-1', userId: 'u-owner');
     bulkOrder = await bulk.get('bo-1');
   });

@@ -531,12 +531,8 @@ class SqflitePicklistRepository implements PicklistRepository {
                 whereArgs: [pickupId],
                 limit: 1,
               );
-              await SyncOutbox.upsertRow(
-                txn,
-                entityType: SyncEntities.salePickup,
-                entityId: pickupId,
-                row: pickupRow.first,
-              );
+              await SyncOutbox.upsert(txn, entityType: SyncEntities.salePickup, entityId: pickupId,
+                payload: {'actor_id': pickupRow.first['created_by'], 'sale_pickup': SyncOutbox.timestampsToUtc(pickupRow.first)});
             }
             if (pickupStoreId != null && pickupStoreId.isNotEmpty) {
               final stockStoreId = line['stock_store_id'] as String?;
@@ -695,7 +691,7 @@ class SqflitePicklistRepository implements PicklistRepository {
     final deltaMilli = part(newTaken) - part(oldTaken);
     if (deltaMilli < 0) {
       throw Exception(
-        'This quantity was already given; record a cancellation in Pickups instead.',
+        'This quantity was already given; record a cancellation in ቀሪ እቃ instead.',
       );
     }
     if (deltaMilli == 0) return;
@@ -723,12 +719,8 @@ class SqflitePicklistRepository implements PicklistRepository {
       whereArgs: [pickupId],
       limit: 1,
     );
-    await SyncOutbox.upsertRow(
-      txn,
-      entityType: SyncEntities.salePickup,
-      entityId: pickupId,
-      row: pickupRow.first,
-    );
+    await SyncOutbox.upsert(txn, entityType: SyncEntities.salePickup, entityId: pickupId,
+      payload: {'actor_id': pickupRow.first['created_by'], 'sale_pickup': SyncOutbox.timestampsToUtc(pickupRow.first)});
     final pickupStoreId = itemRow['pickup_store_id'] as String?;
     final stockStoreId = line['stock_store_id'] as String?;
     if (pickupStoreId != null &&

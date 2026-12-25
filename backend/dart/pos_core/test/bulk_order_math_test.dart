@@ -52,6 +52,36 @@ void main() {
         createdAt: t0,
       );
 
+  test('Round 6 E1: paid parts are derived from this faktur', () {
+    BulkOrder make(int paid, {bool moved = false, bool cancelled = false}) =>
+        BulkOrder(
+          id: 'O1', customerId: 'C1', storeId: 'S1', createdBy: 'u1',
+          createdAt: t0, updatedAt: t0, frontBalance: 20600,
+          status: cancelled ? 'CANCELLED' : 'OPEN',
+          restMovedAt: moved ? t0 : null,
+          lines: [line(qty: 1000, price: 910000, workers: 2600)],
+          payments: [
+            BulkOrderPayment(
+              id: 'P1', orderId: 'O1', kind: 'PAYMENT', method: 'CASH',
+              amountMinorUnits: paid, itemsPartMinorUnits: paid,
+              workersPartMinorUnits: 0, createdBy: 'u1', createdAt: t0,
+            ),
+          ],
+        );
+    final first = make(900000).totals;
+    expect(first.grandTotal, 933200);
+    expect(first.itemsPaid, 900000);
+    expect(first.workersPaid, 0);
+    expect(first.frontPaid, 0);
+    expect(first.balance, 33200);
+    final second = make(920000).totals;
+    expect(second.itemsPaid, 910000);
+    expect(second.workersPaid, 2600);
+    expect(second.frontPaid, 7400);
+    expect(make(920000, moved: true).balance, 0);
+    expect(make(0, cancelled: true).totals.frontTotal, 0);
+  });
+
   test('multi-unit line: carton factor scales stock qty, totals stay billed', () {
     // 2 cartons (factor 12 pieces) at 100,000 minor per carton.
     final l = line(qty: 2000, factor: 12000, price: 100000);
@@ -137,8 +167,9 @@ void main() {
     expect(paid.id, 'O1');
     final totals = BulkOrderMath.totals(edited);
     final refund = BulkOrderMath.refundNeeded(totals);
-    expect(refund.itemsRefund, 0);
-    expect(refund.workersRefund, 20000);
+    // Round 6: E1. Paid parts are derived from the current totals.
+    expect(totals.overpaid, 20000);
+    expect(refund, 20000);
   });
 
   test('refund needed after cancel of a paid line', () {
@@ -167,8 +198,7 @@ void main() {
     final totals = BulkOrderMath.totals(o);
     expect(totals.itemsTotal, 0);
     final refund = BulkOrderMath.refundNeeded(totals);
-    expect(refund.itemsRefund, 200000);
-    expect(refund.workersRefund, 0);
+    expect(refund, 200000);
   });
 
   test('taken/untaken and fulfilment across partial takes', () {

@@ -106,4 +106,30 @@ abstract class DirectPurchaseRepository {
   /// Purchase-edit revisions of one purchase, oldest first — the
   /// "Changes" tab of the purchase preview.
   Future<List<PurchaseRevision>> getPurchaseRevisions(String purchaseId);
+
+  /// Round 6 M13: what a void of this purchase would take back, and who
+  /// already took the goods when its store is short.
+  Future<PurchaseVoidCheck> purchaseVoidCheck(String purchaseId);
+
+  /// Asks the owner to void a purchase. Throws [PurchaseVoidBlocked] when
+  /// its goods are already sold.
+  Future<void> requestPurchaseVoid(
+    String purchaseId, {
+    required String reason,
+    required String userId,
+  });
+
+  /// Owner only: takes the goods, their cost and the workers' pay back.
+  Future<void> voidPurchase(
+    String purchaseId, {
+    required String reason,
+    required String userId,
+  });
+
+  /// Owner only: decides the waiting request [requestId].
+  Future<void> approvePurchaseVoid(String requestId, {required String userId});
+  Future<void> rejectPurchaseVoid(String requestId, {required String userId});
+
+  /// Purchases whose void still waits for the owner, oldest request first.
+  Future<List<DirectPurchase>> pendingPurchaseVoids();
 }

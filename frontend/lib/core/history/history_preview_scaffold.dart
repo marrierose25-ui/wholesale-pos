@@ -36,6 +36,9 @@ class HistoryPreviewScaffold extends StatefulWidget {
   final List<HistoryTab> tabs;
   final String? detailsTitle;
 
+  /// Shown under the details, e.g. a void button.
+  final Widget? below;
+
   const HistoryPreviewScaffold({
     super.key,
     required this.title,
@@ -45,6 +48,7 @@ class HistoryPreviewScaffold extends StatefulWidget {
     required this.details,
     required this.tabs,
     this.detailsTitle,
+    this.below,
   });
 
   @override
@@ -85,6 +89,10 @@ class _HistoryPreviewScaffoldState extends State<HistoryPreviewScaffold> {
                     title: widget.detailsTitle,
                     details: widget.details,
                   ),
+                  if (widget.below != null) ...[
+                    const SizedBox(height: 14),
+                    widget.below!,
+                  ],
                   if (tabs.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     SingleChildScrollView(

@@ -179,16 +179,6 @@ class _FakeBulkRepo implements BulkOrderRepository {
   }) async {}
 
   @override
-  Future<Map<String, int>> customerPrices(String customerId) async => const {};
-
-  @override
-  Future<void> saveCustomerPrices(
-    String customerId,
-    Map<String, int> pricesByProduct, {
-    required String userId,
-  }) async {}
-
-  @override
   Future<void> release(String orderId, {required String userId}) async {}
 
   @override
@@ -201,21 +191,16 @@ class _FakeBulkRepo implements BulkOrderRepository {
     required String userId,
   }) async {}
 
-  @override
-  Future<void> pay({
-    required String orderId,
-    required int cashMinorUnits,
-    required int bankMinorUnits,
-    required String userId,
-  }) async {}
+
 
   @override
-  Future<void> markPaidStep(String orderId, {required String userId}) async {}
+  Future<void> archive(String orderId, {required String userId}) async {}
+  @override
+  Future<void> setRestMoved(String orderId, bool moved, {required String userId}) async {}
 
   @override
   Future<String> payFaktur({
-    required String customerId,
-    String? upToOrderId,
+    required String orderId,
     required int cashMinor,
     required int bankMinor,
     required bool full,
@@ -362,7 +347,9 @@ void main() {
     expect(find.text('Sugar'), findsOneWidget);
     expect(find.text('5 Karton'), findsOneWidget);
     // The released faktur card, purple chip and its order number.
-    await tester.tap(find.text('Faktur').first); // Round 5: E1
+    await tester.tap(find.text('Faktur').first); // Round 6: D7
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No city'));
     await tester.pumpAndSettle();
     expect(find.text('Bulk Buyer'), findsOneWidget);
     expect(find.text('F-00007'), findsOneWidget); // Round 5: C1
@@ -422,7 +409,9 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Faktur').first); // Round 5: E1
+    await tester.tap(find.text('Faktur').first); // Round 6: D7
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No city'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Bulk Buyer'));
     await tester.pumpAndSettle();
@@ -464,6 +453,8 @@ void main() {
 
     // The card is still listed.
     await tester.tap(find.text('Faktur').first); // Round 5: E1
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No city')); // Round 6: D7
     await tester.pumpAndSettle();
     expect(find.text('Bulk Buyer'), findsOneWidget);
 

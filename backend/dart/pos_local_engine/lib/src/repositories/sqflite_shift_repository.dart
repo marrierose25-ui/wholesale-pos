@@ -473,6 +473,9 @@ class SqfliteShiftRepository implements ShiftRepository {
     ];
   }
 
+  /// The sale's tender as it stands now. An edit rewrites these rows, so the
+  /// drawer must not add `sale_payment_changes` on top: that counted every
+  /// edited sale twice.
   String _tenderSql(String method) =>
       'COALESCE((SELECT SUM(sp.amount_minor_units) FROM sale_payments sp '
       'WHERE sp.sale_id = sales.id AND sp.method = \'$method\'), '
@@ -528,11 +531,6 @@ class SqfliteShiftRepository implements ShiftRepository {
       'FROM bulk_order_payments WHERE shift_id = ? AND created_at < ?',
       [shiftId, atIso],
     );
-    final paymentChanges = await scalar(
-      "SELECT COALESCE(SUM(delta_minor_units), 0) AS v FROM sale_payment_changes "
-      "WHERE method = 'CASH' AND created_at < ?",
-      [atIso],
-    );
     final pickupRefunds = await scalar(
       "SELECT COALESCE(SUM(pk.refund_minor_units), 0) AS v FROM sale_pickups pk "
       "JOIN sales cs ON cs.id = pk.sale_id WHERE pk.kind = 'CANCEL' "
@@ -558,8 +556,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     return opening +
         cashSales +
         creditCash +
-        bulkCash +
-        paymentChanges -
+        bulkCash -
         pickupRefunds -
         voidRefunds +
         deposits -
@@ -678,13 +675,6 @@ class SqfliteShiftRepository implements ShiftRepository {
       'GROUP BY day',
       [shift.id, start, end],
     );
-    final paymentChanges = await grouped(
-      'SELECT ${_dayExpr('created_at')} AS day, '
-      "COALESCE(SUM(delta_minor_units), 0) AS payment_changes "
-      "FROM sale_payment_changes WHERE method = 'CASH' "
-      'AND created_at >= ? AND created_at < ? GROUP BY day',
-      [start, end],
-    );
     final refunds = await grouped(
       'SELECT ${_dayExpr('pk.created_at')} AS day, '
       "COALESCE(SUM(pk.refund_minor_units), 0) AS cash_refunds "
@@ -706,7 +696,6 @@ class SqfliteShiftRepository implements ShiftRepository {
       ...credits.keys,
       ...bulkPayments.keys,
       ...movements.keys,
-      ...paymentChanges.keys,
       ...refunds.keys,
       ...voids.keys,
     };
@@ -731,7 +720,7 @@ class SqfliteShiftRepository implements ShiftRepository {
           creditsIn: pick(movements, 'credits_in'),
           debitsOut: pick(movements, 'debits_out'),
           cashRefunds: pick(refunds, 'cash_refunds'),
-          cashPaymentChanges: pick(paymentChanges, 'payment_changes'),
+          cashPaymentChanges: 0,
           drawerEnd: await drawerBalanceAt(
             day.add(const Duration(days: 1)),
             shift.id,
@@ -868,17 +857,11 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
-    final cashPaymentChanges = await _db.rawQuery(
-      "SELECT COALESCE(SUM(delta_minor_units), 0) AS total "
-      "FROM sale_payment_changes WHERE method = 'CASH'",
-    );
-
     final cashTotal =
         ((cashSales.first['total'] as int?) ?? 0) +
         ((creditCollections.first['cash_total'] as num?)?.toInt() ?? 0) -
         ((pickupRefunds.first['cash_total'] as num?)?.toInt() ?? 0) +
-        ((bulkPayments.first['cash_total'] as num?)?.toInt() ?? 0) +
-        ((cashPaymentChanges.first['total'] as num?)?.toInt() ?? 0);
+        ((bulkPayments.first['cash_total'] as num?)?.toInt() ?? 0);
     final bankTotal =
         ((bankSales.first['total'] as int?) ?? 0) +
         ((creditCollections.first['bank_total'] as num?)?.toInt() ?? 0) -
@@ -987,20 +970,12 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id, start, end],
     );
 
-    final cashChanges = await _db.rawQuery(
-      "SELECT COALESCE(SUM(delta_minor_units), 0) AS total "
-      "FROM sale_payment_changes WHERE method = 'CASH' "
-      'AND created_at >= ? AND created_at < ?',
-      [start, end],
-    );
-
     int asInt(Object? v) => (v as num?)?.toInt() ?? 0;
     return {
       'balance': summary['expected_cash'] ?? 0,
       'today_cash_sales':
           asInt(sales.first['cash_sales']) +
-          asInt(credit.first['cash_total']) +
-          asInt(cashChanges.first['total']) -
+          asInt(credit.first['cash_total']) -
           asInt(pickupRefunds.first['cash_total']),
       'today_bank_sales':
           asInt(sales.first['bank_sales']) +

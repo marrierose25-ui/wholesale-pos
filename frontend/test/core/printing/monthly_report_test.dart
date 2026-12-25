@@ -142,7 +142,7 @@ void main() {
     );
 
     final credit = SqfliteCreditRepository(db);
-    await credit.recordRepayment(
+    await insertLegacyRepayment(db,
       id: 'rep-1',
       customerId: 'cust-1',
       cashMinorUnits: 5000,
@@ -207,7 +207,6 @@ void main() {
       ),
       userId: 'u-owner',
     );
-    await bulk.markPaidStep('bo-1', userId: 'u-owner');
 
     final reporting = SqfliteReportingRepository(db);
     final model = await loadMonthlyReport(
@@ -248,7 +247,6 @@ void main() {
     expect(model.purchasesByItem, isNotEmpty);
     expect(model.inventoryAtMonthEnd, isNotEmpty);
     expect(model.stockLosses, isNotEmpty);
-    expect(model.customersOwing, isNotEmpty);
     expect(model.bulkOrders, isNotEmpty);
     expect(model.shifts, isNotEmpty);
 
@@ -289,7 +287,6 @@ void main() {
     expect(model.purchasesByItem, isEmpty);
     expect(model.inventoryAtMonthEnd, isEmpty);
     expect(model.stockLosses, isEmpty);
-    expect(model.customersOwing, isEmpty);
     expect(model.bulkOrders, isEmpty);
     expect(model.shifts, isEmpty);
 

@@ -372,6 +372,18 @@ export async function listStockMovements(db: any, ctx: Ctx, body: any) {
     .range(offset, offset + limit - 1);
   if (error) throw new Error(error.message);
   const rows = (data ?? []).map((m: any) => cleanForCtx(m, ctx));
+  const operationIds = [
+    ...new Set(rows.map((r: any) => r.operation_id).filter(Boolean)),
+  ];
+  if (operationIds.length) {
+    const ops = await db.from("stock_operations").select("id,source_kind")
+      .eq("customer_id", ctx.customerId).in("id", operationIds);
+    if (ops.error) throw new Error(ops.error.message);
+    const kinds = new Map(
+      (ops.data ?? []).map((o: any) => [o.id, o.source_kind]),
+    );
+    for (const row of rows) row.source_kind = kinds.get(row.operation_id);
+  }
   await hydrateSaleContext(db, ctx, rows);
   return json({ ok: true, movements: rows });
 }

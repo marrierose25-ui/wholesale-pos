@@ -7,7 +7,6 @@ import 'package:wholesale_pos_app/core/printing/templates/day_report_print.dart'
 import 'package:wholesale_pos_app/core/history/history.dart';
 import 'package:wholesale_pos_app/features/audit/audit_log_screen.dart';
 import 'package:wholesale_pos_app/features/auth/login_screen.dart';
-import 'package:wholesale_pos_app/features/credit/customer_credit_screen.dart';
 import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
 import 'package:wholesale_pos_app/features/dashboard/dashboard_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_screen_new.dart';
@@ -129,13 +128,13 @@ void main() {
       'Purchases',
       'Inventory',
       'Profit',
-      'Credit',
       'Expenses',
       'Faktur', // Round 5: C1
-      'Pickups',
+      'ቀሪ እቃ', // Round 6: D4
     ]) {
       expect(find.textContaining(tab), findsWidgets, reason: 'missing $tab');
     }
+    expect(find.text('Credit'), findsNothing);
   });
 
   testWidgets('inventory shows the alphabetised list summary', (tester) async {
@@ -171,29 +170,6 @@ void main() {
       ),
     );
     expect(find.byType(CustomersScreen), findsOneWidget);
-  });
-
-  testWidgets('customer credit screen renders the named customer', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      CustomerCreditScreen(
-        customer: PosCustomer(
-          id: 'c-1',
-          name: 'Almaz Wholesale',
-          createdAt: day,
-          customerNo: 1,
-        ),
-        deps: CustomerScreensDeps(
-          credit: SqfliteCreditRepository(db),
-          currentUser: owner,
-          shifts: SqfliteShiftRepository(db),
-          sales: SqfliteSaleRepository(db),
-        ),
-      ),
-    );
-    expect(find.textContaining('Almaz Wholesale'), findsWidgets);
   });
 
 

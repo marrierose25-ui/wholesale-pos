@@ -380,12 +380,13 @@ SELECT pg_temp.expect_true('waiting board reports line revenue 1000',
   'revenue share before any cancel');
 
 -- ================================================== 4.2 owner gates ====
-SELECT pg_temp.expect_error('cashier cannot cancel the remainder',
+-- Round 6: D5 — a cashier with pickups may refund; one without is refused.
+SELECT pg_temp.expect_error('cashier without pickups cannot cancel the remainder',
   $q$SELECT public.pos_cancel_pickup_remainder(
-       '99999999-9999-9999-9999-999999999999', 'cl-cash', 'cl-sale-a',
+       '99999999-9999-9999-9999-999999999999', 'cl-nopick', 'cl-sale-a',
        '[{"sale_item_id":"cl-li-a","quantity_milliunits":500}]'::jsonb,
        'CASH')$q$,
-  'owner');
+  'pickups');
 
 -- ============================================== D-LOAN / D-REFUND ========
 -- Owner cancels the remaining 500 milliunits as LOAN: revenue share is
@@ -563,25 +564,30 @@ SELECT (public.pos_record_credit_repayment(
 SELECT pg_temp.expect_true('setup: repayment leaves 50 outstanding',
   pg_temp.outstanding() = 50, pg_temp.outstanding()::text);
 
-SELECT pg_temp.expect_error('LOAN cancel past customer outstanding refused',
-  $q$SELECT public.pos_cancel_pickup_remainder(
-       '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-e',
-       '[{"sale_item_id":"cl-li-e","quantity_milliunits":1000}]'::jsonb,
-       'LOAN')$q$,
-  'owes less');
-
--- BANK refund for the rest: share 300 leaves the account, debt untouched.
+-- Round 6: D5 — a LOAN cancel is limited by the sale's loan, not by the
+-- customer's outstanding balance. Cancel half as LOAN, the rest as BANK.
 SELECT public.pos_cancel_pickup_remainder(
   '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-e',
-  '[{"sale_item_id":"cl-li-e","quantity_milliunits":1000}]'::jsonb,
-  'BANK');
-SELECT pg_temp.expect_true('sale E bank cancel refunded 300, debt stays 50',
-  (SELECT refund_minor_units = 300 AND refund_method = 'BANK'
+  '[{"sale_item_id":"cl-li-e","quantity_milliunits":500}]'::jsonb,
+  'LOAN');
+SELECT pg_temp.expect_true('sale E loan cancel half refunded 150',
+  (SELECT refund_minor_units = 150 AND refund_method = 'LOAN'
    FROM public.sale_pickups
    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
-     AND sale_id = 'cl-sale-e' AND kind = 'CANCEL')
-  AND pg_temp.outstanding() = 50,
-  'share == refunded, outstanding unchanged');
+     AND sale_id = 'cl-sale-e' AND kind = 'CANCEL'
+     AND refund_method = 'LOAN'),
+  'share == refunded');
+SELECT public.pos_cancel_pickup_remainder(
+  '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-e',
+  '[{"sale_item_id":"cl-li-e","quantity_milliunits":500}]'::jsonb,
+  'BANK');
+SELECT pg_temp.expect_true('sale E bank cancel refunded 150',
+  (SELECT refund_minor_units = 150 AND refund_method = 'BANK'
+   FROM public.sale_pickups
+   WHERE customer_id = '99999999-9999-9999-9999-999999999999'
+     AND sale_id = 'cl-sale-e' AND kind = 'CANCEL'
+     AND refund_method = 'BANK'),
+  'share == refunded');
 
 -- ========================================================== D-SWAP =====
 -- Sale B: walk-in collect-later, 2 units @ 400 = 800 CASH, no credit link.

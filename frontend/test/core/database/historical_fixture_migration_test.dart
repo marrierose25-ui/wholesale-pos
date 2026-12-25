@@ -375,8 +375,9 @@ Future<void> _expectHistoricalDataPreserved(int version, Database db) async {
   // Round 5: B1 - the v52 upgrade adds the fixed customer Berari and queues
   // it once for sync; the historical rows are checked without it.
   final allOutbox = await db.query('sync_outbox', orderBy: 'id');
-  final outbox = allOutbox.where((r) => r['entity_id'] != 'walk-in').toList();
-  expect(allOutbox, hasLength(outbox.length + 1));
+  final outbox = allOutbox.where((r) =>
+      r['entity_id'] != 'walk-in' && r['entity_id'] != 'giveaway').toList();
+  expect(allOutbox, hasLength(outbox.length + 2));
   if (version < 9) {
     expect(outbox, isEmpty);
   } else {

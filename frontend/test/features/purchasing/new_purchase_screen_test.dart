@@ -30,6 +30,9 @@ Store _store(String id, String name) => Store(
 
 /// Records createPurchase calls; returns a fixed purchase for reads.
 class _FakeDirectPurchaseRepository implements DirectPurchaseRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
   final List<
     ({
       String storeId,
@@ -621,7 +624,7 @@ void main() {
     }
     await fillForm(tester);
     expect(find.text('Items total'), findsOneWidget);
-    expect(find.text('21.00 Br'), findsOneWidget);
+    expect(find.text('21 Br'), findsOneWidget);
 
     await tester.tap(find.text('Clear purchase'));
     // The button spins while the question is open, so it never settles.
@@ -721,13 +724,13 @@ void main() {
       await pickCarton(tester);
       expect(repo.lastCostCalls, ['p-carton']);
       // Biggest unit (Carton) is the default billed unit.
-      expect(priceText(tester), '2400.00');
+      expect(priceText(tester), '2400');
 
       // Switching the billed unit re-fills while the price is untouched.
       await pickUnit(tester, 'Piece');
-      expect(priceText(tester), '100.00');
+      expect(priceText(tester), '100');
       await pickUnit(tester, 'Carton');
-      expect(priceText(tester), '2400.00');
+      expect(priceText(tester), '2400');
     });
 
     testWidgets('no purchase history falls back to the bought price',
@@ -738,9 +741,9 @@ void main() {
 
       await pickCarton(tester);
       // boughtPriceMinorUnits 120000 per Carton -> 50.00 per Piece.
-      expect(priceText(tester), '1200.00');
+      expect(priceText(tester), '1200');
       await pickUnit(tester, 'Piece');
-      expect(priceText(tester), '50.00');
+      expect(priceText(tester), '50');
     });
 
     testWidgets('a typed price survives a unit change', (tester) async {
@@ -777,7 +780,7 @@ void main() {
       expect(priceText(tester), '88.88');
       expect(
         tester.widget<TextField>(find.byType(TextField).at(4)).controller!.text,
-        '100.00',
+        '100',
       );
     });
 
@@ -804,7 +807,7 @@ void main() {
       await tester.tap(find.byType(RemoveRowButton).first);
       await tester.pumpAndSettle();
       expect(find.textContaining('Flour Carton'), findsNothing);
-      expect(priceText(tester), '50.00');
+      expect(priceText(tester), '50');
     });
 
     testWidgets('restart recovery never auto-fills the form price',

@@ -6,6 +6,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../../core/theme/app_design.dart';
+
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
@@ -262,11 +263,11 @@ String _stockText(_OpsData data, String? productId, int milliunits) {
 }
 
 /// Effective entry-unit index for [product]: the picker choice, or the
-/// smallest stock unit when the operator never touched the picker.
+/// biggest unit when the operator never touched the picker.
 int _entryUnitIndex(Product? product, int? selected) {
   final count = product?.unitOptionCount ?? 1;
   if (count <= 1) return 0;
-  return (selected ?? count - 1).clamp(0, count - 1);
+  return (selected ?? 0).clamp(0, count - 1);
 }
 
 /// Converts a quantity typed in unit [unitIndex] of [product] into
@@ -552,11 +553,7 @@ class _AdjustTabState extends State<_AdjustTab> {
               KitLabel(
                 'Quantity${_entryUnitSuffix(_product, _entryUnitIndex(_product, _unitIndex))}',
               ),
-              KitTextField(
-                controller: _qty,
-                hint: 'e.g. 2.5',
-                numeric: true,
-              ),
+              KitTextField(controller: _qty, hint: 'e.g. 2.5', numeric: true),
               _unitPicker(
                 product: _product,
                 unitIndex: _entryUnitIndex(_product, _unitIndex),
@@ -598,10 +595,7 @@ class _AdjustTabState extends State<_AdjustTab> {
                 ],
               ),
               const SizedBox(height: 8),
-              KitTextField(
-                controller: _reason,
-                hint: 'Why is stock changing?',
-              ),
+              KitTextField(controller: _reason, hint: 'Why is stock changing?'),
               const SizedBox(height: 14),
               const KitLabel('Notes'),
               KitTextField(controller: _notes, hint: 'Optional'),
@@ -613,11 +607,7 @@ class _AdjustTabState extends State<_AdjustTab> {
                 ),
               ],
               const SizedBox(height: 18),
-              BusyButton(
-                label: 'Post',
-                big: true,
-                onPressed: _submit,
-              ),
+              BusyButton(label: 'Post', big: true, onPressed: _submit),
             ],
           ),
         ),
@@ -845,7 +835,11 @@ class _TransferTabState extends State<_TransferTab> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.swap_horiz, size: 14, color: AppDesign.textLo),
+                        Icon(
+                          Icons.swap_horiz,
+                          size: 14,
+                          color: AppDesign.textLo,
+                        ),
                         const SizedBox(width: 4),
                         Text(
                           'Swap',
@@ -876,9 +870,7 @@ class _TransferTabState extends State<_TransferTab> {
               const KitLabel('Product'),
               KitSelect<String>(
                 value: _product,
-                hint: _from == null
-                    ? 'Select source first'
-                    : 'Select product',
+                hint: _from == null ? 'Select source first' : 'Select product',
                 options: [
                   for (final i in _stockedAtSource)
                     KitOption(
@@ -907,11 +899,7 @@ class _TransferTabState extends State<_TransferTab> {
               KitLabel(
                 'Quantity${_entryUnitSuffix(_selectedProduct, _entryUnitIndex(_selectedProduct, _unitIndex))}',
               ),
-              KitTextField(
-                controller: _qty,
-                hint: 'e.g. 2.5',
-                numeric: true,
-              ),
+              KitTextField(controller: _qty, hint: 'e.g. 2.5', numeric: true),
               _unitPicker(
                 product: _selectedProduct,
                 unitIndex: _entryUnitIndex(_selectedProduct, _unitIndex),
@@ -928,11 +916,7 @@ class _TransferTabState extends State<_TransferTab> {
                 ),
               ],
               const SizedBox(height: 18),
-              BusyButton(
-                label: 'Post',
-                big: true,
-                onPressed: _submit,
-              ),
+              BusyButton(label: 'Post', big: true, onPressed: _submit),
             ],
           ),
         ),
@@ -1931,8 +1915,7 @@ class _HistoryTabState extends State<_HistoryTab> {
             [
               _kindLabel(m.kind),
               widget.storeName(m.storeId),
-              if (m.saleId != null)
-                m.partnerName ?? 'Berari',
+              if (m.saleId != null) m.partnerName ?? 'Berari',
               _stockText(widget.data, m.productId, m.quantityMilliunits),
               '${when.day}/${when.month}/${when.year} '
                   '${when.hour.toString().padLeft(2, '0')}:'

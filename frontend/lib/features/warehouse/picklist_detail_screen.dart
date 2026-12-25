@@ -96,7 +96,6 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
       title: 'Give ${item.productName}',
       unitLabel: item.unit ?? '',
       maxMilli: left * 1000,
-      startMilli: 0,
       wholeOnly: true,
       onConfirm: (milli) async {
         final n = milli ~/ 1000;
@@ -296,7 +295,18 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
                 onTap: () => printDocument(
                   context,
                   _printList,
-                  printFileName('WarehouseList', p.customerName),
+                  printFileName(
+                    'WarehouseList',
+                    p.customerName.trim().isEmpty ||
+                            sanitizePrintFileName(p.customerName) == 'document'
+                        ? (p.id.length > 8
+                              ? p.id.substring(0, 8)
+                              : p.id.isNotEmpty
+                              ? p.id
+                              : DateTime.now().millisecondsSinceEpoch
+                                    .toString())
+                        : p.customerName,
+                  ),
                 ),
               ),
               if (!_readOnly && widget.canEdit)

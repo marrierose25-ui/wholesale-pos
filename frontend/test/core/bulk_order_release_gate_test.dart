@@ -61,31 +61,4 @@ void main() {
     expect(row.first['released_by'], 'owner');
   });
 
-  test('the paid step is one-way and the step order is derived', () async {
-    final repoApi = repo;
-    // Round 4: I2 - markPaidStep stamps checked_at itself; it no longer
-    // requires a prior Check step.
-    await repoApi.markPaidStep('o1', userId: 'owner');
-
-    await db.update(
-      'bulk_orders',
-      {'checked_at': DateTime.now().toIso8601String(), 'checked_by': 'owner'},
-      where: 'id = ?',
-      whereArgs: ['o1'],
-    );
-    await repo.markPaidStep('o1', userId: 'owner');
-    final stamp = (await db.query(
-      'bulk_orders',
-      where: 'id = ?',
-      whereArgs: ['o1'],
-    )).first['paid_step_at'];
-
-    await repo.markPaidStep('o1', userId: 'owner');
-    final again = (await db.query(
-      'bulk_orders',
-      where: 'id = ?',
-      whereArgs: ['o1'],
-    )).first['paid_step_at'];
-    expect(again, stamp);
-  });
 }

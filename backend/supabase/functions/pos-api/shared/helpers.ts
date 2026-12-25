@@ -181,6 +181,31 @@ export async function hydrateItems(db: any, ctx: Ctx, sales: any[]) {
       if (!ctx.canSeeCosts) stripCostFields(it);
       (bySale[it.sale_id] ??= []).push(it);
     }
+    let offset = 0;
+    const itemById = new Map<string, any>();
+    for (const id of chunk) {
+      for (const item of bySale[id] ?? []) itemById.set(item.id, item);
+    }
+    while (true) {
+      const { data: cancels, error: cancelError } = await db.from(
+        "sale_pickups",
+      )
+        .select("id, sale_item_id, quantity_milliunits, refund_minor_units")
+        .eq("customer_id", ctx.customerId).eq("kind", "CANCEL")
+        .in("sale_id", chunk).order("id").range(offset, offset + 999);
+      if (cancelError) throw new Error("hydrateItems: " + cancelError.message);
+      for (const cancel of cancels ?? []) {
+        const item = itemById.get(cancel.sale_item_id);
+        if (!item) continue;
+        item.cancelled_quantity_milliunits =
+          (item.cancelled_quantity_milliunits ?? 0) +
+          Number(cancel.quantity_milliunits ?? 0);
+        item.refund_minor_units = (item.refund_minor_units ?? 0) +
+          Number(cancel.refund_minor_units ?? 0);
+      }
+      if ((cancels?.length ?? 0) < 1000) break;
+      offset += 1000;
+    }
     // Mixed-payment tenders ride along so the client can show the cash /
     // bank / loan split. Sales without rows keep the legacy header shape.
     const { data: payments, error: payErr } = await db

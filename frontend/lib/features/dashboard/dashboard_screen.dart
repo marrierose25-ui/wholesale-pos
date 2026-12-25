@@ -28,8 +28,7 @@ class DashboardScreen extends StatefulWidget {
   /// repository's compatibility delegates and skips cost-aware figures.
   final ReportingRepository? reporting;
 
-  /// Credit directory used for the "Credit collected" KPI (repayments in the
-  /// period). Optional so tests and partial backends still render.
+  /// Customer directory used by the sales history preview.
   final CreditRepository? creditRepository;
 
   /// Stock operations repository used for the low-stock count tile. The tile
@@ -41,7 +40,7 @@ class DashboardScreen extends StatefulWidget {
   /// is tapped.
   final VoidCallback? onOpenInventory;
 
-  /// Phase 4: enables the "Waiting pickup" tile when the backend exposes the
+  /// Phase 4: enables the "ቀሪ እቃ" tile when the backend exposes the
   /// collect-later ledger and the account holds the `pickups` tick.
   final PickupRepository? pickupRepository;
   final VoidCallback? onOpenPickups;
@@ -489,7 +488,7 @@ class DashboardScreenState extends State<DashboardScreen>
               onTap: widget.onOpenPickups,
               child: KpiLetterTile(
                 letter: 'W',
-                label: 'Waiting pickup',
+                label: 'ቀሪ እቃ',
                 value: customers == null
                     ? '—'
                     : '$customers customer${customers == 1 ? '' : 's'}',

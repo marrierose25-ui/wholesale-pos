@@ -165,26 +165,6 @@ void main() {
     expect(queued, hasLength(1));
   });
 
-  test('new customer price uses a stable id', () async {
-    await bulk.saveCustomerPrices('c-1', {'prod-1': 9000}, userId: 'owner-1');
-    expect((await db.query('bulk_customer_prices')).single['id'],
-        'bcp:c-1:prod-1');
-  });
-  test('bulk customer and price IDs are reused after removal', () async {
-    await bulk.removeBulkCustomer('c-1', userId: 'owner-1');
-    await bulk.addBulkCustomer('c-1', cityId: cityId, userId: 'owner-1');
-    final customers = await db.query('bulk_customers',
-        where: 'customer_id = ? AND deleted_at IS NULL', whereArgs: ['c-1']);
-    expect(customers.single['id'], 'bc:c-1');
-    await bulk.saveCustomerPrices('c-1', {'prod-1': 9000}, userId: 'owner-1');
-    await bulk.saveCustomerPrices('c-1', {}, userId: 'owner-1');
-    await bulk.saveCustomerPrices('c-1', {'prod-1': 9500}, userId: 'owner-1');
-    final prices = await db.query('bulk_customer_prices',
-        where: 'customer_id = ? AND deleted_at IS NULL', whereArgs: ['c-1']);
-    expect(prices.single['id'], 'bcp:c-1:prod-1');
-    expect(prices.single['price_minor_units'], 9500);
-  });
-
   BulkOrder order({
     String id = 'bo-1',
     String customerId = 'c-1',
@@ -219,39 +199,9 @@ void main() {
     );
   }
 
-  test('cashier price is forced to the customer price; owner keeps override',
-      () async {
-    await bulk.saveCustomerPrices(
-      'c-1',
-      {'prod-1': 9000},
-      userId: 'owner-1',
-    );
-    // Cashier sends 12000; the forced customer price 9000 wins.
+  test('Round 6: create uses product selling price', () async {
     await bulk.save(order: order(price: 12000), userId: 'cashier-1');
-    var o = await bulk.get('bo-1');
-    expect(o.lines.single.unitPriceMinorUnits, 9000);
-
-    // Round 5: C5 — nobody types a price at create, so the owner also gets
-    // the forced customer price (price changes happen after create, D6).
-    await bulk.save(
-      order: order(id: 'bo-2', price: 7000, lineId: 'line-2'),
-      userId: 'owner-1',
-    );
-    o = await bulk.get('bo-2');
-    expect(o.lines.single.unitPriceMinorUnits, 9000);
-
-    // No fixed price -> the product's selling price is used.
-    await bulk.save(
-      order: order(
-        id: 'bo-3',
-        price: 1,
-        lineId: 'line-3',
-        productId: 'prod-2',
-      ),
-      userId: 'cashier-1',
-    );
-    o = await bulk.get('bo-3');
-    expect(o.lines.single.unitPriceMinorUnits, 8000);
+    expect((await bulk.get('bo-1')).lines.single.unitPriceMinorUnits, 10000);
   });
 
   test('customer not on the bulk-order list is refused', () async {
@@ -264,37 +214,32 @@ void main() {
     );
   });
 
-  test('markPaidStep sets checked_at; release before Paid is allowed',
+  test('creation checks the faktur; release before payment is allowed',
       () async {
     await bulk.save(order: order(), userId: 'cashier-1');
     // Round 5: C6 — release no longer needs the Paid step.
     await bulk.release('bo-1', userId: 'owner-1');
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
     final paid = await bulk.get('bo-1');
     expect(paid.checkedAt, isNotNull);
-    expect(paid.paidStepAt, isNotNull);
     expect(paid.lines.single.unitCostMm, 4000);
   });
 
   test('faktur payment clears the order remaining; take writes BULK_LOAD',
       () async {
     await bulk.save(order: order(price: 10000), userId: 'cashier-1');
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
     final paid = await bulk.get('bo-1');
     final owed = paid.balance; // items 20000 + workers 1000
     expect(owed, 21000);
 
     // Round 5 C10 (M5): faktur debt is settled through Faktur, not through
     // Customers credit repayments.
-    await bulk.pay(
-      orderId: 'bo-1',
-      cashMinorUnits: owed,
-      bankMinorUnits: 0,
+    await bulk.payFaktur(orderId: 'bo-1',
+      cashMinor: owed,
+      bankMinor: 0,
       userId: 'owner-1',
+      full: false,
     );
     expect((await bulk.get('bo-1')).balance, 0);
-
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
     await bulk.release('bo-1', userId: 'owner-1');
     await bulk.take(
       lineId: 'line-1',

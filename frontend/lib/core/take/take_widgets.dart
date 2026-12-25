@@ -225,7 +225,7 @@ class _TakeButton extends StatelessWidget {
   }
 }
 
-/// Bottom sheet "Give sugar": −/+ stepper (starts at [startMilli], max =
+/// Bottom sheet "Give sugar": −/+ stepper (starts at zero, max =
 /// [maxMilli]) and a "Give" button. Returns the chosen quantity, or
 /// null when dismissed. [onConfirm] runs inside the sheet so the button
 /// shows its busy state; return false from it to keep the sheet open.
@@ -234,15 +234,13 @@ Future<int?> showTakeQuantitySheet(
   required String title,
   required String unitLabel,
   required int maxMilli,
-  int? startMilli,
   String confirmLabel = 'Give',
   String? caption,
   bool wholeOnly = false,
   required Future<bool> Function(int milli) onConfirm,
 }) async {
-  final controller = TextEditingController(
-    text: MoneyUtils.milliunitsToString(startMilli ?? maxMilli),
-  );
+  final controller = TextEditingController();
+  var attempted = false;
   final result = await showModalBottomSheet<int>(
     context: context,
     isScrollControlled: true,
@@ -251,7 +249,9 @@ Future<int?> showTakeQuantitySheet(
       builder: (sheetContext, setLocal) {
         final milli = MoneyUtils.stringToMilliunits(controller.text.trim());
         String? problem;
-        if (milli == null || milli <= 0) {
+        if (controller.text.trim().isEmpty) {
+          if (attempted) problem = 'Type how many.';
+        } else if (milli == null || milli <= 0) {
           problem = 'Enter a quantity above 0.';
         } else if (milli > maxMilli) {
           problem = 'Only ${_qty(maxMilli, unitLabel)} left.';
@@ -350,9 +350,12 @@ Future<int?> showTakeQuantitySheet(
                         key: const Key('take_confirm'),
                         label: confirmLabel,
                         big: true,
-                        onPressed: problem != null
-                            ? null
-                            : () async {
+                        onPressed: () async {
+                                if (controller.text.trim().isEmpty) {
+                                  setLocal(() => attempted = true);
+                                  return;
+                                }
+                                if (problem != null) return;
                                 final ok = await onConfirm(milli!);
                                 if (ok && sheetContext.mounted) {
                                   Navigator.of(sheetContext).pop(milli);

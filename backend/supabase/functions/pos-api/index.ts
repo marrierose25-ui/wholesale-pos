@@ -133,12 +133,12 @@ export const ACTIONS: Record<string, Handler> = {
   get_bulk_order: bulkOrders.getBulkOrder,
   save_bulk_order: bulkOrders.saveBulkOrder,
   release_bulk_order: bulkOrders.releaseBulkOrder,
+  archive_bulk_order: bulkOrders.archiveBulkOrder,
+  set_bulk_order_rest_moved: bulkOrders.setBulkOrderRestMoved,
   unrelease_bulk_order: bulkOrders.unreleaseBulkOrder,
   take_bulk_order_line: bulkOrders.takeBulkOrderLine,
   untake_bulk_order_line: bulkOrders.untakeBulkOrderLine,
-  pay_bulk_order: bulkOrders.payBulkOrder,
   faktur_pay: bulkOrders.fakturPay,
-  mark_bulk_order_paid_step: bulkOrders.markBulkOrderPaidStep,
   cancel_bulk_order_lines: bulkOrders.cancelBulkOrderLines,
   bulk_order_leave_for_pickup: bulkOrders.leaveBulkOrderForPickup,
   bulk_orders_report: bulkOrders.bulkOrdersReport,
@@ -146,7 +146,6 @@ export const ACTIONS: Record<string, Handler> = {
   list_bulk_customers: bulkCustomers.listBulkCustomers,
   save_bulk_customer: bulkCustomers.saveBulkCustomer,
   remove_bulk_customer: bulkCustomers.removeBulkCustomer,
-  save_bulk_customer_prices: bulkCustomers.saveBulkCustomerPrices,
   list_faktur_cities: bulkCustomers.listFakturCities,
   save_faktur_city: bulkCustomers.saveFakturCity,
   delete_faktur_city: bulkCustomers.deleteFakturCity,
@@ -158,13 +157,8 @@ export const ACTIONS: Record<string, Handler> = {
 
   // Customer credit / receivables
   list_credit_customers: credit.listCreditCustomers,
-  list_credit_customer_credits: credit.listCreditCustomerCredits,
-  credit_customer_balance: credit.creditCustomerBalance,
   save_credit_customer: credit.saveCreditCustomer,
   delete_credit_customer: credit.deleteCreditCustomer,
-  list_credit_repayments: credit.listCreditRepayments,
-  loan_cancel_credits: credit.loanCancelCredits,
-  record_credit_repayment: credit.recordCreditRepayment,
 
   // Shifts + cash
   get_shift: register.getActiveShift,
@@ -252,6 +246,11 @@ export const ACTIONS: Record<string, Handler> = {
   get_direct_purchase: procurement.getDirectPurchase,
   last_purchase_cost: procurement.lastPurchaseCost,
   edit_purchase: procurement.editPurchase,
+  purchase_void_check: procurement.purchaseVoidCheck,
+  request_purchase_void: procurement.requestPurchaseVoid,
+  void_purchase: procurement.voidPurchase,
+  approve_purchase_void: procurement.approvePurchaseVoid,
+  reject_purchase_void: procurement.rejectPurchaseVoid,
   list_purchase_revisions: procurement.listPurchaseRevisions,
 
   // Device management (owner-only; see OWNER_ONLY in authorization.ts)

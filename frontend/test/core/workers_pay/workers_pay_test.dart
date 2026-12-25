@@ -233,7 +233,7 @@ void main() {
       'audit_logs',
       where: "action = 'WORKERS_PAID'",
     );
-    expect(audit.single['details'], contains('400.00'));
+    expect(audit.single['details'], contains('400'));
 
     // Paying more than the workers earned is refused (240.00 left).
     await expectLater(

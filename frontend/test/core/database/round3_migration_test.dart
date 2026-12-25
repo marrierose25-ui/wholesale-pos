@@ -77,7 +77,7 @@ void main() {
         .values
         .first;
     expect(version, LocalDatabase.schemaVersion);
-    expect(LocalDatabase.schemaVersion, 52); // Round 5
+    expect(LocalDatabase.schemaVersion, 53); // Round 6
 
     Future<void> expectColumn(String table, String column) async {
       final cols = await db.rawQuery('PRAGMA table_info($table)');

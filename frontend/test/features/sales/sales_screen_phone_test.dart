@@ -132,7 +132,7 @@ void main() {
         '2',
       );
       await tester.pump();
-      expect(find.text('1,000.00 Br'), findsWidgets);
+      expect(find.text('1,000 Br'), findsWidgets);
 
       // Pick Walk-in customer (Round 4: no default).
       await tester.enterText(

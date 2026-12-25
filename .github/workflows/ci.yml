@@ -170,6 +170,13 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/round5_test.sql
+      - name: Round 6 SQL test
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "${{ job.services.postgres.ports[5432] }}"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/round6_test.sql
       # Every SQL gate runs with ON_ERROR_STOP=1 and explicit assertions —
       # no || true masking. Any unexpected error or failed assertion exits
       # non-zero and fails this job.

@@ -127,6 +127,19 @@ class SqfliteSaleRepository implements SaleRepository {
         if (line.quantityMilliunits <= 0 || line.unitPriceMinorUnits < 0) {
           throw Exception('Sale contains an invalid line item.');
         }
+        if (sale['customer_id'] == 'giveaway') {
+          if (line.unitPriceMinorUnits != 0) {
+            throw Exception('Home/Giveaway stays free: no price and no payment.');
+          }
+        } else if (line.unitPriceMinorUnits == 0 &&
+            // A line that was already free before this rule may stay.
+            !oldItems.any(
+              (i) =>
+                  i['product_id'] == line.productId &&
+                  i['unit_price_snapshot_minor_units'] == 0,
+            )) {
+          throw Exception('Only Home/Giveaway can have a zero price.');
+        }
         final productRows = await txn.query(
           'products',
           columns: ['name', 'unit', 'pack_units_json', 'avg_cost_mm'],
@@ -214,11 +227,13 @@ class SqfliteSaleRepository implements SaleRepository {
       if (edit.newPayments.loan > 0) {
         final customerId = sale['customer_id'] as String?;
         if (customerId == null || customerId.trim().isEmpty) {
-          throw Exception('Pick a saved customer to leave money on credit.');
+          throw Exception('Pick a saved customer to leave money on loan.');
         }
-        if (customerId == 'walk-in') {
+        if (customerId == 'walk-in' || customerId == 'giveaway') {
           throw Exception(
-            'Berari pays in full. Pick a saved customer to leave money on credit.',
+            customerId == 'giveaway'
+                ? 'Home/Giveaway cannot leave money on loan.'
+                : 'Berari pays in full. Pick a saved customer to leave money on loan.',
           );
         }
         final customer = await txn.query(
@@ -229,7 +244,7 @@ class SqfliteSaleRepository implements SaleRepository {
           limit: 1,
         );
         if (customer.isEmpty) {
-          throw Exception('Pick a saved customer to leave money on credit.');
+          throw Exception('Pick a saved customer to leave money on loan.');
         }
       }
 
@@ -580,7 +595,7 @@ class SqfliteSaleRepository implements SaleRepository {
         throw Exception(
           '${item['product_name_snapshot']}: '
           '${MoneyUtils.milliunitsToString(atWarehouse)} is at the warehouse. '
-          'Cancel it in Pickups first.',
+          'Cancel it in ቀሪ እቃ first.',
         );
       }
     }
@@ -623,6 +638,16 @@ class SqfliteSaleRepository implements SaleRepository {
       throw Exception('Sale contains invalid totals or payment method.');
     }
     var itemSubtotal = 0;
+    if (sale.customerId == 'giveaway') {
+      if (sale.collectLater || sale.totalMinorUnits != 0 ||
+          sale.amountPaidMinorUnits != 0 || sale.payments.isNotEmpty ||
+          sale.items.any((i) => i.unitPriceSnapshotMinorUnits != 0) ||
+          (sale.items.first.notes ?? '').trim().isEmpty) {
+        throw Exception('Home/Giveaway needs zero prices, no payment or ቀሪ እቃ, and a reason.');
+      }
+    } else if (sale.items.any((i) => i.unitPriceSnapshotMinorUnits == 0)) {
+      throw Exception('Only Home/Giveaway can have a zero price.');
+    }
     for (final item in sale.items) {
       _validateLineItem(item);
       itemSubtotal += item.lineTotalMinorUnits;
@@ -665,11 +690,13 @@ class SqfliteSaleRepository implements SaleRepository {
     if (loanMinorUnits > 0) {
       final customerId = sale.customerId;
       if (customerId == null || customerId.trim().isEmpty) {
-        throw Exception('A credit sale needs a customer.');
+        throw Exception('A loan sale needs a customer.');
       }
-      if (customerId == 'walk-in') {
+      if (customerId == 'walk-in' || customerId == 'giveaway') {
         throw Exception(
-          'Berari pays in full. Pick a saved customer to leave money on credit.',
+          customerId == 'giveaway'
+              ? 'Home/Giveaway cannot leave money on loan.'
+              : 'Berari pays in full. Pick a saved customer to leave money on loan.',
         );
       }
       final customer = await txn.query(
@@ -680,7 +707,7 @@ class SqfliteSaleRepository implements SaleRepository {
         limit: 1,
       );
       if (customer.isEmpty) {
-        throw Exception('A credit sale needs an existing customer.');
+        throw Exception('A loan sale needs an existing customer.');
       }
     }
     await txn.insert('sales', sale.toMap());
@@ -2381,11 +2408,15 @@ class SqfliteSaleRepository implements SaleRepository {
     final ids = saleMaps.map((map) => map['id'] as String).toList();
     final itemsBySale = <String, List<SaleItem>>{};
     final paymentsBySale = <String, List<SalePayment>>{};
+    final refundsBySale = <String, Map<String, int>>{};
     // sale_payments only exists from schema v35; guard for databases that
     // were opened before the upgrade finished (tests build minimal schemas).
     final hasPaymentsTable = (await _db.rawQuery(
       "SELECT name FROM sqlite_master WHERE type = 'table' "
       "AND name = 'sale_payments'",
+    )).isNotEmpty;
+    final hasPickupTable = (await _db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sale_pickups'",
     )).isNotEmpty;
     const chunkSize = 400;
     for (var start = 0; start < ids.length; start += chunkSize) {
@@ -2400,20 +2431,45 @@ class SqfliteSaleRepository implements SaleRepository {
         whereArgs: chunk,
         orderBy: 'rowid ASC',
       );
+      final cancellations = <String, Map<String, Object?>>{};
+      if (hasPickupTable) {
+        final rows = await _db.rawQuery(
+          "SELECT sale_item_id, SUM(quantity_milliunits) AS cancelled_quantity_milliunits, "
+          "SUM(refund_minor_units) AS refund_minor_units FROM sale_pickups "
+          "WHERE kind = 'CANCEL' AND sale_id IN ($placeholders) GROUP BY sale_item_id",
+          chunk,
+        );
+        for (final row in rows) {
+          cancellations[row['sale_item_id'] as String] = row;
+        }
+      }
       for (final row in itemMaps) {
-        final item = SaleItem.fromMap(row);
+        final item = SaleItem.fromMap({...row, ...?cancellations[row['id']]});
         itemsBySale.putIfAbsent(item.saleId, () => []).add(item);
       }
-      if (!hasPaymentsTable) continue;
-      final paymentMaps = await _db.query(
-        'sale_payments',
-        where: 'sale_id IN ($placeholders)',
-        whereArgs: chunk,
-        orderBy: 'rowid ASC',
+      if (hasPaymentsTable) {
+        final paymentMaps = await _db.query(
+          'sale_payments',
+          where: 'sale_id IN ($placeholders)',
+          whereArgs: chunk,
+          orderBy: 'rowid ASC',
+        );
+        for (final row in paymentMaps) {
+          final payment = SalePayment.fromMap(row);
+          paymentsBySale.putIfAbsent(payment.saleId, () => []).add(payment);
+        }
+      }
+      if (!hasPickupTable) continue;
+      final refundMaps = await _db.rawQuery(
+        "SELECT sale_id, refund_method, SUM(refund_minor_units) AS amount "
+        "FROM sale_pickups WHERE kind = 'CANCEL' AND sale_id IN ($placeholders) "
+        'GROUP BY sale_id, refund_method',
+        chunk,
       );
-      for (final row in paymentMaps) {
-        final payment = SalePayment.fromMap(row);
-        paymentsBySale.putIfAbsent(payment.saleId, () => []).add(payment);
+      for (final row in refundMaps) {
+        final method = row['refund_method'] as String? ?? 'CASH';
+        refundsBySale.putIfAbsent(row['sale_id'] as String, () => {})[method] =
+            (row['amount'] as num?)?.toInt() ?? 0;
       }
     }
 
@@ -2457,6 +2513,7 @@ class SqfliteSaleRepository implements SaleRepository {
             : DateTime.tryParse(map['edited_at'] as String),
         items: itemsBySale[saleId] ?? const [],
         payments: paymentsBySale[saleId] ?? const [],
+        refundsByMethodMinorUnits: refundsBySale[saleId] ?? const {},
       );
     }).toList();
   }

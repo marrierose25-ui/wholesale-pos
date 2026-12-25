@@ -161,6 +161,8 @@ name, identifier, balance, or other heuristic is treated as store type.
 | `save_supplier`, `set_supplier_archived` | `(db, ctx, body) → Response` | `pos_web_save_supplier` / `pos_web_set_supplier_archived` (20270112). Requires `inventory`. Audit: `SUPPLIER_CREATED` / `SUPPLIER_UPDATED` / `SUPPLIER_ARCHIVED` / `SUPPLIER_UNARCHIVED`. |
 | `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order` | `(db, ctx, body) → Response` | `pos_web_save_purchase_order` / `pos_web_transition_purchase_order` (20270112). Requires `inventory`. Audit: `PO_CREATED` / `PO_UPDATED` / `PO_SUBMITTED` / `PO_CANCELLED`. |
 | `post_purchase_receipt`, `create_direct_purchase` | `(db, ctx, body) → Response` | Build the native aggregate and post it via `pos_apply_purchase_receipt` / `pos_apply_direct_purchase` (the sync apply functions). Requires `inventory`. |
+| `purchase_void_check`, `request_purchase_void` | `(db, ctx, body) → Response` | Requires `inventory`: preview a purchase void (`pos_purchase_void_check`) and ask the owner for it. |
+| `void_purchase`, `approve_purchase_void`, `reject_purchase_void` | `(db, ctx, body) → Response` | OWNER_ONLY: `pos_purchase_void_core` / `pos_purchase_void_decide` take the stock back and mark the purchase VOIDED in one transaction. |
 
 ### sales — Point of Sale
 
@@ -239,7 +241,7 @@ Postgres in one transaction.
 | `listWaitingPickups` | `(db, ctx, body) → Response` | `pickups` gate. Waiting collect-later sales with per-line Ordered/Collected/Cancelled/Waiting (smallest-unit milliunits) via `pos_list_waiting_pickups`. |
 | `recordPickup` | `(db, ctx, body) → Response` | `pickups` gate. Appends PICKUP rows via `pos_record_pickup`; no stock movement. |
 | `pickupHistory` | `(db, ctx, body) → Response` | `pickups` gate. Append-only history for one sale; resolves actor display names. |
-| `cancelPickupRemainder` | `(db, ctx, body) → Response` | OWNER_ONLY (+ `pickups` inside the RPC). `pos_cancel_pickup_remainder` returns `{refund_minor}`; stock returns via a `PICKUP_CANCEL` operation. |
+| `cancelPickupRemainder` | `(db, ctx, body) → Response` | Requires `pickups`. `pos_cancel_pickup_remainder` returns `{refund_minor}`; stock returns via a `PICKUP_CANCEL` operation. |
 | `swapCollectLater` | `(db, ctx, body) → Response` | OWNER_ONLY (+ `pickups` inside the RPC). `pos_swap_collect_later` cancels the waiting remainder (CASH, note `SWAP:<new receipt>`) and books the replacement collect-later sale atomically; returns `{refund_minor, new_sale_id, new_receipt_number}`. |
 
 ### bulk_orders — Bulk orders (F2)
@@ -253,14 +255,14 @@ and EXECUTE is revoked from PUBLIC/anon/authenticated.
 | `list_bulk_orders` | `(db, ctx, body) → Response` | Feature-gated (`bulk_orders` or `bulk_orders_take`): paginated orders with items/workers paid and balance. |
 | `get_bulk_order` | `(db, ctx, body) → Response` | Feature-gated (`bulk_orders` or `bulk_orders_take`): one order with lines, takes, payments and `pos_bulk_order_json` totals. |
 | `save_bulk_order` | `(db, ctx, body) → Response` | Requires `bulk_orders`: create or edit an order and its lines; lines get `unit_cost_mm` when checked. |
-| `check_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: freeze the order and stamp costs on lines. |
-| `uncheck_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: unfreeze the order and clear cost stamps. |
-| `release_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: make the order takable and payments allowed. |
+| `release_bulk_order` | `(db, ctx, body) → Response` | Requires `bulk_orders`: release the faktur. |
 | `unrelease_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: stop takes and block payments. |
 | `take_bulk_order_line` | `(db, ctx, body) → Response` | Requires `bulk_orders_take`: append a TAKE row and post the `BULK_ORDER_TAKE` stock operation. |
 | `untake_bulk_order_line` | `(db, ctx, body) → Response` | OWNER_ONLY: append a RETURN row and post the cost-bearing `BULK_ORDER_RETURN` stock operation. |
-| `pay_bulk_order` | `(db, ctx, body) → Response` | OWNER_ONLY: record a payment or refund split into items/workers parts; CASH needs an open shift. |
-| `cancel_bulk_order_lines` | `(db, ctx, body) → Response` | OWNER_ONLY: cancel selected lines and refund the paid portion. |
+| `faktur_pay` | `(db, ctx, body) → Response` | OWNER_ONLY: pay one faktur; CASH needs an open shift. |
+| `archive_bulk_order` | `(db, ctx, body) → Response` | Requires `bulk_orders`: archive a finished, paid faktur. |
+| `set_bulk_order_rest_moved` | `(db, ctx, body) → Response` | OWNER_ONLY: mark or undo rest moved. |
+| `cancel_bulk_order_lines` | `(db, ctx, body) → Response` | Cancel untaken lines and refund in one transaction. Permissions depend on whether goods were sent to ቀሪ እቃ. |
 | `bulk_orders_report` | `(db, ctx, body) → Response` | Requires `reports`: bulk-order revenue lines for a date range. |
 
 ### settings — Shop profile (F3 printing)
@@ -330,22 +332,25 @@ by any signed-in user (empty feature list), `save_shop_profile` is OWNER_ONLY.
 | `bulk_orders_report` | `reports` |
 | `get_shop_profile` | none (empty list: any signed-in user) |
 | Procurement reads (`list_suppliers`, `get_supplier`, `list_purchase_orders`, `get_purchase_order`, `list_purchase_receipts`, `list_direct_purchases`, `get_direct_purchase`, `last_purchase_cost`) | `inventory`, `purchased` |
-| Procurement writes (`save_supplier`, `set_supplier_archived`, `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order`, `post_purchase_receipt`, `create_direct_purchase`) | `inventory` |
+| Procurement writes (`save_supplier`, `set_supplier_archived`, `save_purchase_order`, `submit_purchase_order`, `cancel_purchase_order`, `post_purchase_receipt`, `create_direct_purchase`, `request_purchase_void`) | `inventory` |
 | `list_users` | `users` |
 | `list_audit` | `audit` |
 | `shift_history`, `list_cash_movements` | `register_history` |
 
 ### Owner-Only Actions (`OWNER_ONLY`)
 
-These 28 actions reject any non-owner role with HTTP 403 regardless of feature permissions:
+These 34 actions reject any non-owner role with HTTP 403 regardless of feature permissions:
 
 - `void_sale`, `approve_void`, `reject_void`, `list_void_requests`
+- `void_purchase`, `approve_purchase_void`, `reject_purchase_void`
 - `list_inventory_conflicts`, `resolve_inventory_conflict`, `set_store_pos_deduction`, `set_store_auto_picklist`
 - `reset_password`, `set_user_active`, `create_user`, `set_user_permissions`, `set_user_phone`, `delete_user`
 - `delete_credit_customer`
 - `list_devices`, `deactivate_device`, `reactivate_device`
-- `cancel_pickup_remainder`, `swap_collect_later`
-- `check_bulk_order`, `uncheck_bulk_order`, `release_bulk_order`, `unrelease_bulk_order`, `untake_bulk_order_line`, `pay_bulk_order`, `cancel_bulk_order_lines`
+- `swap_collect_later`
+- `unrelease_bulk_order`, `untake_bulk_order_line`, `set_bulk_order_rest_moved`, `faktur_pay`
+- `save_bulk_customer`, `remove_bulk_customer`, `move_bulk_customer`, `save_faktur_city`, `delete_faktur_city`
+- `approve_cash_void`, `reject_cash_void`
 - `save_shop_profile`
 
 ---
@@ -447,5 +452,4 @@ All write operations emit audit records to `audit_log` table via `audit(db, cust
 | `approve_cash_void` | `register` | yes | `pos_cash_movement_void_approve` |
 | `reject_cash_void` | `register` | yes | `pos_cash_movement_void_reject` |
 
-`mark_bulk_order_paid_step` is the zero-cash companion to `pay_bulk_order`;
-it is owner-gated by the shared bulk-order rule and backs the Paid step.
+The legacy paid-step and bulk payment actions were removed in Round 6. Payments use `faktur_pay` for one faktur.

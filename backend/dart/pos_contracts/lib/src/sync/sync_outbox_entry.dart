@@ -110,6 +110,10 @@ abstract final class SyncEntities {
   /// revision id is the idempotent-replay key.
   static const String purchaseEdit = 'purchase_edit';
 
+  /// Round 6 M13: a cashier's request to void a purchase. Immutable; the
+  /// owner's decision goes through pos-api, never through the outbox.
+  static const String purchaseVoidRequest = 'purchase_void_request';
+
   /// Round 4 H1: the append-only workers' pay ledger. Earned = positive,
   /// paid = negative; the balance is the SUM.
   static const String workersPayEntry = 'workers_pay_entry';
@@ -200,6 +204,7 @@ abstract final class SyncEntities {
     bulkOrderPayment: 'bulk_order_payment',
     shopProfile: 'shop_profile',
     purchaseEdit: 'purchase_edit',
+    purchaseVoidRequest: 'purchase_void_request',
     workersPayEntry: 'workers_pay_entry',
     bulkCustomer: 'bulk_customer',
     bulkCustomerPrice: 'bulk_customer_price',

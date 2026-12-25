@@ -12,13 +12,13 @@ import 'sale_history_source.dart';
 
 class _EditRow {
   final PosInventoryProductMatch match;
-  int unitIndex;
+  int? unitIndex;
   final TextEditingController qty;
   final TextEditingController price;
 
   /// The original line (null for an item added in this edit).
   final SaleItem? original;
-  final int originalUnitIndex;
+  final int? originalUnitIndex;
 
   _EditRow({
     required this.match,
@@ -54,7 +54,7 @@ class _EditRow {
   /// Smallest-unit milliunits this row takes from stock.
   int get baseMilli {
     final q = qtyMilli ?? 0;
-    final factor = product.unitFactorMilliunitsAt(unitIndex);
+    final factor = product.unitFactorMilliunitsAt(unitIndex ?? 0);
     return (q * factor + 500) ~/ 1000;
   }
 
@@ -164,6 +164,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
     if (_rows.isEmpty) return 'Keep at least one item, or void the sale.';
     final base = <String, int>{};
     for (final r in _rows) {
+      if (r.unitIndex == null) return 'Pick the unit of ${r.product.name} to go on.';
       if (r.qtyMilli == null || r.qtyMilli! <= 0) {
         return 'Enter a quantity greater than zero for ${r.product.name}.';
       }
@@ -225,11 +226,11 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
       _rows.add(
         _EditRow(
           match: match,
-          unitIndex: 0,
+          unitIndex: match.product.unitOptionCount == 1 ? 0 : null,
           qtyText: '1',
-          priceText: MoneyUtils.minorUnitsToString(
+          priceText: match.product.unitOptionCount == 1 ? MoneyUtils.minorUnitsToString(
             match.product.priceForUnitIndex(0),
-          ),
+          ) : '',
         ),
       );
     });
@@ -241,7 +242,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
       for (final r in _rows)
         SaleEditLine(
           productId: r.product.id,
-          unitIndex: r.unitIndex,
+          unitIndex: r.unitIndex!,
           quantityMilliunits: r.qtyMilli!,
           unitPriceMinorUnits: r.priceMinor!,
         ),
@@ -440,6 +441,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
     final was = r.original?.lineTotalMinorUnits;
     final unitSelect = KitSelect<int>(
       value: r.unitIndex,
+      hint: 'Pick unit',
       options: [
         for (var i = 0; i < r.product.unitOptionCount; i++)
           KitOption(i, r.product.unitLabelAt(i)),
@@ -462,6 +464,8 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
     );
     final price = KitTextField(
       controller: r.price,
+      hint: '–',
+      enabled: r.unitIndex != null,
       numeric: true,
       alignRight: true,
       highlight: r.original != null && r.priceChanged,
@@ -472,7 +476,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          total == null ? '—' : formatMoney(total),
+          total == null ? '–' : formatMoney(total),
           style: AppDesign.data(
             fontSize: 13.5,
             weight: FontWeight.w700,
@@ -504,6 +508,9 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
             fontFamily: AppDesign.fontBody,
           ),
         ),
+        if (r.unitIndex == null)
+          Text('Pick the unit of ${r.product.name} to go on.',
+            style: TextStyle(color: AppDesign.amountAmber)),
         Text(
           '${r.product.formatStockBreakdown(r.match.onHandMilliunits)} '
           'in ${r.match.storeName}',

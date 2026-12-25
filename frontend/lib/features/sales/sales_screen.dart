@@ -45,6 +45,7 @@ class SalesScreen extends StatefulWidget {
 }
 
 class SalesScreenState extends State<SalesScreen> {
+  final _saleKey = GlobalKey<NewSaleScreenState>();
   @override
   void initState() {
     super.initState();
@@ -52,7 +53,12 @@ class SalesScreenState extends State<SalesScreen> {
   }
 
   /// The shell's tab hook: make sure the perpetual shift is open.
-  Future<void> refresh() => loadShift();
+  Future<void> refresh() async {
+    await Future.wait([
+      loadShift(),
+      if (_saleKey.currentState != null) _saleKey.currentState!.refresh(),
+    ]);
+  }
 
   /// Guarantees a perpetual open shift so a sale can always be recorded. Safe
   /// to call again from the shell's refresh hook (it is idempotent).
@@ -91,6 +97,7 @@ class SalesScreenState extends State<SalesScreen> {
       );
     }
     return NewSaleScreen(
+      key: _saleKey,
       saleRepository: widget.saleRepository,
       shiftRepository: widget.shiftRepository,
       inventoryRepository: inventory,

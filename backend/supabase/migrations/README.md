@@ -205,3 +205,42 @@ staging first.
   uses a smaller unit's configured price.
 
 Tests: `backend/supabase/tests/round5_test.sql`.
+
+### 20270123000000_round6.sql
+
+Round 6 server changes (schema v53, local engine). Not applied anywhere yet;
+staging first.
+
+- Columns: `pos_products.discount_price_minor_units`; `bulk_orders` front
+  balance, discount, archived and rest moved; `direct_purchases` void columns
+  and status `VOIDED`.
+- Seeds Home/Giveaway (`pos_customers.id = 'giveaway'`) for every tenant, new
+  ones by trigger.
+- Fakturs: `pos_bulk_order_save_core`, `pos_bulk_line_price` (discount price),
+  `pos_faktur_pay` and `pos_bulk_order_pay_core` (one faktur per payment, cash
+  from sync goes to the shop's open shift), `pos_bulk_order_cancel_lines`
+  (refund in the same transaction), `pos_bulk_order_archive`,
+  `pos_bulk_order_set_rest_moved`, `pos_bulk_order_take_core`,
+  `pos_bulk_order_totals`, `pos_bulk_order_json`, `pos_report_bulk_orders`.
+  Dropped: `pos_bulk_order_pay`, `pos_bulk_order_mark_paid_step` and the old
+  signatures of the replaced functions.
+- ቀሪ እቃ: `pos_list_waiting_pickups`, `pos_cancel_pickup_remainder`,
+  `pos_pickup_cancel_core`, `pos_swap_collect_later`.
+- Purchase void: `pos_purchase_void_check`, `pos_purchase_void_request`,
+  `pos_purchase_void_core`, `pos_purchase_void_decide`; `pos_purchase_edit_core`
+  refuses a voided or waiting purchase; `pos_last_purchase_cost_mm` skips voided
+  ones.
+- Reports: `pos_sales_totals`, `pos_revenue_trend`, `pos_product_summary`,
+  `pos_cashier_performance`, `pos_report_profit_summary` ("Given away"),
+  `pos_report_sale_revenue_lines` (cancelled goods leave the quantity too).
+- Register: `pos_register_drawer_at`, `pos_register_day`, `pos_register_days` no
+  longer count an edited sale's cash change twice.
+- Log text: `pos_format_br`, `pos_faktur_sentence`, `pos_faktur_payment_log`,
+  `pos_faktur_state_log`.
+- SYNC `pos_sync_apply_inventory_base` with every Round 6 branch;
+  `pos_sale_edit_apply_core` accepts text snapshots.
+
+Tests: `backend/supabase/tests/round6_test.sql`. It also replays
+`round6_day.json` and `round6_week.json`, written by the app's own tests
+(`UPDATE_ROUND6_DAY=1`, `UPDATE_ROUND6_WEEK=1`), and compares the server's
+numbers with the tablet's.

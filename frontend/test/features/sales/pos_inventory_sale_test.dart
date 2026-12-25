@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
-import 'package:pos_cloud_engine/pos_cloud_engine.dart' show CloudInventoryConflictException;
+import 'package:pos_cloud_engine/pos_cloud_engine.dart'
+    show CloudInventoryConflictException;
 import 'package:pos_core/pos_core.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
@@ -61,10 +62,12 @@ void main() {
     _FakeShifts? shifts,
     FakePosInventoryRepository? inventory,
     FakeCreditRepository? credit,
+    GlobalKey<SalesScreenState>? key,
     void Function()? onSaleCompleted,
   }) => MaterialApp(
     home: Scaffold(
       body: SalesScreen(
+        key: key,
         saleRepository: sales,
         shiftRepository: shifts ?? _FakeShifts(),
         inventoryRepository: inventory ?? FakePosInventoryRepository(),
@@ -129,7 +132,9 @@ void main() {
       name,
     );
     await settleSearch(tester);
-    debugPrint('RESULT_0: ${find.byKey(const ValueKey('item_search_result_0')).evaluate().length} RESULTS_TEXT: ${find.text(name).evaluate().length}');
+    debugPrint(
+      'RESULT_0: ${find.byKey(const ValueKey('item_search_result_0')).evaluate().length} RESULTS_TEXT: ${find.text(name).evaluate().length}',
+    );
     await tester.tap(find.byKey(const ValueKey('item_search_result_0')));
     await pumpFrames(tester, 8);
   }
@@ -203,6 +208,104 @@ void main() {
   }
 
   group('store selection', () {
+    testWidgets('refresh preserves an unchosen store and replaces a removed one', (tester) async {
+      final key = GlobalKey<SalesScreenState>();
+      final inventory = FakePosInventoryRepository()
+        ..stores = [store('s-1', 'Main'), store('s-2', 'Branch')];
+      await tester.runAsync(() async {
+        await tester.pumpWidget(host(sales: _FakeSales(), inventory: inventory, key: key));
+        await pumpFrames(tester);
+        await key.currentState!.refresh();
+        await pumpFrames(tester);
+        final field = find.byKey(const Key('pos_store_select'));
+        expect(tester.widget<KitSelect<String>>(field).value, isNull);
+        await tester.tap(field);
+        await pumpFrames(tester);
+        await tester.tap(find.text('Branch').last);
+        await pumpFrames(tester);
+        inventory.stores.removeWhere((s) => s.id == 's-2');
+        await key.currentState!.refresh();
+        await pumpFrames(tester);
+        expect(tester.widget<KitSelect<String>>(field).value, 's-1');
+      });
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('failed refresh keeps the cart', (tester) async {
+      final key = GlobalKey<SalesScreenState>();
+      final inventory = _FailingStores()
+        ..stores = [store('s-1', 'Main')]
+        ..results['s-1'] = [match(product('p-1', 'Sugar'), storeId: 's-1', storeName: 'Main')];
+      await tester.runAsync(() async {
+        await tester.pumpWidget(host(sales: _FakeSales(), inventory: inventory, key: key));
+        await pumpFrames(tester);
+        await pickStore(tester, 'Main');
+        await pickProduct(tester, 'Sugar');
+        await enterQuantity(tester, '2');
+        inventory.fail = true;
+        await key.currentState!.refresh();
+        await pumpFrames(tester);
+        expect(find.textContaining('Sugar'), findsWidgets);
+        expect(find.text('Retry'), findsNothing);
+        expect(tester.widget<KitTextField>(find.byType(KitTextField).first).controller.text, '2');
+      });
+      expect(tester.takeException(), isNull);
+    });
+    testWidgets('refresh lists new stores and preserves the cart', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final key = GlobalKey<SalesScreenState>();
+      final inventory = FakePosInventoryRepository()
+        ..stores = [store('s-1', 'Main Store')]
+        ..results['s-1'] = [
+          match(
+            product('p-1', 'Sugar'),
+            storeId: 's-1',
+            storeName: 'Main Store',
+          ),
+        ];
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          host(sales: _FakeSales(), inventory: inventory, key: key),
+        );
+        await pumpFrames(tester);
+        inventory.stores.add(store('s-2', 'Branch'));
+        await key.currentState!.refresh();
+        await pumpFrames(tester);
+        final field = find.byKey(const Key('pos_store_select'));
+        expect(
+          tester.widget<KitSelect<String>>(field).options.map((o) => o.value),
+          contains('s-2'),
+        );
+        await tester.tap(field);
+        await pumpFrames(tester);
+        await tester.tap(find.text('Branch').last);
+        await pumpFrames(tester);
+        expect(tester.widget<KitSelect<String>>(field).value, 's-2');
+        await tester.tap(field);
+        await pumpFrames(tester);
+        await tester.tap(find.text('Main Store').last);
+        await pumpFrames(tester);
+        await pickProduct(tester, 'Sugar');
+        await enterQuantity(tester, '2');
+        inventory.stores.add(store('s-3', 'Third'));
+        await key.currentState!.refresh();
+        await pumpFrames(tester);
+        expect(tester.widget<KitSelect<String>>(field).value, 's-1');
+        expect(find.textContaining('Sugar'), findsWidgets);
+        expect(
+          tester
+              .widget<KitTextField>(find.byType(KitTextField).first)
+              .controller
+              .text,
+          '2',
+        );
+      });
+      expect(tester.takeException(), isNull);
+    });
     testWidgets('no store is pre-selected and nothing can be sold yet', (
       tester,
     ) async {
@@ -227,10 +330,7 @@ void main() {
         );
         expect(storeSelect.value, isNull);
         expect(storeSelect.hint, 'Choose store');
-        expect(
-          find.text('Choose a store first.'),
-          findsOneWidget,
-        );
+        expect(find.text('Choose a store first.'), findsOneWidget);
 
         // No catalogue load happens until a store exists.
         expect(inventory.searches, isEmpty);
@@ -296,8 +396,9 @@ void main() {
         expect(find.text('Sugar 5kg'), findsNothing);
         // Stock and price are shown; never the cost price.
         expect(find.textContaining('12.5 kg'), findsOneWidget);
-        expect(find.textContaining('1,200.00'), findsOneWidget);
-        expect(find.textContaining('900.00'), findsNothing);
+        // Round 6: B1, whole amounts omit cents.
+        expect(find.textContaining('1,200'), findsOneWidget);
+        expect(find.textContaining('900'), findsNothing);
       });
       expect(tester.takeException(), isNull);
     });
@@ -428,10 +529,7 @@ void main() {
         await pumpFrames(tester);
         await openSaleForm(tester);
 
-        expect(
-          find.text('No store sells from POS yet'),
-          findsOneWidget,
-        );
+        expect(find.text('No store sells from POS yet'), findsOneWidget);
         expect(find.byKey(const Key('pos_complete_sale')), findsNothing);
       });
       expect(tester.takeException(), isNull);
@@ -511,10 +609,7 @@ void main() {
           code: '',
           unit: 'Carton',
           packUnits: const [
-            ProductPackUnit(
-              unit: 'Piece',
-              factorMilliunits: 6000,
-            ),
+            ProductPackUnit(unit: 'Piece', factorMilliunits: 6000),
           ],
           sellingPriceMinorUnits: 120000, // 1,200.00 Br per carton
           boughtPriceMinorUnits: 90000,
@@ -535,36 +630,42 @@ void main() {
           await pickStore(tester, 'Main Store');
           await pickProduct(tester, 'Cooking Oil');
 
-          // The unit control defaults to the biggest unit and lists every
-          // configured unit.
+          // Round 6: a multi-unit item requires an explicit unit.
           final unitSelect = tester.widget<KitSelect<int>>(
             find.byType(KitSelect<int>),
           );
-          expect(unitSelect.value, 0);
-          expect(
-            [for (final o in unitSelect.options) o.label],
-            containsAll(['Carton', 'Piece']),
-          );
+          expect(unitSelect.value, isNull);
+          expect(find.text('Pick the unit of Cooking Oil to go on.'), findsWidgets);
+          expect(tester.widget<BusyButton>(
+            find.widgetWithText(BusyButton, 'Next: payment').last,
+          ).onPressed, isNull);
+          expect([
+            for (final o in unitSelect.options) o.label,
+          ], containsAll(['Carton', 'Piece']));
           unitSelect.onChanged?.call(1);
           await pumpFrames(tester, 5);
 
-          // Auto price re-derived: 1,200.00 / 6 = 200.00 per piece.
+          // Round 6: whole prices have no decimal fraction.
           expect(
             tester
                 .widget<KitTextField>(find.byType(KitTextField).at(1))
                 .controller
                 .text,
-            '200.00',
+            '200',
           );
 
           await enterQuantity(tester, '3');
           await pickCustomer(tester, 'Berari');
-          await tester.tap(find.widgetWithText(BusyButton, 'Next: payment').last);
+          await tester.tap(
+            find.widgetWithText(BusyButton, 'Next: payment').last,
+          );
           await pumpFrames(tester, 8);
           // 3 pieces × 200.00 = 600.00 tendered in cash.
           await tester.enterText(find.byKey(const Key('pos_cash')), '600');
           await enterReason(tester, 'Piece sale');
-          await tester.tap(find.widgetWithText(BusyButton, 'Complete sale').last);
+          await tester.tap(
+            find.widgetWithText(BusyButton, 'Complete sale').last,
+          );
           for (var i = 0; i < 50; i++) {
             await Future<void>.delayed(const Duration(milliseconds: 20));
             await tester.pump(const Duration(milliseconds: 20));
@@ -678,7 +779,7 @@ void main() {
         await enterReason(tester, 'Walk-in');
         await pumpFrames(tester, 5);
         expect(completeEnabled(), isTrue);
-        expect(find.text('2,300.00 Br'), findsWidgets);
+        expect(find.text('2,300 Br'), findsWidgets); // Round 6: B1
       });
       expect(tester.takeException(), isNull);
     });
@@ -771,9 +872,7 @@ void main() {
         expect(sales.saved, isEmpty);
         expect(completionCount, 1);
         expect(
-          find.textContaining(
-            'stock deduction needs owner review',
-          ),
+          find.textContaining('stock deduction needs owner review'),
           findsOneWidget,
         );
         expect(find.textContaining('Failed to save sale'), findsNothing);
@@ -781,6 +880,121 @@ void main() {
       },
     );
   });
+
+  testWidgets('Round 6 G1: Home/Giveaway needs a reason and costs nothing', (
+    tester,
+  ) async {
+    final sales = _FakeSales();
+    final sugar = product('p-1', 'Sugar');
+    final inventory = FakePosInventoryRepository()
+      ..stores = [store('s-1', 'Main')]
+      ..results['s-1'] = [match(sugar, storeId: 's-1', storeName: 'Main')];
+    final credit = FakeCreditRepository();
+    for (final (id, name) in [
+      ('walk-in', 'Berari'),
+      ('giveaway', 'Home/Giveaway'),
+    ]) {
+      await credit.saveCustomer(
+        PosCustomer(id: id, name: name, createdAt: now, updatedAt: now),
+      );
+    }
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        host(sales: sales, inventory: inventory, credit: credit),
+      );
+      await openSaleForm(tester);
+      await pickStore(tester, 'Main');
+      await pickProduct(tester, 'Sugar');
+      await enterQuantity(tester, '2');
+      await pickCustomer(tester, 'Home/Giveaway');
+      final next = find.widgetWithText(BusyButton, 'Next: payment').last;
+      await tester.ensureVisible(next);
+      await pumpFrames(tester, 3);
+      await tester.tap(next);
+      await pumpFrames(tester, 8);
+
+      expect(find.byKey(const Key('pos_cash')), findsNothing);
+      expect(find.byKey(const Key('pos_collect_later')), findsNothing);
+      expect(find.text('Normal price'), findsOneWidget);
+      expect(find.text('To pay'), findsOneWidget);
+      expect(
+        find.text('Write the reason to complete the sale.'),
+        findsOneWidget,
+      );
+      final done = find.widgetWithText(BusyButton, 'Complete sale').last;
+      await tester.ensureVisible(done);
+      await pumpFrames(tester, 3);
+      await tester.tap(done);
+      await pumpFrames(tester, 5);
+      expect(sales.saved, isEmpty);
+
+      await enterReason(tester, 'home');
+      await tester.ensureVisible(done);
+      await pumpFrames(tester, 3);
+      await tester.tap(done);
+      await pumpFrames(tester, 25);
+    });
+    // No "price below cost" question came in between (R4).
+    final sale = sales.saved.single;
+    expect(sale.customerId, 'giveaway');
+    expect(sale.totalMinorUnits, 0);
+    expect(sale.payments, isEmpty);
+    expect(sale.collectLater, isFalse);
+    expect(sale.items.single.unitPriceSnapshotMinorUnits, 0);
+    expect(sale.items.single.notes, 'home');
+  });
+
+  testWidgets('Round 6 R7: leaving Home/Giveaway empties the money boxes', (
+    tester,
+  ) async {
+    final inventory = FakePosInventoryRepository()
+      ..stores = [store('s-1', 'Main')]
+      ..results['s-1'] = [
+        match(product('p-1', 'Sugar'), storeId: 's-1', storeName: 'Main'),
+      ];
+    final credit = FakeCreditRepository();
+    for (final (id, name) in [
+      ('walk-in', 'Berari'),
+      ('giveaway', 'Home/Giveaway'),
+    ]) {
+      await credit.saveCustomer(
+        PosCustomer(id: id, name: name, createdAt: now, updatedAt: now),
+      );
+    }
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        host(sales: _FakeSales(), inventory: inventory, credit: credit),
+      );
+      await openSaleForm(tester);
+      await pickStore(tester, 'Main');
+      await pickProduct(tester, 'Sugar');
+      await pickCustomer(tester, 'Home/Giveaway');
+      await tester.tap(find.text('Change').first);
+      await pumpFrames(tester, 5);
+      await pickCustomer(tester, 'Berari');
+      await enterQuantity(tester, '1');
+      final next = find.widgetWithText(BusyButton, 'Next: payment').last;
+      await tester.ensureVisible(next);
+      await pumpFrames(tester, 3);
+      await tester.tap(next);
+      await pumpFrames(tester, 8);
+      for (final key in ['pos_cash', 'pos_bank']) {
+        expect(
+          tester.widget<TextField>(find.byKey(Key(key))).controller!.text,
+          isEmpty,
+        );
+      }
+    });
+  });
+}
+
+class _FailingStores extends FakePosInventoryRepository {
+  bool fail = false;
+  @override
+  Future<List<PosSellableStore>> getSellableStores() async {
+    if (fail) throw Exception('Store lookup failed');
+    return super.getSellableStores();
+  }
 }
 
 class _FakeSales implements SaleRepository {

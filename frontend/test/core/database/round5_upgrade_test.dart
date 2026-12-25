@@ -174,6 +174,7 @@ void main() {
     expect(customers.map((c) => (c['name'], c['customer_no'])), [
       ('Berari', 1),
       ('Almaz', 2),
+      ('Home/Giveaway', 3),
     ]);
   });
 }

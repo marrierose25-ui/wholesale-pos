@@ -23,6 +23,7 @@ import '../../core/utils/plural.dart';
 import 'picklist_detail_screen.dart';
 import 'warehouse_alerts.dart';
 import 'warehouse_history_screen.dart';
+import '../pickups/pickups_screen.dart' as pickups_ui;
 
 String _stepLabel(BulkOrder o) {
   if (o.step == BulkOrderStep.finished) return 'Finished';
@@ -44,6 +45,7 @@ String _stepLabel(BulkOrder o) {
 /// (bulk lines through [BulkOrderRepository.take]). Pills "To give (n)" /
 /// "Given today". Give all / Print list / Delete list live on the detail's ⋮.
 class WarehouseScreen extends StatefulWidget {
+  final bool embedded;
   final PicklistRepository repository;
   final User currentUser;
 
@@ -57,22 +59,29 @@ class WarehouseScreen extends StatefulWidget {
 
   /// Store directory, used to name the bulk order's store on the detail.
   final PosInventoryRepository? posInventory;
+  final PickupRepository? pickupRepository;
+  final pickups_ui.PickupSwapLauncher? swapLauncher;
 
   /// Reports the To give count so the shell can badge the Warehouse nav.
   final ValueChanged<int>? onToGiveCountChanged;
 
   /// Fired after a local write so the shell can nudge the sync engine.
   final VoidCallback? onDataChanged;
+  final VoidCallback? onCityChanged;
 
   const WarehouseScreen({
     super.key,
+    this.embedded = false,
     required this.repository,
     required this.currentUser,
     this.bulkOrders,
     this.credit,
     this.posInventory,
+    this.pickupRepository,
+    this.swapLauncher,
     this.onToGiveCountChanged,
     this.onDataChanged,
+    this.onCityChanged,
   });
 
   @override
@@ -118,6 +127,9 @@ class WarehouseScreenState extends State<WarehouseScreen>
   List<_FillList> _open = const [];
   String _search = "";
   Map<String, String> _cityNames = const {};
+  bool _citiesLoaded = true;
+  final GlobalKey<pickups_ui.PickupsScreenState> _pickupsKey =
+      GlobalKey<pickups_ui.PickupsScreenState>();
 
   /// Released bulk orders (hydrated with lines + takes) that still have
   /// something to give.
@@ -129,6 +141,8 @@ class WarehouseScreenState extends State<WarehouseScreen>
   bool _loading = true;
   String? _error;
   int _tab = 0;
+  int _viewMode = 0;
+  String? _selectedCity;
 
   Timer? _pollTimer;
   Set<String>? _knownOpenIds;
@@ -141,19 +155,32 @@ class WarehouseScreenState extends State<WarehouseScreen>
   bool get _canFill => widget.currentUser.can(FeatureDef.warehouseFill);
   bool get _canTake => _isOwner || _canFill || _canCreate;
   bool get _canSeeMoney => _canCreate || _canFill;
+  bool get _hasPickups => widget.pickupRepository != null && widget.currentUser.can('pickups');
+  bool get _hasOrders => _canCreate || _canFill || _canBulkTake;
 
   /// Only the owner or a `bulk_orders_take` tick can give bulk lines; other
   /// users still see the card, but Give is disabled.
   bool get _canBulkTake =>
       _isOwner || widget.currentUser.can('bulk_orders_take');
 
+  String _cityFor(BulkOrder order) {
+    final name = _cityNames[order.customerId]?.trim();
+    return name == null || name.isEmpty || name == '—' ? 'No city' : name;
+  }
+
   @override
   void initState() {
     super.initState();
+    if (!_hasOrders && _hasPickups) _viewMode = 1;
     refresh();
     if (_canFill) {
       _pollTimer = Timer.periodic(_pollInterval, (_) => _pollQueue());
     }
+  }
+
+  void openPickups() {
+    if (!_hasPickups) return;
+    setState(() => _viewMode = 1);
   }
 
   @override
@@ -165,6 +192,20 @@ class WarehouseScreenState extends State<WarehouseScreen>
   /// Re-runs the queue fetch. Called by the shell on tab-select and after a
   /// give returns.
   Future<void> refresh({bool silent = false}) async {
+    if (!_hasOrders) {
+      // A user with only 'pickups' sees ቀሪ እቃ and must not load picklists.
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = null;
+          _open = const [];
+          _bulkGive = const [];
+        });
+      }
+      widget.onToGiveCountChanged?.call(0);
+      await _pickupsKey.currentState?.reload();
+      return;
+    }
     if (!silent && _open.isEmpty && _bulkGive.isEmpty) {
       setState(() {
         _loading = true;
@@ -187,10 +228,14 @@ class WarehouseScreenState extends State<WarehouseScreen>
             _FillList(open[i], openItems[i]),
         ]..sort((a, b) => a.picklist.createdAt.compareTo(b.picklist.createdAt));
         _bulkGive = bulk;
+        if (_selectedCity != null && !bulk.any((order) => _cityFor(order) == _selectedCity)) {
+          _selectedCity = null;
+        }
         _loading = false;
         _error = null;
       });
       widget.onToGiveCountChanged?.call(_open.length + _bulkGive.length);
+      await _pickupsKey.currentState?.reload();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -251,6 +296,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
       }
     } catch (_) {}
     final cityNames = <String, String>{};
+    var citiesLoaded = true;
     try {
       final bulk = widget.bulkOrders;
       if (bulk != null) {
@@ -259,8 +305,11 @@ class WarehouseScreenState extends State<WarehouseScreen>
           cityNames[c.customer.id] = cities[c.cityId] ?? '—';
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      citiesLoaded = false;
+    }
     _cityNames = cityNames;
+    _citiesLoaded = citiesLoaded;
     final storeNames = <String, String>{};
     try {
       final inv = widget.posInventory;
@@ -342,6 +391,28 @@ class WarehouseScreenState extends State<WarehouseScreen>
               ? widget.bulkOrders
               : null,
           showMoney: _canSeeMoney,
+        ),
+      ),
+    );
+    if (mounted) await refresh(silent: true);
+  }
+
+  Future<void> _openPickupHistory() async {
+    final pickups = widget.pickupRepository;
+    if (pickups == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => HistoryScreen(
+          title: 'ቀሪ እቃ history',
+          source: pickups_ui.PickupHistorySource(
+            pickups,
+            bulkOrders:
+                widget.currentUser.can('bulk_orders') ||
+                    widget.currentUser.can('bulk_orders_take')
+                ? widget.bulkOrders
+                : null,
+          ),
+          emptyText: 'No ቀሪ እቃ in this period',
         ),
       ),
     );
@@ -448,6 +519,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
         name,
         _phonesById[order.customerId] ?? '',
         order.numberLabel,
+        _cityFor(order),
         for (final l in order.lines) l.productNameSnapshot,
       ].join(' ').toLowerCase(),
       day: DateTime(time.year, time.month, time.day),
@@ -484,32 +556,83 @@ class WarehouseScreenState extends State<WarehouseScreen>
       ),
   ]..sort((a, b) => a.time.compareTo(b.time));
 
+  bool get hasOpenCity => _viewMode == 0 ? _selectedCity != null : (_pickupsKey.currentState?.hasOpenCity ?? false);
+
+  bool closeCity() {
+    if (_viewMode != 0) return _pickupsKey.currentState?.closeCity() ?? false;
+    if (_selectedCity == null) return false;
+    setState(() => _selectedCity = null);
+    widget.onCityChanged?.call();
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope<void>(
+      canPop: widget.embedded || !hasOpenCity,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!widget.embedded && !didPop) closeCity();
+      },
+      child: Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Warehouse',
         showBack: Navigator.of(context).canPop(),
         chips: [
-          if (!_loading)
+          if (!_loading && _viewMode == 0)
             StatusChip(plural(_toGive.length, 'list'), tone: StatusTone.blue),
         ],
         actions: [
           MoreMenu(
             tooltip: 'Warehouse options',
             items: [
-              MoreMenuItem(label: 'History', onTap: _openHistory),
+              MoreMenuItem(label: 'Warehouse history', onTap: _openHistory),
+              if (_hasPickups)
+                MoreMenuItem(
+                  label: 'ቀሪ እቃ history',
+                  onTap: _openPickupHistory,
+                ),
               MoreMenuItem(label: 'Refresh', onTap: refresh),
             ],
           ),
         ],
       ),
       body: AppBackground(child: _body()),
+      ),
     );
   }
 
   Widget _body() {
+    if (_viewMode == 1 && _hasPickups) {
+      return Column(children: [
+        if (_hasOrders)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: AppSegmented(
+              tabs: const ['Orders', 'ቀሪ እቃ'],
+              selectedIndex: 1,
+              onSelect: (_) => setState(() {
+                _viewMode = 0;
+                _selectedCity = null;
+              }),
+            ),
+          ),
+        Expanded(child: pickups_ui.PickupsScreen(
+          key: _pickupsKey,
+          repository: widget.pickupRepository!,
+          bulkOrders: widget.bulkOrders,
+          posInventory: widget.posInventory,
+          currentUser: widget.currentUser,
+          onDataChanged: widget.onDataChanged,
+          swapLauncher: widget.swapLauncher,
+          embedded: true,
+          onCityChanged: () {
+            if (mounted) setState(() {});
+            widget.onCityChanged?.call();
+          },
+        )),
+      ]);
+    }
     if (_loading) return const Center(child: CupertinoActivityIndicator());
     if (_error != null) {
       return Center(
@@ -538,10 +661,23 @@ class WarehouseScreenState extends State<WarehouseScreen>
         ),
       );
     }
+    final cityCounts = <String, int>{};
+    for (final order in _bulkGive) {
+      final city = _cityFor(order);
+      cityCounts[city] = (cityCounts[city] ?? 0) + 1;
+    }
+    final cityList = cityCounts.keys.toList()..sort((a, b) {
+      if (a == 'No city') return 1;
+      if (b == 'No city') return -1;
+      return a.toLowerCase().compareTo(b.toLowerCase());
+    });
+    final showCityList =
+        _tab == 1 && _search.isEmpty && _selectedCity == null && _citiesLoaded;
     final cards = _toGive
         .where(
           (c) =>
-              c.isBulk == (_tab == 1) && c.entry.searchText.contains(_search),
+              c.isBulk == (_tab == 1) && c.entry.searchText.contains(_search) &&
+              (_tab == 0 || _selectedCity == null || _cityFor(c.order!) == _selectedCity),
         )
         .toList();
     return RefreshIndicator(
@@ -550,6 +686,19 @@ class WarehouseScreenState extends State<WarehouseScreen>
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 14, 12, 28),
         children: [
+          if (_hasPickups && _hasOrders)
+            Center(child: AppSegmented(
+              tabs: const ['Orders', 'ቀሪ እቃ'],
+              selectedIndex: 0,
+              onSelect: (i) {
+                if (i == 1) {
+                  setState(() {
+                    _viewMode = 1;
+                    _selectedCity = null;
+                  });
+                }
+              },
+            )),
           Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520),
@@ -561,7 +710,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
                     AppPillItem('Faktur', count: _bulkGive.length),
                   ],
                   selectedIndex: _tab,
-                  onSelect: (i) => setState(() => _tab = i),
+                  onSelect: (i) => setState(() { _tab = i; _selectedCity = null; }),
                   padding: EdgeInsets.zero,
                 ),
               ),
@@ -579,13 +728,52 @@ class WarehouseScreenState extends State<WarehouseScreen>
             ),
           ),
           const SizedBox(height: 14),
-          if (cards.isEmpty)
+          if (showCityList)
+            for (final city in cityList)
+              Center(child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: Padding(padding: const EdgeInsets.only(bottom: 8),
+                  child: KitCard(child: Material(color: AppDesign.card, child: ListTile(
+                    leading: CircleAvatar(child: Text(city == 'No city' ? '?' : city.characters.first.toUpperCase())),
+                    title: Text(city),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      StatusChip('${cityCounts[city]}'),
+                      const SizedBox(width: 8),
+                      const Icon(CupertinoIcons.chevron_right),
+                    ]),
+                    onTap: () {
+                      setState(() => _selectedCity = city);
+                      widget.onCityChanged?.call();
+                    },
+                  )))),
+              )),
+          if (_tab == 1 && _selectedCity != null)
+            Center(child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () {
+                    setState(() => _selectedCity = null);
+                    widget.onCityChanged?.call();
+                  },
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text('‹ $_selectedCity'),
+                    const SizedBox(width: 8),
+                    StatusChip('${cityCounts[_selectedCity] ?? 0}'),
+                  ]),
+                ),
+              ),
+            )),
+          if ((!showCityList && cards.isEmpty) ||
+              (showCityList && cityList.isEmpty))
             SizedBox(
               height: 220,
               child: EmptyState(
                 _tab == 0 ? 'No orders to give' : 'No fakturs to give',
               ),
             ),
+          if (!showCityList)
           for (final card in cards)
             Center(
               child: ConstrainedBox(
@@ -756,9 +944,9 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
         .join(', ');
     final ok = await confirmAction(
       context,
-      title: 'Customer takes the rest later',
-      message: 'Leave $quantities for pickup?',
-      confirmLabel: 'Leave for pickup',
+      title: 'Send to ቀሪ እቃ',
+      message: 'Send $quantities to ቀሪ እቃ?',
+      confirmLabel: 'Send to ቀሪ እቃ',
     );
     if (!ok || !mounted) return;
     final done = await runAction<bool>(
@@ -771,9 +959,9 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
         );
         return true;
       },
-      successTitle: 'Left for pickup',
+      successTitle: 'Sent to ቀሪ እቃ',
       successDetail: (_) => _order.numberLabel,
-      failTitle: 'Could not leave for pickup',
+      failTitle: 'Could not send to ቀሪ እቃ',
     );
     if (done == true) {
       _changed = true;
@@ -807,7 +995,6 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
       title: 'Give ${line.productNameSnapshot}',
       unitLabel: unit,
       maxMilli: left,
-      startMilli: 0,
       onConfirm: (milli) async {
         final ok = await runAction<bool>(
           context,
@@ -949,7 +1136,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
               if (widget.canTake && _anyLeft) ...[
                 const SizedBox(height: 14),
                 BusyButton(
-                  label: 'Customer takes the rest later',
+                  label: 'Send to ቀሪ እቃ',
                   onPressed: () => _leave(),
                 ),
               ],
@@ -991,7 +1178,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
             sub: left <= 0
                 ? 'Done ✓'
                 : _later(l)
-                ? 'Left for pickup'
+                ? 'Sent to ቀሪ እቃ'
                 : '${_qty(left, l.unitLabel)} left',
             subColor: left <= 0 ? AppDesign.amountGreen : null,
           ),
@@ -1009,7 +1196,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
             MoreMenu(
               items: [
                 MoreMenuItem(
-                  label: 'Leave this for pickup',
+                  label: 'Send this to ቀሪ እቃ',
                   onTap: () => _leave(l),
                 ),
               ],
@@ -1033,7 +1220,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
                     '${left <= 0
                         ? ' · Done ✓'
                         : _later(l)
-                        ? ' · Left for pickup'
+                        ? ' · Sent to ቀሪ እቃ'
                         : ' · ${_qty(left, l.unitLabel)} left'}',
                 subColor: left <= 0 ? AppDesign.amountGreen : null,
               ),
@@ -1043,7 +1230,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
               MoreMenu(
                 items: [
                   MoreMenuItem(
-                    label: 'Leave this for pickup',
+                    label: 'Send this to ቀሪ እቃ',
                     onTap: () => _leave(l),
                   ),
                 ],

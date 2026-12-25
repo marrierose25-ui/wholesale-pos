@@ -59,6 +59,7 @@ class StockMovementEntry {
   final String? saleId;
   final String? saleItemId;
   final String? operationId;
+  final String? sourceKind;
   final String storeId;
   final String productId;
   final int quantityMilliunits;
@@ -83,6 +84,7 @@ class StockMovementEntry {
     this.saleId,
     this.saleItemId,
     this.operationId,
+    this.sourceKind,
     required this.storeId,
     required this.productId,
     required this.quantityMilliunits,
@@ -114,6 +116,7 @@ class StockMovementEntry {
       saleId: map['sale_id'] as String?,
       saleItemId: map['sale_item_id'] as String?,
       operationId: map['operation_id'] as String?,
+      sourceKind: map['source_kind'] as String?,
       storeId: map['store_id'] as String,
       productId: map['product_id'] as String,
       quantityMilliunits: (map['quantity_milliunits'] as num).toInt(),
@@ -132,6 +135,7 @@ class StockMovementEntry {
   }
 
   StockMovementEntry copyWith({
+    String? sourceKind,
     String? partnerName,
     String? quantityText,
     int? unitPriceMinorUnits,
@@ -143,6 +147,7 @@ class StockMovementEntry {
       saleId: saleId,
       saleItemId: saleItemId,
       operationId: operationId,
+      sourceKind: sourceKind ?? this.sourceKind,
       storeId: storeId,
       productId: productId,
       quantityMilliunits: quantityMilliunits,

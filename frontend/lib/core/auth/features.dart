@@ -78,7 +78,7 @@ const List<FeatureDef> kFeatures = [
     CupertinoIcons.arrow_branch,
   ),
   FeatureDef('history', 'Sales History', CupertinoIcons.time),
-  FeatureDef('pickups', 'Pickups', CupertinoIcons.cube_box),
+  FeatureDef('pickups', 'ቀሪ እቃ', CupertinoIcons.cube_box),
   FeatureDef('bulk_orders', 'Faktur sale', CupertinoIcons.doc_text),
   FeatureDef(
     'bulk_orders_take',

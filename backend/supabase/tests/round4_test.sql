@@ -237,44 +237,40 @@ SELECT pg_temp.expect_error('new order customer must be on the bulk list',
        pg_temp.r4_bo_payload('r4-bo-x', 'r4-cust2', '[]'::jsonb), false)$q$,
   'not on the faktur list'); -- Round 5: C1
 
--- I1: a cashier's sent price is ignored; the customer price is forced.
+-- I1: Round 6: E2 - per-customer prices removed; selling price (5000) is used.
 SELECT public.pos_bulk_order_save_core(
   '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-cash',
   pg_temp.r4_bo_payload('r4-bo-1', 'r4-cust1', jsonb_build_array(
     pg_temp.r4_bo_line('r4-l1', 10000, 1))),
   false);
 
-SELECT pg_temp.expect_true('cashier line price forced to customer price 4200',
+SELECT pg_temp.expect_true('cashier line price forced to selling price 5000',
   (SELECT unit_price_minor_units FROM public.bulk_order_lines
     WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
-      AND id = 'r4-l1') = 4200);
+      AND id = 'r4-l1') = 5000); -- Round 6: E2
+SELECT pg_temp.expect_true('faktur line cost is stamped at create', -- Round 6: C1
+  (SELECT unit_cost_mm FROM public.bulk_order_lines
+    WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
+      AND id = 'r4-l1') = 300000);
 
--- I1: pos_bulk_line_price falls back to selling price without a customer price.
-SELECT pg_temp.expect_true('pos_bulk_line_price uses customer price',
+-- Round 6: E2 - pos_bulk_line_price no longer reads per-customer prices.
+SELECT pg_temp.expect_true('pos_bulk_line_price returns selling price without discount',
   public.pos_bulk_line_price(
-    '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-cust1',
-    'r4-prod', 'Piece', 1000) = 4200);
-SELECT pg_temp.expect_true('pos_bulk_line_price falls back to selling price',
-  public.pos_bulk_line_price(
-    '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-cust2',
-    'r4-prod', 'Piece', 1000) = 5000);
+    '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a',
+    'r4-prod', 'Piece', 1000, false) = 5000); -- Round 6: E2
 
--- I1: the owner's sent price is kept (override).
+-- I1: Round 6: E2 - owner create uses selling price when no discount.
 SELECT public.pos_bulk_order_save_core(
   '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner',
   pg_temp.r4_bo_payload('r4-bo-2', 'r4-cust1', jsonb_build_array(
     pg_temp.r4_bo_line('r4-l2', 1000, 9999))),
   false);
-SELECT pg_temp.expect_true('owner create uses customer price too',
+SELECT pg_temp.expect_true('owner create uses selling price too',
   (SELECT unit_price_minor_units FROM public.bulk_order_lines
     WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
-      AND id = 'r4-l2') = 4200); -- Round 5: C5 M10
+      AND id = 'r4-l2') = 5000); -- Round 6: E2
 
--- I2: mark_paid_step is owner-only and stamps checked_at + line cost.
-SELECT pg_temp.expect_error('mark_paid_step is owner-only',
-  $q$SELECT public.pos_bulk_order_mark_paid_step(
-       '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-cash', 'r4-bo-1')$q$,
-  'owner');
+-- Round 6: E4 - pos_bulk_order_mark_paid_step was removed.
 
 -- I2: a fresh order cannot be released before the Paid step.
 SELECT public.pos_bulk_order_save_core(
@@ -290,18 +286,7 @@ SELECT pg_temp.expect_true('release without the paid step is allowed',
     WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
       AND id = 'r4-bo-3')); -- Round 5: C6
 
-SELECT public.pos_bulk_order_mark_paid_step(
-  '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a', 'r4-owner', 'r4-bo-1');
-SELECT pg_temp.expect_true('mark_paid_step sets checked_at and line cost',
-  (SELECT checked_at IS NOT NULL AND checked_by = 'r4-cash'
-          AND paid_step_at IS NOT NULL
-     FROM public.bulk_orders
-    WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
-      AND id = 'r4-bo-1')
-  AND (SELECT count(*) FROM public.bulk_order_lines
-        WHERE customer_id = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a'
-          AND order_id = 'r4-bo-1' AND deleted_at IS NULL
-          AND unit_cost_mm = 300000) = 1);
+-- Round 6: E4 - pos_bulk_order_mark_paid_step was removed.
 
 -- ============================================================== WORKERS ====
 -- H1: pos_apply_direct_purchase writes the workers' pay ledger.

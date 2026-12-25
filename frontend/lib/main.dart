@@ -45,7 +45,6 @@ import 'features/sales/sales_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
 import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
-import 'features/pickups/pickups_screen.dart' as pickups_ui;
 
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 
@@ -1022,7 +1021,6 @@ class _MainLayoutState extends State<MainLayout> {
   // Round 4 J3: untyped keys for the screens with private state classes.
   final GlobalKey _customersKey = GlobalKey();
   final GlobalKey _bulkOrdersKey = GlobalKey();
-  final GlobalKey _pickupsKey = GlobalKey();
   late final PicklistRepository _picklistRepository = SqflitePicklistRepository(
     widget.db,
   );
@@ -1089,7 +1087,6 @@ class _MainLayoutState extends State<MainLayout> {
       'warehouse' => _warehouseKey.currentState,
       'inventory' => _inventoryKey.currentState,
       'purchased' => _purchasedKey.currentState,
-      'pickups' => _pickupsKey.currentState,
       'customers' => _customersKey.currentState,
       'bulk_orders' => _bulkOrdersKey.currentState,
       _ => null,
@@ -1124,9 +1121,10 @@ class _MainLayoutState extends State<MainLayout> {
   /// keeps its own, normal back behaviour.
   Widget _backGuard(Widget child) {
     return PopScope(
-      canPop: _selectedIndex == 0,
+      canPop: _selectedIndex == 0 && !(_navFeatureKeys[_selectedIndex] == 'warehouse' && (_warehouseKey.currentState?.hasOpenCity ?? false)),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_navFeatureKeys[_selectedIndex] == 'warehouse' && (_warehouseKey.currentState?.closeCity() ?? false)) return;
         setState(() => _selectedIndex = 0);
         _loadScreen(0, silent: true);
       },
@@ -1149,7 +1147,10 @@ class _MainLayoutState extends State<MainLayout> {
       if (!_navFeatureKeys.contains(key)) return null;
       return () {
         final index = _navFeatureKeys.indexOf(key);
-        if (index >= 0) setState(() => _selectedIndex = index);
+        if (index >= 0) {
+          setState(() => _selectedIndex = index);
+          _loadScreen(index, silent: true);
+        }
       };
     }
 
@@ -1184,7 +1185,7 @@ class _MainLayoutState extends State<MainLayout> {
               ),
             )
           : null,
-      onOpenPickups: openTab('pickups'),
+      onOpenPickups: () { _warehouseKey.currentState?.openPickups(); openTab('warehouse')?.call(); },
     );
     final registerScreen = RegisterScreen(
       key: _registerKey,
@@ -1202,6 +1203,7 @@ class _MainLayoutState extends State<MainLayout> {
       creditRepository: _creditRepository,
       inventoryRepository: _posInventory,
       workersPayRepository: nativeBackend.workersPay,
+      directPurchaseRepository: nativeBackend.directPurchases,
       onPrintDayReport: (context, day) => printDocument(
         context,
         () async => loadAndBuildDayReport(
@@ -1250,46 +1252,34 @@ class _MainLayoutState extends State<MainLayout> {
           if (idx >= 0) setState(() => _selectedIndex = idx);
         },
         onOpenPickups: () {
-          final idx = _navFeatureKeys.indexOf('pickups');
+          _warehouseKey.currentState?.openPickups();
+          final idx = _navFeatureKeys.indexOf('warehouse');
           if (idx >= 0) setState(() => _selectedIndex = idx);
         },
       ),
     );
     add('pos', salesScreen);
-    // Customers rides the same till permission as the loan sales that create the debt.
-    if (user.can('pos')) {
-      // The customer directory feeds the checkout picker and the Credit
-      // desk — same till permission, same repository.
+    add('register', registerScreen);
+    if (user.can('bulk_orders') || user.can('bulk_orders_take')) {
+      final def = kFeatures.firstWhere((f) => f.key == 'bulk_orders');
       entries.add(
         _ShellDestination(
-          'customers',
-          'Customers',
-          CupertinoIcons.person_2,
-          customers_screen.CustomersScreen(
-            key: _customersKey,
-            creditRepository: _creditRepository,
+          'bulk_orders',
+          def.label,
+          def.icon,
+          bulk_ui.BulkOrdersScreen(
+            key: _bulkOrdersKey,
+            repository: nativeBackend.bulkOrders,
             currentUser: user,
+            creditRepository: _creditRepository,
+            posInventory: _posInventory,
             onDataChanged: _wakeSync,
-            shiftRepository: widget.shiftRepository,
-            bulkOrders: nativeBackend.bulkOrders,
             saleRepository: widget.saleRepository,
+            productRepository: widget.productRepository,
           ),
         ),
       );
     }
-    add(
-      'purchased',
-      PurchasedScreen(
-        key: _purchasedKey,
-        directPurchaseRepository: nativeBackend.directPurchases,
-        productRepository: nativeBackend.products,
-        inventoryRepository: _inventoryRepository,
-        onDataChanged: _onPurchasedDataChanged,
-        embedded: true,
-        currentUser: user,
-      ),
-    );
-    add('register', registerScreen);
     // Warehouse Picklists: independent of Sales/Register. Picklists
     // arrive automatically from POS sales; released bulk orders with
     // untaken lines join the same To give list (Round 4 F1). Shown for the
@@ -1297,7 +1287,8 @@ class _MainLayoutState extends State<MainLayout> {
     // workers who only load bulk orders still see it.
     if (user.can(FeatureDef.warehouse) ||
         user.can(FeatureDef.warehouseFill) ||
-        user.can('bulk_orders_take')) {
+        user.can('bulk_orders_take') ||
+        user.can('pickups')) {
       final def = kFeatures.firstWhere((f) => f.key == FeatureDef.warehouse);
       entries.add(
         _ShellDestination(
@@ -1305,49 +1296,15 @@ class _MainLayoutState extends State<MainLayout> {
           def.label,
           def.icon,
           WarehouseScreen(
+            embedded: true,
+            onCityChanged: () { if (mounted) setState(() {}); },
             key: _warehouseKey,
             repository: _picklistRepository,
             currentUser: user,
             bulkOrders: nativeBackend.bulkOrders,
             credit: _creditRepository,
             posInventory: _posInventory,
-            onToGiveCountChanged: _onWarehouseToGiveCount,
-            onDataChanged: _wakeSync,
-          ),
-        ),
-      );
-    }
-    add(
-      'inventory',
-      inventory.InventoryScreen(
-        key: _inventoryKey,
-        repository: _inventoryRepository,
-        currentUser: user,
-        conflictRepository: nativeBackend.inventoryConflicts,
-        reporting: nativeBackend.reporting,
-        stockOperationsRepository: nativeBackend.stockOperations,
-        productRepository: nativeBackend.products,
-        productImageRepository: nativeBackend.productImages,
-        purchaseOrderRepository: nativeBackend.purchaseOrders,
-        directPurchaseRepository: nativeBackend.directPurchases,
-        onDataChanged: _onInventoryDataChanged,
-        onOpenPurchased: openTab('purchased'),
-      ),
-    );
-    if (user.can('pickups')) {
-      final def = kFeatures.firstWhere((f) => f.key == 'pickups');
-      entries.add(
-        _ShellDestination(
-          'pickups',
-          def.label,
-          def.icon,
-          pickups_ui.PickupsScreen(
-            key: _pickupsKey,
-            repository: nativeBackend.pickups,
-            bulkOrders: nativeBackend.bulkOrders,
-            posInventory: _posInventory,
-            currentUser: user,
-            onDataChanged: _wakeSync,
+            pickupRepository: nativeBackend.pickups,
             swapLauncher:
                 (
                   ctx, {
@@ -1388,26 +1345,55 @@ class _MainLayoutState extends State<MainLayout> {
                       );
                   if (result != null) _wakeSync();
                 },
+            onToGiveCountChanged: _onWarehouseToGiveCount,
+            onDataChanged: _wakeSync,
           ),
         ),
       );
     }
-    if (user.can('bulk_orders') || user.can('bulk_orders_take')) {
-      final def = kFeatures.firstWhere((f) => f.key == 'bulk_orders');
+    add(
+      'inventory',
+      inventory.InventoryScreen(
+        key: _inventoryKey,
+        repository: _inventoryRepository,
+        currentUser: user,
+        conflictRepository: nativeBackend.inventoryConflicts,
+        reporting: nativeBackend.reporting,
+        stockOperationsRepository: nativeBackend.stockOperations,
+        productRepository: nativeBackend.products,
+        productImageRepository: nativeBackend.productImages,
+        purchaseOrderRepository: nativeBackend.purchaseOrders,
+        directPurchaseRepository: nativeBackend.directPurchases,
+        onDataChanged: _onInventoryDataChanged,
+        onOpenPurchased: openTab('purchased'),
+      ),
+    );
+    add(
+      'purchased',
+      PurchasedScreen(
+        key: _purchasedKey,
+        directPurchaseRepository: nativeBackend.directPurchases,
+        productRepository: nativeBackend.products,
+        inventoryRepository: _inventoryRepository,
+        onDataChanged: _onPurchasedDataChanged,
+        embedded: true,
+        currentUser: user,
+      ),
+    );
+    // Customers rides the same till permission as the loan sales that create the debt.
+    if (user.can('pos')) {
+      // The customer directory feeds the checkout picker and the Credit
+      // desk — same till permission, same repository.
       entries.add(
         _ShellDestination(
-          'bulk_orders',
-          def.label,
-          def.icon,
-          bulk_ui.BulkOrdersScreen(
-            key: _bulkOrdersKey,
-            repository: nativeBackend.bulkOrders,
-            currentUser: user,
+          'customers',
+          'Customers',
+          CupertinoIcons.person_2,
+          customers_screen.CustomersScreen(
+            key: _customersKey,
             creditRepository: _creditRepository,
-            posInventory: _posInventory,
+            currentUser: user,
             onDataChanged: _wakeSync,
-            saleRepository: widget.saleRepository,
-            productRepository: widget.productRepository,
           ),
         ),
       );
@@ -1939,12 +1925,11 @@ class _NavBadge extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 18),
       height: 18,
       padding: const EdgeInsets.symmetric(horizontal: 5),
-      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: onPill ? Colors.white : AppDesign.amountRed,
         borderRadius: BorderRadius.circular(9),
       ),
-      child: Text(
+      child: Center(widthFactor: 1, child: Text(
         count > 99 ? '99+' : '$count',
         style: TextStyle(
           color: onPill ? AppDesign.amountRed : Colors.white,
@@ -1953,7 +1938,7 @@ class _NavBadge extends StatelessWidget {
           fontFamily: AppDesign.fontBody,
           height: 1.1,
         ),
-      ),
+      )),
     );
   }
 }

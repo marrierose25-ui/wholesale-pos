@@ -22,9 +22,7 @@ class BulkOrderPrintLine {
 }
 
 /// Everything the faktur document prints, already priced and formatted.
-/// Deliberately has no list-price, discount or cost fields. Round 5 C12:
-/// carries the M7 statement figures (previous balance, grand, paid split by
-/// method, remaining).
+/// Deliberately excludes list prices, discounts and costs.
 class BulkOrderPrintModel {
   final String number;
   final DateTime date;
@@ -32,13 +30,11 @@ class BulkOrderPrintModel {
   final String? customerPhone;
   final String? customerNumber;
   final List<BulkOrderPrintLine> lines;
-  final String itemsTotal;
   final String workersPrice;
-  final int previousBalance;
-  final String previousLabels;
+  final int frontBalance;
   final String grandTotal;
   final String paid;
-  final String paidCaption;
+  final bool showPaid;
   final String remaining;
 
   const BulkOrderPrintModel({
@@ -48,13 +44,11 @@ class BulkOrderPrintModel {
     this.customerPhone,
     this.customerNumber,
     required this.lines,
-    required this.itemsTotal,
     required this.workersPrice,
-    this.previousBalance = 0,
-    this.previousLabels = '',
+    this.frontBalance = 0,
     required this.grandTotal,
     required this.paid,
-    this.paidCaption = '',
+    this.showPaid = true,
     required this.remaining,
   });
 
@@ -66,61 +60,19 @@ class BulkOrderPrintModel {
   ];
 
   /// Totals block printed under the items table. Kept public so the print
-  /// test can assert the exact labels (including Previous balance).
+  /// test can assert the exact labels (including የፊት ቀሪ).
   List<MapEntry<String, String>> get totals => [
-    MapEntry('Items total', itemsTotal),
     MapEntry("Workers' price", workersPrice),
-    if (previousBalance > 0)
-      MapEntry(
-        'Previous balance${previousLabels.isEmpty ? '' : ' ($previousLabels)'}',
-        MoneyUtils.formatBr(previousBalance),
-      ),
-    MapEntry('Grand total (Br)', grandTotal),
-    MapEntry(paidCaption.isEmpty ? 'Paid' : paidCaption, paid),
+    MapEntry('የፊት ቀሪ', MoneyUtils.formatBr(frontBalance)),
+    MapEntry('Total (Br)', grandTotal),
+    if (showPaid) MapEntry('Paid', paid),
     MapEntry('Remaining', remaining),
   ];
-
-  /// Cash / bank split of [statement.paid] (own payments + payments on older
-  /// fakturs made at or after this faktur's creation).
-  static ({int cash, int bank}) paidByMethod(
-    BulkOrder order,
-    List<BulkOrder> customerOrders,
-  ) {
-    var cash = 0;
-    var bank = 0;
-    void addPayment(BulkOrderPayment p) {
-      final sign = p.isPayment ? 1 : -1;
-      if (p.isCash) {
-        cash += sign * p.amountMinorUnits;
-      } else {
-        bank += sign * p.amountMinorUnits;
-      }
-    }
-
-    for (final p in order.payments) {
-      addPayment(p);
-    }
-    final older = customerOrders.where((o) =>
-        !o.isCancelled &&
-        o.id != order.id &&
-        o.customerId == order.customerId &&
-        (o.createdAt.isBefore(order.createdAt) ||
-            (o.createdAt == order.createdAt &&
-                o.id.compareTo(order.id) < 0)));
-    for (final o in older) {
-      for (final p in o.payments) {
-        if (!p.createdAt.isBefore(order.createdAt)) addPayment(p);
-      }
-    }
-    return (cash: cash, bank: bank);
-  }
 
   factory BulkOrderPrintModel.fromOrder(
     BulkOrder order, {
     String? customerPhone,
     String? customerNumber,
-    int? remainingMinor,
-    List<BulkOrder> customerOrders = const [],
   }) {
     final lines = <BulkOrderPrintLine>[];
     for (final line in order.lines) {
@@ -139,15 +91,7 @@ class BulkOrderPrintModel {
         ),
       );
     }
-    final previous = BulkOrderMath.previousBalance(order, customerOrders);
-    final previousNumbers = BulkOrderMath.previousWithBalance(
-      order,
-      customerOrders,
-    ).map((o) => o.numberLabel).join(', ');
-    final statement = BulkOrderMath.statement(order, customerOrders);
-    final byMethod = paidByMethod(order, customerOrders);
-    final paidCaption = 'Paid (cash ${MoneyUtils.formatBr(byMethod.cash)} · '
-        'bank ${MoneyUtils.formatBr(byMethod.bank)})';
+    final totals = order.totals;
     return BulkOrderPrintModel(
       number: order.numberLabel,
       date: order.createdAt,
@@ -155,14 +99,12 @@ class BulkOrderPrintModel {
       customerPhone: customerPhone,
       customerNumber: customerNumber,
       lines: lines,
-      itemsTotal: MoneyUtils.formatBr(order.itemsTotal),
       workersPrice: MoneyUtils.formatBr(order.workersTotal),
-      previousBalance: previous,
-      previousLabels: previousNumbers,
-      grandTotal: MoneyUtils.formatBr(statement.grand),
-      paid: MoneyUtils.formatBr(statement.paid),
-      paidCaption: paidCaption,
-      remaining: MoneyUtils.formatBr(remainingMinor ?? statement.remaining),
+      frontBalance: totals.frontTotal,
+      grandTotal: MoneyUtils.formatBr(totals.grandTotal),
+      paid: MoneyUtils.formatBr(totals.paid),
+      showPaid: totals.paid > 0,
+      remaining: MoneyUtils.formatBr(totals.balance),
     );
   }
 }
@@ -174,7 +116,7 @@ Future<pw.Document> buildBulkOrderPrint({
 }) {
   return buildPrintDocument(
     title: 'FAKTUR',
-    documentNumber: model.number,
+
     header: header,
     meta: [MapEntry('Date', formatPrintDateTime(model.date))],
     parties: [
@@ -192,7 +134,7 @@ Future<pw.Document> buildBulkOrderPrint({
       ),
       PrintSection(
         totals: model.totals,
-        boldTotals: const {'Grand total (Br)'},
+        boldTotals: const {'Total (Br)', 'Remaining'},
       ),
     ],
     generatedAt: generatedAt ?? DateTime.now(),

@@ -121,7 +121,7 @@ void main() {
       final sale = mixedSale();
       expect(
         salePaymentLabel(sale),
-        'Cash + Bank + Credit',
+        'Cash + Bank + Loan',
       );
       expect(salePaidBy(sale, 'CASH'), 1000);
       expect(salePaidBy(sale, 'BANK'), 500);
@@ -137,7 +137,7 @@ void main() {
       );
     });
 
-    test('a loan sale still reads as plain Credit', () {
+    test('a loan sale still reads as plain Loan', () {
       expect(
         salePaymentLabel(
           saleWith(
@@ -148,7 +148,7 @@ void main() {
             payments: [pay('LOAN', 900)],
           ),
         ),
-        'Credit',
+        'Loan',
       );
     });
 
@@ -207,10 +207,10 @@ void main() {
       await openPayments(tester, mixedSale());
       expect(find.text('Cash'), findsOneWidget);
       expect(find.text('Bank transfer'), findsOneWidget);
-      expect(find.text('Credit'), findsWidgets);
-      expect(find.textContaining('10.00'), findsWidgets);
-      expect(find.textContaining('5.00'), findsWidgets);
-      expect(find.textContaining('3.00'), findsWidgets);
+      expect(find.text('Loan'), findsWidgets);
+      expect(find.textContaining('10'), findsWidgets);
+      expect(find.textContaining('5'), findsWidgets);
+      expect(find.textContaining('3'), findsWidgets);
     });
 
     testWidgets('a cash sale keeps a single row', (tester) async {
@@ -220,7 +220,7 @@ void main() {
       );
       expect(find.text('Cash'), findsOneWidget);
       expect(find.text('Bank transfer'), findsNothing);
-      expect(find.textContaining('7.00'), findsWidgets);
+      expect(find.textContaining('7'), findsWidgets);
     });
 
     testWidgets('a bank sale keeps a single row', (tester) async {
@@ -230,7 +230,7 @@ void main() {
       );
       expect(find.text('Bank transfer'), findsOneWidget);
       expect(find.text('Cash'), findsNothing);
-      expect(find.textContaining('7.00'), findsWidgets);
+      expect(find.textContaining('7'), findsWidgets);
     });
   });
 }

@@ -13,8 +13,8 @@ import 'package:pdf/widgets.dart' as pw;
 import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
-import '../credit/customer_credit_screen.dart';
-import '../../core/utils/date_formatter.dart';
+import '../../core/utils/plural.dart';
+import 'customer_editor.dart';
 
 /// Customers (Round 3, E1, mockup 26): the POS customer directory. Every
 /// sale is booked against a record from this list, so names and phones are
@@ -25,22 +25,13 @@ class CustomersScreen extends StatefulWidget {
   final CreditRepository creditRepository;
   final User currentUser;
   final VoidCallback? onDataChanged;
-  final ShiftRepository? shiftRepository;
-  final BulkOrderRepository? bulkOrders;
-  final SaleRepository? saleRepository;
 
-  /// Credit desk mode: title "Credit" and the "Owes money" pill selected.
-  final bool owesOnly;
 
   const CustomersScreen({
     super.key,
     required this.creditRepository,
     required this.currentUser,
     this.onDataChanged,
-    this.shiftRepository,
-    this.bulkOrders,
-    this.saleRepository,
-    this.owesOnly = false,
   });
 
   @override
@@ -55,21 +46,9 @@ class _CustomersScreenState extends State<CustomersScreen>
   }
 
   List<PosCustomer> _customers = const [];
-  Map<String, int> _outstanding = const {};
-  Map<String, String?> _fakturCity = const {};
   bool _loading = true;
   String? _error;
   final TextEditingController _search = TextEditingController();
-  late int _pill = widget.owesOnly ? 1 : 0;
-
-  late final CustomerScreensDeps _deps = CustomerScreensDeps(
-    credit: widget.creditRepository,
-    currentUser: widget.currentUser,
-    shifts: widget.shiftRepository,
-    bulkOrders: widget.bulkOrders,
-    sales: widget.saleRepository,
-    onChanged: widget.onDataChanged,
-  );
 
   @override
   void initState() {
@@ -85,34 +64,10 @@ class _CustomersScreenState extends State<CustomersScreen>
 
   Future<void> _load() async {
     try {
-      final results = await Future.wait([
-        widget.creditRepository.listCustomers(),
-        widget.creditRepository.listCustomerCredits(),
-      ]);
-      if (!mounted) return;
-      final credits = results[1] as List<CustomerCredit>;
-      var fakturCity = <String, String?>{};
-      final bulk = widget.bulkOrders;
-      if (bulk != null) {
-        try {
-          final cities = await bulk.listCities();
-          final onList = await bulk.listBulkCustomers();
-          final cityNames = {for (final c in cities) c.id: c.name};
-          fakturCity = {
-            for (final b in onList)
-              b.customer.id: b.cityId == null ? null : cityNames[b.cityId],
-          };
-        } catch (_) {
-          fakturCity = const {};
-        }
-      }
+      final customers = await widget.creditRepository.listCustomers();
       if (!mounted) return;
       setState(() {
-        _customers = results[0] as List<PosCustomer>;
-        _outstanding = {
-          for (final c in credits) c.customer.id: c.outstandingMinorUnits,
-        };
-        _fakturCity = fakturCity;
+        _customers = customers;
         _loading = false;
         _error = null;
       });
@@ -125,27 +80,11 @@ class _CustomersScreenState extends State<CustomersScreen>
     }
   }
 
-  int _owes(PosCustomer c) => _outstanding[c.id] ?? 0;
-
-  /// D7: a faktur customer's sub-line is "{phone} · Faktur · {City}".
-  String _customerSub(PosCustomer c) {
-    if (c.id == 'walk-in') return 'Walk-in · cash or bank only';
-    if (_fakturCity.containsKey(c.id)) {
-      final city = (_fakturCity[c.id] ?? '').trim();
-      return [
-        if ((c.phone ?? '').trim().isNotEmpty) c.phone!.trim(),
-        'Faktur',
-        if (city.isNotEmpty) city,
-      ].join(' · ');
-    }
-    return c.phone ?? '';
-  }
-
   List<PosCustomer> get _visible {
     final q = _search.text.trim().toLowerCase();
     final list = [
       for (final c in _customers)
-        if ((_pill == 0 || _owes(c) > 0) &&
+        if (
             (q.isEmpty ||
                 c.name.toLowerCase().contains(q) ||
                 (c.phone ?? '').toLowerCase().contains(q) ||
@@ -153,9 +92,10 @@ class _CustomersScreenState extends State<CustomersScreen>
           c,
     ];
     list.sort((a, b) {
-      // Round 5 B1: Berari (walk-in) is always row 1.
-      if (a.id == 'walk-in' && b.id != 'walk-in') return -1;
-      if (b.id == 'walk-in' && a.id != 'walk-in') return 1;
+      // Round 5 B1 / Round 6 G2: Berari (walk-in) first, Home/Giveaway second.
+      int rank(String id) => id == 'walk-in' ? 0 : id == 'giveaway' ? 1 : 2;
+      final byRank = rank(a.id).compareTo(rank(b.id));
+      if (byRank != 0) return byRank;
       final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
       return byName == 0 ? a.id.compareTo(b.id) : byName;
     });
@@ -175,44 +115,30 @@ class _CustomersScreenState extends State<CustomersScreen>
   }
 
   Future<void> _open(PosCustomer c) async {
-    await openCustomerCredit(context, customer: c, deps: _deps);
-    if (mounted) await _load();
+    if (c.id == 'walk-in' || c.id == 'giveaway') return;
+    final saved = await showCustomerEditor(context, credit: widget.creditRepository,
+      existing: c, others: _customers,
+      ownerId: widget.currentUser.role == 'OWNER' ? widget.currentUser.id : null);
+    if (saved) {
+      widget.onDataChanged?.call();
+      await _load();
+    }
   }
-
-  static String _date(DateTime d) => formatAddisDate(d);
 
   Future<pw.Document> _printList() async {
     final rows = _visible;
-    return buildTablePrint(
-      title: widget.owesOnly ? 'Credit customers' : 'Customers',
-      header: await loadPrintHeader(),
-      headers: const ['No.', 'Customer', 'Phone', 'Number', 'Owes'],
-      rightAligned: const {4},
-      rows: [
-        for (var i = 0; i < rows.length; i++)
-          [
-            '${i + 1}',
-            rows[i].name,
-            rows[i].phone ?? '',
-            rows[i].numberLabel,
-            formatMoney(_owes(rows[i])),
-          ],
-      ],
-    );
+    return buildTablePrint(title: 'Customers', header: await loadPrintHeader(),
+      headers: const ['No.', 'Customer'],
+      rows: [for (final c in rows) [c.numberLabel, c.name]]);
   }
 
   @override
   Widget build(BuildContext context) {
     final visible = _loading ? const <PosCustomer>[] : _visible;
-    final owedTotal = visible.fold<int>(
-      0,
-      (s, c) => s + (_owes(c) > 0 ? _owes(c) : 0),
-    );
-    final owingCount = _customers.where((c) => _owes(c) > 0).length;
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
-        title: widget.owesOnly ? 'Credit' : 'Customers',
+        title: 'Customers',
         showBack: false,
         actions: [
           TopBarPill(
@@ -228,7 +154,7 @@ class _CustomersScreenState extends State<CustomersScreen>
                 onTap: () => printDocument(
                   context,
                   _printList,
-                  printFileName(widget.owesOnly ? 'Credit' : 'Customers', ''),
+                  printFileName('Customers', ''),
                 ),
               ),
               MoreMenuItem(label: 'Refresh', onTap: _load),
@@ -242,62 +168,8 @@ class _CustomersScreenState extends State<CustomersScreen>
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
           children: [
-            LayoutBuilder(
-              builder: (context, c) {
-                final search = SearchBox(
-                  controller: _search,
-                  hint: 'Search by number, name or phone',
-                  onChanged: (_) => setState(() {}),
-                  onClear: () => setState(_search.clear),
-                );
-                final pills = AppPillBar(
-                  key: const ValueKey('customers_pills'),
-                  items: [
-                    AppPillItem('All', count: _customers.length),
-                    AppPillItem('Owes money', count: owingCount),
-                  ],
-                  selectedIndex: _pill,
-                  onSelect: (i) => setState(() => _pill = i),
-                );
-                if (c.maxWidth < 640) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [search, const SizedBox(height: 10), pills],
-                  );
-                }
-                return Row(
-                  children: [
-                    SizedBox(width: 340, child: search),
-                    const SizedBox(width: 14),
-                    Expanded(child: pills),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 10),
-            Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text:
-                        '${visible.length} customer'
-                        '${visible.length == 1 ? '' : 's'}',
-                  ),
-                  const TextSpan(text: '   ·   Owed to you  '),
-                  TextSpan(
-                    text: formatMoney(owedTotal),
-                    style: TextStyle(
-                      color: owedTotal > 0
-                          ? AppDesign.amountRed
-                          : AppDesign.textMuted,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-              key: const ValueKey('customers_summary'),
-              style: TextStyle(color: AppDesign.textMuted, fontSize: 13),
-            ),
+            SearchBox(controller: _search, hint: 'Search customer',
+              onChanged: (_) => setState(() {}), onClear: () => setState(_search.clear)),
             const SizedBox(height: 12),
             if (_loading)
               const Padding(
@@ -339,124 +211,28 @@ class _CustomersScreenState extends State<CustomersScreen>
     ),
   );
 
-  Widget _owesText(PosCustomer c) {
-    final owes = _owes(c);
-    if (c.id == 'walk-in') {
-      return Text(
-        '—',
-        textAlign: TextAlign.right,
-        style: TextStyle(
-          color: AppDesign.textMuted,
-          fontSize: 13,
-          fontWeight: FontWeight.w500,
-        ),
-      );
-    }
-    return Text(
-      formatMoney(owes > 0 ? owes : 0),
-      textAlign: TextAlign.right,
-      style: TextStyle(
-        color: owes > 0 ? AppDesign.amountRed : AppDesign.textMuted,
-        fontSize: 13,
-        fontWeight: owes > 0 ? FontWeight.w700 : FontWeight.w500,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
-    );
-  }
+  Widget _table(List<PosCustomer> rows) => LayoutBuilder(builder: (context, box) {
+    final columns = box.maxWidth >= 900 ? 2 : 1;
+    return KitCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [const Expanded(child: KitHeadCell('Customer')), Text(plural(rows.length, 'customer'))]),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (var column = 0; column < columns; column++)
+          Expanded(child: Column(children: [
+            for (var i = column; i < rows.length; i += columns) _customerRow(rows[i]),
+          ])),
+      ]),
+    ]));
+  });
 
-  Widget _numberText(PosCustomer c) => Text(
-    c.numberLabel,
-    style: TextStyle(
-      color: AppDesign.blue,
-      fontSize: 13,
-      fontWeight: FontWeight.w600,
-    ),
+  Widget _customerRow(PosCustomer c) => InkWell(
+    key: ValueKey('customer_row_${c.id}'),
+    onTap: c.id == 'walk-in' || c.id == 'giveaway' ? null : () => _open(c),
+    child: Container(padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppDesign.hairline))),
+      child: Row(children: [_avatar(c), const SizedBox(width: 10),
+        Expanded(child: LineItemCell(c.name, sub: c.numberLabel)),
+        if (c.id == 'walk-in' || c.id == 'giveaway')
+          const StatusChip('Fixed', tone: StatusTone.grey),
+      ])),
   );
-
-  Widget _table(List<PosCustomer> rows) {
-    return LinesTable(
-      key: const ValueKey('customers_table'),
-      columns: const [
-        LinesTableColumn('Customer', flex: 4),
-        LinesTableColumn('Number', width: 90),
-        LinesTableColumn('Owes', width: 140, align: TextAlign.right),
-        LinesTableColumn('Date added', width: 110, align: TextAlign.right),
-      ],
-      rowCount: rows.length,
-      emptyText: _pill == 1 ? 'Nobody owes money' : 'No customers yet',
-      cells: (i) {
-        final c = rows[i];
-        return [
-          InkWell(
-            key: ValueKey('customer_row_${c.id}'),
-            onTap: () => _open(c),
-            child: Row(
-              children: [
-                _avatar(c),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: LineItemCell(
-                    c.name,
-                    sub: _customerSub(c),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          _numberText(c),
-          _owesText(c),
-          Text(
-            c.id == 'walk-in' ? '—' : _date(c.createdAt),
-            textAlign: TextAlign.right,
-            style: TextStyle(color: AppDesign.textMuted, fontSize: 12),
-          ),
-        ];
-      },
-      phoneRow: (i) {
-        final c = rows[i];
-        return InkWell(
-          key: ValueKey('customer_row_${c.id}'),
-          onTap: () => _open(c),
-          child: Row(
-            children: [
-              _avatar(c),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      c.name,
-                      style: TextStyle(
-                        color: AppDesign.textStrong,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        _numberText(c),
-                        if (_customerSub(c).isNotEmpty)
-                          Text(
-                            _customerSub(c),
-                            style: TextStyle(
-                              color: AppDesign.textMuted,
-                              fontSize: 12,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              _owesText(c),
-            ],
-          ),
-        );
-      },
-    );
-  }
 }

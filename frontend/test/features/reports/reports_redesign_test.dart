@@ -7,7 +7,6 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
-import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/reports/reports_screen.dart';
 
@@ -107,17 +106,6 @@ class _SpySales extends SqfliteSaleRepository {
   }
 }
 
-class _SpyCredit extends SqfliteCreditRepository {
-  _SpyCredit(super.db);
-  int listRepaymentsCalls = 0;
-
-  @override
-  Future<List<CreditRepayment>> listRepayments({String? customerId}) {
-    listRepaymentsCalls += 1;
-    return super.listRepayments(customerId: customerId);
-  }
-}
-
 Finder tabFinder(String label) => find.descendant(
   of: find.byType(AppPillBar),
   matching: find.text(label),
@@ -127,7 +115,7 @@ void main() {
   late Database db;
   late _SpyReporting reporting;
   late _SpySales sales;
-  late _SpyCredit credit;
+  late SqfliteCreditRepository credit;
   late SqfliteDirectPurchaseRepository directPurchases;
   late SqflitePurchaseReceiptRepository receipts;
   late SqfliteInventoryRepository inventory;
@@ -285,8 +273,8 @@ void main() {
       ),
     );
 
-    credit = _SpyCredit(db);
-    await credit.recordRepayment(
+    credit = SqfliteCreditRepository(db);
+    await insertLegacyRepayment(db,
       id: 'rep-1',
       customerId: 'cust-1',
       cashMinorUnits: 5000,
@@ -381,7 +369,6 @@ void main() {
       'Purchases',
       'Inventory',
       'Profit & loss',
-      'Credit',
     ]) {
       expect(tabFinder(tab), findsOneWidget, reason: 'missing tab $tab');
     }
@@ -401,7 +388,7 @@ void main() {
     expect(find.text('By product'), findsOneWidget);
     expect(find.text('By cashier'), findsOneWidget);
     // 200.00 cash + 100.00 loan = 300.00 total.
-    expect(find.text('300.00 Br'), findsWidgets);
+    expect(find.text('300 Br'), findsWidgets);
     expect(reporting.profitSummaryCalls, 2);
     expect(reporting.profitByDayCalls, 0);
 
@@ -445,21 +432,14 @@ void main() {
     await settle(tester);
     expect(reporting.profitSummaryCalls, 4);
 
-    // Credit loads on first open.
-    await tester.tap(tabFinder('Credit'));
-    await settle(tester);
-    expect(find.text('Owed now'), findsOneWidget);
-    expect(find.text('1 customer owing'), findsOneWidget);
-    expect(find.text('By customer'), findsOneWidget);
-    // 100.00 loan - 50.00 repaid = 50.00 owed.
-    expect(find.text('50.00 Br'), findsWidgets);
+    expect(tabFinder('Credit'), findsNothing);
   });
 
   testWidgets('Profit & Loss is hidden without cost_profit and profit '
       'methods are never called', (tester) async {
     await pumpReports(tester, cashierNoCosts);
     expect(find.text('Profit & loss'), findsNothing);
-    for (final tab in const ['Sales', 'Purchases', 'Inventory', 'Credit']) {
+    for (final tab in const ['Sales', 'Purchases', 'Inventory']) {
       expect(tabFinder(tab), findsOneWidget, reason: 'missing tab $tab');
       await tester.ensureVisible(tabFinder(tab));
       await tester.pumpAndSettle();
@@ -476,44 +456,13 @@ void main() {
     expect(reporting.stockLossesCalls, 0);
   });
 
-  testWidgets('a period change reloads only the visible tab', (tester) async {
-    await pumpReports(tester, owner);
-    // Sales fetches current and previous period for the comparison delta.
-    expect(sales.getSalesCalls, 2);
-
-    // Open Credit once so it has cached data (Credit also loads current +
-    // previous period sales to compute loaned totals).
-    await tester.tap(tabFinder('Credit'));
-    await settle(tester);
-    expect(credit.listRepaymentsCalls, 1);
-    final salesAfterCredit = sales.getSalesCalls;
-    expect(salesAfterCredit, 4);
-
-    // Back to Sales: cached, no reload.
-    await tester.tap(tabFinder('Sales'));
-    await settle(tester);
-    expect(sales.getSalesCalls, salesAfterCredit);
-
-    // Change the period while Sales is visible: Sales reloads, Credit does not.
-    await tester.tap(find.byType(PeriodButton));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Yesterday'));
-    await settle(tester);
-    expect(sales.getSalesCalls, greaterThan(salesAfterCredit));
-    expect(credit.listRepaymentsCalls, 1);
-
-    // Credit reloads when next opened because the period changed.
-    await tester.tap(tabFinder('Credit'));
-    await settle(tester);
-    expect(credit.listRepaymentsCalls, 2);
-  });
 
   testWidgets('lays out at 360 px without overflow on every tab', (
     tester,
   ) async {
     await pumpReports(tester, owner, size: const Size(360, 800));
     expect(tester.takeException(), isNull);
-    for (final tab in const ['Purchases', 'Inventory', 'Profit & loss', 'Credit']) {
+    for (final tab in const ['Purchases', 'Inventory', 'Profit & loss']) {
       await tester.ensureVisible(tabFinder(tab));
       await tester.pumpAndSettle();
       await tester.tap(tabFinder(tab));

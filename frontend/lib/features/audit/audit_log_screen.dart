@@ -44,6 +44,7 @@ _AuditCategory _categoryFor(String action) {
   if (action.startsWith('SALE_') ||
       action.startsWith('VOID') ||
       action.startsWith('BULK_ORDER') ||
+      action.startsWith('FAKTUR_') ||
       action.startsWith('PICKUP') ||
       action == 'VOIDED_SALE_PICKLIST_RETURN') {
     return _AuditCategory.sales;
@@ -119,6 +120,14 @@ String _plainActionLegacy(String action, String details) {
       return 'Marked faktur paid$suffix';
     case 'BULK_ORDER_CANCELLED':
       return 'Cancelled faktur lines$suffix';
+    case 'FAKTUR_PAYMENT':
+      return 'Faktur payment$suffix';
+    case 'FAKTUR_ARCHIVED':
+      return 'Saved faktur to history$suffix';
+    case 'FAKTUR_REST_MOVED':
+      return 'Moved faktur rest$suffix';
+    case 'FAKTUR_REST_UNDONE':
+      return 'Undid moved faktur rest$suffix';
     case 'PICKUP_RECORDED':
       return 'Handed over goods$suffix';
     case 'PICKUP_CANCEL':
@@ -364,9 +373,11 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
     return ('SALE EDITED', StatusTone.amber);
   }
   if (a.startsWith('SALE_')) return ('SALE', StatusTone.green);
-  if (a.startsWith('BULK_ORDER')) return ('FAKTUR', StatusTone.blue);
+  if (a.startsWith('BULK_ORDER') || a.startsWith('FAKTUR_')) {
+    return ('FAKTUR', StatusTone.blue);
+  }
   if (a.startsWith('PICKUP') || a.startsWith('COLLECT')) {
-    return ('PICKUP', StatusTone.blue);
+    return ('ቀሪ እቃ', StatusTone.blue);
   }
   if (a.startsWith('CASH_')) {
     final debit = a.contains('OUT') || a.contains('DEBIT') ||

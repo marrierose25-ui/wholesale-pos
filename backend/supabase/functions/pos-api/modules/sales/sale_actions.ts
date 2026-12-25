@@ -87,6 +87,37 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
   // F1 collect-later checkout. The RPC recomputes and validates every line;
   // the API only checks the envelope shape, as it does for payments.
   const collectLater = sale.collect_later === true || sale.collect_later === 1;
+  if (sale.customer_id === "giveaway") {
+    if (
+      collectLater || Number(sale.total_minor_units ?? 0) !== 0 ||
+      Number(sale.amount_paid_minor_units ?? 0) !== 0 ||
+      (payments?.length ?? 0) > 0 ||
+      items.some((i: any) =>
+        Number(
+          i.unit_price_minor_units ??
+            i.unit_price_snapshot_minor_units ?? 0,
+        ) !== 0
+      ) ||
+      !str(items[0]?.notes).trim()
+    ) {
+      return json({
+        ok: false,
+        error:
+          "Home/Giveaway needs zero prices, no payment or ቀሪ እቃ, and a reason.",
+      }, 400);
+    }
+  } else if (
+    items.some((i: any) =>
+      Number(
+        i.unit_price_minor_units ?? i.unit_price_snapshot_minor_units ?? 0,
+      ) === 0
+    )
+  ) {
+    return json({
+      ok: false,
+      error: "Only Home/Giveaway can have a zero price.",
+    }, 400);
+  }
   const initialPickups = collectLater && Array.isArray(body.initial_pickups)
     ? body.initial_pickups
     : [];
@@ -97,7 +128,7 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
       !Number.isFinite(Number(pickup.quantity_milliunits)) ||
       Number(pickup.quantity_milliunits) <= 0
     ) {
-      return json({ ok: false, error: "Invalid initial pickup." }, 400);
+      return json({ ok: false, error: "Invalid initial ቀሪ እቃ quantity." }, 400);
     }
   }
   // Round 5 B1: Berari (walk-in) pays in full; never on credit.
@@ -112,11 +143,13 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
   } else if (payment === "LOAN") {
     loanMinor = Number(sale.total_minor_units ?? 0);
   }
-  if (loanMinor > 0 && customerId === "walk-in") {
+  if (
+    loanMinor > 0 && (customerId === "walk-in" || customerId === "giveaway")
+  ) {
     return json({
       ok: false,
       error:
-        "Berari pays in full. Pick a saved customer to leave money on credit.",
+        "Berari pays in full. Pick a saved customer to leave money on loan.",
     }, 400);
   }
   const { data, error } = await db.rpc("pos_create_sale", {
@@ -192,12 +225,26 @@ export async function getSale(db: any, ctx: Ctx, body: any) {
   if (error) return rpcFailure(error.message);
   const row = Array.isArray(data) ? data[0] : null;
   if (!row) return json({ ok: true, found: false });
+  const { data: refundRows, error: refundError } = await db.from("sale_pickups")
+    .select("refund_method, refund_minor_units")
+    .eq("customer_id", ctx.customerId).eq("sale_id", saleId).eq(
+      "kind",
+      "CANCEL",
+    );
+  if (refundError) return rpcFailure(refundError.message);
+  const pickup_refunds: Record<string, number> = {};
+  for (const refund of refundRows ?? []) {
+    pickup_refunds[refund.refund_method ?? "CASH"] =
+      (pickup_refunds[refund.refund_method ?? "CASH"] ?? 0) +
+      Number(refund.refund_minor_units ?? 0);
+  }
   return json({
     ok: true,
     found: true,
     id: row.id,
     receipt_number: row.receipt_number,
     status: row.status,
+    pickup_refunds,
   });
 }
 
@@ -302,6 +349,32 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
     ctx,
     sales.map((s: any) => s.cashier_id),
   );
+  for (let start = 0; start < sales.length; start += 100) {
+    const batch = sales.slice(start, start + 100);
+    let offset = 0;
+    while (true) {
+      const { data: refunds, error: refundError } = await db.from(
+        "sale_pickups",
+      )
+        .select("sale_id, refund_method, refund_minor_units, id")
+        .eq("customer_id", ctx.customerId).eq("kind", "CANCEL")
+        .in("sale_id", batch.map((sale: any) => sale.id))
+        .order("id", { ascending: true }).range(offset, offset + 999);
+      if (refundError) throw new Error(refundError.message);
+      for (const refund of refunds ?? []) {
+        const sale = batch.find((candidate: any) =>
+          candidate.id === refund.sale_id
+        );
+        if (!sale) continue;
+        const method = refund.refund_method ?? "CASH";
+        const values = sale.pickup_refunds ?? (sale.pickup_refunds = {});
+        values[method] = (values[method] ?? 0) +
+          Number(refund.refund_minor_units ?? 0);
+      }
+      if ((refunds?.length ?? 0) < 1000) break;
+      offset += 1000;
+    }
+  }
   const pending = await pendingSaleIds(db, ctx, sales.map((s: any) => s.id));
   for (const s of sales) {
     s.cashier_name = names[s.cashier_id] ?? null;

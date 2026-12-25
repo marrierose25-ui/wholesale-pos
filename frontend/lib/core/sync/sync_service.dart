@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
+import 'actor_grant_store.dart';
 import 'sync_status.dart';
 
 /// The one place the sync engine's cadence is written down.
@@ -376,7 +377,13 @@ class SyncService {
       var take = 0;
       var bytes = 0;
       while (take < queue.length) {
-        final next = sizes[queue[take].id]!;
+        final entry = queue[take];
+        if (take > 0 && queue.take(take).any((prior) =>
+            prior.entityType == entry.entityType && prior.entityId == entry.entityId &&
+            ActorGrantStore.actorIdOf(prior) != ActorGrantStore.actorIdOf(entry))) {
+          break;
+        }
+        final next = sizes[entry.id]!;
         if (take > 0 && bytes + next > maxBatchBytes) break;
         bytes += next;
         take++;

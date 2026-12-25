@@ -68,7 +68,7 @@ void main() {
     // Pre-existing rows survive the upgrade.
     // Round 5 B1: the upgrade adds the Berari row next to them.
     expect(
-      (await db.query('pos_customers', where: "id <> 'walk-in'")).single['id'],
+      (await db.query('pos_customers', where: "id NOT IN ('walk-in', 'giveaway')")).single['id'],
       'c-1',
     );
 

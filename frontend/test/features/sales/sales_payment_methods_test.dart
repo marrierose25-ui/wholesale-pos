@@ -216,7 +216,7 @@ void main() {
       // inputs plus the computed credit remainder.
       expect(find.byKey(const Key('pos_cash')), findsOneWidget);
       expect(find.byKey(const Key('pos_bank')), findsOneWidget);
-      expect(find.text('On credit'), findsWidgets);
+      expect(find.text('On loan'), findsWidgets);
     });
 
     expect(tester.takeException(), isNull);

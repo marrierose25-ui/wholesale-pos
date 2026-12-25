@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+import 'ensure_product_category.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
@@ -21,6 +22,7 @@ class SqfliteProductRepository implements ProductRepository {
   Future<void> save(Product product) async {
     await _db.transaction((txn) async {
       await _ensureNameIsUnique(txn, product.name, excludeId: null);
+      await ensureProductCategory(txn, product.category);
       await txn.insert('products', product.toMap());
       await _enqueue(txn, product.id);
     });
@@ -32,6 +34,7 @@ class SqfliteProductRepository implements ProductRepository {
   Future<void> update(Product product, {String? actorUserId}) async {
     await _db.transaction((txn) async {
       await _ensureNameIsUnique(txn, product.name, excludeId: product.id);
+      await ensureProductCategory(txn, product.category);
       await _rescaleStockForUnitChainChange(txn, product, actorUserId);
       // avg_cost_mm is derived state owned by the posting paths and the
       // server — a catalogue edit must never restate it.

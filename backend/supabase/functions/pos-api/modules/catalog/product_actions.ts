@@ -1,6 +1,27 @@
 import type { Ctx } from "../../shared/types.ts";
 import { json, tenantRow } from "../../shared/helpers.ts";
 
+export async function ensureCategory(db: any, ctx: Ctx, category: unknown) {
+  const name = String(category ?? "").trim();
+  if (!name) return;
+  const { data, error } = await db.from("product_categories").select("id,name")
+    .eq("customer_id", ctx.customerId);
+  if (error) throw new Error(error.message);
+  if (
+    (data ?? []).some((r: any) => r.name.toLowerCase() === name.toLowerCase())
+  ) return;
+  const now = new Date().toISOString();
+  const result = await db.from("product_categories").upsert({
+    customer_id: ctx.customerId,
+    id: `category:${name.toLowerCase()}`,
+    name,
+    archived: 0,
+    created_at: now,
+    updated_at: now,
+  }, { onConflict: "customer_id,id" });
+  if (result.error) throw new Error(result.error.message);
+}
+
 export async function saveProduct(db: any, ctx: Ctx, body: any) {
   const p = body.product ?? {};
   const invalid = validateProduct(p);
@@ -20,6 +41,7 @@ export async function saveProduct(db: any, ctx: Ctx, body: any) {
   // F1: bought price is a cost field — without cost_profit the caller's
   // value is ignored and the column default (0) is stored.
   if (!ctx.canSeeCosts) delete row.bought_price_minor_units;
+  await ensureCategory(db, ctx, p.category);
   const ins = await db.from("pos_products").insert(row);
   if (ins.error) {
     if (/duplicate key|unique/i.test(ins.error.message)) {
@@ -52,6 +74,9 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
     category: p.category ?? null,
     unit: p.unit ?? null,
     selling_price_minor_units: p.selling_price_minor_units ?? 0,
+    ...(Object.hasOwn(p, "discount_price_minor_units")
+      ? { discount_price_minor_units: p.discount_price_minor_units }
+      : {}),
     workers_price_minor_units: p.workers_price_minor_units ?? 0,
     is_active: p.is_active ?? 1,
     updated_at: new Date().toISOString(),
@@ -80,6 +105,7 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
     const res = typeof data === "string" ? JSON.parse(data) : (data ?? {});
     adjustedStores = Number(res.adjusted_stores ?? 0);
   }
+  await ensureCategory(db, ctx, p.category);
   const up = await db.from("pos_products").update(patch)
     .eq("customer_id", ctx.customerId).eq("id", p.id);
   if (up.error) {
@@ -123,6 +149,14 @@ function validateProduct(p: any): string | null {
     if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0) {
       return "Selling price must be a non-negative whole number.";
     }
+  }
+  const discount = p.discount_price_minor_units;
+  if (
+    discount != null &&
+    (!Number.isSafeInteger(Number(discount)) || Number(discount) < 0)
+  ) return "Discount price must be a non-negative whole number.";
+  if (discount != null && Number(discount) > Number(price ?? 0)) {
+    return "The discount price is above the selling price.";
   }
   const workers = p.workers_price_minor_units;
   if (workers != null) {

@@ -26,6 +26,7 @@ Thumbs.db
 
 # Flutter (THIS PREVENTS THE 134MB BLOAT)
 frontend/build/
+demo_app/
 frontend/android/build/
 frontend/.dart_tool/
 frontend/.flutter-plugins

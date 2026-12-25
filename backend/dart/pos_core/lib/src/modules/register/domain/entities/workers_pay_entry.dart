@@ -23,6 +23,11 @@ class WorkersPayEntry {
   /// for the register dialog only, never persisted.
   final String? actorName;
   final DateTime createdAt;
+  final String? item;
+  final int? quantityMilliunits;
+  final String? unit;
+  final int? rateMinorUnits;
+  final String? description;
 
   const WorkersPayEntry({
     required this.id,
@@ -33,6 +38,11 @@ class WorkersPayEntry {
     required this.createdBy,
     this.actorName,
     required this.createdAt,
+    this.item,
+    this.quantityMilliunits,
+    this.unit,
+    this.rateMinorUnits,
+    this.description,
   });
 
   /// Earned rows are positive (PURCHASE, PURCHASE_EDIT, BULK_LOAD);
@@ -50,6 +60,30 @@ class WorkersPayEntry {
         actorName: map['actor_name'] as String?,
         createdAt: DateTime.parse(map['created_at'] as String),
       );
+
+  WorkersPayEntry displayRow({
+    required String suffix,
+    required int amount,
+    String? item,
+    int? quantity,
+    String? unit,
+    int? rate,
+    String? description,
+  }) => WorkersPayEntry(
+    id: '$id:$suffix',
+    kind: kind,
+    sourceId: sourceId,
+    amountMinorUnits: amount,
+    note: note,
+    createdBy: createdBy,
+    actorName: actorName,
+    createdAt: createdAt,
+    item: item,
+    quantityMilliunits: quantity,
+    unit: unit,
+    rateMinorUnits: rate,
+    description: description,
+  );
 
   Map<String, dynamic> toMap() => {
         'id': id,

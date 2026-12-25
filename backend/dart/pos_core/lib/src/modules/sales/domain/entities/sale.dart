@@ -59,6 +59,7 @@ class Sale {
   /// the `sale_payments` table existed — those are read through the flat
   /// `paymentMethod`/`amountPaidMinorUnits` header fields instead.
   final List<SalePayment> payments;
+  final Map<String, int> refundsByMethodMinorUnits;
 
   Sale({
     required this.id,
@@ -89,7 +90,13 @@ class Sale {
     this.editedAt,
     required this.items,
     this.payments = const [],
+    this.refundsByMethodMinorUnits = const {},
   });
+
+  int get refundedMinorUnits => refundsByMethodMinorUnits.values.fold(0, (a, b) => a + b);
+  int get revenueAfterRefundsMinorUnits => (totalMinorUnits - refundedMinorUnits).clamp(0, totalMinorUnits);
+  int refundedBy(String method) => refundsByMethodMinorUnits[method] ?? 0;
+  int get loanAfterRefundsMinorUnits => (loanMinorUnits - refundedBy('LOAN')).clamp(0, loanMinorUnits);
 
   Map<String, dynamic> toMap() {
     return {

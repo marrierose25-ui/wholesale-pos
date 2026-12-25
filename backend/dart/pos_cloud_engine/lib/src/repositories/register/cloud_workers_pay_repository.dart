@@ -24,18 +24,23 @@ class CloudWorkersPayRepository implements WorkersPayRepository {
   }
 
   @override
-  Future<List<WorkersPayEntry>> entries({DateTime? from, DateTime? to}) async {
+  Future<List<WorkersPayEntry>> entries({DateTime? from, DateTime? to, bool window = false}) async {
     final json = await _api.call('get_workers_pay', {
       if (from != null) 'period_start': from.toUtc().toIso8601String(),
       if (to != null) 'period_end': to.toUtc().toIso8601String(),
     });
     final rows = json['entries'];
     if (rows is! List) return const [];
-    return rows.whereType<Map<String, dynamic>>().map((row) {
+    final entries = rows.whereType<Map<String, dynamic>>().map((row) {
       final map = Map<String, dynamic>.from(row)
         ..remove('customer_id');
       return WorkersPayEntry.fromMap(map);
     }).toList();
+    List<Map<String, dynamic>> source(String key) =>
+        (json[key] as List? ?? const []).whereType<Map<String, dynamic>>().toList();
+    final selected = window ? workersPayWindow(entries, (json['balance'] as num?)?.toInt() ?? 0) : entries;
+    return workersPayRows(selected, purchaseLines: source('purchase_lines'),
+      revisions: source('revisions'), takes: source('takes'));
   }
 
   @override

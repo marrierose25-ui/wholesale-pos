@@ -200,7 +200,11 @@ class OwnerActionReconciler {
         verdict = await _assess(action);
         if (verdict == Verdict.confirmed) {
           confirmed.add(action.dedupeKey);
-        } else if (verdict == Verdict.conflict) {
+        } else if (verdict == Verdict.conflict ||
+            // The server answered and refused a purchase void: another till
+            // already sold its goods. The owner has to look at it.
+            (verdict == Verdict.readyToExecute &&
+                PendingOwnerActions.purchaseKinds.contains(action.kind))) {
           conflicts++;
         } else {
           stop = true; // waitingForTarget/retryableFailure: keep queued
@@ -236,6 +240,25 @@ class OwnerActionReconciler {
         });
       case PendingOwnerActions.rejectVoid:
         return api.call('reject_void', {'request_id': action.targetId});
+      case PendingOwnerActions.voidPurchase:
+        return _localPurchase(db, action).then(
+          (local) => api.call('void_purchase', {
+            'purchase_id': action.targetId,
+            'reason': action.reason ?? '',
+            'expected_edit_count': ?local?['edit_count'],
+          }),
+        );
+      case PendingOwnerActions.approvePurchaseVoid:
+        return _localPurchase(db, action).then(
+          (local) => api.call('approve_purchase_void', {
+            'request_id': action.targetId,
+            'expected_edit_count': ?local?['edit_count'],
+          }),
+        );
+      case PendingOwnerActions.rejectPurchaseVoid:
+        return api.call('reject_purchase_void', {
+          'request_id': action.targetId,
+        });
       default:
         throw CloudApiException('Unknown pending action: ${action.kind}');
     }
@@ -247,6 +270,9 @@ class OwnerActionReconciler {
   /// cloud record that can never arrive). Idempotent: the server applies
   /// by entity id, so a duplicate push is a no-op.
   Future<void> _ensureOutboxTarget(PendingOwnerAction action) async {
+    if (PendingOwnerActions.purchaseKinds.contains(action.kind)) {
+      return _ensurePurchaseTarget(action);
+    }
     final entityType = action.kind == PendingOwnerActions.voidSale
         ? SyncEntities.sale
         : SyncEntities.voidRequest;
@@ -312,6 +338,89 @@ class OwnerActionReconciler {
     });
   }
 
+  /// The local purchase an owner action is about; null when a newer request
+  /// replaced the one this action decided.
+  Future<Map<String, Object?>?> _localPurchase(
+    DatabaseExecutor executor,
+    PendingOwnerAction action,
+  ) async {
+    final rows = await executor.query(
+      'direct_purchases',
+      where: action.kind == PendingOwnerActions.voidPurchase
+          ? 'id = ?'
+          : 'void_request_id = ?',
+      whereArgs: [action.targetId],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  /// A restored backup has no outbox rows at all: put the purchase, and the
+  /// request the owner decided, back in the queue. An edited purchase is left
+  /// out, because its original lines are gone and the server would refuse it.
+  Future<void> _ensurePurchaseTarget(PendingOwnerAction action) async {
+    final purchase = await _localPurchase(db, action);
+    if (purchase == null) return;
+    final purchaseId = purchase['id'] as String;
+    final requestId = action.kind == PendingOwnerActions.voidPurchase
+        ? null
+        : action.targetId;
+    final known = await db.query(
+      'sync_outbox',
+      columns: const ['id'],
+      where: 'entity_id IN (?, ?)',
+      whereArgs: [purchaseId, requestId ?? purchaseId],
+      limit: 1,
+    );
+    if (known.isNotEmpty ||
+        await _assess(action) != Verdict.waitingForTarget) {
+      return;
+    }
+    await db.transaction((txn) async {
+      if (((purchase['edit_count'] as num?)?.toInt() ?? 0) == 0) {
+        await SqfliteDirectPurchaseRepository.enqueueAggregate(txn, purchaseId);
+      }
+      if (requestId != null) {
+        await SqfliteDirectPurchaseRepository.enqueueVoidRequest(txn, purchase);
+      }
+    });
+  }
+
+  Future<Verdict> _assessPurchase(PendingOwnerAction action) async {
+    final local = await _localPurchase(db, action);
+    if (local == null) {
+      return action.kind == PendingOwnerActions.rejectPurchaseVoid
+          ? Verdict.confirmed
+          : Verdict.conflict;
+    }
+    final res = await api.call('get_direct_purchase', {'id': local['id']});
+    final cloud = res['purchase'];
+    if (cloud == null) return Verdict.waitingForTarget;
+    if (cloud is! Map) return Verdict.retryableFailure;
+    final rejecting = action.kind == PendingOwnerActions.rejectPurchaseVoid;
+    if (cloud['status'] == 'VOIDED') {
+      // Whoever voided it, the server wrote the same stock and pay rows.
+      return rejecting ? Verdict.conflict : Verdict.confirmed;
+    }
+    int edits(Object? v) => (v as num?)?.toInt() ?? 0;
+    final behind = edits(cloud['edit_count']) - edits(local['edit_count']);
+    if (!rejecting && behind != 0) {
+      // Behind: this device's edit is still in the queue. Ahead: another
+      // device changed the goods this void took back.
+      return behind < 0 ? Verdict.waitingForTarget : Verdict.conflict;
+    }
+    if (action.kind == PendingOwnerActions.voidPurchase) {
+      return Verdict.readyToExecute;
+    }
+    if (cloud['void_request_id'] != action.targetId) {
+      return Verdict.waitingForTarget;
+    }
+    if (cloud['void_status'] == 'REJECTED') {
+      return rejecting ? Verdict.confirmed : Verdict.conflict;
+    }
+    return Verdict.readyToExecute;
+  }
+
   /// Exact-id void-request lookup. `status` may be null to probe every
   /// decision state — exact-id queries bypass the list page limit, so this
   /// is reliable regardless of how many requests the shop has.
@@ -341,6 +450,9 @@ class OwnerActionReconciler {
   /// endpoints — never trusts local rows or payload claims.
   Future<Verdict> _assess(PendingOwnerAction action) async {
     try {
+      if (PendingOwnerActions.purchaseKinds.contains(action.kind)) {
+        return await _assessPurchase(action);
+      }
       if (action.kind == PendingOwnerActions.voidSale) {
         final res = await api.call('search_sales', {
           'sale_id': action.targetId,

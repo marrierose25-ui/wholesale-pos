@@ -256,12 +256,16 @@ SELECT pg_temp.stage(
     'deleted_at', (now() + interval '2 hours')::text)),
   pg_temp.grant('owner'));
 SELECT pg_temp.apply();
-SELECT pg_temp.expect_true('3.3b owner cannot delete a debtor',
-  pg_temp.verdict('pos_customer', 'cg-debtor') LIKE 'REJECTED:%'
+-- Round 6: C5 — a loan no longer blocks deletion; only an open faktur does.
+SELECT pg_temp.expect_true('3.3b owner may delete a debtor with no open faktur',
+  pg_temp.verdict('pos_customer', 'cg-debtor') = 'APPLIED:'
   AND (SELECT deleted_at FROM public.pos_customers
         WHERE customer_id = '66666666-6666-6666-6666-666666666666'
-          AND id = 'cg-debtor') IS NULL,
+          AND id = 'cg-debtor') IS NOT NULL,
   pg_temp.verdict('pos_customer', 'cg-debtor'));
+-- Keep the fixture live for the repayment checks below.
+UPDATE public.pos_customers SET deleted_at = NULL
+ WHERE customer_id = '66666666-6666-6666-6666-666666666666' AND id = 'cg-debtor';
 
 -- 3.3c: the owner may tombstone a settled customer.
 SELECT pg_temp.stage(

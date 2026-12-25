@@ -265,6 +265,46 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('InventoryScreen', () {
+    testWidgets('per-store stock includes the unit breakdown', (tester) async {
+      final now = DateTime(2026);
+      final product = Product(
+        id: 'oil',
+        name: 'Oil',
+        code: '',
+        unit: 'carton',
+        packUnits: const [
+          ProductPackUnit(unit: 'piece', factorMilliunits: 12000),
+        ],
+        sellingPriceMinorUnits: 100,
+        boughtPriceMinorUnits: 60,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final repo = FakeInventoryRepository()
+        ..stores.addAll([_store('s1', 'Main'), _store('s2', 'Branch')])
+        ..items.add(
+          InventoryItem(
+            product: product,
+            stocks: [
+              StoreStock(
+                storeId: 's1',
+                storeName: 'Main',
+                onHandMilliunits: 240000,
+                reorderMilliunits: 0,
+              ),
+              StoreStock(
+                storeId: 's2',
+                storeName: 'Branch',
+                onHandMilliunits: 12000,
+                reorderMilliunits: 0,
+              ),
+            ],
+          ),
+        );
+      await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Main 20 carton'), findsWidgets);
+    });
     testWidgets('empty state with no stores offers store creation path', (
       tester,
     ) async {
@@ -295,7 +335,7 @@ void main() {
       expect(find.text('Salt'), findsOneWidget);
       // Spec card: qty + unit and green list price.
       expect(find.text('8 Kg'), findsOneWidget);
-      expect(find.textContaining('120.00'), findsNWidgets(3));
+      expect(find.textContaining('120'), findsNWidgets(3));
       // Green / red status dots (risk-first indicators).
       final colors = <Color>{};
       for (final c in tester.widgetList<Container>(find.byType(Container))) {
@@ -326,10 +366,9 @@ void main() {
       final storeSelect = tester.widget<KitSelect<String>>(
         find.byType(KitSelect<String>),
       );
-      expect(
-        [for (final o in storeSelect.options) o.label],
-        containsAll(['Main', 'Branch']),
-      );
+      expect([
+        for (final o in storeSelect.options) o.label,
+      ], containsAll(['Main', 'Branch']));
       storeSelect.onChanged?.call('s2');
       await tester.pumpAndSettle();
       // Filtered view still renders the shared item (fake returns it for
@@ -376,7 +415,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('1'), findsOneWidget);
       expect(find.text('200 Kg'), findsOneWidget);
-      expect(find.text('SKU-000123'), findsOneWidget);
+      expect(find.text('SKU-000123 · Others'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -412,8 +451,7 @@ void main() {
     });
 
     testWidgets('overflow menu opens StoresScreen', (tester) async {
-      final repo = FakeInventoryRepository()
-        ..stores.add(_store('s1', 'Main'));
+      final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
@@ -483,9 +521,7 @@ void main() {
       FakeInventoryRepository repo,
     ) async {
       await tester.pumpWidget(
-        _wrap(
-          InventoryScreen(repository: repo, currentUser: _ownerUser()),
-        ),
+        _wrap(InventoryScreen(repository: repo, currentUser: _ownerUser())),
       );
       await tester.pumpAndSettle();
       // The top-bar "+ New item" pill opens the two-step wizard.
@@ -494,6 +530,46 @@ void main() {
       expect(find.text('Inventory Item'), findsOneWidget);
     }
 
+    for (final name in ['others', 'OTHERS']) {
+      testWidgets('category $name is saved as Others', (tester) async {
+        final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
+        await openWizard(tester, repo);
+        await _fillWizard(tester, repo);
+        final category = find.byWidgetPredicate((w) =>
+          w is TextField && w.decoration?.hintText == 'Leave empty for Others');
+        await tester.ensureVisible(category);
+        await tester.enterText(category, name);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Finish'));
+        await tester.tap(find.text('Finish'));
+        await tester.pumpAndSettle();
+        expect(repo.lastCreatedProduct?.category, 'Others');
+      });
+    }
+
+    testWidgets('deleting a category preserves workers price', (tester) async {
+      final product = _product('Sugar').copyWith(
+        category: 'Grains', workersPriceMinorUnits: 3000,
+      );
+      final repo = FakeInventoryRepository()
+        ..stores.add(_store('s1', 'Main'))
+        ..items.add(InventoryItem(product: product, stocks: const []));
+      final products = _RecordingProductRepository();
+      await tester.pumpWidget(_wrap(InventoryScreen(repository: repo,
+        productRepository: products, currentUser: _ownerUser())));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(MoreMenu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Manage categories'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(CupertinoIcons.trash));
+      await tester.pumpAndSettle();
+      expect(find.text('Products in this category move to "Others". Products and stock history are preserved.'), findsOneWidget);
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(products.updates.single.product.category, 'Others');
+      expect(products.updates.single.product.workersPriceMinorUnits, 3000);
+    });
     testWidgets('step 1 requires name before advancing', (tester) async {
       final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
       await openWizard(tester, repo);
@@ -564,20 +640,22 @@ void main() {
       },
     );
 
-    testWidgets('successful Finish closes only the wizard and keeps Inventory', (
-      tester,
-    ) async {
-      final repo = FakeInventoryRepository()..stores.add(_store('s1', 'Main'));
-      await openWizard(tester, repo);
-      await _fillWizard(tester, repo);
-      await tester.tap(find.text('Finish'));
-      await tester.pumpAndSettle();
+    testWidgets(
+      'successful Finish closes only the wizard and keeps Inventory',
+      (tester) async {
+        final repo = FakeInventoryRepository()
+          ..stores.add(_store('s1', 'Main'));
+        await openWizard(tester, repo);
+        await _fillWizard(tester, repo);
+        await tester.tap(find.text('Finish'));
+        await tester.pumpAndSettle();
 
-      expect(repo.createCalls, 1);
-      expect(find.byType(InventoryScreen), findsOneWidget);
-      expect(find.text('Inventory'), findsOneWidget);
-      expect(find.text('Berbere'), findsOneWidget);
-    });
+        expect(repo.createCalls, 1);
+        expect(find.byType(InventoryScreen), findsOneWidget);
+        expect(find.text('Inventory'), findsOneWidget);
+        expect(find.text('Berbere'), findsOneWidget);
+      },
+    );
 
     testWidgets('pack units entered on step 1 reach the created product', (
       tester,
@@ -592,10 +670,10 @@ void main() {
       await tester.tap(find.text('Add smaller unit'));
       await tester.pumpAndSettle();
       var fields = find.byType(TextField);
-      // Step 1 fields: name, unit, bought, selling, workers, then the pack
+      // Step 1 fields: name, unit, bought, selling, discount, workers, then the pack
       // rows (unit name + factor).
-      await tester.enterText(fields.at(5), 'Grams');
-      await tester.enterText(fields.at(6), '1000');
+      await tester.enterText(fields.at(6), 'Grams');
+      await tester.enterText(fields.at(7), '1000');
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Next'));
       await tester.pumpAndSettle();

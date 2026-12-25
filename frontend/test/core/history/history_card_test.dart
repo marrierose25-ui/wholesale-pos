@@ -39,8 +39,8 @@ void main() {
     );
     // Card padding is 14 and its border 1.
     final edge = tester.getTopRight(find.byType(HistoryCard)).dx - 15;
-    expect(tester.getTopRight(find.text('456.00 Br')).dx, closeTo(edge, 1));
-    expect(tester.getTopRight(find.text('123.00 Br')).dx, closeTo(edge, 1));
+    expect(tester.getTopRight(find.text('456 Br')).dx, closeTo(edge, 1));
+    expect(tester.getTopRight(find.text('123 Br')).dx, closeTo(edge, 1));
     expect(
       tester.getTopRight(find.text('2 kg')).dx,
       closeTo(edge - 96 - 14, 1),

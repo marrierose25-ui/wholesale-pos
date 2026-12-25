@@ -128,6 +128,9 @@ Future<MonthlyReportModel> loadMonthlyReport({
             creditMinor += sale.totalMinorUnits;
         }
       }
+      cashMinor -= sale.refundedBy('CASH');
+      bankMinor -= sale.refundedBy('BANK');
+      creditMinor -= sale.refundedBy('LOAN');
     }
   } catch (_) {
     // A failed sales read leaves the split at zero.
@@ -149,6 +152,7 @@ Future<MonthlyReportModel> loadMonthlyReport({
         if (page.isEmpty) break;
         offset += page.length;
         for (final purchase in page) {
+          if (purchase.isVoided) continue;
           final at = purchase.purchasedAt;
           if (at.isBefore(monthStart) || !at.isBefore(nextMonthStart)) {
             continue;
@@ -241,32 +245,6 @@ Future<MonthlyReportModel> loadMonthlyReport({
     }
   }
 
-  // Credit: outstanding now and the customers who owe.
-  var creditOutstanding = 0;
-  final customersOwing = <MonthlyCustomerRow>[];
-  if (credit != null) {
-    try {
-      final credits = await credit.listCustomerCredits();
-      final owing = [
-        for (final c in credits)
-          if (c.outstandingMinorUnits > 0) c,
-      ]..sort((a, b) => b.outstandingMinorUnits.compareTo(a.outstandingMinorUnits));
-      for (final c in owing) {
-        creditOutstanding += c.outstandingMinorUnits;
-        customersOwing.add(
-          MonthlyCustomerRow(
-            customer: c.customer.name,
-            number: c.customer.numberLabel,
-            phone: c.customer.phone ?? '—',
-            outstanding: MoneyUtils.formatBr(c.outstandingMinorUnits),
-          ),
-        );
-      }
-    } catch (_) {
-      customersOwing.clear();
-    }
-  }
-
   // Bulk orders for the month.
   var bulkOrderCount = 0;
   var bulkItemsTotal = 0;
@@ -341,11 +319,11 @@ Future<MonthlyReportModel> loadMonthlyReport({
       bankMinor: bankMinor,
       creditMinor: creditMinor,
       grossProfitMinor: profit?.grossProfitMinor,
+      giveawayCostMinor: profit?.giveawayCostMinor ?? 0,
       stockLossMinor: profit?.stockLossMinor ?? 0,
       netProfitMinor: profit?.netProfitMinor,
       marginBasisPoints: profit?.marginBasisPoints,
       purchasesTotalMinorUnits: purchasesTotal,
-      creditOutstandingMinorUnits: creditOutstanding,
       bulkOrdersCount: bulkOrderCount,
       bulkOrdersItemsTotalMinorUnits: bulkItemsTotal,
       bulkOrdersWorkersPaidMinorUnits: bulkWorkersPaid,
@@ -372,7 +350,6 @@ Future<MonthlyReportModel> loadMonthlyReport({
           loss: MoneyUtils.formatBr(loss.lossMinor),
         ),
     ],
-    customersOwing: customersOwing,
     bulkOrders: bulkRows,
     shifts: shiftRows,
   );

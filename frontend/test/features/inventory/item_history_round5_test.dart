@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:wholesale_pos_app/core/history/history.dart';
+import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/features/inventory/item_detail_screen.dart';
 
@@ -74,19 +74,31 @@ void main() {
       await move('buy', 'PURCHASE_RECEIPT', 30, day);
       await move('out', 'ADJUSTMENT_OUT', 10, noon);
       await openHistory(tester);
-      expect(find.byType(HistoryDayCard), findsNWidgets(2));
+      // Round 6: the ledger is one table.
+      expect(find.byType(LinesTable), findsOneWidget);
       expect(find.text('−10 piece'), findsOneWidget);
-      expect(find.text('110 piece'), findsOneWidget); // before
+      expect(find.text('110 piece'), findsNWidgets(2)); // Round 6: adjacent balances
       expect(find.text('100 piece'), findsOneWidget); // after
 
       await tester.tap(find.text('All').first);
       await frames(tester);
       await tester.tap(find.text('Purchases').last);
       await frames(tester);
-      expect(find.byType(HistoryDayCard), findsOneWidget);
+      expect(find.byType(LinesTable), findsOneWidget);
       expect(find.text('80 piece'), findsOneWidget); // before
       expect(find.text('+30 piece'), findsOneWidget);
       expect(find.text('110 piece'), findsOneWidget); // after
+    });
+  });
+
+  testWidgets('Round 6 sold items fit a phone', (tester) async {
+    await tester.runAsync(() async {
+      await move('buy', 'PURCHASE_RECEIPT', 30, noon);
+      await openHistory(tester);
+      tester.view.physicalSize = const Size(400, 844);
+      await frames(tester);
+      expect(find.textContaining('+30 piece'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -104,14 +116,13 @@ void main() {
         );
       }
       await openHistory(tester);
-      expect(find.text('90 entries'), findsOneWidget);
-      expect(find.byType(HistoryDayCard), findsOneWidget);
+      expect(find.text('+1 piece'), findsNWidgets(90));
+      expect(find.byType(LinesTable), findsOneWidget);
       final older = find.text('Show older days');
       await tester.ensureVisible(older);
       await tester.tap(older, warnIfMissed: false); // scrolling may load it
       await frames(tester);
-      expect(find.text('90 entries'), findsOneWidget);
-      expect(find.text('30 entries'), findsOneWidget);
+      expect(find.text('+1 piece'), findsNWidgets(120));
       expect(older, findsNothing);
     });
   });

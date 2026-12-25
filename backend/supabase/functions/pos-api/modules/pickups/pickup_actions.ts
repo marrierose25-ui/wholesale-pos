@@ -221,7 +221,7 @@ export async function recordPickup(db: any, ctx: Ctx, body: any) {
   const saleId = str(body?.sale_id);
   const rows = lines(body);
   if (!saleId || rows.length === 0) {
-    return json({ ok: false, error: "Incomplete pickup." }, 400);
+    return json({ ok: false, error: "Nothing to hand over." }, 400);
   }
   const { data, error } = await db.rpc("pos_record_pickup", {
     p_customer: ctx.customerId,

@@ -119,7 +119,7 @@ export const PULL_TABLES: Record<
   products: {
     from: "pos_products",
     select:
-      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, bought_price_minor_units, workers_price_minor_units, avg_cost_mm, is_active, created_at, updated_at, received_at",
+      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, discount_price_minor_units, bought_price_minor_units, workers_price_minor_units, avg_cost_mm, is_active, created_at, updated_at, received_at",
   },
   // Inventory foundation: stores and per-store stock. Both are mutable
   // master data, read straight through like the picklist tables.
@@ -218,7 +218,6 @@ export const PULL_TABLES: Record<
   // Round 4 I1: the owner's bulk-order customer list and fixed prices pull
   // as plain rows like pos_customers.
   bulk_customers: { from: "bulk_customers", select: "*" },
-  bulk_customer_prices: { from: "bulk_customer_prices", select: "*" },
   faktur_cities: { from: "faktur_cities", select: "*" },
 };
 const TABLES = Object.keys(PULL_TABLES);
@@ -238,12 +237,12 @@ const ENTITY_ALIAS: Record<string, string> = {
   sale_payment_changes: "sale_edit",
   purchase_edit: "purchase_edit",
   purchase_revisions: "purchase_edit",
+  purchase_void_request: "purchase_void_request",
   workers_pay_entry: "workers_pay_entry",
   workers_pay_entries: "workers_pay_entry",
   bulk_customers: "bulk_customer",
   bulk_customer: "bulk_customer",
   bulkCustomer: "bulk_customer",
-  bulk_customer_prices: "bulk_customer_price",
   bulk_customer_price: "bulk_customer_price",
   bulkCustomerPrices: "bulk_customer_price",
   faktur_cities: "faktur_city",

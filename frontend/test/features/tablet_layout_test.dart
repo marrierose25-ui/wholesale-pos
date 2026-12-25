@@ -46,14 +46,14 @@ void main() {
     permissions: const [],
   );
 
-  Widget shell() => MainLayout(
+  Widget shell({User? user}) => MainLayout(
     db: db,
     productRepository: SqfliteProductRepository(db),
     saleRepository: SqfliteSaleRepository(db),
     userRepository: SqfliteUserRepository(db),
     shiftRepository: SqfliteShiftRepository(db),
     deviceId: 'test-device',
-    currentUser: staff,
+    currentUser: user ?? staff,
     onLogout: () {},
     isDarkMode: true,
     onToggleTheme: () {},
@@ -104,5 +104,52 @@ void main() {
     // Companion guard: proves the breakpoint is width-driven, not always-wide.
     await pumpAt(tester, const Size(390, 844));
     expect(find.byIcon(CupertinoIcons.line_horizontal_3), findsOneWidget);
+  });
+
+  testWidgets('phone drawer supports a warehouse badge', (tester) async {
+    final now = DateTime.now().toIso8601String();
+    await tester.runAsync(() async {
+      for (var i = 0; i < 3; i++) {
+        await db.insert('picklists', {
+          'id': 'pick-$i',
+          'customer_name': 'Customer',
+          'status': 'PENDING',
+          'created_by': staff.id,
+          'created_at': now,
+          'updated_at': now,
+        });
+      }
+    });
+    final warehouseUser = User(
+      id: staff.id,
+      username: 'staff',
+      passwordHash: 'x',
+      salt: 'y',
+      role: 'CASHIER',
+      permissions: const ['warehouse'],
+    );
+    tester.view.physicalSize = const Size(400, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(MaterialApp(home: shell(user: warehouseUser)));
+      for (var i = 0; i < 8; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+      }
+      await tester.tap(find.byIcon(CupertinoIcons.line_horizontal_3));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    });
+    expect(find.text('Warehouse'), findsWidgets);
+    expect(find.text('3'), findsWidgets);
+    final badge = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_NavBadge').last;
+    final number = find.descendant(of: badge, matching: find.text('3'));
+    final center = tester.getCenter(badge);
+    final textCenter = tester.getCenter(number);
+    expect((center.dx - textCenter.dx).abs(), lessThanOrEqualTo(1.5));
+    expect((center.dy - textCenter.dy).abs(), lessThanOrEqualTo(1.5));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

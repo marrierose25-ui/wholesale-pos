@@ -1030,7 +1030,7 @@ void main() {
     );
 
     test(
-      'pulls pos_customers, sale_payments and credit_repayments in order',
+      'pulls customers and sale payments in dependency order',
       () async {
         final backend = PagingBackend({
           'users': [cloudUser(id: 'user-1')],
@@ -1077,18 +1077,7 @@ void main() {
               'created_at': '2026-12-01T00:00:00+00:00',
             },
           ],
-          'credit_repayments': [
-            {
-              'id': 'cr-1',
-              'customer_id': 'cp-1',
-              'cash_minor_units': 1000,
-              'bank_minor_units': 500,
-              'note': null,
-              'shift_id': 'shift-1',
-              'created_by': 'user-1',
-              'created_at': '2026-12-01T00:00:00+00:00',
-            },
-          ],
+
         });
         final puller = CloudSyncPuller(backend: backend, db: db);
 
@@ -1101,19 +1090,16 @@ void main() {
         int idx(String table) => order.indexOf(table);
         expect(idx('pos_customers'), lessThan(idx('sales')));
         expect(idx('sale_payments'), greaterThan(idx('sale_items')));
-        expect(idx('credit_repayments'), greaterThan(idx('cash_movements')));
 
         // All three landed locally.
         // Round 5 B1: plus the seeded Berari row.
         expect(
-          await db.query('pos_customers', where: "id <> 'walk-in'"),
+          await db.query('pos_customers', where: "id NOT IN ('walk-in', 'giveaway')"),
           hasLength(1),
         );
         expect(await db.query('sale_payments'), hasLength(3));
-        expect(await db.query('credit_repayments'), hasLength(1));
 
-        // The mixed sale's tenders and the repayment split correctly in the
-        // shift summary: cash 200+1000, bank 300+500, loan never collected.
+        // Loan counts as a sale and never as drawer money.
         final shiftRow = (await db.query(
           'shifts',
           where: 'id = ?',
@@ -1122,8 +1108,8 @@ void main() {
         final summary = await SqfliteShiftRepository(db).getShiftSummary(
           Shift.fromMap(shiftRow),
         );
-        expect(summary['cash_sales'], 1200);
-        expect(summary['bank_sales'], 800);
+        expect(summary['cash_sales'], 200);
+        expect(summary['bank_sales'], 300);
         expect(summary['voids'], 0);
       },
     );

@@ -86,15 +86,17 @@ class _FakePickups implements PickupRepository {
       history;
 }
 
-User _user({String role = 'OWNER'}) => User(
+User _user({String role = 'OWNER', List<String> permissions = const []}) => User(
   id: 'u1',
   username: role == 'OWNER' ? 'owner' : 'cashier',
   passwordHash: 'x',
   salt: 'y',
   role: role,
+  permissions: permissions,
 );
 
-WaitingPickupOrder _order() => WaitingPickupOrder(
+WaitingPickupOrder _order({int loanMinorUnits = 0, int loanAvailableMinorUnits = 0}) =>
+    WaitingPickupOrder(
   saleId: 'sale-1',
   receiptNumber: 'R-1',
   customerName: 'Abebe Kebede',
@@ -102,6 +104,8 @@ WaitingPickupOrder _order() => WaitingPickupOrder(
   customerPhone: '0911-223344',
   saleDate: DateTime(2026, 11, 10),
   waitingItemCount: 1,
+  loanMinorUnits: loanMinorUnits,
+  loanAvailableMinorUnits: loanAvailableMinorUnits,
   lines: const [
     WaitingPickupLine(
       saleItemId: 'item-1',
@@ -194,11 +198,11 @@ void main() {
     expect(find.textContaining('Collected 2'), findsOneWidget);
     expect(find.textContaining('Waiting here 8'), findsOneWidget);
     expect(find.text('Hand over'), findsOneWidget);
-    expect(find.text('Nothing collected yet'), findsOneWidget);
+    expect(find.text('Nothing collected yet'), findsNothing);
 
     await _openMenu(tester);
     expect(find.text('Send to warehouse…'), findsOneWidget);
-    expect(find.text('Cancel remainder…'), findsOneWidget);
+    expect(find.text('Refund what remains'), findsOneWidget);
     expect(find.text('Swap item…'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -229,13 +233,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('cashier sees no owner-only cancel or swap', (tester) async {
+  testWidgets('cashier sees refund what remains but no swap', (tester) async {
     final repo = _FakePickups()..orders = [_order()];
     await _pump(
       tester,
       PickupsScreen(
         repository: repo,
-        currentUser: _user(role: 'CASHIER'),
+        currentUser: _user(role: 'CASHIER', permissions: const ['pickups']), // Round 6: D5
       ),
       const Size(390, 1400),
     );
@@ -244,13 +248,13 @@ void main() {
     expect(find.text('Hand over'), findsOneWidget);
     await _openMenu(tester);
     expect(find.text('Send to warehouse…'), findsOneWidget);
-    expect(find.text('Cancel remainder…'), findsNothing);
+    expect(find.text('Refund what remains'), findsOneWidget); // Round 6: D5
     expect(find.text('Swap item…'), findsNothing);
     expect(find.text('Refund from'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('cancel dialog shows the refund and posts CASH by default', (
+  testWidgets('refund dialog shows the refund and posts CASH by default', (
     tester,
   ) async {
     final repo = _FakePickups()..orders = [_order()];
@@ -261,13 +265,14 @@ void main() {
     );
     await _openDetail(tester);
     await _openMenu(tester);
-    await tester.tap(find.text('Cancel remainder…'));
+    await tester.tap(find.text('Refund what remains')); // Round 6: D5
     await tester.pumpAndSettle();
 
     // Waiting 8000 of 10000 ordered on a 20000 revenue line -> share 16000
     // minor units, shown in the dialog before anything is written.
-    expect(find.text('Cancel remainder'), findsOneWidget);
-    expect(find.text('160.00'), findsOneWidget);
+    expect(find.text('Refund ቀሪ እቃ'), findsOneWidget); // Round 6: D5
+    expect(find.text('Refund'), findsWidgets);
+    expect(find.text('160'), findsOneWidget);
     expect(find.text('Cash'), findsWidgets);
 
     await tester.tap(find.byKey(const Key('pickup_dialog_confirm')));
@@ -275,6 +280,78 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(repo.lastCancel, {'item-1': 8000});
+    expect(repo.lastRefundMethod, 'CASH');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('refund dialog offers Off the loan and pre-picks it when it fits', (
+    tester,
+  ) async {
+    final repo = _FakePickups()
+      ..orders = [_order(loanMinorUnits: 20000, loanAvailableMinorUnits: 20000)];
+    await _pump(
+      tester,
+      PickupsScreen(repository: repo, currentUser: _user()),
+      const Size(390, 1400),
+    );
+    await _openDetail(tester);
+    await _openMenu(tester);
+    await tester.tap(find.text('Refund what remains')); // Round 6: D5
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cash'), findsWidgets);
+    expect(find.text('Bank'), findsOneWidget);
+    expect(find.text('Off the loan'), findsOneWidget);
+    expect(find.textContaining('This sale has a loan of 200'), findsOneWidget);
+    expect(find.textContaining('No money goes back.'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('pickup_dialog_confirm')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(repo.lastCancel, {'item-1': 8000});
+    expect(repo.lastRefundMethod, 'LOAN');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('refund dialog hides Off the loan without a loan', (tester) async {
+    final repo = _FakePickups()..orders = [_order()];
+    await _pump(
+      tester,
+      PickupsScreen(repository: repo, currentUser: _user()),
+      const Size(390, 1400),
+    );
+    await _openDetail(tester);
+    await _openMenu(tester);
+    await tester.tap(find.text('Refund what remains')); // Round 6: D5
+    await tester.pumpAndSettle();
+
+    expect(find.text('Off the loan'), findsNothing);
+    await tester.tap(find.byKey(const Key('pickup_dialog_confirm')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(repo.lastRefundMethod, 'CASH');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('refund dialog keeps Cash when the refund is above loan headroom', (
+    tester,
+  ) async {
+    final repo = _FakePickups()
+      ..orders = [_order(loanMinorUnits: 20000, loanAvailableMinorUnits: 10000)];
+    await _pump(
+      tester,
+      PickupsScreen(repository: repo, currentUser: _user()),
+      const Size(390, 1400),
+    );
+    await _openDetail(tester);
+    await _openMenu(tester);
+    await tester.tap(find.text('Refund what remains')); // Round 6: D5
+    await tester.pumpAndSettle();
+
+    expect(find.text('Off the loan'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('pickup_dialog_confirm')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(repo.lastRefundMethod, 'CASH');
     expect(tester.takeException(), isNull);
   });
@@ -378,12 +455,12 @@ void main() {
       const Size(390, 1400),
     );
 
-    expect(find.text('Normal'), findsOneWidget); // Round 5: F1
+    expect(find.text('Orders'), findsOneWidget); // Round 5: F1
     // Round 5 F-fix1: no faktur repository here, so no Faktur pill.
     expect(find.text('Faktur'), findsNothing);
     expect(find.text('Selam Trading'), findsNothing);
 
-    await tester.tap(find.byTooltip('Pickup options')); // Round 5: F1
+    await tester.tap(find.byTooltip('ቀሪ እቃ options')); // Round 5: F1
     await tester.pumpAndSettle();
     await tester.tap(find.text('History')); // Round 5: F1
     await tester.pumpAndSettle();
@@ -424,12 +501,12 @@ void main() {
       PickupsScreen(repository: repo, currentUser: _user()),
       const Size(390, 800),
     );
-    await tester.tap(find.byTooltip('Pickup options')); // Round 5: F1
+    await tester.tap(find.byTooltip('ቀሪ እቃ options')); // Round 5: F1
     await tester.pumpAndSettle();
     await tester.tap(find.text('History')); // Round 5: F1
     await tester.pumpAndSettle();
     expect(
-      find.text('No pickups in this period'),
+      find.text('No ቀሪ እቃ in this period'),
       findsOneWidget,
     ); // Round 5: F1
     expect(tester.takeException(), isNull);

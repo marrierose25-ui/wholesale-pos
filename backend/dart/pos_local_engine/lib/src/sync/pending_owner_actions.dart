@@ -14,7 +14,8 @@ import 'package:sqflite/sqflite.dart';
 /// transition. The record is what survives an app restart; without it the
 /// local void would be invisible to the cloud forever.
 class PendingOwnerAction {
-  /// `void_sale` | `approve_void` | `reject_void` — the pos-api action names.
+  /// `void_sale` | `approve_void` | `reject_void` | the three purchase-void
+  /// kinds — the pos-api action names.
   final String kind;
 
   /// The sale id (void_sale) or void-request id (approve/reject void).
@@ -51,6 +52,7 @@ class PendingOwnerAction {
     PendingOwnerActions.voidSale,
     PendingOwnerActions.approveVoid,
     PendingOwnerActions.rejectVoid,
+    ...PendingOwnerActions.purchaseKinds,
   };
 
   static PendingOwnerAction? fromJson(Map<String, dynamic> json) {
@@ -116,6 +118,17 @@ class PendingOwnerActions {
   static const String voidSale = 'void_sale';
   static const String approveVoid = 'approve_void';
   static const String rejectVoid = 'reject_void';
+
+  /// Round 6 M13. Target: the purchase id for [voidPurchase], the void
+  /// request id for the two decisions.
+  static const String voidPurchase = 'void_purchase';
+  static const String approvePurchaseVoid = 'approve_purchase_void';
+  static const String rejectPurchaseVoid = 'reject_purchase_void';
+  static const Set<String> purchaseKinds = {
+    voidPurchase,
+    approvePurchaseVoid,
+    rejectPurchaseVoid,
+  };
 
   /// The undecodable raw record, or null when the store is healthy/empty.
   /// Read-only: callers must not write it back.

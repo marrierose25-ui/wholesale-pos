@@ -143,6 +143,13 @@ class ActorGrantStore {
     }
 
     String? single(String objectKey, String field) => read(objectKey, field);
+    if (const {SyncEntities.bulkOrder, SyncEntities.bulkOrderTake, SyncEntities.bulkOrderPayment,
+      SyncEntities.bulkOrderReserve, SyncEntities.salePickup}.contains(entry.entityType)) {
+      final id = payload['actor_id'];
+      if (id is String && id.isNotEmpty) return {id};
+      final key = SyncEntities.payloadKeys[entry.entityType];
+      return {if (key != null) read(key, 'created_by')}.nonNulls.toSet();
+    }
 
     switch (entry.entityType) {
       case SyncEntities.sale:
@@ -153,6 +160,10 @@ class ActorGrantStore {
         return {single('cash_movement', 'user_id')}.nonNulls.toSet();
       case SyncEntities.voidRequest:
         return {single('void_request', 'requested_by')}.nonNulls.toSet();
+      case SyncEntities.purchaseVoidRequest:
+        return {
+          single('purchase_void_request', 'requested_by'),
+        }.nonNulls.toSet();
       case SyncEntities.picklist:
         return {single('picklist', 'created_by')}.nonNulls.toSet();
       // `user` is deliberately absent: the payload id is the ACCOUNT being
@@ -182,6 +193,13 @@ class ActorGrantStore {
       return null;
     }
 
+    if (const {SyncEntities.bulkOrder, SyncEntities.bulkOrderTake, SyncEntities.bulkOrderPayment,
+      SyncEntities.bulkOrderReserve, SyncEntities.salePickup}.contains(entry.entityType)) {
+      final id = payload['actor_id'];
+      if (id is String && id.isNotEmpty) return id;
+      final key = SyncEntities.payloadKeys[entry.entityType];
+      return key == null ? null : read(key, 'created_by');
+    }
     switch (entry.entityType) {
       case SyncEntities.sale:
         return read('sale', 'cashier_id');
@@ -191,6 +209,8 @@ class ActorGrantStore {
         return read('cash_movement', 'user_id');
       case SyncEntities.voidRequest:
         return read('void_request', 'requested_by');
+      case SyncEntities.purchaseVoidRequest:
+        return read('purchase_void_request', 'requested_by');
       case SyncEntities.picklist:
         return read('picklist', 'created_by');
       // `user` is deliberately absent: the payload id is the ACCOUNT being

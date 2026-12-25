@@ -312,10 +312,10 @@ void main() {
     expect(find.text('Finished Order'), findsNothing);
     expect(find.textContaining('Br'), findsNothing);
     // History lives in the app-bar overflow menu now.
-    expect(find.text('History'), findsNothing);
+    expect(find.text('Warehouse history'), findsNothing);
     await tester.tap(find.byTooltip('Warehouse options'));
     await tester.pumpAndSettle();
-    expect(find.text('History'), findsOneWidget);
+    expect(find.text('Warehouse history'), findsOneWidget); // Round 6: D2
     expect(tester.takeException(), isNull);
   });
 
@@ -349,7 +349,7 @@ void main() {
     // History is opened with money on for a fill-only worker too.
     await tester.tap(find.byTooltip('Warehouse options'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('History'));
+    await tester.tap(find.text('Warehouse history')); // Round 6: D2
     await tester.pumpAndSettle();
       await tester.tap(find.text('This month')); // Round 5: G0
       await tester.pumpAndSettle();
@@ -456,14 +456,14 @@ void main() {
     // The customer card carries the list total.
       expect(find.textContaining('6 Nov'), findsOneWidget); // Round 5: G0
     // The source totals requested lines: 45.50 × (50 + 30).
-      expect(find.textContaining('3,640.00 Br'), findsWidgets); // Round 5: G0
+      expect(find.textContaining('3,640 Br'), findsWidgets); // Round 5: G0
       await tester.tap(find.textContaining('6 Nov')); // Round 5: G0
       await tester.pumpAndSettle();
 
     await tester.tap(find.text('Aymen'));
     await tester.pumpAndSettle();
     // The detail stays quantities-only even when history has money on.
-    expect(find.text('3,640.00 Br'), findsNothing);
+    expect(find.text('3,640 Br'), findsNothing);
     expect(find.textContaining('Br'), findsNothing);
     expect(tester.takeException(), isNull);
   });

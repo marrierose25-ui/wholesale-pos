@@ -57,38 +57,12 @@ void main() {
         ],
       );
 
-  test('previous balance, statement and cancelled older faktur', () {
-    // F-A 439,600 with 400,000 paid before F-B exists.
-    final faEarly = payment(faktur('FA', 439600, tA), 400000, tA.add(const Duration(minutes: 1)));
-    // F-B 937,600 created later.
-    final fb = faktur('FB', 937600, tB);
-    // Then 39,600 to F-A and 860,400 to F-B.
-    final fa = payment(faEarly, 39600, tPay);
-    final fbPaid = payment(fb, 860400, tPay);
 
-    final customerOrders = [fa, fbPaid];
-
-    expect(BulkOrderMath.previousBalance(fbPaid, customerOrders), 39600);
-    expect(BulkOrderMath.paidTowardPrevious(fbPaid, customerOrders), 39600);
-    expect(
-      BulkOrderMath.previousWithBalance(fbPaid, customerOrders).map((o) => o.id),
-      ['FA'],
-    );
-
-    final stmt = BulkOrderMath.statement(fbPaid, customerOrders);
-    expect(stmt.grand, 977200);
-    expect(stmt.paid, 900000);
-    expect(stmt.remaining, 77200);
-    expect(stmt.remaining, fbPaid.balance + fa.balance);
-
-    // A cancelled older faktur is ignored.
-    final cancelled = faktur('FC', 500000, tA.subtract(const Duration(days: 1)),
-        status: 'CANCELLED');
-    final withCancelled = [cancelled, fa, fbPaid];
-    expect(BulkOrderMath.previousBalance(fbPaid, withCancelled), 39600);
-    expect(
-      BulkOrderMath.previousWithBalance(fbPaid, withCancelled).map((o) => o.id),
-      ['FA'],
-    );
+  test('payments on another faktur do not change this balance', () {
+    final first = payment(faktur('FA', 439600, tA), 400000, tPay);
+    final second = payment(faktur('FB', 937600, tB), 860400, tPay);
+    expect(first.balance, 39600);
+    expect(second.balance, 77200);
+    expect(BulkOrderMath.totals(second).paid, 860400);
   });
 }

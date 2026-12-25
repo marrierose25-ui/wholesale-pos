@@ -31,7 +31,7 @@ class SqfliteWorkersPayRepository implements WorkersPayRepository {
   }
 
   @override
-  Future<List<WorkersPayEntry>> entries({DateTime? from, DateTime? to}) async {
+  Future<List<WorkersPayEntry>> entries({DateTime? from, DateTime? to, bool window = false}) async {
     final clauses = <String>[];
     final args = <Object?>[];
     if (from != null) {
@@ -50,7 +50,43 @@ class SqfliteWorkersPayRepository implements WorkersPayRepository {
       '$where ORDER BY ${localTimeSql('e.created_at')} DESC, e.rowid DESC',
       args,
     );
-    return [for (final row in rows) WorkersPayEntry.fromMap(row)];
+    final raw = [for (final row in rows) WorkersPayEntry.fromMap(row)];
+    final entries = window ? workersPayWindow(raw, await balance()) : raw;
+    Set<String> ids(Set<String> kinds) => {
+      for (final e in entries)
+        if (kinds.contains(e.kind) && e.sourceId != null) e.sourceId!,
+    };
+    Future<List<Map<String, Object?>>> selectIds(
+      String sql, Set<String> ids,
+    ) async {
+      final result = <Map<String, Object?>>[];
+      final all = ids.toList();
+      for (var i = 0; i < all.length; i += 100) {
+        final group = all.skip(i).take(100).toList();
+        result.addAll(await _db.rawQuery(
+          '$sql (${List.filled(group.length, '?').join(',')})', group,
+        ));
+      }
+      return result;
+    }
+    final revisions = await selectIds(
+      'SELECT id, purchase_id FROM purchase_revisions WHERE id IN',
+      ids({'PURCHASE_EDIT'}),
+    );
+    final lines = await selectIds(
+      'SELECT id, purchase_id, product_name, unit, quantity_milliunits, '
+      'workers_price_minor_units FROM direct_purchase_lines WHERE purchase_id IN',
+      {...ids({'PURCHASE'}), for (final r in revisions) r['purchase_id'] as String},
+    );
+    final takes = await selectIds(
+      'SELECT t.id, t.quantity_milliunits, l.product_name_snapshot, '
+      'l.unit_label, l.workers_price_minor_units, o.order_no FROM bulk_order_takes t '
+      'JOIN bulk_order_lines l ON l.id = t.line_id '
+      'JOIN bulk_orders o ON o.id = t.order_id WHERE t.id IN',
+      ids({'BULK_LOAD', 'BULK_RETURN'}),
+    );
+    return workersPayRows(entries,
+      purchaseLines: lines, revisions: revisions, takes: takes);
   }
 
   @override

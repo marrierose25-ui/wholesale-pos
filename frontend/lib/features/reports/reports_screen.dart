@@ -2,10 +2,10 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:printing/printing.dart';
 import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 
 import '../../core/auth/features.dart';
-import '../../core/credit/customer_balances.dart';
 import '../../core/printing/monthly_report_loader.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
@@ -70,7 +70,6 @@ enum _ReportTab {
   purchases,
   inventory,
   profit,
-  credit,
   expenses,
   bulkOrders,
   pickups,
@@ -86,14 +85,12 @@ String _tabLabel(_ReportTab tab) {
       return 'Inventory';
     case _ReportTab.profit:
       return 'Profit & loss';
-    case _ReportTab.credit:
-      return 'Credit';
     case _ReportTab.expenses:
       return 'Expenses';
     case _ReportTab.bulkOrders:
       return 'Faktur';
     case _ReportTab.pickups:
-      return 'Pickups';
+      return 'ቀሪ እቃ';
   }
 }
 
@@ -180,7 +177,6 @@ class ReportsScreenState extends State<ReportsScreen> {
     _ReportTab.purchases,
     _ReportTab.inventory,
     if (_canSeeCosts) _ReportTab.profit,
-    _ReportTab.credit,
     if (widget.shiftRepository != null) _ReportTab.expenses,
     if (widget.bulkOrders != null) _ReportTab.bulkOrders,
     if (widget.pickups != null) _ReportTab.pickups,
@@ -289,8 +285,6 @@ class ReportsScreenState extends State<ReportsScreen> {
         return _loadInventory(range);
       case _ReportTab.profit:
         return _loadProfit(range);
-      case _ReportTab.credit:
-        return _loadCredit(range);
       case _ReportTab.expenses:
         return _loadExpenses(range);
       case _ReportTab.bulkOrders:
@@ -344,6 +338,11 @@ class ReportsScreenState extends State<ReportsScreen> {
     return sale.paymentMethod == method ? sale.totalMinorUnits : 0;
   }
 
+  static int _tenderAfterRefunds(Sale sale, String method) {
+    final net = _tender(sale, method) - sale.refundedBy(method);
+    return net;
+  }
+
   /// By-day bars from a list of (day, amount) pairs.
   static List<DataBarPoint> _barsByDay(
     Iterable<(DateTime, int)> entries,
@@ -367,8 +366,8 @@ class ReportsScreenState extends State<ReportsScreen> {
           item.productId,
           () => _ProductAgg(item.productId, item.productNameSnapshot),
         );
-        agg.qty += item.stockQuantityMilliunits ?? 0;
-        agg.amount += item.lineTotalMinorUnits;
+        agg.qty += (item.stockQuantityMilliunits ?? 0) - item.cancelledQuantityMilliunits;
+        agg.amount += item.lineTotalMinorUnits - item.refundMinorUnits;
       }
     }
     return byProduct;
@@ -394,9 +393,18 @@ class ReportsScreenState extends State<ReportsScreen> {
     final direct = widget.directPurchases;
     if (direct != null) {
       try {
-        final purchases = await direct.getPurchases(limit: 200);
+        // Two time formats are stored, so text order is not time order: read
+        // every page and filter by the parsed time (as Purchased does).
+        final purchases = <DirectPurchase>[];
+        while (true) {
+          final page = await direct.getPurchases(offset: purchases.length);
+          purchases.addAll(page);
+          if (page.length < 200) break;
+        }
         for (final purchase in purchases) {
-          if (!range.contains(purchase.purchasedAt)) continue;
+          if (purchase.isVoided || !range.contains(purchase.purchasedAt)) {
+            continue;
+          }
           final purchaseLines = purchase.lines.isNotEmpty
               ? purchase.lines
               : await direct.getPurchaseLines(purchase.id);
@@ -480,31 +488,34 @@ class ReportsScreenState extends State<ReportsScreen> {
     final byProduct = <String, _ProductAgg>{};
     final byDay = <(DateTime, int)>[];
     for (final sale in sales) {
-      totalAmount += sale.totalMinorUnits;
-      cashTotal += _tender(sale, 'CASH');
-      bankTotal += _tender(sale, 'BANK');
-      loanTotal += _tender(sale, 'LOAN');
-      byDay.add((sale.createdAt, sale.totalMinorUnits));
+      totalAmount += sale.revenueAfterRefundsMinorUnits;
+      cashTotal += _tenderAfterRefunds(sale, 'CASH');
+      bankTotal += _tenderAfterRefunds(sale, 'BANK');
+      loanTotal += sale.loanAfterRefundsMinorUnits;
+      byDay.add((sale.createdAt, sale.revenueAfterRefundsMinorUnits));
       final customer = (sale.customerName ?? '').trim();
       if (customer.isNotEmpty) {
         customerTotals[customer] =
-            (customerTotals[customer] ?? 0) + sale.totalMinorUnits;
+            (customerTotals[customer] ?? 0) + sale.revenueAfterRefundsMinorUnits;
       }
       final cashier = (sale.cashierName ?? '').trim().isEmpty
           ? sale.cashierId
           : sale.cashierName!.trim();
       cashierTotals[cashier] =
-          (cashierTotals[cashier] ?? 0) + sale.totalMinorUnits;
+          (cashierTotals[cashier] ?? 0) + sale.revenueAfterRefundsMinorUnits;
       for (final item in sale.items) {
         final agg = byProduct.putIfAbsent(
           item.productId,
           () => _ProductAgg(item.productId, item.productNameSnapshot),
         );
-        agg.qty += item.stockQuantityMilliunits ?? 0;
-        agg.amount += item.lineTotalMinorUnits;
+        agg.qty += (item.stockQuantityMilliunits ?? 0) - item.cancelledQuantityMilliunits;
+        agg.amount += item.lineTotalMinorUnits - item.refundMinorUnits;
       }
     }
-    final prevTotal = prevSales.fold<int>(0, (s, x) => s + x.totalMinorUnits);
+    final prevTotal = prevSales.fold<int>(
+      0,
+      (s, x) => s + x.revenueAfterRefundsMinorUnits,
+    );
 
     String topCustomer = '—';
     var topTotal = -1;
@@ -832,7 +843,8 @@ class ReportsScreenState extends State<ReportsScreen> {
       ],
       chartTitle: 'Sales by day',
       bars: _barsByDay([
-        for (final sale in sales) (sale.createdAt, sale.totalMinorUnits),
+        for (final sale in sales)
+          (sale.createdAt, sale.revenueAfterRefundsMinorUnits),
       ]),
       rankedTitle: canCosts ? 'Stock value by store' : 'Units on hand by item',
       ranked: canCosts
@@ -982,6 +994,12 @@ class ReportsScreenState extends State<ReportsScreen> {
           tone: StatusTone.blue,
         ),
         _KpiSpec(
+          'G',
+          'Given away',
+          formatMoney(summary?.giveawayCostMinor ?? 0),
+          tone: StatusTone.blue,
+        ),
+        _KpiSpec(
           'L',
           'Stock loss',
           formatMoney(summary?.stockLossMinor ?? 0),
@@ -1037,126 +1055,6 @@ class ReportsScreenState extends State<ReportsScreen> {
           columns: const ['Qty', 'Loss'],
           rows: lossRows,
           emptyText: 'No stock losses in this period',
-        ),
-      ],
-    );
-  }
-
-  Future<_TabData> _loadCredit(DateRange range) async {
-    final credit = widget.credit;
-    List<CustomerCredit> credits = const [];
-    List<CreditRepayment> repayments = const [];
-    if (credit != null) {
-      try {
-        credits = await credit.listCustomerCredits();
-      } catch (_) {
-        credits = const [];
-      }
-      try {
-        repayments = await credit.listRepayments();
-      } catch (_) {
-        repayments = const [];
-      }
-    }
-    var totalOwed = 0;
-    var owingCount = 0;
-    final lastPayment = <String, DateTime>{};
-    for (final repayment in repayments) {
-      final previous = lastPayment[repayment.customerId];
-      if (previous == null || repayment.createdAt.isAfter(previous)) {
-        lastPayment[repayment.customerId] = repayment.createdAt;
-      }
-    }
-    final rows = <DataListRow>[];
-    for (final entry in credits) {
-      if (entry.outstandingMinorUnits > 0) {
-        totalOwed += entry.outstandingMinorUnits;
-        owingCount += 1;
-      }
-      final last = lastPayment[entry.customer.id];
-      rows.add(
-        DataListRow(
-          primary: entry.customer.name,
-          secondary: entry.customer.phone,
-          values: [
-            MoneyUtils.formatBr(entry.outstandingMinorUnits),
-            last == null ? '—' : _shortDate(last),
-          ],
-        ),
-      );
-    }
-    final debtors = credits.where((c) => c.outstandingMinorUnits > 0).toList()
-      ..sort((a, b) => b.outstandingMinorUnits.compareTo(a.outstandingMinorUnits));
-
-    // Loaned in period: LOAN tenders of completed sales in the range.
-    final sales = await _completedSales(range);
-    var loaned = 0;
-    final loanedByDay = <(DateTime, int)>[];
-    for (final sale in sales) {
-      final loan = _tender(sale, 'LOAN');
-      if (loan <= 0) continue;
-      loaned += loan;
-      loanedByDay.add((sale.createdAt, loan));
-    }
-    var repaid = 0;
-    for (final repayment in repayments) {
-      if (!range.contains(repayment.createdAt)) continue;
-      repaid += repayment.cashMinorUnits + repayment.bankMinorUnits;
-    }
-    final prevRange = _previousRange(range);
-    var prevLoaned = 0;
-    for (final sale in await _completedSales(prevRange)) {
-      prevLoaned += _tender(sale, 'LOAN');
-    }
-    var prevRepaid = 0;
-    for (final repayment in repayments) {
-      if (!prevRange.contains(repayment.createdAt)) continue;
-      prevRepaid += repayment.cashMinorUnits + repayment.bankMinorUnits;
-    }
-
-    return _TabData(
-      kpis: [
-        _KpiSpec(
-          'O',
-          'Owed now',
-          formatMoney(totalOwed),
-          caption: '$owingCount customer${owingCount == 1 ? '' : 's'} owing',
-          tone: StatusTone.amber,
-          valueColor: totalOwed > 0 ? AppDesign.amountAmber : null,
-        ),
-        _KpiSpec(
-          'L',
-          'Loaned in period',
-          formatMoney(loaned),
-          caption: _change(loaned, prevLoaned),
-          tone: StatusTone.blue,
-        ),
-        _KpiSpec(
-          'R',
-          'Repaid in period',
-          formatMoney(repaid),
-          caption: _change(repaid, prevRepaid),
-          tone: StatusTone.green,
-        ),
-      ],
-      chartTitle: 'Loaned by day',
-      bars: _barsByDay(loanedByDay),
-      rankedTitle: 'Top debtors',
-      ranked: [
-        for (final c in debtors.take(8))
-          (
-            c.customer.name,
-            MoneyUtils.formatBr(c.outstandingMinorUnits),
-            c.outstandingMinorUnits,
-          ),
-      ],
-      rankedEmpty: 'No customers owing',
-      sections: [
-        _SectionSpec(
-          title: 'By customer',
-          columns: const ['Owed', 'Last payment'],
-          rows: rows,
-          emptyText: 'No customers yet',
         ),
       ],
     );
@@ -1261,28 +1159,7 @@ class ReportsScreenState extends State<ReportsScreen> {
       from: range.start,
       to: range.end,
     );
-    final remaining = <String, int>{};
-    final credit = widget.credit;
-    if (credit != null) {
-      final balances = CustomerBalances(
-        credit: credit,
-        bulkOrders: widget.bulkOrders,
-        userId: widget.currentUser.id,
-      );
-      final ids = {
-        for (final r in report.rows)
-          if (r.order.isChecked && !r.order.isCancelled) r.order.customerId,
-      };
-      for (final id in ids) {
-        try {
-          remaining.addAll(await balances.remainingByDocument(id));
-        } catch (_) {
-          // Fall back to the report balance.
-        }
-      }
-    }
-    int rowBalance(BulkOrderReportRow r) =>
-        remaining[r.order.id] ?? r.balanceMinorUnits;
+    int rowBalance(BulkOrderReportRow r) => r.balanceMinorUnits;
     var unpaidBalance = 0;
     for (final r in report.rows) {
       final b = rowBalance(r);
@@ -1455,7 +1332,7 @@ class ReportsScreenState extends State<ReportsScreen> {
       ],
       sections: [
         _SectionSpec(
-          title: 'Waiting pickups',
+          title: 'ቀሪ እቃ',
           firstColumn: 'Customer',
           columns: const ['Item', 'Waiting', 'Since'],
           rows: rows,
@@ -1987,7 +1864,7 @@ class _PaymentBarCard extends StatelessWidget {
             children: [
               legend('Cash', cash, AppDesign.primary),
               legend('Bank', bank, AppDesign.blue),
-              legend('Credit', credit, AppDesign.amountAmber),
+              legend('Loan', credit, AppDesign.amountAmber),
             ],
           ),
         ],

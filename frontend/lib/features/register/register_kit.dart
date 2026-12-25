@@ -703,20 +703,6 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
     super.dispose();
   }
 
-  /// The window: entries newest-first, cut at the last moment the running
-  /// balance was 0 (walking backwards, the point where the accumulated
-  /// newer entries equal the current balance).
-  List<WorkersPayEntry> get _window {
-    final window = <WorkersPayEntry>[];
-    var acc = 0;
-    for (final e in widget.entries) {
-      window.add(e);
-      acc += e.amountMinorUnits;
-      if (acc == widget.balance) break;
-    }
-    return window;
-  }
-
   String signed(int v) =>
       v > 0 ? '+${formatMoney(v)}' : v < 0 ? '−${formatMoney(-v)}' : formatMoney(0);
 
@@ -725,6 +711,7 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
   );
 
   String what(WorkersPayEntry e) {
+    if (e.description != null) return e.description!;
     if (e.kind == 'PAYOUT' || e.kind == 'PAYOUT_VOID') return 'Paid';
     if (e.note != null && e.note!.trim().isNotEmpty) {
       // Round 5 A7: old rows and server rows carry a raw UUID in the note;
@@ -750,9 +737,54 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
     };
   }
 
+  Widget _workersTable(List<WorkersPayEntry> entries) {
+    if (entries.isEmpty) return const Text('Nothing earned or paid yet');
+    Text amount(WorkersPayEntry e) => Text(signed(e.amountMinorUnits),
+      style: TextStyle(color: e.amountMinorUnits < 0 ? AppDesign.amountRed : AppDesign.amountGreen,
+        fontFamily: AppDesign.fontBody, fontWeight: FontWeight.w600));
+    String qty(WorkersPayEntry e) => e.quantityMilliunits == null
+        ? '–' : formatQty(e.quantityMilliunits!, e.unit ?? '');
+    String rate(WorkersPayEntry e) => e.rateMinorUnits == null ? '–' : formatMoney(e.rateMinorUnits!);
+    return LayoutBuilder(builder: (context, constraints) {
+      if (constraints.maxWidth < 600) {
+        return Column(children: [
+          for (final e in entries)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppDesign.hairline))),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(child: Text(e.item == null ? what(e) : '${e.item} · ${qty(e)}',
+                    style: TextStyle(fontFamily: AppDesign.fontBody, color: AppDesign.textStrong))),
+                  amount(e),
+                ]),
+                if (e.item != null) Text('${rate(e)} per ${e.unit ?? 'unit'} · ${what(e)}'),
+                Text(formatAddisDateTime(e.createdAt)),
+              ]),
+            ),
+        ]);
+      }
+      Widget cells(List<Widget> values) => Row(children: [
+        for (var i = 0; i < values.length; i++) ...[
+          if (i > 0) const SizedBox(width: 6),
+          Expanded(flex: i == 2 ? 2 : 1, child: values[i]),
+        ],
+      ]);
+      return Column(children: [
+        Container(color: AppDesign.headerTint, padding: const EdgeInsets.symmetric(vertical: 10),
+          child: cells([for (final h in ['Date','What','Item','Qty','Rate','Amount']) KitHeadCell(h, align: h == 'Qty' || h == 'Rate' || h == 'Amount' ? TextAlign.right : TextAlign.left)])),
+        for (final e in entries)
+          Container(padding: const EdgeInsets.symmetric(vertical: 10),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppDesign.hairline))),
+            child: cells([Text(formatAddisDateTime(e.createdAt)), Text(what(e)),
+              Text(e.item ?? '–'), Text(qty(e), textAlign: TextAlign.right), Text(rate(e), textAlign: TextAlign.right), Align(alignment: Alignment.centerRight, child: amount(e))])),
+      ]);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final window = _window;
+    final window = widget.entries;
     var purchases = 0;
     var bulk = 0;
     var paid = 0;
@@ -775,6 +807,7 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
         value <= widget.balance;
     return KitDialog(
       title: "Workers' pay",
+      maxWidth: 760,
       actions: const [],
       body: [
         SummaryRow('Unloading purchases', signed(purchases)),
@@ -782,79 +815,7 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
         SummaryRow('Already paid', signed(paid)),
         SummaryRow('To pay', formatMoney(widget.balance), bold: true),
         const SizedBox(height: 10),
-        LinesTable(
-          columns: const [
-            LinesTableColumn('Date', flex: 3),
-            LinesTableColumn('What', flex: 4),
-            LinesTableColumn('Amount', flex: 2, align: TextAlign.right),
-          ],
-          rowCount: window.length,
-          emptyText: 'Nothing earned or paid yet',
-          cells: (i) {
-            final e = window[i];
-            return [
-              Text(
-                formatAddisDateTime(e.createdAt),
-                style: TextStyle(
-                  color: AppDesign.textMuted,
-                  fontSize: 12,
-                  fontFamily: AppDesign.fontBody,
-                ),
-              ),
-              Text(
-                what(e),
-                style: TextStyle(
-                  color: AppDesign.textStrong,
-                  fontSize: 12.5,
-                  fontFamily: AppDesign.fontBody,
-                ),
-              ),
-              Text(
-                signed(e.amountMinorUnits),
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  color: e.amountMinorUnits >= 0
-                      ? AppDesign.amountGreen
-                      : AppDesign.amountRed,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: AppDesign.fontBody,
-                ),
-              ),
-            ];
-          },
-          phoneRow: (i) {
-            final e = window[i];
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      what(e),
-                      style: TextStyle(
-                        color: AppDesign.textStrong,
-                        fontSize: 12.5,
-                        fontFamily: AppDesign.fontBody,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    signed(e.amountMinorUnits),
-                    style: TextStyle(
-                      color: e.amountMinorUnits >= 0
-                          ? AppDesign.amountGreen
-                          : AppDesign.amountRed,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: AppDesign.fontBody,
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
+        _workersTable(window),
         if (widget.isOwner && widget.balance > 0) ...[
           const SizedBox(height: 12),
           Row(
@@ -878,7 +839,7 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
             controller: amount,
             numeric: true,
             bold: true,
-            hint: '0.00',
+            hint: '0',
             height: 48,
             onChanged: (_) => setState(() {}),
           ),

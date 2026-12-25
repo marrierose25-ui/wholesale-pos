@@ -645,53 +645,47 @@ DECLARE
   v_group text;
 BEGIN
   v_group := public.pos_faktur_pay(
-    tenant, 'r5-owner', 'r5-pay-cust', 'r5-pay-b',
-    300000, 600000, false, 'r5-shift', 'r5-group-1');
+    tenant, 'r5-owner', 'r5-pay-b',
+    300000, 600000, false, 'r5-shift', 'r5-group-1'); -- Round 6: E4
   PERFORM pg_temp.expect_true('C7 payFaktur returns the group id',
     v_group = 'r5-group-1');
 
-  PERFORM pg_temp.expect_true('C7 oldest-first split rows',
-    (SELECT amount_minor_units = 39600 AND method = 'CASH'
-            AND items_part_minor_units = 39600
-            AND group_id = 'r5-group-1'
-       FROM public.bulk_order_payments
-      WHERE customer_id = tenant AND order_id = 'r5-pay-a'
-        AND id <> 'r5-pay-a1')
-    AND (SELECT count(*) FROM public.bulk_order_payments
-          WHERE customer_id = tenant AND group_id = 'r5-group-1') = 3
+  PERFORM pg_temp.expect_true('C7 per-faktur payment rows', -- Round 6: E4
+    (SELECT count(*) FROM public.bulk_order_payments
+          WHERE customer_id = tenant AND group_id = 'r5-group-1') = 2
     AND (SELECT COALESCE(SUM(amount_minor_units), 0)
            FROM public.bulk_order_payments
           WHERE customer_id = tenant AND order_id = 'r5-pay-a'
-            AND kind = 'PAYMENT') = 439600
+            AND kind = 'PAYMENT') = 400000
     AND (SELECT COALESCE(SUM(CASE WHEN method = 'CASH'
                                     THEN amount_minor_units ELSE 0 END), 0)
            FROM public.bulk_order_payments
           WHERE customer_id = tenant AND order_id = 'r5-pay-b'
-            AND group_id = 'r5-group-1') = 260400
+            AND group_id = 'r5-group-1') = 300000
     AND (SELECT COALESCE(SUM(CASE WHEN method = 'BANK'
                                     THEN amount_minor_units ELSE 0 END), 0)
            FROM public.bulk_order_payments
           WHERE customer_id = tenant AND order_id = 'r5-pay-b'
             AND group_id = 'r5-group-1') = 600000);
 
-  PERFORM pg_temp.expect_true('C7 balances after split',
+  PERFORM pg_temp.expect_true('C7 balances after pay', -- Round 6: E4
     (SELECT (public.pos_bulk_order_totals(tenant, 'r5-pay-a')
-             ->>'items_balance')::bigint = 0)
+             ->>'items_balance')::bigint = 39600)
     AND (SELECT (public.pos_bulk_order_totals(tenant, 'r5-pay-b')
-                 ->>'items_balance')::bigint = 77200));
+                 ->>'items_balance')::bigint = 37600));
 END $$;
 
 SELECT pg_temp.expect_error('C7 overpay refused',
   $q$SELECT public.pos_faktur_pay(
-       '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner', 'r5-pay-cust',
+       '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner',
        'r5-pay-b', 100000, 0, false, 'r5-shift', 'r5-group-over')$q$,
-  'more than');
+  'balance'); -- Round 6: E4
 
 SELECT pg_temp.expect_error('C7 full with wrong amount refused',
   $q$SELECT public.pos_faktur_pay(
-       '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner', 'r5-pay-cust',
+       '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner',
        'r5-pay-b', 1000, 0, true, 'r5-shift', 'r5-group-wrong')$q$,
-  'Full payment must be exactly');
+  'balance'); -- Round 6: E4
 
 SELECT pg_temp.expect_true('C7 refused payments wrote no rows',
   NOT EXISTS (SELECT 1 FROM public.bulk_order_payments
@@ -846,9 +840,9 @@ BEGIN
     apply_status = 'PENDING', apply_error = NULL, applied_at = NULL,
     received_at = now();
   PERFORM public.pos_sync_apply(tenant, 500, 'fp-r5a');
-  PERFORM pg_temp.expect_true('C10 delete owing faktur customer refused',
+  PERFORM pg_temp.expect_true('C10 delete customer with open faktur refused', -- Round 6: C5
     (SELECT apply_status = 'REJECTED'
-            AND apply_error LIKE '%still owes on faktur%'
+            AND apply_error LIKE '%This customer still has an open faktur.%'
        FROM public.sync_mirror
       WHERE customer_id = tenant AND entity_type = 'pos_customer'
         AND entity_id = 'r5-credit'));
@@ -1015,8 +1009,8 @@ BEGIN
       '2027-02-20T08:00:00Z', jsonb_build_array(
         pg_temp.bo_line5('r5i-f1-1', 'r5i-f1', 1, 'r5i-sugar', 'sugar',
           20000, 850000, 3000))), false);
-  PERFORM public.pos_faktur_pay(tenant, 'r5i-owner', 'r5i-cust', 'r5i-f1',
-    15000000, 0, false, 'r5i-shift', 'r5i-g1');
+  PERFORM public.pos_faktur_pay(tenant, 'r5i-owner', 'r5i-f1',
+    15000000, 0, false, 'r5i-shift', 'r5i-g1'); -- Round 6: E4
   PERFORM public.pos_bulk_order_save_core(tenant, 'r5i-owner',
     pg_temp.bo_payload5('r5i-f2', 'r5i-cust', 'r5i-store',
       '2027-02-20T09:00:00Z', jsonb_build_array(
@@ -1026,21 +1020,21 @@ BEGIN
           20000, 1500000, 3000),
         pg_temp.bo_line5('r5i-f2-3', 'r5i-f2', 3, 'r5i-zeyt', 'zeyt',
           100000, 210000, 500))), false);
-  PERFORM public.pos_faktur_pay(tenant, 'r5i-owner', 'r5i-cust', 'r5i-f2',
-    30000000, 60000000, false, 'r5i-shift', 'r5i-g2');
+  PERFORM public.pos_faktur_pay(tenant, 'r5i-owner', 'r5i-f2',
+    30000000, 60000000, false, 'r5i-shift', 'r5i-g2'); -- Round 6: E4
 
   v_f1 := public.pos_bulk_order_totals(tenant, 'r5i-f1');
   v_f2 := public.pos_bulk_order_totals(tenant, 'r5i-f2');
-  PERFORM pg_temp.expect_true('I2 F-1 total 170,600 balance 0',
+  PERFORM pg_temp.expect_true('I2 F-1 total 170,600 balance 20,600', -- Round 6: E4
     (v_f1->>'items_total')::bigint = 17000000
     AND (v_f1->>'workers_total')::bigint = 60000
-    AND (v_f1->>'items_balance')::bigint = 0
-    AND (v_f1->>'workers_balance')::bigint = 0, v_f1::text);
+    AND (v_f1->>'items_balance')::bigint = 2000000
+    AND (v_f1->>'workers_balance')::bigint = 60000, v_f1::text);
   PERFORM pg_temp.expect_true('I2 F-2 total 937,600 balance 58,200',
     (v_f2->>'items_total')::bigint = 93500000
     AND (v_f2->>'workers_total')::bigint = 260000
     AND (v_f2->>'items_balance')::bigint
-      + (v_f2->>'workers_balance')::bigint = 5820000, v_f2::text);
+      + (v_f2->>'workers_balance')::bigint = 3760000, v_f2::text); -- Round 6: E4
 
   v_totals := public.pos_sales_totals(tenant,
     '2020-01-01T00:00:00Z'::timestamptz, '2030-01-01T00:00:00Z'::timestamptz);
@@ -1320,11 +1314,11 @@ SELECT pg_temp.expect_true('1 kuntal at 9000 is 100 kilo at 90',
 
 SELECT pg_temp.expect_true('faktur price: configured unit price, else its share',
   public.pos_bulk_line_price('5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b',
-    'r5-cust', 'r5e-a', 'Kilo', 1000) = 120
+    'r5e-a', 'Kilo', 1000, false) = 120
   AND public.pos_bulk_line_price('5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b',
-    'r5-cust', 'r5e-dp', 'Kilo', 1000) = 100
+    'r5e-dp', 'Kilo', 1000, false) = 100
   AND public.pos_bulk_line_price('5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b',
-    'r5-cust', 'r5e-a', 'Kuntal', 100000) = 10000);
+    'r5e-a', 'Kuntal', 100000, false) = 10000); -- Round 6: E2
 
 -- =============================================================== CLEANUP ====
 DO $$

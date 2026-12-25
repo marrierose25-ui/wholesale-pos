@@ -1871,3 +1871,35 @@ texts were compared as strings), hidden before by the Nairobi time zone.
 
 **Known gap:** editing a normal sale does not change its automatic warehouse
 list.
+
+## Demo APK, 2026-12-22
+
+| Check | Result |
+| --- | --- |
+| Step 4 | Seed generation and restore test: 1 passed |
+| Step 5 | Gradle assembleRelease 532.5s, APK 76,926,481 bytes |
+| V1 | com.umer.wholesale_pos_demo |
+| V2 | Wholesale POS DEMO |
+| V3 | apksigner verified, certificate SHA256 a92520de164f6c83068ce9ec26399b372527dbafc1a4de093ca81e3faa314e33 |
+| V4 | arm64-v8a, armeabi-v7a, x86_64 each Faktur=True, supabase.co=False |
+| V5 | No frontend/android diff |
+| V6 | No .demo-bak files |
+| V7 | 2026-12-22 15:06:48 +03:00, after build start |
+
+Round 6 sales reporting uses the sale's day for refunds in Reports > Sales, Sales history and monthly sales totals. Cash, Bank and Loan allocations may be negative for a different refund method. Dashboard Cash and Bank tiles use the refund's day to reflect money moved.
+
+## Round 6 final (2026-12-25, faktur changes, discount, giveaway, purchase void)
+
+Schema v53, server `20270123000000_round6.sql` (not applied anywhere live).
+
+- `flutter analyze --fatal-infos`: 0 issues
+- `flutter test` (without `sync_matrix_live_test.dart`, TZ Africa/Nairobi): 1,696 passed, 1 skipped, 0 failed (core 948, features 717, the rest 31)
+- `dart test`: `pos_core` 90 passed, `pos_contracts` 1 passed
+- `run_sql_suites.sh` (local PostgreSQL 17): 36 passed, 0 failed
+- `deno check` and `deno fmt --check` clean; `deno test` 172 passed, 0 failed
+- `reconcile_round6_test.dart` (replaces `reconcile_round5_test.dart`): the
+  scripted day gives every fixed number of the spec. Its outbox, and that of
+  `round6_offline_week_test.dart`, are replayed in `round6_test.sql`; balances,
+  stock, workers' pay, drawer and average cost equal the tablet's.
+
+Not checked: paper print, Windows and Android builds, a live or staging server.

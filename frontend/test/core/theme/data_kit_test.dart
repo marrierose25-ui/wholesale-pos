@@ -345,7 +345,7 @@ void main() {
         positive.style?.fontFeatures,
         contains(const FontFeature.tabularFigures()),
       );
-      final negative = tester.widget<Text>(find.text('-5.00 Br'));
+      final negative = tester.widget<Text>(find.text('-5 Br'));
       expect(negative.style?.color, AppDesign.danger);
     });
 

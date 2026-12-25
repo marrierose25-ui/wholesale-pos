@@ -170,12 +170,11 @@ void main() {
       ),
       userId: 'worker-1',
     );
-    await bulk.markPaidStep('bo-1', userId: 'owner-1');
-    await bulk.pay(
-      orderId: 'bo-1',
-      cashMinorUnits: 5200,
-      bankMinorUnits: 0,
+    await bulk.payFaktur(orderId: 'bo-1',
+      cashMinor: 5200,
+      bankMinor: 0,
       userId: 'owner-1',
+      full: false,
     );
 
     final range = DateRange(

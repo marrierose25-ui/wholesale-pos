@@ -350,7 +350,7 @@ void main() {
     );
   }
 
-  test('7. payFaktur splits oldest first with one group id', () async {
+  test('7. payFaktur keeps payment on the selected faktur', () async {
     // F-A: sugar 40 × 10000 + 40 × 990 = 439,600.
     await bulk.save(
       order: paymentOrder(
@@ -361,11 +361,11 @@ void main() {
       ),
       userId: 'owner-1',
     );
-    await bulk.pay(
-      orderId: 'fa',
-      cashMinorUnits: 400000,
-      bankMinorUnits: 0,
+    await bulk.payFaktur(orderId: 'fa',
+      cashMinor: 400000,
+      bankMinor: 0,
       userId: 'owner-1',
+      full: false,
     );
     expect((await bulk.get('fa')).balance, 39600);
     // F-B: flour 80 × 11000 + 80 × 720 = 937,600.
@@ -381,33 +381,22 @@ void main() {
     expect((await bulk.get('fb')).grandTotal, 937600);
 
     final groupId = await bulk.payFaktur(
-      customerId: 'c-1',
-      upToOrderId: 'fb',
+      orderId: 'fb',
       cashMinor: 300000,
       bankMinor: 600000,
       full: false,
       userId: 'owner-1',
     );
-    expect((await bulk.get('fa')).balance, 0);
-    expect((await bulk.get('fb')).balance, 77200);
-    final rows = await db.query(
-      'bulk_order_payments',
-      where: 'group_id = ?',
-      whereArgs: [groupId],
-      orderBy: 'order_id ASC, method ASC',
-    );
-    expect(rows, hasLength(3));
-    expect(rows.map((r) => r['order_id']), contains('fa'));
-    expect(rows.where((r) => r['order_id'] == 'fa').single['amount_minor_units'],
-        39600);
-    final fbRows = rows.where((r) => r['order_id'] == 'fb').toList();
-    expect(fbRows.map((r) => r['method']), ['BANK', 'CASH']);
-    expect(fbRows.first['amount_minor_units'], 600000);
-    expect(fbRows.last['amount_minor_units'], 260400);
+    // Round 6: payment belongs only to the selected faktur.
+    expect((await bulk.get('fa')).balance, 39600);
+    expect((await bulk.get('fb')).balance, 37600);
+    final rows = await db.query('bulk_order_payments', where: 'group_id = ?', whereArgs: [groupId]);
+    expect(rows, hasLength(2));
+    expect(rows.every((r) => r['order_id'] == 'fb'), isTrue);
 
     await expectLater(
       bulk.payFaktur(
-        customerId: 'c-1',
+        orderId: 'fa',
         cashMinor: 99999999,
         bankMinor: 0,
         full: false,
@@ -417,7 +406,7 @@ void main() {
     );
     await expectLater(
       bulk.payFaktur(
-        customerId: 'c-1',
+        orderId: 'fa',
         cashMinor: 1000,
         bankMinor: 0,
         full: true,
@@ -445,7 +434,7 @@ void main() {
     );
     await expectLater(
       bulk.payFaktur(
-        customerId: 'c-1',
+        orderId: 'fa',
         cashMinor: 10000,
         bankMinor: 0,
         full: false,
@@ -572,11 +561,11 @@ void main() {
       () async {
     await bulk.save(order: order(), userId: 'owner-1');
     await bulk.release('f1', userId: 'owner-1');
-    await bulk.pay(
-      orderId: 'f1',
-      cashMinorUnits: 100000,
-      bankMinorUnits: 0,
+    await bulk.payFaktur(orderId: 'f1',
+      cashMinor: 100000,
+      bankMinor: 0,
       userId: 'owner-1',
+      full: false,
     );
     await bulk.cancelLines(
       orderId: 'f1',

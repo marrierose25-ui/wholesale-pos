@@ -64,6 +64,12 @@ class WaitingPickupOrder {
   final List<WaitingPickupLine> lines;
   final int waitingItemCount;
 
+  /// Round 6 D5: the sale's LOAN tender total and how much of it is still
+  /// available to take a refund "Off the loan" (loan minus earlier LOAN
+  /// cancellations).
+  final int loanMinorUnits;
+  final int loanAvailableMinorUnits;
+
   const WaitingPickupOrder({
     required this.saleId,
     required this.receiptNumber,
@@ -75,6 +81,8 @@ class WaitingPickupOrder {
     required this.saleDate,
     required this.lines,
     required this.waitingItemCount,
+    this.loanMinorUnits = 0,
+    this.loanAvailableMinorUnits = 0,
   });
 }
 

@@ -121,6 +121,9 @@ class HistoryCard extends StatelessWidget {
                           fontWeight: FontWeight.w700,
                           fontFamily: AppDesign.fontBody,
                           height: 1.2,
+                          decoration: entry.partyStruck
+                              ? TextDecoration.lineThrough
+                              : null,
                         ),
                       ),
                       const SizedBox(height: 2),

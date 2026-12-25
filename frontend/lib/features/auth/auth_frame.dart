@@ -18,7 +18,7 @@ class AuthFrame extends StatelessWidget {
     required this.title,
     required this.child,
     this.shopName,
-    this.tagline = 'Selling, stock and credit — in one place.',
+    this.tagline = 'Selling, stock and loans — in one place.',
   });
 
   String get _shop {
