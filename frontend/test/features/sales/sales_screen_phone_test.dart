@@ -133,6 +133,9 @@ void main() {
       );
       await tester.pump();
       expect(find.text('1,000 Br'), findsWidgets);
+      // Phone redesign (Dec 2026): the picked line is filled in a sheet.
+      await tester.tap(find.text('Done'));
+      await pumpFrames(10);
 
       // Pick Walk-in customer (Round 4: no default).
       await tester.enterText(

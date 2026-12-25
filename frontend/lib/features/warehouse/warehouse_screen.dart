@@ -232,9 +232,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
         open.map((p) => widget.repository.getItems(p.id)),
       );
       final bulk = await _loadBulkGive();
-      final salesmanGive =
-          await widget.salesman?.toGive(userId: widget.currentUser.id) ??
-          const <SalesmanSale>[];
+      final salesmanGive = await _loadSalesmanGive();
       await _loadLookups();
       if (!mounted) return;
       setState(() {
@@ -260,6 +258,17 @@ class WarehouseScreenState extends State<WarehouseScreen>
         _loading = false;
         _error = friendlyError(e);
       });
+    }
+  }
+
+  /// Silent for the same reason as [_loadBulkGive]: the orders still have to
+  /// show when this part cannot load.
+  Future<List<SalesmanSale>> _loadSalesmanGive() async {
+    try {
+      return await widget.salesman?.toGive(userId: widget.currentUser.id) ??
+          const [];
+    } catch (_) {
+      return const [];
     }
   }
 

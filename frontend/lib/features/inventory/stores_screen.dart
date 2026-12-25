@@ -224,20 +224,22 @@ class StoresScreenState extends State<StoresScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final mainButton = TopBarPill(
+      key: const ValueKey('stores_new'),
+      icon: CupertinoIcons.add,
+      label: 'New store',
+      onTap: _createStore,
+    );
     return Scaffold(
       backgroundColor: AppDesign.bg,
       appBar: AppTopBar(
         title: 'Stores',
         backTooltip: 'Back to Inventory',
         actions: [
-          TopBarPill(
-            key: const ValueKey('stores_new'),
-            icon: CupertinoIcons.add,
-            label: 'New store',
-            onTap: _createStore,
-          ),
+          if (!isPhone(context)) mainButton,
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),
       body: SafeArea(
         child: FutureBuilder<_StoresData>(
           future: _future,
@@ -275,14 +277,15 @@ class StoresScreenState extends State<StoresScreen> {
                   padding: EdgeInsets.fromLTRB(pad, 16, pad, 28),
                   child: Wrap(
                     spacing: 14,
-                    runSpacing: 14,
+                    runSpacing: width < 600 ? 0 : 14,
                     children: [
                       for (final store in stores)
                         SizedBox(
                           width: cardWidth,
                           child: _storeCard(data, store),
                         ),
-                      SizedBox(width: cardWidth, child: _newStoreCard()),
+                      if (width >= 600)
+                        SizedBox(width: cardWidth, child: _newStoreCard()),
                     ],
                   ),
                 );
@@ -301,7 +304,7 @@ class StoresScreenState extends State<StoresScreen> {
     final initial = store.name.trim().isEmpty
         ? 'S'
         : store.name.trim()[0].toUpperCase();
-    return Container(
+    return CardBox(
       key: ValueKey('store_card_${store.id}'),
       padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
       decoration: BoxDecoration(

@@ -501,26 +501,29 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
       0,
       (s, c) => s + c.$3.length,
     );
+    final newFaktur = [
+      if (_customers.isNotEmpty)
+        TopBarPill(
+          key: const Key('bulk_new_order'),
+          icon: CupertinoIcons.add,
+          label: 'New faktur',
+          onTap: _newFaktur,
+        ),
+    ];
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Faktur sale',
         showBack: widget.showBack,
         actions: [
-          if (_isOwner)
+          if (_isOwner && !isPhone(context))
             TopBarPill(
               key: const Key('bulk_add_city'),
               icon: CupertinoIcons.add,
               label: 'City',
               onTap: _addCity,
             ),
-          if (_customers.isNotEmpty)
-            TopBarPill(
-              key: const Key('bulk_new_order'),
-              icon: CupertinoIcons.add,
-              label: 'New faktur',
-              onTap: _newFaktur,
-            ),
+          if (!isPhone(context)) ...newFaktur,
           MoreMenu(
             items: [
               MoreMenuItem(
@@ -544,6 +547,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
           ),
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, newFaktur),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -620,6 +624,16 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
                       },
                     ),
                 ],
+              ),
+            if (_isOwner && !_loading && isPhone(context))
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: TextButton.icon(
+                  key: const Key('bulk_add_city'),
+                  onPressed: _addCity,
+                  icon: const Icon(CupertinoIcons.add, size: 16),
+                  label: const Text('Add a city'),
+                ),
               ),
           ],
         ),
@@ -995,19 +1009,22 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
   @override
   Widget build(BuildContext context) {
     final visible = _loading ? const <BulkCustomer>[] : _visible;
+    final addCustomer = [
+      if (_isOwner)
+        TopBarPill(
+          key: const Key('bulk_add_customer'),
+          icon: CupertinoIcons.add,
+          label: 'Add customer',
+          onTap: _addCustomer,
+        ),
+    ];
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: widget.cityName,
         chips: [StatusChip(plural(_customers.length, 'customer'))],
         actions: [
-          if (_isOwner)
-            TopBarPill(
-              key: const Key('bulk_add_customer'),
-              icon: CupertinoIcons.add,
-              label: 'Add customer',
-              onTap: _addCustomer,
-            ),
+          if (!isPhone(context)) ...addCustomer,
           MoreMenu(
             items: [
               MoreMenuItem(
@@ -1033,6 +1050,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
           ),
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, addCustomer),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -1328,19 +1346,14 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
           MoreMenu(items: [MoreMenuItem(label: 'History', onTap: _history)]),
         ],
       ),
-      bottomNavigationBar: phone
-          ? SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: BusyButton(
-                  label: 'New faktur',
-                  icon: CupertinoIcons.add,
-                  big: true,
-                  onPressed: _open,
-                ),
-              ),
-            )
-          : null,
+      bottomNavigationBar: PhoneActionBar.of(context, [
+        BusyButton(
+          label: 'New faktur',
+          icon: CupertinoIcons.add,
+          big: true,
+          onPressed: _open,
+        ),
+      ]),
       body: loading
           ? const Center(child: CupertinoActivityIndicator())
           : error != null

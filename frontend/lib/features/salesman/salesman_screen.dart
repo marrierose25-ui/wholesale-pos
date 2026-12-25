@@ -116,6 +116,12 @@ class SalesmanScreenState extends State<SalesmanScreen>
   @override
   Widget build(BuildContext context) {
     final book = _book;
+    final newItem = BusyButton(
+      key: const ValueKey('salesman_new_item'),
+      label: 'New item',
+      icon: CupertinoIcons.add,
+      onPressed: book == null ? null : _newItem,
+    );
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
@@ -123,15 +129,12 @@ class SalesmanScreenState extends State<SalesmanScreen>
         showBack: false,
         actions: [
           if (_tab == 1) PeriodButton(controller: _period),
-          if (_owner && _tab != 1)
-            BusyButton(
-              key: const ValueKey('salesman_new_item'),
-              label: 'New item',
-              icon: CupertinoIcons.add,
-              onPressed: book == null ? null : _newItem,
-            ),
+          if (_owner && _tab != 1 && !isPhone(context)) newItem,
         ],
       ),
+      bottomNavigationBar: _owner && _tab == 0
+          ? PhoneActionBar.of(context, [newItem])
+          : null,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

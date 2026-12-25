@@ -53,7 +53,9 @@ class SalesmanTiles extends StatelessWidget {
   const SalesmanTiles(this.tiles, {super.key});
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) => isPhone(context)
+      ? PhoneStats(tiles)
+      : LayoutBuilder(
     builder: (context, box) {
       final perRow = box.maxWidth >= 700 ? tiles.length : 2;
       return Column(

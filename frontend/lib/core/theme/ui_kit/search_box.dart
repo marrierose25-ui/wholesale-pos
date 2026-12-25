@@ -50,6 +50,7 @@ class SearchBox extends StatelessWidget {
                   fontFamily: AppDesign.fontBody,
                 ),
                 isDense: true,
+                filled: false,
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,

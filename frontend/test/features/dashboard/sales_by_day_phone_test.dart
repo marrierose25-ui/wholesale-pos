@@ -127,13 +127,15 @@ void main() {
         findsOneWidget,
       );
       // Round 5: G0
-      expect(find.textContaining('2 sales · 100'), findsOneWidget);
+      // Phone redesign (Dec 2026): the amount stands alone on the right.
+      expect(find.textContaining('2 sales'), findsOneWidget);
+      expect(find.text('100'), findsWidgets);
       await tester.tap(find.textContaining('${yesterday.day} Dec').first);
       await tester.pumpAndSettle();
       expect(find.textContaining('2 sales'), findsWidgets);
-      expect(find.text('Sugar-y2'), findsOneWidget);
-      expect(find.text('Sugar-y1'), findsOneWidget);
-      expect(find.text('Sugar-v1'), findsOneWidget);
+      expect(find.textContaining('Sugar-y2'), findsOneWidget);
+      expect(find.textContaining('Sugar-y1'), findsOneWidget);
+      expect(find.textContaining('Sugar-v1'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
       expect(find.textContaining('50'), findsWidgets);

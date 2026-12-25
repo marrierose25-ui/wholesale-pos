@@ -170,7 +170,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
                   children: [
                     for (final d in _days) ...[
                       RegisterDayCard(day: d, onTap: () => _openDayOnPhone(d)),
-                      const SizedBox(height: 10),
+                      SizedBox(height: isPhone(context) ? 0 : 10),
                     ],
                   ],
                 ),
@@ -236,7 +236,7 @@ class RegisterDayCard extends StatelessWidget {
         key: ValueKey('register_day_${day.day.toIso8601String()}'),
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppDesign.cardRadius),
-        child: Container(
+        child: CardBox(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: AppDesign.card,
@@ -589,6 +589,16 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                   tone: StatusTone.blue,
                 ),
               ];
+              if (isPhone(context)) {
+                return PhoneStats(
+                  hero: PhoneHero(
+                    label: 'Drawer at the end of the day',
+                    value: formatMoney(d.drawerEnd),
+                    color: AppDesign.amountGreen,
+                  ),
+                  tiles.take(3).toList(),
+                );
+              }
               return Wrap(
                 spacing: gap,
                 runSpacing: gap,
@@ -626,7 +636,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                 onSelect: (i) => setState(() => _tab = i),
               ),
               SizedBox(
-                width: 280,
+                width: isPhone(context) ? double.infinity : 280,
                 child: SearchBox(
                   controller: _search,
                   hint: 'Search this day',

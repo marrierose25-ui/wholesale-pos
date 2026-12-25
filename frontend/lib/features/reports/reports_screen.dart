@@ -1648,6 +1648,26 @@ class ReportsScreenState extends State<ReportsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (isPhone(context) && data.kpis.isNotEmpty)
+            PhoneStats(
+              hero: PhoneHero(
+                label: data.kpis.first.label,
+                value: data.kpis.first.value,
+                sub: data.kpis.first.caption,
+                color: data.kpis.first.valueColor,
+              ),
+              [
+                for (final kpi in data.kpis.skip(1))
+                  PhoneRow(
+                    kpi.label,
+                    plain: true,
+                    value: kpi.value,
+                    sub: kpi.caption,
+                    valueColor: kpi.valueColor,
+                  ),
+              ],
+            )
+          else
           KpiGrid(
             children: [
               for (final kpi in data.kpis)

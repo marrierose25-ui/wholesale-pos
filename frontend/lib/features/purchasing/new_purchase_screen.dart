@@ -930,9 +930,14 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (var i = 0; i < _lines.length; i++)
-                  _phoneLine(i, _lines[i]),
-                Padding(padding: const EdgeInsets.all(12), child: search),
+                if (isPhone(context)) ...[
+                  Padding(padding: const EdgeInsets.all(12), child: search),
+                  for (final row in _lines) _compactLine(row),
+                ] else ...[
+                  for (var i = 0; i < _lines.length; i++)
+                    _phoneLine(i, _lines[i]),
+                  Padding(padding: const EdgeInsets.all(12), child: search),
+                ],
               ],
             );
           }
@@ -1038,6 +1043,41 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       _removeButton(row),
     ),
   );
+
+  /// Phone: one short row per item, changed in a sheet.
+  Widget _compactLine(_PurchaseLine row) {
+    final product = row.product;
+    final unit = product.unitLabelAt(row.billedUnitIndex);
+    final total = _rowTotal(row);
+    final qty = row.quantity.text.trim();
+    return DecoratedBox(
+      key: ObjectKey(row),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: AppDesign.hairline)),
+      ),
+      child: PhoneLine(
+        name: product.name,
+        detail: '${qty.isEmpty ? '0' : qty} $unit × ${row.price.text}',
+        total: total == null ? '–' : formatMoney(total),
+        stock: _stockText(product) ?? product.code,
+        openNow: qty.isEmpty,
+        unit: product.unitOptionCount <= 1 ? null : _unitSelect(row),
+        qty: _busy
+            ? null
+            : QtyStepper(
+                controller: row.quantity,
+                max: 1 << 40,
+                hint: '0',
+                fieldWidth: 110,
+                autofocus: qty.isEmpty,
+                onChanged: (_) => setState(() {}),
+              ),
+        priceLabel: 'Bought price for 1 $unit',
+        price: _priceField(row),
+        onRemove: _busy ? null : () => _removeLine(row),
+      ),
+    );
+  }
 
   Widget _phoneLine(int index, _PurchaseLine row) => Container(
     decoration: BoxDecoration(

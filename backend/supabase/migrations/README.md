@@ -244,3 +244,17 @@ Tests: `backend/supabase/tests/round6_test.sql`. It also replays
 `round6_day.json` and `round6_week.json`, written by the app's own tests
 (`UPDATE_ROUND6_DAY=1`, `UPDATE_ROUND6_WEEK=1`), and compares the server's
 numbers with the tablet's.
+
+### 20270124000000_salesman.sql
+
+Salesman server side (schema v54, local engine). Not applied anywhere yet;
+staging first, after `20270123000000_round6.sql`.
+
+- Six `salesman_*` tables with row level security and no access for browser
+  roles, like every other tenant table.
+- `pos_salesman_book` and `pos_salesman_to_give` (reads; the bought price only
+  for an owner), `pos_salesman_write` (every web action) and the sync branches
+  that apply a tablet's rows for the actor of its stored grant.
+
+Tests: `backend/supabase/tests/salesman_test.sql`; `round6_week.json` also
+carries a week of Salesman work from the tablet.

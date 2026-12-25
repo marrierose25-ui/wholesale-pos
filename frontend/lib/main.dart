@@ -24,7 +24,9 @@ import 'core/sync/owner_action_reconciler.dart';
 import 'core/sync/owner_bootstrap_service.dart';
 import 'core/sync/sync_runtime.dart';
 import 'core/sync/sync_service.dart';
+import 'core/shell/phone_frame.dart';
 import 'core/shell/refreshable_tab.dart';
+import 'phone_shortcuts.dart';
 import 'core/sync/sync_status.dart';
 import 'core/theme/app_design.dart';
 import 'core/theme/app_theme.dart';
@@ -999,7 +1001,7 @@ class _MainLayoutState extends State<MainLayout> {
   /// without hard-coded indexes (the visible set differs per account).
   List<String> _navFeatureKeys = const [];
 
-  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final GlobalKey<PhoneFrameState> _phoneKey = GlobalKey<PhoneFrameState>();
   final GlobalKey<RegisterScreenState> _registerKey =
       GlobalKey<RegisterScreenState>();
   final GlobalKey<DashboardScreenState> _dashboardKey =
@@ -1144,6 +1146,7 @@ class _MainLayoutState extends State<MainLayout> {
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_navFeatureKeys[_selectedIndex] == 'warehouse' && (_warehouseKey.currentState?.closeCity() ?? false)) return;
+        if (_phoneKey.currentState?.handleBack() ?? false) return;
         setState(() => _selectedIndex = 0);
         _loadScreen(0, silent: true);
       },
@@ -1469,37 +1472,34 @@ class _MainLayoutState extends State<MainLayout> {
           badge: entries[i].key == FeatureDef.warehouse ? _warehouseBadge : 0,
         ),
     ];
-    // The first [pillCount] destinations lead the bottom pill; the rest live in
-    // the hamburger drawer. At most 5, but never more than the visible count.
-    final pillCount = entries.length < 5 ? entries.length : 5;
-    final pillItems = allNavItems.take(pillCount).toList();
-    final drawerItems = allNavItems.skip(pillCount).toList();
-
     return LayoutBuilder(
       builder: (context, constraints) {
         final isCompact = constraints.maxWidth < 600;
         if (isCompact) {
-          return Scaffold(
-            key: _scaffoldKey,
-            backgroundColor: AppDesign.bg,
-            // extendBody:false keeps each child screen's body (and its FAB) above
-            // the floating pill; extendBody:true let them drop behind the nav.
-            extendBody: false,
-            // Slim menu strip only — every tab screen draws its own titled
-            // header, so a second title here read as a duplicate header.
-            appBar: AppBar(
-              toolbarHeight: 44,
-              backgroundColor: AppDesign.bg,
-              leading: IconButton(
-                icon: const Icon(CupertinoIcons.line_horizontal_3),
-                onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-              ),
+          return PhoneFrame(
+            key: _phoneKey,
+            destinations: [
+              for (final e in entries)
+                PhoneDestination(
+                  e.key,
+                  e.icon,
+                  e.label,
+                  badge: e.key == FeatureDef.warehouse ? _warehouseBadge : 0,
+                ),
+            ],
+            shortcuts: phoneShortcuts(
+              context,
+              backend: nativeBackend,
+              user: user,
+              onDataChanged: _refreshDataScreens,
             ),
-            drawer: _buildDrawer(context, drawerItems),
-            body: _backGuard(
-              IndexedStack(index: _selectedIndex, children: screens),
-            ),
-            bottomNavigationBar: _mobilePillNav(pillItems),
+            selectedIndex: _selectedIndex,
+            onSelect: (index) {
+              setState(() => _selectedIndex = index);
+              _loadScreen(index, silent: true);
+            },
+            username: user.username,
+            child: _backGuard(IndexedStack(index: _selectedIndex, children: screens)),
           );
         }
 
@@ -1649,95 +1649,6 @@ class _MainLayoutState extends State<MainLayout> {
     );
   }
 
-  /// Floating frosted-glass pill bottom nav for phones. Renders exactly the
-  /// role's primary destinations; everything else lives behind the app-bar
-  /// menu icon that opens the drawer.
-  Widget _mobilePillNav(List<_NavItem> items) {
-    // A custom bottomNavigationBar does not get the system bottom inset for
-    // free, so wrap in SafeArea(bottom: true) — otherwise the pill collides
-    // with the Android back/home/recents bar and becomes partly unclickable.
-    return SafeArea(
-      top: false,
-      child: Padding(
-        // Extra bottom clearance lifts the pill above the phone's home-indicator
-        // / gesture zone so its buttons stay tappable.
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-        child: Container(
-          height: 62,
-          decoration: BoxDecoration(
-            color: AppDesign.bgElevated,
-            borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-            border: Border.all(color: AppDesign.stroke),
-            boxShadow: AppDesign.cardShadow(),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-            child: Row(
-              children: [
-                for (final it in items) Expanded(child: _pillItem(it)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _pillItem(_NavItem it) {
-    final sel = _selectedIndex == it.index;
-    return InkWell(
-      onTap: () {
-        setState(() => _selectedIndex = it.index);
-        _loadScreen(it.index, silent: true);
-      },
-      borderRadius: BorderRadius.circular(AppDesign.radiusPill),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: sel
-                      ? AppDesign.accent.withValues(alpha: 0.14)
-                      : Colors.transparent,
-                ),
-                child: Icon(
-                  it.icon,
-                  size: 22,
-                  color: sel ? AppDesign.accent : AppDesign.textLo,
-                ),
-              ),
-              if (it.badge > 0)
-                Positioned(
-                  right: -4,
-                  top: -2,
-                  child: _NavBadge(count: it.badge),
-                ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          Text(
-            it.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
-              color: sel ? AppDesign.accent : AppDesign.textLo,
-              fontFamily: AppDesign.fontBody,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildNavItem(int index, IconData icon, String label, int badge) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
@@ -1753,110 +1664,9 @@ class _MainLayoutState extends State<MainLayout> {
       ),
     );
   }
-
-  /// Slide-out navigation for compact (phone) widths. Mirrors the sidebar's
-  /// destinations; selecting one also closes the drawer.
-  Widget _buildDrawer(BuildContext context, List<_NavItem> drawerItems) {
-    return Drawer(
-      child: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-              child: Row(
-                children: [
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: AppDesign.primary,
-                    ),
-                    child: Center(
-                      child: IdentityAvatar(
-                        identity: widget.currentUser.username,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.currentUser.username,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 12.5,
-                            color: AppDesign.textHi,
-                            fontFamily: AppDesign.fontBody,
-                          ),
-                        ),
-                        Text(
-                          widget.currentUser.role,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: AppDesign.textLo,
-                            fontFamily: AppDesign.fontData,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Divider(color: AppDesign.stroke, height: 1),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                children: [
-                  for (final item in drawerItems)
-                    ListTile(
-                      selected: _selectedIndex == item.index,
-                      selectedTileColor: AppDesign.tertiaryFill,
-                      selectedColor: AppDesign.accent,
-                      leading: Icon(
-                        item.icon,
-                        size: 18,
-                        color: _selectedIndex == item.index
-                            ? AppDesign.accent
-                            : AppDesign.textLo,
-                      ),
-                      title: Text(
-                        item.label,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: _selectedIndex == item.index
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: _selectedIndex == item.index
-                              ? AppDesign.accent
-                              : AppDesign.textLo,
-                          fontFamily: AppDesign.fontBody,
-                        ),
-                      ),
-                      trailing: item.badge > 0
-                          ? _NavBadge(count: item.badge)
-                          : null,
-                      onTap: () {
-                        setState(() => _selectedIndex = item.index);
-                        _loadScreen(item.index, silent: true);
-                        Navigator.of(context).pop();
-                      },
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
-/// A navigation destination shared by the desktop sidebar and the mobile drawer.
+/// A navigation destination of the desktop sidebar.
 class _NavItem {
   final int index;
   final IconData icon;

@@ -430,7 +430,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 
 ## Migrations
 
-`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `53`). Both `onCreate` and `onUpgrade` build the same final shape:
+`LocalDatabase.schemaVersion` (`backend/dart/pos_local_engine/lib/src/database/local_database.dart`) is the single source of truth (currently `54`). Both `onCreate` and `onUpgrade` build the same final shape:
 
 - v2: shifts
 - v3: `sales.payment_method`
@@ -488,6 +488,7 @@ The hero image (`sort_order = 0`) mirrors its `image_id` onto `products.image_id
 - v51: Round 4 — removes the money-tracking tables (`finance_categories`, `finance_entries`) and their outbox rows, drops `cash_movements.source_finance_entry_id` where SQLite supports DROP COLUMN (≥ 3.35, otherwise only nulls it), adds purchase-edit columns/tables (`direct_purchases.edited_at`/`edit_count`, `direct_purchase_lines.workers_price_minor_units`, `purchase_revisions`), `cash_movements.purpose`, `workers_pay_entries`, `bulk_customers` and `bulk_customer_prices`, and repairs take-now picklist line totals.
 - v52: Round 5 (faktur) — seeds the fixed customer Berari (`pos_customers.id = 'walk-in'`), numbers every customer without a `customer_no`, adds `faktur_cities` and `bulk_customers.city_id`, rebuilds `bulk_order_takes` (nullable `stock_operation_id`, new kind `LATER`) and adds `bulk_order_payments.group_id`. See "Schema v52" below.
 - v53: Round 6 — adds `products.discount_price_minor_units`, six columns on `bulk_orders` (front balance, discount, archived, rest moved), seven void columns on `direct_purchases`, and the fixed customer Home/Giveaway. See "Schema v53" below.
+- v54: Salesman — six new tables `salesman_items`, `salesman_item_costs`, `salesman_customers`, `salesman_sales`, `salesman_payments`, `salesman_adjustments`. Mirrored server-side by `20270124000000_salesman.sql`. See "Schema v54" below.
 
 Note: every historical version from v2 upward upgrades to the current schema.
 The pre-v6 ordering defect (indexes on `finance_entries` before the `<7` step
@@ -694,6 +695,26 @@ backups through the `settings` export. Cloud counterparts land in
   unit). Both outbox entities are `bulk_customer` and `bulk_customer_price`.
 - Mark Paid is the only step that stamps `checked_at` / `checked_by` and line
   `unit_cost_mm`; `release` requires `paid_step_at`.
+
+## Schema v54 (Salesman)
+
+`_applySalesman` adds six tables and touches no existing one. Loads sold
+through the Salesman are apart from the shop: they never enter `products`,
+stock, the register, sales reports or the dashboard.
+
+- `salesman_items`: one load each. The same name again is a new row with the
+  next `batch_no` (shown as "sugar 2").
+- `salesman_item_costs`: the bought price, keyed by the item id. It is a table
+  of its own so it can be kept from everyone but the owner: a device without an
+  owner's live grant never receives it (see `docs/CLOUD_SYNC.md`).
+- `salesman_customers`: names typed on a sale, separate from `pos_customers`.
+- `salesman_sales`: one item, one customer, quantity and price. Its state is
+  its stamps: `released_at`, `given_at`, `cancelled_at`, `archived_at`.
+- `salesman_payments`: append-only, `CASH` or `BANK`; not shop register money.
+- `salesman_adjustments`: append-only corrections of a load, with a reason.
+
+What is left, what is sold, profit and what is not paid yet are derived
+(`pos_core/salesman.dart`), never stored.
 
 ## Schema v53 (Round 6)
 

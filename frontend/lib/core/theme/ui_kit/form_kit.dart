@@ -5,6 +5,9 @@ import 'package:pos_contracts/pos_contracts.dart';
 
 import '../../utils/date_formatter.dart';
 import '../app_design.dart';
+import 'busy_button.dart';
+import 'phone_band.dart';
+import 'phone_kit.dart';
 import 'status_chip.dart';
 
 /// Round 3 form kit: the card, field, stepper, select and summary rows every
@@ -41,6 +44,13 @@ class KitCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return PhoneBand(
+        color: color,
+        borderColor: borderColor,
+        child: Padding(padding: padding, child: child),
+      );
+    }
     return Container(
       padding: padding,
       decoration: BoxDecoration(
@@ -222,6 +232,7 @@ class QtyStepper extends StatefulWidget {
   final double fieldWidth;
   final Key? fieldKey;
   final String? hint;
+  final bool autofocus;
 
   const QtyStepper({
     super.key,
@@ -233,6 +244,7 @@ class QtyStepper extends StatefulWidget {
     this.fieldWidth = 74,
     this.fieldKey,
     this.hint,
+    this.autofocus = false,
   });
 
   @override
@@ -241,6 +253,12 @@ class QtyStepper extends StatefulWidget {
 
 class _QtyStepperState extends State<QtyStepper> {
   late final FocusNode _focusNode = FocusNode()..addListener(_onFocus);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autofocus) _focusNode.requestFocus();
+  }
 
   int get min => widget.min;
   int get max => widget.max;
@@ -665,6 +683,15 @@ class TopBarPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The same button, moved from the header to the bottom of a phone page.
+    if (context.findAncestorWidgetOfExactType<PhoneActionBar>() != null) {
+      return BusyButton(
+        label: label,
+        icon: icon,
+        big: true,
+        onPressed: onTap == null ? null : () async => onTap!(),
+      );
+    }
     return Semantics(
       button: onTap != null,
       label: label,
@@ -715,6 +742,9 @@ class EditorLayout extends StatelessWidget {
   final List<Widget> main;
   final List<Widget> side;
   final Widget? bottomBar;
+
+  /// Phone with a [bottomBar]: the parts of [side] still needed there.
+  final List<Widget> phoneSide;
   final double sideWidth;
 
   const EditorLayout({
@@ -722,6 +752,7 @@ class EditorLayout extends StatelessWidget {
     required this.main,
     required this.side,
     this.bottomBar,
+    this.phoneSide = const [],
     this.sideWidth = 320,
   });
 
@@ -769,7 +800,7 @@ class EditorLayout extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: spaced([
               ...main,
-              if (!phone || bottomBar == null) ...side,
+              if (!phone || bottomBar == null) ...side else ...phoneSide,
             ]),
           ),
         );
@@ -799,50 +830,37 @@ class EditorBottomBar extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppDesign.card,
-        border: Border(top: BorderSide(color: AppDesign.cardBorder)),
-      ),
-      padding: EdgeInsets.fromLTRB(
-        14,
-        10,
-        14,
-        10 + MediaQuery.paddingOf(context).bottom,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  caption,
-                  style: TextStyle(
-                    color: AppDesign.textMuted,
-                    fontSize: 11.5,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-                Text(
-                  value,
-                  style: AppDesign.data(
-                    fontSize: 18,
-                    weight: FontWeight.w700,
-                    color: AppDesign.amountGreen,
-                  ),
-                ),
-              ],
+  Widget build(BuildContext context) => PhoneActionBar(
+    [button],
+    summary: Row(
+      children: [
+        Expanded(
+          child: Text(
+            caption,
+            style: AppDesign.body(
+              color: AppDesign.textSecondary,
+              fontSize: 13,
             ),
           ),
-          const SizedBox(width: 12),
-          Flexible(child: button),
-        ],
-      ),
-    );
-  }
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              value,
+              style: AppDesign.data(
+                fontSize: 20,
+                weight: FontWeight.w700,
+                color: AppDesign.textStrong,
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Shared dialog chrome for every round-3 dialog: title (+ badge), body,
@@ -863,8 +881,99 @@ class KitDialog extends StatelessWidget {
     required this.actions,
   });
 
+  /// Phone: a sheet from the bottom, its buttons as wide as the sheet.
+  Widget _sheet(BuildContext context) => Padding(
+    padding: EdgeInsets.only(
+      top: MediaQuery.paddingOf(context).top + 24,
+      bottom: MediaQuery.viewInsetsOf(context).bottom,
+    ),
+    child: Align(
+      alignment: Alignment.bottomCenter,
+      child: Material(
+        color: AppDesign.card,
+        clipBehavior: Clip.antiAlias,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 6),
+                decoration: BoxDecoration(
+                  color: AppDesign.fieldBorder,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        color: AppDesign.textStrong,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: AppDesign.fontBody,
+                      ),
+                    ),
+                  ),
+                  ?badge,
+                  IconButton(
+                    tooltip: 'Close this',
+                    icon: Icon(
+                      Icons.close,
+                      size: 22,
+                      color: AppDesign.textStrong,
+                    ),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: body,
+                ),
+              ),
+            ),
+            if (actions.length == 2)
+              PhoneActionBar(actions)
+            else
+              Container(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  10,
+                  16,
+                  10 + MediaQuery.paddingOf(context).bottom,
+                ),
+                child: actions.length == 1
+                    ? actions.single
+                    : Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: actions,
+                      ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) return _sheet(context);
     return Dialog(
       backgroundColor: AppDesign.card,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
@@ -950,6 +1059,15 @@ class KpiLetterTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return PhoneRow(
+        label,
+        plain: true,
+        value: value,
+        sub: caption,
+        valueColor: valueColor,
+      );
+    }
     final (fill, text) = StatusChip.colorsFor(tone);
     return Container(
       constraints: const BoxConstraints(minHeight: 112),

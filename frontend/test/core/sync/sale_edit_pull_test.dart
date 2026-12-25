@@ -270,9 +270,10 @@ void main() {
       whereArgs: ['sale-1'],
     );
     final report = await SyncPullApplier(db).apply(page());
-    // The revision itself is skipped; only its insert-or-ignore
-    // payment-change ledger row lands (1).
-    expect(report.saleRevisions, 1);
+    // Changed (Dec 2026): a sale pulled after its edit already counts the
+    // edit, so the revision itself was lost. Now it lands beside its payment
+    // change (2); the lines and totals still stay as they are.
+    expect(report.saleRevisions, 2);
 
     final items = await db.query(
       'sale_items',

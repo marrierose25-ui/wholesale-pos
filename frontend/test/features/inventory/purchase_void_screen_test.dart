@@ -102,7 +102,7 @@ void main() {
   ) async {
     await tester.runAsync(() async {
       await openPurchase(tester, sara);
-      await tester.tap(find.text('DP-3F2A91C0'));
+      await tester.tap(find.textContaining('DP-3F2A91C0'));
       await settle(tester);
       expect(find.text('Void purchase'), findsNothing);
       await tester.tap(find.text('Ask to void'));
@@ -150,9 +150,9 @@ void main() {
 
       await openPurchase(tester, sara);
       expect(find.text('Voided'), findsOneWidget);
-      expect(find.text('Voided by Aymeni: entered twice'), findsOneWidget);
+      expect(find.textContaining('Voided by Aymeni: entered twice'), findsOneWidget);
       expect(find.textContaining('0 purchases'), findsOneWidget);
-      await tester.tap(find.text('DP-3F2A91C0'));
+      await tester.tap(find.textContaining('DP-3F2A91C0'));
       await settle(tester);
       expect(find.text('Ask to void'), findsNothing);
     });
@@ -206,7 +206,7 @@ void main() {
         ),
       );
       await openPurchase(tester, owner);
-      await tester.tap(find.text('DP-3F2A91C0'));
+      await tester.tap(find.textContaining('DP-3F2A91C0'));
       await settle(tester);
       await tester.tap(find.text('Void purchase'));
       await settle(tester);

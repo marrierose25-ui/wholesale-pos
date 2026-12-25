@@ -372,6 +372,39 @@ void main() {
     expect(find.textContaining('937,600'), findsWidgets);
   });
 
+  testWidgets('a new faktur on a phone has the front balance and Discount', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      BulkOrderEditorScreen(
+        repository: _FakeBulk(),
+        currentUser: _owner,
+        creditRepository: FakeCreditRepository(),
+        posInventory: FakePosInventoryRepository(),
+        customer: PosCustomer(
+          id: 'c-1',
+          name: 'Aymen Tahir',
+          createdAt: _now,
+        ),
+      ),
+    );
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+
+    final front = find.widgetWithText(TextField, 'የፊት ቀሪ');
+    await tester.scrollUntilVisible(
+      front,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Discount'), findsOneWidget);
+    await tester.enterText(front, '1234');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('1,234'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('D6 Full mark paid stays disabled until cash + bank == due', (
     tester,
   ) async {

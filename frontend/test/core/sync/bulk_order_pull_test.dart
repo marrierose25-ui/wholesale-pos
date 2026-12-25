@@ -59,7 +59,9 @@ void main() {
   Map<String, Object?> orderRow({int orderNo = 12}) => {
     'id': 'bo-1',
     'order_no': orderNo,
-    'customer_id': 'c-1',
+    // As the server sends it: customer_id is the shop.
+    'customer_id': '00000000-0000-0000-0000-000000000001',
+    'pos_customer_id': 'c-1',
     'store_id': 'store-1',
     'status': 'OPEN',
     'note': null,

@@ -43,6 +43,7 @@ The abstract `AppBackend` class in `backend/dart/pos_contracts/lib/src/backend/a
 | `sale_pickups` (v46), `sales.collect_later`, `picklist_items.sale_item_id` | `PickupRepository` (`SqflitePickupRepository`; web: `CloudPickupRepository` over the pos-api pickup RPCs) — append-only PICKUP/CANCEL ledger for collect-later sales; `SqfliteSaleRepository` writes initial take-now PICKUP rows inside `saveSale`, `SqflitePicklistRepository.toggleItemTaken` appends a PICKUP for linked auto-picklist lines | `sale_repository` (initial pickups, void netting), `shift_repository` (CASH refund netting), `credit_repository`/`reporting_repository` (cancel-aware balances/reports), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments` (v48) | `BulkOrderRepository` (`SqfliteBulkOrderRepository` in `pos_local_engine`; web: `CloudBulkOrderRepository` over the pos-api bulk-order actions) — a big sale paid later: owner check → release lifecycle, lines carry list/unit/workers prices, append-only TAKE/RETURN take ledger posts `BULK_ORDER_*` stock operations through `stock_posting`, append-only PAYMENT/REFUND ledger split items/workers parts | `credit_repository` (unpaid items balance joins receivables), `shift_repository` (drawer nets CASH payments/refunds), `reporting_repository` (checked-order revenue + dashboard stats), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `faktur_cities` (v52), `bulk_customers`, `bulk_customer_prices` (v51) | `BulkOrderRepository` — the owner's faktur customer list (one city each), and city list. `bulk_customer_prices` is unused since Round 6 | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
+| `salesman_items`, `salesman_item_costs`, `salesman_customers`, `salesman_sales`, `salesman_payments`, `salesman_adjustments` (v54) | `SalesmanRepository` (`SqfliteSalesmanRepository`; web: `CloudSalesmanRepository` over the pos-api Salesman actions) — loads sold outside the shop's own stock, register and reports; rules in `pos_core/salesman.dart` | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes (`salesman_item_costs` only to an owner) | ✅ Exported/Imported |
 | `shop_profile` (v49) | `ShopProfileRepository` (`SqfliteShopProfileRepository` in `pos_local_engine`; web: `CloudShopProfileRepository` over `get_shop_profile` / `save_shop_profile`) — single owner-saved printed-document header (name, phone, address, TIN, footer note, logo PNG); local save is owner-only and enqueues the `shop_profile` outbox entry in the same transaction | `sync_pull_applier`, `data_exporter/importer`, printing (`printHeaderLoader` reads it) | ✅ Yes | ✅ Exported/Imported |
 | `shifts`, `cash_movements`, `cash_movement_photos` | `ShiftRepository` (`SqfliteShiftRepository`) | `sale_repository` (summary), `finance_repository` (reads), `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
 | `finance_categories`, `finance_entries` | `FinanceRepository` (`SqfliteFinanceRepository`) | `sync_pull_applier`, `data_exporter/importer` | ✅ Yes | ✅ Exported/Imported |
@@ -111,6 +112,13 @@ Contrary to earlier documentation, there is **ONE shared shell** with **TWO entr
 | Device License | Required, Ed25519 | None (tenant from activation code) |
 | Offline | Full SQLite | None (all API calls) |
 
+**Phones (below 600 px, Dec 2026):** both shells use `core/shell/phone_frame.dart`:
+a bottom bar (Dashboard, POS, Faktur sale, Register, More), a "More" page
+instead of the side drawer, and one header per page. The shared phone parts are
+in `core/theme/ui_kit/`: `phone_kit.dart` (rows, one big number, bottom
+buttons), `phone_line.dart` (cart line with its sheet) and `phone_band.dart`
+(cards become full-width bands). From 600 px up nothing changed.
+
 **Convergence Status:** The `app_shell.dart` is used by both entry points. Feature additions only require changes to `app_shell.dart`; the entry points simply construct different backend implementations. Full seam convergence (where NativeBackend uses pos_contracts interfaces) is deferred to later stages.
 
 ---
@@ -143,6 +151,9 @@ Contrary to earlier documentation, there is **ONE shared shell** with **TWO entr
 | `purchase_void_check`, `request_purchase_void` | `inventory` | Preview a purchase void and ask the owner (Round 6) | pos-api + SQL |
 | `void_purchase`, `approve_purchase_void`, `reject_purchase_void` | **OWNER_ONLY** | Void a purchase or decide a request (Round 6) | pos-api + SQL |
 | Sale to Home/Giveaway (`giveaway`) | `pos` | Free goods with a reason; price 0, no payment, cost on "Given away" (Round 6) | sales repositories + SQL |
+| `salesman_book`, `create_salesman_sale` | `salesman` | Read the Salesman book (bought price and profit for an owner only) and add a sale | pos-api + SQL |
+| `salesman_to_give`, `give_salesman_sale` | `warehouse`, `warehouse_fill` **or** `bulk_orders_take` | Released Salesman sales in Warehouse | pos-api + SQL |
+| `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `release_salesman_sale`, `pay_salesman_sale`, `cancel_salesman_sale`, `archive_salesman_sale` | **OWNER_ONLY** | Loads, prices, release, payment, cancel, history | pos-api + SQL |
 | `bulk_orders_report` | `reports` | Bulk orders report (F2) | pos-api |
 | `release_bulk_order`, `archive_bulk_order` | `bulk_orders` | Release or archive a faktur | pos-api + SQL |
 | `unrelease_bulk_order`, `untake_bulk_order_line`, `set_bulk_order_rest_moved` | **OWNER_ONLY** | Undo release, return goods or move the rest | pos-api + SQL |

@@ -529,6 +529,21 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           ),
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, [
+        if (widget.stockOperationsRepository != null &&
+            widget.currentUser != null)
+          BusyButton(
+            label: 'Move stock',
+            style: BusyButtonStyle.outline,
+            big: true,
+            onPressed: () async => _openStockOperations(),
+          ),
+        BusyButton(
+          label: 'Edit item',
+          big: true,
+          onPressed: () async => _openEditWizard(),
+        ),
+      ]),
       body: SafeArea(
         child: Column(
           children: [
@@ -567,6 +582,16 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         controller: _scrollController,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
         children: [
+          if (isPhone(context)) ...[
+            PhoneStats(
+              hero: PhoneHero(
+                label: 'In stock',
+                value: _product.formatStockBreakdown(_totalOnHand),
+              ),
+              const [],
+            ),
+            const SizedBox(height: 10),
+          ],
           // Item Detail card
           _buildItemDetailCard(),
           const SizedBox(height: 16),
@@ -584,7 +609,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     return _SectionCard(
       title: 'Item Detail',
       children: [
-        if (_productImages.isEmpty)
+        if (_productImages.isEmpty && isPhone(context))
+          const SizedBox.shrink()
+        else if (_productImages.isEmpty)
           Container(
             width: double.infinity,
             height: 96,
@@ -845,8 +872,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   );
 
   Widget _buildDescriptionBox() {
-    return Container(
-      width: double.infinity,
+    return CardBox(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppDesign.panel,
@@ -1055,7 +1081,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         controller: _scrollController,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
         children: [
-          Container(
+          CardBox(
             decoration: BoxDecoration(
               color: AppDesign.card,
               borderRadius: BorderRadius.circular(14),
@@ -1321,7 +1347,7 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return CardBox(
       decoration: BoxDecoration(
         color: AppDesign.card,
         borderRadius: BorderRadius.circular(14),

@@ -338,35 +338,43 @@ class RegisterScreenState extends State<RegisterScreen>
     }
   }
 
+  bool get _showWorkersPay =>
+      _workersBalance != null &&
+      (_workersBalance != 0 || _workersEntries.isNotEmpty);
+
   @override
   Widget build(BuildContext context) {
     final canHistory = widget.currentUser.can('register_history');
+    final phone = isPhone(context);
+    final cashButtons = [
+      _ActionPill(
+        label: '+ Cash in',
+        color: AppDesign.amountGreen,
+        onTap: _shift == null ? null : () => _newMovement(true),
+      ),
+      _ActionPill(
+        label: '− Cash out',
+        color: AppDesign.amountRed,
+        onTap: _shift == null ? null : () => _newMovement(false),
+      ),
+    ];
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Register',
         showBack: false,
         actions: [
-          const TopBarPill(icon: CupertinoIcons.calendar, label: 'Today'),
+          if (!phone)
+            const TopBarPill(icon: CupertinoIcons.calendar, label: 'Today'),
           // H2: the workers'-pay pill — hidden only when the balance is 0
           // AND nothing was earned or paid in the last 30 days.
-          if (_workersBalance != null &&
-              (_workersBalance != 0 || _workersEntries.isNotEmpty))
+          if (_showWorkersPay && !phone)
             TopBarPill(
               icon: CupertinoIcons.person_2,
               label: "Workers' pay ${formatMoney(_workersBalance!)}",
               onTap: _openWorkersPay,
             ),
-          _ActionPill(
-            label: '+ Cash in',
-            color: AppDesign.amountGreen,
-            onTap: _shift == null ? null : () => _newMovement(true),
-          ),
-          _ActionPill(
-            label: '− Cash out',
-            color: AppDesign.amountRed,
-            onTap: _shift == null ? null : () => _newMovement(false),
-          ),
+          if (!phone) ...cashButtons,
           MoreMenu(
             items: [
               if (canHistory)
@@ -384,6 +392,9 @@ class RegisterScreenState extends State<RegisterScreen>
           ),
         ],
       ),
+      bottomNavigationBar: _isLoading || _loadError != null
+          ? null
+          : PhoneActionBar.of(context, cashButtons),
       body: AppBackground(child: _body()),
     );
   }
@@ -502,6 +513,17 @@ class RegisterScreenState extends State<RegisterScreen>
         ? 3
         : 2;
     const gap = 12.0;
+    if (isPhone(context)) {
+      return PhoneStats(hero: tiles.first, [
+        ...tiles.skip(1),
+        if (_showWorkersPay)
+          PhoneRow(
+            "Workers' pay",
+            value: formatMoney(_workersBalance!),
+            onTap: _openWorkersPay,
+          ),
+      ]);
+    }
     final tileWidth = (width - gap * (columns - 1)) / columns;
     return Wrap(
       spacing: gap,
@@ -767,6 +789,14 @@ class _ActionPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return BusyButton(
+        label: label,
+        big: true,
+        style: BusyButtonStyle.outline,
+        onPressed: onTap == null ? null : () async => onTap!(),
+      );
+    }
     return Semantics(
       button: true,
       label: label,
@@ -807,6 +837,15 @@ class _DrawerTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return PhoneHero(
+        label: 'Cash in drawer now',
+        value: value,
+        valueKey: const Key('register_drawer_now'),
+        sub: caption,
+        color: AppDesign.amountGreen,
+      );
+    }
     return Container(
       constraints: const BoxConstraints(minHeight: 112),
       padding: const EdgeInsets.all(16),

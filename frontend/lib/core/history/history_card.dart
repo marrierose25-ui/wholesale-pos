@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
 import '../theme/app_design.dart';
-import '../theme/ui_kit/status_chip.dart';
+import '../theme/ui_kit/ui_kit.dart';
 import 'history_models.dart';
 
 /// "16:05" for today, otherwise "17 Dec · 16:05".
@@ -65,8 +65,39 @@ class HistoryCard extends StatelessWidget {
     HistoryTotalTone.greyStruck => AppDesign.textMuted,
   };
 
+  Widget _phoneRow() {
+    final where = [
+      entry.docNo,
+      formatHistoryTime(entry.time, now: now),
+      entry.partySub,
+    ].where((t) => t.trim().isNotEmpty).join(' · ');
+    final shown = entry.lines.take(3).map((l) {
+      final qty = l.qtyText.trim();
+      return qty.isEmpty ? l.label : '${l.label} $qty';
+    });
+    final extra = entry.lines.length - shown.length;
+    return PhoneBand(
+      child: PhoneRow(
+        entry.partyName,
+        sub: [
+          where,
+          if (entry.lines.isNotEmpty)
+            '${shown.join(', ')}${extra > 0 ? ' +$extra more' : ''}',
+          if (entry.progressLabel != null) entry.progressLabel!,
+          if (entry.voidNote != null) entry.voidNote!,
+        ].join('\n'),
+        struck: entry.partyStruck,
+        value: entry.totalMinor == null ? null : formatMoney(entry.totalMinor!),
+        valueColor: _totalColor,
+        chips: phoneChips(entry.chips),
+        onTap: onTap,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) return _phoneRow();
     final firstLines = entry.lines.take(entry.maxLines).toList();
     final extra = entry.lines.length - firstLines.length;
 

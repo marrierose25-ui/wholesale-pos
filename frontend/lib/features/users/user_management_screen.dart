@@ -265,23 +265,25 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final mainButton = TopBarPill(
+      key: const ValueKey('users_add'),
+      icon: CupertinoIcons.person_badge_plus,
+      label: 'Add user',
+      onTap: _showAddUserDialog,
+    );
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Users',
         showBack: Navigator.of(context).canPop(),
         actions: [
-          TopBarPill(
-            key: const ValueKey('users_add'),
-            icon: CupertinoIcons.person_badge_plus,
-            label: 'Add user',
-            onTap: _showAddUserDialog,
-          ),
+          if (!isPhone(context)) mainButton,
           MoreMenu(
             items: [MoreMenuItem(label: 'Refresh', onTap: _loadUsers)],
           ),
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),
       body: _isLoading
           ? const Center(child: CupertinoActivityIndicator())
           : _error != null
@@ -332,7 +334,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   Widget _userCard(User u, {required bool selected}) {
     final isSelf = u.id == widget.currentUser.id;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: isPhone(context) ? 0 : 10),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -355,7 +357,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
               );
             }
           },
-          child: Container(
+          child: CardBox(
             padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
             decoration: BoxDecoration(
               color: AppDesign.card,

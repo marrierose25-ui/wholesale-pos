@@ -13,3 +13,6 @@ export 'search_box.dart';
 export 'segmented.dart';
 export 'status_chip.dart';
 export 'lines_table.dart';
+export 'phone_kit.dart';
+export 'phone_line.dart';
+export 'phone_band.dart';

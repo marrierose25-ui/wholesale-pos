@@ -89,3 +89,26 @@ For deeper help, see [Troubleshooting](troubleshooting.md).
 - Profit starts on the date cost tracking began (the ship date of this
   feature); sales before that carry no profit figure. Workers' price on bulk
   orders is collected outside the app and is never part of profit.
+
+## Salesman
+
+For loads you sell that are not in the shop's own stock.
+
+1. **Salesman > New item**: name, unit, how many, bought price and selling
+   price. The same name again starts a new load ("sugar 2").
+2. Open the item and **sell** to a customer. A new customer name is added.
+3. **Release** the sale. It then shows in **Warehouse > Salesman**, where the
+   warehouse worker gives it or prints the list.
+4. **Record the payment**, cash or bank, and save it to history when all is
+   given and paid.
+
+Only an owner sees the bought price and the profit. Give a worker the
+"Salesman" tick to let them add sales. This money is not in the shop's
+Register, Reports or Dashboard; it has its own Dashboard inside Salesman.
+
+## On a phone
+
+The four pages you use most are at the bottom; everything else is under
+**More**. The main button of a page is at the bottom of the screen. In a sale,
+search and pick an item, type the quantity and press **Done**; tap a line to
+change or remove it.

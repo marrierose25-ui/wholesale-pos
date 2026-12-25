@@ -316,65 +316,72 @@ void main() {
     });
   }
 
-  testWidgets('owner sees the full KPI grid, chart and top items', (
-    tester,
-  ) async {
-    await pumpDashboard(tester, owner);
-    // Wait for the cost-aware load to finish: the Net profit tile appears
-    // only after profitSummary/itemProfit/inventoryValue have run.
-    await tester.runAsync(() async {
-      for (var i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        await tester.pump(const Duration(milliseconds: 100));
-        if (spy.profitSummaryCalls > 0) break;
+  // Phone redesign (Dec 2026): on a phone Revenue, the profit and the chart
+  // are one big block; a computer keeps the five tiles.
+  for (final size in const [Size(390, 844), Size(1280, 900)]) {
+    testWidgets('owner sees the full KPI grid, chart and top items '
+        '(${size.width.toInt()})', (tester) async {
+      final phone = size.width < 600;
+      await pumpDashboard(tester, owner, size: size);
+      // Wait for the cost-aware load to finish: the Net profit tile appears
+      // only after profitSummary/itemProfit/inventoryValue have run.
+      await tester.runAsync(() async {
+        for (var i = 0; i < 50; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          await tester.pump(const Duration(milliseconds: 100));
+          if (spy.profitSummaryCalls > 0) break;
+        }
+      });
+      expect(tester.takeException(), isNull);
+
+      final tileLabels = {
+        for (final tile in tester.widgetList<KpiLetterTile>(find.byType(KpiLetterTile)))
+          tile.label,
+      };
+      expect(
+        tileLabels,
+        {
+          if (!phone) ...['Revenue', 'Net profit'],
+          'Total asset',
+          'Cash collected',
+          'Bank collected',
+        },
+      );
+      if (phone) {
+        expect(find.text('Revenue'), findsOneWidget);
+        expect(find.textContaining(' · profit '), findsOneWidget);
       }
+      for (final removed in const [
+        'Credit given',
+        'Credit collected',
+        'Stock loss',
+        'Low stock',
+      ]) {
+        expect(find.text(removed), findsNothing, reason: 'removed $removed');
+      }
+      expect(find.byType(PeriodButton), findsOneWidget);
+      // Revenue = cash collected (the 30,000 cash sale; the loan is credit).
+      expect(find.text('300'), findsWidgets);
+      expect(spy.profitSummaryCalls, greaterThan(0));
+      expect(spy.itemProfitCalls, greaterThan(0));
+      expect(spy.inventoryValueCalls, greaterThan(0));
+      expect(spy.stockLossesCalls, 0);
+
+      await tester.scrollUntilVisible(
+        find.byType(BestDayBars),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.byType(BestDayBars), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Top items'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Top items'), findsOneWidget);
+      expect(find.text('Sugar 1kg'), findsWidgets);
     });
-    expect(tester.takeException(), isNull);
-
-    final tileLabels = {
-      for (final tile in tester.widgetList<KpiLetterTile>(find.byType(KpiLetterTile)))
-        tile.label,
-    };
-    expect(
-      tileLabels,
-      {
-        'Revenue',
-        'Net profit',
-        'Total asset',
-        'Cash collected',
-        'Bank collected',
-      },
-    );
-    for (final removed in const [
-      'Credit given',
-      'Credit collected',
-      'Stock loss',
-      'Low stock',
-    ]) {
-      expect(find.text(removed), findsNothing, reason: 'removed $removed');
-    }
-    expect(find.byType(PeriodButton), findsOneWidget);
-    // Revenue = cash collected (the 30,000 cash sale; the loan is credit).
-    expect(find.text('300'), findsWidgets);
-    expect(spy.profitSummaryCalls, greaterThan(0));
-    expect(spy.itemProfitCalls, greaterThan(0));
-    expect(spy.inventoryValueCalls, greaterThan(0));
-    expect(spy.stockLossesCalls, 0);
-
-    await tester.scrollUntilVisible(
-      find.byType(BestDayBars),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.byType(BestDayBars), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Top items'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('Top items'), findsOneWidget);
-    expect(find.text('Sugar 1kg'), findsWidgets);
-  });
+  }
 
   testWidgets('without cost_profit the profit tiles are absent and the '
       'profit methods are never called', (tester) async {
@@ -387,8 +394,10 @@ void main() {
     };
     expect(
       tileLabels,
-      {'Revenue', 'Cash collected', 'Bank collected'},
+      {'Cash collected', 'Bank collected'},
     );
+    expect(find.text('Revenue'), findsOneWidget);
+    expect(find.textContaining('profit'), findsNothing);
     await tester.scrollUntilVisible(
       find.byType(BestDayBars),
       300,

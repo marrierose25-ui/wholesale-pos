@@ -127,7 +127,7 @@ class _DetailsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return CardBox(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: AppDesign.card,
@@ -227,7 +227,7 @@ class HistoryItemsTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return CardBox(
       decoration: BoxDecoration(
         color: AppDesign.card,
         borderRadius: BorderRadius.circular(AppDesign.cardRadius),

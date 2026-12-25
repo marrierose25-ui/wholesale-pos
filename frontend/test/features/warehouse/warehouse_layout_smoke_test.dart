@@ -249,8 +249,8 @@ void main() {
     expect(find.text('Orders'), findsOneWidget); // Round 5: E1
     expect(find.text('Faktur'), findsOneWidget); // Round 5: E1
     expect(find.text('Open Order'), findsOneWidget);
-    expect(find.text('Sugar'), findsOneWidget);
-    expect(find.text('5 Karton'), findsOneWidget);
+    expect(find.textContaining('Sugar'), findsOneWidget);
+    expect(find.textContaining('5 Karton'), findsOneWidget);
     expect(find.text('1 item left'), findsOneWidget); // Round 5: A11
     expect(find.byIcon(CupertinoIcons.plus), findsNothing);
     expect(find.text('New List'), findsNothing);
@@ -308,7 +308,7 @@ void main() {
 
     expect(find.text('Orders'), findsOneWidget); // Round 5: E1
     expect(find.text('Open Order'), findsOneWidget);
-    expect(find.text('Sugar'), findsOneWidget);
+    expect(find.textContaining('Sugar'), findsOneWidget);
     expect(find.text('Finished Order'), findsNothing);
     expect(find.textContaining('Br'), findsNothing);
     // History lives in the app-bar overflow menu now.
@@ -357,7 +357,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.textContaining('6 Nov').first); // Round 5: G0
     await tester.pumpAndSettle();
-    expect(find.text('227.50 Br'), findsWidgets);
+    expect(find.textContaining('227.50'), findsWidgets);
     await tester.tap(find.text('Aymen'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Br'), findsNothing);

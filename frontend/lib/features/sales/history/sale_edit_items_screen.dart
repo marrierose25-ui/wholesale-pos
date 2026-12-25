@@ -289,6 +289,18 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
   Widget build(BuildContext context) {
     final problem = _loading ? null : _problem;
     final canSave = !_loading && problem == null && _changed;
+    final buttons = [
+      BusyButton(
+        label: 'Cancel',
+        style: BusyButtonStyle.outline,
+        onPressed: () async => Navigator.of(context).pop(false),
+      ),
+      BusyButton(
+        key: const Key('edit_items_save'),
+        label: 'Save changes',
+        onPressed: canSave ? _save : null,
+      ),
+    ];
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
@@ -298,18 +310,10 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
           const StatusChip('Will be tagged Edited', tone: StatusTone.amber),
         ],
         actions: [
-          BusyButton(
-            label: 'Cancel',
-            style: BusyButtonStyle.outline,
-            onPressed: () async => Navigator.of(context).pop(false),
-          ),
-          BusyButton(
-            key: const Key('edit_items_save'),
-            label: 'Save changes',
-            onPressed: canSave ? _save : null,
-          ),
+          if (!isPhone(context)) ...buttons,
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, buttons),
       body: AppBackground(child: _body(problem)),
     );
   }
@@ -530,6 +534,52 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
         r.dispose();
       }),
     );
+    if (isPhone(context)) {
+      final text = r.qty.text.trim();
+      final unit = r.unitIndex == null
+          ? ''
+          : r.product.unitLabelAt(r.unitIndex!);
+      return DecoratedBox(
+        key: ObjectKey(r),
+        decoration: BoxDecoration(
+          color: changed && r.original != null
+              ? AppDesign.chipAmberFill.withValues(alpha: 0.35)
+              : null,
+          border: Border(bottom: BorderSide(color: AppDesign.hairline)),
+        ),
+        child: PhoneLine(
+          name: r.product.name,
+          detail: [
+            '${text.isEmpty ? '0' : text} $unit × ${r.price.text}',
+            if (changed && was != null && was != total)
+              'was ${formatMoney(was)}',
+          ].join(' · '),
+          total: total == null ? '–' : formatMoney(total),
+          stock:
+              '${r.product.formatStockBreakdown(r.match.onHandMilliunits)} '
+              'in ${r.match.storeName}',
+          warning: r.unitIndex == null
+              ? 'Pick the unit of ${r.product.name} to go on.'
+              : null,
+          openNow: r.original == null && text.isEmpty,
+          unit: r.product.unitOptionCount <= 1 ? null : unitSelect,
+          qty: QtyStepper(
+            controller: r.qty,
+            max: 1 << 40,
+            hint: '0',
+            fieldWidth: 110,
+            autofocus: text.isEmpty,
+            onChanged: (_) => setState(() {}),
+          ),
+          priceLabel: unit.isEmpty ? 'Price' : 'Price for 1 $unit',
+          price: price,
+          onRemove: () => setState(() {
+            _rows.remove(r);
+            r.dispose();
+          }),
+        ),
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         color: changed && r.original != null

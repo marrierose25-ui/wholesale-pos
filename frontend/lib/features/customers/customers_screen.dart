@@ -135,18 +135,19 @@ class _CustomersScreenState extends State<CustomersScreen>
   @override
   Widget build(BuildContext context) {
     final visible = _loading ? const <PosCustomer>[] : _visible;
+    final mainButton = TopBarPill(
+      key: const ValueKey('customers_new'),
+      icon: CupertinoIcons.add,
+      label: 'New customer',
+      onTap: _newCustomer,
+    );
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Customers',
         showBack: false,
         actions: [
-          TopBarPill(
-            key: const ValueKey('customers_new'),
-            icon: CupertinoIcons.add,
-            label: 'New customer',
-            onTap: _newCustomer,
-          ),
+          if (!isPhone(context)) mainButton,
           MoreMenu(
             items: [
               MoreMenuItem(
@@ -162,6 +163,7 @@ class _CustomersScreenState extends State<CustomersScreen>
           ),
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(

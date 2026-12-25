@@ -628,6 +628,12 @@ class InventoryScreenState extends State<InventoryScreen>
 
   @override
   Widget build(BuildContext context) {
+    final mainButton = TopBarPill(
+      key: const Key('inventory_new_item'),
+      icon: CupertinoIcons.add,
+      label: 'New item',
+      onTap: _openWizard,
+    );
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
@@ -638,15 +644,11 @@ class InventoryScreenState extends State<InventoryScreen>
             const StatusChip('Inactive items', tone: StatusTone.amber),
         ],
         actions: [
-          TopBarPill(
-            key: const Key('inventory_new_item'),
-            icon: CupertinoIcons.add,
-            label: 'New item',
-            onTap: _openWizard,
-          ),
+          if (!isPhone(context)) mainButton,
           MoreMenu(items: _menuItems()),
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),
       body: AppBackground(
         child: LayoutBuilder(
           builder: (context, constraints) {

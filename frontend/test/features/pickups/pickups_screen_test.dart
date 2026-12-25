@@ -185,8 +185,8 @@ void main() {
     );
 
     expect(find.text('Abebe Kebede'), findsOneWidget);
-    expect(find.text('R-1'), findsOneWidget);
-    expect(find.text('0911-223344'), findsOneWidget);
+    expect(find.textContaining('R-1'), findsOneWidget);
+    expect(find.textContaining('0911-223344'), findsOneWidget);
     expect(find.textContaining('Sugar 50kg'), findsWidgets);
     expect(find.text('1 customer waiting'), findsOneWidget); // Round 5: F1
     expect(find.text('1 item waiting'), findsOneWidget);
@@ -473,8 +473,8 @@ void main() {
 
     // The Done card: customer + phone, receipt on the right, collected line.
     expect(find.text('Selam Trading'), findsOneWidget);
-    expect(find.text('0911-556677'), findsOneWidget);
-    expect(find.text('R-2'), findsOneWidget);
+    expect(find.textContaining('0911-556677'), findsOneWidget);
+    expect(find.textContaining('R-2'), findsOneWidget);
     expect(find.textContaining('6 collected'), findsOneWidget);
     expect(find.text('Done'), findsWidgets);
 

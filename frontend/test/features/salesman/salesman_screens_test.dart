@@ -174,8 +174,8 @@ void main() {
         // The warehouse gives it, all at once.
         await show(warehouse(store));
         await tapText('Salesman');
-        expect(find.text('S-00001'), findsOneWidget);
-        expect(find.text('50 carton'), findsOneWidget);
+        expect(find.textContaining('S-00001'), findsOneWidget);
+        expect(find.textContaining('50 carton'), findsOneWidget);
         await page('warehouse');
         await tapText('Omer');
         expect(find.textContaining('50,000'), findsNothing);
@@ -251,7 +251,7 @@ void main() {
         await tapText('History');
         await page('history');
         if (phone) await tap(find.textContaining('Today'));
-        expect(find.text('S-00001'), findsOneWidget);
+        expect(find.textContaining('S-00001'), findsOneWidget);
         expect(find.text('S-00002'), findsNothing);
         await page('history day');
       }),

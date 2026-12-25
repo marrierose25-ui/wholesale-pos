@@ -453,3 +453,16 @@ All write operations emit audit records to `audit_log` table via `audit(db, cust
 | `reject_cash_void` | `register` | yes | `pos_cash_movement_void_reject` |
 
 The legacy paid-step and bulk payment actions were removed in Round 6. Payments use `faktur_pay` for one faktur.
+
+## Salesman additions (schema v54)
+
+All run in `modules/salesman/salesman_actions.ts`; tenant and actor come from
+the verified session.
+
+| Action | Feature gate | Owner only | SQL |
+| --- | --- | --- | --- |
+| `salesman_book` | `salesman` | no (costs only for an owner) | `pos_salesman_book` |
+| `create_salesman_sale` | `salesman` | no | `pos_salesman_write` |
+| `salesman_to_give` | `warehouse`, `warehouse_fill`, `bulk_orders_take` | no | `pos_salesman_to_give` |
+| `give_salesman_sale` | `warehouse`, `warehouse_fill`, `bulk_orders_take` | no | `pos_salesman_write` |
+| `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `release_salesman_sale`, `pay_salesman_sale`, `cancel_salesman_sale`, `archive_salesman_sale` | - | yes | `pos_salesman_write` |

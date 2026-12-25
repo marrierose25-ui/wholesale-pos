@@ -59,13 +59,13 @@ void main() {
     onToggleTheme: () {},
   );
 
-  Future<void> pumpAt(WidgetTester tester, Size size) async {
+  Future<void> pumpAt(WidgetTester tester, Size size, {User? user}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     await tester.runAsync(() async {
-      await tester.pumpWidget(MaterialApp(home: shell()));
+      await tester.pumpWidget(MaterialApp(home: shell(user: user)));
       await Future<void>.delayed(const Duration(milliseconds: 150));
       await tester.pump();
       await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -98,15 +98,39 @@ void main() {
     expect(find.text('Wholesale POS'), findsWidgets);
   });
 
-  testWidgets('phone width still collapses to the compact hamburger layout', (
+  // Phone redesign (Dec 2026): the hamburger and side drawer became a bottom
+  // bar with a "More" page.
+  testWidgets('phone width gets the bottom bar, More and a way back', (
     tester,
   ) async {
     // Companion guard: proves the breakpoint is width-driven, not always-wide.
-    await pumpAt(tester, const Size(390, 844));
+    // Somebody with every page: with five or fewer there is no More.
+    await pumpAt(
+      tester,
+      const Size(390, 844),
+      user: User(
+        id: staff.id,
+        username: 'staff',
+        passwordHash: 'x',
+        salt: 'y',
+        role: 'OWNER',
+      ),
+    );
     expect(find.byIcon(CupertinoIcons.line_horizontal_3), findsOneWidget);
+    expect(find.byType(Drawer), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('phone_more')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Goods'), findsOneWidget);
+    await tester.tap(find.text('Customers').last);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Goods'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('app-top-bar-back')).last);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Goods'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('phone drawer supports a warehouse badge', (tester) async {
+  testWidgets('phone bottom bar supports a warehouse badge', (tester) async {
     final now = DateTime.now().toIso8601String();
     await tester.runAsync(() async {
       for (var i = 0; i < 3; i++) {
@@ -137,13 +161,10 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 100));
         await tester.pump();
       }
-      await tester.tap(find.byIcon(CupertinoIcons.line_horizontal_3));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
     });
     expect(find.text('Warehouse'), findsWidgets);
     expect(find.text('3'), findsWidgets);
-    final badge = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_NavBadge').last;
+    final badge = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_CountDot').last;
     final number = find.descendant(of: badge, matching: find.text('3'));
     final center = tester.getCenter(badge);
     final textCenter = tester.getCenter(number);

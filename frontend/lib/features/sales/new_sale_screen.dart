@@ -858,8 +858,12 @@ class NewSaleScreenState extends State<NewSaleScreen> {
           if (_busy) return;
           setState(() => _step = 0);
         },
+        subtitle: [
+          ?customer,
+          if (store != null) 'from ${store.name}',
+        ].join(', '),
         actions: [
-          if (customer != null || store != null)
+          if (!isPhone(context) && (customer != null || store != null))
             Text(
               [?customer, if (store != null) 'from ${store.name}'].join(' · '),
               style: TextStyle(
@@ -881,10 +885,11 @@ class NewSaleScreenState extends State<NewSaleScreen> {
               Navigator.of(context).maybePop();
             },
       actions: [
-        TopBarPill(
-          icon: CupertinoIcons.calendar,
-          label: formatDayShort(DateTime.now()),
-        ),
+        if (!isPhone(context))
+          TopBarPill(
+            icon: CupertinoIcons.calendar,
+            label: formatDayShort(DateTime.now()),
+          ),
         MoreMenu(
           items: [
             if (widget.onOpenSalesHistory != null)
@@ -953,6 +958,9 @@ class NewSaleScreenState extends State<NewSaleScreen> {
     final review = _review;
     return _step == 0 ? _cartStep(review) : _paymentStep(review);
   }
+
+  /// Phone: the customer and store are one line until "Change" is pressed.
+  bool _changeTop = false;
 
   // -- Step 1: cart ----------------------------------------------------
 
@@ -1052,6 +1060,7 @@ class NewSaleScreenState extends State<NewSaleScreen> {
       onChanged: (c) => setState(() {
         final wasGiveaway = _creditCustomer?.id == 'giveaway';
         _creditCustomer = c;
+        _changeTop = false;
         if (c.id == 'giveaway') {
           _collectLater = false;
           _cashController.text = '0';
@@ -1086,9 +1095,29 @@ class NewSaleScreenState extends State<NewSaleScreen> {
                 );
                 if (!ok || !mounted) return;
               }
+              _changeTop = false;
               _onStorePicked(_stores.firstWhere((s) => s.id == id));
             },
     );
+    final customer = widget.swap?.customerName ?? _creditCustomer?.name;
+    if (isPhone(context) && !_changeTop && customer != null && store != null) {
+      return PhoneBand(
+        child: PhoneRow(
+          customer,
+          key: const Key('pos_top_line'),
+          sub: 'Selling from ${store.name}',
+          leading: Icon(
+            CupertinoIcons.person,
+            size: 20,
+            color: AppDesign.textSecondary,
+          ),
+          trailing: TextButton(
+            onPressed: () => setState(() => _changeTop = true),
+            child: const Text('Change'),
+          ),
+        ),
+      );
+    }
     return KitCard(
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -1256,9 +1285,14 @@ class NewSaleScreenState extends State<NewSaleScreen> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (var i = 0; i < _lines.length; i++)
-                  _phoneLine(i, _lines[i]),
-                Padding(padding: const EdgeInsets.all(12), child: search),
+                if (isPhone(context)) ...[
+                  Padding(padding: const EdgeInsets.all(12), child: search),
+                  for (final row in _lines) _compactLine(row),
+                ] else ...[
+                  for (var i = 0; i < _lines.length; i++)
+                    _phoneLine(i, _lines[i]),
+                  Padding(padding: const EdgeInsets.all(12), child: search),
+                ],
               ],
             );
           }
@@ -1423,6 +1457,55 @@ class NewSaleScreenState extends State<NewSaleScreen> {
             onTap: _busy ? null : () => _removeLine(row),
           ),
         ],
+      ),
+    );
+  }
+
+  String _moneyText(String text) {
+    final minor = MoneyUtils.stringToMinorUnits(text.trim());
+    return minor == null ? text : formatMoney(minor);
+  }
+
+  /// Phone: one short row per item, changed in a sheet.
+  Widget _compactLine(_SaleLine row) {
+    final product = row.product!;
+    final total = _rowTotal(row);
+    final qty = row.quantity.text.trim();
+    final noUnit = row.billedUnitIndex == null;
+    return DecoratedBox(
+      key: ObjectKey(row),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: AppDesign.hairline)),
+      ),
+      child: PhoneLine(
+        name: product.name,
+        detail: [
+          '${qty.isEmpty ? '0' : qty} ${row.billingUnit}',
+          if (!_isGiveaway) '× ${_moneyText(row.price.text)}',
+        ].join(' '),
+        total: total == null ? '–' : formatMoney(total),
+        stock: _stockLine(row),
+        warning: noUnit
+            ? 'Pick the unit of ${product.name} to go on.'
+            : _rowOverStock(row)
+            ? _stockLine(row)
+            : null,
+        color: !noUnit && _rowOverStock(row) ? AppDesign.amountRed : null,
+        openNow: qty.isEmpty,
+        unit: product.unitOptionCount <= 1 ? null : _unitSelect(row),
+        qty: _busy
+            ? null
+            : QtyStepper(
+                controller: row.quantity,
+                max: 1 << 40,
+                hint: '0',
+                fieldWidth: 110,
+                autofocus: qty.isEmpty && !noUnit,
+                onChanged: (_) => setState(() {}),
+              ),
+        priceLabel: noUnit ? 'Price' : 'Price for 1 ${row.billingUnit}',
+        price: _isGiveaway ? null : _priceField(row),
+        onRemove: _busy ? null : () => _removeLine(row),
       ),
     );
   }
@@ -1619,8 +1702,18 @@ class NewSaleScreenState extends State<NewSaleScreen> {
         ),
         complete,
       ],
+      // The reason the button is off, which the side card shows on a computer.
+      phoneSide: [
+        if (blocker != null)
+          Text(
+            blocker,
+            style: AppDesign.body(color: AppDesign.amountAmber, fontSize: 13),
+          ),
+      ],
       bottomBar: EditorBottomBar(
-        caption: 'Total',
+        caption: loan > 0
+            ? 'Paid ${formatMoney(collected)}, on loan ${formatMoney(loan)}'
+            : 'Total',
         value: MoneyUtils.formatBr(total),
         button: BusyButton(
           label: 'Complete sale',
@@ -1816,6 +1909,7 @@ class NewSaleScreenState extends State<NewSaleScreen> {
             ),
           ),
           if (_collectLater) ...[
+            if (MediaQuery.sizeOf(context).width >= 620)
             Container(
               color: AppDesign.headerTint,
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),

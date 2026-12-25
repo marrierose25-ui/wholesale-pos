@@ -406,11 +406,13 @@ const MAX_GRANT_LENGTH = 512;
 const RATE_WINDOW_SECONDS = 60;
 const PUSH_DEVICE_LIMIT = 120;
 const PUSH_TENANT_LIMIT = 600;
-const PULL_DEVICE_LIMIT = 240;
-const PULL_TENANT_LIMIT = 1200;
+// One round asks for some 46 tables, one request each, and a trading till
+// makes a round every few seconds: 240 a minute refused a busy shop.
+const PULL_DEVICE_LIMIT = 900;
+const PULL_TENANT_LIMIT = 9000;
 const GLOBAL_SHARDS = 8;
 const PUSH_GLOBAL_LIMIT_PER_SHARD = 2500;
-const PULL_GLOBAL_LIMIT_PER_SHARD = 5000;
+const PULL_GLOBAL_LIMIT_PER_SHARD = 20000;
 
 // ---------------------------------------------------------------------------
 // Privileged state transitions are NOT applied here (Stage 4.1 / audit H1).

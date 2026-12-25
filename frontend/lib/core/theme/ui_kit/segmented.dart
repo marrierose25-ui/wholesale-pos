@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_design.dart';
+import 'phone_kit.dart';
 
 /// Segmented control used for detail tabs (Items | Payments | Pickups |
 /// Changes): grey track, white selected thumb with a soft shadow.
@@ -24,6 +25,16 @@ class AppSegmented extends StatelessWidget {
       builder: (context, constraints) {
         final track = _track();
         if (!constraints.maxWidth.isFinite) return track;
+        if (isPhone(context)) {
+          // Equal parts over the whole width.
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              child: IntrinsicWidth(child: _track(fill: true)),
+            ),
+          );
+        }
         return SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: track,
@@ -32,7 +43,7 @@ class AppSegmented extends StatelessWidget {
     );
   }
 
-  Widget _track() {
+  Widget _track({bool fill = false}) {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
@@ -41,7 +52,10 @@ class AppSegmented extends StatelessWidget {
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        children: [for (var i = 0; i < tabs.length; i++) _segment(i)],
+        children: [
+          for (var i = 0; i < tabs.length; i++)
+            if (fill) Expanded(child: _segment(i)) else _segment(i),
+        ],
       ),
     );
   }

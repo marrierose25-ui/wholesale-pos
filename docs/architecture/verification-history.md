@@ -1903,3 +1903,21 @@ Schema v53, server `20270123000000_round6.sql` (not applied anywhere live).
   stock, workers' pay, drawer and average cost equal the tablet's.
 
 Not checked: paper print, Windows and Android builds, a live or staging server.
+
+## Salesman, phone screens and two-device sync (2026-12-25)
+
+Schema v54, server `20270124000000_salesman.sql` (not applied anywhere live).
+
+- `flutter analyze --fatal-infos`: 0 issues
+- `flutter test` (without `sync_matrix_live_test.dart`, TZ Africa/Nairobi, in
+  parts): 1,714 passed, 1 skipped, 0 failed
+- Sync, repository, utility and round 6 number tests again with TZ UTC: 602 passed
+- `dart test`: `pos_core` 90 passed, `pos_contracts` 1 passed
+- `run_sql_suites.sh` (local PostgreSQL 17): 37 passed, 0 failed
+- `deno check` and `deno fmt --check` clean; `deno test` 173 passed, 0 failed
+- `two_devices/run.sh`: passed; see "Two devices against one server" in
+  `docs/CLOUD_SYNC.md` for what it found
+- `flutter build web --release -t lib/main_web.dart`: built
+
+Not checked: real phones, paper print, Windows and Android builds, a live or
+staging server.

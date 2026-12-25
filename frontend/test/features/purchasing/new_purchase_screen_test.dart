@@ -340,16 +340,38 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Phone redesign (Dec 2026): a picked line is filled in a sheet that opens
+  /// by itself. 0 is the quantity, 1 the price of the open line.
+  /// On a computer both stay in the row, after the notes field.
+  Finder lineField(int i) {
+    final sheet = find.byType(KitDialog);
+    return sheet.evaluate().isEmpty
+        ? find.byType(TextField).at(1 + i)
+        : find
+              .descendant(of: sheet, matching: find.byType(TextField))
+              .at(i);
+  }
+
+  Future<void> closeLine(WidgetTester tester, {String how = 'Done'}) async {
+    if (find.byType(KitDialog).evaluate().isEmpty) return;
+    await tester.tap(find.text(how));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openLine(WidgetTester tester, int i) async {
+    await tester.tap(find.byType(PhoneLine).at(i));
+    await tester.pumpAndSettle();
+  }
+
   /// Picks the product, enters qty + price and picks the store —
   /// everything the Post button needs. Payment method is no longer asked;
   /// every purchase posts as CASH.
   Future<void> fillForm(WidgetTester tester, {String store = 'Main Store'}) async {
     await addItem(tester, 'Flour 25kg');
-    final fields = find.byType(TextField);
-    // Notes is the first field on the form; the row qty and price follow.
-    await tester.enterText(fields.at(1), '2');
-    await tester.enterText(fields.at(2), '10.50');
+    await tester.enterText(lineField(0), '2');
+    await tester.enterText(lineField(1), '10.50');
     await tester.pumpAndSettle();
+    await closeLine(tester);
     await tester.tap(find.text('Choose store'));
     await tester.pumpAndSettle();
     await tester.tap(find.text(store));
@@ -418,9 +440,10 @@ void main() {
     // price auto-fills from purchase history/bought price, so clear it
     // to reach the invalid state.
     await addItem(tester, 'Flour 25kg');
-    await tester.enterText(find.byType(TextField).at(1), '2');
-    await tester.enterText(find.byType(TextField).at(2), '');
+    await tester.enterText(lineField(0), '2');
+    await tester.enterText(lineField(1), '');
     await tester.pumpAndSettle();
+    await closeLine(tester);
     await tester.tap(find.text('Choose store'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Main Store'));
@@ -697,7 +720,7 @@ void main() {
         );
 
     String priceText(WidgetTester tester) => tester
-        .widget<TextField>(find.byType(TextField).at(2))
+        .widget<TextField>(lineField(1))
         .controller!
         .text;
 
@@ -753,7 +776,7 @@ void main() {
       await pump(tester, repo, products: [cartonProduct()]);
 
       await pickCarton(tester);
-      await tester.enterText(find.byType(TextField).at(2), '77.77');
+      await tester.enterText(lineField(1), '77.77');
       await tester.pumpAndSettle();
       await pickUnit(tester, 'Piece');
       expect(priceText(tester), '77.77');
@@ -769,19 +792,21 @@ void main() {
       await pump(tester, repo, products: [cartonProduct()]);
 
       await pickCarton(tester);
-      await tester.enterText(find.byType(TextField).at(2), '88.88');
+      await tester.enterText(lineField(1), '88.88');
       await tester.pumpAndSettle();
+
+      await closeLine(tester);
 
       // The second row takes the unit the first one does not use, with its
       // own price; the typed price of the first row survives.
       await addItem(tester, 'Flour Carton');
-      expect(find.text('Carton'), findsOneWidget);
       expect(find.text('Piece'), findsOneWidget);
+      expect(priceText(tester), '100');
+      await closeLine(tester);
+      expect(find.byType(PhoneLine), findsNWidgets(2));
+      await openLine(tester, 0);
+      expect(find.text('Carton'), findsOneWidget);
       expect(priceText(tester), '88.88');
-      expect(
-        tester.widget<TextField>(find.byType(TextField).at(4)).controller!.text,
-        '100',
-      );
     });
 
     testWidgets('a different product gets its own row and price',
@@ -797,16 +822,19 @@ void main() {
       );
 
       await pickCarton(tester);
-      await tester.enterText(find.byType(TextField).at(2), '77.77');
+      await tester.enterText(lineField(1), '77.77');
       await tester.pumpAndSettle();
 
+      await closeLine(tester);
       await addItem(tester, 'Sugar');
       expect(repo.lastCostCalls, ['p-carton', 'p1']);
+      await closeLine(tester);
 
       // Removing the first row leaves the new one with its own price.
-      await tester.tap(find.byType(RemoveRowButton).first);
-      await tester.pumpAndSettle();
+      await openLine(tester, 0);
+      await closeLine(tester, how: 'Remove');
       expect(find.textContaining('Flour Carton'), findsNothing);
+      await openLine(tester, 0);
       expect(priceText(tester), '50');
     });
 

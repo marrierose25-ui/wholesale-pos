@@ -360,3 +360,19 @@ Renames a live store without touching its stock or history.
 accept either the `register_history` or the shorter `register` feature tick.
 This lets a cashier with only the register tick open the day drill-down; write
 actions and owner decisions keep their original gates.
+
+## Salesman actions (schema v54)
+
+Loads sold outside the shop's own stock. Money is in minor units, quantities in
+milliunits. Errors use the normal `{ ok: false, error }` envelope.
+
+| Action | Who | Answer |
+| --- | --- | --- |
+| `salesman_book` | `salesman` tick | items, customers, sales, payments, adjustments; `costs` only for an owner |
+| `salesman_to_give` | a warehouse tick | released sales that are not given yet, without prices |
+| `create_salesman_sale` | `salesman` tick | the new sale's id |
+| `give_salesman_sale` | a warehouse tick | |
+| `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `release_salesman_sale`, `pay_salesman_sale`, `cancel_salesman_sale`, `archive_salesman_sale` | owner only | |
+
+The exact fields are in `CloudSalesmanRepository`
+(`backend/dart/pos_cloud_engine`) and `pos_salesman_write`.

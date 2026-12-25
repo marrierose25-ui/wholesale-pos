@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_design.dart';
 import 'form_kit.dart';
+import 'phone_kit.dart';
 
 /// One column of a [LinesTable]: either a fixed [width] or a [flex] share.
 class LinesTableColumn {
@@ -37,6 +38,9 @@ class LinesTable extends StatelessWidget {
   /// The last row is a total: it gets no number.
   final bool totalRow;
 
+  /// [phoneRow] brings its own padding (a [PhoneRow] or [PhoneLine]).
+  final bool flushPhoneRows;
+
   const LinesTable({
     super.key,
     required this.columns,
@@ -47,6 +51,7 @@ class LinesTable extends StatelessWidget {
     this.phoneBreakpoint = 640,
     this.emptyText = '',
     this.totalRow = false,
+    this.flushPhoneRows = false,
   });
 
   Widget _sized(LinesTableColumn c, Widget child) {
@@ -65,6 +70,8 @@ class LinesTable extends StatelessWidget {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (lastRow != null && isPhone(context))
+                  Padding(padding: const EdgeInsets.all(12), child: lastRow),
                 for (var i = 0; i < rowCount; i++)
                   Container(
                     decoration: BoxDecoration(
@@ -72,11 +79,13 @@ class LinesTable extends StatelessWidget {
                         bottom: BorderSide(color: AppDesign.hairline),
                       ),
                     ),
-                    padding: const EdgeInsets.all(12),
+                    padding: isPhone(context) && flushPhoneRows
+                        ? null
+                        : const EdgeInsets.all(12),
                     child: phoneRow(i),
                   ),
                 if (rowCount == 0 && emptyText.isNotEmpty) _empty(),
-                if (lastRow != null)
+                if (lastRow != null && !isPhone(context))
                   Padding(padding: const EdgeInsets.all(12), child: lastRow),
               ],
             );

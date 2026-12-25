@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_design.dart';
 import 'typography.dart';
+import '../ui_kit/phone_kit.dart';
 
 /// Rounded KPI tile (Task 3.1, restyled in Round 3 to mockups 16/29): tinted
 /// rounded-square icon, label, bold tabular value, and an optional caption
@@ -155,6 +156,7 @@ class KpiGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) return PhoneStats(children);
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = columnsForWidth(constraints.maxWidth);

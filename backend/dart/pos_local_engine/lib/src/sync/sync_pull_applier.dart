@@ -964,24 +964,36 @@ class SyncPullApplier {
             ..['status'] = 'CLOSED';
           _closeOut(closedValues);
           await txn.insert('shifts', closedValues);
-          await txn.update(
-            'sales',
-            {'shift_id': id},
-            where: 'shift_id = ?',
-            whereArgs: [localId],
+          // Two of these are append-only. Only the drawer's id changes here,
+          // so their guard steps aside and comes back in the same transaction.
+          final guards = await txn.query(
+            'sqlite_master',
+            columns: const ['name', 'sql'],
+            where:
+                "type = 'trigger' AND sql LIKE '%BEFORE UPDATE ON%' "
+                "AND tbl_name IN ('bulk_order_payments', 'sale_pickups')",
           );
-          await txn.update(
-            'sales',
-            {'voided_shift_id': id},
-            where: 'voided_shift_id = ?',
-            whereArgs: [localId],
-          );
-          await txn.update(
-            'cash_movements',
-            {'shift_id': id},
-            where: 'shift_id = ?',
-            whereArgs: [localId],
-          );
+          for (final guard in guards) {
+            await txn.execute('DROP TRIGGER ${guard['name']}');
+          }
+          for (final (table, column) in const [
+            ('sales', 'shift_id'),
+            ('sales', 'voided_shift_id'),
+            ('cash_movements', 'shift_id'),
+            ('credit_repayments', 'shift_id'),
+            ('bulk_order_payments', 'shift_id'),
+            ('sale_pickups', 'shift_id'),
+          ]) {
+            await txn.update(
+              table,
+              {column: id},
+              where: '$column = ?',
+              whereArgs: [localId],
+            );
+          }
+          for (final guard in guards) {
+            await txn.execute(guard['sql'] as String);
+          }
           await txn.delete('shifts', where: 'id = ?', whereArgs: [localId]);
           // Re-open the merged cloud shift; the trigger permits this because
           // no other OPEN shift remains.
@@ -1272,6 +1284,17 @@ class SyncPullApplier {
         _noteOrphan(table, i, row);
         break;
       }
+      // A sale holds one row per method, and the cloud gives the rows of an
+      // edited sale ids of its own: take its row over the one kept here.
+      if (await _hasPendingSaleEdit(txn, saleId)) {
+        _noteOrphan(table, i, row); // asked for again once the edit is through
+        break;
+      }
+      await txn.delete(
+        'sale_payments',
+        where: 'sale_id = ? AND method = ?',
+        whereArgs: [saleId, (_str(row['method']) ?? 'CASH').toUpperCase()],
+      );
       created += await _insert(txn, 'sale_payments', {
         'id': id,
         'sale_id': saleId,
@@ -1536,7 +1559,8 @@ class SyncPullApplier {
     var count = 0;
     for (final row in rows) {
       final id = _str(row['id']);
-      final customerId = _str(row['customer_id']);
+      // The cloud row's own customer_id is the shop.
+      final customerId = _str(row['pos_customer_id']);
       final addedBy = _str(row['added_by']);
       if (id == null ||
           id.isEmpty ||
@@ -1605,7 +1629,8 @@ class SyncPullApplier {
     var count = 0;
     for (final row in rows) {
       final id = _str(row['id']);
-      final customerId = _str(row['customer_id']);
+      // The cloud row's own customer_id is the shop.
+      final customerId = _str(row['pos_customer_id']);
       final storeId = _str(row['store_id']);
       final createdBy = _str(row['created_by']);
       if (id == null ||
@@ -1775,7 +1800,7 @@ class SyncPullApplier {
       if (orderId == null ||
           lineId == null ||
           createdBy == null ||
-          (kind != 'TAKE' && kind != 'RETURN')) {
+          !const {'TAKE', 'RETURN', 'LATER'}.contains(kind)) {
         skipped++;
         continue;
       }
@@ -1791,7 +1816,7 @@ class SyncPullApplier {
         'line_id': lineId,
         'kind': kind,
         'quantity_milliunits': _int(row['quantity_milliunits']),
-        'stock_operation_id': _str(row['stock_operation_id']) ?? '',
+        'stock_operation_id': _str(row['stock_operation_id']),
         'created_by': createdBy,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
       });
@@ -1844,6 +1869,7 @@ class SyncPullApplier {
         'items_part_minor_units': _int(row['items_part_minor_units']),
         'workers_part_minor_units': _int(row['workers_part_minor_units']),
         'shift_id': _str(row['shift_id']),
+        'group_id': _str(row['group_id']),
         'created_by': createdBy,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
       });
@@ -1950,7 +1976,8 @@ class SyncPullApplier {
         }
         continue;
       }
-      final customerId = _str(row['customer_id']);
+      // The cloud row's own customer_id is the shop.
+      final customerId = _str(row['pos_customer_id']);
       final createdBy = _str(row['created_by']);
       if (customerId == null || createdBy == null) {
         skipped++;
@@ -2011,12 +2038,8 @@ class SyncPullApplier {
         limit: 1,
       );
       if (localSale.isEmpty) continue;
-      // This device made (or already applied) this edit: its ledger row is
-      // authoritative. A pulled revision only rewinds nothing — it must be
-      // newer than the local edit_count to mean anything.
-      final localCount = (localSale.first['edit_count'] as num?)?.toInt() ?? 0;
-      if (revisionNo <= localCount) continue;
       if (await _hasPending(txn, 'sale', saleId)) continue;
+      final localCount = (localSale.first['edit_count'] as num?)?.toInt() ?? 0;
       created += await _insert(txn, 'sale_revisions', {
         'id': id,
         'sale_id': saleId,
@@ -2029,6 +2052,9 @@ class SyncPullApplier {
         'after_json': _jsonText(row['after_json']) ?? '{}',
         'note': _str(row['note']),
       });
+      // A sale that was pulled after its edit already holds the new lines;
+      // only the revision itself was missing.
+      if (revisionNo <= localCount) continue;
       // R3-B: a revision newer than the local edit_count IS the edit. The
       // lines and payments land from after_json; the stock difference does
       // not post here — it arrives through the pulled stock movements (the
@@ -2051,6 +2077,12 @@ class SyncPullApplier {
       final saleId = _str(row['sale_id']);
       final revisionId = _str(row['revision_id']);
       if (saleId == null || revisionId == null) continue;
+      // One change per method and edit, under an id of the cloud's own.
+      await txn.delete(
+        'sale_payment_changes',
+        where: 'revision_id = ? AND method = ?',
+        whereArgs: [revisionId, _str(row['method']) ?? 'CASH'],
+      );
       created += await _insert(txn, 'sale_payment_changes', {
         'id': id,
         'sale_id': saleId,
@@ -2243,6 +2275,7 @@ class SyncPullApplier {
         'reason': _str(row['reason']),
         'created_at': createdAt,
         'user_id': userId,
+        'purpose': _str(row['purpose']),
         ...voidValues,
       });
       // A push never carries the photo (it is stripped from the outbox
@@ -3273,6 +3306,14 @@ class SyncPullApplier {
   /// copy are the same row, so a replay never double-counts.
   /// True while this device's own void request or owner decision on the
   /// purchase has not reached the server: the pulled row is still the old one.
+  Future<bool> _hasPendingSaleEdit(Transaction txn, String saleId) async =>
+      (await txn.rawQuery(
+        "SELECT 1 FROM sync_outbox o JOIN sale_revisions r ON r.id = o.entity_id "
+        "WHERE o.entity_type = 'sale_edit' AND o.synced_at IS NULL "
+        'AND r.sale_id = ? LIMIT 1',
+        [saleId],
+      )).isNotEmpty;
+
   Future<bool> _hasPendingPurchaseVoid(Transaction txn, String id) async {
     final rows = await txn.query(
       'direct_purchases',
@@ -3454,7 +3495,8 @@ class SyncPullApplier {
     return count;
   }
 
-  /// One cloud movement produced by a stock operation (`{opId}:mv:{seq}`).
+  /// One cloud movement produced by a stock operation (`{opId}:mv:{seq}`;
+  /// faktur goods write `{takeId}:{seq}`, a purchase edit `{purchaseId}:edit:…`).
   /// Same watermark discipline as sale movements: the cloud_seq feed
   /// advances `cloud_on_hand_milliunits` exactly once per sequence, and a
   /// matching local PENDING row (this device's own queued write) is
@@ -3482,7 +3524,7 @@ class SyncPullApplier {
         cloudSeq == null ||
         cloudSeq <= 0 ||
         _str(row['status']) != 'APPLIED' ||
-        !id.startsWith('$operationId:mv:') ||
+        !id.startsWith('$operationId:') ||
         !const {
           'ADJUSTMENT_IN',
           'ADJUSTMENT_OUT',
@@ -3564,6 +3606,28 @@ class SyncPullApplier {
     final stockId = stockRows.single['id'] as String;
     final watermark = _int(stockRows.single['movement_sync_seq']);
     final cloudOnHand = _int(stockRows.single['cloud_on_hand_milliunits']);
+    // The cloud numbers a purchase edit's movements itself. This device's own
+    // waiting row for the same goods is that movement, not a second one.
+    if (!await _exists(txn, 'stock_movements', id)) {
+      final own = await txn.query(
+        'stock_movements',
+        columns: const ['id'],
+        where:
+            'operation_id = ? AND kind = ? AND store_id = ? '
+            "AND product_id = ? AND quantity_milliunits = ? "
+            "AND cloud_seq IS NULL AND status = 'PENDING'",
+        whereArgs: [operationId, kind, storeId, productId, quantity],
+        limit: 1,
+      );
+      if (own.isNotEmpty) {
+        await txn.update(
+          'stock_movements',
+          {'id': id},
+          where: 'id = ?',
+          whereArgs: [own.single['id']],
+        );
+      }
+    }
     final existing = await txn.query(
       'stock_movements',
       where: 'id = ?',

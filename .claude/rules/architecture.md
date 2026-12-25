@@ -12,7 +12,7 @@ summary — the document wins on conflict.
   (repositories, `AppBackend`, sync contracts, `LocalDataOps`, licensing
   contracts). Depends only on `pos_core` + `meta`.
 - `backend/dart/pos_local_engine` — SQLite/native persistence: `Sqflite*`
-  repositories, `LocalDatabase` (single `schemaVersion = 53`), outbox, backup/
+  repositories, `LocalDatabase` (single `schemaVersion = 54`), outbox, backup/
   restore, licensing implementations.
 - `backend/dart/pos_cloud_engine` — cloud transport and cloud repositories
   (`SupabaseSyncBackend`, `SyncGatewayBackend`, `Cloud*Repository`). No

@@ -1242,3 +1242,56 @@ faktur state while retaining refund and permission checks.
 
 Known limit: a purchase order that is fully received before its first push is
 refused by the server. No screen creates purchase orders any more.
+
+## Salesman sync (schema v54)
+
+- Entities: `salesman_item`, `salesman_item_cost`, `salesman_customer`,
+  `salesman_sale`, `salesman_payment`, `salesman_adjustment`. Payments and
+  adjustments are append-only. Every write enqueues in its own transaction.
+- The server applies a row for the user behind the stored actor grant, with the
+  same rights as the app: a seller only adds sales and customers, a warehouse
+  user only gives, the rest is the owner's.
+- **Bought price:** `salesman_item_costs` is pulled only with an owner's live
+  grant. The device licence alone never returns it, and no other pulled table
+  or web answer carries it for a non-owner. When an owner signs in on a device
+  the table's cursor starts from the beginning, so costs written earlier arrive.
+- A sale waits (deferred, not refused) until its item and customer arrived.
+
+## Pull list repaired (2026-12-25)
+
+Tablets never asked the server for `purchase_revisions` and
+`workers_pay_entries`, although both were pushed. A second device therefore
+showed no purchase edits and a wrong workers' pay balance. Both are now in the
+pull list, and existing devices fetch them from the beginning.
+
+## Two devices against one server (2026-12-25)
+
+`backend/supabase/tests/two_devices/run.sh` starts a throwaway shop on this
+machine (local PostgreSQL, PostgREST and the real `sync` function) and runs
+`frontend/test/integration/two_devices_local_test.dart`: one device works a
+week, both then sell offline at the same moment, one edits the other's sale,
+and every table and screen number must be equal on both. It only accepts
+loopback addresses. The plain test run skips it.
+
+What it found, all fixed:
+
+- An edited purchase stopped all further syncing on the other device, and its
+  stock was deducted twice on the device that made the edit.
+- Fakturs, faktur customers and credit repayments never reached other devices
+  (`customer_id` on those server tables is the shop; the customer is
+  `pos_customer_id`).
+- Workers' pay lost its `purpose`, a grouped faktur payment its `group_id`, and
+  goods left for pickup (`LATER`) were refused.
+- An edited sale's payment counted twice, and its edit history went missing.
+- When two offline shifts are merged into the shop's one open shift, repayments,
+  faktur payments and pickups now move with it.
+- Purchases and workers' pay were recorded under whoever was signed in when the
+  device synced, not under the person who did them.
+
+Behaviour to know:
+
+- One round is about 46 requests per device. The pull limits are therefore 900
+  a minute per device and 9,000 per shop.
+- An edit carries the time the server received it, so an offline edit shows a
+  later time on the other devices.
+- Suppliers, purchase orders and the audit log stay on their own device.

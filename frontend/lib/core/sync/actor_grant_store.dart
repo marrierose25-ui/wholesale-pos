@@ -165,6 +165,10 @@ class ActorGrantStore {
         }.nonNulls.toSet();
       case SyncEntities.picklist:
         return {single('picklist', 'created_by')}.nonNulls.toSet();
+      case SyncEntities.directPurchase:
+        return {single('direct_purchase', 'purchased_by')}.nonNulls.toSet();
+      case SyncEntities.workersPayEntry:
+        return {single('workers_pay_entry', 'created_by')}.nonNulls.toSet();
       // `user` is deliberately absent: the payload id is the ACCOUNT being
       // edited, not the person editing it. Falling through to the signed-in
       // user is what attributes an owner's offline cashier edit correctly.
@@ -211,6 +215,10 @@ class ActorGrantStore {
         return read('purchase_void_request', 'requested_by');
       case SyncEntities.picklist:
         return read('picklist', 'created_by');
+      case SyncEntities.directPurchase:
+        return read('direct_purchase', 'purchased_by');
+      case SyncEntities.workersPayEntry:
+        return read('workers_pay_entry', 'created_by');
       // `user` is deliberately absent: the payload id is the ACCOUNT being
       // edited, not the person editing it. Falling through to the signed-in
       // user is what attributes an owner's offline cashier edit correctly.

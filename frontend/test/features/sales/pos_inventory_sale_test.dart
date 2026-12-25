@@ -98,10 +98,28 @@ void main() {
     await pumpFrames(tester, 8);
   }
 
+  /// Phone redesign (Dec 2026): a picked line opens in a sheet with its unit,
+  /// quantity and price; on a computer they stay in the row.
+  Finder lineFields() {
+    final sheet = find.descendant(
+      of: find.byType(KitDialog),
+      matching: find.byType(KitTextField),
+    );
+    return sheet.evaluate().isEmpty ? find.byType(KitTextField) : sheet;
+  }
+
+  Future<void> closeLine(WidgetTester tester) async {
+    final done = find.widgetWithText(BusyButton, 'Done');
+    if (done.evaluate().isEmpty) return;
+    await tester.tap(done);
+    await pumpFrames(tester, 20);
+  }
+
   /// Picks a store on the KitSelect identified by 'pos_store_select'. When
   /// lines are already picked the control asks for confirmation; the helper
   /// confirms so the scenario can switch stores mid-sale.
   Future<void> pickStore(WidgetTester tester, String name) async {
+    await closeLine(tester);
     final select = tester.widget<KitSelect<String>>(
       find.byKey(const Key('pos_store_select')),
     );
@@ -142,16 +160,17 @@ void main() {
   /// The picked line's quantity and price are the first two KitTextFields
   /// on the cart step.
   Future<void> enterQuantity(WidgetTester tester, String value) async {
-    await tester.enterText(find.byType(KitTextField).first, value);
+    await tester.enterText(lineFields().first, value);
     await pumpFrames(tester, 3);
   }
 
   Future<void> enterPrice(WidgetTester tester, String value) async {
-    await tester.enterText(find.byType(KitTextField).at(1), value);
+    await tester.enterText(lineFields().at(1), value);
     await pumpFrames(tester, 3);
   }
 
   Future<void> pickCustomer(WidgetTester tester, String name) async {
+    await closeLine(tester);
     await tester.enterText(
       find.byKey(const Key('customer_search_field')),
       name,
@@ -247,7 +266,7 @@ void main() {
         await pumpFrames(tester);
         expect(find.textContaining('Sugar'), findsWidgets);
         expect(find.text('Retry'), findsNothing);
-        expect(tester.widget<KitTextField>(find.byType(KitTextField).first).controller.text, '2');
+        expect(tester.widget<KitTextField>(lineFields().first).controller.text, '2');
       });
       expect(tester.takeException(), isNull);
     });
@@ -298,7 +317,7 @@ void main() {
         expect(find.textContaining('Sugar'), findsWidgets);
         expect(
           tester
-              .widget<KitTextField>(find.byType(KitTextField).first)
+              .widget<KitTextField>(lineFields().first)
               .controller
               .text,
           '2',
@@ -648,7 +667,7 @@ void main() {
           // Round 6: whole prices have no decimal fraction.
           expect(
             tester
-                .widget<KitTextField>(find.byType(KitTextField).at(1))
+                .widget<KitTextField>(lineFields().at(1))
                 .controller
                 .text,
             '200',
@@ -710,11 +729,17 @@ void main() {
         await pickStore(tester, 'Main Store');
         await pickProduct(tester, 'Sugar 1kg');
 
-        // Unit chip renders the unit but tapping it opens no unit sheet.
-        expect(find.text('kg'), findsOneWidget);
-        await tester.tap(find.text('kg').first);
-        await pumpFrames(tester, 5);
-        expect(find.textContaining('Sell Sugar 1kg as'), findsNothing);
+        // Changed (phone redesign): the line's sheet names the unit beside
+        // the stock and offers nothing to choose.
+        expect(
+          find.descendant(
+            of: find.byType(KitDialog),
+            matching: find.textContaining('kg'),
+          ),
+          findsWidgets,
+        );
+        expect(find.byType(KitSelect<int>), findsNothing);
+        expect(find.text('Unit'), findsNothing);
       });
       expect(tester.takeException(), isNull);
     });

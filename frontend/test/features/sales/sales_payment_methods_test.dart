@@ -138,6 +138,11 @@ void main() {
       '2',
     );
     await tester.pump();
+    // Phone redesign (Dec 2026): the picked line is filled in a sheet.
+    if (find.text('Done').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Done'));
+      await pumpFrames(tester, 10);
+    }
     // Pick Walk-in customer so the form is complete (Round 4: no default).
     await tester.enterText(
       find.byKey(const Key('customer_search_field')),
@@ -326,6 +331,9 @@ void main() {
       await openFilledForm(tester);
       // No tenders entered: the whole Br 1,000 becomes customer credit.
       // Tap Change on CustomerTypeAhead to switch to the named debtor.
+      // Phone redesign (Dec 2026): customer and store are one line first.
+      await tester.tap(find.text('Change'));
+      await pumpFrames(tester, 3);
       await tester.tap(find.byKey(const Key('customer_change')));
       await pumpFrames(tester, 3);
       await tester.enterText(

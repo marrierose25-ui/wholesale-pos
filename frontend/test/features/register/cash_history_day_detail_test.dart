@@ -336,6 +336,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('8 Aug 2026'), findsOneWidget);
-    expect(find.text('Sugar 50kg'), findsOneWidget);
+    // Phone redesign (Dec 2026): one line of small text holds this now.
+    expect(find.textContaining('Sugar 50kg'), findsOneWidget);
   });
 }

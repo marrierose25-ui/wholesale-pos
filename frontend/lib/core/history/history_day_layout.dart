@@ -123,7 +123,7 @@ class _HistoryDayLayoutState extends State<HistoryDayLayout> {
     }
     final selected = grouped.containsKey(_selected) ? _selected! : days.first;
     Widget dayCard(DateTime day, bool wide) => Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: isPhone(context) ? 0 : 10),
       child: HistoryDayCard(
         day: day,
         summary: widget.summarize(grouped[day]!),
@@ -231,6 +231,21 @@ class HistoryDayCard extends StatelessWidget {
         .skip(2)
         .map((i) => '${i.label} ${i.valueText}'.trim())
         .join(' · ');
+    if (isPhone(context)) {
+      return PhoneBand(
+        child: PhoneRow(
+          '$prefix${_dayTitle(day)}',
+          sub: [
+            if (items.isEmpty) line else items.first.label,
+            if (rest.isNotEmpty) rest,
+          ].join('\n'),
+          value: items.length > 1 && items[1].valueText.isNotEmpty
+              ? items[1].valueText
+              : null,
+          onTap: onTap,
+        ),
+      );
+    }
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -330,14 +345,16 @@ class _HistoryDayPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          formatHistoryDay(day),
-          style: TextStyle(
-            color: AppDesign.textStrong,
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
+        // The phone page already carries the day in its header.
+        if (!isPhone(context) || embedded)
+          Text(
+            formatHistoryDay(day),
+            style: TextStyle(
+              color: AppDesign.textStrong,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-        ),
         const SizedBox(height: 10),
         AppPillBar(
           items: [
@@ -372,7 +389,7 @@ class _HistoryDayPanel extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
               child: Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: EdgeInsets.only(bottom: isPhone(context) ? 0 : 12),
                 child: HistoryCard(entry: e, onTap: () => onOpen(e)),
               ),
             ),

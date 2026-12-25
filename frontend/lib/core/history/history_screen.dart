@@ -137,11 +137,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
         title: widget.title,
         showBack: widget.showBack,
         actions: [
-          ...widget.actions,
+          if (!isPhone(context)) ...widget.actions,
           PeriodButton(controller: _period),
           if (widget.moreItems.isNotEmpty) MoreMenu(items: widget.moreItems),
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, widget.actions),
       body: AppBackground(
         child: _loading && _entries.isEmpty
             ? const Center(child: CircularProgressIndicator())
@@ -192,7 +193,7 @@ class HistoryEntryGrid extends StatelessWidget {
             : constraints.maxWidth;
         return Wrap(
           spacing: gap,
-          runSpacing: 12,
+          runSpacing: isPhone(context) ? 0 : 12,
           children: [
             for (final entry in ordered)
               SizedBox(

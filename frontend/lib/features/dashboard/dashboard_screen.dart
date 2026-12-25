@@ -438,6 +438,31 @@ class DashboardScreenState extends State<DashboardScreen>
     return tiles;
   }
 
+  /// Phone: revenue is the one big number, with the sales, the profit and the
+  /// chart in the same block.
+  Widget _phoneHero() {
+    final revenue = _stats['revenue'] ?? 0;
+    return InkWell(
+      key: const ValueKey('dash_revenue'),
+      onTap: _openCompletedSalesByDay,
+      child: PhoneHero(
+        label: 'Revenue',
+        value: formatMoney(revenue),
+        sub: [
+          plural((_stats['sales_count'] as num?)?.toInt() ?? 0, 'sale'),
+          if (_canSeeCosts) 'profit ${_moneyOrDash(_profit?.netProfitMinor)}',
+          ?_changeCaption(revenue, 'revenue'),
+        ].join(' · '),
+        child: BestDayBars(
+          key: const ValueKey('dash_revenue_chart'),
+          bars: _revenueBars,
+          onBarTap: _openDay,
+          height: 120,
+        ),
+      ),
+    );
+  }
+
   List<Widget> _row2() {
     final cash = _stats['cash_revenue'] ?? 0;
     final bank = _stats['bank_revenue'] ?? 0;
@@ -456,6 +481,14 @@ class DashboardScreenState extends State<DashboardScreen>
         caption: _changeCaption(bank, 'bank_revenue'),
         tone: StatusTone.blue,
       ),
+      if (_canSeeCosts && isPhone(context))
+        KpiLetterTile(
+          letter: 'A',
+          label: 'Total asset',
+          value: _moneyOrDash(_inventoryValue?.totalValueMinor),
+          caption: 'Stock value now',
+          tone: StatusTone.blue,
+        ),
     ];
     final repo = widget.pickupRepository;
     if (repo != null && widget.currentUser.can('pickups')) {
@@ -599,6 +632,17 @@ class DashboardScreenState extends State<DashboardScreen>
                       ],
                     ),
                   );
+                  if (isPhone(context)) {
+                    return ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 28),
+                      children: [
+                        PhoneStats(hero: _phoneHero(), _row2()),
+                        const SizedBox(height: 10),
+                        top,
+                      ],
+                    );
+                  }
                   return ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.fromLTRB(pad, 18, pad, 28),

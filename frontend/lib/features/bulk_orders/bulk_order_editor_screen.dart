@@ -886,6 +886,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         WidgetsBinding.instance.addPostFrameCallback((_) => e.dispose());
       }
       _lines.clear();
+      _changeTop = false;
       _store = _stores.firstWhere((s) => s.id == id);
     });
   }
@@ -909,7 +910,8 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             const StatusChip('Not synced yet'),
         ],
         actions: [
-          if (widget.onOpenCustomer != null &&
+          if (!isPhone(context) &&
+              widget.onOpenCustomer != null &&
               (order?.customerName ?? _customer?.name) != null)
             TopBarPill(
               key: const Key('bulk_editor_open_customer'),
@@ -1018,10 +1020,14 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     final saveLabel = order == null ? 'Create faktur' : 'Save changes';
     final grand = _itemsTotal + _workersTotal + (MoneyUtils.stringToMinorUnits(_front.text) ?? 0);
     return EditorLayout(
-      main: [_topCard(editable), _itemsTable(editable)],
+      main: [
+        _topCard(editable),
+        if (order != null && isPhone(context)) _stepsCard(order),
+        _itemsTable(editable),
+      ],
       side: [
         _totalsCard(order),
-        if (editable && (order == null || _dirty)) ...[
+        if (editable && (order == null || _dirty) && !isPhone(context)) ...[
           BusyButton(
             key: const Key('bulk_save'),
             label: saveLabel,
@@ -1048,22 +1054,33 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
               fontFamily: AppDesign.fontBody,
             ),
           ),
-        if (order != null) _stepsCard(order),
+        if (order != null && !isPhone(context)) _stepsCard(order),
+      ],
+      phoneSide: [
+        if (editable && problem != null && (order == null || _lines.isNotEmpty))
+          Text(
+            problem,
+            style: AppDesign.body(color: AppDesign.amountAmber, fontSize: 13),
+          ),
+        _totalsCard(order),
       ],
       bottomBar: editable && (order == null || _dirty)
           ? EditorBottomBar(
-              caption: order == null
-                  ? 'Creating records the sale and reserves the stock.'
-                  : 'Grand total',
+              caption: 'Total',
               value: MoneyUtils.formatBr(grand),
               button: BusyButton(
                 label: saveLabel,
                 onPressed: canSave ? () => _save() : null,
               ),
             )
-          : null,
+          : order == null
+          ? null
+          : PhoneActionBar.of(context, _payAndRelease(order)),
     );
   }
+
+  /// Phone: customer and store are one line until "Change" is pressed.
+  bool _changeTop = false;
 
   Widget _topCard(bool editable) {
     final order = _order;
@@ -1158,6 +1175,45 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         fontFamily: AppDesign.fontBody,
       ),
     );
+    if (isPhone(context) && customer != null && _store != null && !_changeTop) {
+      final left = order?.balance ?? 0;
+      return PhoneStats(
+        hero: order == null
+            ? null
+            : PhoneHero(
+                label: 'Left to pay',
+                value: formatMoney(left < 0 ? 0 : left),
+                color: left > 0 ? AppDesign.amountRed : AppDesign.amountGreen,
+                sub: 'Paid ${formatMoney(order.totals.paid)} of '
+                    '${formatMoney(order.totals.paid + left)}',
+              ),
+        [
+          PhoneRow(
+            customer.name,
+            titleKey: const Key('bulk_customer_label'),
+            sub: [
+              if (_cityName.trim().isNotEmpty) _cityName.trim(),
+              customer.numberLabel,
+              'from ${_store!.name}',
+              if (order != null) formatAddisDateTime(order.createdAt),
+              if (_oldOrder) 'Old order',
+            ].join(' · '),
+            leading: Icon(
+              CupertinoIcons.person,
+              size: 20,
+              color: AppDesign.textSecondary,
+            ),
+            trailing: order == null && editable
+                ? TextButton(
+                    onPressed: () => setState(() => _changeTop = true),
+                    child: const Text('Change'),
+                  )
+                : null,
+            onTap: widget.onOpenCustomer,
+          ),
+        ],
+      );
+    }
     return KitCard(
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -1509,8 +1565,10 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           _rowAction(e, editable),
         ];
       },
+      flushPhoneRows: true,
       phoneRow: (i) {
         final e = _lines[i];
+        if (isPhone(context)) return _compactLine(e, i, editable);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1557,6 +1615,59 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           ],
         );
       },
+    );
+  }
+
+  /// Phone: one short row per item. A new faktur's rows open in a sheet; a
+  /// saved line keeps its own menu (change price, cancel untaken, ...).
+  Widget _compactLine(_LineEdit e, int i, bool editable) {
+    final qty = e.qty.text.trim();
+    final noUnit = e.billedUnitIndex == null;
+    final over = _lineOverStock(e);
+    final saved = _order != null && e.original != null;
+    final info = _itemSub(e);
+    final product = e.product;
+    final discounted = _discountOn &&
+        product != null &&
+        (product.discountPriceMinorUnits ?? 0) > 0;
+    return KeyedSubtree(
+      key: ObjectKey(e),
+      child: PhoneLine(
+        name: e.name,
+        detail: [
+          '${qty.isEmpty ? '0' : qty} ${e.unitLabel} × '
+              '${formatMoney(e.unitPriceMinor)}',
+          if (_discountOn && product != null)
+            discounted
+                ? 'normal ${formatMoney(product.priceForUnitIndex(e.billedUnitIndex ?? 0))}'
+                : 'no discount price',
+          if (saved) info,
+        ].join(' · '),
+        total: noUnit ? '–' : formatMoney(e.lineTotalMinor),
+        totalKey: ValueKey('bulk_row_total_$i'),
+        stock: noUnit ? '' : info,
+        warning: noUnit || over ? info : null,
+        color: over ? AppDesign.amountRed : null,
+        openNow: !saved && qty.isEmpty,
+        unit: product == null || product.unitOptionCount <= 1 || _lineLocked(e)
+            ? null
+            : _unitCell(e, editable),
+        qty: !editable
+            ? null
+            : QtyStepper(
+                fieldKey: ValueKey('bulk_qty_$i'),
+                controller: e.qty,
+                max: 1 << 40,
+                hint: '0',
+                fieldWidth: 110,
+                autofocus: qty.isEmpty && !noUnit,
+                onChanged: (_) => setState(() {}),
+              ),
+        priceLabel: noUnit ? 'Price' : 'Price for 1 ${e.unitLabel}',
+        price: _priceCell(e, editable, i),
+        onRemove: editable && !saved ? () => _removeLine(e) : null,
+        trailing: saved ? _rowAction(e, editable) : null,
+      ),
     );
   }
 
@@ -1631,6 +1742,27 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     );
   }
 
+  /// "Mark paid" and "Release": in the steps card on a computer, at the
+  /// bottom of the page on a phone.
+  List<Widget> _payAndRelease(BulkOrder order) => [
+    if (order.isOpen && order.archivedAt == null) ...[
+      if (order.balance > 0 && _isOwner)
+        BusyButton(
+          key: const Key('bulk_step_paid'),
+          label: 'Mark paid',
+          style: BusyButtonStyle.outline,
+          onPressed: _dirty ? null : _markPaid,
+        ),
+      if (!order.isReleased)
+        BusyButton(
+          key: const Key('bulk_step_release'),
+          label: 'Release',
+          style: BusyButtonStyle.blue,
+          onPressed: _dirty ? null : _release,
+        ),
+    ],
+  ];
+
   Widget _stepsCard(BulkOrder order) {
     final live = order.lines
         .where((l) => !l.isDeleted && BulkOrderMath.activeQty(l) > 0)
@@ -1668,8 +1800,6 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       ),
     ];
     final next = steps.indexWhere((s) => !s.done);
-    final leftToPay =
-        order.balance;
     return KitCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1682,6 +1812,46 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
               padding: const EdgeInsets.only(bottom: 8),
               child: StatusChip('Cancelled', tone: StatusTone.red),
             ),
+          if (isPhone(context))
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (i, step) in steps.indexed)
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Icon(
+                          step.done
+                              ? CupertinoIcons.checkmark_circle_fill
+                              : !order.isCancelled && i == next
+                              ? CupertinoIcons.largecircle_fill_circle
+                              : CupertinoIcons.circle,
+                          size: 26,
+                          color: step.done
+                              ? AppDesign.amountGreen
+                              : !order.isCancelled && i == next
+                              ? AppDesign.blue
+                              : AppDesign.textMuted,
+                        ),
+                        const SizedBox(height: 4),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            step.label,
+                            style: AppDesign.body(
+                              color: step.done || i == next
+                                  ? AppDesign.textStrong
+                                  : AppDesign.textMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            )
+          else
           for (var i = 0; i < steps.length; i++)
             _StepRow(
               step: steps[i],
@@ -1712,30 +1882,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
                   () => widget.repository.leaveForPickup(orderId: order.id, userId: widget.currentUser.id),
                   success: 'Sent to ቀሪ እቃ', fail: 'Not sent'),
               ),
-            Row(
-              children: [
-                if (leftToPay > 0 && _isOwner)
-                  Expanded(
-                    child: BusyButton(
-                      key: const Key('bulk_step_paid'),
-                      label: 'Mark paid',
-                      style: BusyButtonStyle.outline,
-                      onPressed: _dirty ? null : _markPaid,
-                    ),
-                  ),
-                if (leftToPay > 0 && !order.isReleased)
-                  const SizedBox(width: 8),
-                if (!order.isReleased)
-                  Expanded(
-                    child: BusyButton(
-                      key: const Key('bulk_step_release'),
-                      label: 'Release',
-                      style: BusyButtonStyle.blue,
-                      onPressed: _dirty ? null : _release,
-                    ),
-                  ),
-              ],
-            ),
+            if (!isPhone(context))
+              Row(
+                children: [
+                  for (final (i, button) in _payAndRelease(order).indexed) ...[
+                    if (i > 0) const SizedBox(width: 8),
+                    Expanded(child: button),
+                  ],
+                ],
+              ),
           ],
         ],
       ),
