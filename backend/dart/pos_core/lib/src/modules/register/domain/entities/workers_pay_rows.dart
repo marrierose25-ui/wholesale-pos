@@ -13,6 +13,40 @@ List<WorkersPayEntry> workersPayWindow(List<WorkersPayEntry> entries, int balanc
   return window;
 }
 
+/// What one payment was for: everything earned since the payment before it.
+/// [before] is what that payment had left unpaid.
+typedef WorkersPayPayment = ({List<WorkersPayEntry> earned, int before, int paid});
+
+/// Raw entries, newest first. Voided payments count as never made. Null when
+/// the payment is not in the ledger.
+WorkersPayPayment? workersPayPayment(
+  List<WorkersPayEntry> entries,
+  String movementId,
+) {
+  final at = entries.indexWhere((e) => e.id == 'wp:pay:$movementId');
+  if (at < 0) return null;
+  final voided = {
+    for (final e in entries)
+      if (e.kind == 'PAYOUT_VOID') e.sourceId,
+  };
+  final earned = <WorkersPayEntry>[];
+  var before = 0;
+  var reachedPayment = false;
+  for (final e in entries.skip(at + 1)) {
+    if (e.kind == 'PAYOUT_VOID') continue;
+    if (e.kind == 'PAYOUT') {
+      if (voided.contains(e.sourceId)) continue;
+      reachedPayment = true;
+    }
+    if (reachedPayment) {
+      before += e.amountMinorUnits;
+    } else {
+      earned.add(e);
+    }
+  }
+  return (earned: earned, before: before, paid: -entries[at].amountMinorUnits);
+}
+
 /// Builds display rows from the sources of the entries in the requested period.
 List<WorkersPayEntry> workersPayRows(
   List<WorkersPayEntry> entries, {

@@ -1970,4 +1970,8 @@ Schema and sync unchanged; `get_workers_pay` returns the faktur's customer.
   69 passed, 0 failed (the whole suite runs in CI)
 - `dart test` in `pos_core`: 90 passed; `deno test` for pos-api: 135 passed
 
+- A past payment's details: `flutter test` on `features/register`,
+  `core/printing`, `core/workers_pay` and `round6_workers_window_test`:
+  46 passed, 0 failed; analyze 0 issues
+
 Not checked: paper print, real phones, a live or staging server.

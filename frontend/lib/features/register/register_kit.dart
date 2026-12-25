@@ -463,6 +463,9 @@ class CashMovementPreviewScreen extends StatefulWidget {
   final CashMovement movement;
   final ShiftRepository shifts;
   final User currentUser;
+
+  /// Shows what a workers' pay cash out was for; null hides it.
+  final WorkersPayRepository? workersPay;
   final VoidCallback? onChanged;
 
   const CashMovementPreviewScreen({
@@ -470,6 +473,7 @@ class CashMovementPreviewScreen extends StatefulWidget {
     required this.movement,
     required this.shifts,
     required this.currentUser,
+    this.workersPay,
     this.onChanged,
   });
 
@@ -480,6 +484,34 @@ class CashMovementPreviewScreen extends StatefulWidget {
 
 class _CashMovementPreviewScreenState extends State<CashMovementPreviewScreen> {
   late CashMovement _m = widget.movement;
+  WorkersPayPrintModel? _paidFor;
+  String? _paidForError;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_m.purpose == 'WORKERS_PAY') _loadPaidFor();
+  }
+
+  Future<void> _loadPaidFor() async {
+    try {
+      final p = await widget.workersPay?.payment(_m.id);
+      if (p == null || !mounted) return;
+      final left = p.before + workersPayTotal(p.earned) - p.paid;
+      setState(
+        () => _paidFor = WorkersPayPrintModel.of(
+          p.earned,
+          totals: {
+            if (p.before != 0) 'Left from before': p.before,
+            'Paid': p.paid,
+            if (left != 0) 'Left after this payment': left,
+          },
+        ),
+      );
+    } catch (e) {
+      if (mounted) setState(() => _paidForError = friendlyError(e));
+    }
+  }
 
   Future<void> _void() async {
     final saved = await showVoidMovementDialog(
@@ -512,7 +544,43 @@ class _CashMovementPreviewScreenState extends State<CashMovementPreviewScreen> {
         : m.isVoidPending
         ? const StatusChipData('Void waiting', tone: StatusTone.amber)
         : const StatusChipData('Active', tone: StatusTone.green);
+    final paidFor = _paidFor;
     return HistoryPreviewScaffold(
+      below: _paidForError != null
+          ? Text(_paidForError!)
+          : paidFor == null
+          ? null
+          : KitCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'What this paid for',
+                          style: TextStyle(
+                            color: AppDesign.textStrong,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            fontFamily: AppDesign.fontBody,
+                          ),
+                        ),
+                      ),
+                      _workersPayPrint(paidFor),
+                    ],
+                  ),
+                  WorkersPayBreakdown(paidFor),
+                  const SizedBox(height: 8),
+                  for (final t in paidFor.totals.entries)
+                    SummaryRow(
+                      t.key,
+                      formatMoney(t.value),
+                      bold: t.key == 'Paid',
+                    ),
+                ],
+              ),
+            ),
       title: '${movementKind(m)} · ${MoneyUtils.formatBr(m.amountMinorUnits)}',
       chips: [status],
       moreItems: [
@@ -581,12 +649,14 @@ class CashMovementHistorySource implements HistorySource {
   final List<CashMovement> movements;
   final ShiftRepository shifts;
   final User currentUser;
+  final WorkersPayRepository? workersPay;
   final VoidCallback? onChanged;
 
   CashMovementHistorySource({
     required this.movements,
     required this.shifts,
     required this.currentUser,
+    this.workersPay,
     this.onChanged,
   });
 
@@ -643,6 +713,7 @@ class CashMovementHistorySource implements HistorySource {
             movement: m,
             shifts: shifts,
             currentUser: currentUser,
+            workersPay: workersPay,
             onChanged: onChanged,
           ),
         ),
@@ -677,35 +748,18 @@ Future<bool> showWorkersPayDialog(
   return saved == true;
 }
 
-class _WorkersPayDialog extends StatefulWidget {
-  final bool isOwner;
-  final int balance;
-  final List<WorkersPayEntry> entries;
-  final String userId;
-  final Future<void> Function(int amountMinor) pay;
+Widget _workersPayPrint(WorkersPayPrintModel model) => PrintActions(
+  buildDocument: () async =>
+      buildWorkersPayPrint(model: model, header: await loadPrintHeader()),
+  fileName: printFileName('WorkersPay', model.person ?? ''),
+);
 
-  const _WorkersPayDialog({
-    required this.isOwner,
-    required this.balance,
-    required this.entries,
-    required this.userId,
-    required this.pay,
-  });
+/// Purchase and Faktur with their totals; each opens its details. Used by the
+/// Workers' pay window and by a past payment.
+class WorkersPayBreakdown extends StatelessWidget {
+  final WorkersPayPrintModel model;
 
-  @override
-  State<_WorkersPayDialog> createState() => _WorkersPayDialogState();
-}
-
-class _WorkersPayDialogState extends State<_WorkersPayDialog> {
-  final TextEditingController amount = TextEditingController();
-  var saving = false;
-  String? error;
-
-  @override
-  void dispose() {
-    amount.dispose();
-    super.dispose();
-  }
+  const WorkersPayBreakdown(this.model, {super.key});
 
   String signed(int v) =>
       v > 0 ? '+${formatMoney(v)}' : v < 0 ? '−${formatMoney(-v)}' : formatMoney(0);
@@ -807,14 +861,9 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
     ),
   );
 
-  Widget _print(WorkersPayPrintModel model) => PrintActions(
-    buildDocument: () async =>
-        buildWorkersPayPrint(model: model, header: await loadPrintHeader()),
-    fileName: printFileName('WorkersPay', model.person ?? ''),
-  );
-
   /// One level deeper: its own sheet, so Back returns to the one under it.
   Future<void> _open(
+    BuildContext context,
     String title,
     int total,
     Widget list,
@@ -824,7 +873,7 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
     builder: (context) => KitDialog(
       title: title,
       maxWidth: 760,
-      badge: _print(print),
+      badge: _workersPayPrint(print),
       body: [
         list,
         const SizedBox(height: 10),
@@ -840,18 +889,20 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
     ),
   );
 
-  void _openFakturs(List<WorkersPayEntry> fakturs) => _open(
+  void _openFakturs(BuildContext context) => _open(
+    context,
     'Faktur',
-    workersPayTotal(fakturs),
-    fakturs.isEmpty
-        ? _workersTable(fakturs)
+    workersPayTotal(model.fakturs),
+    model.fakturs.isEmpty
+        ? _workersTable(model.fakturs)
         : Column(
             children: [
-              for (final p in workersPayByPerson(fakturs))
+              for (final p in workersPayByPerson(model.fakturs))
                 _openRow(
                   p.name,
                   p.total,
                   () => _open(
+                    context,
                     p.name,
                     p.total,
                     _workersTable(p.entries),
@@ -860,21 +911,83 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
                 ),
             ],
           ),
-    WorkersPayPrintModel(fakturs: fakturs),
+    WorkersPayPrintModel(fakturs: model.fakturs),
   );
 
   @override
   Widget build(BuildContext context) {
-    final purchases = <WorkersPayEntry>[];
-    final fakturs = <WorkersPayEntry>[];
-    final paid = <WorkersPayEntry>[];
-    for (final e in widget.entries) {
-      (switch (e.kind) {
-        'PURCHASE' || 'PURCHASE_EDIT' => purchases,
-        'BULK_LOAD' || 'BULK_RETURN' => fakturs,
-        _ => paid,
-      }).add(e);
+    Widget part(
+      String label,
+      List<WorkersPayEntry> entries,
+      WorkersPayPrintModel print,
+    ) {
+      final total = workersPayTotal(entries);
+      return _openRow(
+        label,
+        total,
+        () => _open(context, label, total, _workersTable(entries), print),
+      );
     }
+
+    return Column(
+      children: [
+        part(
+          'Purchase',
+          model.purchases,
+          WorkersPayPrintModel(purchases: model.purchases),
+        ),
+        _openRow(
+          'Faktur',
+          workersPayTotal(model.fakturs),
+          () => _openFakturs(context),
+        ),
+        if (model.paid.isNotEmpty)
+          part(
+            'Already paid',
+            model.paid,
+            WorkersPayPrintModel(paid: model.paid),
+          ),
+      ],
+    );
+  }
+}
+
+class _WorkersPayDialog extends StatefulWidget {
+  final bool isOwner;
+  final int balance;
+  final List<WorkersPayEntry> entries;
+  final String userId;
+  final Future<void> Function(int amountMinor) pay;
+
+  const _WorkersPayDialog({
+    required this.isOwner,
+    required this.balance,
+    required this.entries,
+    required this.userId,
+    required this.pay,
+  });
+
+  @override
+  State<_WorkersPayDialog> createState() => _WorkersPayDialogState();
+}
+
+class _WorkersPayDialogState extends State<_WorkersPayDialog> {
+  final TextEditingController amount = TextEditingController();
+  var saving = false;
+  String? error;
+
+  @override
+  void dispose() {
+    amount.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final model = WorkersPayPrintModel.of(
+      widget.entries,
+      totals: {'To pay': widget.balance},
+    );
     final value = MoneyUtils.stringToMinorUnits(amount.text.trim());
     final payable = widget.isOwner &&
         value != null &&
@@ -883,42 +996,10 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
     return KitDialog(
       title: "Workers' pay",
       maxWidth: 760,
-      badge: _print(
-        WorkersPayPrintModel(
-          purchases: purchases,
-          fakturs: fakturs,
-          paid: paid,
-          toPay: widget.balance,
-        ),
-      ),
+      badge: _workersPayPrint(model),
       actions: const [],
       body: [
-        _openRow(
-          'Purchase',
-          workersPayTotal(purchases),
-          () => _open(
-            'Purchase',
-            workersPayTotal(purchases),
-            _workersTable(purchases),
-            WorkersPayPrintModel(purchases: purchases),
-          ),
-        ),
-        _openRow(
-          'Faktur',
-          workersPayTotal(fakturs),
-          () => _openFakturs(fakturs),
-        ),
-        if (paid.isNotEmpty)
-          _openRow(
-            'Already paid',
-            workersPayTotal(paid),
-            () => _open(
-              'Already paid',
-              workersPayTotal(paid),
-              _workersTable(paid),
-              WorkersPayPrintModel(paid: paid),
-            ),
-          ),
+        WorkersPayBreakdown(model),
         const SizedBox(height: 8),
         SummaryRow('To pay', formatMoney(widget.balance), bold: true),
         if (widget.isOwner && widget.balance > 0) ...[

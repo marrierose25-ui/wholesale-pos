@@ -5,6 +5,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/register.dart';
+import 'package:wholesale_pos_app/features/register/register_history_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_kit.dart';
 import 'package:wholesale_pos_app/features/register/register_screen.dart';
 
@@ -251,6 +252,35 @@ void main() {
       );
       expect(day.workersPaid, 10000);
       expect(day.debitsOut, 0);
+    });
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a past payment in Register history shows what it was for',
+      (WidgetTester tester) async {
+    await wide(tester);
+    await tester.runAsync(() async {
+      await workersPay.payWorkers(amountMinor: 30000, userId: ownerId);
+      await tester.pumpWidget(MaterialApp(
+        home: RegisterHistoryScreen(
+          shiftRepository: SqfliteShiftRepository(db),
+          saleRepository: SqfliteSaleRepository(db),
+          currentUser: owner,
+          workersPay: workersPay,
+        ),
+      ));
+      await settle(tester);
+      await tester.tap(find.text('Cash out 1'));
+      await settle(tester);
+      await tester.tap(find.text("Workers' pay"));
+      await settle(tester);
+      expect(find.text('What this paid for'), findsOneWidget);
+      expect(find.text('+500'), findsOneWidget);
+      expect(find.text('Left after this payment'), findsOneWidget);
+      expect(find.text('200'), findsOneWidget);
+      await tester.tap(find.text('Purchase'));
+      await settle(tester);
+      expect(find.text('DP-DP-1'), findsOneWidget);
     });
     expect(tester.takeException(), isNull);
   });

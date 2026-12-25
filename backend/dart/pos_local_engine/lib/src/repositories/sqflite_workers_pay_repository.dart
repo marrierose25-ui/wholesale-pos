@@ -32,6 +32,22 @@ class SqfliteWorkersPayRepository implements WorkersPayRepository {
 
   @override
   Future<List<WorkersPayEntry>> entries({DateTime? from, DateTime? to, bool window = false}) async {
+    final raw = await _raw(from: from, to: to);
+    return _rows(window ? workersPayWindow(raw, await balance()) : raw);
+  }
+
+  @override
+  Future<WorkersPayPayment?> payment(String movementId) async {
+    final found = workersPayPayment(await _raw(), movementId);
+    if (found == null) return null;
+    return (
+      earned: await _rows(found.earned),
+      before: found.before,
+      paid: found.paid,
+    );
+  }
+
+  Future<List<WorkersPayEntry>> _raw({DateTime? from, DateTime? to}) async {
     final clauses = <String>[];
     final args = <Object?>[];
     if (from != null) {
@@ -50,8 +66,10 @@ class SqfliteWorkersPayRepository implements WorkersPayRepository {
       '$where ORDER BY ${localTimeSql('e.created_at')} DESC, e.rowid DESC',
       args,
     );
-    final raw = [for (final row in rows) WorkersPayEntry.fromMap(row)];
-    final entries = window ? workersPayWindow(raw, await balance()) : raw;
+    return [for (final row in rows) WorkersPayEntry.fromMap(row)];
+  }
+
+  Future<List<WorkersPayEntry>> _rows(List<WorkersPayEntry> entries) async {
     Set<String> ids(Set<String> kinds) => {
       for (final e in entries)
         if (kinds.contains(e.kind) && e.sourceId != null) e.sourceId!,

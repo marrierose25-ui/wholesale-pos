@@ -26,6 +26,7 @@ class RegisterHistoryScreen extends StatefulWidget {
   final PickupRepository? pickupRepository;
   final CreditRepository? creditRepository;
   final PosInventoryRepository? inventoryRepository;
+  final WorkersPayRepository? workersPay;
   final VoidCallback? onChanged;
   final void Function(BuildContext context, DateTime day)? onPrintDayReport;
 
@@ -40,6 +41,7 @@ class RegisterHistoryScreen extends StatefulWidget {
     this.pickupRepository,
     this.creditRepository,
     this.inventoryRepository,
+    this.workersPay,
     this.onChanged,
     this.onPrintDayReport,
     this.periodController,
@@ -116,6 +118,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
       pickupRepository: widget.pickupRepository,
       creditRepository: widget.creditRepository,
       inventoryRepository: widget.inventoryRepository,
+      workersPay: widget.workersPay,
       onChanged: _changed,
       onPrintDayReport: widget.onPrintDayReport,
     );
@@ -132,6 +135,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
           pickupRepository: widget.pickupRepository,
           creditRepository: widget.creditRepository,
           inventoryRepository: widget.inventoryRepository,
+          workersPay: widget.workersPay,
           onChanged: widget.onChanged,
           onPrintDayReport: widget.onPrintDayReport,
         ),
@@ -313,6 +317,7 @@ class RegisterDayScreen extends StatelessWidget {
   final PickupRepository? pickupRepository;
   final CreditRepository? creditRepository;
   final PosInventoryRepository? inventoryRepository;
+  final WorkersPayRepository? workersPay;
   final VoidCallback? onChanged;
   final void Function(BuildContext context, DateTime day)? onPrintDayReport;
 
@@ -325,6 +330,7 @@ class RegisterDayScreen extends StatelessWidget {
     this.pickupRepository,
     this.creditRepository,
     this.inventoryRepository,
+    this.workersPay,
     this.onChanged,
     this.onPrintDayReport,
   });
@@ -357,6 +363,7 @@ class RegisterDayScreen extends StatelessWidget {
           pickupRepository: pickupRepository,
           creditRepository: creditRepository,
           inventoryRepository: inventoryRepository,
+          workersPay: workersPay,
           onChanged: onChanged,
           onPrintDayReport: null,
         ),
@@ -376,6 +383,7 @@ class RegisterDayPanel extends StatefulWidget {
   final PickupRepository? pickupRepository;
   final CreditRepository? creditRepository;
   final PosInventoryRepository? inventoryRepository;
+  final WorkersPayRepository? workersPay;
   final VoidCallback? onChanged;
   final void Function(BuildContext context, DateTime day)? onPrintDayReport;
 
@@ -389,6 +397,7 @@ class RegisterDayPanel extends StatefulWidget {
     this.pickupRepository,
     this.creditRepository,
     this.inventoryRepository,
+    this.workersPay,
     this.onChanged,
     this.onPrintDayReport,
   });
@@ -472,6 +481,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
     movements: _movements,
     shifts: widget.shiftRepository,
     currentUser: widget.currentUser,
+    workersPay: widget.workersPay,
     onChanged: widget.onChanged,
   );
 

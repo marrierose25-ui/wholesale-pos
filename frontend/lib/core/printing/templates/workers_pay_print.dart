@@ -14,16 +14,31 @@ class WorkersPayPrintModel {
   /// Set for one customer's print: their items instead of the customer list.
   final String? person;
 
-  /// Only on the print of the whole window.
-  final int? toPay;
+  /// Sums under everything.
+  final Map<String, int> totals;
 
   const WorkersPayPrintModel({
     this.purchases = const [],
     this.fakturs = const [],
     this.paid = const [],
     this.person,
-    this.toPay,
+    this.totals = const {},
   });
+
+  /// Splits mixed ledger rows into the three parts.
+  factory WorkersPayPrintModel.of(
+    List<WorkersPayEntry> entries, {
+    required Map<String, int> totals,
+  }) {
+    bool isPurchase(WorkersPayEntry e) => e.kind.startsWith('PURCHASE');
+    bool isFaktur(WorkersPayEntry e) => e.kind.startsWith('BULK_');
+    return WorkersPayPrintModel(
+      purchases: entries.where(isPurchase).toList(),
+      fakturs: entries.where(isFaktur).toList(),
+      paid: entries.where((e) => !isPurchase(e) && !isFaktur(e)).toList(),
+      totals: totals,
+    );
+  }
 
   /// Public so the test can read the exact rows and totals.
   List<PrintSection> get sections => [
@@ -44,10 +59,13 @@ class WorkersPayPrintModel {
             MoneyUtils.formatBr(e.amountMinorUnits),
           ],
       ], paid, 1),
-    if (toPay != null)
+    if (totals.isNotEmpty)
       PrintSection(
-        totals: [MapEntry('To pay', MoneyUtils.formatBr(toPay!))],
-        boldTotals: const {'To pay'},
+        totals: [
+          for (final t in totals.entries)
+            MapEntry(t.key, MoneyUtils.formatBr(t.value)),
+        ],
+        boldTotals: const {'To pay', 'Paid'},
       ),
   ];
 

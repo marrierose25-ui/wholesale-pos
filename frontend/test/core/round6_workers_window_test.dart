@@ -32,6 +32,27 @@ void main() {
     expect(result.length, 2);
     expect(result.fold<int>(0, (sum, e) => sum + e.amountMinorUnits), 0);
   });
+  test('a payment holds what was earned since the payment before it', () {
+    final raw = [
+      entry('late', 'PURCHASE', 'p9', 700, 9),
+      entry('wp:pay:b', 'PAYOUT', 'b', -9000, 8),
+      entry('p3', 'PURCHASE', 'p3', 3000, 7),
+      entry('wp:payvoid:x', 'PAYOUT_VOID', 'x', 1000, 6),
+      entry('wp:pay:x', 'PAYOUT', 'x', -1000, 5),
+      entry('p2', 'BULK_LOAD', 't2', 5000, 4),
+      entry('wp:pay:a', 'PAYOUT', 'a', -8000, 3),
+      entry('p1', 'PURCHASE', 'p1', 10000, 2),
+    ];
+    final b = workersPayPayment(raw, 'b')!;
+    expect(b.earned.map((e) => e.id), ['p3', 'p2']);
+    expect(b.before, 2000);
+    expect(b.paid, 9000);
+    final a = workersPayPayment(raw, 'a')!;
+    expect(a.earned.map((e) => e.id), ['p1']);
+    expect(a.before, 0);
+    expect(workersPayPayment(raw, 'x')!.earned.map((e) => e.id), ['p2']);
+    expect(workersPayPayment(raw, 'nothing'), isNull);
+  });
   test('purchase and edit rows add up to the balance', () {
     final raw = [entry('e','PURCHASE_EDIT','r1',5000,3),
       entry('p','PURCHASE','p1',10000,1)];

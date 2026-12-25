@@ -245,6 +245,7 @@ class RegisterScreenState extends State<RegisterScreen>
         builder: (_) => CashMovementPreviewScreen(
           movement: m,
           shifts: widget.shiftRepository,
+          workersPay: widget.workersPayRepository,
           currentUser: widget.currentUser,
           onChanged: widget.onShiftUpdated,
         ),
@@ -263,6 +264,7 @@ class RegisterScreenState extends State<RegisterScreen>
           pickupRepository: widget.pickupRepository,
           creditRepository: widget.creditRepository,
           inventoryRepository: widget.inventoryRepository,
+          workersPay: widget.workersPayRepository,
           onChanged: widget.onShiftUpdated,
           onPrintDayReport: widget.onPrintDayReport,
         ),

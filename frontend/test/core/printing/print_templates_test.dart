@@ -47,7 +47,7 @@ void main() {
       purchases: [entry('PURCHASE', 7500)],
       fakturs: fakturs,
       paid: [entry('PAYOUT', -5000)],
-      toPay: 13000,
+      totals: const {'To pay': 13000},
     );
     final tables = [for (final s in all.sections) s.table];
     expect(tables[0]!.rows.single.sublist(2), ['ስኳር', '2.5 kuntal', '30 Br', '75 Br']);

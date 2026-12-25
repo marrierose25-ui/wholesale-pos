@@ -29,17 +29,39 @@ class CloudWorkersPayRepository implements WorkersPayRepository {
       if (from != null) 'period_start': from.toUtc().toIso8601String(),
       if (to != null) 'period_end': to.toUtc().toIso8601String(),
     });
+    final entries = _raw(json);
+    return _rows(json, window ? workersPayWindow(entries, (json['balance'] as num?)?.toInt() ?? 0) : entries);
+  }
+
+  @override
+  Future<WorkersPayPayment?> payment(String movementId) async {
+    final json = await _api.call('get_workers_pay');
+    final found = workersPayPayment(_raw(json), movementId);
+    if (found == null) return null;
+    return (
+      earned: _rows(json, found.earned),
+      before: found.before,
+      paid: found.paid,
+    );
+  }
+
+  List<WorkersPayEntry> _raw(Map<String, dynamic> json) {
     final rows = json['entries'];
     if (rows is! List) return const [];
-    final entries = rows.whereType<Map<String, dynamic>>().map((row) {
+    return rows.whereType<Map<String, dynamic>>().map((row) {
       final map = Map<String, dynamic>.from(row)
         ..remove('customer_id');
       return WorkersPayEntry.fromMap(map);
     }).toList();
+  }
+
+  List<WorkersPayEntry> _rows(
+    Map<String, dynamic> json,
+    List<WorkersPayEntry> entries,
+  ) {
     List<Map<String, dynamic>> source(String key) =>
         (json[key] as List? ?? const []).whereType<Map<String, dynamic>>().toList();
-    final selected = window ? workersPayWindow(entries, (json['balance'] as num?)?.toInt() ?? 0) : entries;
-    return workersPayRows(selected, purchaseLines: source('purchase_lines'),
+    return workersPayRows(entries, purchaseLines: source('purchase_lines'),
       revisions: source('revisions'), takes: source('takes'));
   }
 
