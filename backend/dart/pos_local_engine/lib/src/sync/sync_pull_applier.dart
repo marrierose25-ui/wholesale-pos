@@ -2077,7 +2077,8 @@ class SyncPullApplier {
     );
     if (tables.isEmpty) return 0;
     var created = 0;
-    for (final row in revisionRows) {
+    for (var i = 0; i < revisionRows.length; i++) {
+      final row = revisionRows[i];
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
       final known = await _exists(txn, 'sale_revisions', id);
@@ -2092,6 +2093,12 @@ class SyncPullApplier {
         limit: 1,
       );
       if (localSale.isEmpty) continue;
+      // Asked for again once the edit made here is answered: it has the number
+      // of this one, and the pull would pass over it.
+      if (!known && await _hasPendingSaleEdit(txn, saleId)) {
+        _noteOrphan('sale_revisions', i, row);
+        break;
+      }
       final localCount = (localSale.first['edit_count'] as num?)?.toInt() ?? 0;
       // Known but not in the sale yet: something on this device stood in the
       // way the first time.
@@ -2157,12 +2164,33 @@ class SyncPullApplier {
   /// changed here is taken back, and the cloud sends its own rows again, so
   /// this device shows what all the others show. The entry itself stays in the
   /// list of refused changes.
-  Future<void> undoRefused(Transaction txn, String type, String id) async {
+  Future<void> undoRefused(
+    Transaction txn,
+    String type,
+    String id,
+    String payload,
+  ) async {
     switch (type) {
       case SyncEntities.saleEdit:
         await undoSaleEdit(txn, id);
       case SyncEntities.purchaseEdit:
         await _undoPurchaseEdit(txn, id);
+      case SyncEntities.bulkOrder:
+        // The cloud never had the lines this change added. Everything else on
+        // the faktur comes with its next answer; a new one stays as it is.
+        final sent = jsonDecode(payload) as Map;
+        final base = sent['base_lines'];
+        if (base is! List) return;
+        final before = {for (final l in base) (l as Map)['id']};
+        for (final l in sent['lines'] as List) {
+          final line = (l as Map)['id'];
+          if (before.contains(line)) continue;
+          await txn.delete(
+            'bulk_order_lines',
+            where: 'id = ? AND id NOT IN (SELECT line_id FROM bulk_order_takes)',
+            whereArgs: [line],
+          );
+        }
       case SyncEntities.bulkOrderReserve:
         // Not enough goods for the faktur: the cloud takes what there is.
         await _dropOwnMovements(txn, id);
@@ -3604,7 +3632,10 @@ class SyncPullApplier {
           createdAt == null) {
         throw StateError('Cloud returned an invalid purchase revision.');
       }
-      if (!await _exists(txn, 'direct_purchases', purchaseId)) {
+      if (!await _exists(txn, 'direct_purchases', purchaseId) ||
+          // As for sales: asked for again once the edit made here is answered.
+          (!await _exists(txn, 'purchase_revisions', id) &&
+              await _hasPendingPurchaseEdit(txn, purchaseId))) {
         _noteOrphan('purchase_revisions', i, row);
         break;
       }

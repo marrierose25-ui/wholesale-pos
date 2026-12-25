@@ -182,7 +182,7 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
           );
           final refused = (await txn.query(
             'sync_outbox',
-            columns: ['entity_type', 'entity_id'],
+            columns: ['entity_type', 'entity_id', 'payload'],
             where: 'id = ?',
             whereArgs: [entry.key],
           )).single;
@@ -190,6 +190,7 @@ class SqfliteSyncOutboxRepository implements SyncOutboxRepository {
             txn,
             refused['entity_type'] as String,
             refused['entity_id'] as String,
+            refused['payload'] as String,
           );
         }
       }

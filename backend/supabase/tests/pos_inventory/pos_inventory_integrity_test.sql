@@ -793,4 +793,35 @@ BEGIN
         AND details LIKE '%store-staff-classification%'));
 END $$;
 
+-- Two offline sales, each short of the goods the other one already took ---------
+DELETE FROM public.sync_mirror
+WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+SELECT pg_temp.seed_product('p-cross-a', 'store-direct', 1000);
+SELECT pg_temp.seed_product('p-cross-b', 'store-direct', 1000);
+SELECT pg_temp.stage_sale('sale-cross-1', jsonb_build_array(
+  pg_temp.line('item-cross-1a', 'p-cross-a', 'store-direct', 500),
+  pg_temp.line('item-cross-1b', 'p-cross-b', 'store-direct', 5000)));
+SELECT pg_temp.stage_sale('sale-cross-2', jsonb_build_array(
+  pg_temp.line('item-cross-2a', 'p-cross-a', 'store-direct', 5000),
+  pg_temp.line('item-cross-2b', 'p-cross-b', 'store-direct', 500)));
+DO $$
+DECLARE
+  shop constant uuid := 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  line text;
+BEGIN
+  PERFORM public.pos_sync_apply(shop, 100, 'dev-pos');
+  -- Another device asked in between; its answer is not this sale's.
+  UPDATE public.sync_mirror SET apply_error = 'ACTOR_AUTH_REQUIRED: x'
+  WHERE customer_id = shop AND entity_id = 'sale-cross-2';
+  FOREACH line IN ARRAY ARRAY['item-cross-1b', 'item-cross-2a'] LOOP
+    PERFORM public.pos_resolve_inventory_conflict(shop, 'pos-owner',
+      'inventory-conflict:stock:' || line || ':deduct', 100, 'counted');
+  END LOOP;
+  PERFORM pg_temp.expect_true('two sales do not block each other''s count',
+    NOT EXISTS (SELECT 1 FROM public.sync_mirror
+      WHERE customer_id = shop AND apply_status = 'PENDING')
+    AND pg_temp.stock('store-direct', 'p-cross-a') = 100
+    AND pg_temp.stock('store-direct', 'p-cross-b') = 100);
+END $$;
+
 SELECT 'pos_inventory_integrity_test: ALL PASSED' AS result;

@@ -1360,6 +1360,11 @@ rules since then:
   waits here and both have the same number of edits.
 - **A void whose answer got lost** asks for the cloud's row (`send_again`)
   before its entry goes, because the pull passed over it while it waited.
+- **An edit made elsewhere waits for the answer to the one made here.** Both
+  have the same number, so the pull stops at that row and asks again.
+- **Lines a refused faktur change added** go away again on that device.
+- **The owner's stock count** is held up only by offline sales whose goods are
+  not taken off yet, not by the settled lines of another waiting sale.
 - **An entry says who was signed in** (`signed_in`), so an item the owner
   changed offline is not refused because a cashier was signed in later.
 - **A sale made offline is accepted** although the item was hidden, its store

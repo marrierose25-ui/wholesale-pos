@@ -95,6 +95,35 @@ void main() {
     'deleted_at': null,
   };
 
+  test('a line of a refused faktur change goes away again', () async {
+    final added = {...lineRow(), 'id': 'line-2', 'line_no': 2};
+    await SyncPullApplier(db).apply(
+      SyncPullResult(changes: {
+        'bulk_orders': [orderRow()],
+        'bulk_order_lines': [lineRow(), added],
+      }),
+    );
+    await SyncOutbox.upsert(
+      db,
+      entityType: SyncEntities.bulkOrder,
+      entityId: 'bo-1',
+      payload: {
+        'lines': [lineRow(), added],
+        'base_lines': [lineRow()],
+      },
+    );
+    final outbox = SqfliteSyncOutboxRepository(db);
+    final entry = (await outbox.pending()).singleWhere(
+      (e) => e.entityType == SyncEntities.bulkOrder,
+    );
+    // The owner released it on another device first.
+    await outbox.markQuarantined({entry.id: 'Only the owner can change it.'});
+    expect(
+      [for (final l in await db.query('bulk_order_lines')) l['id']],
+      ['line-1'],
+    );
+  });
+
   test('pull applies all four bulk tables in one page', () async {
     final applier = SyncPullApplier(db);
     final report = await applier.apply(

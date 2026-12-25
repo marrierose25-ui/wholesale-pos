@@ -178,6 +178,75 @@ void main() {
     expect(await shown(), before);
   });
 
+  test('an edit made elsewhere waits until the one made here is answered', () async {
+    Future<int?> stop(String table, Map<String, Object?> row) async =>
+        (await SyncPullApplier(db).apply(
+          SyncPullResult(
+            changes: {
+              table: [
+                {...row, 'customer_id': shop},
+              ],
+            },
+          ),
+        )).orphanStop?.index;
+    await sell('s1');
+    final purchases = SqfliteDirectPurchaseRepository(db);
+    DirectPurchaseLineInput buy(int qty) => DirectPurchaseLineInput(
+      productId: 'rice',
+      quantityMilliunits: qty * 1000,
+      unitCostMinorUnits: 30000,
+    );
+    final p = await purchases.createPurchase(
+      storeId: 'main',
+      paymentMethod: 'CASH',
+      userId: owner,
+      lines: [buy(10)],
+    );
+    await sent();
+    await sales.editSale(
+      const SaleEdit(
+        saleId: 's1',
+        expectedRevision: 0,
+        kind: 'ITEMS',
+        newLines: [
+          SaleEditLine(
+            productId: 'rice',
+            unitIndex: 0,
+            quantityMilliunits: 1000,
+            unitPriceMinorUnits: 50000,
+          ),
+        ],
+        newPayments: SalePaymentSplit(cash: 50000, bank: 0, loan: 0),
+      ),
+      userId: owner,
+    );
+    await purchases.editPurchase(
+      purchaseId: p.id,
+      lines: [buy(7)],
+      expectedEditCount: 0,
+      userId: owner,
+    );
+    final sale = {...(await db.query('sale_revisions')).single, 'id': 'their-1'};
+    final purchase = {
+      ...(await db.query('purchase_revisions')).single,
+      'id': 'their-2',
+      'old_lines_json': <Object>[],
+      'new_lines_json': <Object>[],
+    };
+    expect(await stop('sale_revisions', sale), 0);
+    expect(await stop('purchase_revisions', purchase), 0);
+    await refuse(SyncEntities.saleEdit);
+    await outbox.markQuarantined({
+      for (final e in await outbox.pending())
+        if (e.entityType == SyncEntities.purchaseEdit)
+          e.id: 'changed on another device',
+    });
+    expect(await stop('sale_revisions', sale), isNull);
+    expect(await stop('purchase_revisions', purchase), isNull);
+    expect((await db.query('sale_revisions')).single['id'], 'their-1');
+    expect((await db.query('purchase_revisions')).single['id'], 'their-2');
+  });
+
   test('payments changed here on a sale voided elsewhere', () async {
     await sell('s1');
     await sent();

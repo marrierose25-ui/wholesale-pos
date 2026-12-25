@@ -1683,6 +1683,19 @@ BEGIN
     '''notes'', NULLIF(v_line->>''notes'', ''''),',
     E'''notes'', COALESCE(NULLIF(v_line->>''notes'', ''''), (SELECT si.notes FROM public.sale_items si\n        WHERE si.customer_id = p_customer AND si.id = v_old_id)),');
 
+  -- Goods another waiting sale already took off (or that were counted) are in
+  -- the stock the owner counts. They blocked the count, and two sales could
+  -- block each other for good. The sale is done when its last line is counted,
+  -- whatever another device's request wrote beside it meanwhile.
+  PERFORM pg_temp.change('public.pos_resolve_inventory_conflict(uuid, text, text, bigint, text)',
+    E'AND item.value->>''stock_store_id'' = v_conflict.store_id\n',
+    E'AND item.value->>''stock_store_id'' = v_conflict.store_id\n'
+    '      AND NOT EXISTS (SELECT 1 FROM public.stock_movements m\n'
+    '        WHERE m.customer_id = sm.customer_id AND m.sale_item_id = item.value->>''id''\n'
+    '          AND m.status IN (''APPLIED'', ''REJECTED''))\n');
+  PERFORM pg_temp.change('public.pos_resolve_inventory_conflict(uuid, text, text, bigint, text)',
+    E'\n      AND apply_error LIKE ''INVENTORY_CONFLICT:%''', '');
+
   -- One item of unknown cost emptied the whole list, and the edited sale lost
   -- the cost of all its goods.
   PERFORM pg_temp.change('public.pos_sale_edit_apply_base(uuid, text, jsonb)',
