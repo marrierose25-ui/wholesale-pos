@@ -889,7 +889,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     ''');
     // Round 5 C10 (M5): owed and openOrders come from fakturs, never from
     // Customers credit. owed = Σ faktur balance of non-cancelled orders;
-    // openOrders = fakturs that are neither cancelled nor Finished (M8).
+    // openOrders = fakturs that are neither cancelled nor archived.
     final orders = await list();
     final openByCustomer = <String, int>{};
     for (final o in orders) {

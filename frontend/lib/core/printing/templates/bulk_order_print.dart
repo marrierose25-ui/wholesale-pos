@@ -10,12 +10,16 @@ import '../print_format.dart';
 class BulkOrderPrintLine {
   final String qty;
   final String item;
+
+  /// Paid for but not collected yet; empty when nothing waits.
+  final String left;
   final String unitPrice;
   final String total;
 
   const BulkOrderPrintLine({
     required this.qty,
     required this.item,
+    this.left = '',
     required this.unitPrice,
     required this.total,
   });
@@ -52,11 +56,29 @@ class BulkOrderPrintModel {
     required this.remaining,
   });
 
-  /// Items table: No. | Item | Qty | Unit price | Total. Public for the same
-  /// reason as [totals].
+  /// The ቀሪ እቃ column prints only when some of the goods still wait.
+  bool get showLeft => lines.any((line) => line.left.isNotEmpty);
+
+  List<String> get headers => [
+    'No.',
+    'Item',
+    if (showLeft) 'ቀሪ እቃ',
+    'Qty',
+    'Unit price',
+    'Total',
+  ];
+
+  /// Items table, one cell per header. Public for the same reason as [totals].
   List<List<String>> get rows => [
     for (final (i, line) in lines.indexed)
-      ['${i + 1}', line.item, line.qty, line.unitPrice, line.total],
+      [
+        '${i + 1}',
+        line.item,
+        if (showLeft) line.left,
+        line.qty,
+        line.unitPrice,
+        line.total,
+      ],
   ];
 
   /// Totals block printed under the items table. Kept public so the print
@@ -82,10 +104,12 @@ class BulkOrderPrintModel {
       final qty = line.unitLabel == null
           ? formatQtyMilli(active)
           : '${formatQtyMilli(active)} ${line.unitLabel}';
+      final left = BulkOrderMath.leftForPickup(line, order.takes);
       lines.add(
         BulkOrderPrintLine(
           qty: qty,
           item: line.productNameSnapshot,
+          left: left > 0 ? formatQtyMilli(left) : '',
           unitPrice: MoneyUtils.formatBr(line.unitPriceMinorUnits),
           total: MoneyUtils.formatBr(BulkOrderMath.lineItemsTotal(line)),
         ),
@@ -127,8 +151,10 @@ Future<pw.Document> buildBulkOrderPrint({
     sections: [
       PrintSection(
         table: PrintTableData(
-          headers: const ['No.', 'Item', 'Qty', 'Unit price', 'Total'],
-          rightAligned: const {2, 3, 4},
+          headers: model.headers,
+          rightAligned: {
+            for (var i = 2; i < model.headers.length; i++) i,
+          },
           rows: model.rows,
         ),
       ),

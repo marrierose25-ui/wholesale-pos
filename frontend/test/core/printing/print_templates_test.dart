@@ -123,6 +123,80 @@ void main() {
     expect(await doc.save(), isNotEmpty);
   });
 
+  test('faktur print has a ቀሪ እቃ column only while goods wait', () async {
+    BulkOrderLine line(int no, int qty) => BulkOrderLine(
+      id: 'l$no',
+      orderId: 'bo-1',
+      lineNo: no,
+      productId: 'p-$no',
+      productNameSnapshot: 'sukar',
+      unitLabel: 'kuntal',
+      unitFactorMilliunits: 1000,
+      quantityMilliunits: qty,
+      listPriceMinorUnits: 1800000,
+      unitPriceMinorUnits: 1800000,
+      workersPriceMinorUnits: 0,
+      createdAt: date,
+      updatedAt: date,
+    );
+    BulkOrderTake take(int no, String kind, int qty) => BulkOrderTake(
+      id: 't$no-$kind',
+      orderId: 'bo-1',
+      lineId: 'l$no',
+      kind: kind,
+      quantityMilliunits: qty,
+      createdBy: 'u-1',
+      createdAt: date,
+    );
+    BulkOrderPrintModel model(List<BulkOrderTake> takes) =>
+        BulkOrderPrintModel.fromOrder(
+          BulkOrder(
+            id: 'bo-1',
+            orderNo: 1,
+            customerId: 'c-1',
+            storeId: 's-1',
+            createdBy: 'u-1',
+            createdAt: date,
+            updatedAt: date,
+            customerName: 'aschalew',
+            frontBalance: 2500000,
+            lines: [line(1, 5000), line(2, 2000), line(3, 1000)],
+            takes: takes,
+          ),
+        );
+
+    // 3 of 5 taken and the rest sent on; 1.25 of 2; the last one all given.
+    final waiting = model([
+      take(1, 'TAKE', 3000),
+      take(1, 'LATER', 2000),
+      take(2, 'TAKE', 1250),
+      take(2, 'LATER', 750),
+      take(3, 'TAKE', 1000),
+    ]);
+    expect(waiting.headers, [
+      'No.',
+      'Item',
+      'ቀሪ እቃ',
+      'Qty',
+      'Unit price',
+      'Total',
+    ]);
+    expect(waiting.rows.map((r) => r[2]), ['2', '0.75', '']);
+    expect(waiting.rows.first[3], '5 kuntal');
+    final doc = await buildBulkOrderPrint(
+      model: waiting,
+      header: header,
+      generatedAt: date,
+    );
+    final bytes = await doc.save();
+    expect(bytes, isNotEmpty);
+
+    // Not given yet is not ቀሪ እቃ: nothing was sent there.
+    final open = model([take(1, 'TAKE', 3000)]);
+    expect(open.headers, isNot(contains('ቀሪ እቃ')));
+    expect(open.rows.first, hasLength(5));
+  });
+
   test('faktur print shows Previous balance when an older faktur is owed',
       () {
     BulkOrder order(String id, int no, DateTime at, int qty) => BulkOrder(
