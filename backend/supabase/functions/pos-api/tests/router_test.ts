@@ -1298,7 +1298,12 @@ Deno.test("void_sale with nothing to refund needs no confirmation", async () => 
 
 Deno.test("a page opened by one tick gets every list that page reads", () => {
   const pages: Record<string, string[]> = {
-    dashboard: ["report_summary", "search_sales"],
+    dashboard: [
+      "report_summary",
+      "search_sales",
+      "list_bulk_customers",
+      "list_faktur_cities",
+    ],
     reports: [
       "search_sales",
       "list_direct_purchases",
@@ -1310,6 +1315,7 @@ Deno.test("a page opened by one tick gets every list that page reads", () => {
     warehouse: ["list_bulk_orders", "get_bulk_order", "list_faktur_cities"],
     warehouse_fill: ["list_bulk_orders", "get_bulk_order", "get_customers"],
     bulk_orders: ["list_credit_customers", "list_sellable_stores"],
+    bulk_orders_take: ["list_picklists", "get_picklist_items", "get_customers"],
   };
   for (const [tick, actions] of Object.entries(pages)) {
     for (const action of actions) {

@@ -319,6 +319,7 @@ by any signed-in user (empty feature list), `save_shop_profile` is OWNER_ONLY.
 | `save_product`, `update_product`, `deactivate_product`, `reactivate_product`, `set_store_pos_deduction`, and inventory management actions | `inventory` |
 | `get_shift`, `ensure_shift`, `register_snapshot`, `open_shift`, `close_shift`, `add_cash_movement`, `shift_summary` | `register` |
 | `finance_*` | `finance` |
+| `list_picklists`, `get_picklist_items`, `get_customers` (reads) | also `bulk_orders_take` |
 | `list_picklists`, `get_picklist_items`, `create_picklist`, `update_picklist_items`, `update_picklist_item`, `toggle_picklist_item` | `warehouse`, `warehouse_fill` |
 | `delete_picklist_item`, `delete_picklist`, `get_customers`, `add_customer` | `warehouse`, `warehouse_fill` |
 | `list_waiting_pickups`, `record_pickup`, `pickup_history` | `pickups` |

@@ -177,11 +177,12 @@ goes for the lists of sales (`dashboard`, `reports`) and of cash in and out
 
 | Tick | Also reads |
 | --- | --- |
-| `dashboard` | `report_summary`, `search_sales`, `list_credit_customers`, `list_bulk_orders`, `get_bulk_order`, `list_waiting_pickups` |
+| `dashboard` | `report_summary`, `search_sales`, `list_credit_customers`, `list_bulk_orders`, `get_bulk_order`, `list_bulk_customers`, `list_faktur_cities`, `list_waiting_pickups` |
 | `reports` | `search_sales`, `list_direct_purchases`, `list_purchase_receipts`, `list_inventory`, `list_cash_movements`, `list_waiting_pickups` |
 | `history`, `register_history` | `list_credit_customers`, `list_bulk_orders`, `get_bulk_order` |
 | `purchased` | `list_stores` ("New purchase" shows only with `inventory`) |
 | `bulk_orders`, `bulk_orders_take` | `list_credit_customers`, `list_sellable_stores`, `search_pos_products` |
+| `bulk_orders_take` | `list_picklists`, `get_picklist_items`, `get_customers` (the Warehouse page) |
 | `pickups` | `list_bulk_customers`, `list_faktur_cities`, `list_sellable_stores` |
 | `warehouse`, `warehouse_fill` | `list_bulk_orders`, `get_bulk_order`, `list_bulk_customers`, `list_faktur_cities`, `list_credit_customers`, `list_sellable_stores`, `get_customers` |
 

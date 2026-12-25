@@ -1,5 +1,31 @@
 # Verification History — Wholesale POS
 
+## Busy shop test: random mixes of phones, PCs and web — 2026-12-25
+
+**Change:** `frontend/test/integration/busy_shop_local_test.dart` plays one
+shop on a random number of native devices and web users with bad lines and
+offline time, then compares every table and screen number. The differences it
+found are fixed in the pull applier, the outbox, `pos-api`, `sync` and
+migration `20270124000000_salesman.sql` (**UNAPPLIED** anywhere live). The
+rules are in `docs/CLOUD_SYNC.md` ("One truth on every device"); the page reads
+are in `feature-ownership.md`.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Random mixes | `SEED=<n> bash backend/supabase/tests/two_devices/run.sh` | about 205 played while fixing; last 18 (320 actions each) on the final app code: 0 differences |
+| Two devices and break-in | two-device run plus `break_in.ts` | 4,114 tries, 0 got through |
+| Static analysis | `flutter analyze --fatal-infos` | No issues found |
+| Full Flutter suite | `flutter test`, in parts | **1,756 passed, 1 skipped, 0 failed** |
+| Dart packages | `dart test` in pos_core, pos_contracts | 91 and 1 passed |
+| Dart packages | `dart analyze` | clean, except 17 warnings (unused code) in pos_local_engine |
+| SQL suites | `run_sql_suites.sh` | **37 passed, 0 failed** |
+| Deno | `deno check`, `fmt`, `test` on pos-api and sync | clean, **166 passed, 0 failed** |
+| Real web app | release build in Chromium, workers with a single right | every page opens; the refusals found are fixed |
+
+**Not verified:** a real tablet, a printer, a real Google account for the Drive
+backup, a staging or live server. Android and Windows run the same shared code
+in this test; it does not start the two built apps.
+
 ## Phase 5 — Bulk Orders (F2) — 2026-12-16
 
 **Change:** F2 bulk orders. Local schema v48 adds `bulk_orders`,

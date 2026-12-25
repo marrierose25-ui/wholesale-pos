@@ -192,6 +192,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
     "pickups",
     "warehouse",
     "warehouse_fill",
+    "dashboard",
   ],
   list_faktur_cities: [
     "bulk_orders",
@@ -199,6 +200,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
     "pickups",
     "warehouse",
     "warehouse_fill",
+    "dashboard",
   ],
   // F3 shop profile: readable by any signed-in user (printed on documents);
   // an empty feature list means "no feature tick needed". Saving is OWNER_ONLY.
@@ -244,8 +246,8 @@ const ACTION_FEATURES: Record<string, string[]> = {
   // creating lists and customers; `warehouse_fill` is the picker reading the
   // queue and ticking items off. Both may read the queue and toggle taken
   // quantities, but only `warehouse` may create.
-  list_picklists: ["warehouse", "warehouse_fill"],
-  get_picklist_items: ["warehouse", "warehouse_fill"],
+  list_picklists: ["warehouse", "warehouse_fill", "bulk_orders_take"],
+  get_picklist_items: ["warehouse", "warehouse_fill", "bulk_orders_take"],
   create_picklist: ["warehouse"],
   update_picklist_items: ["warehouse"],
   // Correcting or removing a line is a warehouse-floor action: both ticks may
@@ -254,7 +256,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   update_picklist_item: ["warehouse", "warehouse_fill"],
   delete_picklist_item: ["warehouse", "warehouse_fill"],
   delete_picklist: ["warehouse", "warehouse_fill"],
-  get_customers: ["warehouse", "warehouse_fill"],
+  get_customers: ["warehouse", "warehouse_fill", "bulk_orders_take"],
   add_customer: ["warehouse"],
   toggle_picklist_item: ["warehouse", "warehouse_fill"],
   // History. search_sales is also needed by the Register History day drill-down

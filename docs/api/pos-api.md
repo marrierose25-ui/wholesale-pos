@@ -232,9 +232,9 @@ Backed by `pos_get_shop_profile` / `pos_save_shop_profile` and the
 | `delete_picklist_item` | POST | WAREHOUSE / WAREHOUSE_FILL | Remove a line |
 | `delete_picklist` | POST | WAREHOUSE / WAREHOUSE_FILL | Cancel entire picklist |
 | `toggle_picklist_item` | POST | WAREHOUSE / WAREHOUSE_FILL | Toggle received state |
-| `list_picklists` | POST | WAREHOUSE / WAREHOUSE_FILL | Paginated, filterable |
-| `get_picklist_items` | POST | WAREHOUSE / WAREHOUSE_FILL | Detail + items |
-| `get_customers` | POST | WAREHOUSE | Supplier/customer directory |
+| `list_picklists` | POST | WAREHOUSE / WAREHOUSE_FILL / BULK_ORDERS_TAKE | Paginated, filterable |
+| `get_picklist_items` | POST | WAREHOUSE / WAREHOUSE_FILL / BULK_ORDERS_TAKE | Detail + items |
+| `get_customers` | POST | WAREHOUSE / WAREHOUSE_FILL / BULK_ORDERS_TAKE | Supplier/customer directory |
 | `add_customer` | POST | WAREHOUSE | Add contact |
 
 `delete_picklist`, `delete_picklist_item` and a changed quantity in
