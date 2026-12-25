@@ -573,6 +573,10 @@ class ReportsScreenState extends State<ReportsScreen> {
     var fakturTotal = 0;
     for (final row in fakturs) {
       fakturTotal += row.itemsTotalMinorUnits;
+      final tender = BulkOrderMath.itemsTender(row.order);
+      cashTotal += tender.cash;
+      bankTotal += tender.bank;
+      loanTotal += tender.loan;
       byDay.add((
         row.order.checkedAt ?? row.order.createdAt,
         row.itemsTotalMinorUnits,
@@ -721,7 +725,6 @@ class ReportsScreenState extends State<ReportsScreen> {
           cash: cashTotal,
           bank: bankTotal,
           credit: loanTotal,
-          fakturs: fakturTotal,
         ),
         const SizedBox(height: 12),
         KitCard(
@@ -1899,10 +1902,8 @@ class _PaymentBarCard extends StatelessWidget {
   final int cash;
   final int bank;
   final int credit;
-  final int fakturs;
 
   const _PaymentBarCard({
-    required this.fakturs,
     required this.cash,
     required this.bank,
     required this.credit,
@@ -1972,17 +1973,6 @@ class _PaymentBarCard extends StatelessWidget {
               legend('Loan', credit, AppDesign.amountAmber),
             ],
           ),
-          if (fakturs != 0) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Without fakturs (${formatMoney(fakturs)}); see the Faktur tab.',
-              style: TextStyle(
-                color: AppDesign.textMuted,
-                fontSize: 12,
-                fontFamily: AppDesign.fontBody,
-              ),
-            ),
-          ],
         ],
       ),
     );

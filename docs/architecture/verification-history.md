@@ -1975,3 +1975,13 @@ Schema and sync unchanged; `get_workers_pay` returns the faktur's customer.
   46 passed, 0 failed; analyze 0 issues
 
 Not checked: paper print, real phones, a live or staging server.
+
+## Fakturs in the cash, bank and loan split (2026-12-25)
+
+The monthly report and Reports > Sales counted fakturs in Revenue but left them
+out of Cash / Bank / Loan. `BulkOrderMath.itemsTender` now splits the goods of
+a faktur by how they are paid so far, and the three lines add up to Revenue.
+
+- `flutter analyze --fatal-infos`: 0 issues; `dart test` in `pos_core`: 91 passed
+- `flutter test` on `features/reports` and `core/printing`: 26 passed, 0 failed
+  (the whole suite runs in CI)

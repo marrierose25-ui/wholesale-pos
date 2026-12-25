@@ -96,7 +96,8 @@ Future<MonthlyReportModel> loadMonthlyReport({
     }
   }
 
-  // Completed sales in the month, for the cash / bank / credit split.
+  // Completed sales in the month, for the cash / bank / credit split; fakturs
+  // join it below.
   var cashMinor = 0;
   var bankMinor = 0;
   var creditMinor = 0;
@@ -260,6 +261,10 @@ Future<MonthlyReportModel> loadMonthlyReport({
       bulkItemsTotal = report.itemsTotalMinorUnits;
       bulkWorkersPaid = report.workersPaidMinorUnits;
       for (final row in report.rows) {
+        final tender = BulkOrderMath.itemsTender(row.order);
+        cashMinor += tender.cash;
+        bankMinor += tender.bank;
+        creditMinor += tender.loan;
         bulkRows.add(
           MonthlyBulkOrderRow(
             number: row.order.numberLabel,

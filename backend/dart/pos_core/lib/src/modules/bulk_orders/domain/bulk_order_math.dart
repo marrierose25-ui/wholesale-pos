@@ -157,6 +157,22 @@ abstract final class BulkOrderMath {
     );
   }
 
+  /// How the goods of a faktur (its revenue) are paid so far; [loan] is what
+  /// is still owed for them. The three add up to the items total. Money beyond
+  /// the goods (workers' price, front balance) leaves cash and bank in
+  /// proportion.
+  static ({int cash, int bank, int loan}) itemsTender(BulkOrder order) {
+    final t = totals(order);
+    var bank = 0;
+    for (final p in order.payments) {
+      if (!p.isCash) bank += (p.isPayment ? 1 : -1) * p.amountMinorUnits;
+    }
+    if (t.paid > t.itemsPaid) {
+      bank = CostMath.scaleByRatio(bank, t.itemsPaid, t.paid);
+    }
+    return (cash: t.itemsPaid - bank, bank: bank, loan: t.itemsBalance);
+  }
+
   /// Splits a payment [amount] across the two buckets: items first, then
   /// workers. Refuses when the remainder exceeds the workers' balance.
   static ({int itemsPart, int workersPart}) allocate(

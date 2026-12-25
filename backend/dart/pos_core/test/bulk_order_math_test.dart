@@ -256,4 +256,61 @@ void main() {
     expect(BulkOrderMath.lineCost(l), 12000);
     expect(BulkOrderMath.lineCost(line()), isNull);
   });
+
+  test('itemsTender splits the goods into cash, bank and still owed', () {
+    final at = DateTime.utc(2026, 12, 25);
+    // Goods 1000, workers 100.
+    BulkOrder faktur(List<(String kind, String method, int amount)> payments) =>
+        BulkOrder(
+          id: 'F',
+          customerId: 'C',
+          storeId: 'S',
+          createdBy: 'o',
+          createdAt: at,
+          updatedAt: at,
+          lines: [
+            BulkOrderLine(
+              id: 'L',
+              orderId: 'F',
+              lineNo: 1,
+              productId: 'P',
+              productNameSnapshot: 'sugar',
+              quantityMilliunits: 1000,
+              listPriceMinorUnits: 1000,
+              unitPriceMinorUnits: 1000,
+              workersPriceMinorUnits: 100,
+              createdAt: at,
+              updatedAt: at,
+            ),
+          ],
+          payments: [
+            for (final (i, (kind, method, amount)) in payments.indexed)
+              BulkOrderPayment(
+                id: '$i',
+                orderId: 'F',
+                kind: kind,
+                method: method,
+                amountMinorUnits: amount,
+                itemsPartMinorUnits: amount,
+                workersPartMinorUnits: 0,
+                createdBy: 'o',
+                createdAt: at,
+              ),
+          ],
+        );
+    expect(BulkOrderMath.itemsTender(faktur([])), (cash: 0, bank: 0, loan: 1000));
+    expect(
+      BulkOrderMath.itemsTender(
+        faktur([('PAYMENT', 'CASH', 300), ('PAYMENT', 'BANK', 400), ('REFUND', 'CASH', 100)]),
+      ),
+      (cash: 200, bank: 400, loan: 400),
+    );
+    // Fully paid: the workers' 100 is not part of the goods.
+    expect(
+      BulkOrderMath.itemsTender(
+        faktur([('PAYMENT', 'CASH', 550), ('PAYMENT', 'BANK', 550)]),
+      ),
+      (cash: 500, bank: 500, loan: 0),
+    );
+  });
 }

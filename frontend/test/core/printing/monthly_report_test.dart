@@ -208,6 +208,15 @@ void main() {
       userId: 'u-owner',
     );
 
+    // 100 cash and 200 bank of the 500 for the goods; 200 still owed.
+    await bulk.payFaktur(
+      orderId: 'bo-1',
+      cashMinor: 10000,
+      bankMinor: 20000,
+      full: false,
+      userId: 'u-owner',
+    );
+
     final reporting = SqfliteReportingRepository(db);
     final model = await loadMonthlyReport(
       month: monthStart,
@@ -235,8 +244,16 @@ void main() {
     expect(model.summary.netProfitMinor, summary.netProfitMinor);
     expect(model.summary.marginBasisPoints, summary.marginBasisPoints);
 
-    expect(model.summary.cashMinor, 20000);
-    expect(model.summary.creditMinor, 10000);
+    // Sales and fakturs together, and nothing left out of the split.
+    expect(model.summary.cashMinor, 20000 + 10000);
+    expect(model.summary.bankMinor, 20000);
+    expect(model.summary.creditMinor, 10000 + 20000);
+    expect(
+      model.summary.cashMinor +
+          model.summary.bankMinor +
+          model.summary.creditMinor,
+      model.summary.revenueMinor,
+    );
     expect(model.summary.purchasesTotalMinorUnits, 20000);
     expect(model.summary.bulkOrdersCount, 1);
     expect(model.summary.bulkOrdersItemsTotalMinorUnits, 50000);
