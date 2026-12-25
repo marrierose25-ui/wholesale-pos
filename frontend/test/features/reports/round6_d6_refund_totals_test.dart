@@ -263,4 +263,72 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('a faktur counts in Reports > Sales as on the Dashboard', (
+    tester,
+  ) async {
+    final bulk = SqfliteBulkOrderRepository(db);
+    await tester.runAsync(() async {
+      await seedSale('CASH');
+      final now = DateTime.now();
+      final city = await bulk.saveCity(name: 'Jigjiga', userId: owner.id);
+      await bulk.addBulkCustomer('cust-1', cityId: city.id, userId: owner.id);
+      await bulk.save(
+        userId: owner.id,
+        order: BulkOrder(
+          id: 'faktur-1',
+          customerId: 'cust-1',
+          storeId: 'store-1',
+          createdBy: owner.id,
+          createdAt: now,
+          updatedAt: now,
+          lines: [
+            BulkOrderLine(
+              id: 'line-1',
+              orderId: 'faktur-1',
+              lineNo: 1,
+              productId: 'prod-1',
+              productNameSnapshot: 'Sugar 1kg',
+              unitFactorMilliunits: 1000,
+              quantityMilliunits: 5000,
+              listPriceMinorUnits: 10000,
+              unitPriceMinorUnits: 10000,
+              workersPriceMinorUnits: 100,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          ],
+        ),
+      );
+      final day = DateRange(
+        start: DateTime(now.year, now.month, now.day),
+        end: DateTime(now.year, now.month, now.day + 1),
+      );
+      final stats = await reporting.getDashboardStats(
+        userId: owner.id,
+        period: day,
+      );
+      expect(stats['revenue'], 70000);
+      expect(stats['sales_count'], 2);
+    });
+
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReportsScreen(
+          saleRepository: sales,
+          reporting: reporting,
+          bulkOrders: bulk,
+          currentUser: owner,
+        ),
+      ),
+    );
+    await settle(tester);
+    expect(find.text('700'), findsWidgets);
+    expect(find.text('350'), findsOneWidget); // average of the two
+    expect(find.textContaining('Without fakturs (500)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -1910,7 +1910,7 @@ Schema v54, server `20270124000000_salesman.sql` (not applied anywhere live).
 
 - `flutter analyze --fatal-infos`: 0 issues
 - `flutter test` (without `sync_matrix_live_test.dart`, TZ Africa/Nairobi, in
-  parts): 1,714 passed, 1 skipped, 0 failed
+  parts): 1,715 passed, 1 skipped, 0 failed
 - Sync, repository, utility and round 6 number tests again with TZ UTC: 602 passed
 - `dart test`: `pos_core` 90 passed, `pos_contracts` 1 passed
 - `run_sql_suites.sh` (local PostgreSQL 17): 37 passed, 0 failed
@@ -1921,3 +1921,9 @@ Schema v54, server `20270124000000_salesman.sql` (not applied anywhere live).
 
 Not checked: real phones, paper print, Windows and Android builds, a live or
 staging server.
+
+Looking at the rendered pages also showed two totals that disagreed, both fixed:
+Reports > Sales (and its slow movers and Sales by day) left fakturs out while
+its Profit counted them, and the register day's "Money in" / "Money out" left
+out faktur cash and workers' pay. After that fix the reports, register and
+screen matrix tests were run again (306 passed), not the whole suite.

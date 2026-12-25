@@ -511,8 +511,8 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
   @override
   Widget build(BuildContext context) {
     final d = widget.day;
-    final moneyIn = d.cashSales + d.creditRepaymentsCash + d.creditsIn;
-    final moneyOut = d.debitsOut + d.cashRefunds;
+    final moneyIn = d.sumIn;
+    final moneyOut = d.sumOut;
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(

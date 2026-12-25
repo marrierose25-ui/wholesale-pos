@@ -328,6 +328,46 @@ class ReportsScreenState extends State<ReportsScreen> {
     }
   }
 
+  /// Fakturs of the period that still sell something: they count in one total
+  /// with the sales, as on the Dashboard.
+  Future<List<BulkOrderReportRow>> _fakturs(DateRange range) async {
+    final bulkOrders = widget.bulkOrders;
+    if (bulkOrders == null) return const [];
+    try {
+      final report = await bulkOrders.report(from: range.start, to: range.end);
+      return [
+        for (final row in report.rows)
+          if (_soldLines(row).isNotEmpty) row,
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Iterable<BulkOrderLine> _soldLines(BulkOrderReportRow row) =>
+      row.order.lines.where(
+        (l) => l.deletedAt == null && BulkOrderMath.activeQty(l) > 0,
+      );
+
+  static void _addFakturItems(
+    Map<String, _ProductAgg> byProduct,
+    List<BulkOrderReportRow> fakturs,
+  ) {
+    for (final row in fakturs) {
+      for (final line in _soldLines(row)) {
+        final agg = byProduct.putIfAbsent(
+          line.productId,
+          () => _ProductAgg(line.productId, line.productNameSnapshot),
+        );
+        agg.qty += BulkOrderMath.smallestQtyMilli(
+          line,
+          BulkOrderMath.activeQty(line),
+        );
+        agg.amount += BulkOrderMath.lineItemsTotal(line);
+      }
+    }
+  }
+
   /// Sums one tender method across a sale (payments rows, else the header).
   static int _tender(Sale sale, String method) {
     if (sale.payments.isNotEmpty) {
@@ -370,6 +410,7 @@ class ReportsScreenState extends State<ReportsScreen> {
         agg.amount += item.lineTotalMinorUnits - item.refundMinorUnits;
       }
     }
+    _addFakturItems(byProduct, await _fakturs(range));
     return byProduct;
   }
 
@@ -512,10 +553,28 @@ class ReportsScreenState extends State<ReportsScreen> {
         agg.amount += item.lineTotalMinorUnits - item.refundMinorUnits;
       }
     }
-    final prevTotal = prevSales.fold<int>(
-      0,
-      (s, x) => s + x.revenueAfterRefundsMinorUnits,
-    );
+    final fakturs = await _fakturs(range);
+    final prevFakturs = await _fakturs(_previousRange(range));
+    _addFakturItems(byProduct, fakturs);
+    var fakturTotal = 0;
+    for (final row in fakturs) {
+      fakturTotal += row.itemsTotalMinorUnits;
+      byDay.add((
+        row.order.checkedAt ?? row.order.createdAt,
+        row.itemsTotalMinorUnits,
+      ));
+      final customer = (row.order.customerName ?? '').trim();
+      if (customer.isNotEmpty) {
+        customerTotals[customer] =
+            (customerTotals[customer] ?? 0) + row.itemsTotalMinorUnits;
+      }
+    }
+    totalAmount += fakturTotal;
+    final count = sales.length + fakturs.length;
+    final prevCount = prevSales.length + prevFakturs.length;
+    final prevTotal =
+        prevSales.fold<int>(0, (s, x) => s + x.revenueAfterRefundsMinorUnits) +
+        prevFakturs.fold<int>(0, (s, x) => s + x.itemsTotalMinorUnits);
 
     String topCustomer = '—';
     var topTotal = -1;
@@ -599,8 +658,8 @@ class ReportsScreenState extends State<ReportsScreen> {
         ),
     ];
 
-    final avg = sales.isEmpty ? 0 : totalAmount ~/ sales.length;
-    final prevAvg = prevSales.isEmpty ? 0 : prevTotal ~/ prevSales.length;
+    final avg = count == 0 ? 0 : totalAmount ~/ count;
+    final prevAvg = prevCount == 0 ? 0 : prevTotal ~/ prevCount;
 
     return _TabData(
       kpis: [
@@ -608,14 +667,14 @@ class ReportsScreenState extends State<ReportsScreen> {
           'R',
           'Revenue',
           formatMoney(totalAmount),
-          caption: _change(totalAmount, prevTotal) ?? plural(sales.length, 'sale'),
+          caption: _change(totalAmount, prevTotal) ?? plural(count, 'sale'),
           tone: StatusTone.green,
         ),
         _KpiSpec(
           'S',
           'Sales count',
-          '${sales.length}',
-          caption: _change(sales.length, prevSales.length),
+          '$count',
+          caption: _change(count, prevCount),
           tone: StatusTone.blue,
         ),
         _KpiSpec(
@@ -644,7 +703,12 @@ class ReportsScreenState extends State<ReportsScreen> {
       ],
       rankedEmpty: 'No sales in this period',
       extra: [
-        _PaymentBarCard(cash: cashTotal, bank: bankTotal, credit: loanTotal),
+        _PaymentBarCard(
+          cash: cashTotal,
+          bank: bankTotal,
+          credit: loanTotal,
+          fakturs: fakturTotal,
+        ),
         const SizedBox(height: 12),
         KitCard(
           child: Column(
@@ -845,6 +909,11 @@ class ReportsScreenState extends State<ReportsScreen> {
       bars: _barsByDay([
         for (final sale in sales)
           (sale.createdAt, sale.revenueAfterRefundsMinorUnits),
+        for (final row in await _fakturs(range))
+          (
+            row.order.checkedAt ?? row.order.createdAt,
+            row.itemsTotalMinorUnits,
+          ),
       ]),
       rankedTitle: canCosts ? 'Stock value by store' : 'Units on hand by item',
       ranked: canCosts
@@ -1816,8 +1885,10 @@ class _PaymentBarCard extends StatelessWidget {
   final int cash;
   final int bank;
   final int credit;
+  final int fakturs;
 
   const _PaymentBarCard({
+    required this.fakturs,
     required this.cash,
     required this.bank,
     required this.credit,
@@ -1887,6 +1958,17 @@ class _PaymentBarCard extends StatelessWidget {
               legend('Loan', credit, AppDesign.amountAmber),
             ],
           ),
+          if (fakturs != 0) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Without fakturs (${formatMoney(fakturs)}); see the Faktur tab.',
+              style: TextStyle(
+                color: AppDesign.textMuted,
+                fontSize: 12,
+                fontFamily: AppDesign.fontBody,
+              ),
+            ),
+          ],
         ],
       ),
     );
