@@ -5,9 +5,13 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
+import 'package:pos_core/register.dart' show workersPayByPerson, workersPayTotal;
 
 import '../../core/feedback/feedback.dart';
 import '../../core/history/history.dart';
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/templates/workers_pay_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
@@ -649,8 +653,9 @@ class CashMovementHistorySource implements HistorySource {
 
 /// Round 4 H2: the workers' pay dialog behind the Register "Workers' pay"
 /// pill. Summarizes what the workers earned since the last moment the
-/// running balance was 0, lists the entries in that window and lets the
-/// owner pay all or part from the register.
+/// running balance was 0 and lets the owner pay all or part from the
+/// register. Purchase opens its items; Faktur opens the customers, and a
+/// customer opens what was loaded for them.
 Future<bool> showWorkersPayDialog(
   BuildContext context, {
   required bool isOwner,
@@ -781,23 +786,94 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
     });
   }
 
+  Widget _openRow(String label, int total, VoidCallback onTap) => InkWell(
+    onTap: onTap,
+    child: Container(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppDesign.hairline)),
+      ),
+      child: Row(
+        children: [
+          Expanded(child: SummaryRow(label, signed(total), bold: true)),
+          const SizedBox(width: 6),
+          Icon(
+            CupertinoIcons.chevron_right,
+            size: 16,
+            color: AppDesign.textMuted,
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _print(WorkersPayPrintModel model) => PrintActions(
+    buildDocument: () async =>
+        buildWorkersPayPrint(model: model, header: await loadPrintHeader()),
+    fileName: printFileName('WorkersPay', model.person ?? ''),
+  );
+
+  /// One level deeper: its own sheet, so Back returns to the one under it.
+  Future<void> _open(
+    String title,
+    int total,
+    Widget list,
+    WorkersPayPrintModel print,
+  ) => showDialog<void>(
+    context: context,
+    builder: (context) => KitDialog(
+      title: title,
+      maxWidth: 760,
+      badge: _print(print),
+      body: [
+        list,
+        const SizedBox(height: 10),
+        SummaryRow('Total', signed(total), bold: true),
+      ],
+      actions: [
+        BusyButton(
+          label: 'Back',
+          style: BusyButtonStyle.outline,
+          onPressed: () async => Navigator.of(context).pop(),
+        ),
+      ],
+    ),
+  );
+
+  void _openFakturs(List<WorkersPayEntry> fakturs) => _open(
+    'Faktur',
+    workersPayTotal(fakturs),
+    fakturs.isEmpty
+        ? _workersTable(fakturs)
+        : Column(
+            children: [
+              for (final p in workersPayByPerson(fakturs))
+                _openRow(
+                  p.name,
+                  p.total,
+                  () => _open(
+                    p.name,
+                    p.total,
+                    _workersTable(p.entries),
+                    WorkersPayPrintModel(fakturs: p.entries, person: p.name),
+                  ),
+                ),
+            ],
+          ),
+    WorkersPayPrintModel(fakturs: fakturs),
+  );
+
   @override
   Widget build(BuildContext context) {
-    final window = widget.entries;
-    var purchases = 0;
-    var bulk = 0;
-    var paid = 0;
-    for (final e in window) {
-      switch (e.kind) {
-        case 'PURCHASE':
-        case 'PURCHASE_EDIT':
-          purchases += e.amountMinorUnits;
-        case 'BULK_LOAD':
-        case 'BULK_RETURN':
-          bulk += e.amountMinorUnits;
-        default:
-          paid += e.amountMinorUnits;
-      }
+    final purchases = <WorkersPayEntry>[];
+    final fakturs = <WorkersPayEntry>[];
+    final paid = <WorkersPayEntry>[];
+    for (final e in widget.entries) {
+      (switch (e.kind) {
+        'PURCHASE' || 'PURCHASE_EDIT' => purchases,
+        'BULK_LOAD' || 'BULK_RETURN' => fakturs,
+        _ => paid,
+      }).add(e);
     }
     final value = MoneyUtils.stringToMinorUnits(amount.text.trim());
     final payable = widget.isOwner &&
@@ -807,14 +883,44 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
     return KitDialog(
       title: "Workers' pay",
       maxWidth: 760,
+      badge: _print(
+        WorkersPayPrintModel(
+          purchases: purchases,
+          fakturs: fakturs,
+          paid: paid,
+          toPay: widget.balance,
+        ),
+      ),
       actions: const [],
       body: [
-        SummaryRow('Unloading purchases', signed(purchases)),
-        SummaryRow('Loading fakturs', signed(bulk)),
-        SummaryRow('Already paid', signed(paid)),
+        _openRow(
+          'Purchase',
+          workersPayTotal(purchases),
+          () => _open(
+            'Purchase',
+            workersPayTotal(purchases),
+            _workersTable(purchases),
+            WorkersPayPrintModel(purchases: purchases),
+          ),
+        ),
+        _openRow(
+          'Faktur',
+          workersPayTotal(fakturs),
+          () => _openFakturs(fakturs),
+        ),
+        if (paid.isNotEmpty)
+          _openRow(
+            'Already paid',
+            workersPayTotal(paid),
+            () => _open(
+              'Already paid',
+              workersPayTotal(paid),
+              _workersTable(paid),
+              WorkersPayPrintModel(paid: paid),
+            ),
+          ),
+        const SizedBox(height: 8),
         SummaryRow('To pay', formatMoney(widget.balance), bold: true),
-        const SizedBox(height: 10),
-        _workersTable(window),
         if (widget.isOwner && widget.balance > 0) ...[
           const SizedBox(height: 12),
           Row(

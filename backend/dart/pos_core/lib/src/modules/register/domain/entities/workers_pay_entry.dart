@@ -29,6 +29,10 @@ class WorkersPayEntry {
   final int? rateMinorUnits;
   final String? description;
 
+  /// Faktur rows only: whose goods the workers loaded.
+  final String? customerId;
+  final String? customerName;
+
   const WorkersPayEntry({
     required this.id,
     required this.kind,
@@ -43,6 +47,8 @@ class WorkersPayEntry {
     this.unit,
     this.rateMinorUnits,
     this.description,
+    this.customerId,
+    this.customerName,
   });
 
   /// Earned rows are positive (PURCHASE, PURCHASE_EDIT, BULK_LOAD);
@@ -69,6 +75,8 @@ class WorkersPayEntry {
     String? unit,
     int? rate,
     String? description,
+    String? customerId,
+    String? customerName,
   }) => WorkersPayEntry(
     id: '$id:$suffix',
     kind: kind,
@@ -83,6 +91,8 @@ class WorkersPayEntry {
     unit: unit,
     rateMinorUnits: rate,
     description: description,
+    customerId: customerId,
+    customerName: customerName,
   );
 
   Map<String, dynamic> toMap() => {

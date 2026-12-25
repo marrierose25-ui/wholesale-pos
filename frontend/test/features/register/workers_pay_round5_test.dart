@@ -148,6 +148,9 @@ void main() {
       userId: 'owner',
     );
     expect(await workersPay.balance(), 1500);
+    final load = (await workersPay.entries()).single;
+    expect(load.customerId, 'cust-1');
+    expect(load.customerName, 'Abebe');
 
     await expectLater(
       workersPay.payWorkers(amountMinor: 1500, userId: 'cashier'),

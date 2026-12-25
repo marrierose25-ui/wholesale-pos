@@ -7,6 +7,7 @@ import 'package:wholesale_pos_app/core/printing/templates/bulk_order_print.dart'
 import 'package:wholesale_pos_app/core/printing/templates/pickup_slip_print.dart';
 import 'package:wholesale_pos_app/core/printing/templates/purchase_print.dart';
 import 'package:wholesale_pos_app/core/printing/templates/sale_receipt_print.dart';
+import 'package:wholesale_pos_app/core/printing/templates/workers_pay_print.dart';
 import 'package:wholesale_pos_app/core/printing/templates/monthly_report_print.dart';
 
 const _amharicShop = 'አበበ ሼጎ';
@@ -20,6 +21,51 @@ void main() {
     name: _amharicShop,
     footerNote: 'እናመሰግናለን',
   );
+
+  test("workers' pay print lists items, customers and the total to pay", () async {
+    WorkersPayEntry entry(String kind, int amount, {String? customer}) =>
+        WorkersPayEntry(
+          id: '$kind$customer$amount',
+          kind: kind,
+          amountMinorUnits: amount,
+          createdBy: 'o',
+          createdAt: DateTime(2026, 12, 25, 9),
+          item: 'ስኳር',
+          quantityMilliunits: 2500,
+          unit: 'kuntal',
+          rateMinorUnits: 3000,
+          description: 'F-00001',
+          customerId: customer,
+          customerName: customer,
+        );
+    final fakturs = [
+      entry('BULK_LOAD', 7500, customer: 'አይመን'),
+      entry('BULK_RETURN', -3000, customer: 'አይመን'),
+      entry('BULK_LOAD', 6000, customer: 'Kedir'),
+    ];
+    final all = WorkersPayPrintModel(
+      purchases: [entry('PURCHASE', 7500)],
+      fakturs: fakturs,
+      paid: [entry('PAYOUT', -5000)],
+      toPay: 13000,
+    );
+    final tables = [for (final s in all.sections) s.table];
+    expect(tables[0]!.rows.single.sublist(2), ['ስኳር', '2.5 kuntal', '30 Br', '75 Br']);
+    expect(tables[1]!.rows, [['አይመን', '45 Br'], ['Kedir', '60 Br']]);
+    expect(tables[1]!.totalsRow, ['Total', '105 Br']);
+    expect(tables[2]!.totalsRow, ['Total', '-50 Br']);
+    expect(all.sections.last.totals!.single.value, '130 Br');
+    final person = WorkersPayPrintModel(
+      fakturs: fakturs.take(2).toList(),
+      person: 'አይመን',
+    );
+    expect(person.sections.single.table!.rows, hasLength(2));
+    expect(person.sections.single.table!.totalsRow!.last, '45 Br');
+    for (final model in [all, person]) {
+      final doc = await buildWorkersPayPrint(model: model);
+      expect(await doc.save(), isNotEmpty);
+    }
+  });
 
   test('bulk order print builds with Amharic names and 120 rows (3+ pages)',
       () async {

@@ -78,15 +78,39 @@ List<WorkersPayEntry> workersPayRows(
         quantity: number(take['quantity_milliunits']),
         unit: take['unit_label'] as String?,
         rate: number(take['workers_price_minor_units']),
+        customerId: take['buyer_id'] as String?,
+        customerName: take['buyer_name'] as String?,
         description: "${take['order_no'] == null ? 'Faktur' : 'F-${take['order_no'].toString().padLeft(5, '0')}'}${e.kind == 'BULK_RETURN' ? ' return' : ''}"));
     } else {
       result.add(e.displayRow(suffix: 'entry', amount: e.amountMinorUnits,
         description: e.kind.startsWith('PAYOUT') ? 'Paid'
             : e.id.startsWith('wp:pvoid:') ? 'Purchase void ${_purchaseRef(e.sourceId!)}'
+            : e.kind.startsWith('BULK_') ? 'Faktur'
             : e.kind == 'PURCHASE_EDIT' ? 'Purchase edit' : 'Purchase'));
     }
   }
   return result;
+}
+
+int workersPayTotal(List<WorkersPayEntry> entries) =>
+    entries.fold(0, (sum, e) => sum + e.amountMinorUnits);
+
+typedef WorkersPayPerson = ({String name, int total, List<WorkersPayEntry> entries});
+
+/// Faktur rows per customer, by id: two customers can share a name.
+List<WorkersPayPerson> workersPayByPerson(List<WorkersPayEntry> fakturs) {
+  final people = <String?, List<WorkersPayEntry>>{};
+  for (final e in fakturs) {
+    (people[e.customerId] ??= []).add(e);
+  }
+  return [
+    for (final entries in people.values)
+      (
+        name: entries.first.customerName ?? 'No name',
+        total: workersPayTotal(entries),
+        entries: entries,
+      ),
+  ];
 }
 
 String _purchaseRef(String id) =>

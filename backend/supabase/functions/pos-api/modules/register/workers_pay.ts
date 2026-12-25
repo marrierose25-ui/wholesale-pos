@@ -89,17 +89,34 @@ export async function getWorkersPay(db: any, ctx: Ctx, body: any) {
       db,
       ctx,
       "bulk_order_takes",
-      "id,order_id,quantity_milliunits,bulk_order_lines(product_name_snapshot,unit_label,workers_price_minor_units),bulk_orders(order_no)",
+      "id,order_id,quantity_milliunits,bulk_order_lines(product_name_snapshot,unit_label,workers_price_minor_units),bulk_orders(order_no,pos_customer_id)",
       "id",
       ids(["BULK_LOAD", "BULK_RETURN"]),
       "id",
     ),
   ]);
+  const buyers = await byIds(
+    db,
+    ctx,
+    "pos_customers",
+    "id,name",
+    "id",
+    [
+      ...new Set<string>(
+        takeRows.map((t: any) => t.bulk_orders?.pos_customer_id)
+          .filter(Boolean),
+      ),
+    ],
+    "id",
+  );
+  const buyerNames = new Map(buyers.map((b: any) => [b.id, b.name]));
   const takes = takeRows.map((t: any) => ({
     id: t.id,
     quantity_milliunits: t.quantity_milliunits,
     ...t.bulk_order_lines,
     order_no: t.bulk_orders?.order_no,
+    buyer_id: t.bulk_orders?.pos_customer_id,
+    buyer_name: buyerNames.get(t.bulk_orders?.pos_customer_id),
   }));
   return json({
     ok: true,

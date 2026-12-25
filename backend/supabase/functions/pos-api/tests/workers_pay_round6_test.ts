@@ -9,6 +9,14 @@ Deno.test("workers pay pages entries and limits source reads to their ids", asyn
     customer_id: "shop",
     created_at: "2026-01-01",
   }));
+  entries.push({
+    id: "load",
+    kind: "BULK_LOAD",
+    source_id: "t1",
+    amount_minor_units: 50,
+    customer_id: "shop",
+    created_at: "2026-01-02",
+  });
   const lines = entries.map((e, i) => ({
     id: `l${i}`,
     purchase_id: e.source_id,
@@ -18,7 +26,16 @@ Deno.test("workers pay pages entries and limits source reads to their ids", asyn
     workers_pay_entries: entries,
     direct_purchase_lines: lines,
     purchase_revisions: [],
-    bulk_order_takes: [],
+    bulk_order_takes: [{
+      id: "t1",
+      customer_id: "shop",
+      bulk_order_lines: { product_name_snapshot: "sugar" },
+      bulk_orders: { order_no: 1, pos_customer_id: "c1" },
+    }],
+    pos_customers: [
+      { id: "c1", name: "Other shop", customer_id: "other" },
+      { id: "c1", name: "Aymen", customer_id: "shop" },
+    ],
   };
   const db = {
     from(table: string) {
@@ -52,7 +69,9 @@ Deno.test("workers pay pages entries and limits source reads to their ids", asyn
   const response = await getWorkersPay(db, { customerId: "shop" } as any, {});
   const result = await response.json();
   if (
-    result.balance !== 120000 || result.entries.length !== 1200 ||
-    result.purchase_lines.length !== 1200
+    result.balance !== 120050 || result.entries.length !== 1201 ||
+    result.purchase_lines.length !== 1200 ||
+    result.takes[0].buyer_id !== "c1" ||
+    result.takes[0].buyer_name !== "Aymen"
   ) throw Error("Incomplete ledger");
 });

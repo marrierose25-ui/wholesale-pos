@@ -1959,3 +1959,15 @@ product photos and stock setting always failed on the server.
 
 Not checked: real phones, paper print, Windows and Android builds, a live or
 staging server, the web app in a real browser.
+
+## Workers' pay window: Purchase, Faktur, print (2026-12-25)
+
+Schema and sync unchanged; `get_workers_pay` returns the faktur's customer.
+
+- `flutter analyze --fatal-infos`: 0 issues
+- `flutter test` on `features/register`, `core/printing`, `core/workers_pay`,
+  `core/bulk_orders`, `round6_workers_window_test`, `reconcile_round6_test`:
+  69 passed, 0 failed (the whole suite runs in CI)
+- `dart test` in `pos_core`: 90 passed; `deno test` for pos-api: 135 passed
+
+Not checked: paper print, real phones, a live or staging server.

@@ -80,9 +80,11 @@ class SqfliteWorkersPayRepository implements WorkersPayRepository {
     );
     final takes = await selectIds(
       'SELECT t.id, t.quantity_milliunits, l.product_name_snapshot, '
-      'l.unit_label, l.workers_price_minor_units, o.order_no FROM bulk_order_takes t '
+      'l.unit_label, l.workers_price_minor_units, o.order_no, '
+      'o.customer_id AS buyer_id, c.name AS buyer_name FROM bulk_order_takes t '
       'JOIN bulk_order_lines l ON l.id = t.line_id '
-      'JOIN bulk_orders o ON o.id = t.order_id WHERE t.id IN',
+      'JOIN bulk_orders o ON o.id = t.order_id '
+      'LEFT JOIN pos_customers c ON c.id = o.customer_id WHERE t.id IN',
       ids({'BULK_LOAD', 'BULK_RETURN'}),
     );
     return workersPayRows(entries,

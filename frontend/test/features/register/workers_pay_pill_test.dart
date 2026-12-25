@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
@@ -31,10 +32,27 @@ void main() {
             sourceId: 'take', amountMinorUnits: 120000, createdBy: 'owner',
             createdAt: DateTime(2026, 12, 23), item: 'duket',
             quantityMilliunits: 20000, unit: 'kuntal', rateMinorUnits: 6000,
-            description: 'F-00012')]), child: const Text('Open'))))));
+            description: 'F-00012', customerId: 'c1', customerName: 'Aymen'),
+            // A second customer with the same name stays apart.
+            WorkersPayEntry(id: 'w2', kind: 'BULK_LOAD',
+              sourceId: 'take2', amountMinorUnits: 5000, createdBy: 'owner',
+              createdAt: DateTime(2026, 12, 23), item: 'sugar',
+              quantityMilliunits: 1000, unit: 'kuntal', rateMinorUnits: 5000,
+              description: 'F-00013', customerId: 'c2', customerName: 'Aymen')]), child: const Text('Open'))))));
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
+      expect(find.text('Purchase'), findsOneWidget);
+      expect(find.text('+1,250'), findsOneWidget);
+      expect(find.textContaining('F-00012'), findsNothing);
+      await tester.tap(find.text('Faktur'));
+      await tester.pumpAndSettle();
+      expect(find.text('Aymen'), findsNWidgets(2));
+      expect(find.text('+50'), findsOneWidget);
+      expect(find.textContaining('F-00012'), findsNothing);
+      await tester.tap(find.text('+1,200'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('F-00012'), findsWidgets);
+      expect(find.textContaining('F-00013'), findsNothing);
       if (width == 1200) {
         for (final heading in ['Date', 'What', 'Item', 'Qty', 'Rate', 'Amount']) {
           expect(find.text(heading), findsOneWidget);
@@ -42,6 +60,19 @@ void main() {
       } else {
         expect(find.text('duket · 20 kuntal'), findsOneWidget);
       }
+      // The printer offers the same menu as every other page.
+      await tester.tap(find.byIcon(CupertinoIcons.printer).last);
+      await tester.pumpAndSettle();
+      expect(find.text('Save as PDF'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      // Back goes one level up, not out of the window.
+      await tester.tap(find.text('Back').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Aymen'), findsNWidgets(2));
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Purchase'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -176,14 +207,17 @@ void main() {
       // The dialog: window summary, the ledger table and the owner's pay
       // controls prefilled with the full balance.
       expect(find.text("Workers' pay"), findsWidgets);
-      expect(find.text('Unloading purchases'), findsOneWidget);
-      // The earned amount shows in the summary AND the ledger row.
-      expect(find.text('+500'), findsNWidgets(2));
+      expect(find.text('Purchase'), findsOneWidget);
+      expect(find.text('+500'), findsOneWidget);
       expect(find.text('To pay'), findsOneWidget);
       expect(find.text('500'), findsWidgets);
       expect(find.byKey(const Key('workers_pay_amount')), findsOneWidget);
       expect(find.byKey(const Key('workers_pay_button')), findsOneWidget);
+      await tester.tap(find.text('Purchase'));
+      await settle(tester);
       expect(find.text('DP-DP-1'), findsOneWidget);
+      // On the window under it, the item row and the total.
+      expect(find.text('+500'), findsNWidgets(3));
     });
   });
 
@@ -231,7 +265,7 @@ void main() {
       await tester.tap(find.text("Workers' pay 500"));
       await settle(tester);
 
-      expect(find.text('Unloading purchases'), findsOneWidget);
+      expect(find.text('Purchase'), findsOneWidget);
       expect(find.byKey(const Key('workers_pay_amount')), findsNothing);
       expect(find.byKey(const Key('workers_pay_button')), findsNothing);
     });
