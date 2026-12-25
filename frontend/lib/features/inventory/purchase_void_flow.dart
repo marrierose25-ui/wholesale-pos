@@ -117,7 +117,6 @@ Future<bool> showVoidPurchaseDialog(
       ),
     ),
   );
-  reason.dispose();
   return saved == true;
 }
 

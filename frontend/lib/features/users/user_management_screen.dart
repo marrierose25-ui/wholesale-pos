@@ -382,7 +382,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                     shape: BoxShape.circle,
                   ),
                   child: Text(
-                    u.username.isEmpty ? '?' : u.username[0].toUpperCase(),
+                    u.username.isEmpty ? '?' : u.username.characters.first.toUpperCase(),
                     style: TextStyle(
                       color: u.role == 'OWNER'
                           ? const Color(0xFF7C3AED)
@@ -868,6 +868,7 @@ class _ResetPasswordDialogState extends State<_ResetPasswordDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: Text('Reset Password for ${widget.username}'),
       content: SizedBox(
         width: 360,
@@ -983,6 +984,7 @@ class _EditPhoneDialogState extends State<_EditPhoneDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Change Phone Number'),
       content: SizedBox(
         width: 360,

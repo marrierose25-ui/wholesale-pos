@@ -450,7 +450,6 @@ Future<bool> showVoidMovementDialog(
       ),
     ),
   );
-  reason.dispose();
   return saved == true;
 }
 

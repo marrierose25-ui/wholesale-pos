@@ -12,8 +12,8 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/plural.dart';
 import 'sales_by_day_screen.dart';
 
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import '../../core/feedback/feedback.dart';
 
 /// Dashboard (Task 3.2) — the data-screen kit from Task 3.1 over the
 /// reporting contract: KPI grid, a compact revenue/profit bar chart and the
@@ -456,7 +456,7 @@ class DashboardScreenState extends State<DashboardScreen>
         child: BestDayBars(
           key: const ValueKey('dash_revenue_chart'),
           bars: _revenueBars,
-          onBarTap: _openDay,
+          onBarTap: (day) => once(this, () => _openDay(day)),
           height: 120,
         ),
       ),
@@ -614,7 +614,7 @@ class DashboardScreenState extends State<DashboardScreen>
                       children: [
                         const KitCardTitle('Revenue by day'),
                         const SizedBox(height: 14),
-                        BestDayBars(bars: _revenueBars, onBarTap: _openDay),
+                        BestDayBars(bars: _revenueBars, onBarTap: (day) => once(this, () => _openDay(day))),
                       ],
                     ),
                   );

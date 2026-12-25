@@ -1490,11 +1490,6 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
           0;
       if (v > 0) map[l.saleItemId] = v;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final c in controllers.values) {
-        c.dispose();
-      }
-    });
     if (result != true) return null;
     return (qty: map, storeId: storeId, method: method);
   }

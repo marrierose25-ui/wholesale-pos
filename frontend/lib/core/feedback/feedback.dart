@@ -5,3 +5,4 @@ library;
 export 'friendly_error.dart';
 export 'result_overlay.dart';
 export 'run_action.dart';
+export 'tap_guard.dart';

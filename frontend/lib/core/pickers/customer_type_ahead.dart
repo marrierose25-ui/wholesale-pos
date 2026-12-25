@@ -350,7 +350,7 @@ class _Avatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final initial = name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
+    final initial = name.trim().isEmpty ? '?' : name.trim().characters.first.toUpperCase();
     return Container(
       width: size,
       height: size,
@@ -387,6 +387,7 @@ Future<PosCustomer?> createPosCustomer(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setLocal) => AlertDialog(
+        scrollable: true,
         backgroundColor: AppDesign.card,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppDesign.cardRadius),
@@ -436,8 +437,6 @@ Future<PosCustomer?> createPosCustomer(
   );
   final nameText = name.text.trim();
   final phoneText = phone.text.trim();
-  name.dispose();
-  phone.dispose();
   if (ok != true || !context.mounted) return null;
   final id = const Uuid().v4();
   return runAction<PosCustomer?>(

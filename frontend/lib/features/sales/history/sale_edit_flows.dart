@@ -249,8 +249,6 @@ Future<bool> showEditPaymentsDialog(
       },
     ),
   );
-  cash.dispose();
-  bank.dispose();
   if (saved == true) deps.onChanged?.call();
   return saved == true;
 }
@@ -478,9 +476,6 @@ Future<bool> showReturnItemsDialog(
       },
     ),
   );
-  for (final c in controllers) {
-    c.dispose();
-  }
   if (saved == true) deps.onChanged?.call();
   return saved == true;
 }
@@ -620,7 +615,6 @@ Future<bool> showVoidSaleDialog(
       ),
     ),
   );
-  reason.dispose();
   if (saved == true) deps.onChanged?.call();
   return saved == true;
 }

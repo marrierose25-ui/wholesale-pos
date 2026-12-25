@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:pos_cloud_engine/pos_cloud_engine.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
@@ -22,7 +24,9 @@ void main() {
     final url = shop['url'] as String;
     expect(Uri.parse(url).host, '127.0.0.1', reason: 'local server only');
     final a = await _Device.open(url, shop['devices'][0] as Map);
-    final b = await _Device.open(url, shop['devices'][1] as Map);
+    // B has a bad connection: half of its requests fail.
+    final line = _BadLine();
+    final b = await _Device.open(url, shop['devices'][1] as Map, line);
 
     // A works offline for a week, B is a new, empty device.
     await playOfflineWeek(a.db, closeDay: false);
@@ -76,7 +80,43 @@ void main() {
     await b.sync();
     expect(await b.db.query('salesman_item_costs'), isEmpty);
     expect(await a.db.query('salesman_item_costs'), isNotEmpty);
-  }, skip: info == null ? 'needs two_devices/run.sh' : false);
+
+    // The connection failed often enough to mean something, and a round
+    // without news is one request.
+    expect(line.lost, greaterThan(5));
+    line.bad = false;
+    await Future<void>.delayed(const Duration(seconds: 16));
+    await b.sync();
+    line.sent = 0;
+    await b.service.syncNow(forcePull: true);
+    expect(line.sent, 1);
+  },
+      skip: info == null ? 'needs two_devices/run.sh' : false,
+      timeout: const Timeout(Duration(minutes: 2)));
+}
+
+/// Drops every other request on average, some before they reach the server
+/// and some after the server has done the work.
+class _BadLine extends http.BaseClient {
+  final _inner = http.Client();
+  final _random = Random(7);
+  bool bad = true;
+  int sent = 0, lost = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    sent++;
+    final luck = bad ? _random.nextInt(4) : 3;
+    if (luck == 0) {
+      lost++;
+      throw const SocketException('no connection');
+    }
+    final answer = await _inner.send(request);
+    if (luck != 1) return answer;
+    await answer.stream.drain<void>();
+    lost++;
+    throw const SocketException('connection lost');
+  }
 }
 
 class _Device {
@@ -87,7 +127,7 @@ class _Device {
   _Device(this.db, this.service, this.outbox, this.grants);
 
   /// Wired like lib/main.dart.
-  static Future<_Device> open(String url, Map shop) async {
+  static Future<_Device> open(String url, Map shop, [http.Client? client]) async {
     // A file each: two in-memory databases would be one and the same.
     final dir = await Directory.systemTemp.createTemp('two_devices');
     addTearDown(() => dir.delete(recursive: true));
@@ -99,6 +139,7 @@ class _Device {
     }
     final backend = SyncGatewayBackend(
       fnUrl: url,
+      client: client,
       licenseProvider: () async => shop['license'] as String,
       grantProvider: grants.grantsForEntry,
       userGrantProvider: () => grants.grantFor(grants.currentUserId!),
@@ -119,11 +160,15 @@ class _Device {
 
   /// Sync now, until nothing waits any more.
   Future<void> sync() async {
-    for (var i = 0; i < 20; i++) {
+    for (var i = 0; i < 80; i++) {
       // The waiting time between two tries has passed.
       await db.update('sync_outbox', {'next_attempt_at': null});
       await service.syncNow(forcePull: true);
-      if (i > 2 && (await outbox.pending()).isEmpty) break;
+      if (i > 2 &&
+          service.status.value.error == null &&
+          (await outbox.pending()).isEmpty) {
+        break;
+      }
     }
     expect(service.status.value.error, isNull);
     final left = await db.query('sync_outbox', where: 'synced_at IS NULL');

@@ -267,4 +267,31 @@ BEGIN
     END IF;
   END LOOP;
 END; $$;
+
+-- 4. pos_sync_changed: the tables with rows past a device's cursors.
+DO $$
+DECLARE
+  t uuid := gen_random_uuid();
+  got text[];
+BEGIN
+  INSERT INTO public.customers (id, name) VALUES (t, 'Sync test');
+  INSERT INTO public.faktur_cities (customer_id, id, name, created_by, created_at, updated_at)
+    VALUES (t, 'b', 'Adama', 'o', now(), now());
+  SELECT array_agg(x) INTO got FROM unnest(ARRAY[
+    public.pos_sync_changed(t, '[{"table":"c","from":"faktur_cities"},{"table":"s","from":"sales"}]') = '{c}',
+    public.pos_sync_changed(gen_random_uuid(), '[{"table":"c","from":"faktur_cities"}]') = '{}',
+    public.pos_sync_changed(t, jsonb_build_array(jsonb_build_object('table', 'c', 'from', 'faktur_cities',
+      'at', (SELECT received_at FROM public.faktur_cities WHERE customer_id = t), 'keys', '["id"]'::jsonb, 'values', '["a"]'::jsonb))) = '{c}',
+    public.pos_sync_changed(t, jsonb_build_array(jsonb_build_object('table', 'c', 'from', 'faktur_cities',
+      'at', (SELECT received_at FROM public.faktur_cities WHERE customer_id = t), 'keys', '["id"]'::jsonb, 'values', '["b"]'::jsonb))) = '{}',
+    public.pos_sync_changed(t, jsonb_build_array(jsonb_build_object('table', 'c', 'from', 'faktur_cities',
+      'at', (SELECT received_at FROM public.faktur_cities WHERE customer_id = t)))) = '{c}',
+    public.pos_sync_changed(t, '[{"table":"m","from":"stock_movements","seq":"0"},{"table":"i","from":"product_images","at":"2026-01-01T00:00:00Z","keys":["product_id","image_id"],"values":["x'') OR true --","y"]}]') = '{}'
+  ]) x;
+  IF got <> '{true,true,true,true,true,true}' THEN RAISE EXCEPTION 'pos_sync_changed %', got; END IF;
+  IF has_function_privilege('anon', 'public.pos_sync_changed(uuid, jsonb)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.pos_sync_changed(uuid, jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'pos_sync_changed is open';
+  END IF;
+END; $$;
 ROLLBACK;

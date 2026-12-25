@@ -270,7 +270,7 @@ class SaleHistorySource implements HistorySource {
     return HistoryEntry(
       id: sale.id,
       partyName: name,
-      partyInitial: name.isEmpty ? '?' : name[0].toUpperCase(),
+      partyInitial: name.isEmpty ? '?' : name.characters.first.toUpperCase(),
       partySub: sub,
       docNo: sale.receiptNumber,
       time: time,

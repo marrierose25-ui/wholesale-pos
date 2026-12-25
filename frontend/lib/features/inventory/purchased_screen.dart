@@ -226,7 +226,7 @@ class PurchaseHistorySource implements HistorySource {
     return HistoryEntry(
       id: p.id,
       partyName: party,
-      partyInitial: store.isEmpty ? 'P' : store[0].toUpperCase(),
+      partyInitial: store.isEmpty ? 'P' : store.characters.first.toUpperCase(),
       partySub: by ?? '',
       docNo: ref,
       time: time,

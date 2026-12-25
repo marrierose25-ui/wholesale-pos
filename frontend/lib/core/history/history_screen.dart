@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
-import '../feedback/friendly_error.dart';
 import '../theme/app_design.dart';
 import '../theme/data_kit/empty_state.dart';
 import '../theme/data_kit/period.dart';
@@ -10,6 +9,7 @@ import '../theme/data_kit/period_button.dart';
 import 'history_card.dart';
 import 'history_day_layout.dart';
 import 'history_models.dart';
+import '../feedback/feedback.dart';
 
 /// Shared history screen (mockups 01/02): top bar with the period button and
 /// ⋮ menu, search box + filter pills with counts, summary line, entries
@@ -125,7 +125,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _open(HistoryEntry entry) async {
-    await widget.source.open(context, entry);
+    await once(this, () => widget.source.open(context, entry));
     if (mounted) _load();
   }
 

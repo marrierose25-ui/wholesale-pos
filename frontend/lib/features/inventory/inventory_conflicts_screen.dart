@@ -46,6 +46,7 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Cloud owner sign-in'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -78,21 +79,12 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
         ],
       ),
     );
-    if (accepted != true || !mounted) {
-      username.dispose();
-      password.dispose();
-      return false;
-    }
-    try {
-      await repository.authenticateOwner(
-        username: username.text.trim(),
-        password: password.text,
-      );
-      return true;
-    } finally {
-      username.dispose();
-      password.dispose();
-    }
+    if (accepted != true || !mounted) return false;
+    await repository.authenticateOwner(
+      username: username.text.trim(),
+      password: password.text,
+    );
+    return true;
   }
 
   Future<void> _load() async {

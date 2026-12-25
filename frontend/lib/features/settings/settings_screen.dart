@@ -126,6 +126,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final go = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Authorize pending voids'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -190,8 +191,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
       }
     } finally {
-      passwordController.dispose();
-      usernameController.dispose();
       if (mounted) {
         setState(() => _isReconcilingOwnerActions = false);
         _refreshPendingOwnerActions();
@@ -276,7 +275,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
 
-    if (confirm != true) return;
+    if (confirm != true || !mounted) return;
 
     setState(() => _isImporting = true);
     try {
@@ -355,7 +354,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       builder: (context) => const _ActivationCodeDialog(),
     );
-    if (code == null || code.trim().isEmpty) return;
+    if (code == null || code.trim().isEmpty || !mounted) return;
 
     setState(() => _isSyncing = true);
     try {
@@ -543,7 +542,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Text(
                 widget.currentUser.username.isEmpty
                     ? '?'
-                    : widget.currentUser.username[0].toUpperCase(),
+                    : widget.currentUser.username.characters.first.toUpperCase(),
                 style: TextStyle(
                   color: AppDesign.accent,
                   fontWeight: FontWeight.w700,
@@ -717,7 +716,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap:
                     (_pendingOwnerActions != 0 || _pendingStoreCorrupt) &&
                         !_isReconcilingOwnerActions
-                    ? _authorizePendingOwnerActions
+                    ? () => once(this, _authorizePendingOwnerActions)
                     : null,
               ),
               const Divider(height: 1, indent: 56),
@@ -754,7 +753,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(CupertinoIcons.chevron_right),
-                onTap: _isImporting ? null : _importData,
+                onTap: _isImporting ? null : () => once(this, _importData),
               ),
             ],
           ),

@@ -902,3 +902,64 @@ BEGIN
   END LOOP;
 END;
 $$;
+
+-- ---------------------------------------------------------------------------
+-- One question instead of 46: which pulled tables have rows past the device's
+-- cursors? Table and key names come from the Edge Function's own list, never
+-- from the caller, and are quoted all the same.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.pos_sync_changed(p_customer uuid, p_pages jsonb)
+RETURNS text[]
+LANGUAGE plpgsql STABLE
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  v_page jsonb;
+  v_after text;
+  v_found boolean;
+  v_changed text[] := '{}';
+BEGIN
+  FOR v_page IN SELECT value FROM jsonb_array_elements(p_pages) LOOP
+    v_after := CASE
+      WHEN v_page->>'seq' IS NOT NULL THEN
+        format('status = ''APPLIED'' AND cloud_seq > %L', v_page->>'seq')
+      WHEN v_page->>'at' IS NULL THEN 'true'
+      WHEN v_page->'keys' IS NULL THEN format('received_at >= %L', v_page->>'at')
+      ELSE format('(received_at, %s) > (%L, %s)',
+        (SELECT string_agg(format('%I', k), ', ' ORDER BY n)
+           FROM jsonb_array_elements_text(v_page->'keys') WITH ORDINALITY x(k, n)),
+        v_page->>'at',
+        (SELECT string_agg(format('%L', v), ', ' ORDER BY n)
+           FROM jsonb_array_elements_text(v_page->'values') WITH ORDINALITY x(v, n)))
+    END;
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE customer_id = %L AND %s)',
+      v_page->>'from', p_customer, v_after) INTO v_found;
+    IF v_found THEN
+      v_changed := v_changed || (v_page->>'table');
+    END IF;
+  END LOOP;
+  RETURN v_changed;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.pos_sync_changed(uuid, jsonb) FROM PUBLIC, "anon", "authenticated";
+GRANT EXECUTE ON FUNCTION public.pos_sync_changed(uuid, jsonb) TO "service_role", "postgres";
+
+-- ---------------------------------------------------------------------------
+-- The browser's Inventory list, product photos and stock setting asked for
+-- pos_products.deleted_at, a column that never existed: every call failed.
+-- Items are switched off with is_active, which the callers show themselves.
+-- ---------------------------------------------------------------------------
+DO $$
+DECLARE
+  f regprocedure;
+  v_def text;
+BEGIN
+  FOR f IN SELECT p.oid::regprocedure FROM pg_proc p
+    WHERE p.pronamespace = 'public'::regnamespace
+      AND p.proname IN ('pos_list_inventory_page', 'pos_replace_product_images', 'pos_set_inventory_on_hand')
+  LOOP
+    v_def := pg_get_functiondef(f);
+    EXECUTE regexp_replace(v_def, '\s+AND p\.deleted_at IS NULL', '', 'g');
+  END LOOP;
+END;
+$$;

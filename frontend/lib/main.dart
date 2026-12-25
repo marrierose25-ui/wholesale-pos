@@ -260,6 +260,7 @@ class WholesalePosApp extends StatefulWidget {
 
 class _WholesalePosAppState extends State<WholesalePosApp> {
   late ThemeMode _themeMode;
+  final _tapGuard = TapGuard.observer();
 
   @override
   void initState() {
@@ -289,6 +290,8 @@ class _WholesalePosAppState extends State<WholesalePosApp> {
     return MaterialApp(
       title: 'Wholesale POS',
       debugShowCheckedModeBanner: false,
+      navigatorObservers: [_tapGuard],
+      builder: (_, child) => TapGuard(child: child),
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: _themeMode,
@@ -667,6 +670,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Reconnect cloud sync'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -756,6 +760,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Authorize pending voids'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1062,7 +1067,7 @@ class _MainLayoutState extends State<MainLayout> {
   void _refreshDataScreens() {
     _registerKey.currentState?.loadData(silent: true);
     _dashboardKey.currentState?.loadDashboard(silent: true);
-    _reportsKey.currentState?.loadReports();
+    _reportsKey.currentState?.loadReports(silent: true);
     _salesKey.currentState?.refresh();
     _warehouseKey.currentState?.refresh(silent: true);
     _inventoryKey.currentState?.refresh(silent: true);
@@ -1132,7 +1137,7 @@ class _MainLayoutState extends State<MainLayout> {
       case 'purchased':
         _purchasedKey.currentState?.refresh(silent: silent);
       case 'reports':
-        _reportsKey.currentState?.loadReports();
+        _reportsKey.currentState?.loadReports(silent: silent);
     }
   }
 

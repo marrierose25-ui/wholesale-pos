@@ -1275,7 +1275,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     return HistoryEntry(
       id: 'ledger:$i',
       partyName: partner,
-      partyInitial: partner.isEmpty ? '?' : partner[0].toUpperCase(),
+      partyInitial: partner.isEmpty ? '?' : partner.characters.first.toUpperCase(),
       partySub: '',
       maxLines: 4,
       docNo: type,

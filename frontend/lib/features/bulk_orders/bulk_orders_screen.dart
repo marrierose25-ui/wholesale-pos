@@ -400,7 +400,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
       shape: BoxShape.circle,
     ),
     child: Text(
-      name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase(),
+      name.trim().isEmpty ? '?' : name.trim().characters.first.toUpperCase(),
       style: TextStyle(
         color: AppDesign.accent,
         fontSize: 14,
@@ -997,7 +997,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
       shape: BoxShape.circle,
     ),
     child: Text(
-      c.name.trim().isEmpty ? '?' : c.name.trim()[0].toUpperCase(),
+      c.name.trim().isEmpty ? '?' : c.name.trim().characters.first.toUpperCase(),
       style: TextStyle(
         color: AppDesign.accent,
         fontSize: 13,
@@ -1015,7 +1015,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
           key: const Key('bulk_add_customer'),
           icon: CupertinoIcons.add,
           label: 'Add customer',
-          onTap: _addCustomer,
+          onTap: () => once(this, _addCustomer),
         ),
     ];
     return Scaffold(
@@ -1109,7 +1109,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                     ),
                     InkWell(
                       key: ValueKey('bulk_customer_row_${c.id}'),
-                      onTap: () => _openCustomer(b),
+                      onTap: () => once(this, () => _openCustomer(b)),
                       child: Row(
                         children: [
                           _avatar(c),
@@ -1172,7 +1172,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                   final c = b.customer;
                   return InkWell(
                     key: ValueKey('bulk_customer_row_${c.id}'),
-                    onTap: () => _openCustomer(b),
+                    onTap: () => once(this, () => _openCustomer(b)),
                     child: Row(
                       children: [
                         _avatar(c),
@@ -1480,7 +1480,7 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
         const SizedBox(height: 8),
         for (final (order, line) in later)
           InkWell(
-            onTap: () => _openLater(order),
+            onTap: () => once(this, () => _openLater(order)),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(

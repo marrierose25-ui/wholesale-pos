@@ -4617,7 +4617,7 @@ class CloudSyncPuller {
 
     await _backfillPicklistPrices();
 
-    // One table at a time. A keyset cursor only orders rows within a single
+    // One cursor per table. A keyset cursor only orders rows within a single
     // table, so paging them together would let a busy table push the cursor
     // past rows a quieter one has not delivered yet — silently losing sales.
     //
@@ -4627,50 +4627,86 @@ class CloudSyncPuller {
     // When a table runs out of pages this run, the walk stops there and the
     // next tick resumes it, rather than pulling children into a gap.
     var total = SyncApplyReport.empty;
-    for (final table in tableOrder) {
+    var tables = [
+      ...tableOrder,
+      if (await _keepsSalesmanCosts()) _salesmanCosts,
+    ];
+    final cloud = backend;
+    if (cloud is SyncBatchPullBackend) {
+      final batch = cloud as SyncBatchPullBackend;
+      while (tables.isNotEmpty) {
+        final answer = await batch.pullMany({
+          for (final table in tables) table: await _readCursor(table),
+        }, limit: pageSize);
+        for (final (table, page) in answer.pages) {
+          final (report, complete) = await _pullTable(
+            table,
+            pageSize,
+            first: page,
+          );
+          total = total + report;
+          if (!complete) return total;
+        }
+        // Always past the first table asked for, so this ends.
+        final next = answer.next == null ? -1 : tables.indexOf(answer.next!);
+        tables = next < 1 ? const [] : tables.sublist(next);
+      }
+      return total;
+    }
+    for (final table in tables) {
       final (report, complete) = await _pullTable(table, pageSize);
       total = total + report;
       if (!complete) return total;
     }
-    return total + await _syncSalesmanCosts(pageSize);
+    return total;
   }
 
-  Future<SyncApplyReport> _syncSalesmanCosts(int pageSize) async {
-    const table = 'salesman_item_costs';
+  static const String _salesmanCosts = 'salesman_item_costs';
+
+  /// Whether this device may hold the Salesman bought prices. A device that a
+  /// non-owner signed in to forgets the ones it has.
+  Future<bool> _keepsSalesmanCosts() async {
     final userId = currentUserId?.call();
-    if (userId == null) return SyncApplyReport.empty;
+    if (userId == null) return false;
     final owner = await db.query(
       'users',
       columns: const ['id'],
       where: "id = ? AND role = 'OWNER' AND is_active = 1",
       whereArgs: [userId],
     );
-    if (owner.isNotEmpty) return (await _pullTable(table, pageSize)).$1;
+    if (owner.isNotEmpty) return true;
     if (await SqfliteSalesmanRepository(db).forgetCosts() > 0) {
       await db.delete(
         'settings',
         where: 'key = ?',
-        whereArgs: [cursorKeyFor(table)],
+        whereArgs: [cursorKeyFor(_salesmanCosts)],
       );
     }
-    return SyncApplyReport.empty;
+    return false;
   }
 
   /// Returns `(applied, exhaustedTheTable)`. `false` means the table still had
   /// pages left when the per-run ceiling was reached — or that it stopped at
   /// an orphan row, which the walk treats as done for this cycle so later
   /// tables still pull; the orphan is retried on the next run.
-  Future<(SyncApplyReport, bool)> _pullTable(String table, int pageSize) async {
+  /// [first] is a page already fetched from the stored cursor.
+  Future<(SyncApplyReport, bool)> _pullTable(
+    String table,
+    int pageSize, {
+    SyncPullResult? first,
+  }) async {
     final applier = SyncPullApplier(db);
     var cursor = await _readCursor(table);
     var applied = SyncApplyReport.empty;
 
     for (var page = 0; page < maxPagesPerRun; page++) {
-      final result = await backend.pull(
-        cursor: cursor,
-        limit: pageSize,
-        tables: [table],
-      );
+      final result = page == 0 && first != null
+          ? first
+          : await backend.pull(
+              cursor: cursor,
+              limit: pageSize,
+              tables: [table],
+            );
       if (!result.isEmpty) {
         final report = await applier.apply(result);
         applied = applied + report;

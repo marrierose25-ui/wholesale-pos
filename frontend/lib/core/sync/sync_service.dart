@@ -9,10 +9,10 @@ import 'sync_status.dart';
 
 /// The one place the sync engine's cadence is written down.
 ///
-/// A flat 3-second loop pulls nine cloud tables every three seconds, which is
-/// 28,800 pulls a day per till — on a shop with three registers and a phone
-/// that is ~90k requests a day to move nothing at all overnight, and it is the
-/// battery drain that makes a cashier turn sync off. So the cadence is
+/// Every round costs one server call, and the free server plan has 500,000 a
+/// month. A flat 3-second loop is 864,000 a month for one till that moves
+/// nothing at all, and it is the battery drain that makes a cashier turn sync
+/// off. So the cadence is
 /// adaptive: [cycle] is the floor a busy till runs at, and an idle one climbs
 /// [backoffRungs] instead, to [max] at worst.
 ///
@@ -125,7 +125,7 @@ class SyncService {
   /// adaptive cadence ([nextDelay] never goes below it).
   ///
   /// Pushing is cheap and event-driven (one call, only when the outbox holds
-  /// rows); pulling costs one request per cloud table, so it follows the
+  /// rows); pulling costs one request every round, so it follows the
   /// adaptive interval rather than a fixed one: sign-in still forces it
   /// ([syncNow] with `forcePull`), which is the moment the operator actually
   /// expects the whole shop's history.

@@ -1011,6 +1011,7 @@ class DataImporter {
       'line_discount_minor_units': row['line_discount_minor_units'] ?? 0,
       'line_total_minor_units': row['line_total_minor_units'],
       'notes': row['notes'],
+      'unit_cost_mm': row['unit_cost_mm'],
     };
   }
 }

@@ -59,8 +59,7 @@ class _ResultCardState extends State<_ResultCard>
     _stroke.forward();
     if (widget.ok) {
       _autoClose = Timer(const Duration(milliseconds: 1600), () {
-        if (!mounted) return;
-        Navigator.of(context).maybePop();
+        if (mounted) _close();
       });
     }
   }
@@ -74,7 +73,9 @@ class _ResultCardState extends State<_ResultCard>
   }
 
   void _close() {
-    if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+    // While the card fades out it is no longer current: closing it a second
+    // time would close the page below.
+    if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).pop();
   }
 
   @override

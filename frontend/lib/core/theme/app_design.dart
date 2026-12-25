@@ -1365,6 +1365,7 @@ Future<T?> showAnchoredPanel<T>({
   double? width,
   double maxHeight = 340,
 }) {
+  if (!context.mounted) return Future<T?>.value();
   final anchorBox = context.findRenderObject();
   if (anchorBox is! RenderBox || !anchorBox.hasSize) {
     return Future<T?>.value();
@@ -1404,13 +1405,22 @@ Future<T?> showAnchoredPanel<T>({
 
   final completer = Completer<T?>();
   late final OverlayEntry entry;
-  var removed = false;
+  LocalHistoryEntry? back;
   void close(T? value) {
-    if (!completer.isCompleted) completer.complete(value);
-    if (!removed) {
-      removed = true;
-      entry.remove();
-    }
+    if (completer.isCompleted) return;
+    completer.complete(value);
+    entry.remove();
+    back?.remove();
+  }
+
+  // Back closes the open list first, not the page below it.
+  final route = ModalRoute.of(context);
+  if (route != null) {
+    back = LocalHistoryEntry(
+      impliesAppBarDismissal: false,
+      onRemove: () => close(null),
+    );
+    route.addLocalHistoryEntry(back);
   }
 
   entry = OverlayEntry(
@@ -1756,7 +1766,7 @@ class AppDropdownField<T> extends StatelessWidget {
                                   ),
                               ],
                               close: (choice) {
-                                if (choice != null) {
+                                if (choice != null && state.mounted) {
                                   state.didChange(choice.option.value);
                                   onChanged?.call(choice.option.value);
                                 }

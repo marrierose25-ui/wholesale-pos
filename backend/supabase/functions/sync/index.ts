@@ -406,8 +406,8 @@ const MAX_GRANT_LENGTH = 512;
 const RATE_WINDOW_SECONDS = 60;
 const PUSH_DEVICE_LIMIT = 120;
 const PUSH_TENANT_LIMIT = 600;
-// One round asks for some 46 tables, one request each, and a trading till
-// makes a round every few seconds: 240 a minute refused a busy shop.
+// Sized for older apps, which ask for each of some 46 tables with a request of
+// its own every few seconds; `pull_many` needs one.
 const PULL_DEVICE_LIMIT = 900;
 const PULL_TENANT_LIMIT = 9000;
 const GLOBAL_SHARDS = 8;
@@ -477,6 +477,8 @@ export async function handleSyncRequest(
         return await push(db, auth, body);
       case "pull":
         return await pull(db, auth, body);
+      case "pull_many":
+        return await pullMany(db, auth, body);
       case "recover":
         return await recover(db, auth, body);
       case "ping":
@@ -1025,35 +1027,8 @@ async function pull(
   const cursor = body.cursor && typeof body.cursor === "object"
     ? body.cursor
     : null;
-  // The cursor is interpolated into a PostgREST `.or(...)` expression, which
-  // parses commas, parentheses and dots — every value is quoted by
-  // pgrstQuote before it touches the query string, and BOTH halves are
-  // validated against their real shapes first, so a crafted cursor cannot
-  // inject extra filter terms (or escape the tenant filter). Ids are NOT
-  // restricted to the old [A-Za-z0-9_-] shape: the server itself mints ids
-  // like 'inventory-conflict:<movement>' and 'si-sync-<uuid>-<uuid>' (81
-  // chars), so the bound is length + no control characters instead.
-  if (cursor) {
-    const cSeq = String(cursor.seq ?? "");
-    const cAt = String(cursor.received_at ?? "");
-    const sequenceCursor = cSeq !== "" && cAt === "" && cursor.id == null &&
-      cursor.k == null;
-    if (sequenceCursor) {
-      if (!/^[0-9]{1,18}$/.test(cSeq)) {
-        return json({ ok: false, error: "Invalid cursor." }, 400);
-      }
-    } else {
-      const kObj = cursor.k;
-      const kValid = kObj != null && typeof kObj === "object" &&
-        Object.values(kObj as Record<string, unknown>).every(isCursorValue);
-      if (
-        !/^[0-9T:.+\-]{10,40}Z?$/.test(cAt) ||
-        Number.isNaN(Date.parse(cAt)) ||
-        (!isCursorValue(cursor.id) && !kValid)
-      ) {
-        return json({ ok: false, error: "Invalid cursor." }, 400);
-      }
-    }
+  if (cursor && !isValidCursor(cursor)) {
+    return json({ ok: false, error: "Invalid cursor." }, 400);
   }
   // A first sync has no cursor yet. Start from the beginning of the tenant's
   // history instead of rejecting the call — the request is already
@@ -1078,8 +1053,8 @@ async function pull(
       error: `tables must name exactly one table: ${TABLES.join(", ")}`,
     }, 400);
   }
-  const wanted = [requested[0]];
-  if (!TABLES.includes(wanted[0])) {
+  const wanted = requested[0];
+  if (!TABLES.includes(wanted)) {
     return json({
       ok: false,
       error: `tables must be one of: ${TABLES.join(", ")}`,
@@ -1090,85 +1065,248 @@ async function pull(
   // hard cap (audit #12: skipped rows / no pagination).
   const pageLimit = Math.min(Math.max(Number(body.limit) || 1000, 1), 1000);
 
-  const changes: Record<string, unknown[]> = {};
-  let nextCursor: Record<string, unknown> | null = null;
-  let hasMore = false;
-  for (const t of wanted) {
-    const spec = PULL_TABLES[t];
-    const keys = spec.keys ?? ["id"];
-    if (spec.ownerOnly && !await isOwnerGrant(db, auth, body.actorGrant)) {
-      changes[t] = [];
-      continue;
-    }
-    let q = db.from(spec.from).select(spec.select).eq(
-      "customer_id",
-      auth.customerId,
-    );
-    if (t === "stock_movements") {
-      const cSeq = String(cursor?.seq ?? "0");
-      q = q.eq("status", "APPLIED").gt("cloud_seq", cSeq);
-    } else if (cursor) {
-      const cAt = String(cursor.received_at ?? "");
-      const kObj = cursor.k;
-      const kValues = kObj != null && typeof kObj === "object"
-        ? kObj as Record<string, unknown>
-        : null;
-      const hasKeyset = kValues != null &&
-        keys.every((key) => isCursorValue(kValues[key]));
-      if (hasKeyset) {
-        // {received_at, k:{<key>: value}} — the multi-key cursor this table
-        // itself emitted on its last page.
-        q = q.or(keysetFilter(cAt, keys, (key) => String(kValues![key])));
-      } else if (keys.length === 1 && isCursorValue(cursor[keys[0]])) {
-        // {received_at, id} — the shape single-key tables have always used.
-        q = q.or(
-          keysetFilter(cAt, keys, (key) => String(cursor[keys[0]])),
-        );
-      } else {
-        // Shape mismatch — e.g. an old {received_at,id} cursor handed to a
-        // multi-key table, or an id-less cursor. Restart at that
-        // received_at with >= semantics: pages may repeat rows, but every
-        // applier is an upsert, so duplicates converge and no row is lost.
-        q = q.gte("received_at", cAt);
-      }
-    } else {
-      q = q.gt("received_at", since);
-    }
-    const query = t === "stock_movements"
-      ? q.order("cloud_seq", { ascending: true })
-      : ["received_at", ...keys].reduce(
-        (qq: any, col: string) => qq.order(col, { ascending: true }),
-        q,
-      );
-    const { data, error } = await query.limit(pageLimit);
-    if (error) throw new Error(`pull ${t}: ${error.message}`);
-    const rows = data ?? [];
-    changes[t] = rows;
-    if (rows.length === pageLimit) hasMore = true;
-    const last = rows[rows.length - 1];
-    if (last) {
-      nextCursor = t === "stock_movements"
-        ? { seq: String(last.cloud_seq) }
-        : keys.length === 1
-        ? {
-          received_at: String(last.received_at),
-          [keys[0]]: String(last[keys[0]]),
-        }
-        : {
-          received_at: String(last.received_at),
-          k: Object.fromEntries(
-            keys.map((key) => [key, String(last[key])]),
-          ),
-        };
-    }
+  const spec = PULL_TABLES[wanted];
+  if (spec.ownerOnly && !await isOwnerGrant(db, auth, body.actorGrant)) {
+    return json({
+      ok: true,
+      changes: { [wanted]: [] },
+      server_time: new Date().toISOString(),
+      next_cursor: null,
+      has_more: false,
+    });
   }
+  const page = await pullPage(
+    db,
+    auth.customerId,
+    wanted,
+    cursor,
+    since,
+    pageLimit,
+  );
   return json({
     ok: true,
-    changes,
+    changes: { [wanted]: page.rows },
     server_time: new Date().toISOString(),
-    next_cursor: nextCursor,
-    has_more: hasMore,
+    next_cursor: page.next_cursor,
+    has_more: page.has_more,
   });
+}
+
+function isValidCursor(cursor: Record<string, any>): boolean {
+  // The cursor is interpolated into a PostgREST `.or(...)` expression, which
+  // parses commas, parentheses and dots — every value is quoted by
+  // pgrstQuote before it touches the query string, and BOTH halves are
+  // validated against their real shapes first, so a crafted cursor cannot
+  // inject extra filter terms (or escape the tenant filter). Ids are NOT
+  // restricted to the old [A-Za-z0-9_-] shape: the server itself mints ids
+  // like 'inventory-conflict:<movement>' and 'si-sync-<uuid>-<uuid>' (81
+  // chars), so the bound is length + no control characters instead.
+  const cSeq = String(cursor.seq ?? "");
+  const cAt = String(cursor.received_at ?? "");
+  const sequenceCursor = cSeq !== "" && cAt === "" && cursor.id == null &&
+    cursor.k == null;
+  if (sequenceCursor) {
+    if (!/^[0-9]{1,18}$/.test(cSeq)) {
+      return false;
+    }
+  } else {
+    const kObj = cursor.k;
+    const kValid = kObj != null && typeof kObj === "object" &&
+      Object.values(kObj as Record<string, unknown>).every(isCursorValue);
+    if (
+      !/^[0-9T:.+\-]{10,40}Z?$/.test(cAt) ||
+      Number.isNaN(Date.parse(cAt)) ||
+      (!isCursorValue(cursor.id) && !kValid)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// A row is stamped when its transaction STARTS but appears when it commits, so
+/// a slow writer can surface a row older than one already handed out. The last
+/// page therefore never moves the cursor past the newest [SETTLE_MS]: those
+/// rows are simply sent again (every applier is idempotent) until they settle.
+const SETTLE_MS = 15_000;
+
+async function pullPage(
+  db: any,
+  customerId: string,
+  t: string,
+  cursor: Record<string, any> | null,
+  since: string,
+  pageLimit: number,
+): Promise<
+  {
+    rows: any[];
+    next_cursor: Record<string, unknown> | null;
+    has_more: boolean;
+  }
+> {
+  const spec = PULL_TABLES[t];
+  const keys = spec.keys ?? ["id"];
+  let q = db.from(spec.from).select(spec.select).eq(
+    "customer_id",
+    customerId,
+  );
+  if (t === "stock_movements") {
+    const cSeq = String(cursor?.seq ?? "0");
+    q = q.eq("status", "APPLIED").gt("cloud_seq", cSeq);
+  } else if (cursor) {
+    const cAt = String(cursor.received_at ?? "");
+    const kObj = cursor.k;
+    const kValues = kObj != null && typeof kObj === "object"
+      ? kObj as Record<string, unknown>
+      : null;
+    const hasKeyset = kValues != null &&
+      keys.every((key) => isCursorValue(kValues[key]));
+    if (hasKeyset) {
+      // {received_at, k:{<key>: value}} — the multi-key cursor this table
+      // itself emitted on its last page.
+      q = q.or(keysetFilter(cAt, keys, (key) => String(kValues![key])));
+    } else if (keys.length === 1 && isCursorValue(cursor[keys[0]])) {
+      // {received_at, id} — the shape single-key tables have always used.
+      q = q.or(
+        keysetFilter(cAt, keys, (key) => String(cursor[keys[0]])),
+      );
+    } else {
+      // Shape mismatch — e.g. an old {received_at,id} cursor handed to a
+      // multi-key table, or an id-less cursor. Restart at that
+      // received_at with >= semantics: pages may repeat rows, but every
+      // applier is an upsert, so duplicates converge and no row is lost.
+      q = q.gte("received_at", cAt);
+    }
+  } else {
+    q = q.gt("received_at", since);
+  }
+  const query = t === "stock_movements"
+    ? q.order("cloud_seq", { ascending: true })
+    : ["received_at", ...keys].reduce(
+      (qq: any, col: string) => qq.order(col, { ascending: true }),
+      q,
+    );
+  const { data, error } = await query.limit(pageLimit);
+  if (error) throw new Error(`pull ${t}: ${error.message}`);
+  const rows = data ?? [];
+  const hasMore = rows.length === pageLimit;
+  if (t === "stock_movements") {
+    // cloud_seq is handed out under the tenant lock: already in commit order.
+    const last = rows[rows.length - 1];
+    return {
+      rows,
+      next_cursor: last ? { seq: String(last.cloud_seq) } : null,
+      has_more: hasMore,
+    };
+  }
+  const settled = Date.now() - SETTLE_MS;
+  const last = hasMore
+    ? rows[rows.length - 1]
+    : rows.findLast((r: any) => !(Date.parse(r.received_at) > settled));
+  return {
+    rows,
+    next_cursor: !last ? null : keys.length === 1
+      ? {
+        received_at: String(last.received_at),
+        [keys[0]]: String(last[keys[0]]),
+      }
+      : {
+        received_at: String(last.received_at),
+        k: Object.fromEntries(keys.map((key) => [key, String(last[key])])),
+      },
+    has_more: hasMore,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Action: pull_many — one request per sync round instead of one per table.
+// Body: { pages: [{ table, cursor? }, ...], limit? } in the caller's
+// dependency order. The answer holds only the tables that have rows, in that
+// order. It stops after a table with more pages (its children must wait) or
+// once the answer is large; `next` then names the first table not looked at.
+// ---------------------------------------------------------------------------
+const PULL_MANY_ROWS = 2000;
+
+async function pullMany(
+  db: any,
+  auth: { customerId: string; fingerprint: string },
+  body: any,
+): Promise<Response> {
+  const limited = await syncRateLimit(
+    db,
+    "sync:pull",
+    auth.customerId,
+    auth.fingerprint,
+    PULL_DEVICE_LIMIT,
+    PULL_TENANT_LIMIT,
+    PULL_GLOBAL_LIMIT_PER_SHARD,
+  );
+  if (!limited.allowed) return tooManyRequests(limited.retryAfter);
+
+  const pages: any[] = Array.isArray(body.pages) ? body.pages : [];
+  const names = pages.map((p) => String(p?.table ?? ""));
+  if (
+    pages.length === 0 || new Set(names).size !== names.length ||
+    !names.every((t) => TABLES.includes(t))
+  ) {
+    return json({
+      ok: false,
+      error: `pages must name each table once: ${TABLES.join(", ")}`,
+    }, 400);
+  }
+  for (const p of pages) {
+    if (p.cursor == null) continue;
+    if (typeof p.cursor !== "object" || !isValidCursor(p.cursor)) {
+      return json({ ok: false, error: "Invalid cursor." }, 400);
+    }
+  }
+  const pageLimit = Math.min(Math.max(Number(body.limit) || 1000, 1), 1000);
+
+  const owner = names.some((t) => PULL_TABLES[t].ownerOnly) &&
+    await isOwnerGrant(db, auth, body.actorGrant);
+  const asked = pages.filter((p) => owner || !PULL_TABLES[p.table].ownerOnly);
+
+  // One query finds the tables with news; on a quiet round that is all.
+  const { data, error } = await db.rpc("pos_sync_changed", {
+    p_customer: auth.customerId,
+    p_pages: asked.map((p) => {
+      const keys = PULL_TABLES[p.table].keys ?? ["id"];
+      const c = p.cursor ?? {};
+      const values = keys.map((key) => keys.length === 1 ? c[key] : c.k?.[key]);
+      return {
+        table: p.table,
+        from: PULL_TABLES[p.table].from,
+        seq: p.table === "stock_movements" ? String(c.seq ?? "0") : null,
+        at: c.received_at ?? null,
+        // A cursor of another shape restarts at its time, like pullPage does.
+        ...(values.every(isCursorValue) ? { keys, values } : {}),
+      };
+    }),
+  });
+  if (error) throw new Error(`pull_many: ${error.message}`);
+  const changed = new Set<string>(data ?? []);
+
+  const out: unknown[] = [];
+  let total = 0;
+  let next: string | null = null;
+  for (const [i, p] of asked.entries()) {
+    if (!changed.has(p.table)) continue;
+    const page = await pullPage(
+      db,
+      auth.customerId,
+      p.table,
+      p.cursor ?? null,
+      "1970-01-01T00:00:00Z",
+      pageLimit,
+    );
+    out.push({ table: p.table, ...page });
+    total += page.rows.length;
+    if (page.has_more || total >= PULL_MANY_ROWS) {
+      next = asked[i + 1]?.table ?? null;
+      break;
+    }
+  }
+  return json({ ok: true, pages: out, next });
 }
 
 // ---------------------------------------------------------------------------

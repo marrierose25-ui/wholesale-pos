@@ -204,7 +204,7 @@ class _CustomersScreenState extends State<CustomersScreen>
       shape: BoxShape.circle,
     ),
     child: Text(
-      c.name.trim().isEmpty ? '?' : c.name.trim()[0].toUpperCase(),
+      c.name.trim().isEmpty ? '?' : c.name.trim().characters.first.toUpperCase(),
       style: TextStyle(
         color: AppDesign.accent,
         fontSize: 13,

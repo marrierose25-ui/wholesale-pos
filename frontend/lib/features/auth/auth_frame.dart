@@ -28,7 +28,7 @@ class AuthFrame extends StatelessWidget {
 
   Widget _brand({required bool compact}) {
     final shop = _shop;
-    final initial = shop.isEmpty ? 'W' : shop[0].toUpperCase();
+    final initial = shop.isEmpty ? 'W' : shop.characters.first.toUpperCase();
     return Container(
       color: AppDesign.accent,
       alignment: compact ? Alignment.center : Alignment.centerLeft,

@@ -568,7 +568,7 @@ enforced in code and covered by a test.
   and `permissions` follow the cloud, so a cashier switched off (or a role
   changed) in the browser stops signing in on every till. A local password is
   never overwritten — the browser credential is stored beside it (schema 15).
-* **Parents are pulled before their children.** The puller pages one table at
+* **Parents are pulled before their children.** The puller applies one table at
   a time in dependency order and stops the run as soon as a table was not
   exhausted, instead of pulling `sale_items` while `sales` still has a backlog
   and refusing every orphan.
@@ -1290,8 +1290,14 @@ What it found, all fixed:
 
 Behaviour to know:
 
-- One round is about 46 requests per device. The pull limits are therefore 900
-  a minute per device and 9,000 per shop.
+- One round is one request (`pull_many`), plus one when there is something to
+  send. Until 2026-12-25 it was one request per table, about 46: one idle
+  device alone made two million calls a month. A quiet device now makes about
+  43,000 a month, and one sale costs each device about 12.
+- The test's second device loses half of its requests, before or after the
+  server did the work. Nothing may be lost or doubled by that.
+- Rows younger than 15 seconds are sent again on the next round, because a
+  slow writer can still add an older one (see `docs/api/synchronization-api.md`).
 - An edit carries the time the server received it, so an offline edit shows a
   later time on the other devices.
 - Suppliers, purchase orders and the audit log stay on their own device.

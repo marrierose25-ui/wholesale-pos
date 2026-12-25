@@ -265,6 +265,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
   Future<void> _loadExistingUnitsAndCategories() async {
     try {
       final inventory = await widget.repository.getInventory();
+      if (!mounted) return;
       final units = <String>{};
       final categories = <String>{};
       final existing = widget.existingProduct;
@@ -685,6 +686,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
     final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         backgroundColor: AppDesign.card,
         title: Text('New store', style: TextStyle(color: AppDesign.textHi)),
         content: TextField(
@@ -1334,10 +1336,12 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
               ),
               IconButton(
                 onPressed: () {
-                  final removed = _packRows.removeAt(index);
-                  removed.unitController.dispose();
-                  removed.containsController.dispose();
-                  removed.priceController.dispose();
+                  // By row, not by place: a second quick tap must not take
+                  // the next row.
+                  if (!_packRows.remove(row)) return;
+                  row.unitController.dispose();
+                  row.containsController.dispose();
+                  row.priceController.dispose();
                   setState(() {});
                 },
                 icon: Icon(

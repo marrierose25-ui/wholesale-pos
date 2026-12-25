@@ -18,6 +18,7 @@ A license authenticates a device, not a human operator. Entries that create acto
 Supported actions:
 
 - `push` — stage outbox entries and run the server-owned apply pass.
+- `pull_many` — read every table's news with one request (what the app uses).
 - `pull` — read one table's delta page.
 - `recover` — re-run selected quarantined entries through normal validation.
 - `ping` — verify connectivity, license, tenant, and active-seat count.
@@ -115,7 +116,39 @@ Recovery requeues only rejected mirror rows for the authenticated device and rer
 
 ## Pull protocol
 
-Exactly one table is requested per call. A keyset cursor is ordered within one table, so combining tables in one page could skip rows.
+A keyset cursor is ordered within one table, so every table keeps its own cursor.
+
+### One request per round
+
+```json
+{
+  "action": "pull_many",
+  "license": "<signedLicenseCode>",
+  "limit": 1000,
+  "pages": [
+    { "table": "sales", "cursor": { "received_at": "2026-11-28T10:00:00Z", "id": "sale-uuid" } },
+    { "table": "sale_items" }
+  ]
+}
+```
+
+`pages` lists each table once, parents before children. One database query (`pos_sync_changed`) finds the tables with rows past their cursor; only those are read.
+
+```json
+{
+  "ok": true,
+  "pages": [
+    { "table": "sales", "rows": [], "next_cursor": { "received_at": "2026-11-28T10:00:05Z", "id": "sale-uuid" }, "has_more": false }
+  ],
+  "next": null
+}
+```
+
+A table that is missing from `pages` has nothing new. The answer stops after a table with `has_more`, or once it holds 2,000 rows; `next` then names the first table that was not looked at. The client finishes the open table with `pull` and asks again from `next`. The server must be deployed before an app that sends `pull_many`.
+
+### One table
+
+`pull` takes exactly one table per call. Older apps use only this form.
 
 ### Pull request
 
@@ -154,6 +187,8 @@ For subsequent pages, pass the returned cursor:
   "has_more": false
 }
 ```
+
+`next_cursor` never passes rows younger than 15 seconds, so those come again on the next pull. A row is stamped when its transaction starts and becomes visible when it commits: without this, a slow writer's rows could be skipped for good. It is null when no row on the last page is that old.
 
 The client applies each page in one local transaction and persists `next_cursor` only after that transaction commits. It continues while `has_more` is true.
 

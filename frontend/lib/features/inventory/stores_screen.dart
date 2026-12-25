@@ -303,7 +303,7 @@ class StoresScreenState extends State<StoresScreen> {
     final kind = store.autoPicklist ? 'Warehouse' : 'Shop counter';
     final initial = store.name.trim().isEmpty
         ? 'S'
-        : store.name.trim()[0].toUpperCase();
+        : store.name.trim().characters.first.toUpperCase();
     return CardBox(
       key: ValueKey('store_card_${store.id}'),
       padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
@@ -539,6 +539,7 @@ class _NewStoreDialogState extends State<_NewStoreDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       backgroundColor: AppDesign.card,
       title: Text(widget.title, style: TextStyle(color: AppDesign.textHi)),
       content: Column(

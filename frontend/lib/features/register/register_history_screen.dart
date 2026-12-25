@@ -501,9 +501,9 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
 
   Future<void> _open(HistoryEntry entry) async {
     if (_tab == 0) {
-      await _saleSource.open(context, entry);
+      await once(this, () => _saleSource.open(context, entry));
     } else {
-      await _movementSource().open(context, entry);
+      await once(this, () => _movementSource().open(context, entry));
     }
     if (mounted) await _load();
   }

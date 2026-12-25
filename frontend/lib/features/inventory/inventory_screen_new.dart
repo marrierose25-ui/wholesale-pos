@@ -618,7 +618,7 @@ class InventoryScreenState extends State<InventoryScreen>
         MoreMenuItem(label: 'Purchased', onTap: widget.onOpenPurchased!),
       if (isOwner && widget.conflictRepository != null)
         MoreMenuItem(label: 'Inventory conflicts', onTap: _openConflicts),
-      MoreMenuItem(label: 'Manage categories', onTap: _showCategoriesDialog),
+      MoreMenuItem(label: 'Manage categories', onTap: () => once(this, _showCategoriesDialog)),
       MoreMenuItem(
         label: _showInactive ? 'Show active items' : 'Show inactive items',
         onTap: _toggleShowInactive,
@@ -654,6 +654,8 @@ class InventoryScreenState extends State<InventoryScreen>
           builder: (context, constraints) {
             final phone = constraints.maxWidth < 640;
             final side = phone ? 12.0 : 24.0;
+            // A small phone with the keyboard open: the search and its results.
+            final tight = phone && constraints.maxHeight < 260;
             final storeSelect = KitSelect<String>(
               key: const Key('inventory_store_select'),
               value: _storeFilter ?? '',
@@ -688,8 +690,7 @@ class InventoryScreenState extends State<InventoryScreen>
                     children: [
                       if (phone) ...[
                         search,
-                        const SizedBox(height: 8),
-                        storeSelect,
+                        if (!tight) ...[const SizedBox(height: 8), storeSelect],
                       ] else
                         Row(
                           children: [
@@ -698,7 +699,7 @@ class InventoryScreenState extends State<InventoryScreen>
                             SizedBox(width: 240, child: storeSelect),
                           ],
                         ),
-                      if (_categories.isNotEmpty) ...[
+                      if (_categories.isNotEmpty && !tight) ...[
                         const SizedBox(height: 10),
                         AppPillBar(
                           items: [

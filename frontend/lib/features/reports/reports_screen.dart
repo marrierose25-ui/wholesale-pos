@@ -209,10 +209,24 @@ class ReportsScreenState extends State<ReportsScreen> {
 
   /// Shell refresh hook: reloads the visible tab (other tabs reload lazily
   /// when next opened).
-  Future<void> loadReports() async {
+  /// [silent] keeps the numbers on the page until the new ones are there.
+  Future<void> loadReports({bool silent = false}) async {
     final tabs = _visibleTabs;
     final index = _selectedIndex.clamp(0, tabs.length - 1);
     final tab = tabs[index];
+    // The other tabs are as old as this one: they load again when opened.
+    _cache.removeWhere((other, _) => other != tab);
+    if (silent && _cache.containsKey(tab)) {
+      final generation = _generation;
+      try {
+        final data = await _loadData(tab, _periodController.range);
+        if (!mounted || generation != _generation) return;
+        setState(() => _cache[tab] = data);
+      } catch (_) {
+        // The numbers shown stay; the next refresh tries again.
+      }
+      return;
+    }
     _cache.remove(tab);
     _errors.remove(tab);
     _loading.remove(tab);

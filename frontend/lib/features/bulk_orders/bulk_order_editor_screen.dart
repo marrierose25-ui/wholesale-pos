@@ -1105,7 +1105,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             ),
             child: Text(
               (customer?.name.trim().isNotEmpty ?? false)
-                  ? customer!.name.trim()[0].toUpperCase()
+                  ? customer!.name.trim().characters.first.toUpperCase()
                   : '?',
               style: TextStyle(
                 color: AppDesign.accent,

@@ -104,7 +104,7 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
                     child: Text(
                       widget.currentUser.username.isEmpty
                           ? '?'
-                          : widget.currentUser.username[0].toUpperCase(),
+                          : widget.currentUser.username.characters.first.toUpperCase(),
                       style: const TextStyle(
                         color: AppDesign.onBlue,
                         fontWeight: FontWeight.w700,

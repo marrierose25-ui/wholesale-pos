@@ -40,4 +40,11 @@ status=0
 NO_PROXY=127.0.0.1 TWO_DEVICES="$TMP/shop.json" flutter test --no-pub \
   test/integration/two_devices_local_test.dart || status=$?
 [ $status = 0 ] || tail -n 40 "$TMP/server.log"
-exit $status
+[ $status = 0 ] || exit $status
+
+# The shop is full now: try to break into it.
+cd ..
+# shellcheck disable=SC2086
+NO_PROXY=127.0.0.1 deno run -A ${DENO_ARGS:-} \
+  backend/supabase/tests/two_devices/break_in.ts \
+  "http://127.0.0.1:$((PORT + 2))" $((PORT + 3)) "$SECRET"

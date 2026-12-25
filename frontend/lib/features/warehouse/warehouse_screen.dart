@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -159,7 +160,9 @@ class WarehouseScreenState extends State<WarehouseScreen>
   Set<String>? _knownOpenIds;
   final Set<String> _newIds = {};
 
-  static const Duration _pollInterval = Duration(seconds: 20);
+  /// On a device this reads the local database. In the browser every tick is a
+  /// server call, and those are counted.
+  static const Duration _pollInterval = Duration(seconds: kIsWeb ? 60 : 20);
 
   bool get _isOwner => widget.currentUser.role == 'OWNER';
   bool get _canCreate => widget.currentUser.can(FeatureDef.warehouse);

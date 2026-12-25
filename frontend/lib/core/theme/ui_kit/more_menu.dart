@@ -86,13 +86,21 @@ Future<void> showMoreMenu(BuildContext context, List<MoreMenuItem> items) {
 
   final completer = Completer<void>();
   late final OverlayEntry entry;
-  var removed = false;
-  void close() {
-    if (!completer.isCompleted) completer.complete();
-    if (!removed) {
-      removed = true;
-      entry.remove();
-    }
+  LocalHistoryEntry? back;
+  // False when it was closed already: a second quick tap does nothing.
+  bool close() {
+    if (completer.isCompleted) return false;
+    completer.complete();
+    entry.remove();
+    back?.remove();
+    return true;
+  }
+
+  // Back closes the menu first, not the page below it.
+  final route = ModalRoute.of(context);
+  if (route != null) {
+    back = LocalHistoryEntry(impliesAppBarDismissal: false, onRemove: close);
+    route.addLocalHistoryEntry(back);
   }
 
   entry = OverlayEntry(
@@ -123,7 +131,7 @@ Future<void> showMoreMenu(BuildContext context, List<MoreMenuItem> items) {
 
 class _MoreMenuPanel extends StatelessWidget {
   final List<MoreMenuItem> items;
-  final VoidCallback onClose;
+  final bool Function() onClose;
 
   const _MoreMenuPanel({required this.items, required this.onClose});
 
@@ -157,8 +165,7 @@ class _MoreMenuPanel extends StatelessWidget {
             child: InkWell(
               onTap: item.enabled
                   ? () {
-                      onClose();
-                      item.onTap?.call();
+                      if (onClose()) item.onTap?.call();
                     }
                   : null,
               child: Opacity(

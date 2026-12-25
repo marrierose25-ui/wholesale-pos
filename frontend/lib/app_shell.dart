@@ -69,6 +69,7 @@ class PosRoot extends StatefulWidget {
 
 class _PosRootState extends State<PosRoot> {
   late ThemeMode _themeMode;
+  final _tapGuard = TapGuard.observer();
 
   @override
   void initState() {
@@ -96,6 +97,8 @@ class _PosRootState extends State<PosRoot> {
     return MaterialApp(
       title: 'Wholesale POS',
       debugShowCheckedModeBanner: false,
+      navigatorObservers: [_tapGuard],
+      builder: (_, child) => TapGuard(child: child),
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: _themeMode,
@@ -458,19 +461,12 @@ class _MainScaffoldState extends State<MainScaffold>
     }
   }
 
-  /// Silent background refreshes so every data screen shows the latest
-  /// figures the moment it is looked at — no manual refresh needed. Each loader
-  /// is guarded by its GlobalKey, so a screen the account can't open (null
-  /// currentState) is simply skipped.
+  /// After a change: the screen in view, and the Warehouse count in the menu.
+  /// The others load when they are opened ([_selectTab]); in the browser every
+  /// load is a counted server call.
   void _refreshDataScreens() {
-    _dashboardKey.currentState?.loadDashboard(silent: true);
-    _salesKey.currentState?.refresh();
-    _registerKey.currentState?.loadData(silent: true);
+    _loadScreen(_selectedIndex, silent: true);
     _warehouseKey.currentState?.refresh(silent: true);
-    _inventoryKey.currentState?.refresh(silent: true);
-    _purchasedKey.currentState?.refresh(silent: true);
-    _salesmanKey.currentState?.refresh();
-    _reportsKey.currentState?.loadReports();
   }
 
   /// Reloads the screen at a nav position, resolved through the current
@@ -509,7 +505,7 @@ class _MainScaffoldState extends State<MainScaffold>
       case 'purchased':
         _purchasedKey.currentState?.refresh(silent: silent);
       case 'reports':
-        _reportsKey.currentState?.loadReports();
+        _reportsKey.currentState?.loadReports(silent: silent);
     }
   }
 

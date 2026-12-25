@@ -40,6 +40,35 @@ class _Cloud implements SyncBackend {
   }
 }
 
+/// The same cloud answering for all tables at once. It stops after
+/// [stopAfter], as the gateway does when an answer grows large.
+class _BatchCloud extends _Cloud implements SyncBatchPullBackend {
+  String? stopAfter;
+  final asked = <List<String>>[];
+
+  @override
+  Future<SyncBatchPullResult> pullMany(
+    Map<String, Map<String, dynamic>?> cursors, {
+    int limit = 1000,
+  }) async {
+    asked.add([...cursors.keys]);
+    final pages = <(String, SyncPullResult)>[];
+    for (final MapEntry(key: table, value: cursor) in cursors.entries) {
+      final page = await pull(cursor: cursor, limit: limit, tables: [table]);
+      if (!page.isEmpty) pages.add((table, page));
+      if (table == stopAfter) {
+        stopAfter = null;
+        final names = [...cursors.keys];
+        return SyncBatchPullResult(
+          pages: pages,
+          next: names[names.indexOf(table) + 1],
+        );
+      }
+    }
+    return SyncBatchPullResult(pages: pages);
+  }
+}
+
 void main() {
   late Database db;
   late _Cloud cloud;
@@ -222,6 +251,40 @@ void main() {
       isNot(contains('salesman_item_costs')),
       reason: 'only pullNow asks for it, and only for an owner',
     );
+  });
+
+  test('one request brings every table, and a quiet round asks once', () async {
+    final batch = _BatchCloud()..tables = cloud.tables;
+    cloud = batch;
+    await sync();
+    final b = await book();
+    expect(b.sales, ['S-00001 Omer']);
+    expect(b.costs, isNotEmpty);
+    expect(batch.asked.single, [
+      ...CloudSyncPuller.tableOrder,
+      'salesman_item_costs',
+    ]);
+    await sync();
+    expect(batch.asked, hasLength(2));
+  });
+
+  test('an answer that stopped half way goes on from there', () async {
+    final batch = _BatchCloud()
+      ..tables = cloud.tables
+      ..stopAfter = 'salesman_items';
+    cloud = batch;
+    await sync();
+    expect((await book()).sales, ['S-00001 Omer']);
+    expect(batch.asked, hasLength(2));
+    expect(batch.asked.last.first, 'salesman_customers');
+  });
+
+  test('a seller never asks for the bought prices', () async {
+    final batch = _BatchCloud()..tables = cloud.tables;
+    cloud = batch;
+    signedIn = 'seller';
+    await sync();
+    expect(batch.asked.single, CloudSyncPuller.tableOrder);
   });
 }
 

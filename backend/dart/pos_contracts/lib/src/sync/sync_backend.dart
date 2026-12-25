@@ -184,6 +184,29 @@ abstract class SyncBackend {
   });
 }
 
+/// The answer to [SyncBatchPullBackend.pullMany].
+class SyncBatchPullResult {
+  /// One page per table that has rows, in the order asked. A table that is
+  /// missing before [next] has nothing new.
+  final List<(String table, SyncPullResult page)> pages;
+
+  /// The first table the cloud did not look at, or null when all were.
+  final String? next;
+
+  const SyncBatchPullResult({required this.pages, this.next});
+}
+
+/// A [SyncBackend] that answers for every table with one request, so a quiet
+/// round costs one server call instead of one per table.
+abstract class SyncBatchPullBackend {
+  /// [cursors] holds every table to ask for, parents before children, each
+  /// with its stored cursor or null.
+  Future<SyncBatchPullResult> pullMany(
+    Map<String, Map<String, dynamic>?> cursors, {
+    int limit = 1000,
+  });
+}
+
 /// The cloud refused this device's licence — as opposed to being unreachable.
 ///
 /// The distinction is the whole difference between "offline, keep selling" and

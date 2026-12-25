@@ -1927,3 +1927,35 @@ Reports > Sales (and its slow movers and Sales by day) left fakturs out while
 its Profit counted them, and the register day's "Money in" / "Money out" left
 out faktur cash and workers' pay. After that fix the reports, register and
 screen matrix tests were run again (306 passed), not the whole suite.
+
+## Stress test (2026-12-25)
+
+Schema unchanged (v54); `20270124000000_salesman.sql` (not applied anywhere)
+gained `pos_sync_changed` and the inventory fix below.
+
+- `flutter analyze --fatal-infos`: 0 issues
+- `flutter test` (without `sync_matrix_live_test.dart`, TZ Africa/Nairobi, in
+  parts): 1,724 passed, 1 skipped, 0 failed
+- `dart test`: `pos_core` 90 passed, `pos_contracts` 1 passed
+- `run_sql_suites.sh` (local PostgreSQL 17): 37 passed, 0 failed
+- `deno check` and `deno fmt --check` clean; `deno test` 177 passed, 0 failed
+- `two_devices/run.sh`: passed with half of one device's requests failing;
+  `break_in.ts` after it: 4,089 tries, 0 problems
+- A random tapper (typing, scrolling, Back, one to three quick taps, keyboard
+  open) went through the whole app in 26 rounds of 150 to 180 steps on a 390x844
+  and a 340x640 phone and a 1280 wide window; the last 6 rounds without a fault,
+  no record saved twice in any
+- 60,000 sales with 180,000 lines (one-off, 50 MB): dashboard and register day
+  under 0.1 s, a month's reports 0.2 s, a year's 1 to 1.5 s
+
+Found and fixed: pages opened twice on a double tap; the trash of a smaller
+unit removed the next row; Back left a page while its menu was open; the "done"
+card could close the page under it; small dialogs were cut off by the keyboard;
+names that start with an emoji broke the lists; Reports kept old numbers on its
+other tabs; a restored backup lost `sale_items.unit_cost_mm`, and with it all
+earlier profit; a slow writer's rows could be skipped by other devices; one
+idle device made two million server calls a month; the browser's Inventory list,
+product photos and stock setting always failed on the server.
+
+Not checked: real phones, paper print, Windows and Android builds, a live or
+staging server, the web app in a real browser.

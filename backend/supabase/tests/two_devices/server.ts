@@ -3,41 +3,21 @@
 // and the local throwaway PostgreSQL. Started by run.sh; loopback only, every
 // key is made up at start and forgotten at exit.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { b64url, startRest, text } from "./rest.ts";
 import { ed25519 } from "https://esm.sh/@noble/curves@1.4.0/ed25519";
 
 const [restUrl, port, jwtSecret, info] = Deno.args;
 if (new URL(restUrl).hostname !== "127.0.0.1") throw new Error("local only");
-const restPort = Number(port) + 1;
-const b64url = (b: Uint8Array) =>
-  btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_")
-    .replace(/=+$/, "");
-const text = (s: string) => new TextEncoder().encode(s);
 const hex = (b: Uint8Array) =>
   [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
-// supabase-js asks for <url>/rest/v1/...; PostgREST serves from the root.
-Deno.serve({ hostname: "127.0.0.1", port: restPort, onListen() {} }, (req) => {
-  const u = new URL(req.url);
-  return fetch(
-    restUrl + u.pathname.replace(/^\/rest\/v1/, "") + u.search,
-    { method: req.method, headers: req.headers, body: req.body },
-  );
-});
-
-const head = b64url(text(JSON.stringify({ alg: "HS256", typ: "JWT" })));
-const claims = b64url(text(JSON.stringify({ role: "service_role" })));
-const mac = await crypto.subtle.importKey(
-  "raw",
-  text(jwtSecret),
-  { name: "HMAC", hash: "SHA-256" },
-  false,
-  ["sign"],
+const { url, serviceKey } = await startRest(
+  restUrl,
+  Number(port) + 1,
+  jwtSecret,
 );
-const signed = await crypto.subtle.sign("HMAC", mac, text(`${head}.${claims}`));
-const serviceKey = `${head}.${claims}.${b64url(new Uint8Array(signed))}`;
 const licenseKey = ed25519.utils.randomPrivateKey();
 
-const url = `http://127.0.0.1:${restPort}`;
 Deno.env.set("SUPABASE_URL", url);
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", serviceKey);
 Deno.env.set(

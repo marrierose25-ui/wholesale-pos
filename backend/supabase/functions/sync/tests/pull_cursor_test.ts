@@ -45,7 +45,15 @@ class RecordingDb {
   /** (table, method, args) call log for the last from() chain. */
   calls: { table: string; method: string; args: unknown[] }[] = [];
 
-  rpc(fn: string, _params: Record<string, unknown>) {
+  /** What `pos_sync_changed` answers, and what it was asked. */
+  changed: string[] = [];
+  asked: Row[] = [];
+
+  rpc(fn: string, params: Record<string, unknown>) {
+    if (fn === "pos_sync_changed") {
+      this.asked = params.p_pages as Row[];
+      return Promise.resolve({ data: this.changed, error: null });
+    }
     if (fn === "rate_limit_hit") {
       return Promise.resolve({
         data: { allowed: true, retry_after_seconds: 0 },
@@ -475,4 +483,94 @@ Deno.test("pull: salesman_item_costs only for a signed-in owner", async () => {
     if (t === "salesman_item_costs") continue;
     for (const c of await tableColumns(t)) assert(!/bought|cost/.test(c), t);
   }
+});
+
+// ---------------------------------------------------------------------------
+// pull_many: one request per round.
+// ---------------------------------------------------------------------------
+async function pullMany(db: RecordingDb, extra: Record<string, unknown>) {
+  const res = await handleSyncRequest(
+    post({ action: "pull_many", license: await makeLicense(), ...extra }),
+    db,
+  );
+  return { status: res.status, body: await res.json() };
+}
+const row = (id: string, at = "2026-12-01T00:00:00Z") => ({
+  customer_id: "cust-1",
+  id,
+  received_at: at,
+});
+
+Deno.test("pull_many: a quiet round reads no table at all", async () => {
+  const db = new RecordingDb();
+  db.rows.sales = [row("s-1")];
+  const { body } = await pullMany(db, {
+    pages: [
+      {
+        table: "sales",
+        cursor: { received_at: "2026-12-01T00:00:00Z", id: "s-1" },
+      },
+      { table: "stock_movements", cursor: { seq: "7" } },
+      { table: "salesman_item_costs" },
+    ],
+  });
+  assertEquals(body, { ok: true, pages: [], next: null });
+  assertEquals(db.calls.filter((c) => c.table === "sales"), []);
+  // The bought prices are not even asked about without an owner's grant.
+  assertEquals(db.asked, [
+    {
+      table: "sales",
+      from: "sales",
+      seq: null,
+      at: "2026-12-01T00:00:00Z",
+      keys: ["id"],
+      values: ["s-1"],
+    },
+    { table: "stock_movements", from: "stock_movements", seq: "7", at: null },
+  ]);
+});
+
+Deno.test("pull_many: a table with more pages holds back its children", async () => {
+  const db = new RecordingDb();
+  db.rows.sales = [row("s-1"), row("s-2")];
+  db.rows.sale_items = [row("i-1")];
+  db.rows.users = [row("u-1")];
+  db.changed = ["pos_users", "users", "sales", "sale_items"];
+  const { body } = await pullMany(db, {
+    limit: 2,
+    pages: [{ table: "shifts" }, { table: "sales" }, { table: "sale_items" }],
+  });
+  assertEquals(body.pages.length, 1);
+  assertEquals(body.pages[0].table, "sales");
+  assertEquals(body.pages[0].has_more, true);
+  assertEquals(body.next, "sale_items");
+});
+
+Deno.test("pull_many: refuses unknown and repeated tables and bad cursors", async () => {
+  for (
+    const pages of [
+      undefined,
+      [],
+      [{ table: "licenses" }],
+      [{ table: "sales" }, { table: "sales" }],
+      [{ table: "sales", cursor: { received_at: "x", id: "1" } }],
+      [{ table: "sales", cursor: "1" }],
+      [null],
+    ]
+  ) {
+    const { status } = await pullMany(new RecordingDb(), { pages });
+    assertEquals(status, 400, JSON.stringify(pages));
+  }
+});
+
+Deno.test("pull: the cursor waits for slow writers before passing new rows", async () => {
+  const db = new RecordingDb();
+  const now = new Date().toISOString();
+  db.rows.sales = [row("s-1"), row("s-2", now)];
+  let { body } = await pull(db, "sales");
+  assertEquals(body.changes.sales.length, 2);
+  assertEquals(body.next_cursor.id, "s-1");
+  db.rows.sales = [row("s-2", now)];
+  body = (await pull(db, "sales")).body;
+  assertEquals(body.next_cursor, null);
 });

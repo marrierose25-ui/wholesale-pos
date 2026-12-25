@@ -131,6 +131,7 @@ Future<PosCustomer?> _createPosCustomer(
   final created = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
+      scrollable: true,
       title: const Text('New customer'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -161,8 +162,6 @@ Future<PosCustomer?> _createPosCustomer(
   );
   final name = nameController.text.trim();
   final phone = phoneController.text.trim();
-  nameController.dispose();
-  phoneController.dispose();
   if (created != true) return null;
   final id = const Uuid().v4();
   try {

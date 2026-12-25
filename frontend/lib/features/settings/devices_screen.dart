@@ -173,6 +173,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
         throw CloudApiException('Sign-in did not return a session.');
       }
       widget.api.token = token;
+      if (!mounted) return;
       _passwordController.clear();
       setState(() => _signingIn = false);
       await _refreshDevices();
