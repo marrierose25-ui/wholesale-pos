@@ -34,11 +34,30 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Size get preferredSize => const Size.fromHeight(64);
 
+  /// A main page's name shrinks on a narrow phone; other titles (a customer's
+  /// name) are cut.
+  Widget _phoneTitle({required bool shrink, required double size}) {
+    final text = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: AppDesign.textStrong,
+        fontSize: size,
+        fontWeight: FontWeight.w700,
+        fontFamily: AppDesign.fontBody,
+        letterSpacing: -0.2,
+      ),
+    );
+    return shrink ? FittedBox(fit: BoxFit.scaleDown, child: text) : text;
+  }
+
   Widget _phone(BuildContext context) {
-    final inner = PhoneBack.of(context);
     final back = showBack
         ? onBack ?? () => Navigator.of(context).maybePop()
-        : inner;
+        : null;
+    final menu = back == null ? PhoneMenu.of(context) : null;
+    final openMenu = menu?.onOpen;
     final strong = AppDesign.textStrong;
     return Material(
       color: AppDesign.card,
@@ -47,7 +66,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
         child: SizedBox(
           height: 60,
           child: Padding(
-            padding: EdgeInsets.only(left: back == null ? 16 : 4, right: 10),
+            padding: EdgeInsets.only(left: back == null && openMenu == null ? 16 : 4, right: 10),
             child: Row(
               children: [
                 if (back != null)
@@ -60,6 +79,25 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                       color: strong,
                     ),
                     onPressed: back,
+                  )
+                else if (openMenu != null)
+                  IconButton(
+                    key: const ValueKey('phone_menu'),
+                    tooltip: 'Menu',
+                    icon: Badge(
+                      isLabelVisible: menu!.badge > 0,
+                      backgroundColor: AppDesign.danger,
+                      label: Text(
+                        menu.badge > 99 ? '99+' : '${menu.badge}',
+                        textScaler: TextScaler.noScaling,
+                      ),
+                      child: Icon(
+                        CupertinoIcons.line_horizontal_3,
+                        size: 25,
+                        color: strong,
+                      ),
+                    ),
+                    onPressed: openMenu,
                   ),
                 Expanded(
                   child: Row(
@@ -71,17 +109,13 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Flexible(
-                              child: Text(
-                                title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: strong,
-                                  fontSize: back == null ? 22 : 17,
-                                  fontWeight: FontWeight.w700,
-                                  fontFamily: AppDesign.fontBody,
-                                  letterSpacing: -0.2,
-                                ),
+                              child: _phoneTitle(
+                                shrink: openMenu != null,
+                                size: back != null
+                                    ? 17
+                                    : openMenu != null
+                                    ? 20
+                                    : 22,
                               ),
                             ),
                             if ((subtitle ?? '').isNotEmpty)
@@ -123,7 +157,9 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                 if (actions.isNotEmpty)
                   ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxWidth: MediaQuery.sizeOf(context).width * 0.6,
+                      maxWidth:
+                          MediaQuery.sizeOf(context).width *
+                          (openMenu == null ? 0.6 : 0.68),
                     ),
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,

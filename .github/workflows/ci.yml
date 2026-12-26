@@ -59,6 +59,38 @@ jobs:
       - name: Build Windows desktop
         run: flutter build windows --release
 
+      # The program itself: it must still be open after 30 seconds.
+      - name: Start the Windows program
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem build/windows/x64/runner/Release/*.exe | Select-Object -First 1
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep 30
+          if ($app.HasExited) { throw "The program closed by itself: $($app.ExitCode)" }
+          $app.Refresh()
+          if (-not $app.Responding -or $app.MainWindowHandle -eq 0) { throw "No window, or it hangs" }
+          Stop-Process $app
+
+  # The whole app pressed through as a real Windows program.
+  windows-app:
+    name: Whole app on Windows
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: ./frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure unzip is available (Windows runner)
+        shell: bash
+        working-directory: .
+        run: command -v unzip || choco install unzip -y --no-progress
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter test integration_test/whole_app_test.dart -d windows
+
   # Edge Function gate: the Deno suites (licensing activation + rate limits,
   # pos-api router/auth/device authorization, sync push security) previously
   # only ran locally, so a regression could reach the branch green. Format,
@@ -95,7 +127,13 @@ jobs:
   # on real emulator SQLite. Synthetic fixture only. (No iOS app is planned;
   # the iOS job was removed 2026-12-13.)
   android-database:
+    name: android-database (Android ${{ matrix.api == 24 && '7' || '14' }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 24 is the oldest Android the app installs on.
+        api: [24, 34]
     defaults:
       run:
         working-directory: ./frontend
@@ -119,11 +157,51 @@ jobs:
       - name: Android database integration tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           working-directory: ./frontend
           script: flutter test integration_test -d emulator-5554
+
+  # The version the client has is updated to this one on a real Android
+  # system, then the app is killed again and again while it sells.
+  android-update:
+    name: Update over the client's old version (Android)
+    runs-on: ubuntu-latest
+    env:
+      APKS: /tmp/apks
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: flutter pub get
+        working-directory: ./frontend
+      - name: Build the old and the new app
+        run: bash frontend/integration_test/upgrade/build.sh
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          script: bash frontend/integration_test/upgrade/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-pictures
+          path: /tmp/apks/*.png
 
   supabase-replay:
     name: Supabase cold migration replay

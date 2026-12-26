@@ -172,12 +172,14 @@ void main() {
         expectEmpty('store and customer, other page');
 
         if (phone) {
+          // The side menu lies over the page: looking into it leaves nothing.
           await chooseStore();
-          await tester.tap(find.text('More'));
-          await frames(3);
-          await tester.tap(find.text('tab pos'));
-          await frames(3);
-          expectEmpty('the More page');
+          await tester.tap(find.byKey(const ValueKey('phone_menu')));
+          await frames(5);
+          await tester.tap(find.byTooltip('Close menu'));
+          await frames(5);
+          expect(inStore('Main Store'), findsOneWidget);
+          await otherTabAndBack();
         }
 
         // With an item it stays.

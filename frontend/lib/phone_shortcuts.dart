@@ -11,8 +11,8 @@ import 'features/inventory/stock_operations_screen.dart';
 import 'features/inventory/stores_screen.dart';
 import 'features/users/user_management_screen.dart';
 
-/// Pages that sit inside Inventory, Dashboard and Settings, one tap away on
-/// the phone's More page. The rights are the ones of the page they sit in.
+/// Pages that sit inside Inventory, Dashboard and Settings, one tap away
+/// in the phone's side menu. The rights are the ones of the page they sit in.
 List<PhoneShortcut> phoneShortcuts(
   BuildContext context, {
   required AppBackend backend,

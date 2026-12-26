@@ -136,16 +136,20 @@ class _BusyShop {
   static const _uuid = Uuid();
   _BusyShop(this.shop, this.seed) : random = Random(seed);
 
-  int n(int max) => random.nextInt(max);
+  int n(int max) => max <= 1 << 32
+      ? random.nextInt(max)
+      : (random.nextDouble() * max).floor();
   bool chance(int percent) => n(100) < percent;
   T? any<T>(Iterable<T> from) {
     final list = from.toList();
     return list.isEmpty ? null : list[n(list.length)];
   }
 
-  /// Birr with some cents now and then.
+  /// Birr with some cents now and then. In every third shop thousands of birr:
+  /// a wholesaler's sales run into the millions.
+  late final int scale = seed % 3 == 0 ? 5000 : 1;
   int money(int maxBirr) =>
-      (1 + n(maxBirr)) * 100 + (chance(20) ? n(100) : 0);
+      ((1 + n(maxBirr)) * 100 + (chance(20) ? n(100) : 0)) * scale;
 
   /// 1..max of a unit, sometimes half of one.
   int amount(int max) => (1 + n(max)) * 1000 + (chance(15) ? 500 : 0);

@@ -222,6 +222,10 @@ export const PULL_TABLES: Record<
   // Round 4 I1: the owner's bulk-order customer list and fixed prices pull
   // as plain rows like pos_customers.
   bulk_customers: { from: "bulk_customers", select: "*" },
+  // The app stopped asking for it in Dec 2026. A device that is updated later
+  // still does, and one refused table ends its whole pull: never remove a
+  // table from this list.
+  bulk_customer_prices: { from: "bulk_customer_prices", select: "*" },
   faktur_cities: { from: "faktur_cities", select: "*" },
   // Salesman. The bought price is the owner's secret: a licence alone never
   // gets it, only a device where an owner is signed in (see pull).

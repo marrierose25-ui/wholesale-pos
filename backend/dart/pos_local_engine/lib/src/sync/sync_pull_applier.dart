@@ -1405,7 +1405,6 @@ class SyncPullApplier {
       final row = rows[i];
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
-      if (await _exists(txn, 'sale_payments', id)) continue;
       final saleId = _str(row['sale_id']);
       if (saleId == null) {
         skipped++;
@@ -1416,16 +1415,20 @@ class SyncPullApplier {
         break;
       }
       // A sale holds one row per method, and the cloud gives the rows of an
-      // edited sale ids of its own: take its row over the one kept here.
+      // edited sale ids of its own: take its row over the one kept here. A
+      // version before v54 kept both.
+      final known = await _exists(txn, 'sale_payments', id);
       if (await _hasPendingSaleEdit(txn, saleId)) {
+        if (known) continue;
         _noteOrphan(table, i, row); // asked for again once the edit is through
         break;
       }
       await txn.delete(
         'sale_payments',
-        where: 'sale_id = ? AND method = ?',
-        whereArgs: [saleId, (_str(row['method']) ?? 'CASH').toUpperCase()],
+        where: 'sale_id = ? AND method = ? AND id <> ?',
+        whereArgs: [saleId, (_str(row['method']) ?? 'CASH').toUpperCase(), id],
       );
+      if (known) continue;
       created += await _insert(txn, 'sale_payments', {
         'id': id,
         'sale_id': saleId,
@@ -2146,16 +2149,16 @@ class SyncPullApplier {
     for (final row in changeRows) {
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
-      if (await _exists(txn, 'sale_payment_changes', id)) continue;
       final saleId = _str(row['sale_id']);
       final revisionId = _str(row['revision_id']);
       if (saleId == null || revisionId == null) continue;
       // One change per method and edit, under an id of the cloud's own.
       await txn.delete(
         'sale_payment_changes',
-        where: 'revision_id = ? AND method = ?',
-        whereArgs: [revisionId, _str(row['method']) ?? 'CASH'],
+        where: 'revision_id = ? AND method = ? AND id <> ?',
+        whereArgs: [revisionId, _str(row['method']) ?? 'CASH', id],
       );
+      if (await _exists(txn, 'sale_payment_changes', id)) continue;
       created += await _insert(txn, 'sale_payment_changes', {
         'id': id,
         'sale_id': saleId,

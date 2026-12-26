@@ -575,8 +575,8 @@ class _MainScaffoldState extends State<MainScaffold>
       canPop: _selectedIndex == 0 && !(_navFeatureKeys[_selectedIndex] == 'warehouse' && (_warehouseKey.currentState?.hasOpenCity ?? false)),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_navFeatureKeys[_selectedIndex] == 'warehouse' && (_warehouseKey.currentState?.closeCity() ?? false)) return;
         if (_phoneKey.currentState?.handleBack() ?? false) return;
+        if (_navFeatureKeys[_selectedIndex] == 'warehouse' && (_warehouseKey.currentState?.closeCity() ?? false)) return;
         _selectTab(0);
       },
       child: child,

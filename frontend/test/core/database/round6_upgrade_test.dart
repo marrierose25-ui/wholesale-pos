@@ -80,6 +80,29 @@ void main() {
       'purchased_at': now,
       'created_at': now,
     });
+    // Money booked on a drawer this device later forgot, and the places
+    // where the last sync stopped.
+    await old.insert('shifts', {
+      'id': 'drawer',
+      'cashier_id': 'owner',
+      'opening_cash_minor_units': 0,
+      'status': 'OPEN',
+      'opened_at': now,
+    });
+    await old.insert('bulk_order_payments', {
+      'id': 'pay',
+      'order_id': 'f',
+      'kind': 'PAYMENT',
+      'method': 'CASH',
+      'amount_minor_units': 100,
+      'items_part_minor_units': 100,
+      'workers_part_minor_units': 0,
+      'shift_id': 'forgotten',
+      'created_by': 'owner',
+      'created_at': now,
+    });
+    await old.insert('settings', {'key': 'sync_cursor.sales', 'value': '7'});
+    await old.insert('settings', {'key': 'mine', 'value': 'kept'});
     for (final sql in (golden['triggers'] as Map).values) {
       await old.execute(sql as String);
     }
@@ -102,6 +125,14 @@ void main() {
       hasLength(1),
     );
     expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    expect((await db.query('bulk_order_payments')).single['shift_id'], 'drawer');
+    // Its guard is back.
+    await expectLater(
+      db.update('bulk_order_payments', {'amount_minor_units': 1}),
+      throwsA(isA<DatabaseException>()),
+    );
+    expect(await LocalDatabase.getSetting(db, 'sync_cursor.sales'), isNull);
+    expect(await LocalDatabase.getSetting(db, 'mine'), 'kept');
     await db.close();
     await dir.delete(recursive: true);
   });

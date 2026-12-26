@@ -736,6 +736,14 @@ stock, the register, sales reports or the dashboard.
 What is left, what is sold, profit and what is not paid yet are derived
 (`pos_core/salesman.dart`), never stored.
 
+The same step repairs what older versions left behind:
+
+- the places where the sync stopped (`sync_cursor.%`, `sync_orphan_strikes.%`)
+  are cleared, so the shop is read once more from the start: older versions
+  stepped over rows they could not read;
+- money that names a drawer (`shift_id`) this device forgot moves to the newest
+  drawer (`_adoptLostShifts`); the Register left it out before.
+
 ## Schema v53 (Round 6)
 
 `_applyRound6` only adds columns (each guarded by `PRAGMA table_info`) and one

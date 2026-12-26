@@ -284,6 +284,21 @@ Deno.test("pull: every PULL_TABLES order/key column exists in the migrations", a
   }
 });
 
+Deno.test("pull: an app that is not updated yet still gets every table it asks for", () => {
+  // CloudSyncPuller.tableOrder of the app the shop used before (Dec 23 2026).
+  // It asks one by one and stops at the first refusal.
+  const asked =
+    `users products product_images product_categories stores store_inventory
+    stock_operations stocktake_lines picklists picklist_items shifts
+    pos_customers sales sale_items sale_pickups sale_payments
+    sale_revisions sale_payment_changes bulk_orders bulk_order_lines
+    bulk_order_takes bulk_order_payments faktur_cities bulk_customers
+    bulk_customer_prices direct_purchases direct_purchase_lines
+    stock_movements inventory_sync_conflicts inventory_stock_adjustments
+    cash_movements credit_repayments void_requests shop_profile`.split(/\s+/);
+  assertEquals(asked.filter((t) => !(t in PULL_TABLES)), []);
+});
+
 // ---------------------------------------------------------------------------
 // SYNC-01 (b): multi-key cursor -> the expected PostgREST or() string.
 // ---------------------------------------------------------------------------

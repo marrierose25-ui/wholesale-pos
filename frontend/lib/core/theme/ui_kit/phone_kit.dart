@@ -348,16 +348,25 @@ List<Widget> phoneChips(Iterable<StatusChipData> chips) => [
   for (final c in chips) StatusChip.fromData(c),
 ];
 
-/// Tells the header of a page opened from "More" how to go back there.
-class PhoneBack extends InheritedWidget {
-  final VoidCallback? onBack;
+/// Gives the header of a main page its button for the phone's side menu.
+class PhoneMenu extends InheritedWidget {
+  final VoidCallback? onOpen;
 
-  const PhoneBack({super.key, required this.onBack, required super.child});
+  /// What waits on the pages inside the menu.
+  final int badge;
 
-  static VoidCallback? of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<PhoneBack>()?.onBack;
+  const PhoneMenu({
+    super.key,
+    required this.onOpen,
+    required this.badge,
+    required super.child,
+  });
+
+  static PhoneMenu? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PhoneMenu>();
 
   @override
-  bool updateShouldNotify(PhoneBack oldWidget) =>
-      (onBack == null) != (oldWidget.onBack == null);
+  bool updateShouldNotify(PhoneMenu oldWidget) =>
+      (onOpen == null) != (oldWidget.onOpen == null) ||
+      badge != oldWidget.badge;
 }

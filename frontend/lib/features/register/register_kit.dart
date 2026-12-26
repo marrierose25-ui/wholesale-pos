@@ -581,7 +581,7 @@ class _CashMovementPreviewScreenState extends State<CashMovementPreviewScreen> {
                 ],
               ),
             ),
-      title: '${movementKind(m)} · ${MoneyUtils.formatBr(m.amountMinorUnits)}',
+      title: movementKind(m),
       chips: [status],
       moreItems: [
         if (!m.isVoidApproved && !m.isVoidPending)

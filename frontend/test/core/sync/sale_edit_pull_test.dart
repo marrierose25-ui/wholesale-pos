@@ -174,6 +174,32 @@ void main() {
     },
   );
 
+  test('two cash rows an older version left become the cloud\'s one', () async {
+    await db.insert('sale_payments', {
+      'id': 'cloud-pay',
+      'sale_id': 'sale-1',
+      'method': 'CASH',
+      'amount_minor_units': 10000,
+      'created_at': '2026-12-17T10:00:00',
+    });
+    await SyncPullApplier(db).apply(
+      SyncPullResult(
+        changes: {
+          'sale_payments': [
+            {
+              'id': 'cloud-pay',
+              'sale_id': 'sale-1',
+              'method': 'CASH',
+              'amount_minor_units': 10000,
+              'created_at': '2026-12-17T10:00:00+00:00',
+            },
+          ],
+        },
+      ),
+    );
+    expect((await db.query('sale_payments')).single['id'], 'cloud-pay');
+  });
+
   test('a pulled rewrite replaces lines, payments and totals', () async {
     final report = await SyncPullApplier(db).apply(page());
     // One revision row + one payment-change row.

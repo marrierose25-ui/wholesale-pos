@@ -195,6 +195,42 @@ void main() {
     expect(movements.single['quantity_milliunits'], 200);
   });
 
+  test('refunding two lines works when the first never left the stock', () async {
+    await saveCollectLaterSale();
+    final first = (await db.query('sale_items')).single;
+    // A line of an older sale: its goods have no stock movement here.
+    await db.insert('sale_items', {...first, 'id': 'item-0'});
+    await db.update('sales', {
+      'subtotal_minor_units': 20000,
+      'total_minor_units': 20000,
+      'amount_paid_minor_units': 20000,
+    });
+    await db.update('sale_payments', {'amount_minor_units': 20000});
+    for (final order in [
+      {'item-0': 200, 'item-1': 200},
+      {'item-1': 200, 'item-0': 200},
+    ]) {
+      expect(
+        await pickups.cancelRemainder(
+          saleId: 'sale-1',
+          cancelMilliunits: order,
+          refundMethod: 'CASH',
+          userId: 'owner-1',
+        ),
+        4000,
+      );
+    }
+    expect(
+      await db.query('sale_pickups', where: "kind = 'CANCEL'"),
+      hasLength(4),
+    );
+    expect(
+      (await db.query('store_inventory')).single['on_hand_milliunits'],
+      1400,
+    );
+    expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
   test('cash cancel without an open shift is refused', () async {
     await saveCollectLaterSale();
     await db.update('shifts', {'status': 'CLOSED'}, where: 'id = ?', whereArgs: ['shift-1']);

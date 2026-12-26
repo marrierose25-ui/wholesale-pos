@@ -1242,7 +1242,10 @@ faktur state while retaining refund and permission checks.
   `bulk_orders` columns and the `direct_purchases` void columns. A key that is
   missing in an older device's payload changes nothing; an explicit null clears.
 * **`bulk_customer_prices` is no longer pulled** and the app writes no new rows. Fixed prices per
-  customer were replaced by the product's discount price.
+  customer were replaced by the product's discount price. The gateway still
+  answers for it: a device that is not updated yet asks for it, and one refused
+  table ends its whole pull (found Dec 26 2026 by running both app versions
+  against one server).
 * **Cash on a faktur:** a tablet's shift id does not exist on the server, so cash
   payments and refunds of a faktur, and a ቀሪ እቃ cash refund, are booked on the
   shop's open server shift (`pos_ensure_shift`).
@@ -1379,6 +1382,21 @@ rules since then:
 - **A store** can be deleted when nothing is in stock there; its empty stock
   rows go with it. If another device brought goods meanwhile, it is refused and
   the store comes back.
+
+## Old and new app versions together (2026-12-26)
+
+The server is updated first; a phone may stay on the version before Round 6
+(v52) for weeks. Both were run against one server:
+
+* The old app's sales, purchases, fakturs and payments arrive right, and the
+  other devices show the right numbers.
+* The old app itself can show wrong drawer money: it cannot read some of the
+  newer rows and steps over them. Its first start after the update reads the
+  whole shop once more (`docs/DATABASE.md`, v54), and then it shows what the
+  others show.
+* Amounts: every money column on the server is `bigint`. Two on
+  `picklist_items` were `integer` until `20270124000000_salesman.sql`, so a
+  warehouse line above 21,474,836.47 birr was refused.
 
 ## Keeping the server small (2026-12-25)
 

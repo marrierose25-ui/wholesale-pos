@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,16 +15,17 @@ import 'package:wholesale_pos_app/main.dart';
 
 import '../test/core/sync/round6_offline_week_test.dart' show playOfflineWeek;
 
-/// The whole app on a real Android system: its own SQLite, keyboard, fonts and
-/// screen. A shop with a week of work is opened, every page is visited, a sale
+/// The whole app on a real Android or Windows system: its own SQLite, keyboard,
+/// fonts and screen. A shop with a week of work is opened, every page is visited, a sale
 /// is made by hand, the shop is backed up and brought back, and then a robot
-/// presses at random. Any error on the screen fails the test.
+/// presses at random. On Android the screen is turned along the way. Any error
+/// on the screen fails the test.
 ///
 /// Run: flutter test integration_test/whole_app_test.dart -d DEVICE
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('a shop day on Android', (tester) async {
+  testWidgets('a shop day', (tester) async {
     final support = await getApplicationSupportDirectory();
     final dir = await support.createTemp('whole_app');
     final path = '${dir.path}/shop.db';
@@ -30,6 +33,7 @@ void main() {
     await playOfflineWeek(db, closeDay: false);
     await db.update('store_inventory', {'on_hand_milliunits': 1000000000});
 
+    final trail = <String>[];
     Future<void> settle([int n = 10]) async {
       for (var i = 0; i < n; i++) {
         await tester.pump(const Duration(milliseconds: 60));
@@ -77,10 +81,35 @@ void main() {
       calm('opening');
     }
 
-    final more = find.byKey(const ValueKey('phone_more')).hitTestable();
+    // Portrait to landscape or back, as when somebody turns a phone. A window
+    // on Windows has no such thing.
+    Future<void> turn(String when) async {
+      if (Platform.isWindows) return;
+      final was = tester.view.physicalSize;
+      if (Platform.isAndroid) {
+        await SystemChrome.setPreferredOrientations([
+          was.width < was.height
+              ? DeviceOrientation.landscapeLeft
+              : DeviceOrientation.portraitUp,
+        ]);
+        for (var i = 0; i < 100 && tester.view.physicalSize == was; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(tester.view.physicalSize, isNot(was), reason: 'the turn');
+      } else {
+        tester.view.physicalSize = was.flipped;
+      }
+      await settle();
+      calm('turning the screen $when');
+    }
+
+    final more = find.byKey(const ValueKey('phone_menu')).hitTestable();
+    final sidebar = find.text('Wholesale POS').hitTestable();
+    bool atHome() =>
+        more.evaluate().isNotEmpty || sidebar.evaluate().isNotEmpty;
     Future<void> home() async {
       FocusManager.instance.primaryFocus?.unfocus();
-      for (var i = 0; i < 8 && more.evaluate().isEmpty; i++) {
+      for (var i = 0; i < 8 && !atHome(); i++) {
         await tester.binding.handlePopRoute();
         await settle();
         // A half-made form asks first.
@@ -90,14 +119,30 @@ void main() {
           await settle();
         }
       }
-      expect(more, findsOneWidget, reason: 'the way back to the main pages');
+      expect(atHome(), isTrue, reason:
+          'the way back to the main pages from: '
+          '${find.byType(Text).hitTestable().evaluate().map((e) => (e.widget as Text).data)}'
+          ' after ${trail.skip(max(0, trail.length - 12)).join(' > ')}');
     }
 
     Future<void> go(String page) async {
       await home();
       var tab = find.text(page).hitTestable();
+      if (sidebar.evaluate().isNotEmpty) {
+        // The sidebar scrolls on a phone held sideways.
+        final item = find.descendant(
+          of: find.byType(ListView).first,
+          matching: find.text(page),
+        );
+        await tester.ensureVisible(item);
+        await settle(3);
+        await tester.tap(item.hitTestable());
+        await settle(20);
+        calm(page);
+        return;
+      }
       if (tab.evaluate().isEmpty) {
-        await tester.tap(more);
+        await tester.tap(more.last);
         await settle();
         tab = find.text(page).hitTestable();
         if (tab.evaluate().isEmpty) {
@@ -136,6 +181,8 @@ void main() {
         await settle();
         calm('$page, refresh');
       }
+      await turn('on $page');
+      await turn('back on $page');
     }
 
     // A sale by hand.
@@ -173,8 +220,11 @@ void main() {
       '1',
     );
     await settle();
-    await tester.tap(find.text('Done').hitTestable().last);
+    // A phone asks for the quantity in a sheet, a wide screen in the row.
+    final done = find.text('Done').hitTestable();
+    if (done.evaluate().isNotEmpty) await tester.tap(done.last);
     await settle();
+    await turn('in the middle of a sale');
     await tester.enterText(
       find.byKey(const Key('customer_search_field')),
       'Berari',
@@ -182,12 +232,15 @@ void main() {
     await settle();
     await tester.tap(find.text('Berari').hitTestable().last);
     await settle();
+    await turn('back in the middle of a sale');
     await tester.tap(find.text('Next: payment').hitTestable().last);
     await settle();
     await tester.enterText(find.byKey(const Key('pos_cash')), '500');
     await settle();
     FocusManager.instance.primaryFocus?.unfocus();
     await settle();
+    await turn('with the money typed');
+    await turn('back with the money typed');
     await tester.tap(find.text('Complete sale').hitTestable().last);
     await settle(30);
     calm('the sale');
@@ -260,12 +313,15 @@ void main() {
       'import|export|restore|logout|log out|web',
       caseSensitive: false,
     );
-    final trail = <String>[];
     for (var i = 0; i < 500; i++) {
       if (i % 40 == 0) {
         final page = pages[(i ~/ 40) % pages.length];
         trail.add('go $page');
         await go(page);
+      }
+      if (i % 25 == 24) {
+        trail.add('turn');
+        await turn(trail.skip(max(0, trail.length - 8)).join(' > '));
       }
       final fields = find.byType(EditableText).hitTestable();
       if (random.nextInt(4) == 0 && fields.evaluate().isNotEmpty) {
@@ -330,6 +386,7 @@ void main() {
       await db.query('store_inventory', where: 'on_hand_milliunits < 0'),
       isEmpty,
     );
+    if (Platform.isAndroid) await SystemChrome.setPreferredOrientations([]);
     await tester.pumpWidget(const SizedBox());
     await settle();
     await db.close();

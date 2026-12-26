@@ -1,7 +1,4 @@
-import 'dart:async';
-
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_design.dart';
@@ -54,8 +51,8 @@ Future<void> showMoreMenu(BuildContext context, List<MoreMenuItem> items) {
   if (anchorBox is! RenderBox || !anchorBox.hasSize) {
     return Future<void>.value();
   }
-  final overlay = Overlay.of(context);
-  final overlayBox = overlay.context.findRenderObject();
+  final navigator = Navigator.of(context);
+  final overlayBox = navigator.overlay?.context.findRenderObject();
   if (overlayBox is! RenderBox) return Future<void>.value();
 
   final anchorTopLeft = anchorBox.localToGlobal(
@@ -85,60 +82,67 @@ Future<void> showMoreMenu(BuildContext context, List<MoreMenuItem> items) {
   final top = openAbove ? null : anchorTopLeft.dy + anchorSize.height + gap;
   final bottom = openAbove ? screen.height - anchorTopLeft.dy + gap : null;
 
-  final completer = Completer<void>();
-  late final OverlayEntry entry;
-  LocalHistoryEntry? back;
-  late final KeyEventCallback onEscape;
+  return navigator.push(
+    _MoreMenuRoute(
+      items: items,
+      left: left,
+      top: top,
+      bottom: bottom,
+      width: panelWidth,
+    ),
+  );
+}
+
+/// A route of its own, so Back, Escape and a tap beside it close the menu and
+/// not the page below, whatever that page does with Back.
+class _MoreMenuRoute extends PopupRoute<void> {
+  final List<MoreMenuItem> items;
+  final double left, width;
+  final double? top, bottom;
+
+  _MoreMenuRoute({
+    required this.items,
+    required this.left,
+    required this.width,
+    this.top,
+    this.bottom,
+  });
+
+  @override
+  bool get barrierDismissible => true;
+  @override
+  Color? get barrierColor => null;
+  @override
+  String get barrierLabel => 'Close';
+  @override
+  Duration get transitionDuration => Duration.zero;
+
   // False when it was closed already: a second quick tap does nothing.
-  bool close() {
-    if (completer.isCompleted) return false;
-    completer.complete();
-    HardwareKeyboard.instance.removeHandler(onEscape);
-    entry.remove();
-    back?.remove();
+  bool _close() {
+    if (!isCurrent) return false;
+    navigator!.pop();
     return true;
   }
 
-  onEscape = (event) =>
-      event is KeyDownEvent &&
-      event.logicalKey == LogicalKeyboardKey.escape &&
-      close();
-  HardwareKeyboard.instance.addHandler(onEscape);
-
-  // Back closes the menu first, not the page below it.
-  final route = ModalRoute.of(context);
-  if (route != null) {
-    back = LocalHistoryEntry(impliesAppBarDismissal: false, onRemove: close);
-    route.addLocalHistoryEntry(back);
-  }
-
-  entry = OverlayEntry(
-    builder: (overlayContext) => Stack(
-      children: [
-        Positioned.fill(
-          // MouseRegion: no hover or tooltip from what lies under it.
-          child: MouseRegion(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: close,
-            ),
-          ),
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => Stack(
+    children: [
+      Positioned(
+        left: left,
+        top: top,
+        bottom: bottom,
+        width: width,
+        child: Material(
+          type: MaterialType.transparency,
+          child: _MoreMenuPanel(items: items, onClose: _close),
         ),
-        Positioned(
-          left: left,
-          top: top,
-          bottom: bottom,
-          width: panelWidth,
-          child: Material(
-            type: MaterialType.transparency,
-            child: _MoreMenuPanel(items: items, onClose: close),
-          ),
-        ),
-      ],
-    ),
+      ),
+    ],
   );
-  overlay.insert(entry);
-  return completer.future;
 }
 
 class _MoreMenuPanel extends StatelessWidget {

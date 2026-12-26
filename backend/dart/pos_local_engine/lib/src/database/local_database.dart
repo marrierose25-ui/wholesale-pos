@@ -1198,7 +1198,17 @@ class LocalDatabase {
       await _applyRound5(db);
     }
     if (oldVersion < 53) await _applyRound6(db);
-    if (oldVersion < 54) await _applySalesman(db);
+    if (oldVersion < 54) {
+      await _applySalesman(db);
+      // Older versions stepped over rows they could not read, and those never
+      // come again by themselves. Read the shop once more from the start; the
+      // cloud's row wins where nothing waits here.
+      await db.delete(
+        'settings',
+        where: "key LIKE 'sync_cursor.%' OR key LIKE 'sync_orphan_strikes.%'",
+      );
+      await _adoptLostShifts(db);
+    }
     if (pause != null) await pause('late');
   }
 
@@ -1374,6 +1384,44 @@ class LocalDatabase {
     'salesman_payments',
     'salesman_adjustments',
   ];
+
+  /// Before v54 a device that took over the cloud's drawer forgot some of the
+  /// money it had already booked on its own: those rows name a drawer that is
+  /// gone, and the Register left them out. They move to the newest drawer; the
+  /// Register counts by day, so only their being on one matters.
+  static Future<void> _adoptLostShifts(Database db) async {
+    const newest =
+        "(SELECT id FROM shifts ORDER BY status = 'OPEN' DESC, "
+        'opened_at DESC LIMIT 1)';
+    // Two of these are append-only: their guard steps aside for a moment.
+    final guards = await db.query(
+      'sqlite_master',
+      columns: const ['name', 'sql'],
+      where:
+          "type = 'trigger' AND sql LIKE '%BEFORE UPDATE ON%' "
+          "AND tbl_name IN ('bulk_order_payments', 'sale_pickups')",
+    );
+    for (final guard in guards) {
+      await db.execute('DROP TRIGGER ${guard['name']}');
+    }
+    for (final (table, column) in const [
+      ('sales', 'shift_id'),
+      ('sales', 'voided_shift_id'),
+      ('cash_movements', 'shift_id'),
+      ('credit_repayments', 'shift_id'),
+      ('bulk_order_payments', 'shift_id'),
+      ('sale_pickups', 'shift_id'),
+    ]) {
+      await db.execute(
+        'UPDATE $table SET $column = $newest WHERE $column IS NOT NULL '
+        'AND EXISTS (SELECT 1 FROM shifts) '
+        'AND $column NOT IN (SELECT id FROM shifts)',
+      );
+    }
+    for (final guard in guards) {
+      await db.execute(guard['sql'] as String);
+    }
+  }
 
   static Future<void> _applySalesman(Database db) async {
     await db.execute('''

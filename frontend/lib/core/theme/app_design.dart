@@ -107,6 +107,10 @@ class AppDesign {
   static const Color primary = Color(0xFF1E9E5A);
   static const Color onPrimary = Colors.white;
 
+  /// The floating bar at the bottom of a phone; white on it reads in light
+  /// and dark.
+  static const Color phoneBar = Color(0xFF14532D);
+
   // Price/money green — list prices and price accents.
   static const Color price = Color(0xFF3DB46D);
 

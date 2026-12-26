@@ -85,7 +85,7 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
-      appBar: const AppTopBar(title: 'Settings'),
+      appBar: const AppTopBar(title: 'Settings', showBack: false),
       body: AppBackground(
         child: ListView(
           padding: const EdgeInsets.all(24),

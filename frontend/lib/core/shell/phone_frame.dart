@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/app_design.dart';
 import '../theme/ui_kit/ui_kit.dart';
 
-/// One page of the app in the phone's bottom bar or on its More page.
+/// One page of the app in the phone's bottom bar or its side menu.
 class PhoneDestination {
   final String key;
   final IconData icon;
@@ -13,7 +13,7 @@ class PhoneDestination {
   const PhoneDestination(this.key, this.icon, this.label, {this.badge = 0});
 }
 
-/// A page inside another one (Stores, Users…), one tap away on More.
+/// A page inside another one (Stores, Users…), one tap away in the menu.
 class PhoneShortcut {
   final PhoneGroup group;
   final IconData icon;
@@ -22,14 +22,8 @@ class PhoneShortcut {
   const PhoneShortcut(this.group, this.icon, this.label, this.onTap);
 }
 
-enum PhoneGroup {
-  goods('Goods'),
-  people('People and money'),
-  shop('Shop');
-
-  final String label;
-  const PhoneGroup(this.label);
-}
+/// The order of the side menu.
+enum PhoneGroup { goods, people, shop }
 
 PhoneGroup _groupOf(String key) => switch (key) {
   'warehouse' || 'inventory' || 'purchased' || 'salesman' => PhoneGroup.goods,
@@ -37,9 +31,9 @@ PhoneGroup _groupOf(String key) => switch (key) {
   _ => PhoneGroup.people,
 };
 
-/// Phone shell: the page itself, a bottom bar of up to four pages and "More",
-/// a grid with everything else. A page opened from More has a back arrow
-/// instead of the bar.
+/// Phone shell: the page itself, a floating bar of up to five pages at the
+/// bottom, and a side menu with everything else behind the menu button in the
+/// page's header.
 class PhoneFrame extends StatefulWidget {
   final List<PhoneDestination> destinations;
   final List<PhoneShortcut> shortcuts;
@@ -63,10 +57,10 @@ class PhoneFrame extends StatefulWidget {
 }
 
 class PhoneFrameState extends State<PhoneFrame> {
-  bool _more = false;
+  final _scaffold = GlobalKey<ScaffoldState>();
 
   /// Positions of the pages in the bar: the daily ones first, then whatever
-  /// this account has. Five or fewer pages need no More.
+  /// this account has. Five or fewer pages all fit.
   List<int> get _bar {
     final keys = [for (final d in widget.destinations) d.key];
     if (keys.length <= 5) return [for (var i = 0; i < keys.length; i++) i];
@@ -81,137 +75,162 @@ class PhoneFrameState extends State<PhoneFrame> {
     return first;
   }
 
-  bool get _hasMore => widget.destinations.length > 5;
-  bool get _inner => !_more && !_bar.contains(widget.selectedIndex);
-
   /// The phone's own back button. True when it was used up here.
   bool handleBack() {
-    if (!_more && !_inner) return false;
-    setState(() => _more = !_more);
-    if (!_more) widget.onSelect(_bar.first);
+    if (!(_scaffold.currentState?.isDrawerOpen ?? false)) return false;
+    _scaffold.currentState!.closeDrawer();
     return true;
   }
 
-  void _select(int index) {
-    setState(() => _more = false);
-    widget.onSelect(index);
+  void _fromMenu(VoidCallback open) {
+    _scaffold.currentState?.closeDrawer();
+    open();
   }
 
   @override
   Widget build(BuildContext context) {
-    return PopScope<void>(
-      canPop: !_more,
-      onPopInvokedWithResult: (didPop, _) {
-        // Every other tab is handled by the shell, which asks handleBack.
-        if (!didPop && _more && widget.selectedIndex == 0) handleBack();
-      },
-      child: Scaffold(
-        backgroundColor: AppDesign.screenBg,
-        body: Stack(
-          children: [
-            // Kept alive under More, so a half-made sale is not lost.
-            Offstage(
-              offstage: _more,
-              child: TickerMode(
-                enabled: !_more,
-                child: PhoneBack(
-                  onBack: _inner ? () => setState(() => _more = true) : null,
-                  child: widget.child,
+    final bar = _bar;
+    final rest = [
+      for (var i = 0; i < widget.destinations.length; i++)
+        if (!bar.contains(i)) i,
+    ];
+    final hasMenu = rest.isNotEmpty || widget.shortcuts.isNotEmpty;
+    return Scaffold(
+      key: _scaffold,
+      backgroundColor: AppDesign.screenBg,
+      drawer: hasMenu ? _menu(rest) : null,
+      body: PhoneMenu(
+        onOpen: hasMenu ? () => _scaffold.currentState?.openDrawer() : null,
+        badge: rest.fold(0, (sum, i) => sum + widget.destinations[i].badge),
+        child: widget.child,
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.only(bottom: 10),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+          child: Material(
+            color: AppDesign.phoneBar,
+            elevation: 6,
+            shadowColor: Colors.black45,
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: SizedBox(
+                height: 66,
+                child: Row(
+                  children: [
+                    for (final i in bar)
+                      _BarItem(
+                        icon: widget.destinations[i].icon,
+                        label: widget.destinations[i].label,
+                        badge: widget.destinations[i].badge,
+                        selected: widget.selectedIndex == i,
+                        onTap: () => widget.onSelect(i),
+                      ),
+                  ],
                 ),
               ),
             ),
-            if (_more) _morePage(context),
-          ],
-        ),
-        bottomNavigationBar: _inner ? null : _barWidget(),
-      ),
-    );
-  }
-
-  Widget _barWidget() {
-    final bar = _bar;
-    final hidden = [
-      for (var i = 0; i < widget.destinations.length; i++)
-        if (!bar.contains(i)) widget.destinations[i],
-    ];
-    return Container(
-      decoration: BoxDecoration(
-        color: AppDesign.card,
-        border: Border(top: BorderSide(color: AppDesign.cardBorder)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 60,
-          child: Row(
-            children: [
-              for (final i in bar)
-                _BarItem(
-                  icon: widget.destinations[i].icon,
-                  label: widget.destinations[i].label,
-                  badge: widget.destinations[i].badge,
-                  selected: !_more && widget.selectedIndex == i,
-                  onTap: () => _select(i),
-                ),
-              if (_hasMore)
-                _BarItem(
-                  key: const ValueKey('phone_more'),
-                  icon: CupertinoIcons.line_horizontal_3,
-                  label: 'More',
-                  badge: hidden.fold(0, (sum, d) => sum + d.badge),
-                  selected: _more,
-                  onTap: () => setState(() => _more = true),
-                ),
-            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _morePage(BuildContext context) {
-    final bar = _bar;
-    final name = widget.username.trim();
-    return ColoredBox(
-      color: AppDesign.screenBg,
+  Widget _menu(List<int> rest) {
+    Widget page(int i) => _MenuRow(
+      icon: widget.destinations[i].icon,
+      label: widget.destinations[i].label,
+      badge: widget.destinations[i].badge,
+      selected: widget.selectedIndex == i,
+      onTap: () => _fromMenu(() => widget.onSelect(i)),
+    );
+    final settings = [
+      for (final i in rest)
+        if (widget.destinations[i].key == 'settings') i,
+    ];
+    return Drawer(
+      width: (MediaQuery.sizeOf(context).width * 0.75).clamp(0, 320),
+      shape: const RoundedRectangleBorder(),
+      backgroundColor: AppDesign.card,
       child: Column(
         children: [
-          AppTopBar(
-            title: 'More',
-            showBack: false,
-            actions: [
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: AppDesign.chipBlueFill,
-                child: Text(
-                  name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-                  style: TextStyle(
-                    color: AppDesign.chipBlueText,
-                    fontWeight: FontWeight.w700,
-                  ),
+          ColoredBox(
+            color: AppDesign.chipGreenFill,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 12, 24),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Wholesale POS',
+                            style: TextStyle(
+                              color: AppDesign.textStrong,
+                              fontSize: 19,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: AppDesign.fontBody,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.username.trim(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: AppDesign.textSecondary,
+                              fontSize: 13,
+                              fontFamily: AppDesign.fontBody,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close menu',
+                      style: IconButton.styleFrom(
+                        backgroundColor: AppDesign.phoneBar.withValues(
+                          alpha: 0.12,
+                        ),
+                      ),
+                      icon: Icon(
+                        CupertinoIcons.xmark,
+                        size: 18,
+                        color: AppDesign.textStrong,
+                      ),
+                      onPressed: () => _scaffold.currentState?.closeDrawer(),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              padding: const EdgeInsets.symmetric(vertical: 8),
               children: [
-                for (final group in PhoneGroup.values)
-                  ..._group(group, [
-                    for (var i = 0; i < widget.destinations.length; i++)
-                      if (!bar.contains(i) &&
-                          _groupOf(widget.destinations[i].key) == group)
-                        _MoreTile(
-                          icon: widget.destinations[i].icon,
-                          label: widget.destinations[i].label,
-                          badge: widget.destinations[i].badge,
-                          onTap: () => _select(i),
-                        ),
-                    for (final s in widget.shortcuts)
-                      if (s.group == group)
-                        _MoreTile(icon: s.icon, label: s.label, onTap: s.onTap),
-                  ]),
+                for (final group in PhoneGroup.values) ...[
+                  for (final i in rest)
+                    if (!settings.contains(i) &&
+                        _groupOf(widget.destinations[i].key) == group)
+                      page(i),
+                  for (final s in widget.shortcuts)
+                    if (s.group == group)
+                      _MenuRow(
+                        icon: s.icon,
+                        label: s.label,
+                        onTap: () => _fromMenu(s.onTap),
+                      ),
+                ],
+                if (settings.isNotEmpty)
+                  Divider(height: 17, color: AppDesign.hairline),
+                for (final i in settings) page(i),
               ],
             ),
           ),
@@ -219,40 +238,6 @@ class PhoneFrameState extends State<PhoneFrame> {
       ),
     );
   }
-
-  List<Widget> _group(PhoneGroup group, List<Widget> tiles) => [
-    if (tiles.isNotEmpty) ...[
-      Padding(
-        padding: const EdgeInsets.only(top: 16, bottom: 10),
-        child: Text(
-          group.label,
-          style: TextStyle(
-            color: AppDesign.textStrong,
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            fontFamily: AppDesign.fontBody,
-          ),
-        ),
-      ),
-      for (var i = 0; i < tiles.length; i += 3)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var j = i; j < i + 3; j++) ...[
-                  if (j > i) const SizedBox(width: 10),
-                  Expanded(
-                    child: j < tiles.length ? tiles[j] : const SizedBox(),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-    ],
-  ];
 }
 
 class _CountDot extends StatelessWidget {
@@ -290,7 +275,6 @@ class _BarItem extends StatelessWidget {
   final VoidCallback onTap;
 
   const _BarItem({
-    super.key,
     required this.icon,
     required this.label,
     required this.badge,
@@ -300,7 +284,7 @@ class _BarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? AppDesign.amountGreen : AppDesign.textSecondary;
+    const white = Colors.white;
     return Expanded(
       child: Semantics(
         button: true,
@@ -313,12 +297,25 @@ class _BarItem extends StatelessWidget {
               Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  Icon(icon, size: 22, color: color),
+                  Container(
+                    width: 36,
+                    height: selected ? 36 : 28,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: selected ? white : Colors.transparent,
+                    ),
+                    child: Icon(
+                      icon,
+                      size: 21,
+                      color: selected ? AppDesign.phoneBar : white,
+                    ),
+                  ),
                   if (badge > 0)
-                    Positioned(left: 12, top: -7, child: _CountDot(badge)),
+                    Positioned(left: 22, top: -4, child: _CountDot(badge)),
                 ],
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 2),
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(
@@ -328,7 +325,7 @@ class _BarItem extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: color,
+                    color: white,
                     fontFamily: AppDesign.fontBody,
                   ),
                 ),
@@ -341,55 +338,50 @@ class _BarItem extends StatelessWidget {
   }
 }
 
-class _MoreTile extends StatelessWidget {
+class _MenuRow extends StatelessWidget {
   final IconData icon;
   final String label;
   final int badge;
+  final bool selected;
   final VoidCallback onTap;
 
-  const _MoreTile({
+  const _MenuRow({
     required this.icon,
     required this.label,
     this.badge = 0,
+    this.selected = false,
     required this.onTap,
   });
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: AppDesign.card,
-    clipBehavior: Clip.antiAlias,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(12),
-      side: BorderSide(color: AppDesign.cardBorder),
-    ),
-    child: InkWell(
-      onTap: onTap,
-      child: Stack(
-        children: [
-          Container(
-            width: double.infinity,
-            constraints: const BoxConstraints(minHeight: 88),
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, size: 24, color: AppDesign.primary),
-                const SizedBox(height: 8),
-                Text(
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    child: Material(
+      color: selected ? AppDesign.chipGreenFill : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Row(
+            children: [
+              Icon(icon, size: 23, color: AppDesign.primary),
+              const SizedBox(width: 18),
+              Expanded(
+                child: Text(
                   label,
-                  textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppDesign.textStrong,
-                    fontSize: 13,
+                    fontSize: 15.5,
                     fontWeight: FontWeight.w600,
                     fontFamily: AppDesign.fontBody,
                   ),
                 ),
-              ],
-            ),
+              ),
+              if (badge > 0) _CountDot(badge),
+            ],
           ),
-          if (badge > 0) Positioned(right: 8, top: 8, child: _CountDot(badge)),
-        ],
+        ),
       ),
     ),
   );

@@ -626,12 +626,13 @@ class SqflitePickupRepository implements PickupRepository {
     var seq = 0;
     String? operationStoreId;
     // The operation header must exist before its movements (foreign key).
-    final firstItemId = selected.first['itemId'] as String;
     final firstDeduction = await txn.query(
       'stock_movements',
       columns: ['store_id'],
-      where: "sale_id = ? AND sale_item_id = ? AND kind = 'SALE_DEDUCTION'",
-      whereArgs: [saleId, firstItemId],
+      where:
+          "sale_id = ? AND kind = 'SALE_DEDUCTION' "
+          'AND sale_item_id IN (${List.filled(selected.length, '?').join(',')})',
+      whereArgs: [saleId, for (final r in selected) r['itemId']],
       limit: 1,
     );
     if (firstDeduction.isNotEmpty) {
@@ -649,12 +650,12 @@ class SqflitePickupRepository implements PickupRepository {
         'source_id': firstCancelId,
       });
     }
-    for (final row in selected) {
+    for (final (i, row) in selected.indexed) {
       final item = row['item'] as Map<String, Object?>;
       final itemId = row['itemId'] as String;
       final qty = row['qty'] as int;
       final refund = row['refund'] as int;
-      final pickupId = seq == 0 ? firstCancelId : _uuid.v4();
+      final pickupId = i == 0 ? firstCancelId : _uuid.v4();
       await txn.insert('sale_pickups', SalePickup(
         id: pickupId,
         saleId: saleId,

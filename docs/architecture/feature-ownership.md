@@ -114,8 +114,8 @@ Contrary to earlier documentation, there is **ONE shared shell** with **TWO entr
 | Offline | Full SQLite | None (all API calls) |
 
 **Phones (below 600 px, Dec 2026):** both shells use `core/shell/phone_frame.dart`:
-a bottom bar (Dashboard, POS, Faktur, Register, More), a "More" page
-instead of the side drawer, and one header per page. The shared phone parts are
+a floating bottom pill (Dashboard, POS, Faktur, Register), a ☰ button on the
+main pages that opens a side menu with every page, and one header per page. The shared phone parts are
 in `core/theme/ui_kit/`: `phone_kit.dart` (rows, one big number, bottom
 buttons), `phone_line.dart` (cart line with its sheet) and `phone_band.dart`
 (cards become full-width bands). From 600 px up nothing changed.

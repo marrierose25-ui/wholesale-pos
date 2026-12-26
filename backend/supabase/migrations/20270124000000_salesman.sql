@@ -1551,6 +1551,21 @@ BEGIN
   EXECUTE replace(v_def, p_old, p_new);
 END;
 $$;
+
+-- A warehouse list line held at most 21,474,836.47 birr (a 4 byte number of
+-- cents). One more expensive line stopped the whole list from syncing.
+ALTER TABLE public.picklist_items
+  ALTER COLUMN unit_price_minor_units TYPE bigint,
+  ALTER COLUMN line_total_minor_units TYPE bigint;
+DO $do$
+BEGIN
+  PERFORM pg_temp.change('public.pos_sync_apply_inventory_base(uuid, integer, text)',
+    '(pi->>''unit_price_minor_units'')::int,', '(pi->>''unit_price_minor_units'')::bigint,');
+  PERFORM pg_temp.change('public.pos_sync_apply_inventory_base(uuid, integer, text)',
+    '(pi->>''line_total_minor_units'')::int,', '(pi->>''line_total_minor_units'')::bigint,');
+END;
+$do$;
+
 DO $do$
 DECLARE
   base constant regprocedure := 'public.pos_sync_apply_inventory_base(uuid, integer, text)';

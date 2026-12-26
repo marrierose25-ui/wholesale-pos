@@ -1512,6 +1512,7 @@ class _ProductWizardV2State extends State<ProductWizardV2> {
             image: DecorationImage(
               image: MemoryImage(base64Decode(image)),
               fit: BoxFit.cover,
+              onError: (_, _) {}, // a broken picture stays an empty frame
             ),
           ),
         ),
