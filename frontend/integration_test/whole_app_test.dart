@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -25,6 +26,8 @@ import '../test/core/sync/round6_offline_week_test.dart' show playOfflineWeek;
 /// Run: flutter test integration_test/whole_app_test.dart -d DEVICE
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // The system's own file window stops the app until somebody closes it.
+  if (Platform.isWindows) FileSelectorPlatform.instance = _NoFileWindow();
 
   testWidgets('a shop day', (tester) async {
     final support = await getApplicationSupportDirectory();
@@ -34,7 +37,13 @@ void main() {
     await playOfflineWeek(db, closeDay: false);
     await db.update('store_inventory', {'on_hand_milliunits': 1000000000});
 
+    // Printed too: a run that stands still leaves nothing else behind.
     final trail = <String>[];
+    void note(String step) {
+      trail.add(step);
+      debugPrint('STEP ${trail.length} $step');
+    }
+
     Future<void> settle([int n = 10]) async {
       for (var i = 0; i < n; i++) {
         // Away from a real phone: its keyboard takes half of the screen.
@@ -144,10 +153,14 @@ void main() {
         }
       }
       await hideKeyboard();
-      expect(atHome(), isTrue, reason:
-          'the way back to the main pages from: '
-          '${seen()}'
-          ' after ${trail.skip(max(0, trail.length - 12)).join(' > ')}');
+      expect(
+        atHome(),
+        isTrue,
+        reason:
+            'the way back to the main pages from: '
+            '${seen()}'
+            ' after ${trail.skip(max(0, trail.length - 12)).join(' > ')}',
+      );
     }
 
     Future<void> go(String page) async {
@@ -213,6 +226,7 @@ void main() {
         await settle();
         calm('$page, refresh');
       }
+      note('page $page');
       await turn('on $page');
       await turn('back on $page');
       // With the keyboard open there is much less room.
@@ -230,12 +244,11 @@ void main() {
       await db.rawQuery('SELECT COUNT(*) FROM $table'),
     )!;
     final before = await count('sales');
-    final store =
-        (await db.rawQuery(
-              'SELECT s.id, s.name FROM stores s '
-              'JOIN store_inventory i ON i.store_id = s.id '
-              "WHERE i.product_id = 'rice' AND s.deleted_at IS NULL",
-            )).first;
+    final store = (await db.rawQuery(
+      'SELECT s.id, s.name FROM stores s '
+      'JOIN store_inventory i ON i.store_id = s.id '
+      "WHERE i.product_id = 'rice' AND s.deleted_at IS NULL",
+    )).first;
     await go('POS');
     await tester.tap(find.byKey(const Key('pos_store_select')));
     await settle();
@@ -252,12 +265,14 @@ void main() {
     await until(found);
     await tester.tap(found);
     await settle();
-    final quantity = find.descendant(
-      of: find.byWidgetPredicate(
-        (w) => w is QtyStepper || w is KitTextField && w.hint == '0',
-      ),
-      matching: find.byType(TextField),
-    ).first;
+    final quantity = find
+        .descendant(
+          of: find.byWidgetPredicate(
+            (w) => w is QtyStepper || w is KitTextField && w.hint == '0',
+          ),
+          matching: find.byType(TextField),
+        )
+        .first;
     await until(quantity);
     await tester.enterText(quantity, '1');
     await settle();
@@ -338,6 +353,7 @@ void main() {
     );
     await other.close();
 
+    note('closed and opened');
     // Closed and opened again: everything is still there.
     await tester.pumpWidget(const SizedBox());
     await settle();
@@ -348,7 +364,7 @@ void main() {
 
     // A robot presses at random. Pages of Android itself (print, camera,
     // files) would cover the app, so it leaves those alone.
-    final random = Random(7);
+    final random = Random(const int.fromEnvironment('SEED', defaultValue: 7));
     final outside = RegExp(
       'print|pdf|photo|camera|gallery|scan|upload|share|drive|file|backup|'
       'import|export|restore|logout|log out|web',
@@ -357,18 +373,25 @@ void main() {
     for (var i = 0; i < 500; i++) {
       if (i % 40 == 0) {
         final page = pages[(i ~/ 40) % pages.length];
-        trail.add('go $page');
+        note('go $page');
         await go(page);
       }
       if (i % 25 == 24) {
-        trail.add('turn');
+        note('turn');
         await turn(trail.skip(max(0, trail.length - 8)).join(' > '));
       }
       final fields = find.byType(EditableText).hitTestable();
       if (random.nextInt(4) == 0 && fields.evaluate().isNotEmpty) {
-        final text = ['1', '10', '0', '-5', 'rice', 'ሀለ', '99999999999'][random
-            .nextInt(7)];
-        trail.add('type $text');
+        final text = [
+          '1',
+          '10',
+          '0',
+          '-5',
+          'rice',
+          'ሀለ',
+          '99999999999',
+        ][random.nextInt(7)];
+        note('type $text');
         await tester.enterText(
           fields.at(random.nextInt(fields.evaluate().length)),
           text,
@@ -404,13 +427,11 @@ void main() {
           taps.add(('$words', box.localToGlobal(box.size.center(Offset.zero))));
         }
         if (taps.isEmpty) {
-          trail.add('back');
+          note('back');
           await tester.binding.handlePopRoute();
         } else {
           final (words, at) = taps[random.nextInt(taps.length)];
-          trail.add(
-            'tap ${words.length > 30 ? words.substring(0, 30) : words}',
-          );
+          note('tap ${words.length > 30 ? words.substring(0, 30) : words}');
           await tester.tapAt(at);
         }
       }
@@ -433,4 +454,26 @@ void main() {
     await db.close();
     await dir.delete(recursive: true);
   }, timeout: const Timeout(Duration(minutes: 15)));
+}
+
+/// Every file window is closed again without a choice.
+class _NoFileWindow extends FileSelectorPlatform {
+  @override
+  Future<XFile?> openFile({
+    List<XTypeGroup>? acceptedTypeGroups,
+    String? initialDirectory,
+    String? confirmButtonText,
+  }) async {
+    debugPrint('STEP file window');
+    return null;
+  }
+
+  @override
+  Future<FileSaveLocation?> getSaveLocation({
+    List<XTypeGroup>? acceptedTypeGroups,
+    SaveDialogOptions options = const SaveDialogOptions(),
+  }) async {
+    debugPrint('STEP save window');
+    return null;
+  }
 }

@@ -73,8 +73,12 @@ jobs:
 
   # The whole app pressed through as a real Windows program.
   windows-app:
-    name: Whole app on Windows
+    name: Whole app on Windows (random presses ${{ matrix.seed }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [7, 8, 9]
     defaults:
       run:
         working-directory: ./frontend
@@ -89,7 +93,31 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter test integration_test/whole_app_test.dart -d windows
+      - name: Whole app, with a picture of the screen every minute
+        shell: pwsh
+        run: |
+          $shots = "$env:RUNNER_TEMP\shots"
+          New-Item -ItemType Directory -Force $shots | Out-Null
+          $camera = Start-Job -ArgumentList $shots {
+            param($shots)
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            while ($true) {
+              $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+              $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+              [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+              $picture.Save("$shots\$(Get-Date -Format HHmmss).png")
+              Start-Sleep 60
+            }
+          }
+          flutter test integration_test/whole_app_test.dart -d windows --dart-define=SEED=${{ matrix.seed }}
+          $result = $LASTEXITCODE
+          Stop-Job $camera
+          exit $result
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-screen-${{ matrix.seed }}
+          path: ${{ runner.temp }}/shots
 
   # Edge Function gate: the Deno suites (licensing activation + rate limits,
   # pos-api router/auth/device authorization, sync push security) previously

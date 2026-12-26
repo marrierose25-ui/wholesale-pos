@@ -121,7 +121,8 @@ The architecture migration into `frontend/` + `backend/dart/` packages is comple
 - `android-database` in CI: every `integration_test/*_test.dart` on Android 7
   (the oldest one the app installs on) and 14 (no iOS app is planned; the iOS
   job was removed 2026-12-13)
-- `windows-app` in CI: the whole app pressed through as a Windows program
+- `windows-app` in CI (three rounds of random presses, with pictures of the
+  screen when one fails): the whole app pressed through as a Windows program
 - `android-update` in CI: the version the client has is updated to this one, and
   the app is killed again and again while it sells; no row may be lost
   (`frontend/integration_test/upgrade/`). After a delivery, set `OLD` in
