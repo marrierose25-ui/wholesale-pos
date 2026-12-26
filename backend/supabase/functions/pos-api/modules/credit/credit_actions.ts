@@ -1,5 +1,6 @@
 import type { Ctx } from "../../shared/types.ts";
 import {
+  allRows,
   audit,
   json,
   pageLimit,
@@ -28,13 +29,13 @@ export async function listCreditCustomers(
   ctx: Ctx,
   body: any,
 ): Promise<Response> {
-  const { data, error } = await db.from("pos_customers").select("*")
-    .eq("customer_id", ctx.customerId)
-    .is("deleted_at", null)
-    .order("name", { ascending: true, nullsFirst: false })
-    .order("id", { ascending: true })
-    .limit(pageLimit(body));
-  if (error) throw new Error(error.message);
+  const all = await allRows(() =>
+    db.from("pos_customers").select("*")
+      .eq("customer_id", ctx.customerId)
+      .is("deleted_at", null)
+      .order("name", { ascending: true, nullsFirst: false })
+  );
+  const data = all.slice(0, pageLimit(body, all.length));
   return json({ ok: true, customers: strip(data).map(customerMap) });
 }
 

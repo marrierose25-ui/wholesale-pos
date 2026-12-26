@@ -17,7 +17,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `list_products` | POST | POS | Paginated catalogue; POS-only rows omit purchase price; `avg_cost_mm` is stripped unless the actor is OWNER or holds `cost_profit` |
+| `list_products` | POST | POS | The whole catalogue; POS-only rows omit purchase price; `avg_cost_mm` is stripped unless the actor is OWNER or holds `cost_profit` |
 | `save_product` | POST | INVENTORY | Upsert product |
 | `update_product` | POST | INVENTORY | Partial update; sent `pack_units_json` goes through `pos_update_product_unit_chain`, which keeps the biggest-unit count of stocked products via ledger adjustments (409 while an open stocktake lists the product) |
 | `deactivate_product` | POST | INVENTORY | Deactivate product |
@@ -93,7 +93,7 @@ apply functions as sync, so stock moves through the one ledger writer.
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
 | `insert_sale` | POST | POS | Record a sale; inventory lines deduct atomically |
-| `search_sales` | POST | HISTORY / REGISTER_HISTORY | Filtered history query |
+| `search_sales` | POST | HISTORY / REGISTER_HISTORY | Filtered history query, 1000 rows a page (`limit`, `offset`) |
 | `next_receipt_number` | POST | POS | Atomic counter increment |
 | `void_sale` | POST | OWNER_ONLY | Finalize void and restore original-store stock once. If the customer already repaid part of a credit sale, answers 409 `REFUND_REQUIRED` with `refund_minor_units` until `refund_confirmed: true` is sent; then the excess is refunded (20270109) |
 | `request_void` | POST | POS / HISTORY / REGISTER_HISTORY | Cashier submits void request |
@@ -198,10 +198,10 @@ Backed by `pos_get_shop_profile` / `pos_save_shop_profile` and the
 | `get_shift` | POST | REGISTER or POS | Current shift status |
 | `ensure_shift` | POST | REGISTER or POS | Auto-open if closed |
 | `add_cash_movement` | POST | REGISTER | Record deposit/withdrawal |
-| `list_cash_movements` | POST | REGISTER_HISTORY | Shift cash ledger |
+| `list_cash_movements` | POST | REGISTER_HISTORY | Shift cash ledger, 1000 rows a page (`limit`, `offset`) |
 | `register_snapshot` | POST | REGISTER | Mid-shift snapshot |
 | `shift_summary` | POST | REGISTER | End-of-shift reconciliation |
-| `shift_history` | POST | REGISTER_HISTORY | Cross-shift history |
+| `shift_history` | POST | REGISTER_HISTORY | Cross-shift history, 1000 rows a page (`limit`, `offset`) |
 
 ## Finance Module
 

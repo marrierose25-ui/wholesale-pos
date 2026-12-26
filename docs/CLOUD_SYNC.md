@@ -201,8 +201,15 @@ path. Points an auditor should note:
   offset. Every outbox payload is converted to UTC at enqueue
   (`SyncOutbox.payloadTimestampsToUtc`, BIZ-05), and the pull converts back to
   the device's wall clock. Synced sales and cash movements keep the till's
-  business time, clamped to [cloud time − 7 days, cloud time + 10 minutes]
-  (`20270108000000_sync_business_time.sql`, BIZ-01).
+  business time when it is at most 90 days old; an older date (a reset clock)
+  becomes the time the row arrived and a later one at most cloud time + 10
+  minutes (`pos_clamp_business_time`, `20270124000000_salesman.sql`, BIZ-01).
+  The device that made the row takes the corrected time back on its next pull,
+  so a sale is on the same day everywhere.
+* **Wrong device date.** `ClockWatch` (`frontend/lib/core/sync/`) compares the
+  device's clock with the `Date` of every cloud answer and keeps the newest one
+  in `settings.cloud_time_seen`. More than an hour off, or earlier than that
+  kept time while offline, shows a red line on every page. Selling goes on.
 
 ### 8a. Mobile sync — safe default and the private-use opt-in (SUPERSEDED by §8b)
 
@@ -416,8 +423,8 @@ enforced in code and covered by a test.
   conflict row is written.
 * **Device business time** (BIZ-01). A sale or cash movement replayed through
   sync keeps the time it happened on the till: `pos_sync_apply` restamps
-  `created_at` from the payload, clamped to the window now − 7 days … now +
-  10 minutes (`pos_clamp_business_time`, migration 20270108). Duplicates are
+  `created_at` from the payload, kept when it is within the last 90 days
+  (`pos_clamp_business_time`, see "Timezones" in §8). Duplicates are
   never restamped.
 * **Per-actor finance attribution** (Request 3 acceptance).
   `sync_mirror.actor_grant_hashes` carries one grant digest per actor the

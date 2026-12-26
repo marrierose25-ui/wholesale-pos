@@ -1,5 +1,27 @@
 # Verification History — Wholesale POS
 
+## Years of data, long run, wrong date, full storage, Android app — 2026-12-26
+
+**Change:** pages stay fast with three years of sales (42,000 sales, 5,005
+fakturs); lists on the web are no longer cut at 1,000 rows; Restore works on a
+device that already has fakturs; a full disk is named; a wrong device date is
+shown, and the cloud's day is taken over on the device that made the sale; an
+app test runs on the Android emulator. Server part: `pos-api` and migration
+`20270124000000_salesman.sql` (**UNAPPLIED** anywhere live).
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Start with 3 years | local timing on SQLite | 28.3 s before, 4.5 s after; Warehouse 22.2 to 0.85 s; Faktur 9.0 to 0.4 s |
+| Web, 3 years | pos-api on local PostgreSQL | register days of a year: timed out before, 122 ms after; faktur list 6-7 s to 0.5 s |
+| Long run | 900 rounds, 9,000 page visits, 900 sales | 922 to 1,061 ms a round, memory 446 to 479 MB |
+| Date 400 days wrong | busy shop, 200 steps, device ahead and device behind | 0 differences |
+| Full storage | 3 MB disk, and `hard_times_test.dart` | sale refused, nothing half saved, app opens |
+| SQL suites | `run_sql_suites.sh` | **37 passed, 0 failed** |
+| Deno | `deno fmt --check`, `test` on pos-api and sync | clean, **173 passed, 0 failed** |
+
+**Not verified:** a real tablet, a printer, a live server, the download of
+three years of stock movements to a new device.
+
 ## Owner walk-through of the Windows demo — 2026-12-26
 
 **Change:** every owner page and action was played by hand in the demo built

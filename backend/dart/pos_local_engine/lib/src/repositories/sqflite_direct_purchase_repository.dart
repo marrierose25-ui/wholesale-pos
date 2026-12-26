@@ -11,6 +11,7 @@ import '../sync/sync_outbox.dart';
 import 'feature_gate.dart';
 import 'pending_direct_purchases.dart';
 import '../sync/pending_owner_actions.dart';
+import 'rows_by_parent.dart';
 import 'stock_posting.dart';
 
 /// SQLite [DirectPurchaseRepository].
@@ -854,7 +855,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       where: "status = 'POSTED' AND void_status = 'PENDING'",
       orderBy: 'void_requested_at ASC, id ASC',
     );
-    return [for (final r in rows) await _hydrate(_db, r)];
+    return _hydrateAll(_db, rows);
   }
 
   @override
@@ -1311,7 +1312,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       limit: limit,
       offset: offset,
     );
-    return [for (final r in rows) await _hydrate(_db, r)];
+    return _hydrateAll(_db, rows);
   }
 
   @override
@@ -1569,38 +1570,46 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
   Future<DirectPurchase> _hydrate(
     DatabaseExecutor executor,
     Map<String, Object?> row,
+  ) async => (await _hydrateAll(executor, [row])).single;
+
+  Future<List<DirectPurchase>> _hydrateAll(
+    DatabaseExecutor executor,
+    List<Map<String, Object?>> rows,
   ) async {
-    final lineRows = await executor.query(
-      'direct_purchase_lines',
-      where: 'purchase_id = ?',
-      whereArgs: [row['id']],
-      orderBy: 'line_no ASC',
-    );
+    if (rows.isEmpty) return const [];
     final names = {
       for (final u in await executor.query(
         'users',
         columns: ['id', 'username'],
-        where: 'id IN (?, ?, ?)',
-        whereArgs: [
-          row['purchased_by'],
-          row['void_requested_by'] ?? '',
-          row['void_decided_by'] ?? '',
-        ],
       ))
         u['id']: u['username'],
     };
-    return DirectPurchase.fromMap(
-      {
-        ...row,
-        for (final by in const [
-          'purchased_by',
-          'void_requested_by',
-          'void_decided_by',
-        ])
-          '${by}_name': names[row[by]],
-      },
-      lines: [for (final r in lineRows) DirectPurchaseLine.fromMap(r)],
+    final lines = await rowsByParent(
+      executor,
+      rows.map((r) => r['id']),
+      column: 'purchase_id',
+      sql: (marks) =>
+          'SELECT * FROM direct_purchase_lines WHERE purchase_id IN ($marks) '
+          'ORDER BY line_no ASC',
     );
+    return [
+      for (final row in rows)
+        DirectPurchase.fromMap(
+          {
+            ...row,
+            for (final by in const [
+              'purchased_by',
+              'void_requested_by',
+              'void_decided_by',
+            ])
+              '${by}_name': names[row[by]],
+          },
+          lines: [
+            for (final r in lines[row['id']] ?? const [])
+              DirectPurchaseLine.fromMap(r),
+          ],
+        ),
+    ];
   }
 
   /// Complete purchase-identity check for idempotent replay. Purchase

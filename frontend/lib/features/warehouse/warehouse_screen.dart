@@ -289,13 +289,9 @@ class WarehouseScreenState extends State<WarehouseScreen>
     if (bulkOrders == null) return const [];
     try {
       final orders = await bulkOrders.list(status: 'OPEN');
-      final released = orders.where((o) => o.isOpen && o.isReleased).toList();
-      final hydrated = await Future.wait(
-        released.map((o) => bulkOrders.get(o.id)),
-      );
       return [
-        for (final o in hydrated)
-          if (o.lines.any(
+        for (final o in orders)
+          if (o.isReleased && o.lines.any(
             (l) =>
                 !l.isDeleted &&
                 !BulkOrderMath.isLeftForPickup(l, o.takes) &&

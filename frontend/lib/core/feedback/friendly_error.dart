@@ -33,6 +33,13 @@ const _databaseMarkers = <String>[
   'SQL',
 ];
 
+/// SQLite, Android and Linux, Windows.
+const _fullMarkers = <String>[
+  'disk is full',
+  'No space left on device',
+  'There is not enough space on the disk',
+];
+
 const _plainTextBlockedMarkers = <String>[
   ..._networkMarkers,
   ..._serverMarkers,
@@ -79,6 +86,10 @@ String friendlyError(Object error) {
   }
 
   // 6. Local database failures.
+  if (_fullMarkers.any(raw.contains)) {
+    return 'The storage of this device is full, so nothing was saved. '
+        'Delete some photos or files, then try again.';
+  }
   if (_isDatabaseError(type, message)) {
     return 'Something went wrong. Nothing was saved.';
   }

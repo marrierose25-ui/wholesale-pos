@@ -1,5 +1,5 @@
 import type { Ctx } from "../../shared/types.ts";
-import { json, rpcFailure, str } from "../../shared/helpers.ts";
+import { allRows, json, rpcFailure, str } from "../../shared/helpers.ts";
 
 // Round 4 I1: the owner's bulk-order customer list and their fixed prices.
 // Owner-only writes (authorization.ts gates the actions) and every row is
@@ -15,37 +15,31 @@ export async function listBulkCustomers(
   ctx: Ctx,
   _body: any,
 ): Promise<Response> {
-  const { data: links, error: lErr } = await db
-    .from("bulk_customers").select("*")
-    .eq("customer_id", ctx.customerId)
-    .is("deleted_at", null);
-  if (lErr) return rpcFailure(lErr.message);
-  const { data: customers, error: cErr } = await db
-    .from("pos_customers").select("*")
-    .eq("customer_id", ctx.customerId)
-    .is("deleted_at", null);
-  if (cErr) return rpcFailure(cErr.message);
-  const { data: orderData, error: oErr } = await db.rpc(
-    "pos_list_bulk_orders",
-    { p_customer: ctx.customerId, p_status: null, p_search: null },
+  const links = await allRows(() =>
+    db.from("bulk_customers").select("*")
+      .eq("customer_id", ctx.customerId).is("deleted_at", null)
   );
-  if (oErr) return rpcFailure(oErr.message);
-  const orders: any[] =
-    (typeof orderData === "string" ? JSON.parse(orderData) : (orderData ?? {}))
-      .orders ?? [];
+  const customers = await allRows(() =>
+    db.from("pos_customers").select("*")
+      .eq("customer_id", ctx.customerId).is("deleted_at", null)
+  );
+  const orders = await allRows(() =>
+    db.from("bulk_orders").select("id, pos_customer_id")
+      .eq("customer_id", ctx.customerId).eq("status", "OPEN")
+      .is("archived_at", null)
+  );
 
   const customerById = new Map<string, any>(
-    (customers ?? []).map((c: any) => [c.id, c]),
+    customers.map((c: any) => [c.id, c]),
   );
   const openByCustomer = new Map<string, number>();
   for (const o of orders) {
-    if (o.status !== "OPEN" || o.archived_at != null) continue;
-    const cid = String(o.customer_id ?? "");
+    const cid = String(o.pos_customer_id ?? "");
     openByCustomer.set(cid, (openByCustomer.get(cid) ?? 0) + 1);
   }
 
   const rows = [];
-  for (const link of links ?? []) {
+  for (const link of links) {
     const c = customerById.get(link.pos_customer_id);
     if (!c) continue;
     rows.push({

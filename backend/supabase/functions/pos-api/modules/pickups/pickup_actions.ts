@@ -1,5 +1,5 @@
 import type { Ctx } from "../../shared/types.ts";
-import { json, rpcFailure, str } from "../../shared/helpers.ts";
+import { allRows, json, rpcFailure, str } from "../../shared/helpers.ts";
 
 // F1 Task 4.2 (round 2): every pickup action is a thin RPC call. The money,
 // quantity, stock and debt math lives in the SECURITY DEFINER functions in
@@ -55,12 +55,12 @@ async function withStoreKind(db: any, ctx: Ctx, orders: any[]) {
     ...new Set(orders.map((o: any) => str(o.sale_id)).filter(Boolean)),
   ];
   if (saleIds.length === 0) return;
-  const { data: items } = await db.from("sale_items")
-    .select("sale_id, stock_store_id")
-    .eq("customer_id", ctx.customerId)
-    .in("sale_id", saleIds);
+  const items = await allRows(() =>
+    db.from("sale_items").select("sale_id, stock_store_id")
+      .eq("customer_id", ctx.customerId).in("sale_id", saleIds)
+  );
   const storeBySale = new Map<string, string>();
-  for (const i of items ?? []) {
+  for (const i of items) {
     const saleId = str(i.sale_id);
     const store = str(i.stock_store_id);
     if (store && !storeBySale.has(saleId)) storeBySale.set(saleId, store);
@@ -87,10 +87,12 @@ async function withStoreKind(db: any, ctx: Ctx, orders: any[]) {
 export async function withStockUnits(db: any, ctx: Ctx, orders: any[]) {
   const saleIds = orders.map((o: any) => str(o.sale_id)).filter(Boolean);
   if (!saleIds.length) return;
-  const { data: items } = await db.from("sale_items").select("id, product_id")
-    .eq("customer_id", ctx.customerId).in("sale_id", saleIds);
+  const items = await allRows(() =>
+    db.from("sale_items").select("id, product_id")
+      .eq("customer_id", ctx.customerId).in("sale_id", saleIds)
+  );
   const productOf = new Map<string, string>(
-    (items ?? []).map((i: any) => [str(i.id), str(i.product_id)]),
+    items.map((i: any) => [str(i.id), str(i.product_id)]),
   );
   const { data: products } = await db.from("pos_products")
     .select("id, unit, pack_units_json").eq("customer_id", ctx.customerId)
@@ -171,18 +173,20 @@ export async function listDonePickups(db: any, ctx: Ctx, body: any) {
   }
 
   const saleIds = rows.map((s: any) => s.id as string);
-  const { data: items } = await db.from("sale_items")
-    .select(
-      "id, sale_id, product_name_snapshot, billing_quantity_milliunits, unit_factor_milliunits",
-    )
-    .eq("customer_id", ctx.customerId)
-    .in("sale_id", saleIds);
-  const { data: pickups } = await db.from("sale_pickups")
-    .select("sale_item_id, kind, quantity_milliunits")
-    .eq("customer_id", ctx.customerId)
-    .in("sale_id", saleIds);
+  const items = await allRows(() =>
+    db.from("sale_items")
+      .select(
+        "id, sale_id, product_name_snapshot, billing_quantity_milliunits, unit_factor_milliunits",
+      )
+      .eq("customer_id", ctx.customerId).in("sale_id", saleIds)
+  );
+  const pickups = await allRows(() =>
+    db.from("sale_pickups")
+      .select("sale_item_id, kind, quantity_milliunits")
+      .eq("customer_id", ctx.customerId).in("sale_id", saleIds)
+  );
   const usedByItem = new Map<string, { pickup: number; cancel: number }>();
-  for (const p of pickups ?? []) {
+  for (const p of pickups) {
     const slot = usedByItem.get(str(p.sale_item_id)) ??
       { pickup: 0, cancel: 0 };
     if (p.kind === "PICKUP") slot.pickup += Number(p.quantity_milliunits);
@@ -192,7 +196,7 @@ export async function listDonePickups(db: any, ctx: Ctx, body: any) {
 
   const orders: any[] = [];
   for (const sale of rows) {
-    const lines = (items ?? []).filter(
+    const lines = items.filter(
       (i: any) => i.sale_id === sale.id,
     );
     if (lines.length === 0) continue;

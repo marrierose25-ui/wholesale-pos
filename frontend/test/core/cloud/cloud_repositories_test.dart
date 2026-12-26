@@ -749,6 +749,25 @@ void main() {
       expect(rec.body!['search_query'], 'sugar');
     });
 
+    test('a month of more than 1000 sales comes in whole, each once', () async {
+      final rows = [for (var i = 0; i < 1500; i++) saleRow()..['id'] = 's$i'];
+      final rec = _Recorder()
+        ..reply = (body) {
+          final from = body['offset'] as int? ?? 0;
+          // A sale rung up meanwhile pushes the pages one row further.
+          final start = from == 0 ? 0 : from - 1;
+          return http.Response(
+            jsonEncode({
+              'ok': true,
+              'sales': rows.skip(start).take(1000).toList(),
+            }),
+            200,
+          );
+        };
+      final sales = await CloudSaleRepository(_clientWith(rec)).getSales();
+      expect(sales.map((s) => s.id), [for (var i = 0; i < 1500; i++) 's$i']);
+    });
+
     // CR-02 (web half): the server's `customer_id` is the TENANT; the debtor
     // of a loan sale is `credit_customer_id`.
     test('getSales maps the debtor from credit_customer_id', () async {

@@ -282,6 +282,18 @@ void main() {
       expect('${sale['created_at']}'.contains('+'), isFalse);
     });
 
+    test('the cloud corrects the day of a sale made with a wrong clock', () async {
+      await seedLocalSale(db, saleId: 'sale-1', receipt: 'R-1');
+      await SyncPullApplier(
+        db,
+      ).apply(pageOf('sales', [cloudSale()..['edit_count'] = 0]));
+
+      expect(
+        (await db.query('sales')).single['created_at'],
+        DateTime.parse('2026-10-28T10:15:00+00:00').toLocal().toIso8601String(),
+      );
+    });
+
     test('lands a picklist line with its unit and price', () async {
       final applier = SyncPullApplier(db);
 

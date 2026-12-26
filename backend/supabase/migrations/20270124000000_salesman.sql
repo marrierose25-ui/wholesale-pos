@@ -1820,3 +1820,387 @@ REVOKE ALL ON FUNCTION public.pos_request_claim(uuid, text, text) FROM PUBLIC, a
 REVOKE ALL ON FUNCTION public.pos_request_done(uuid, text, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pos_request_claim(uuid, text, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.pos_request_done(uuid, text, jsonb) TO service_role;
+
+-- After three years a shop has thousands of fakturs. The two functions below
+-- ran once per faktur and the list took over six seconds, so their query is a
+-- view: the database plans it once for the whole list.
+CREATE VIEW public.pos_bulk_orders_full WITH (security_invoker = true) AS
+SELECT o.customer_id, o.id, o.order_no, o.pos_customer_id, o.status,
+  o.created_at, o.checked_at, cu.name AS customer_name, cu.phone AS customer_phone,
+  jsonb_build_object(
+    'items_total', m.items, 'workers_total', m.workers, 'front_total', m.front,
+    'own_total', m.items + m.workers,
+    'grand_total', m.items + m.workers + m.front,
+    'paid', m.paid, 'items_paid', LEAST(m.paid, m.items),
+    'workers_paid', LEAST(GREATEST(m.paid - m.items, 0), m.workers),
+    'front_paid', GREATEST(m.paid - m.items - m.workers, 0),
+    'balance', CASE WHEN o.rest_moved_at IS NOT NULL THEN 0
+      ELSE GREATEST(m.items + m.workers + m.front - m.paid, 0) END,
+    'overpaid', GREATEST(m.paid - m.items - m.workers - m.front, 0),
+    'items_balance', GREATEST(m.items - m.paid, 0),
+    'workers_balance',
+      m.workers - LEAST(GREATEST(m.paid - m.items, 0), m.workers)) AS totals,
+  jsonb_build_object(
+    'id', o.id,
+    'order_no', o.order_no,
+    'customer_id', o.pos_customer_id,
+    'store_id', o.store_id,
+    'status', o.status,
+    'note', o.note,
+    'created_by', o.created_by,
+    'created_at', o.created_at,
+    'updated_at', o.updated_at,
+    'checked_at', o.checked_at,
+    'checked_by', o.checked_by,
+    'released_at', o.released_at,
+    'released_by', o.released_by,
+    'paid_step_at', o.paid_step_at,
+    'paid_step_by', o.paid_step_by,
+    'cancelled_at', o.cancelled_at,
+    'cancelled_by', o.cancelled_by,
+    'front_balance_minor_units', o.front_balance_minor_units,
+    'discount_on', o.discount_on,
+    'archived_at', o.archived_at, 'archived_by', o.archived_by,
+    'rest_moved_at', o.rest_moved_at, 'rest_moved_by', o.rest_moved_by,
+    'customer_name', cu.name,
+    'customer_phone', cu.phone,
+    'lines', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id', l.id, 'order_id', l.order_id, 'line_no', l.line_no,
+        'product_id', l.product_id,
+        'product_name_snapshot', l.product_name_snapshot,
+        'unit_label', l.unit_label,
+        'unit_factor_milliunits', l.unit_factor_milliunits,
+        'quantity_milliunits', l.quantity_milliunits,
+        'list_price_minor_units', l.list_price_minor_units,
+        'unit_price_minor_units', l.unit_price_minor_units,
+        'workers_price_minor_units', l.workers_price_minor_units,
+        'unit_cost_mm', l.unit_cost_mm,
+        'cancelled_milliunits', l.cancelled_milliunits,
+        'created_at', l.created_at, 'updated_at', l.updated_at,
+        'deleted_at', l.deleted_at)
+        ORDER BY l.line_no, l.id)
+      FROM public.bulk_order_lines l
+      WHERE l.customer_id = o.customer_id AND l.order_id = o.id), '[]'::jsonb),
+    'takes', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id', t.id, 'order_id', t.order_id, 'line_id', t.line_id,
+        'kind', t.kind, 'quantity_milliunits', t.quantity_milliunits,
+        'stock_operation_id', t.stock_operation_id,
+        'created_by_name', (SELECT u.username FROM public.pos_users u
+          WHERE u.customer_id = t.customer_id AND u.id = t.created_by),
+        'created_by', t.created_by, 'created_at', t.created_at)
+        ORDER BY t.created_at, t.id)
+      FROM public.bulk_order_takes t
+      WHERE t.customer_id = o.customer_id AND t.order_id = o.id), '[]'::jsonb),
+    'payments', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'id', p.id, 'order_id', p.order_id, 'kind', p.kind,
+        'method', p.method, 'amount_minor_units', p.amount_minor_units,
+        'items_part_minor_units', p.items_part_minor_units,
+        'workers_part_minor_units', p.workers_part_minor_units,
+        'shift_id', p.shift_id, 'group_id', p.group_id,
+        'created_by', p.created_by, 'created_at', p.created_at)
+        ORDER BY p.created_at, p.id)
+      FROM public.bulk_order_payments p
+      WHERE p.customer_id = o.customer_id AND p.order_id = o.id), '[]'::jsonb)
+  ) AS body
+FROM public.bulk_orders o
+LEFT JOIN public.pos_customers cu
+  ON cu.customer_id = o.customer_id AND cu.id = o.pos_customer_id
+CROSS JOIN LATERAL (
+  SELECT
+    COALESCE(SUM(((l.quantity_milliunits - l.cancelled_milliunits)
+      * l.unit_price_minor_units + 500) / 1000), 0) AS items,
+    COALESCE(SUM(((l.quantity_milliunits - l.cancelled_milliunits)
+      * l.workers_price_minor_units + 500) / 1000), 0) AS workers,
+    COALESCE((SELECT SUM(CASE WHEN bp.kind = 'PAYMENT' THEN bp.amount_minor_units
+      ELSE -bp.amount_minor_units END) FROM public.bulk_order_payments bp
+      WHERE bp.customer_id = o.customer_id AND bp.order_id = o.id), 0) AS paid,
+    CASE WHEN o.status = 'CANCELLED' THEN 0
+      ELSE o.front_balance_minor_units END AS front
+  FROM public.bulk_order_lines l
+  WHERE l.customer_id = o.customer_id AND l.order_id = o.id
+    AND l.deleted_at IS NULL
+) m;
+REVOKE ALL ON public.pos_bulk_orders_full FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.pos_bulk_orders_full TO service_role;
+
+CREATE OR REPLACE FUNCTION public.pos_bulk_order_totals(p_customer uuid, p_order_id text)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT totals FROM public.pos_bulk_orders_full
+  WHERE customer_id = p_customer AND id = p_order_id;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pos_bulk_order_json(p_customer uuid, p_order_id text)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT body || jsonb_build_object('totals', totals)
+  FROM public.pos_bulk_orders_full
+  WHERE customer_id = p_customer AND id = p_order_id;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pos_list_bulk_orders(
+  p_customer uuid, p_status text DEFAULT NULL, p_search text DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_term text := NULLIF(btrim(COALESCE(p_search, '')), '');
+  v_num  bigint;
+BEGIN
+  IF v_term IS NOT NULL THEN
+    v_num := NULLIF(regexp_replace(v_term, '\D', '', 'g'), '')::bigint;
+  END IF;
+  RETURN (
+    SELECT jsonb_build_object('orders', COALESCE(jsonb_agg(
+      o.body || jsonb_build_object('totals', o.totals)
+      ORDER BY o.created_at DESC, o.id DESC), '[]'::jsonb))
+    FROM public.pos_bulk_orders_full o
+    WHERE o.customer_id = p_customer
+      AND (p_status IS NULL OR p_status = '' OR o.status = p_status)
+      AND (v_term IS NULL
+           OR o.customer_name ILIKE '%' || v_term || '%'
+           OR o.customer_phone ILIKE '%' || v_term || '%'
+           OR (v_num IS NOT NULL AND o.order_no = v_num)
+           OR upper(o.id) LIKE '%' || upper(v_term) || '%'));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pos_report_bulk_orders(
+  p_customer uuid, p_start timestamptz, p_end timestamptz)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  WITH o AS MATERIALIZED (
+    SELECT checked_at, body, totals,
+      (totals->>'items_total')::bigint AS items,
+      (totals->>'workers_total')::bigint AS workers,
+      (totals->>'workers_paid')::bigint AS workers_paid,
+      (totals->>'paid')::bigint AS paid,
+      (totals->>'balance')::bigint AS balance
+    FROM public.pos_bulk_orders_full
+    WHERE customer_id = p_customer
+      AND checked_at >= p_start AND checked_at < p_end)
+  SELECT jsonb_build_object(
+    'order_count', COUNT(*),
+    'items_total_minor_units', COALESCE(SUM(items), 0),
+    'workers_paid_minor_units', COALESCE(SUM(workers_paid), 0),
+    'unpaid_balance_minor_units', COALESCE(SUM(balance), 0),
+    'orders', COALESCE(jsonb_agg(body || jsonb_build_object(
+      'totals', totals,
+      'items_total_minor_units', items,
+      'workers_total_minor_units', workers,
+      'paid_minor_units', paid,
+      'balance_minor_units', balance) ORDER BY checked_at DESC), '[]'::jsonb))
+  FROM o;
+$$;
+
+-- Everything that moved the drawer, one row each. The register pages add the
+-- same rows, so a day's end is always the next day's start.
+CREATE VIEW public.pos_drawer_moves WITH (security_invoker = true) AS
+SELECT s.customer_id, s.created_at,
+  COALESCE(
+    (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
+     WHERE sp.customer_id = s.customer_id AND sp.sale_id = s.id
+       AND sp.method = 'CASH'),
+    CASE WHEN s.payment_method = 'CASH'
+         THEN s.total_minor_units ELSE 0 END)::bigint AS amount
+FROM public.sales s
+WHERE s.status = 'COMPLETED' AND s.payment_method <> 'LOAN'
+  AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+    WHERE u.customer_id = s.customer_id AND u.id = s.cashier_id AND u.is_demo)
+UNION ALL
+SELECT cr.customer_id, cr.created_at, cr.cash_minor_units
+FROM public.credit_repayments cr
+WHERE NOT EXISTS (SELECT 1 FROM public.pos_users u
+  WHERE u.customer_id = cr.customer_id AND u.id = cr.created_by AND u.is_demo)
+UNION ALL
+SELECT bp.customer_id, bp.created_at,
+  CASE WHEN bp.kind = 'PAYMENT' THEN bp.amount_minor_units
+       ELSE -bp.amount_minor_units END
+FROM public.bulk_order_payments bp WHERE bp.method = 'CASH'
+UNION ALL
+SELECT pk.customer_id, pk.created_at, -pk.refund_minor_units
+FROM public.sale_pickups pk
+JOIN public.sales cs ON cs.customer_id = pk.customer_id AND cs.id = pk.sale_id
+WHERE pk.kind = 'CANCEL' AND pk.refund_method = 'CASH'
+  AND cs.status = 'COMPLETED'
+UNION ALL
+SELECT cm.customer_id, cm.created_at,
+  CASE WHEN cm.type = 'DEPOSIT' THEN cm.amount_minor_units
+       WHEN cm.type IN ('WITHDRAWAL', 'EXPENSE') THEN -cm.amount_minor_units
+       ELSE 0 END
+FROM public.cash_movements cm
+WHERE cm.void_status IS DISTINCT FROM 'APPROVED'
+  AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+    WHERE u.customer_id = cm.customer_id AND u.id = cm.user_id AND u.is_demo);
+REVOKE ALL ON public.pos_drawer_moves FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.pos_drawer_moves TO service_role;
+
+CREATE OR REPLACE FUNCTION public.pos_register_drawer_at(
+  p_customer uuid, p_bound timestamptz)
+RETURNS bigint LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT COALESCE(
+    (SELECT opening_cash_minor_units FROM public.shifts
+      WHERE customer_id = p_customer
+      ORDER BY opened_at NULLS LAST, id
+      LIMIT 1), 0)
+  + COALESCE((SELECT SUM(amount) FROM public.pos_drawer_moves
+      WHERE customer_id = p_customer AND created_at < p_bound), 0)::bigint;
+$$;
+
+-- One pass over each table instead of a dozen questions per day: a month of
+-- history timed out after three years of sales.
+CREATE OR REPLACE FUNCTION public.pos_register_days(
+  p_customer uuid, p_start date, p_end date)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_from timestamptz := p_start::timestamp AT TIME ZONE 'Africa/Addis_Ababa';
+  v_to timestamptz := (p_end + 1)::timestamp AT TIME ZONE 'Africa/Addis_Ababa';
+  v_opening bigint := public.pos_register_drawer_at(p_customer, v_from);
+BEGIN
+  RETURN (WITH days AS (
+    SELECT gs::date AS day
+    FROM generate_series(p_start, p_end, interval '1 day') gs
+  ), moves AS (
+    SELECT (m.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
+      SUM(m.amount)::bigint AS amount
+    FROM public.pos_drawer_moves m
+    WHERE m.customer_id = p_customer
+      AND m.created_at >= v_from AND m.created_at < v_to
+    GROUP BY 1
+  ), sold AS (
+    SELECT (s.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
+      COUNT(*) AS n,
+      SUM(COALESCE(p.cash,
+        CASE WHEN s.payment_method = 'CASH' THEN s.total_minor_units ELSE 0 END)) AS cash,
+      SUM(COALESCE(p.bank,
+        CASE WHEN s.payment_method = 'BANK' THEN s.total_minor_units ELSE 0 END)) AS bank
+    FROM public.sales s
+    LEFT JOIN LATERAL (
+      SELECT
+        SUM(sp.amount_minor_units) FILTER (WHERE sp.method = 'CASH') AS cash,
+        SUM(sp.amount_minor_units) FILTER (WHERE sp.method = 'BANK') AS bank
+      FROM public.sale_payments sp
+      WHERE sp.customer_id = s.customer_id AND sp.sale_id = s.id
+    ) p ON true
+    WHERE s.customer_id = p_customer AND s.status = 'COMPLETED'
+      AND s.payment_method <> 'LOAN'
+      AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+        WHERE u.customer_id = s.customer_id AND u.id = s.cashier_id AND u.is_demo)
+      AND s.created_at >= v_from AND s.created_at < v_to
+    GROUP BY 1
+  ), voided AS (
+    SELECT (s.voided_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
+      COUNT(*) AS n
+    FROM public.sales s
+    WHERE s.customer_id = p_customer AND s.status = 'VOIDED'
+      AND s.voided_at >= v_from AND s.voided_at < v_to
+    GROUP BY 1
+  ), repaid AS (
+    SELECT (cr.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
+      SUM(cr.cash_minor_units) FILTER (WHERE cr.id NOT LIKE 'refund:%') AS cash,
+      -SUM(cr.cash_minor_units) FILTER (WHERE cr.id LIKE 'refund:%') AS refunds
+    FROM public.credit_repayments cr
+    WHERE cr.customer_id = p_customer
+      AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+        WHERE u.customer_id = cr.customer_id AND u.id = cr.created_by AND u.is_demo)
+      AND cr.created_at >= v_from AND cr.created_at < v_to
+    GROUP BY 1
+  ), faktur AS (
+    SELECT (bp.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
+      SUM(CASE WHEN bp.kind = 'PAYMENT' THEN bp.amount_minor_units
+        ELSE -bp.amount_minor_units END) AS cash
+    FROM public.bulk_order_payments bp
+    WHERE bp.customer_id = p_customer AND bp.method = 'CASH'
+      AND bp.created_at >= v_from AND bp.created_at < v_to
+    GROUP BY 1
+  ), cancelled AS (
+    SELECT (pk.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
+      SUM(pk.refund_minor_units) AS cash
+    FROM public.sale_pickups pk
+    JOIN public.sales cs ON cs.customer_id = pk.customer_id AND cs.id = pk.sale_id
+    WHERE pk.customer_id = p_customer AND pk.kind = 'CANCEL'
+      AND pk.refund_method = 'CASH' AND cs.status = 'COMPLETED'
+      AND pk.created_at >= v_from AND pk.created_at < v_to
+    GROUP BY 1
+  ), drawer AS (
+    SELECT (cm.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
+      SUM(cm.amount_minor_units) FILTER (WHERE cm.type = 'WITHDRAWAL'
+        AND cm.purpose = 'WORKERS_PAY') AS workers,
+      SUM(cm.amount_minor_units) FILTER (WHERE cm.type = 'DEPOSIT') AS credits,
+      COUNT(*) FILTER (WHERE cm.type = 'DEPOSIT') AS credits_n,
+      SUM(cm.amount_minor_units) FILTER (WHERE cm.type IN ('WITHDRAWAL', 'EXPENSE')
+        AND cm.purpose IS DISTINCT FROM 'WORKERS_PAY') AS debits,
+      COUNT(*) FILTER (WHERE cm.type IN ('WITHDRAWAL', 'EXPENSE')
+        AND cm.purpose IS DISTINCT FROM 'WORKERS_PAY') AS debits_n
+    FROM public.cash_movements cm
+    WHERE cm.customer_id = p_customer
+      AND cm.void_status IS DISTINCT FROM 'APPROVED'
+      AND NOT EXISTS (SELECT 1 FROM public.pos_users u
+        WHERE u.customer_id = cm.customer_id AND u.id = cm.user_id AND u.is_demo)
+      AND cm.created_at >= v_from AND cm.created_at < v_to
+    GROUP BY 1
+  ), balance AS (
+    SELECT d.day, COALESCE(m.amount, 0) AS moved,
+      v_opening + SUM(COALESCE(m.amount, 0)) OVER (ORDER BY d.day) AS drawer_end
+    FROM days d LEFT JOIN moves m USING (day)
+  )
+  SELECT COALESCE(jsonb_agg(jsonb_build_object(
+    'day', x.day,
+    'drawer_start', x.drawer_end - x.moved,
+    'drawer_end', x.drawer_end,
+    'cash_sales', COALESCE(sold.cash, 0),
+    'bank_sales', COALESCE(sold.bank, 0),
+    -- Refund rows of voided credit sales are not repayments: they stand on
+    -- their own line.
+    'credit_repayments_cash', COALESCE(repaid.cash, 0),
+    'void_refunds_cash', COALESCE(repaid.refunds, 0),
+    'bulk_order_cash', COALESCE(faktur.cash, 0),
+    'workers_paid', COALESCE(drawer.workers, 0),
+    'credits_in', COALESCE(drawer.credits, 0),
+    'debits_out', COALESCE(drawer.debits, 0),
+    'cash_refunds', COALESCE(cancelled.cash, 0),
+    'cash_payment_changes', 0,
+    'sales_count', COALESCE(sold.n, 0),
+    'credits_count', COALESCE(drawer.credits_n, 0),
+    'debits_count', COALESCE(drawer.debits_n, 0),
+    'voided_count', COALESCE(voided.n, 0)) ORDER BY x.day), '[]'::jsonb)
+  FROM balance x
+  LEFT JOIN sold USING (day) LEFT JOIN voided USING (day)
+  LEFT JOIN repaid USING (day) LEFT JOIN faktur USING (day)
+  LEFT JOIN cancelled USING (day) LEFT JOIN drawer USING (day));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.pos_register_day(p_customer uuid, p_day date)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT public.pos_register_days(p_customer, p_day, p_day)->0;
+$$;
+
+-- A shop that was offline for weeks keeps the true days of its sales: up to 90
+-- days back (was 7, which moved older sales to the wrong day). A date older
+-- than that comes from a device whose clock was reset, so the time the row
+-- arrived is the better guess.
+CREATE OR REPLACE FUNCTION public.pos_clamp_business_time(p_value text)
+RETURNS timestamptz
+LANGUAGE plpgsql
+STABLE
+SET search_path = pg_catalog, public
+AS $fn$
+DECLARE
+  v timestamptz;
+BEGIN
+  IF p_value IS NULL OR btrim(p_value) = '' THEN
+    RETURN NULL;
+  END IF;
+  BEGIN
+    v := p_value::timestamptz;
+  EXCEPTION WHEN others THEN
+    RETURN NULL;
+  END;
+  IF v IS NULL OR isfinite(v) IS NOT TRUE THEN
+    RETURN NULL;
+  END IF;
+  IF v < now() - interval '90 days' THEN
+    RETURN now();
+  END IF;
+  RETURN LEAST(now() + interval '10 minutes', v);
+END;
+$fn$;

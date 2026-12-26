@@ -1,5 +1,5 @@
 import type { Ctx } from "../../shared/types.ts";
-import { json, strip, stripCostFields } from "../../shared/helpers.ts";
+import { allRows, json, strip, stripCostFields } from "../../shared/helpers.ts";
 
 export async function listProducts(db: any, ctx: Ctx, body: any) {
   const inactive = body.inactive === true;
@@ -8,10 +8,11 @@ export async function listProducts(db: any, ctx: Ctx, body: any) {
   const columns = ctx.canSeePurchasePrice
     ? "*"
     : "id, name, code, category, unit, pack_units_json, selling_price_minor_units, workers_price_minor_units, is_active, created_at, updated_at";
-  const { data, error } = await db.from("pos_products").select(columns)
-    .eq("customer_id", ctx.customerId).eq("is_active", inactive ? 0 : 1)
-    .order("name", { ascending: true });
-  if (error) throw new Error(error.message);
+  const data = await allRows(() =>
+    db.from("pos_products").select(columns)
+      .eq("customer_id", ctx.customerId).eq("is_active", inactive ? 0 : 1)
+      .order("name", { ascending: true })
+  );
   const products = strip(data).map((row: any) => {
     const safe = { ...row };
     if (!ctx.canSeePurchasePrice) delete safe.bought_price_minor_units;

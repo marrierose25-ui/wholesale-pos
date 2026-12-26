@@ -532,7 +532,27 @@ class DataImporter {
     }
 
     await db.transaction((txn) async {
-      // Clear existing data
+      // Many rows per call: three years of sales took minutes one by one.
+      Future<void> insertAll(String table, Iterable<dynamic> rows) async {
+        var batch = txn.batch();
+        for (final row in rows) {
+          batch.insert(table, Map<String, dynamic>.from(row as Map));
+          if (batch.length < 500) continue;
+          await batch.commit(noResult: true);
+          batch = txn.batch();
+        }
+        await batch.commit(noResult: true);
+      }
+
+      // Clear existing data. Handovers and payments refuse every DELETE; those
+      // guards stand aside until their tables are empty.
+      final guards = await txn.rawQuery(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' "
+        r"AND name LIKE '%\_no\_delete' ESCAPE '\'",
+      );
+      for (final guard in guards) {
+        await txn.execute('DROP TRIGGER ${guard['name']}');
+      }
       await txn.delete('audit_logs');
       await txn.delete('cash_movements');
       await txn.delete('cash_movement_photos');
@@ -600,6 +620,9 @@ class DataImporter {
       await txn.delete('settings');
       await txn.delete('counters');
       await txn.delete('users');
+      for (final guard in guards) {
+        await txn.execute(guard['sql'] as String);
+      }
 
       // Insert new data
       for (var row in (data['users'] as List)) {
@@ -633,12 +656,8 @@ class DataImporter {
         }
         await txn.insert('users', user);
       }
-      for (var row in (data['devices'] as List)) {
-        await txn.insert('devices', Map<String, dynamic>.from(row));
-      }
-      for (var row in stores) {
-        await txn.insert('stores', Map<String, dynamic>.from(row as Map));
-      }
+      await insertAll('devices', data['devices'] as List);
+      await insertAll('stores', stores);
       for (var row in (data['products'] as List)) {
         final m = Map<String, dynamic>.from(row);
         // Backups predating schema 34 carry no code; the id is the stable
@@ -656,18 +675,8 @@ class DataImporter {
         await txn.insert('products', m);
       }
       // v34: category names are optional in older backups.
-      for (var row in (data['product_categories'] as List? ?? const [])) {
-        await txn.insert(
-          'product_categories',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in storeInventory) {
-        await txn.insert(
-          'store_inventory',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
+      await insertAll('product_categories', data['product_categories'] as List? ?? const []);
+      await insertAll('store_inventory', storeInventory);
       // Optional: backups predating product images simply restore none.
       // A malformed row or one naming a product the backup does not carry is
       // skipped, never allowed to fail the whole restore.
@@ -700,6 +709,7 @@ class DataImporter {
         await txn.insert('product_images', {
           'product_id': productId,
           'image_id': m['image_id'] ?? productId,
+          'sort_order': m['sort_order'] ?? 0,
           'jpeg_bytes': bytes,
           'created_at': m['created_at'],
           'updated_at': m['updated_at'] ?? m['created_at'],
@@ -708,189 +718,62 @@ class DataImporter {
       // Operation headers and purchase records land before stock_movements
       // (whose operation_id foreign key points at stock_operations) and
       // after every parent they reference (users, stores, products).
-      for (var row in stockOperations) {
-        await txn.insert(
-          'stock_operations',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in stocktakeLines) {
-        await txn.insert(
-          'stocktake_lines',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in directPurchases) {
-        await txn.insert(
-          'direct_purchases',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in directPurchaseLines) {
-        await txn.insert(
-          'direct_purchase_lines',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
+      await insertAll('stock_operations', stockOperations);
+      await insertAll('stocktake_lines', stocktakeLines);
+      await insertAll('direct_purchases', directPurchases);
+      await insertAll('direct_purchase_lines', directPurchaseLines);
       // Procurement parents before children (supplier -> order -> order line,
       // then receipt -> receipt line). Pre-v32 backups carry no rows here and
       // restore these tables empty.
-      for (var row in suppliers) {
-        await txn.insert('suppliers', Map<String, dynamic>.from(row as Map));
-      }
-      for (var row in purchaseOrders) {
-        await txn.insert(
-          'purchase_orders',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in purchaseOrderLines) {
-        await txn.insert(
-          'purchase_order_lines',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in purchaseReceipts) {
-        await txn.insert(
-          'purchase_receipts',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in purchaseReceiptLines) {
-        await txn.insert(
-          'purchase_receipt_lines',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in (data['shifts'] as List)) {
-        await txn.insert('shifts', Map<String, dynamic>.from(row));
-      }
-      for (var row in (data['sales'] as List)) {
-        await txn.insert('sales', Map<String, dynamic>.from(row));
-      }
-      for (var row in saleItems) {
-        await txn.insert('sale_items', Map<String, dynamic>.from(row));
-      }
-      for (var row in salePayments) {
-        await txn.insert(
-          'sale_payments',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in saleRevisions) {
-        await txn.insert(
-          'sale_revisions',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in salePaymentChanges) {
-        await txn.insert(
-          'sale_payment_changes',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in salePickups) {
-        await txn.insert('sale_pickups', Map<String, dynamic>.from(row as Map));
-      }
-      for (var row in shopProfile) {
-        await txn.insert('shop_profile', Map<String, dynamic>.from(row as Map));
-      }
-      for (var row in posCustomers) {
-        await txn.insert(
-          'pos_customers',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
+      await insertAll('suppliers', suppliers);
+      await insertAll('purchase_orders', purchaseOrders);
+      await insertAll('purchase_order_lines', purchaseOrderLines);
+      await insertAll('purchase_receipts', purchaseReceipts);
+      await insertAll('purchase_receipt_lines', purchaseReceiptLines);
+      await insertAll('shifts', data['shifts'] as List);
+      await insertAll('sales', data['sales'] as List);
+      await insertAll('sale_items', saleItems);
+      await insertAll('sale_payments', salePayments);
+      await insertAll('sale_revisions', saleRevisions);
+      await insertAll('sale_payment_changes', salePaymentChanges);
+      await insertAll('sale_pickups', salePickups);
+      await insertAll('shop_profile', shopProfile);
+      await insertAll('pos_customers', posCustomers);
       // Berari has a fixed name and always exists, whatever the backup holds.
       await LocalDatabase.ensureBerari(txn);
       // A restored till starts with an empty queue, Berari's row included.
       await txn.delete('sync_outbox');
-      for (var row in creditRepayments) {
-        await txn.insert(
-          'credit_repayments',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
+      await insertAll('credit_repayments', creditRepayments);
       // Salesman (v54). Optional: older backups carry none of its tables.
       for (final table in LocalDatabase.salesmanTables) {
-        for (final row in (data[table] as List? ?? const [])) {
-          await txn.insert(table, Map<String, dynamic>.from(row as Map));
-        }
+        await insertAll(table, data[table] as List? ?? const []);
       }
-      for (var row in fakturCities) {
-        await txn.insert(
-          'faktur_cities',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in bulkCustomers) {
-        await txn.insert(
-          'bulk_customers',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in bulkCustomerPrices) {
-        await txn.insert(
-          'bulk_customer_prices',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
+      await insertAll('faktur_cities', fakturCities);
+      await insertAll('bulk_customers', bulkCustomers);
+      await insertAll('bulk_customer_prices', bulkCustomerPrices);
       // Round 4 (v51): purchase edit revisions and the workers' pay
       // ledger land after their referenced tables are restored.
-      for (var row in purchaseRevisions) {
-        await txn.insert(
-          'purchase_revisions',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in workersPayEntries) {
-        await txn.insert(
-          'workers_pay_entries',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
+      await insertAll('purchase_revisions', purchaseRevisions);
+      await insertAll('workers_pay_entries', workersPayEntries);
       // Bulk orders land after their customers, stores, products, users and
       // shifts — every foreign key they carry is already restored.
-      for (var row in bulkOrders) {
-        await txn.insert('bulk_orders', Map<String, dynamic>.from(row as Map));
-      }
-      for (var row in bulkOrderLines) {
-        await txn.insert(
-          'bulk_order_lines',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in bulkOrderTakes) {
-        await txn.insert(
-          'bulk_order_takes',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in bulkOrderPayments) {
-        await txn.insert(
-          'bulk_order_payments',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in stockMovements) {
-        final movement = Map<String, dynamic>.from(row as Map);
-        movement['status'] ??= movement['cloud_seq'] == null
-            ? 'PENDING'
-            : 'APPLIED';
-        await txn.insert('stock_movements', movement);
-      }
-      for (var row in inventorySyncConflicts) {
-        await txn.insert(
-          'inventory_sync_conflicts',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
-      for (var row in inventoryStockAdjustments) {
-        await txn.insert(
-          'inventory_stock_adjustments',
-          Map<String, dynamic>.from(row as Map),
-        );
-      }
+      await insertAll('bulk_orders', bulkOrders);
+      await insertAll('bulk_order_lines', bulkOrderLines);
+      await insertAll('bulk_order_takes', bulkOrderTakes);
+      await insertAll('bulk_order_payments', bulkOrderPayments);
+      await insertAll(
+        'stock_movements',
+        stockMovements.map(
+          (row) => {
+            ...row as Map,
+            'status':
+                row['status'] ??
+                (row['cloud_seq'] == null ? 'PENDING' : 'APPLIED'),
+          },
+        ),
+      );
+      await insertAll('inventory_sync_conflicts', inventorySyncConflicts);
+      await insertAll('inventory_stock_adjustments', inventoryStockAdjustments);
       if (backupVersion < 29) {
         await txn.execute('''
           UPDATE store_inventory
@@ -908,37 +791,21 @@ class DataImporter {
           ), 0)
         ''');
       }
-      for (var row in voidRequests) {
-        await txn.insert('void_requests', Map<String, dynamic>.from(row));
-      }
-      for (var row in (data['cash_movements'] as List)) {
-        final movement = Map<String, dynamic>.from(row as Map);
-        movement.remove('source_finance_entry_id');
-        await txn.insert('cash_movements', movement);
-      }
+      await insertAll('void_requests', voidRequests);
+      await insertAll(
+        'cash_movements',
+        (data['cash_movements'] as List).map(
+          (row) => {...row as Map}..remove('source_finance_entry_id'),
+        ),
+      );
       if (replacePicklistTables) {
-        for (var row in picklistCustomers) {
-          await txn.insert(
-            'picklist_customers',
-            Map<String, dynamic>.from(row),
-          );
-        }
-        for (var row in picklists) {
-          await txn.insert('picklists', Map<String, dynamic>.from(row));
-        }
-        for (var row in picklistItems) {
-          await txn.insert('picklist_items', Map<String, dynamic>.from(row));
-        }
+        await insertAll('picklist_customers', picklistCustomers);
+        await insertAll('picklists', picklists);
+        await insertAll('picklist_items', picklistItems);
       }
-      for (var row in (data['audit_logs'] as List)) {
-        await txn.insert('audit_logs', Map<String, dynamic>.from(row));
-      }
-      for (var row in (data['counters'] as List)) {
-        await txn.insert('counters', Map<String, dynamic>.from(row));
-      }
-      for (var row in (data['settings'] as List)) {
-        await txn.insert('settings', Map<String, dynamic>.from(row));
-      }
+      await insertAll('audit_logs', data['audit_logs'] as List);
+      await insertAll('counters', data['counters'] as List);
+      await insertAll('settings', data['settings'] as List);
       // Cost foundation: a pre-v45 backup carries no avg_cost_mm or
       // profit_tracking_started_at, so rebuild the average from the
       // restored purchase history and stamp the marker once.

@@ -1182,6 +1182,8 @@ class SyncPullApplier {
             'sales',
             {
               'payment_method': ?_str(row['payment_method']),
+              // The cloud corrects the day of a till whose clock was wrong.
+              'created_at': ?_localIso(row['created_at']),
               for (final c in const [
                 'subtotal_minor_units',
                 'discount_minor_units',
@@ -1193,6 +1195,13 @@ class SyncPullApplier {
             },
             where: 'id = ? AND edit_count = ?',
             whereArgs: [id, _int(row['edit_count'])],
+          );
+          await txn.rawUpdate(
+            'UPDATE sale_payments SET created_at = '
+            '(SELECT created_at FROM sales WHERE id = sale_id) '
+            'WHERE sale_id = ? AND substr(created_at, 1, 16) <> '
+            '(SELECT substr(created_at, 1, 16) FROM sales WHERE id = sale_id)',
+            [id],
           );
         }
         await _refreshVoidState(txn, id, row);
@@ -2583,6 +2592,15 @@ class SyncPullApplier {
         'voided_at': _localIso(row['voided_at']),
       };
       if (await _exists(txn, 'cash_movements', id)) {
+        final at = _localIso(row['created_at']);
+        if (at != null) {
+          await txn.update(
+            'cash_movements',
+            {'created_at': at},
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        }
         // An owner decision taken on another device (or on the web) must
         // land here too: only the void state is refreshed, never the money.
         if (voidStatus != null &&

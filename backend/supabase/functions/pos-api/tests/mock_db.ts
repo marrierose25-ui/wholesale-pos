@@ -104,8 +104,7 @@ class MockQuery implements PromiseLike<QueryResult> {
   private mode: "select" | "insert" | "update" | "delete" | "upsert" = "select";
   private payload: Row | Row[] | null = null;
   private upsertOpts: { onConflict?: string } | null = null;
-  private orderCol: string | null = null;
-  private orderAsc = true;
+  private orders: { col: string; dir: number }[] = [];
   private limitN: number | null = null;
   private offsetN = 0;
   private wantRows = false;
@@ -206,8 +205,7 @@ class MockQuery implements PromiseLike<QueryResult> {
     return this;
   }
   order(col: string, opts?: { ascending?: boolean } | null): this {
-    this.orderCol = col;
-    this.orderAsc = opts?.ascending !== false;
+    this.orders.push({ col, dir: opts?.ascending === false ? -1 : 1 });
     return this;
   }
   limit(n: number): this {
@@ -219,13 +217,14 @@ class MockQuery implements PromiseLike<QueryResult> {
     let rows = this.db.table(this.table).filter((r) =>
       this.filters.every((f) => f(r))
     );
-    if (this.orderCol) {
-      const col = this.orderCol;
-      const dir = this.orderAsc ? 1 : -1;
+    if (this.orders.length) {
       rows = [...rows].sort((a, b) => {
-        const av = String(a[col] ?? "");
-        const bv = String(b[col] ?? "");
-        return av < bv ? -dir : av > bv ? dir : 0;
+        for (const { col, dir } of this.orders) {
+          const av = String(a[col] ?? "");
+          const bv = String(b[col] ?? "");
+          if (av !== bv) return av < bv ? -dir : dir;
+        }
+        return 0;
       });
     }
     if (this.offsetN > 0) rows = rows.slice(this.offsetN);
@@ -272,10 +271,12 @@ class MockQuery implements PromiseLike<QueryResult> {
         return { data: this.wantRows ? [row] : null, error: null };
       }
       // select
-      const rows = this.matched();
+      const matched = this.matched();
       if (this.headCount) {
-        return { data: null, error: null, count: rows.length };
+        return { data: null, error: null, count: matched.length };
       }
+      // The live service never answers more than 1000 rows at once.
+      const rows = matched.slice(0, 1000);
       return { data: rows.map((r) => ({ ...r })), error: null };
     } catch (e) {
       return { data: null, error: { message: errorMessage(e) } };

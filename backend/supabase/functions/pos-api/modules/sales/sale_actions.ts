@@ -1,5 +1,6 @@
 import type { Ctx } from "../../shared/types.ts";
 import {
+  allRows,
   audit,
   demoUserIds,
   excludeDemoRows,
@@ -7,6 +8,7 @@ import {
   json,
   MAX_PAGE,
   pageLimit,
+  pageRange,
   pendingSaleIds,
   rpcFailure,
   str,
@@ -291,7 +293,7 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
   let q = db.from("sales").select("*")
     .eq("customer_id", ctx.customerId).order("created_at", {
       ascending: false,
-    });
+    }).order("id");
   if (body.status && body.status !== "ALL") q = q.eq("status", body.status);
   // Exact-id lookup for the sync reconciler's authoritative-state checks
   // (Stage 4.1.1): tenant-scoped like every other read here.
@@ -317,23 +319,18 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
       .limit(1000);
     if (userErr) throw new Error(userErr.message);
     const userIds = strip(userRows).map((r: any) => r.id);
-    let cashierSaleIds: string[] = [];
-    if (userIds.length) {
-      const { data: cs, error: csErr } = await db.from("sales").select("id")
-        .eq("customer_id", ctx.customerId).in("cashier_id", userIds);
-      if (csErr) throw new Error(csErr.message);
-      cashierSaleIds = strip(cs).map((r: any) => r.id);
-    }
     const matchedIds = Array.from(
-      new Set<string>([
-        ...strip(itemRows).map((r: any) => r.sale_id),
-        ...cashierSaleIds,
-      ]),
+      new Set<string>(strip(itemRows).map((r: any) => r.sale_id)),
     );
     const orParts = [
       `customer_name.ilike.%${esc}%`,
       `void_reason.ilike.%${esc}%`,
     ];
+    if (userIds.length) {
+      orParts.push(
+        `cashier_id.in.(${userIds.map((id: string) => `"${id}"`).join(",")})`,
+      );
+    }
     if (matchedIds.length) {
       const CAPPED = matchedIds.slice(0, 200);
       orParts.push(`id.in.(${CAPPED.map((id) => `"${id}"`).join(",")})`);
@@ -343,9 +340,8 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
       (userRows?.length ?? 0) >= 1000;
   }
   q = excludeDemoRows(q, await demoUserIds(db, ctx), "cashier_id");
-  const limit = pageLimit(body);
-  q = q.limit(limit);
-  const { data, error } = await q;
+  const [from, to, limit] = pageRange(body);
+  const { data, error } = await q.range(from, to);
   if (error) throw new Error(error.message);
   const sales = strip(data);
   await hydrateItems(db, ctx, sales);
@@ -356,28 +352,21 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
   );
   for (let start = 0; start < sales.length; start += 100) {
     const batch = sales.slice(start, start + 100);
-    let offset = 0;
-    while (true) {
-      const { data: refunds, error: refundError } = await db.from(
-        "sale_pickups",
-      )
+    const refunds = await allRows(() =>
+      db.from("sale_pickups")
         .select("sale_id, refund_method, refund_minor_units, id")
         .eq("customer_id", ctx.customerId).eq("kind", "CANCEL")
         .in("sale_id", batch.map((sale: any) => sale.id))
-        .order("id", { ascending: true }).range(offset, offset + 999);
-      if (refundError) throw new Error(refundError.message);
-      for (const refund of refunds ?? []) {
-        const sale = batch.find((candidate: any) =>
-          candidate.id === refund.sale_id
-        );
-        if (!sale) continue;
-        const method = refund.refund_method ?? "CASH";
-        const values = sale.pickup_refunds ?? (sale.pickup_refunds = {});
-        values[method] = (values[method] ?? 0) +
-          Number(refund.refund_minor_units ?? 0);
-      }
-      if ((refunds?.length ?? 0) < 1000) break;
-      offset += 1000;
+    );
+    for (const refund of refunds) {
+      const sale = batch.find((candidate: any) =>
+        candidate.id === refund.sale_id
+      );
+      if (!sale) continue;
+      const method = refund.refund_method ?? "CASH";
+      const values = sale.pickup_refunds ?? (sale.pickup_refunds = {});
+      values[method] = (values[method] ?? 0) +
+        Number(refund.refund_minor_units ?? 0);
     }
   }
   const pending = await pendingSaleIds(db, ctx, sales.map((s: any) => s.id));

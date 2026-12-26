@@ -1,19 +1,9 @@
 import type { Ctx } from "../../shared/types.ts";
-import { deSnake, json, rpcFailure } from "../../shared/helpers.ts";
+import { allRows, deSnake, json, rpcFailure } from "../../shared/helpers.ts";
 
 // Round 4 H1: the workers' pay ledger. Workers earn when purchases land
 // and when they load bulk orders; the owner pays from the register. The
 // balance is SUM(amount_minor_units) over the whole ledger.
-
-async function pages(makeQuery: () => any) {
-  const rows: any[] = [];
-  for (let start = 0;; start += 1000) {
-    const { data, error } = await makeQuery().range(start, start + 999);
-    if (error) throw new Error(error.message);
-    rows.push(...(data ?? []));
-    if ((data ?? []).length < 1000) return rows;
-  }
-}
 
 async function byIds(
   db: any,
@@ -27,10 +17,10 @@ async function byIds(
   const rows: any[] = [];
   for (let i = 0; i < ids.length; i += 100) {
     rows.push(
-      ...await pages(() =>
+      ...await allRows(() =>
         db.from(table).select(columns)
           .eq("customer_id", ctx.customerId).in(key, ids.slice(i, i + 100))
-          .order(order).order("id")
+          .order(order)
       ),
     );
   }
@@ -38,7 +28,7 @@ async function byIds(
 }
 
 export async function getWorkersPay(db: any, ctx: Ctx, body: any) {
-  const raw = await pages(() => {
+  const raw = await allRows(() => {
     let q = db.from("workers_pay_entries").select("*")
       .eq("customer_id", ctx.customerId)
       .order("created_at", { ascending: false }).order("id", {

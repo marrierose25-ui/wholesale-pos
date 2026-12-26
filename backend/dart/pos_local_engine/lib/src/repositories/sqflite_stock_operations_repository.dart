@@ -6,6 +6,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
 import '../sync/sync_outbox.dart';
+import 'rows_by_parent.dart';
 import 'sql_time.dart';
 import 'stock_posting.dart';
 import 'feature_gate.dart';
@@ -562,14 +563,14 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
     ''', [if (storeId != null) storeId]);
     if (rows.isEmpty) return const [];
     final productIds = rows.map((r) => r['product_id'] as String).toSet();
-    final placeholders = List.filled(productIds.length, '?').join(',');
-    final productRows = await _db.query(
-      'products',
-      where: 'id IN ($placeholders)',
-      whereArgs: productIds.toList(),
+    final productRows = await rowsByParent(
+      _db,
+      productIds,
+      column: 'id',
+      sql: (marks) => 'SELECT * FROM products WHERE id IN ($marks)',
     );
     final products = {
-      for (final row in productRows)
+      for (final [row] in productRows.values)
         row['id'] as String: Product.fromMap(row),
     };
     final byProduct = <String, List<StoreStock>>{};

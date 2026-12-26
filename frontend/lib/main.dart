@@ -21,6 +21,7 @@ import 'core/backup/drive_backup.dart';
 
 import 'core/sync/actor_grant_service.dart';
 import 'core/sync/actor_grant_store.dart';
+import 'core/sync/clock_watch.dart';
 import 'core/sync/owner_action_reconciler.dart';
 import 'core/sync/owner_bootstrap_service.dart';
 import 'core/sync/sync_runtime.dart';
@@ -132,7 +133,10 @@ Future<void> _startup() async {
     licenseProvider: () =>
         LocalDatabase.getSetting(db, SyncGatewayBackend.licenseSettingKey),
   );
+  final clock = ClockWatch(db);
+  await clock.start();
   final syncBackend = SyncGatewayBackend.selectBackend(
+    client: clock,
     gatewayUrl: SyncGatewayBackend.gatewayUrlFromEnvironment(),
     secretUrl: const String.fromEnvironment('SUPABASE_URL'),
     secretKey: const String.fromEnvironment('SUPABASE_KEY'),
@@ -307,7 +311,7 @@ class _WholesalePosAppState extends State<WholesalePosApp> {
       title: 'Wholesale POS',
       debugShowCheckedModeBanner: false,
       navigatorObservers: [_tapGuard],
-      builder: (_, child) => TapGuard(child: child),
+      builder: (_, child) => ClockWarning(child: TapGuard(child: child)),
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: _themeMode,

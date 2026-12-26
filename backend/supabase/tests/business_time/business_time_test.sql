@@ -181,7 +181,8 @@ CREATE TEMP TABLE IF NOT EXISTS bt_times (label text PRIMARY KEY, at timestamptz
 TRUNCATE bt_times;
 INSERT INTO bt_times VALUES
   ('yesterday', date_trunc('second', now() - interval '1 day')),
-  ('old', now() - interval '30 days'),
+  ('weeks', date_trunc('second', now() - interval '30 days')),
+  ('old', now() - interval '4000 days'),
   ('future', now() + interval '7 days');
 CREATE OR REPLACE FUNCTION pg_temp.t(p text) RETURNS timestamptz
 LANGUAGE sql AS $$ SELECT at FROM bt_times WHERE label = p $$;
@@ -195,6 +196,8 @@ SELECT pg_temp.stage('e6e6e6e6-e6e6-e6e6-e6e6-e6e6e6e6e6e6', 'sale', 'bt-s-futur
 SELECT pg_temp.stage('e6e6e6e6-e6e6-e6e6-e6e6-e6e6e6e6e6e6', 'cash_movement', 'bt-m-yday', pg_temp.movement('bt-m-yday', pg_temp.t('yesterday')),
   (SELECT token FROM bt_grants WHERE label = 'cash'));
 SELECT pg_temp.stage('e6e6e6e6-e6e6-e6e6-e6e6-e6e6e6e6e6e6', 'cash_movement', 'bt-m-old', pg_temp.movement('bt-m-old', pg_temp.t('old')),
+  (SELECT token FROM bt_grants WHERE label = 'cash'));
+SELECT pg_temp.stage('e6e6e6e6-e6e6-e6e6-e6e6-e6e6e6e6e6e6', 'sale', 'bt-s-weeks', pg_temp.sale('bt-s-weeks', pg_temp.t('weeks')),
   (SELECT token FROM bt_grants WHERE label = 'cash'));
 SELECT pg_temp.apply();
 
@@ -217,9 +220,13 @@ SELECT pg_temp.expect_true('6.1c its tender rows follow the sale',
   AND EXISTS (SELECT 1 FROM public.sale_payments
               WHERE customer_id = 'e6e6e6e6-e6e6-e6e6-e6e6-e6e6e6e6e6e6' AND sale_id = 'bt-s-yday'));
 
-SELECT pg_temp.expect_true('6.1d a 30-day-old sale is clamped to 7 days ago',
-  pg_temp.near(pg_temp.sale_at('bt-s-old'), now() - interval '7 days'),
+SELECT pg_temp.expect_true('6.1d a sale from an impossible date gets the time it arrived',
+  pg_temp.near(pg_temp.sale_at('bt-s-old'), now()),
   pg_temp.sale_at('bt-s-old')::text);
+
+SELECT pg_temp.expect_true('6.1d2 a sale made offline 30 days ago keeps its day',
+  pg_temp.sale_at('bt-s-weeks') = pg_temp.t('weeks'),
+  pg_temp.sale_at('bt-s-weeks')::text);
 
 SELECT pg_temp.expect_true('6.1e a sale dated next week is clamped to now + 10 minutes',
   pg_temp.near(pg_temp.sale_at('bt-s-future'), now() + interval '10 minutes'),
@@ -229,10 +236,10 @@ SELECT pg_temp.expect_true('6.1f a cash movement made yesterday keeps yesterday'
   (SELECT created_at FROM public.cash_movements
    WHERE customer_id = 'e6e6e6e6-e6e6-e6e6-e6e6-e6e6e6e6e6e6' AND id = 'bt-m-yday') = pg_temp.t('yesterday'));
 
-SELECT pg_temp.expect_true('6.1g an old cash movement is clamped to 7 days ago',
+SELECT pg_temp.expect_true('6.1g a cash movement from an impossible date gets the time it arrived',
   pg_temp.near((SELECT created_at FROM public.cash_movements
                 WHERE customer_id = 'e6e6e6e6-e6e6-e6e6-e6e6-e6e6e6e6e6e6' AND id = 'bt-m-old'),
-               now() - interval '7 days'));
+               now()));
 
 -- A replayed push with a different time changes nothing.
 SELECT pg_temp.stage('e6e6e6e6-e6e6-e6e6-e6e6-e6e6e6e6e6e6', 'sale', 'bt-s-yday', pg_temp.sale('bt-s-yday', now() - interval '2 days'),

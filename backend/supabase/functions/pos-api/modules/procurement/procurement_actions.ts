@@ -1,5 +1,5 @@
 import type { Ctx } from "../../shared/types.ts";
-import { json, str } from "../../shared/helpers.ts";
+import { allRows, json, str } from "../../shared/helpers.ts";
 import { chainFactor } from "../sales/auto_picklist.ts";
 
 // Web procurement (owner decision 2026-12-13: the browser build does what a
@@ -139,10 +139,10 @@ export async function setSupplierArchived(db: any, ctx: Ctx, body: any) {
 async function hydrateOrders(db: any, ctx: Ctx, orders: any[]) {
   if (orders.length === 0) return [];
   const ids = orders.map((o) => o.id);
-  const { data, error } = await db.from("purchase_order_lines").select("*")
-    .eq("customer_id", ctx.customerId).in("order_id", ids)
-    .order("line_no", { ascending: true });
-  if (error) throw new Error(error.message);
+  const data = await allRows(() =>
+    db.from("purchase_order_lines").select("*")
+      .eq("customer_id", ctx.customerId).in("order_id", ids)
+  );
   const byOrder = new Map<string, any[]>();
   for (const l of data ?? []) {
     const list = byOrder.get(l.order_id) ?? [];
@@ -473,11 +473,11 @@ export async function listPurchaseReceipts(db: any, ctx: Ctx, body: any) {
 
 async function hydratePurchases(db: any, ctx: Ctx, purchases: any[]) {
   if (purchases.length === 0) return [];
-  const { data, error } = await db.from("direct_purchase_lines").select("*")
-    .eq("customer_id", ctx.customerId)
-    .in("purchase_id", purchases.map((p) => p.id))
-    .order("line_no", { ascending: true });
-  if (error) throw new Error(error.message);
+  const data = await allRows(() =>
+    db.from("direct_purchase_lines").select("*")
+      .eq("customer_id", ctx.customerId)
+      .in("purchase_id", purchases.map((p) => p.id))
+  );
   const byPurchase = new Map<string, any[]>();
   for (const l of data ?? []) {
     const list = byPurchase.get(l.purchase_id) ?? [];

@@ -6,7 +6,7 @@ import {
   deSnake,
   excludeDemoRows,
   json,
-  pageLimit,
+  pageRange,
   rpcFailure,
   str,
   strip,
@@ -73,13 +73,13 @@ export async function registerSnapshot(db: any, ctx: Ctx, body: any) {
 
 export async function shiftHistory(db: any, ctx: Ctx, body: any) {
   let q = db.from("shifts").select("*").eq("customer_id", ctx.customerId)
-    .order("opened_at", { ascending: false });
+    .order("opened_at", { ascending: false }).order("id");
   if (body.status) q = q.eq("status", body.status);
   if (body.period_start) q = q.gte("opened_at", body.period_start);
   if (body.period_end) q = q.lt("opened_at", body.period_end);
   q = excludeDemoRows(q, await demoUserIds(db, ctx), "cashier_id");
-  const limit = pageLimit(body);
-  const { data, error } = await q.limit(limit);
+  const [from, to, limit] = pageRange(body);
+  const { data, error } = await q.range(from, to);
   if (error) throw new Error(error.message);
   const shifts = strip(data);
   return json({ ok: true, shifts, truncated: shifts.length >= limit });
@@ -196,9 +196,9 @@ export async function listCashMovements(db: any, ctx: Ctx, body: any) {
   }
   if (body.period_end != null) q = q.lt("created_at", String(body.period_end));
   q = excludeDemoRows(q, await demoUserIds(db, ctx), "user_id");
-  const limit = pageLimit(body);
+  const [from, to, limit] = pageRange(body);
   const { data, error } = await q.order("created_at", { ascending: false })
-    .limit(limit);
+    .order("id").range(from, to);
   if (error) throw new Error(error.message);
   const rows = strip(data);
   const userIds = [...new Set(rows.map((r: any) => r.user_id).filter(Boolean))];

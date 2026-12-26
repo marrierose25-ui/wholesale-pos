@@ -82,6 +82,30 @@ class CloudApiClient {
   };
   final _unanswered = <String, (String key, DateTime at)>{};
 
+  /// Every row of a long list. The server answers at most 1000 rows at once,
+  /// so the next page is asked until one is not full. A row that moved to the
+  /// next page because a new one came in meanwhile counts once.
+  Future<List<Map<String, dynamic>>> allRows(
+    String action,
+    String key, [
+    Map<String, dynamic>? body,
+  ]) async {
+    final byId = <Object?, Map<String, dynamic>>{};
+    for (var offset = 0; ; offset += 1000) {
+      final json = await call(action, {
+        ...?body,
+        if (offset > 0) 'offset': offset,
+      });
+      final rows = json[key];
+      if (rows is! List) break;
+      for (final row in rows.whereType<Map<String, dynamic>>()) {
+        byId[row['id']] = row;
+      }
+      if (rows.length < 1000) break;
+    }
+    return byId.values.toList();
+  }
+
   /// Performs one `pos-api` action and returns the decoded body on success.
   Future<Map<String, dynamic>> call(
     String action, [

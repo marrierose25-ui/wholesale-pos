@@ -6,6 +6,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_core/register.dart';
 import 'package:pos_core/reporting.dart';
 import 'feature_gate.dart';
+import 'rows_by_parent.dart';
 import 'sqflite_shift_repository.dart';
 
 class SqfliteReportingRepository implements ReportingRepository {
@@ -319,22 +320,20 @@ class SqfliteReportingRepository implements ReportingRepository {
         if (row['product_id'] != null) row['product_id'] as String,
     };
     final units = <String, String>{};
-    if (productIds.isNotEmpty) {
-      final placeholders = List.filled(productIds.length, '?').join(',');
-      final products = await _db.query(
-        'products',
-        columns: ['id', 'unit', 'pack_units_json'],
-        where: 'id IN ($placeholders)',
-        whereArgs: productIds.toList(),
-      );
-      for (final product in products) {
-        final packUnits = Product.packUnitsFromJson(product['pack_units_json']);
-        final smallest = packUnits.isEmpty
-            ? product['unit'] as String?
-            : packUnits.last.unit;
-        if (smallest != null && smallest.trim().isNotEmpty) {
-          units[product['id'] as String] = smallest;
-        }
+    final products = await rowsByParent(
+      _db,
+      productIds,
+      column: 'id',
+      sql: (marks) =>
+          'SELECT id, unit, pack_units_json FROM products WHERE id IN ($marks)',
+    );
+    for (final [product] in products.values) {
+      final packUnits = Product.packUnitsFromJson(product['pack_units_json']);
+      final smallest = packUnits.isEmpty
+          ? product['unit'] as String?
+          : packUnits.last.unit;
+      if (smallest != null && smallest.trim().isNotEmpty) {
+        units[product['id'] as String] = smallest;
       }
     }
     return [

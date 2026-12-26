@@ -197,15 +197,19 @@ class CloudSaleRepository implements SaleRepository {
     String? status,
     int? limit,
   }) async {
-    final json = await _api.call('search_sales', {
+    final body = {
       if (searchQuery != null && searchQuery.trim().isNotEmpty)
         'search_query': searchQuery.trim(),
       if (period != null) 'period_start': isoInstant(period.start),
       if (period != null) 'period_end': isoInstant(period.end),
       if (status != null && status.isNotEmpty && status != 'ALL')
         'status': status,
-      'limit': ?limit,
-    });
+    };
+    if (limit == null) {
+      final rows = await _api.allRows('search_sales', 'sales', body);
+      return rows.map(_saleFromRow).toList();
+    }
+    final json = await _api.call('search_sales', {...body, 'limit': limit});
     final rows = json['sales'];
     if (rows is! List) return const [];
     return rows.whereType<Map<String, dynamic>>().map(_saleFromRow).toList();

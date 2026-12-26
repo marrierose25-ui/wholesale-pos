@@ -8,6 +8,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 
 import 'sync/round6_offline_week_test.dart' show playOfflineWeek;
 
@@ -78,14 +79,42 @@ void main() {
     );
   });
 
+  test('full storage says so and loses nothing', () async {
+    final db = await LocalDatabase.openAt('${dir.path}/shop.db');
+    addTearDown(db.close);
+    await playOfflineWeek(db, closeDay: false);
+    await db.update('store_inventory', {'on_hand_milliunits': 1000000000});
+    final pages = Sqflite.firstIntValue(await db.rawQuery('PRAGMA page_count'))!;
+    await db.rawQuery('PRAGMA max_page_count = ${pages + 60}');
+    var done = 0;
+    Object? error;
+    while (error == null && done < 1000) {
+      try {
+        await _sell(db, 'cut-${done + 1}');
+        done++;
+      } catch (e) {
+        error = e;
+      }
+    }
+    expect(done, greaterThan(5));
+    expect(friendlyError(error!), startsWith('The storage of this device is full'));
+    expect(await _halfSales(db), isEmpty);
+    expect(
+      await db.query('sales', where: "id LIKE 'cut-%'"),
+      hasLength(done),
+    );
+
+    // Room again: the same sale goes through.
+    await db.rawQuery('PRAGMA max_page_count = ${pages + 6000}');
+    await _sell(db, 'cut-${done + 1}');
+    expect(await _halfSales(db), isEmpty);
+  });
+
   test('a power cut never leaves half a sale', () async {
     final db = await LocalDatabase.openAt('${dir.path}/shop.db');
     addTearDown(db.close);
     await playOfflineWeek(db, closeDay: false);
-    final sales = SqfliteSaleRepository(db);
     final before = (await db.query('sales')).length;
-    final shift = (await db.query('shifts', where: "status = 'OPEN'")).first;
-    final store = (await db.query('sale_items')).first['stock_store_id'];
     await db.update('store_inventory', {'on_hand_milliunits': 1000000000});
     final live = File('${dir.path}/shop.db');
     var (done, halfway) = (0, 0);
@@ -93,37 +122,7 @@ void main() {
     final seller = () async {
       while (selling) {
         final id = 'cut-${done + 1}';
-        await sales.saveSale(
-          Sale(
-            id: id,
-            receiptNumber: 'CUT-$id',
-            cashierId: 'owner-1',
-            deviceId: 'device-1',
-            shiftId: shift['id'] as String,
-            customerId: 'walk-in',
-            paymentMethod: 'CASH',
-            subtotalMinorUnits: 50000,
-            discountMinorUnits: 0,
-            totalMinorUnits: 50000,
-            amountPaidMinorUnits: 50000,
-            changeMinorUnits: 0,
-            createdAt: DateTime.now(),
-            items: [
-              SaleItem(
-                id: '$id-1',
-                saleId: id,
-                productId: 'rice',
-                stockStoreId: store! as String,
-                productNameSnapshot: 'rice',
-                unitPriceSnapshotMinorUnits: 50000,
-                quantityText: '1',
-                billingQuantityMilliunits: 1000,
-                lineTotalMinorUnits: 50000,
-                takeNowBillingMilliunits: 1000,
-              ),
-            ],
-          ),
-        );
+        await _sell(db, id);
         done++;
       }
     }();
@@ -144,9 +143,36 @@ void main() {
         break;
       }
     }
+    // A backup while the shop sells is one moment too: it goes back in on a
+    // new PC, where a line without its sale would be refused.
+    final at = done;
+    final backup = await DataExporter.exportToJson(
+      db,
+      requestingUserId: 'owner-1',
+    );
+    expect(done, greaterThan(at), reason: 'the shop sold meanwhile');
     selling = false;
     await seller;
     expect(done, greaterThan(5));
+    final fresh = await LocalDatabase.openAt('${dir.path}/new.db');
+    addTearDown(fresh.close);
+    await playOfflineWeek(fresh, closeDay: false);
+    await DataImporter.importFromJson(
+      fresh,
+      backup,
+      requestingUserId: 'owner-1',
+    );
+    expect(
+      await fresh.rawQuery('SELECT s.id FROM sales s WHERE NOT EXISTS '
+          '(SELECT 1 FROM sale_items i WHERE i.sale_id = s.id)'),
+      isEmpty,
+    );
+    expect(
+      Sqflite.firstIntValue(
+        await fresh.rawQuery("SELECT COUNT(*) FROM sales WHERE id LIKE 'cut-%'"),
+      ),
+      greaterThanOrEqualTo(at),
+    );
     expect(halfway, greaterThan(5), reason: 'cut while saving');
 
     for (var i = 0; i < 60; i++) {
@@ -158,12 +184,7 @@ void main() {
       final sold = Sqflite.firstIntValue(
         await after.rawQuery('SELECT COUNT(*) FROM sales'),
       )!;
-      final broken = await after.rawQuery('''
-        SELECT s.id FROM sales s WHERE s.id LIKE 'cut-%' AND (
-          NOT EXISTS (SELECT 1 FROM sale_items i WHERE i.sale_id = s.id) OR
-          NOT EXISTS (SELECT 1 FROM stock_movements m WHERE m.sale_id = s.id) OR
-          NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.entity_id = s.id))
-      ''');
+      final broken = await _halfSales(after);
       await after.close();
       expect(health.single.values.single, 'ok', reason: 'cut $i');
       expect(sold, greaterThanOrEqualTo(before), reason: 'cut $i');
@@ -171,6 +192,51 @@ void main() {
     }
   });
 }
+
+/// One sale of 500.00 cash.
+Future<void> _sell(Database db, String id) async {
+  final shift = (await db.query('shifts', where: "status = 'OPEN'")).first;
+  final store = (await db.query('sale_items')).first['stock_store_id'];
+  await SqfliteSaleRepository(db).saveSale(
+    Sale(
+      id: id,
+      receiptNumber: 'CUT-$id',
+      cashierId: 'owner-1',
+      deviceId: 'device-1',
+      shiftId: shift['id'] as String,
+      customerId: 'walk-in',
+      paymentMethod: 'CASH',
+      subtotalMinorUnits: 50000,
+      discountMinorUnits: 0,
+      totalMinorUnits: 50000,
+      amountPaidMinorUnits: 50000,
+      changeMinorUnits: 0,
+      createdAt: DateTime.now(),
+      items: [
+        SaleItem(
+          id: '$id-1',
+          saleId: id,
+          productId: 'rice',
+          stockStoreId: store! as String,
+          productNameSnapshot: 'rice',
+          unitPriceSnapshotMinorUnits: 50000,
+          quantityText: '1',
+          billingQuantityMilliunits: 1000,
+          lineTotalMinorUnits: 50000,
+          takeNowBillingMilliunits: 1000,
+        ),
+      ],
+    ),
+  );
+}
+
+/// Sales without their line, their goods or their message to the cloud.
+Future<List<Object?>> _halfSales(Database db) => db.rawQuery('''
+  SELECT s.id FROM sales s WHERE s.id LIKE 'cut-%' AND (
+    NOT EXISTS (SELECT 1 FROM sale_items i WHERE i.sale_id = s.id) OR
+    NOT EXISTS (SELECT 1 FROM stock_movements m WHERE m.sale_id = s.id) OR
+    NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.entity_id = s.id))
+''');
 
 Uint8List? _read(String path, [String end = '']) {
   try {

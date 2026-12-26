@@ -103,10 +103,12 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
     required Future<String?> Function() licenseProvider,
     SyncGrantProvider? grantProvider,
     Future<String?> Function()? userGrantProvider,
+    http.Client? client,
   }) {
     if (gatewayUrl.isNotEmpty) {
       return SyncGatewayBackend(
         fnUrl: gatewayUrl,
+        client: client,
         licenseProvider: licenseProvider,
         grantProvider: grantProvider,
         userGrantProvider: userGrantProvider,

@@ -1,6 +1,7 @@
 import type { Ctx } from "../../shared/types.ts";
 import { ensureCategory } from "../catalog/product_actions.ts";
 import {
+  allRows,
   audit,
   json,
   rpcFailure,
@@ -67,35 +68,29 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
     }, 404);
   }
 
-  const { data: stockRows, error: stockError } = await db.from(
-    "store_inventory",
-  )
-    .select("product_id, on_hand_milliunits")
-    .eq("customer_id", ctx.customerId)
-    .eq("store_id", storeId)
-    .is("deleted_at", null);
-  if (stockError) throw new Error(stockError.message);
-  const stock = stockRows ?? [];
+  const stock = await allRows(() =>
+    db.from("store_inventory")
+      .select("product_id, on_hand_milliunits")
+      .eq("customer_id", ctx.customerId)
+      .eq("store_id", storeId)
+      .is("deleted_at", null)
+  );
   if (!stock.length) return json({ ok: true, matches: [] });
 
-  const productIds = [...new Set(stock.map((row: any) => row.product_id))];
-  let productQuery = db.from("pos_products")
-    .select(
-      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, discount_price_minor_units, workers_price_minor_units, is_active, created_at, updated_at",
-    )
-    .eq("customer_id", ctx.customerId)
-    .eq("is_active", 1)
-    .in("id", productIds)
-    .order("name", { ascending: true })
-    .limit(limit);
-  if (query) {
-    productQuery = productQuery.or(
-      `name.ilike.%${query}%,code.ilike.%${query}%`,
-    );
-  }
-  const { data: products, error: productError } = await productQuery;
-  if (productError) throw new Error(productError.message);
-  const rows = products ?? [];
+  // A shop can hold thousands of items, too many ids for one address line.
+  const productIds = new Set(stock.map((row: any) => row.product_id));
+  const products = await allRows(() => {
+    const q = db.from("pos_products")
+      .select(
+        "id, name, code, category, unit, pack_units_json, selling_price_minor_units, discount_price_minor_units, workers_price_minor_units, is_active, created_at, updated_at",
+      )
+      .eq("customer_id", ctx.customerId)
+      .eq("is_active", 1)
+      .order("name", { ascending: true });
+    return query ? q.or(`name.ilike.%${query}%,code.ilike.%${query}%`) : q;
+  });
+  const rows = products.filter((row: any) => productIds.has(row.id))
+    .slice(0, limit);
   if (!rows.length) return json({ ok: true, matches: [] });
 
   const { data: images, error: imageError } = await db.from("product_images")

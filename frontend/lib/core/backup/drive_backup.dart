@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -226,9 +226,11 @@ class DriveBackup {
     }
   }
 
-  static Future<Uint8List> _zip(String path) => Isolate.run(
-    () => Uint8List.fromList(gzip.encode(File(path).readAsBytesSync())),
-  );
+  static Future<Uint8List> _zip(String path) async {
+    final out = BytesBuilder(copy: false);
+    await File(path).openRead().transform(gzip.encoder).forEach(out.add);
+    return out.takeBytes();
+  }
 
   Future<String> _accessToken(String refreshToken) async {
     final m = await _oauth('/token', {

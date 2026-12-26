@@ -1,5 +1,11 @@
 import type { Ctx } from "../../shared/types.ts";
-import { audit, json, str, stripCostFields } from "../../shared/helpers.ts";
+import {
+  allRows,
+  audit,
+  json,
+  str,
+  stripCostFields,
+} from "../../shared/helpers.ts";
 
 // Web stock operations (owner decision 2026-12-13: the browser build does
 // what a native till does). Each write builds the same aggregate the native
@@ -521,15 +527,19 @@ export async function listStockOperations(db: any, ctx: Ctx, body: any) {
   const ids = ops.map((o: any) => o.id);
   const [lines, moves] = ids.length
     ? await Promise.all([
-      db.from("stocktake_lines").select("*")
-        .eq("customer_id", ctx.customerId).in("operation_id", ids),
-      db.from("stock_movements").select("*")
-        .eq("customer_id", ctx.customerId).in("operation_id", ids)
-        .order("id", { ascending: true }),
+      allRows(
+        () =>
+          db.from("stocktake_lines").select("*")
+            .eq("customer_id", ctx.customerId).in("operation_id", ids)
+            .order("operation_id"),
+        "product_id",
+      ),
+      allRows(() =>
+        db.from("stock_movements").select("*")
+          .eq("customer_id", ctx.customerId).in("operation_id", ids)
+      ),
     ])
-    : [{ data: [], error: null }, { data: [], error: null }];
-  if (lines.error) throw new Error(lines.error.message);
-  if (moves.error) throw new Error(moves.error.message);
+    : [[], []];
   const group = (rows: any[]) => {
     const m = new Map<string, any[]>();
     for (const r of rows) {
@@ -539,8 +549,8 @@ export async function listStockOperations(db: any, ctx: Ctx, body: any) {
     }
     return m;
   };
-  const linesBy = group(lines.data ?? []);
-  const movesBy = group(moves.data ?? []);
+  const linesBy = group(lines);
+  const movesBy = group(moves);
   return json({
     ok: true,
     operations: ops.map((o: any) => ({
@@ -552,13 +562,13 @@ export async function listStockOperations(db: any, ctx: Ctx, body: any) {
 }
 
 export async function listLowStock(db: any, ctx: Ctx, body: any) {
-  let q = db.from("store_inventory")
-    .select("store_id, product_id, on_hand_milliunits, reorder_milliunits")
-    .eq("customer_id", ctx.customerId).is("deleted_at", null);
-  if (str(body.store_id)) q = q.eq("store_id", str(body.store_id));
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
-  const low = (data ?? []).filter((r: any) =>
+  const data = await allRows(() => {
+    const q = db.from("store_inventory")
+      .select("store_id, product_id, on_hand_milliunits, reorder_milliunits")
+      .eq("customer_id", ctx.customerId).is("deleted_at", null);
+    return str(body.store_id) ? q.eq("store_id", str(body.store_id)) : q;
+  });
+  const low = data.filter((r: any) =>
     Number(r.on_hand_milliunits) <= Number(r.reorder_milliunits)
   ).sort((a: any, b: any) =>
     (Number(a.on_hand_milliunits) - Number(a.reorder_milliunits)) -
@@ -566,20 +576,19 @@ export async function listLowStock(db: any, ctx: Ctx, body: any) {
   );
   if (low.length === 0) return json({ ok: true, items: [] });
   const storeIds = [...new Set(low.map((r: any) => r.store_id))];
-  const productIds = [...new Set(low.map((r: any) => r.product_id))];
   const [stores, products] = await Promise.all([
     db.from("stores").select("id, name").eq("customer_id", ctx.customerId)
       .in("id", storeIds).is("deleted_at", null),
-    db.from("pos_products").select("*").eq("customer_id", ctx.customerId)
-      .in("id", productIds),
+    allRows(() =>
+      db.from("pos_products").select("*").eq("customer_id", ctx.customerId)
+    ),
   ]);
   if (stores.error) throw new Error(stores.error.message);
-  if (products.error) throw new Error(products.error.message);
   const storeName = new Map<string, string>(
     (stores.data ?? []).map((s: any) => [s.id, s.name]),
   );
   const productById = new Map<string, any>(
-    (products.data ?? []).map((p: any) => [
+    products.map((p: any) => [
       p.id,
       clean(ctx.canSeeCosts ? p : stripCostFields({ ...p })),
     ]),
