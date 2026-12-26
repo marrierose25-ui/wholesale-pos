@@ -138,7 +138,7 @@ void main() {
     }).canEdit;
     expect(canEdit(), isTrue);
     expect(canEdit('released_at'), isTrue);
-    for (final done in const ['given_at', 'cancelled_at', 'archived_at']) {
+    for (final done in const ['given_at', 'cancelled_at']) {
       expect(canEdit(done), isFalse, reason: done);
     }
   });

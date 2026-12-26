@@ -71,7 +71,7 @@ CREATE FUNCTION pg_temp.sale(id text, item text, buyer text, qty bigint, at time
 RETURNS jsonb LANGUAGE sql AS $$
   SELECT jsonb_build_object('id', id, 'sale_no', 1, 'item_id', item, 'customer_id', buyer,
     'quantity_milliunits', qty, 'unit_price_minor_units', 100000, 'released_at', null,
-    'given_at', null, 'cancelled_at', null, 'archived_at', null, 'created_by', 'seller',
+    'given_at', null, 'cancelled_at', null, 'created_by', 'seller',
     'created_at', at, 'updated_at', at);
 $$;
 
@@ -107,10 +107,8 @@ BEGIN
   PERFORM pg_temp.eq('cancel after give', pg_temp.web(t, 'owner', 'cancel_salesman_sale', '{"id":"s2"}'), 'The goods are already given.');
   PERFORM pg_temp.eq('pay', pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s2","payment_id":"p1","cash_minor_units":2000000}'), 's2');
   PERFORM pg_temp.eq('pay again is one payment', pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s2","payment_id":"p1","cash_minor_units":2000000}'), 's2');
-  PERFORM pg_temp.eq('archive unpaid', pg_temp.web(t, 'owner', 'archive_salesman_sale', '{"id":"s2"}'), 'This sale is not fully paid.');
   PERFORM pg_temp.eq('too much', pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s2","payment_id":"p2","bank_minor_units":3000001}'), 'Only 30,000 Br is not paid.');
   PERFORM pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s2","payment_id":"p3","bank_minor_units":3000000}');
-  PERFORM pg_temp.eq('archive', pg_temp.web(t, 'owner', 'archive_salesman_sale', '{"id":"s2"}'), 's2');
 
   PERFORM pg_temp.web(t, 'owner', 'save_salesman_item',
     '{"id":"sosi2","name":"sosi","unit":"carton","quantity_milliunits":400000,"price_minor_units":105000,"bought_price_minor_units":92000}');
@@ -222,9 +220,9 @@ BEGIN
 
   -- A sale made and finished offline by the owner arrives in one row.
   PERFORM pg_temp.eq('all steps at once', pg_temp.push(t, 'A', 'owner', 'salesman_sale', pg_temp.sale('s3', 'i2', 'c1', 1000, t0)
-    || jsonb_build_object('released_at', now(), 'given_at', now(), 'archived_at', now(), 'updated_at', now())), 'APPLIED');
+    || jsonb_build_object('released_at', now(), 'given_at', now(), 'updated_at', now())), 'APPLIED');
   SELECT * INTO v FROM public.salesman_sales WHERE customer_id = t AND id = 's3';
-  PERFORM pg_temp.eq('steps', v.released_at IS NOT NULL AND v.given_at IS NOT NULL AND v.archived_at IS NOT NULL AND v.created_by = 'seller', true);
+  PERFORM pg_temp.eq('steps', v.released_at IS NOT NULL AND v.given_at IS NOT NULL AND v.created_by = 'seller', true);
 
   -- Payments: replay is one payment, a seller cannot pay.
   s := jsonb_build_object('id', 'p1', 'sale_id', 's1', 'method', 'CASH', 'amount_minor_units', 500, 'created_by', 'owner', 'created_at', now());

@@ -24,6 +24,7 @@ export 'src/modules/salesman/salesman.dart';
 export 'src/modules/shop/domain/entities/shop_profile.dart';
 export 'src/modules/sales/domain/collect_later_math.dart';
 export 'src/modules/sales/domain/sale_edit_math.dart';
+export 'src/modules/sales/domain/giveaway_math.dart';
 export 'src/modules/sales/domain/entities/sale.dart';
 export 'src/modules/sales/domain/entities/sale_item.dart';
 export 'src/modules/sales/domain/entities/sale_payment.dart';

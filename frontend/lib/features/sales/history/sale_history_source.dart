@@ -249,7 +249,9 @@ class SaleHistorySource implements HistorySource {
     final voided = sale.status == 'VOIDED';
     final chips = <StatusChipData>[
       if (sale.customerId == 'giveaway')
-        StatusChipData('Free: ${sale.items.isEmpty ? '' : sale.items.first.notes ?? ''}', tone: StatusTone.green)
+        StatusChipData('${sale.totalMinorUnits == 0 ? 'Free' : 'Home use'}: ${sale.items.isEmpty ? '' : sale.items.first.notes ?? ''}', tone: StatusTone.green),
+      if (sale.customerId == 'giveaway' && sale.totalMinorUnits == 0)
+        ...[]
       else if (sale.loanAfterRefundsMinorUnits > 0) ...[
         if (salePaidByAfterRefunds(sale, 'CASH') > 0)
           const StatusChipData('Cash', tone: StatusTone.green),

@@ -1425,6 +1425,7 @@ class SyncPullApplier {
         'sale_id': saleId,
         'method': (_str(row['method']) ?? 'CASH').toUpperCase(),
         'amount_minor_units': _int(row['amount_minor_units']),
+        'bank_name': _str(row['bank_name']),
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
       });
     }
@@ -1472,6 +1473,7 @@ class SyncPullApplier {
         'quantity_milliunits': _int(row['quantity_milliunits']),
         'refund_minor_units': _int(row['refund_minor_units']),
         'refund_method': _str(row['refund_method']),
+        'bank_name': _str(row['bank_name']),
         'shift_id': _str(row['shift_id']),
         'created_by': createdBy,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
@@ -1498,6 +1500,7 @@ class SyncPullApplier {
         'tin': _str(row['tin']),
         'footer_note': _str(row['footer_note']),
         'logo_base64': _str(row['logo_base64']),
+        'banks': _str(row['banks']),
         'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
         'updated_by': _str(row['updated_by']),
       };
@@ -1892,6 +1895,7 @@ class SyncPullApplier {
         'order_id': orderId,
         'kind': kind,
         'method': method,
+        'bank_name': _str(row['bank_name']),
         'amount_minor_units': _int(row['amount_minor_units']),
         'items_part_minor_units': _int(row['items_part_minor_units']),
         'workers_part_minor_units': _int(row['workers_part_minor_units']),
@@ -2492,6 +2496,7 @@ class SyncPullApplier {
         'sale_id': saleId,
         'method': method,
         'amount_minor_units': amount,
+        'bank_name': _str(payment['bank_name']),
         'created_at': _localIso(payment['created_at']) ?? _nowIso(),
       });
     }

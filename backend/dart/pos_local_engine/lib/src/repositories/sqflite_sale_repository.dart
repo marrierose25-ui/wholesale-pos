@@ -129,7 +129,7 @@ class SqfliteSaleRepository implements SaleRepository {
         }
         if (sale['customer_id'] == 'giveaway') {
           if (line.unitPriceMinorUnits != 0) {
-            throw Exception('Home/Giveaway stays free: no price and no payment.');
+            throw Exception('Home/Giveaway can not be edited.');
           }
         } else if (line.unitPriceMinorUnits == 0 &&
             // A line that was already free before this rule may stay.
@@ -260,6 +260,9 @@ class SqfliteSaleRepository implements SaleRepository {
         },
       });
 
+      final oldBankName = oldPayments
+          .where((p) => p['method'] == 'BANK')
+          .firstOrNull?['bank_name'] as String?;
       final oldPaymentSplit = SalePaymentSplit(
         cash: oldPayments
             .where((p) => p['method'] == 'CASH')
@@ -421,6 +424,10 @@ class SqfliteSaleRepository implements SaleRepository {
           'sale_id': edit.saleId,
           'method': entry.$1,
           'amount_minor_units': entry.$2,
+          // An edit that does not name a bank keeps the one written before.
+          'bank_name': entry.$1 == 'BANK'
+              ? edit.newPayments.bankName ?? oldBankName
+              : null,
           'created_at': iso,
         });
       }
@@ -816,11 +823,9 @@ class SqfliteSaleRepository implements SaleRepository {
     }
     var itemSubtotal = 0;
     if (sale.customerId == 'giveaway') {
-      if (sale.collectLater || sale.totalMinorUnits != 0 ||
-          sale.amountPaidMinorUnits != 0 || sale.payments.isNotEmpty ||
-          sale.items.any((i) => i.unitPriceSnapshotMinorUnits != 0) ||
+      if (sale.collectLater ||
           (sale.items.first.notes ?? '').trim().isEmpty) {
-        throw Exception('Home/Giveaway needs zero prices, no payment or ቀሪ እቃ, and a reason.');
+        throw Exception('Home/Giveaway needs a reason, and no loan or ቀሪ እቃ.');
       }
     } else if (sale.items.any((i) => i.unitPriceSnapshotMinorUnits == 0)) {
       throw Exception('Only Home/Giveaway can have a zero price.');

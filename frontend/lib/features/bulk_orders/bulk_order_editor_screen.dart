@@ -6,6 +6,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/feedback/feedback.dart';
+import '../../core/payments/bank_picker.dart';
 import '../../core/pickers/pickers.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
@@ -462,7 +463,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
   }
 
   // ------------------------------------------------------------ save -----
-  Future<void> _save({String? refundMethod}) async {
+  Future<void> _save({String? refundMethod, String? bankName}) async {
     if (_front.text.trim().isNotEmpty &&
         MoneyUtils.stringToMinorUnits(_front.text) == null) {
       await showResult(context, ok: false, title: 'Faktur not saved',
@@ -503,13 +504,16 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         order: order,
         userId: widget.currentUser.id,
         refundMethod: refundMethod,
+        bankName: bankName,
       );
     } catch (e) {
       if (!mounted) return;
       final msg = friendlyError(e);
       if (refundMethod == null && msg.contains('Refund needed')) {
-        final method = await _askRefundMethod(msg);
-        if (method != null && mounted) await _save(refundMethod: method);
+        final way = await _askRefundMethod(msg);
+        if (way != null && mounted) {
+          await _save(refundMethod: way.method, bankName: way.bankName);
+        }
         return;
       }
       await showResult(
@@ -558,10 +562,15 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     }
   }
 
-  Future<String?> _askRefundMethod(String message, {bool allowRest = false}) {
-    return showDialog<String>(
+  Future<({String method, String? bankName})?> _askRefundMethod(
+    String message, {
+    bool allowRest = false,
+  }) {
+    final bankChoice = BankChoice();
+    return showDialog(
       context: context,
-      builder: (ctx) => KitDialog(
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => KitDialog(
         title: 'Refund needed',
         body: [
           Text(
@@ -574,6 +583,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           ),
           const SizedBox(height: 8),
           const KitLabel('Pay the refund from'),
+          BankPicker(choice: bankChoice, onChanged: () => setLocal(() {})),
         ],
         actions: [
           BusyButton(
@@ -584,18 +594,24 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           if (allowRest)
             BusyButton(
               label: 'Off what remains',
-              onPressed: () async => Navigator.of(ctx).pop('REST'),
+              onPressed: () async => Navigator.of(ctx).pop((method: 'REST', bankName: null)),
             ),
           BusyButton(
             label: 'Bank',
             style: BusyButtonStyle.blue,
-            onPressed: () async => Navigator.of(ctx).pop('BANK'),
+            onPressed: bankChoice.missing
+                ? null
+                : () async => Navigator.of(
+                    ctx,
+                  ).pop((method: 'BANK', bankName: bankChoice.name)),
           ),
           BusyButton(
             label: 'Cash',
-            onPressed: () async => Navigator.of(ctx).pop('CASH'),
+            onPressed: () async =>
+                Navigator.of(ctx).pop((method: 'CASH', bankName: null)),
           ),
         ],
+        ),
       ),
     );
   }
@@ -721,10 +737,12 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     Map<String, int>? quantitiesMilliunits,
     bool allowRest = false,
   }) async {
-    Future<void> call({String? method}) => widget.repository.cancelLines(
+    Future<void> call([({String method, String? bankName})? way]) =>
+        widget.repository.cancelLines(
       orderId: orderId,
       quantitiesMilliunits: quantitiesMilliunits,
-      refundMethod: method,
+      refundMethod: way?.method,
+      bankName: way?.bankName,
       userId: widget.currentUser.id,
     );
     try {
@@ -742,10 +760,10 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         );
         return false;
       }
-      final method = await _askRefundMethod(msg, allowRest: allowRest);
-      if (method == null || !mounted) return false;
+      final way = await _askRefundMethod(msg, allowRest: allowRest);
+      if (way == null || !mounted) return false;
       try {
-        await call(method: method);
+        await call(way);
         return true;
       } catch (retryError) {
         if (!mounted) return false;
@@ -1721,6 +1739,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             for (final prior in _customerOrders.where((o) => !o.isCancelled && o.archivedAt == null && o.balance > 0).take(1))
               Text('${prior.numberLabel} still has ${MoneyUtils.formatBr(prior.balance)} unpaid', style: const TextStyle(fontSize: 12)),
           KitTextField(controller: _front, hint: 'የፊት ቀሪ', numeric: true,
+            bright: true,
             onChanged: (_) => setState(() {}), enabled: _canEdit),
           if (_front.text.trim().isNotEmpty &&
               MoneyUtils.stringToMinorUnits(_front.text) == null)
@@ -1735,6 +1754,12 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           ),
           if (order != null && totals != null) ...[
             SummaryRow('Paid', formatMoney(totals.paid)),
+            for (final p in order.payments)
+              if (p.bankName != null)
+                SummaryRow(
+                  '${p.isRefund ? 'Refund from' : 'Into'} ${p.bankName}',
+                  formatMoney(p.amountMinorUnits),
+                ),
             SummaryRow(
               'Left to pay',
               formatMoney(left < 0 ? 0 : left),
@@ -1803,7 +1828,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
       _Step(
         'Finished',
         done: finished,
-        note: 'All given, or the rest sent to ቀሪ እቃ',
+        note: 'All given, or the rest sent to ቀሪ እቃ in Warehouse',
       ),
     ];
     final next = steps.indexWhere((s) => !s.done);
@@ -1871,24 +1896,11 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
               BusyButton(
                 label: 'Save to history',
                 style: BusyButtonStyle.outline,
-                onPressed: !finished || order.balance != 0 || _dirty ? null : () => _step(
+                onPressed: !finished || _dirty ? null : () => _step(
                   () => widget.repository.archive(order.id, userId: widget.currentUser.id),
                   success: 'Saved to history', fail: 'Not saved to history'),
               ),
-              if (!finished || order.balance != 0)
-                Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(
-                  !finished ? 'Give everything or send it to ቀሪ እቃ first.' : 'This faktur is not fully paid.')),
             ],
-            if (order.isReleased &&
-                (_isOwner || widget.currentUser.can('bulk_orders') || widget.currentUser.can('bulk_orders_take')) &&
-                live.any((l) => BulkOrderMath.untaken(l, order.takes) > 0))
-              BusyButton(
-                label: 'Send to ቀሪ እቃ',
-                style: BusyButtonStyle.blue,
-                onPressed: _dirty ? null : () => _step(
-                  () => widget.repository.leaveForPickup(orderId: order.id, userId: widget.currentUser.id),
-                  success: 'Sent to ቀሪ እቃ', fail: 'Not sent'),
-              ),
             if (!isPhone(context))
               Row(
                 children: [

@@ -5,6 +5,7 @@ import 'package:pos_core/pos_core.dart';
 
 import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
+import '../../core/payments/bank_picker.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
@@ -78,9 +79,6 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
   Future<void> _release() =>
       _step(widget.repository.release, 'Sale released', 'Sale not released');
 
-  Future<void> _archive() =>
-      _step(widget.repository.archive, 'Sent to history', 'Not sent');
-
   Future<void> _cancel() async {
     final sale = _sale;
     final ok = await confirmAction(
@@ -143,8 +141,6 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
           style: BusyButtonStyle.outline,
           onPressed: _pay,
         ),
-      if (_owner && sale.canArchive)
-        BusyButton(label: 'Send to history', onPressed: _archive),
     ];
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
@@ -302,7 +298,10 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
         time == null ? otherwise : formatAddisDateTime(time);
     final ways = [
       if (sale.paidBy('CASH') > 0) 'Cash',
-      if (sale.paidBy('BANK') > 0) 'Bank',
+      ...{
+        for (final p in sale.payments)
+          if (p.method == 'BANK') bankLabel(p.bankName),
+      },
     ].join(' and ');
     final steps = [
       (true, 'Saved', formatAddisDateTime(sale.createdAt)),
@@ -324,11 +323,7 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
         'Paid',
         sale.isPaid ? ways : '${formatMoney(sale.remaining)} remaining',
       ),
-      (
-        sale.archivedAt != null,
-        'In history',
-        at(sale.archivedAt, 'When it is given and paid'),
-      ),
+      (sale.isDone, 'In history', 'By itself when it is given and paid'),
     ];
     if (sale.isCancelled) {
       return KitCard(

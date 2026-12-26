@@ -612,8 +612,11 @@ class InventoryScreenState extends State<InventoryScreen>
     if (products.isEmpty) products = [for (final i in _allItems) i.product];
     final categories = <String>{
       for (final p in products)
-        if (p.category?.trim().isNotEmpty ?? false) p.category! else 'Others',
+        if (p.category?.trim().isNotEmpty ?? false) p.category!,
     }.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    categories
+      ..remove('Others')
+      ..add('Others');
     if (mounted) setState(() => _categories = categories);
   }
 

@@ -85,11 +85,13 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
     required BulkOrder order,
     required String userId,
     String? refundMethod,
+    String? bankName,
   }) async {
     await _api.call('save_bulk_order', {
       'bulk_order': order.toMap(),
       'lines': [for (final line in order.lines) line.toMap()],
       if (refundMethod != null) 'refund_method': refundMethod,
+      'bank_name': ?bankName,
     });
   }
 
@@ -231,10 +233,11 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
   @override
   Future<String> payFaktur({
     required String orderId, required int cashMinor, required int bankMinor,
-    required bool full, required String userId,
+    String? bankName, required bool full, required String userId,
   }) async {
     final json = await _api.call('faktur_pay', {
       'order_id': orderId, 'cash_minor': cashMinor, 'bank_minor': bankMinor, 'full': full,
+      'bank_name': ?bankName,
     });
     return json['group_id'] as String;
   }
@@ -256,6 +259,7 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
     String? refundMethod,
+    String? bankName,
     required String userId,
   }) async {
     await _api.call('cancel_bulk_order_lines', {
@@ -266,6 +270,7 @@ class CloudBulkOrderRepository implements BulkOrderRepository {
             {'line_id': entry.key, 'quantity_milliunits': entry.value},
         ],
       if (refundMethod != null) 'refund_method': refundMethod,
+      'bank_name': ?bankName,
     });
   }
 

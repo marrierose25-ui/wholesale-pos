@@ -335,6 +335,9 @@ class BulkOrderPayment {
 
   /// CASH or BANK.
   final String method;
+
+  /// The bank it went into, or a refund came out of.
+  final String? bankName;
   final int amountMinorUnits;
   final int itemsPartMinorUnits;
   final int workersPartMinorUnits;
@@ -348,6 +351,7 @@ class BulkOrderPayment {
     required this.orderId,
     required this.kind,
     required this.method,
+    this.bankName,
     required this.amountMinorUnits,
     required this.itemsPartMinorUnits,
     required this.workersPartMinorUnits,
@@ -366,6 +370,7 @@ class BulkOrderPayment {
     'order_id': orderId,
     'kind': kind,
     'method': method,
+    'bank_name': bankName,
     'amount_minor_units': amountMinorUnits,
     'items_part_minor_units': itemsPartMinorUnits,
     'workers_part_minor_units': workersPartMinorUnits,
@@ -381,6 +386,7 @@ class BulkOrderPayment {
         orderId: map['order_id'] as String,
         kind: map['kind'] as String,
         method: map['method'] as String,
+        bankName: map['bank_name'] as String?,
         amountMinorUnits: (map['amount_minor_units'] as num).toInt(),
         itemsPartMinorUnits: (map['items_part_minor_units'] as num).toInt(),
         workersPartMinorUnits: (map['workers_part_minor_units'] as num).toInt(),

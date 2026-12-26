@@ -166,7 +166,6 @@ export const ACTIONS: Record<string, Handler> = {
   release_salesman_sale: salesman.salesmanWrite("release_salesman_sale"),
   pay_salesman_sale: salesman.salesmanWrite("pay_salesman_sale"),
   cancel_salesman_sale: salesman.salesmanWrite("cancel_salesman_sale"),
-  archive_salesman_sale: salesman.salesmanWrite("archive_salesman_sale"),
 
   // Shop profile (owner-only save; read for every signed-in user)
   get_shop_profile: shopProfile.getShopProfile,

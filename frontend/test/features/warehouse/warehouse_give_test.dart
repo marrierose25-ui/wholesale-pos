@@ -126,6 +126,7 @@ class _FakeBulkRepo implements BulkOrderRepository {
     required BulkOrder order,
     required String userId,
     String? refundMethod,
+    String? bankName,
   }) async {}
 
   @override
@@ -194,6 +195,7 @@ class _FakeBulkRepo implements BulkOrderRepository {
     required String orderId,
     required int cashMinor,
     required int bankMinor,
+    String? bankName,
     required bool full,
     required String userId,
   }) async => 'group';
@@ -210,6 +212,7 @@ class _FakeBulkRepo implements BulkOrderRepository {
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
     String? refundMethod,
+    String? bankName,
     required String userId,
   }) async {}
 

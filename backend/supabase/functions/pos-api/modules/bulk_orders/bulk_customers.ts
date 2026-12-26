@@ -143,6 +143,7 @@ export async function removeBulkCustomer(
     .eq("pos_customer_id", customerId)
     .eq("status", "OPEN")
     .is("cancelled_at", null)
+    .is("archived_at", null)
     .limit(1);
   if (oErr) return rpcFailure(oErr.message);
   if ((openOrders ?? []).length > 0) {

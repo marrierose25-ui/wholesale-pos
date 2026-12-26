@@ -113,8 +113,8 @@ online.
 ## Other rules
 
 - **Berari** (`walk-in`) keeps its name, has no phone and no credit.
-  **Home/Giveaway** (`giveaway`) sells at 0 with a reason and no payment. The
-  server holds both to it, whatever a device sends.
+  **Home/Giveaway** (`giveaway`) needs a reason; what is paid on top is its
+  total, never a loan, and it can not be edited. The server holds both to it, whatever a device sends.
 - **Customer numbers** are given by the server and never used again.
 - **Void of a loan sale that was partly paid back:** the server writes a refund
   (`refund:<sale id>`) and asks for a yes first.

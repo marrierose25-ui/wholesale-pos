@@ -72,7 +72,7 @@ void main() {
     // 52,200 + 500 + 1,000 sold, 100 on the faktur, less 50 to the workers
     // and 500 given back on the edited sale.
     expect((await _numbers(a.db))['drawer'], 5325000);
-    expect(await shopRows(b.db, 'sales'), hasLength(4));
+    expect(await shopRows(b.db, 'sales'), hasLength(5));
 
     // The bought prices of the Salesman leave with the owner.
     expect(await b.db.query('salesman_item_costs'), isNotEmpty);

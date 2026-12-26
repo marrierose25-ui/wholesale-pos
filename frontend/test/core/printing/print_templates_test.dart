@@ -353,6 +353,54 @@ void main() {
     expect(model.freeReason, 'home');
   });
 
+  test('a giveaway with money on top prints the money, its bank and the reason', () {
+    final sale = Sale(
+      id: 'g',
+      receiptNumber: 'R-2',
+      cashierId: 'u-1',
+      deviceId: 'd-1',
+      shiftId: 'sh-1',
+      customerId: 'giveaway',
+      customerName: 'Home/Giveaway',
+      paymentMethod: 'BANK',
+      subtotalMinorUnits: 9000,
+      discountMinorUnits: 0,
+      totalMinorUnits: 9000,
+      amountPaidMinorUnits: 9000,
+      changeMinorUnits: 0,
+      createdAt: date,
+      items: [
+        SaleItem(
+          id: 'g1',
+          saleId: 'g',
+          productId: 'zeyt',
+          productNameSnapshot: 'zeyt',
+          unitPriceSnapshotMinorUnits: 3000,
+          quantityText: '3 carton',
+          billingQuantityMilliunits: 3000,
+          lineTotalMinorUnits: 9000,
+          notes: 'home',
+        ),
+      ],
+      payments: [
+        SalePayment(
+          id: 'p',
+          saleId: 'g',
+          method: 'BANK',
+          amountMinorUnits: 9000,
+          bankName: 'CBE',
+          createdAt: date,
+        ),
+      ],
+    );
+    final model = SaleReceiptModel.fromSale(sale);
+    expect(model.isGiveaway, isTrue);
+    expect(model.isPaidGiveaway, isTrue);
+    expect(model.freeReason, 'home');
+    expect(model.bankName, 'CBE');
+    expect(model.tenders['BANK'], '90 Br');
+  });
+
   test('sale receipt print builds with Amharic names and 120 rows', () async {
     final items = [
       for (var i = 0; i < 120; i++)

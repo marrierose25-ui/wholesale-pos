@@ -31,6 +31,7 @@ export async function saveShopProfile(db: any, ctx: Ctx, body: any) {
     tin: str(raw.tin) || null,
     footer_note: str(raw.footer_note) || null,
     logo_base64: str(raw.logo_base64) || null,
+    banks: str(raw.banks) || null,
   };
   const { data, error } = await db.rpc("pos_save_shop_profile", {
     p_customer: ctx.customerId,

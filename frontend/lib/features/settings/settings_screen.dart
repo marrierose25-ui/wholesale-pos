@@ -16,6 +16,7 @@ import '../../core/sync/sync_service.dart';
 import '../../core/sync/sync_status.dart';
 import '../audit/audit_log_screen.dart';
 import '../users/user_management_screen.dart';
+import 'banks_section.dart';
 import 'devices_screen.dart';
 import 'drive_backup_tile.dart';
 import 'shop_details_section.dart';
@@ -668,6 +669,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           key: const ValueKey('settings_shop'),
+        ),
+      if (_isOwner && widget.backend.shopProfile != null)
+        _sectionCard(
+          'Banks',
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            child: BanksSection(
+              backend: widget.backend,
+              userId: widget.currentUser.id,
+            ),
+          ),
+          key: const ValueKey('settings_banks'),
         ),
       account,
       if (canUsers || canAudit) people,

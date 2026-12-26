@@ -51,6 +51,7 @@ class SqfliteShopProfileRepository implements ShopProfileRepository {
         'tin': _clean(profile.tin),
         'footer_note': _clean(profile.footerNote),
         'logo_base64': _clean(profile.logoBase64),
+        'banks': profile.toMap()['banks'],
         'updated_at': now,
         'updated_by': userId,
       };

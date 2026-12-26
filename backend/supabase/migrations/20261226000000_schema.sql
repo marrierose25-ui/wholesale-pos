@@ -1420,12 +1420,20 @@ BEGIN
       l.quantity_milliunits-l.cancelled_milliunits > COALESCE((SELECT SUM(CASE WHEN t.kind='TAKE' THEN t.quantity_milliunits WHEN t.kind='RETURN' THEN -t.quantity_milliunits ELSE 0 END) FROM public.bulk_order_takes t WHERE t.customer_id=p_customer AND t.line_id=l.id),0)
       AND NOT EXISTS (SELECT 1 FROM public.bulk_order_takes t WHERE t.customer_id=p_customer AND t.line_id=l.id AND t.kind='LATER'))
   THEN RAISE EXCEPTION 'Give everything or send it to ቀሪ እቃ first.'; END IF;
-  IF (public.pos_bulk_order_totals(p_customer,p_order_id)->>'balance')::bigint <> 0 THEN RAISE EXCEPTION 'This faktur is not fully paid.'; END IF;
   UPDATE public.bulk_orders SET archived_at=now(), archived_by=p_actor, updated_at=now() WHERE customer_id=p_customer AND id=p_order_id;
   PERFORM public.pos_faktur_state_log(p_customer, p_actor, p_order_id, false, o.archived_at, o.rest_moved_at);
 END; $$;
 
-CREATE FUNCTION public.pos_bulk_order_cancel_lines(p_customer uuid, p_actor text, p_order_id text, p_lines jsonb, p_refund_method text DEFAULT NULL::text) RETURNS void
+-- The bank a payment went into, or a refund came out of. Only bank money has one.
+CREATE FUNCTION public.pos_bank_name(p_method text, p_name text) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO ''
+    AS $$
+  SELECT CASE WHEN upper(p_method) = 'BANK'
+    THEN NULLIF(left(btrim(COALESCE(p_name, '')), 60), '') END;
+$$;
+
+CREATE FUNCTION public.pos_bulk_order_cancel_lines(p_customer uuid, p_actor text, p_order_id text, p_lines jsonb, p_refund_method text DEFAULT NULL::text, p_refund_bank text DEFAULT NULL::text) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
@@ -1569,11 +1577,12 @@ BEGIN
     INSERT INTO public.bulk_order_payments (
       customer_id, id, order_id, kind, method, amount_minor_units,
       items_part_minor_units, workers_part_minor_units, shift_id,
-      created_by, created_at, received_at)
+      created_by, created_at, received_at, bank_name)
     VALUES (
       p_customer, gen_random_uuid()::text, p_order_id, 'REFUND',
       upper(p_refund_method), v_refund, v_items_ref, v_workers_ref,
-      v_shift_id, p_actor, now(), now());
+      v_shift_id, p_actor, now(), now(),
+      public.pos_bank_name(p_refund_method, p_refund_bank));
   END IF;
   PERFORM public.pos_bulk_order_reserve_web(
     p_customer, p_actor, p_order_id, v_before);
@@ -1721,12 +1730,13 @@ BEGIN
   INSERT INTO public.bulk_order_payments (
     customer_id, id, order_id, kind, method, amount_minor_units,
     items_part_minor_units, workers_part_minor_units, shift_id,
-    group_id, created_by, created_at, received_at)
+    group_id, created_by, created_at, received_at, bank_name)
   VALUES (
     p_customer, v_id, v_order_id, v_kind, v_method, v_amount,
     v_items_part, v_workers_part, v_shift_id,
     NULLIF(v_pay->>'group_id', ''),
-    p_actor, v_created_at, now())
+    p_actor, v_created_at, now(),
+    public.pos_bank_name(v_method, v_pay->>'bank_name'))
   ON CONFLICT (customer_id, id) DO NOTHING;
   GET DIAGNOSTICS v_inserted = ROW_COUNT;
   IF v_inserted = 0 THEN
@@ -2404,12 +2414,13 @@ BEGIN
       INSERT INTO public.bulk_order_payments (
         customer_id, id, order_id, kind, method, amount_minor_units,
         items_part_minor_units, workers_part_minor_units, shift_id,
-        created_by, created_at, received_at)
+        created_by, created_at, received_at, bank_name)
       VALUES (
         p_customer, gen_random_uuid()::text, v_id, 'REFUND', v_refund_method,
         v_refund,
         v_refund, 0,
-        v_shift_id, p_actor, now(), now());
+        v_shift_id, p_actor, now(), now(),
+        public.pos_bank_name(v_refund_method, p_payload->>'bank_name'));
     END IF;
     PERFORM public.pos_bulk_order_reserve_web(
       p_customer, p_actor, v_id, v_before);
@@ -2625,7 +2636,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION public.pos_cancel_pickup_remainder(p_customer uuid, p_user text, p_sale_id text, p_lines jsonb, p_refund_method text, p_note text DEFAULT NULL::text) RETURNS jsonb
+CREATE FUNCTION public.pos_cancel_pickup_remainder(p_customer uuid, p_user text, p_sale_id text, p_lines jsonb, p_refund_method text, p_note text DEFAULT NULL::text, p_refund_bank text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
@@ -2634,7 +2645,7 @@ DECLARE
 BEGIN
   PERFORM public.pos_require_feature(p_customer, p_user, 'pickups');
   v_refund := public.pos_pickup_cancel_core(
-    p_customer, p_user, p_sale_id, p_lines, p_refund_method, p_note);
+    p_customer, p_user, p_sale_id, p_lines, p_refund_method, p_note, p_refund_bank);
   RETURN jsonb_build_object('ok', true, 'refund_minor', v_refund);
 END;
 $$;
@@ -3582,11 +3593,12 @@ BEGIN
     END IF;
     FOR v_pay IN SELECT * FROM jsonb_array_elements(p_payments) LOOP
       INSERT INTO public.sale_payments
-        (id, customer_id, sale_id, method, amount_minor_units, created_at)
+        (id, customer_id, sale_id, method, amount_minor_units, created_at, bank_name)
       VALUES (
         btrim(v_pay->>'id'), p_customer, base_result->>'id',
         upper(v_pay->>'method'),
-        (v_pay->>'amount_minor_units')::bigint, now());
+        (v_pay->>'amount_minor_units')::bigint, now(),
+        public.pos_bank_name(v_pay->>'method', v_pay->>'bank_name'));
     END LOOP;
   END IF;
 
@@ -4261,7 +4273,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION public.pos_faktur_pay(p_customer uuid, p_actor text, p_order_id text, p_cash bigint, p_bank bigint, p_full boolean, p_shift_id text, p_group_id text) RETURNS text
+CREATE FUNCTION public.pos_faktur_pay(p_customer uuid, p_actor text, p_order_id text, p_cash bigint, p_bank bigint, p_full boolean, p_shift_id text, p_group_id text, p_bank_name text DEFAULT NULL::text) RETURNS text
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
@@ -4286,7 +4298,7 @@ BEGIN
                  GREATEST((t->>'workers_total')::bigint-(t->>'workers_paid')::bigint,0));
       PERFORM public.pos_bulk_order_pay_core(p_customer,p_actor,jsonb_build_object('bulk_order_payment',
         jsonb_build_object('id',gen_random_uuid()::text,'order_id',p_order_id,'kind','PAYMENT',
-          'method',leg.method,
+          'method',leg.method,'bank_name',p_bank_name,
           'amount_minor_units',a,'items_part_minor_units',a-w,'workers_part_minor_units',w,
           'shift_id',sh,'group_id',g,'created_at',now())));
     END IF;
@@ -4370,7 +4382,7 @@ BEGIN
     INSERT INTO public.pos_audit_logs (id, customer_id, user_id, action, details, created_at)
     VALUES (gen_random_uuid()::text, p_customer, p_actor, 'FAKTUR_ARCHIVED',
       'Saved faktur ' || public.pos_faktur_sentence(p_customer, p_order_id)
-        || ' to history. 0 Br remaining.', o.archived_at);
+        || ' to history.', o.archived_at);
   END IF;
   IF (o.rest_moved_at IS NULL) <> (p_old_moved IS NULL) THEN
     IF NOT p_from_sync THEN
@@ -5206,7 +5218,7 @@ CREATE FUNCTION public.pos_pickup_at_warehouse(p_customer uuid, p_sale_item_id t
     AND pi.pickup_milliunits > 0 AND pi.requested_qty > 0;
 $$;
 
-CREATE FUNCTION public.pos_pickup_cancel_core(p_customer uuid, p_user text, p_sale_id text, p_lines jsonb, p_refund_method text, p_note text) RETURNS bigint
+CREATE FUNCTION public.pos_pickup_cancel_core(p_customer uuid, p_user text, p_sale_id text, p_lines jsonb, p_refund_method text, p_note text, p_refund_bank text DEFAULT NULL::text) RETURNS bigint
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
@@ -5472,13 +5484,14 @@ BEGIN
     INSERT INTO public.sale_pickups
       (customer_id, id, sale_id, sale_item_id, kind, quantity_milliunits,
        refund_minor_units, refund_method, shift_id, created_by, created_at,
-       note, received_at)
+       note, received_at, bank_name)
     VALUES (p_customer,
             CASE WHEN v_sel.ord = 1
                  THEN v_first_cancel ELSE gen_random_uuid()::text END,
             p_sale_id, v_item_id, 'CANCEL',
             (v_sel.value->>'qty')::bigint, v_share, v_method, v_shift, p_user,
-            v_now, NULLIF(p_note, ''), v_now);
+            v_now, NULLIF(p_note, ''), v_now,
+            public.pos_bank_name(v_method, p_refund_bank));
     v_count := v_count + 1;
 
     -- Reduce the untaken warehouse picklist line(s) for the part of
@@ -8632,12 +8645,17 @@ BEGIN
     END IF;
     INSERT INTO public.sale_payments (
       id, customer_id, sale_id, method, amount_minor_units,
-      created_at, received_at)
+      created_at, received_at, bank_name)
     VALUES (
       gen_random_uuid()::text, p_customer, v_sale_id,
       upper(v_line->>'method'),
       (v_line->>'amount_minor_units')::bigint,
-      v_change_created, now());
+      v_change_created, now(),
+      -- An edit that does not name a bank keeps the one written before.
+      public.pos_bank_name(v_line->>'method', COALESCE(
+        NULLIF(btrim(v_line->>'bank_name'), ''),
+        (SELECT o->>'bank_name' FROM jsonb_array_elements(v_old_payments) o
+          WHERE o->>'method' = 'BANK' LIMIT 1))));
   END LOOP;
 
   v_payment_method := CASE
@@ -8740,7 +8758,7 @@ BEGIN
              NULLIF(l->>'unit_price_minor_units', '')::bigint, 0) <> 0)
          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_pays) p
              WHERE COALESCE((p->>'amount_minor_units')::bigint, 0) <> 0) THEN
-        RAISE EXCEPTION 'Home/Giveaway stays free: no price and no payment.';
+        RAISE EXCEPTION 'Home/Giveaway can not be edited.';
       END IF;
     ELSIF EXISTS (SELECT 1 FROM jsonb_array_elements(v_lines) l
         WHERE COALESCE(
@@ -9243,9 +9261,9 @@ BEGIN
   IF p_type = 'salesman_payment' THEN
     IF NOT FOUND THEN RETURN 'DEFERRED: the Salesman sale has not landed yet.'; END IF;
     INSERT INTO public.salesman_payments
-      (customer_id, id, sale_id, method, amount_minor_units, created_by, created_at)
+      (customer_id, id, sale_id, method, amount_minor_units, created_by, created_at, bank_name)
     VALUES (p_customer, p_id, s.id, r->>'method', (r->>'amount_minor_units')::bigint,
-      v_creator, v_made)
+      v_creator, v_made, public.pos_bank_name(r->>'method', r->>'bank_name'))
     ON CONFLICT (customer_id, id) DO NOTHING;
     GET DIAGNOSTICS v_rows = ROW_COUNT;
     IF v_rows > 0 THEN
@@ -9321,12 +9339,6 @@ BEGIN
       n.salesman_customer_id := r->>'customer_id';
       v_step := COALESCE(v_step, 'edit');
     END IF;
-    IF s.archived_at IS NULL AND r->>'archived_at' IS NOT NULL THEN
-      n.archived_at := (r->>'archived_at')::timestamptz;
-      n.archived_by := p_actor;
-      PERFORM public.pos_salesman_log_sale(
-        p_customer, p_actor, 'SALESMAN_SALE_ARCHIVED', 'Sent to history', p_id);
-    END IF;
   END IF;
   IF v_step = 'cancel' THEN
     n.cancelled_at := (r->>'cancelled_at')::timestamptz;
@@ -9350,7 +9362,6 @@ BEGIN
     released_at = n.released_at, released_by = n.released_by,
     given_at = n.given_at, given_by = n.given_by,
     cancelled_at = n.cancelled_at, cancelled_by = n.cancelled_by,
-    archived_at = n.archived_at, archived_by = n.archived_by,
     updated_at = GREATEST(updated_at, v_at)
   WHERE customer_id = p_customer AND id = p_id;
   IF v_step = 'edit' THEN
@@ -9488,7 +9499,6 @@ BEGIN
       RETURN jsonb_build_object('id', v_id);
     END IF;
     IF s.cancelled_at IS NOT NULL THEN RAISE EXCEPTION 'This sale is cancelled.'; END IF;
-    IF s.archived_at IS NOT NULL THEN RAISE EXCEPTION 'This sale is in history.'; END IF;
     IF s.given_at IS NOT NULL AND p_action IN
         ('edit_salesman_sale', 'give_salesman_sale', 'cancel_salesman_sale') THEN
       RAISE EXCEPTION 'The goods are already given.';
@@ -9557,16 +9567,6 @@ BEGIN
     PERFORM public.pos_salesman_log_sale(
       p_customer, p_actor, 'SALESMAN_SALE_CANCELLED', 'Cancelled', v_id);
 
-  ELSIF p_action = 'archive_salesman_sale' THEN
-    IF s.given_at IS NULL THEN RAISE EXCEPTION 'The goods are not given yet.'; END IF;
-    IF v_paid < public.pos_salesman_amount(s.quantity_milliunits, s.unit_price_minor_units) THEN
-      RAISE EXCEPTION 'This sale is not fully paid.';
-    END IF;
-    UPDATE public.salesman_sales SET archived_at = now(), archived_by = p_actor,
-      updated_at = now() WHERE customer_id = p_customer AND id = v_id;
-    PERFORM public.pos_salesman_log_sale(
-      p_customer, p_actor, 'SALESMAN_SALE_ARCHIVED', 'Sent to history', v_id);
-
   ELSIF p_action = 'pay_salesman_sale' THEN
     IF v_payment IS NULL THEN RAISE EXCEPTION 'Something is missing. Try again.'; END IF;
     IF v_cash < 0 OR v_bank < 0 OR v_cash + v_bank = 0 THEN
@@ -9577,8 +9577,9 @@ BEGIN
       RAISE EXCEPTION 'Only % is not paid.', public.pos_format_br(v_left);
     END IF;
     INSERT INTO public.salesman_payments
-      (customer_id, id, sale_id, method, amount_minor_units, created_by, created_at)
-    SELECT p_customer, v_payment || ':' || m.method, v_id, m.method, m.amount, p_actor, now()
+      (customer_id, id, sale_id, method, amount_minor_units, created_by, created_at, bank_name)
+    SELECT p_customer, v_payment || ':' || m.method, v_id, m.method, m.amount, p_actor, now(),
+      public.pos_bank_name(m.method, p_body->>'bank_name')
     FROM (VALUES ('CASH', v_cash), ('BANK', v_bank)) AS m(method, amount)
     WHERE m.amount > 0;
     PERFORM public.pos_salesman_log(p_customer, p_actor, 'SALESMAN_SALE_PAID',
@@ -9616,7 +9617,7 @@ BEGIN
     RAISE EXCEPTION 'Shop profile payload is missing.';
   END IF;
   INSERT INTO public.shop_profile
-    (customer_id, id, name, phone, address, tin, footer_note, logo_base64,
+    (customer_id, id, name, phone, address, tin, footer_note, logo_base64, banks,
      updated_at, updated_by, received_at)
   VALUES (
     p_customer, 'shop',
@@ -9626,6 +9627,7 @@ BEGIN
     NULLIF(btrim(COALESCE(p_profile->>'tin', '')), ''),
     NULLIF(btrim(COALESCE(p_profile->>'footer_note', '')), ''),
     NULLIF(btrim(COALESCE(p_profile->>'logo_base64', '')), ''),
+    NULLIF(btrim(COALESCE(p_profile->>'banks', '')), ''),
     now(), p_user, now())
   ON CONFLICT (customer_id, id) DO UPDATE SET
     name = EXCLUDED.name,
@@ -9634,6 +9636,7 @@ BEGIN
     tin = EXCLUDED.tin,
     footer_note = EXCLUDED.footer_note,
     logo_base64 = EXCLUDED.logo_base64,
+    banks = EXCLUDED.banks,
     updated_at = EXCLUDED.updated_at,
     updated_by = EXCLUDED.updated_by,
     received_at = EXCLUDED.received_at;
@@ -11005,17 +11008,10 @@ BEGIN
           v_loan := COALESCE((s->>'total_minor_units')::bigint, 0);
         END IF;
         IF s->>'customer_id' = 'giveaway' THEN
-          IF v_loan > 0 OR COALESCE((s->>'total_minor_units')::bigint,0) <> 0
-            OR COALESCE((s->>'amount_paid_minor_units')::bigint,0) <> 0
+          IF v_loan > 0
             OR COALESCE((s->>'collect_later')::boolean,false)
             OR COALESCE(btrim(items->0->>'notes'),'') = ''
-            OR EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(items) i
-              WHERE COALESCE((i->>'unit_price_snapshot_minor_units')::bigint,0) <> 0)
-            OR (rec.payload->'payments' IS NOT NULL
-              AND jsonb_typeof(rec.payload->'payments') = 'array'
-              AND EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(rec.payload->'payments') AS p(value)
-                WHERE COALESCE((p.value->>'amount_minor_units')::bigint,0) > 0))
-          THEN RAISE EXCEPTION 'Home/Giveaway needs zero prices, no payment or ቀሪ እቃ, and a reason.'; END IF;
+          THEN RAISE EXCEPTION 'Home/Giveaway needs a reason, and no loan or ቀሪ እቃ.'; END IF;
         END IF;
         IF v_loan > 0 AND s->>'customer_id' = 'walk-in' THEN
           RAISE EXCEPTION 'Berari pays in full. Pick a saved customer to leave money on loan.';
@@ -11081,7 +11077,7 @@ BEGIN
         INSERT INTO public.sale_pickups
           (customer_id, id, sale_id, sale_item_id, kind, quantity_milliunits,
            refund_minor_units, refund_method, shift_id, created_by,
-           created_at, note, received_at)
+           created_at, note, received_at, bank_name)
         VALUES (
           p_customer,
           rec.entity_id,
@@ -11103,7 +11099,8 @@ BEGIN
           v_actor_id,
           COALESCE(NULLIF(sp->>'created_at', '')::timestamptz, now()),
           NULLIF(sp->>'note', ''),
-          COALESCE(NULLIF(rec.payload->>'received_at', '')::timestamptz, now()))
+          COALESCE(NULLIF(rec.payload->>'received_at', '')::timestamptz, now()),
+          public.pos_bank_name(sp->>'refund_method', sp->>'bank_name'))
         ON CONFLICT (customer_id, id) DO NOTHING;
 
       ELSIF rec.entity_type = 'bulk_order' THEN
@@ -11251,7 +11248,7 @@ BEGIN
         END IF;
         INSERT INTO public.shop_profile
           (customer_id, id, name, phone, address, tin, footer_note,
-           logo_base64, updated_at, updated_by, received_at)
+           logo_base64, banks, updated_at, updated_by, received_at)
         VALUES (
           p_customer, 'shop',
           NULLIF(btrim(COALESCE(sp->>'name', '')), ''),
@@ -11260,6 +11257,7 @@ BEGIN
           NULLIF(btrim(COALESCE(sp->>'tin', '')), ''),
           NULLIF(btrim(COALESCE(sp->>'footer_note', '')), ''),
           NULLIF(btrim(COALESCE(sp->>'logo_base64', '')), ''),
+          NULLIF(btrim(COALESCE(sp->>'banks', '')), ''),
           COALESCE(NULLIF(sp->>'updated_at', '')::timestamptz, now()),
           v_actor_id,
           now())
@@ -11270,6 +11268,7 @@ BEGIN
           tin = EXCLUDED.tin,
           footer_note = EXCLUDED.footer_note,
           logo_base64 = EXCLUDED.logo_base64,
+          banks = EXCLUDED.banks,
           updated_at = EXCLUDED.updated_at,
           updated_by = EXCLUDED.updated_by,
           received_at = EXCLUDED.received_at
@@ -14169,6 +14168,7 @@ CREATE TABLE public.bulk_order_payments (
     created_at timestamp with time zone NOT NULL,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
     group_id text,
+    bank_name text,
     CONSTRAINT bulk_order_payments_amount_minor_units_check CHECK ((amount_minor_units > 0)),
     CONSTRAINT bulk_order_payments_items_part_minor_units_check CHECK ((items_part_minor_units >= 0)),
     CONSTRAINT bulk_order_payments_kind_check CHECK ((kind = ANY (ARRAY['PAYMENT'::text, 'REFUND'::text]))),
@@ -14535,7 +14535,7 @@ CREATE VIEW public.pos_bulk_orders_full WITH (security_invoker='true') AS
                    FROM public.pos_users u
                   WHERE ((u.customer_id = t.customer_id) AND (u.id = t.created_by))), 'created_by', t.created_by, 'created_at', t.created_at) ORDER BY t.created_at, t.id) AS jsonb_agg
            FROM public.bulk_order_takes t
-          WHERE ((t.customer_id = o.customer_id) AND (t.order_id = o.id))), '[]'::jsonb), 'payments', COALESCE(( SELECT jsonb_agg(jsonb_build_object('id', p.id, 'order_id', p.order_id, 'kind', p.kind, 'method', p.method, 'amount_minor_units', p.amount_minor_units, 'items_part_minor_units', p.items_part_minor_units, 'workers_part_minor_units', p.workers_part_minor_units, 'shift_id', p.shift_id, 'group_id', p.group_id, 'created_by', p.created_by, 'created_at', p.created_at) ORDER BY p.created_at, p.id) AS jsonb_agg
+          WHERE ((t.customer_id = o.customer_id) AND (t.order_id = o.id))), '[]'::jsonb), 'payments', COALESCE(( SELECT jsonb_agg(jsonb_build_object('id', p.id, 'order_id', p.order_id, 'kind', p.kind, 'method', p.method, 'bank_name', p.bank_name, 'amount_minor_units', p.amount_minor_units, 'items_part_minor_units', p.items_part_minor_units, 'workers_part_minor_units', p.workers_part_minor_units, 'shift_id', p.shift_id, 'group_id', p.group_id, 'created_by', p.created_by, 'created_at', p.created_at) ORDER BY p.created_at, p.id) AS jsonb_agg
            FROM public.bulk_order_payments p
           WHERE ((p.customer_id = o.customer_id) AND (p.order_id = o.id))), '[]'::jsonb)) AS body
    FROM ((public.bulk_orders o
@@ -14576,6 +14576,7 @@ CREATE TABLE public.sale_payments (
     amount_minor_units bigint NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
+    bank_name text,
     CONSTRAINT sale_payments_amount_check CHECK ((amount_minor_units > 0)),
     CONSTRAINT sale_payments_method_check CHECK ((method = ANY (ARRAY['CASH'::text, 'BANK'::text, 'LOAN'::text])))
 );
@@ -14594,6 +14595,7 @@ CREATE TABLE public.sale_pickups (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     note text,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
+    bank_name text,
     CONSTRAINT sale_pickups_kind_check CHECK ((kind = ANY (ARRAY['PICKUP'::text, 'CANCEL'::text]))),
     CONSTRAINT sale_pickups_quantity_milliunits_check CHECK ((quantity_milliunits > 0)),
     CONSTRAINT sale_pickups_refund_method_check CHECK ((refund_method = ANY (ARRAY['CASH'::text, 'BANK'::text, 'LOAN'::text]))),
@@ -14941,6 +14943,7 @@ CREATE TABLE public.salesman_payments (
     created_by text NOT NULL,
     created_at timestamp with time zone NOT NULL,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
+    bank_name text,
     CONSTRAINT salesman_payments_amount_minor_units_check CHECK ((amount_minor_units > 0)),
     CONSTRAINT salesman_payments_method_check CHECK ((method = ANY (ARRAY['CASH'::text, 'BANK'::text])))
 );
@@ -14959,8 +14962,6 @@ CREATE TABLE public.salesman_sales (
     given_by text,
     cancelled_at timestamp with time zone,
     cancelled_by text,
-    archived_at timestamp with time zone,
-    archived_by text,
     created_by text NOT NULL,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
@@ -14994,6 +14995,7 @@ CREATE TABLE public.shop_profile (
     tin text,
     footer_note text,
     logo_base64 text,
+    banks text,
     updated_at timestamp with time zone NOT NULL,
     updated_by text,
     received_at timestamp with time zone DEFAULT now() NOT NULL,

@@ -98,19 +98,19 @@ class CloudSalesmanRepository implements SalesmanRepository {
       _api.call('cancel_salesman_sale', {'id': saleId});
 
   @override
-  Future<void> archive(String saleId, {required String userId}) =>
-      _api.call('archive_salesman_sale', {'id': saleId});
 
   @override
   Future<void> pay(
     String saleId, {
     required int cashMinor,
     required int bankMinor,
+    String? bankName,
     required String userId,
   }) => _api.call('pay_salesman_sale', {
     'id': saleId,
     'payment_id': _newId(),
     'cash_minor_units': cashMinor,
     'bank_minor_units': bankMinor,
+    'bank_name': ?bankName,
   });
 }

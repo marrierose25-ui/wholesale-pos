@@ -116,6 +116,10 @@ void main() {
         ),
       ),
     );
+    // The bank list is read from the real database when the page opens.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
     await tester.pump();
   }
 

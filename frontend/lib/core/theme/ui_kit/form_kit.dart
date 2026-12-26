@@ -125,6 +125,9 @@ class KitTextField extends StatelessWidget {
   final bool alignRight;
   final bool enabled;
   final bool highlight;
+
+  /// A blue box that stands out from the fields around it.
+  final bool bright;
   final bool readOnly;
   final bool bold;
   final FocusNode? focusNode;
@@ -145,6 +148,7 @@ class KitTextField extends StatelessWidget {
     this.alignRight = false,
     this.enabled = true,
     this.highlight = false,
+    this.bright = false,
     this.readOnly = false,
     this.bold = false,
     this.focusNode,
@@ -162,6 +166,8 @@ class KitTextField extends StatelessWidget {
   Widget build(BuildContext context) {
     final borderColor = highlight
         ? AppDesign.amountAmber
+        : bright
+        ? AppDesign.accent
         : AppDesign.fieldBorder;
     OutlineInputBorder border(Color color, [double width = 1]) =>
         OutlineInputBorder(
@@ -190,7 +196,7 @@ class KitTextField extends StatelessWidget {
         onSubmitted: onSubmitted,
         style: AppDesign.data(
           fontSize: 14,
-          weight: bold ? FontWeight.w700 : FontWeight.w500,
+          weight: bold || bright ? FontWeight.w700 : FontWeight.w500,
           color: AppDesign.textStrong,
         ),
         decoration: InputDecoration(
@@ -200,20 +206,22 @@ class KitTextField extends StatelessWidget {
           hintText: hint,
           suffixIcon: suffix,
           hintStyle: TextStyle(
-            color: AppDesign.textMuted,
+            color: bright ? AppDesign.chipBlueText : AppDesign.textMuted,
             fontSize: 13.5,
             fontFamily: AppDesign.fontBody,
           ),
           filled: true,
-          fillColor: readOnly || !enabled
+          fillColor: bright
+              ? AppDesign.chipBlueFill
+              : readOnly || !enabled
               ? AppDesign.headerTint
               : AppDesign.fieldFill,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 12,
             vertical: 11,
           ),
-          enabledBorder: border(borderColor, highlight ? 1.5 : 1),
-          disabledBorder: border(AppDesign.fieldBorder),
+          enabledBorder: border(borderColor, highlight || bright ? 1.5 : 1),
+          disabledBorder: border(bright ? AppDesign.accent : AppDesign.fieldBorder),
           focusedBorder: border(AppDesign.blue, 1.5),
           border: border(borderColor),
         ),
@@ -353,7 +361,12 @@ class _QtyStepperState extends State<QtyStepper> {
                 );
               }
               final parsed = MoneyUtils.stringToMilliunits(current.trim());
-              if (parsed == null) return;
+              // An emptied box is no quantity: the page must not go on with
+              // the number that stood there.
+              if (parsed == null) {
+                widget.onChanged(min);
+                return;
+              }
               if (parsed > max || parsed < min) {
                 _set(parsed);
                 return;

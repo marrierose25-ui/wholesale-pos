@@ -6,6 +6,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:uuid/uuid.dart';
 
+import '../payments/bank_picker.dart';
 import '../printing/print_document.dart';
 import 'app_backend.dart';
 import 'web_local_storage.dart';
@@ -73,6 +74,8 @@ class CloudBackend extends AppBackend {
     _api.onSessionInvalid = () => _sessionInvalidated.value++;
     printHeaderLoader = () async =>
         PrintHeader.fromProfile(await _shopProfile.get());
+    bankListLoader = () async =>
+        (await _shopProfile.get())?.banks ?? const [];
   }
 
   final ValueNotifier<int> _sessionInvalidated = ValueNotifier<int>(0);

@@ -45,7 +45,7 @@ and `backend/supabase/migrations/`.
 | `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments`, `faktur_cities`, `bulk_customers`, `bulk_customer_prices` | `BulkOrderRepository` | Faktur |
 | `picklists`, `picklist_items`, `picklist_customers` | `PicklistRepository` | Warehouse |
 | `salesman_*` | `SalesmanRepository`; rules in `pos_core` `salesman.dart` | Salesman. Bought prices never reach a worker's device or browser. |
-| `shop_profile` | `ShopProfileRepository` | Settings > Shop details |
+| `shop_profile` | `ShopProfileRepository` | Settings > Shop details, Settings > Banks |
 | `audit_logs` | Every repository writes its own | Audit Logs |
 | `settings` | `LocalDatabase` | On the device only |
 | `sync_outbox` | The repositories fill it, `SyncOutboxRepository` empties it | Never in a backup |

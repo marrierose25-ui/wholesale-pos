@@ -11,6 +11,7 @@ import 'package:pos_cloud_engine/pos_cloud_engine.dart'
 
 import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
+import '../../core/payments/bank_picker.dart';
 import '../../core/theme/app_design.dart';
 
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
@@ -169,12 +170,14 @@ class _ReviewLine {
   final _SaleLine row;
   final int quantityMilliunits;
   final int unitPriceMinorUnits;
+  final int discountMinorUnits;
   final int totalMinorUnits;
 
   const _ReviewLine({
     required this.row,
     required this.quantityMilliunits,
     required this.unitPriceMinorUnits,
+    this.discountMinorUnits = 0,
     required this.totalMinorUnits,
   });
 }
@@ -203,6 +206,7 @@ class SalesScreenState extends State<SalesScreen> {
   final _reasonController = TextEditingController();
   final _cashController = TextEditingController();
   final _bankController = TextEditingController();
+  final _bankChoice = BankChoice();
 
   /// When on, each line gets a "Take now" quantity and the sale is saved
   /// collect_later with the remainder waiting in sale_pickups.
@@ -357,6 +361,7 @@ class SalesScreenState extends State<SalesScreen> {
     _creditDisplay.dispose();
     _cashController.dispose();
     _bankController.dispose();
+    _bankChoice.dispose();
     for (final controller in _takeNowControllers) {
       controller.dispose();
     }
@@ -418,6 +423,7 @@ class SalesScreenState extends State<SalesScreen> {
       _reasonController.clear();
       _cashController.clear();
       _bankController.clear();
+      _bankChoice.reset();
       _creditCustomer = null;
     });
     for (final line in dropped) {
@@ -504,8 +510,43 @@ class SalesScreenState extends State<SalesScreen> {
         }
       }
     }
+    if (_isGiveaway && invalidReason == null) {
+      return (lines: _paidGiveaway(lines), invalidReason: null);
+    }
     return (lines: lines, invalidReason: invalidReason);
   }
+
+  /// Home/Giveaway goods are free; money paid on top is spread over them.
+  List<_ReviewLine> _paidGiveaway(List<_ReviewLine> lines) {
+    final paid = (_cashTender ?? 0) + (_bankTender ?? 0);
+    if (paid == 0) return lines;
+    final shares = GiveawayMath.spread(paid, [
+      for (final l in lines)
+        (
+          quantityMilliunits: l.quantityMilliunits,
+          normalMinor: _normalValue(l),
+        ),
+    ]);
+    return [
+      for (final (i, l) in lines.indexed)
+        _ReviewLine(
+          row: l.row,
+          quantityMilliunits: l.quantityMilliunits,
+          unitPriceMinorUnits: shares[i].unitPrice,
+          discountMinorUnits: shares[i].discount,
+          totalMinorUnits: shares[i].total,
+        ),
+    ];
+  }
+
+  int _normalValue(_ReviewLine line) =>
+      MoneyUtils.tryLineTotalMinorUnits(
+        MoneyUtils.stringToMinorUnits(line.row.price.text) ?? 0,
+        line.quantityMilliunits,
+      ) ??
+      0;
+
+  bool get _bankMissing => (_bankTender ?? 0) > 0 && _bankChoice.missing;
 
   int get _grandTotal {
     var sum = 0;
@@ -645,6 +686,7 @@ class SalesScreenState extends State<SalesScreen> {
         (!_isGiveaway || _reasonController.text.trim().isNotEmpty) &&
         _loanRemainder != null &&
         !_loanNeedsCustomer &&
+        !_bankMissing &&
         _takeNowValid &&
         // Give-back is cash; the bank tender alone can never exceed the
         // total.
@@ -728,7 +770,7 @@ class SalesScreenState extends State<SalesScreen> {
               billingQuantityMilliunits: quantityMilliunits,
               unitFactorMilliunits: line.row.unitFactorMilliunits,
               takeNowBillingMilliunits: takeNow,
-              lineDiscountMinorUnits: 0,
+              lineDiscountMinorUnits: line.discountMinorUnits,
               lineTotalMinorUnits: line.totalMinorUnits,
               // The reason/reference rides on the first line's notes — the
               // same audit channel the old single-line flow used — so it
@@ -763,6 +805,7 @@ class SalesScreenState extends State<SalesScreen> {
             saleId: saleId,
             method: 'BANK',
             amountMinorUnits: bankPay,
+            bankName: _bankChoice.name,
             createdAt: now,
           ),
         if (loanPay > 0)
@@ -774,7 +817,9 @@ class SalesScreenState extends State<SalesScreen> {
             createdAt: now,
           ),
       ];
-      final method = _isGiveaway ? 'CASH' : deriveSalePaymentMethod(salePayments);
+      final method = salePayments.isEmpty
+          ? 'CASH'
+          : deriveSalePaymentMethod(salePayments);
       final swapReq = widget.swap;
       final sale = Sale(
         id: saleId,
@@ -1104,9 +1149,8 @@ class SalesScreenState extends State<SalesScreen> {
         _changeTop = false;
         if (c.id == 'giveaway') {
           _collectLater = false;
-          _cashController.text = '0';
-          _bankController.text = '0';
-        } else if (wasGiveaway) {
+        }
+        if (wasGiveaway != (c.id == 'giveaway')) {
           _cashController.clear();
           _bankController.clear();
         }
@@ -1667,10 +1711,8 @@ class SalesScreenState extends State<SalesScreen> {
     );
     return EditorLayout(
       main: [
-        if (!_isGiveaway) ...[
-          _paidCard(),
-          _collectLaterCard(review),
-        ],
+        _paidCard(),
+        if (!_isGiveaway) _collectLaterCard(review),
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1692,25 +1734,30 @@ class SalesScreenState extends State<SalesScreen> {
               for (final line in review.lines)
                 SummaryRow(
                   '${line.row.product?.name ?? ''} '
-                  '${MoneyUtils.milliunitsToString(line.quantityMilliunits)} × '
-                  '${formatMoney(line.unitPriceMinorUnits)}',
+                  '${MoneyUtils.milliunitsToString(line.quantityMilliunits)}'
+                  '${_isGiveaway ? '' : ' × ${formatMoney(line.unitPriceMinorUnits)}'}',
                   formatMoney(line.totalMinorUnits),
                 ),
               if (_isGiveaway)
-                SummaryRow('Normal price', formatMoney(review.lines.fold<int>(0,
-                  (sum, line) => sum + (MoneyUtils.tryLineTotalMinorUnits(
-                    MoneyUtils.stringToMinorUnits(line.row.price.text) ?? 0,
-                    line.quantityMilliunits) ?? 0)))),
+                SummaryRow(
+                  'Normal price',
+                  formatMoney(
+                    review.lines.fold(0, (sum, l) => sum + _normalValue(l)),
+                  ),
+                ),
               const KitDivider(),
               SummaryRow(
-                _isGiveaway ? 'To pay' : 'Total',
+                _isGiveaway ? (total > 0 ? 'Paid' : 'To pay') : 'Total',
                 MoneyUtils.formatBr(total),
                 big: true,
                 tone: SummaryTone.green,
               ),
               if (_isGiveaway)
                 Text(
-                  'Stock goes down as in a normal sale. No money is counted.',
+                  total > 0
+                      ? 'Stock goes down as in a normal sale. The money is '
+                            'counted like any payment.'
+                      : 'Stock goes down as in a normal sale. No money is counted.',
                   style: TextStyle(color: AppDesign.textMuted, fontSize: 13),
                 )
               else
@@ -1779,6 +1826,7 @@ class SalesScreenState extends State<SalesScreen> {
     if (_cashTender == null || _bankTender == null) {
       return 'Enter amounts like 1500 or 1500.50.';
     }
+    if (_bankMissing) return 'Choose which bank the money went into.';
     if ((_bankTender ?? 0) > _grandTotal) {
       return 'Bank can not be more than the total.';
     }
@@ -1859,7 +1907,9 @@ class SalesScreenState extends State<SalesScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const KitCardTitle('How is it paid?'),
+          KitCardTitle(
+            _isGiveaway ? 'Paid on top (optional)' : 'How is it paid?',
+          ),
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (context, constraints) {
@@ -1870,8 +1920,10 @@ class SalesScreenState extends State<SalesScreen> {
                     cash,
                     const SizedBox(height: 10),
                     bank,
-                    const SizedBox(height: 10),
-                    credit,
+                    if (!_isGiveaway) ...[
+                      const SizedBox(height: 10),
+                      credit,
+                    ],
                   ],
                 );
               }
@@ -1880,12 +1932,22 @@ class SalesScreenState extends State<SalesScreen> {
                   Expanded(child: cash),
                   const SizedBox(width: 12),
                   Expanded(child: bank),
-                  const SizedBox(width: 12),
-                  Expanded(child: credit),
+                  if (!_isGiveaway) ...[
+                    const SizedBox(width: 12),
+                    Expanded(child: credit),
+                  ],
                 ],
               );
             },
           ),
+          if ((_bankTender ?? 0) > 0) ...[
+            const SizedBox(height: 10),
+            BankPicker(
+              choice: _bankChoice,
+              onChanged: () => setState(() {}),
+            ),
+          ],
+          if (!_isGiveaway) ...[
           const SizedBox(height: 8),
           Wrap(
             spacing: 4,
@@ -1912,6 +1974,7 @@ class SalesScreenState extends State<SalesScreen> {
               ),
             ],
           ),
+          ],
           if (_giveBack > 0) ...[
             const SizedBox(height: 10),
             SummaryRow(

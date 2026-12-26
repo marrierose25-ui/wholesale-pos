@@ -116,11 +116,13 @@ class CloudPickupRepository implements PickupRepository {
     required String saleId,
     required Map<String, int> cancelMilliunits,
     required String refundMethod,
+    String? bankName,
     required String userId,
   }) async {
     final json = await _api.call('cancel_pickup_remainder', {
       'sale_id': saleId,
       'refund_method': refundMethod,
+      'bank_name': ?bankName,
       'lines': [
         for (final entry in cancelMilliunits.entries)
           {'sale_item_id': entry.key, 'quantity_milliunits': entry.value},
@@ -219,6 +221,7 @@ class CloudPickupRepository implements PickupRepository {
           quantityMilliunits: _int(row['quantity_milliunits']),
           refundMinorUnits: _int(row['refund_minor_units']),
           refundMethod: row['refund_method'] as String?,
+          bankName: row['bank_name'] as String?,
           createdBy: row['created_by'] as String,
           actorName: row['actor_name'] as String?,
           createdAt: DateTime.parse(row['created_at'] as String),

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
+import 'package:wholesale_pos_app/core/payments/bank_picker.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
@@ -19,6 +20,7 @@ class _FakePickups implements PickupRepository {
   String? lastSendStore;
   Map<String, int>? lastCancel;
   String? lastRefundMethod;
+  String? lastBank;
   int cancelResult = 0;
 
   @override
@@ -43,10 +45,12 @@ class _FakePickups implements PickupRepository {
     required String saleId,
     required Map<String, int> cancelMilliunits,
     required String refundMethod,
+    String? bankName,
     required String userId,
   }) async {
     lastCancel = cancelMilliunits;
     lastRefundMethod = refundMethod;
+    lastBank = bankName;
     return cancelResult;
   }
 
@@ -202,7 +206,7 @@ void main() {
 
     await _openMenu(tester);
     expect(find.text('Send to warehouse…'), findsOneWidget);
-    expect(find.text('Refund what remains'), findsOneWidget);
+    expect(find.byKey(const Key('pickup_refund')), findsOneWidget);
     expect(find.text('Swap item…'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -248,7 +252,7 @@ void main() {
     expect(find.text('Hand over'), findsOneWidget);
     await _openMenu(tester);
     expect(find.text('Send to warehouse…'), findsOneWidget);
-    expect(find.text('Refund what remains'), findsOneWidget);
+    expect(find.byKey(const Key('pickup_refund')), findsOneWidget);
     expect(find.text('Swap item…'), findsNothing);
     expect(find.text('Refund from'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -264,9 +268,9 @@ void main() {
       const Size(390, 1400),
     );
     await _openDetail(tester);
-    await _openMenu(tester);
-    await tester.tap(find.text('Refund what remains'));
-    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pickup_refund')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     // Waiting 8000 of 10000 ordered on a 20000 revenue line -> share 16000
     // minor units, shown in the dialog before anything is written.
@@ -295,9 +299,9 @@ void main() {
       const Size(390, 1400),
     );
     await _openDetail(tester);
-    await _openMenu(tester);
-    await tester.tap(find.text('Refund what remains'));
-    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pickup_refund')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('Cash'), findsWidgets);
     expect(find.text('Bank'), findsOneWidget);
@@ -313,6 +317,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a refund by bank asks which bank', (tester) async {
+    bankListLoader = () async => ['CBE', 'Awash'];
+    addTearDown(() => bankListLoader = null);
+    final repo = _FakePickups()..orders = [_order()];
+    await _pump(
+      tester,
+      PickupsScreen(repository: repo, currentUser: _user()),
+      const Size(390, 1400),
+    );
+    await _openDetail(tester);
+    Future<void> tap(Finder f) async {
+      await tester.tap(f);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await tap(find.byKey(const Key('pickup_refund')));
+    await tap(find.byKey(const ValueKey('pickup_refund_BANK')));
+    await tap(find.byKey(const Key('pickup_dialog_confirm')));
+    expect(repo.lastCancel, isNull);
+    await tap(find.byKey(const Key('bank_picker')));
+    await tap(find.text('CBE').last);
+    await tap(find.byKey(const Key('pickup_dialog_confirm')));
+    expect((repo.lastRefundMethod, repo.lastBank), ('BANK', 'CBE'));
+  });
+
   testWidgets('refund dialog hides Off the loan without a loan', (tester) async {
     final repo = _FakePickups()..orders = [_order()];
     await _pump(
@@ -321,9 +351,9 @@ void main() {
       const Size(390, 1400),
     );
     await _openDetail(tester);
-    await _openMenu(tester);
-    await tester.tap(find.text('Refund what remains'));
-    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pickup_refund')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('Off the loan'), findsNothing);
     await tester.tap(find.byKey(const Key('pickup_dialog_confirm')));
@@ -344,9 +374,9 @@ void main() {
       const Size(390, 1400),
     );
     await _openDetail(tester);
-    await _openMenu(tester);
-    await tester.tap(find.text('Refund what remains'));
-    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pickup_refund')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('Off the loan'), findsOneWidget);
     await tester.tap(find.byKey(const Key('pickup_dialog_confirm')));

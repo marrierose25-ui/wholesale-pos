@@ -36,17 +36,17 @@ next to it.
 | Area | Tables | Good to know |
 | --- | --- | --- |
 | People | `users`, `devices`, `audit_logs` | A deleted worker with history keeps a row (`deleted_at`). |
-| Shop | `settings`, `shop_profile`, `counters` | `shop_profile` has one row, `shop`: the printed header. |
+| Shop | `settings`, `shop_profile`, `counters` | `shop_profile` has one row, `shop`: the printed header and the bank list (`banks`). |
 | Items | `products`, `product_categories`, `product_images` | Up to five photos; `sort_order` 0 is the main one. |
 | Stock | `stores`, `store_inventory`, `stock_operations`, `stocktake_lines`, `stock_movements`, `inventory_sync_conflicts`, `inventory_stock_adjustments` | `store_inventory.on_hand_milliunits` is the one truth. Each movement has a fixed id, so the same one can not count twice. Only stores with `pos_direct_deduction` are sold from. |
-| Sales | `sales`, `sale_items`, `sale_payments`, `void_requests`, `sale_revisions`, `sale_payment_changes`, `sale_pickups` | `sale_payments` says how it was paid; the header only names the shape. A void is a status, never a delete. |
+| Sales | `sales`, `sale_items`, `sale_payments`, `void_requests`, `sale_revisions`, `sale_payment_changes`, `sale_pickups` | `sale_payments` says how it was paid; the header only names the shape. `bank_name` here and on the faktur, salesman and pickup rows is a copy of the bank's name. A void is a status, never a delete. |
 | Customers | `pos_customers`, `credit_repayments` | Fixed rows: `walk-in` (Berari) and `giveaway` (Home/Giveaway). They can not be renamed or deleted. |
 | Register | `shifts`, `cash_movements`, `cash_movement_photos` | One open shift at a time. |
 | Faktur | `bulk_orders`, `bulk_order_lines`, `bulk_order_takes`, `bulk_order_payments`, `bulk_customers`, `faktur_cities`, `bulk_customer_prices` | A faktur is called "bulk order" in the code. Its goods leave the stock when it is made. Its debt is not part of the customer's credit. `bulk_customer_prices` is not used. |
 | Purchases | `direct_purchases`, `direct_purchase_lines`, `purchase_revisions`, `suppliers`, `purchase_orders`, `purchase_order_lines`, `purchase_receipts`, `purchase_receipt_lines` | No page makes suppliers or purchase orders. |
 | Workers | `workers_pay_entries` | What workers earned and were paid. |
 | Warehouse | `picklists`, `picklist_items`, `picklist_customers` | A sale makes its own list; ticking a line for later goods records the pickup. |
-| Salesman | `salesman_items`, `salesman_item_costs`, `salesman_customers`, `salesman_sales`, `salesman_payments`, `salesman_adjustments` | Apart from the shop's stock, register and reports. The bought price has its own table, so only an owner's device gets it. |
+| Salesman | `salesman_items`, `salesman_item_costs`, `salesman_customers`, `salesman_sales`, `salesman_payments`, `salesman_adjustments` | Apart from the shop's stock, register and reports. The bought price has its own table, so only an owner's device gets it. History (given and paid) is worked out, never stored. |
 | Sync | `sync_outbox` | See [CLOUD_SYNC.md](CLOUD_SYNC.md). |
 
 ## Drawer money

@@ -424,7 +424,9 @@ class _SalePreviewScreenState extends State<SalePreviewScreen> {
     for (final p in sale.payments) {
       rows.add(
         _line(
-          _methodLabel(p.method),
+          p.bankName == null
+              ? _methodLabel(p.method)
+              : '${_methodLabel(p.method)} · ${p.bankName}',
           formatAddisDateTime(p.createdAt),
           formatMoney(p.amountMinorUnits),
           color: p.method == 'LOAN' ? AppDesign.amountAmber : null,

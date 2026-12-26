@@ -56,10 +56,14 @@ class SalePaymentSplit {
   final int bank;
   final int loan;
 
+  /// The bank of [bank]; null keeps the one the sale already has.
+  final String? bankName;
+
   const SalePaymentSplit({
     required this.cash,
     required this.bank,
     required this.loan,
+    this.bankName,
   });
 
   int get total => cash + bank + loan;

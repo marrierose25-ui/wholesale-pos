@@ -28,6 +28,7 @@ class CloudShopProfileRepository implements ShopProfileRepository {
         'tin': profile.tin,
         'footer_note': profile.footerNote,
         'logo_base64': profile.logoBase64,
+        'banks': profile.banks.join('\n'),
       },
     });
   }

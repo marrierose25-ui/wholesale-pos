@@ -12,9 +12,9 @@ String moneyOrDash(int? minor) => minor == null ? '–' : formatMoney(minor);
 String signedQty(int milliunits, String unit) =>
     '${milliunits < 0 ? '−' : '+'}${formatQty(milliunits.abs(), unit)}';
 
-StatusChip salesmanItemChip(int leftMilliunits) => leftMilliunits > 0
-    ? const StatusChip('Selling', tone: StatusTone.green)
-    : const StatusChip('Finished');
+StatusChip salesmanItemChip(SalesmanTotals totals) => totals.isFinished
+    ? const StatusChip('Finished')
+    : const StatusChip('Selling', tone: StatusTone.green);
 
 /// Where the sale is, and whether it is paid.
 List<StatusChip> salesmanSaleChips(SalesmanSale s) => [

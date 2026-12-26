@@ -227,9 +227,7 @@ class _ItemSearchRowState<T extends Object> extends State<ItemSearchRow<T>> {
             key: ValueKey('item_search_result_$i'),
             onTap: () => _pick(r.value),
             child: Container(
-              color: i == _highlight
-                  ? AppDesign.chipBlueFill.withValues(alpha: 0.5)
-                  : null,
+              color: i == _highlight ? AppDesign.chipBlueFill : null,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Row(
                 children: [
@@ -291,10 +289,18 @@ class _ItemSearchRowState<T extends Object> extends State<ItemSearchRow<T>> {
         // panel closes under a slow finger and nothing is picked.
         child: TextFieldTapRegion(
           child: Material(
-            color: AppDesign.card,
+            // A light blue, so the results stand out from the page.
+            color: Color.alphaBlend(
+              AppDesign.chipBlueFill.withValues(alpha: 0.55),
+              AppDesign.card,
+            ),
             elevation: 8,
             shadowColor: Colors.black26,
-            borderRadius: BorderRadius.circular(12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: AppDesign.accent, width: 1.3),
+            ),
+            clipBehavior: Clip.antiAlias,
             child: ConstrainedBox(
               constraints: BoxConstraints(maxHeight: available),
               child: body,

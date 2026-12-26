@@ -11,6 +11,9 @@ class SalePickup {
   final int quantityMilliunits;
   final int refundMinorUnits;
   final String? refundMethod;
+
+  /// The bank a BANK refund came out of.
+  final String? bankName;
   final String? shiftId;
   final String createdBy;
   final DateTime createdAt;
@@ -24,6 +27,7 @@ class SalePickup {
     required this.quantityMilliunits,
     this.refundMinorUnits = 0,
     this.refundMethod,
+    this.bankName,
     this.shiftId,
     required this.createdBy,
     required this.createdAt,
@@ -41,6 +45,7 @@ class SalePickup {
     'quantity_milliunits': quantityMilliunits,
     'refund_minor_units': refundMinorUnits,
     'refund_method': refundMethod,
+    'bank_name': bankName,
     'shift_id': shiftId,
     'created_by': createdBy,
     'created_at': createdAt.toIso8601String(),
@@ -55,6 +60,7 @@ class SalePickup {
     quantityMilliunits: (map['quantity_milliunits'] as num).toInt(),
     refundMinorUnits: (map['refund_minor_units'] as num?)?.toInt() ?? 0,
     refundMethod: map['refund_method'] as String?,
+    bankName: map['bank_name'] as String?,
     shiftId: map['shift_id'] as String?,
     createdBy: map['created_by'] as String,
     createdAt: DateTime.parse(map['created_at'] as String),

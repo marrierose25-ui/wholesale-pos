@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
+import 'package:wholesale_pos_app/core/payments/bank_picker.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
@@ -17,6 +18,8 @@ class _FakeBulk implements BulkOrderRepository {
   bool throwRefundOnCancel = false;
   final List<String?> cancelRefundMethods = [];
 
+  ({int cash, int bank, String? name, bool full})? paid;
+
   @override
   Future<List<BulkOrder>> list({String? status, String? search}) async => orders;
 
@@ -29,6 +32,7 @@ class _FakeBulk implements BulkOrderRepository {
     required BulkOrder order,
     required String userId,
     String? refundMethod,
+    String? bankName,
   }) async {
     saved = order;
   }
@@ -123,9 +127,11 @@ class _FakeBulk implements BulkOrderRepository {
     required String orderId,
     required int cashMinor,
     required int bankMinor,
+    String? bankName,
     required bool full,
     required String userId,
   }) async {
+    paid = (cash: cashMinor, bank: bankMinor, name: bankName, full: full);
     lastGroup = 'pay-000001';
     return lastGroup!;
   }
@@ -142,6 +148,7 @@ class _FakeBulk implements BulkOrderRepository {
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
     String? refundMethod,
+    String? bankName,
     required String userId,
   }) async {
     cancelRefundMethods.add(refundMethod);
@@ -411,9 +418,11 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Full mark paid stays disabled until cash + bank == due', (
+  testWidgets('Mark paid takes any part up to what is due and asks the bank', (
     tester,
   ) async {
+    bankListLoader = () async => ['CBE', 'Awash'];
+    addTearDown(() => bankListLoader = null);
     final older = _older();
     final order = _order();
     final repo = _FakeBulk()..orders = [older, order];
@@ -458,9 +467,24 @@ void main() {
     await tester.pump();
     expect(saveButton().onPressed, isNull);
 
-    await tester.tap(find.text('All bank'));
+    // No Full or Partial to choose: 1 Br alone is fine.
+    expect(find.text('Partial'), findsNothing);
+    await tester.enterText(find.byKey(const Key('bulk_pay_cash')), '');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Left after this'), findsOneWidget);
+    // The bank part needs its bank.
+    expect(saveButton().onPressed, isNull);
+    await tester.tap(find.byKey(const Key('bank_picker')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Awash').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(saveButton().onPressed, isNotNull);
+    await tester.tap(find.byKey(const Key('bulk_pay_save')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(repo.paid, (cash: 0, bank: 100, name: 'Awash', full: false));
+    await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets('Cancel faktur asks Cash/Bank and retries with it', (

@@ -17,15 +17,16 @@ pages the owner ticked for them under **Users**.
    price, or its share of the big one. You can not sell more than the store has.
 3. Goods the customer takes later: set how many are left for later. They wait
    under **ቀሪ እቃ**.
-4. **Next: payment.** Type cash and bank. What is left is a loan, and needs a
-   customer with a name.
+4. **Next: payment.** Type cash and bank. With a bank amount, choose which bank
+   it went into. What is left is a loan, and needs a customer with a name.
 5. **Complete sale.** Print the receipt if you want.
 
 If you leave the page before adding an item, the customer and store are
 forgotten. With an item in it, the sale waits for you.
 
 **Home/Giveaway** as the customer takes goods out for free, with a reason. Their
-cost lowers the profit.
+cost lowers the profit. If the person still pays something, type it under **Paid
+on top**: it counts like any other money.
 
 ## Fixing a sale
 
@@ -46,8 +47,13 @@ For big orders that are paid over time.
    total but is not a sale.
 3. **Release** sends it to the warehouse, where the goods are given out. What is
    not taken can be sent to **ቀሪ እቃ**.
-4. **Mark paid** records cash or bank, as often as needed.
-5. **Save to history** when all is given and paid.
+4. **Mark paid** records cash or bank, in one or more parts. What is paid is a
+   note for the print; nothing has to be paid.
+5. **Save to history** when all is given or waits in **ቀሪ እቃ**. A faktur in
+   history takes no more payments.
+
+In a customer's **⋮ > History**, the **ቀሪ እቃ** button shows only the fakturs
+that had goods left, and what became of them: Waiting, Given or Refunded.
 
 If the unpaid rest goes on a new faktur, the owner closes the old one with
 **⋮ > Rest moved to a new faktur** and types the rest as የፊት ቀሪ on the new one.
@@ -55,7 +61,8 @@ If the unpaid rest goes on a new faktur, the owner closes the old one with
 ## ቀሪ እቃ and Warehouse
 
 - **ቀሪ እቃ** lists goods that are paid but not taken. Hand them over, send them
-  to a warehouse, refund them or swap them.
+  to a warehouse, refund them or swap them. **Refund** gives the money back and
+  puts the goods in stock again, for all that is left or only what you choose.
 - **Warehouse** shows what must be given: sales, fakturs and Salesman. Tick what
   leaves. To change an amount press **⋮ > Edit the sale**: the stock, the money
   and the list change together.
@@ -64,6 +71,7 @@ If the unpaid rest goes on a new faktur, the owner closes the old one with
 
 - **New item:** name, units from big to small, bought and selling price, stock
   per store, photos.
+- **Others** beside the categories holds the items without a category.
 - Open an item to see its stock, its prices and everything that happened to it.
 - **⋮ > Stock operations:** Adjust, Transfer between stores, Stocktake (count).
 - **⋮ > Stores:** add, rename, and choose which stores can be sold from.
@@ -101,7 +109,11 @@ For loads that are not in the shop's own stock.
    same name again starts a new load ("sugar 2").
 2. Open it and sell to a customer.
 3. **Release** the sale; the warehouse then gives it.
-4. **Mark as paid**, cash or bank, then save it to history.
+4. **Mark as paid**, cash or bank, in one or more parts. When it is given and
+   fully paid it goes to history by itself.
+
+The red number under an item is what its sales still owe. An item stays under
+**Selling** until nothing is left of it and everything is paid.
 
 Only the owner sees the bought price and the profit. This money is not in the
 Register, Reports or Dashboard.
@@ -118,6 +130,9 @@ name. **demo** is for practice; its sales do not count.
   listed with its reason; try it again or throw it away.
 - **My devices** (owner): deactivate a lost phone here.
 - **Shop details** (owner): the name, phone, address, TIN and logo on prints.
+- **Banks** (owner): the banks you are paid through. Every bank payment and
+  refund then asks which one. Without a list nothing is asked. A payment keeps
+  its bank's name when the bank is removed here.
 - **Export Data (Backup)** and **Restore Data (Import)** (owner). Restore
   replaces **everything** on this device. After it, close the app and open it
   again, activate the device again and sign in again. Workers need a new password

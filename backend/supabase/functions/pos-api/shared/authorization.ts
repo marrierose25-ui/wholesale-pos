@@ -105,7 +105,6 @@ const OWNER_ONLY = new Set([
   "release_salesman_sale",
   "pay_salesman_sale",
   "cancel_salesman_sale",
-  "archive_salesman_sale",
 ]);
 
 // The cost_profit reports need BOTH ticks, which no OTHER entry can express:

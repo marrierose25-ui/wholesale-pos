@@ -13,6 +13,7 @@ import '../sync/sync_runtime.dart';
 import '../sync/native_inventory_conflict_repository.dart';
 import 'app_backend.dart';
 import '../../features/settings/settings_screen.dart';
+import '../payments/bank_picker.dart';
 import '../printing/print_document.dart';
 
 /// The native [AppBackend]: wraps the existing SQLite repositories and
@@ -223,6 +224,8 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   void _registerPrintHeaderLoader() {
     printHeaderLoader = () async =>
         PrintHeader.fromProfile(await _shopProfile.get());
+    bankListLoader = () async =>
+        (await _shopProfile.get())?.banks ?? const [];
   }
   @override
   ReportingRepository get reporting => _reporting;

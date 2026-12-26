@@ -470,7 +470,7 @@ BEGIN
   IF (SELECT array_agg(a.action||'|'||a.details ORDER BY a.action,a.details) FROM public.pos_audit_logs a
       WHERE a.customer_id=t AND a.action LIKE 'FAKTUR%') IS DISTINCT FROM (
       SELECT array_agg(x ORDER BY x) FROM (
-        SELECT 'FAKTUR_ARCHIVED|Saved faktur '||public.pos_faktur_sentence(t,'e-d')||' to history. 0 Br remaining.' AS x
+        SELECT 'FAKTUR_ARCHIVED|Saved faktur '||public.pos_faktur_sentence(t,'e-d')||' to history.' AS x
         UNION ALL SELECT 'FAKTUR_PAYMENT|Paid 100 Br on faktur '||public.pos_faktur_sentence(t,'e-a')||'.'
         UNION ALL SELECT 'FAKTUR_PAYMENT|Paid 30 Br on faktur '||public.pos_faktur_sentence(t,'e-b')||'.'
         UNION ALL SELECT 'FAKTUR_REST_MOVED|Moved rest on faktur '||public.pos_faktur_sentence(t,'e-b')||'.') y)
@@ -488,7 +488,7 @@ BEGIN
   PERFORM public.pos_bulk_order_archive(t,'e-owner','e-b');
   IF (SELECT array_agg(a.action||split_part(a.details,'for Customer',2) ORDER BY a.action,a.details)
       FROM public.pos_audit_logs a WHERE a.customer_id=t AND a.action LIKE 'FAKTUR%') IS DISTINCT FROM ARRAY[
-      'FAKTUR_ARCHIVED to history. 0 Br remaining.','FAKTUR_PAYMENT.','FAKTUR_REST_MOVED: 70 Br.',
+      'FAKTUR_ARCHIVED to history.','FAKTUR_PAYMENT.','FAKTUR_REST_MOVED: 70 Br.',
       'FAKTUR_REST_UNDONE: 70 Br.','FAKTUR_REST_UNDONE: 70 Br.']
     OR NOT EXISTS(SELECT 1 FROM public.pos_audit_logs a WHERE a.customer_id=t AND a.user_id='e-owner'
       AND a.details LIKE 'Paid 70 Br on faktur F-%')
@@ -660,7 +660,7 @@ BEGIN
   END;
 END $$;
 
--- === giveaway checks unit_price_snapshot_minor_units and non-LOAN payments ===
+-- === a giveaway may be paid something on top, only a loan is refused ===
 DO $$
 DECLARE
   t uuid := gen_random_uuid();
@@ -682,38 +682,41 @@ BEGIN
     VALUES ('r6r5-prod', t, 'Sugar', 'R6R5S', 'Piece', 1000, 1, now(), now());
   INSERT INTO public.store_inventory(id, customer_id, store_id, product_id, on_hand_milliunits, reorder_milliunits, created_at, updated_at)
     VALUES ('r6r5-stock', t, 'r6r5-store', 'r6r5-prod', 10000, 0, now(), now());
-  -- 1) Non-zero unit_price_snapshot_minor_units must be rejected with giveaway message
+  -- 1) A loan on a giveaway must be rejected with the giveaway message
   INSERT INTO public.sync_mirror(customer_id, entity_type, entity_id, operation, device_id, payload, actor_grant_hash, apply_status)
     VALUES (t, 'sale', 'r6r5-s1', 'UPSERT', 'fp-r6r5',
       jsonb_build_object(
         'sale', jsonb_build_object('id', 'r6r5-s1', 'receipt_number', 'R6R5-1', 'customer_id', 'giveaway',
-          'total_minor_units', 0, 'amount_paid_minor_units', 0, 'payment_method', 'CASH', 'collect_later', false),
+          'total_minor_units', 500, 'amount_paid_minor_units', 0, 'payment_method', 'LOAN', 'collect_later', false),
         'items', jsonb_build_array(jsonb_build_object('id', 'r6r5-i1', 'product_id', 'r6r5-prod',
           'stock_store_id', 'r6r5-store', 'product_name_snapshot', 'Sugar', 'quantity_text', '1',
           'billing_quantity_milliunits', 1000, 'unit_factor_milliunits', 1000,
-          'unit_price_snapshot_minor_units', 500, 'line_total_minor_units', 0, 'notes', 'family')),
-        'payments', '[]'::jsonb),
+          'unit_price_snapshot_minor_units', 500, 'line_total_minor_units', 500, 'notes', 'family')),
+        'payments', jsonb_build_array(jsonb_build_object('id', 'r6r5-p1', 'method', 'LOAN', 'amount_minor_units', 500))),
       grant_hash, 'PENDING');
-  -- 2) Non-zero CASH payment row must be rejected with giveaway message
+  -- 2) 700 paid into a bank for 1 sugar whose shelf price is 1000 is taken
   INSERT INTO public.sync_mirror(customer_id, entity_type, entity_id, operation, device_id, payload, actor_grant_hash, apply_status)
     VALUES (t, 'sale', 'r6r5-s2', 'UPSERT', 'fp-r6r5',
       jsonb_build_object(
         'sale', jsonb_build_object('id', 'r6r5-s2', 'receipt_number', 'R6R5-2', 'customer_id', 'giveaway',
-          'total_minor_units', 0, 'amount_paid_minor_units', 0, 'payment_method', 'CASH', 'collect_later', false),
+          'total_minor_units', 700, 'amount_paid_minor_units', 700, 'payment_method', 'BANK', 'collect_later', false),
         'items', jsonb_build_array(jsonb_build_object('id', 'r6r5-i2', 'product_id', 'r6r5-prod',
           'stock_store_id', 'r6r5-store', 'product_name_snapshot', 'Sugar', 'quantity_text', '1',
           'billing_quantity_milliunits', 1000, 'unit_factor_milliunits', 1000,
-          'unit_price_snapshot_minor_units', 0, 'line_total_minor_units', 0, 'notes', 'family')),
-        'payments', jsonb_build_array(jsonb_build_object('id', 'r6r5-p2', 'method', 'CASH', 'amount_minor_units', 100))),
+          'unit_price_snapshot_minor_units', 700, 'line_total_minor_units', 700, 'notes', 'family')),
+        'payments', jsonb_build_array(jsonb_build_object('id', 'r6r5-p2', 'method', 'BANK', 'amount_minor_units', 700, 'bank_name', ' CBE '))),
       grant_hash, 'PENDING');
   PERFORM public.pos_sync_apply(t, 500, 'fp-r6r5');
   IF NOT EXISTS (SELECT 1 FROM public.sync_mirror WHERE customer_id = t AND entity_id = 'r6r5-s1'
       AND apply_status = 'REJECTED' AND apply_error LIKE '%Home/Giveaway%') THEN
-    RAISE EXCEPTION 'R5 non-zero snapshot price was not rejected with giveaway message';
+    RAISE EXCEPTION 'R5 a giveaway loan was not rejected with giveaway message';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.sync_mirror WHERE customer_id = t AND entity_id = 'r6r5-s2'
-      AND apply_status = 'REJECTED' AND apply_error LIKE '%Home/Giveaway%') THEN
-    RAISE EXCEPTION 'R5 non-zero CASH payment was not rejected with giveaway message';
+  IF NOT EXISTS (SELECT 1 FROM public.sales s JOIN public.sale_payments p
+      ON p.customer_id = s.customer_id AND p.sale_id = s.id
+      WHERE s.customer_id = t AND s.id = 'r6r5-s2' AND s.total_minor_units = 700
+        AND p.method = 'BANK' AND p.amount_minor_units = 700 AND p.bank_name = 'CBE') THEN
+    RAISE EXCEPTION 'R5 a paid giveaway was not taken: %', (SELECT apply_error FROM public.sync_mirror
+      WHERE customer_id = t AND entity_id = 'r6r5-s2');
   END IF;
 END $$;
 
@@ -1215,6 +1218,15 @@ BEGIN
       'balances', (SELECT jsonb_object_agg(id,
           (public.pos_bulk_order_totals(t, id)->>'balance')::bigint)
         FROM public.bulk_orders WHERE customer_id = t),
+      'banks', (SELECT jsonb_object_agg(bank_name, amount) FROM (
+        SELECT bank_name, SUM(amount) AS amount FROM (
+          SELECT bank_name, amount_minor_units AS amount
+            FROM public.sale_payments WHERE customer_id = t
+          UNION ALL SELECT bank_name, amount_minor_units
+            FROM public.salesman_payments WHERE customer_id = t
+          UNION ALL SELECT bank_name, CASE kind WHEN 'REFUND' THEN -1 ELSE 1 END * amount_minor_units
+            FROM public.bulk_order_payments WHERE customer_id = t) p
+        WHERE bank_name IS NOT NULL GROUP BY bank_name) b),
       'stock', (SELECT jsonb_object_agg(i.product_id || '/' || s.name, i.on_hand_milliunits)
         FROM public.store_inventory i
         JOIN public.stores s ON s.customer_id = t AND s.id = i.store_id
@@ -1231,7 +1243,9 @@ BEGIN
             - public.pos_salesman_amount(s.quantity_milliunits, k.bought_price_minor_units)),
           'cash', (SELECT SUM(amount_minor_units) FROM public.salesman_payments WHERE customer_id = t AND method = 'CASH'),
           'bank', (SELECT SUM(amount_minor_units) FROM public.salesman_payments WHERE customer_id = t AND method = 'BANK'),
-          'done', COUNT(*) FILTER (WHERE s.archived_at IS NOT NULL))
+          'done', COUNT(*) FILTER (WHERE s.given_at IS NOT NULL
+            AND public.pos_salesman_amount(s.quantity_milliunits, s.unit_price_minor_units) =
+              (SELECT SUM(amount_minor_units) FROM public.salesman_payments WHERE customer_id = t AND sale_id = s.id)))
         FROM public.salesman_sales s JOIN public.salesman_item_costs k
           ON k.customer_id = t AND k.id = s.item_id
         WHERE s.customer_id = t AND s.cancelled_at IS NULL));

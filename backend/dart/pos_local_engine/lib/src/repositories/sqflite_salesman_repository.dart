@@ -168,7 +168,6 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
 
   static void _refuseClosed(SalesmanSale s) {
     if (s.isCancelled) throw Exception('This sale is cancelled.');
-    if (s.archivedAt != null) throw Exception('This sale is in history.');
   }
 
   static Never _tooMuch(int left, String unit) => throw Exception(
@@ -522,23 +521,11 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
   );
 
   @override
-  Future<void> archive(String saleId, {required String userId}) => _step(
-    saleId,
-    userId,
-    step: 'archived',
-    action: 'SALESMAN_SALE_ARCHIVED',
-    verb: 'Sent to history',
-    check: (s) {
-      if (s.givenAt == null) throw Exception('The goods are not given yet.');
-      if (!s.isPaid) throw Exception('This sale is not fully paid.');
-    },
-  );
-
-  @override
   Future<void> pay(
     String saleId, {
     required int cashMinor,
     required int bankMinor,
+    String? bankName,
     required String userId,
   }) => _db.transaction((txn) async {
     await _require(txn, userId, null);
@@ -560,6 +547,7 @@ class SqfliteSalesmanRepository implements SalesmanRepository {
         'sale_id': saleId,
         'method': method,
         'amount_minor_units': amount,
+        'bank_name': method == 'BANK' ? bankName : null,
         'created_by': userId,
         'created_at': _now(),
       });

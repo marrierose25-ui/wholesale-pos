@@ -71,7 +71,12 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
 
   // Shop, stores, items.
   await SqfliteShopProfileRepository(db).save(
-    ShopProfile(name: 'Megazen', phone: '0912345678', updatedAt: DateTime.now()),
+    ShopProfile(
+      name: 'Megazen',
+      phone: '0912345678',
+      banks: const ['CBE', 'Awash'],
+      updatedAt: DateTime.now(),
+    ),
     userId: owner,
   );
   await SqfliteUserRepository(
@@ -247,6 +252,49 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     userId: owner,
   );
   await sell('w2', 2);
+  // Taken home, with 200 paid on top into a bank.
+  await sales.saveSale(
+    Sale(
+      id: 'w3',
+      receiptNumber: 'REC-w3',
+      cashierId: owner,
+      deviceId: 'device-1',
+      shiftId: shiftId,
+      customerId: 'giveaway',
+      paymentMethod: 'BANK',
+      subtotalMinorUnits: br(200),
+      discountMinorUnits: 0,
+      totalMinorUnits: br(200),
+      amountPaidMinorUnits: br(200),
+      changeMinorUnits: 0,
+      createdAt: DateTime.now(),
+      items: [
+        SaleItem(
+          id: 'item-w3',
+          saleId: 'w3',
+          productId: 'rice',
+          stockStoreId: main,
+          productNameSnapshot: 'rice',
+          unitPriceSnapshotMinorUnits: br(200),
+          quantityText: '1',
+          billingQuantityMilliunits: 1000,
+          lineTotalMinorUnits: br(200),
+          takeNowBillingMilliunits: 1000,
+          notes: 'home',
+        ),
+      ],
+      payments: [
+        SalePayment(
+          id: 'pay-w3',
+          saleId: 'w3',
+          method: 'BANK',
+          bankName: 'CBE',
+          amountMinorUnits: br(200),
+          createdAt: DateTime.now(),
+        ),
+      ],
+    ),
+  );
   await sales.requestVoid('w2', owner, 'wrong item');
   await SqflitePicklistRepository(db).createPicklist(
     Picklist(
@@ -317,6 +365,7 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     orderId: id,
     cashMinor: br(cash),
     bankMinor: br(bank),
+    bankName: 'CBE',
     full: false,
     userId: owner,
   );
@@ -354,6 +403,7 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     orderId: 'fb',
     quantitiesMilliunits: {'fb-l': 20000},
     refundMethod: 'BANK',
+    bankName: 'Awash',
     userId: owner,
   );
   await bulk.archive('fb', userId: seller);
@@ -367,11 +417,18 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     orderId: 'fc',
     quantitiesMilliunits: {'fc-l': 4000},
     refundMethod: 'BANK',
+    bankName: 'Awash',
     userId: helper,
   );
   await bulk.take(lineId: 'fc-l', quantityMilliunits: 6000, userId: helper);
   // D: only created, by the seller.
   await faktur('fd', 10, seller);
+  // E: everything given, half paid, and saved to history like that.
+  await faktur('fe', 4, seller);
+  await pay('fe', bank: 2000);
+  await bulk.release('fe', userId: seller);
+  await bulk.take(lineId: 'fe-l', quantityMilliunits: 4000, userId: seller);
+  await bulk.archive('fe', userId: seller);
   await workers.payWorkers(amountMinor: br(300), userId: owner);
 
   // Salesman: sold by the seller, released by the owner, given by the
@@ -405,9 +462,9 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     sold,
     cashMinor: br(20000),
     bankMinor: br(30000),
+    bankName: 'Awash',
     userId: owner,
   );
-  await salesman.archive(sold, userId: owner);
   await salesman.cancel(await sellLoad(10), userId: owner);
 
   final now = DateTime.now();
@@ -434,24 +491,46 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
   expect(day['expected_cash'], br(52200));
   // The tablet's own numbers.
   final balances = {
-    for (final id in ['fa', 'fb', 'fc', 'fd'])
+    for (final id in ['fa', 'fb', 'fc', 'fd', 'fe'])
       id: (await bulk.get(id)).totals.balance,
   };
-  expect(balances, {'fa': 0, 'fb': 0, 'fc': 0, 'fd': br(10100)});
+  expect(balances, {
+    'fa': 0,
+    'fb': 0,
+    'fc': 0,
+    'fd': br(10100),
+    'fe': br(2040),
+  });
   final stock = {
     for (final r in await db.query('store_inventory'))
       '${r['product_id']}/${r['store_id'] == main ? 'Main' : 'Second'}':
           r['on_hand_milliunits'],
   };
-  // sugar 500 + 80 + 5 bought, less 80 + 46 + 10 on fakturs.
-  // rice 100 - 10 moved, less 3 + 2 sold.
+  // sugar 500 + 80 + 5 bought, less 80 + 46 + 10 + 4 on fakturs.
+  // rice 100 - 10 moved, less 3 + 2 sold and 1 taken home.
   expect(stock, {
-    'sugar/Main': 449000,
-    'rice/Main': 85000,
+    'sugar/Main': 445000,
+    'rice/Main': 84000,
     'rice/Second': 10000,
+  });
+  // Every bank amount keeps the name of its bank.
+  final banks = {
+    for (final r in await db.rawQuery('''
+      SELECT bank_name, SUM(amount) AS amount FROM (
+        SELECT bank_name, amount_minor_units AS amount FROM sale_payments
+        UNION ALL SELECT bank_name, amount_minor_units FROM salesman_payments
+        UNION ALL SELECT bank_name, CASE kind WHEN 'REFUND' THEN -1 ELSE 1 END
+          * amount_minor_units FROM bulk_order_payments)
+      WHERE bank_name IS NOT NULL GROUP BY bank_name'''))
+      r['bank_name'] as String: r['amount'] as int,
+  };
+  expect(banks, {
+    'CBE': br(200 + 51500 + 50500 + 2000),
+    'Awash': br(30000 - 20200 - 4040),
   });
   final expected = {
     'balances': balances,
+    'banks': banks,
     'stock': stock,
     'workers': await workers.balance(),
     'drawer': day['expected_cash']!,
@@ -465,7 +544,7 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
         'profit': book.all.profitMinor,
         'cash': book.received('CASH'),
         'bank': book.received('BANK'),
-        'done': book.sales.where((s) => s.archivedAt != null).length,
+        'done': book.sales.where((s) => s.isDone).length,
       };
     }(),
   };

@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_core/pos_core.dart';
+import 'package:wholesale_pos_app/core/payments/bank_picker.dart';
 import 'package:wholesale_pos_app/core/pickers/pickers.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
@@ -314,6 +315,71 @@ void main() {
     expect(shift, isNotNull);
     expect(snapshot!['today_bank_sales'], saved!.totalMinorUnits);
     expect(snapshot!['balance'], 0); // Bank takings do not become drawer cash.
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a Bank sale waits for its bank and an edit keeps it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    bankListLoader = () async => ['CBE', 'Awash'];
+    addTearDown(() => bankListLoader = null);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(host());
+      await pumpFrames(tester);
+      await openFilledForm(tester);
+      await nextStep(tester);
+      await tester.enterText(find.byKey(const Key('pos_bank')), '1000');
+      await pumpFrames(tester, 3);
+      await tester.tap(find.text('Complete sale').last);
+      await pumpFrames(tester, 10);
+      final repo = SqfliteSaleRepository(db);
+      expect(await repo.getSales(), isEmpty);
+      await tester.ensureVisible(find.byKey(const Key('bank_picker')));
+      await tester.tap(find.byKey(const Key('bank_picker')));
+      await pumpFrames(tester);
+      await tester.tap(find.text('Awash').last);
+      await pumpFrames(tester);
+      await tester.tap(find.text('Complete sale').last);
+      for (var i = 0; i < 60 && (await repo.getSales()).isEmpty; i++) {
+        await pumpFrames(tester, 1);
+      }
+      final sale = (await repo.getSales()).single;
+      expect(sale.payments.single.bankName, 'Awash');
+
+      Future<String?> edited(String? bank) async {
+        final now = (await repo.getSales()).single;
+        await repo.editSale(
+          SaleEdit(
+            saleId: now.id,
+            expectedRevision: now.editCount,
+            newLines: const [
+              SaleEditLine(
+                productId: 'prod-1',
+                unitIndex: 0,
+                quantityMilliunits: 2000,
+                unitPriceMinorUnits: 50000,
+              ),
+            ],
+            newPayments: SalePaymentSplit(
+              cash: 40000,
+              bank: 60000,
+              loan: 0,
+              bankName: bank,
+            ),
+            kind: 'PAYMENTS',
+          ),
+          userId: 'u-1',
+        );
+        final after = (await repo.getSales()).single;
+        return after.payments.singleWhere((p) => p.method == 'BANK').bankName;
+      }
+
+      expect(await edited(null), 'Awash');
+      expect(await edited('CBE'), 'CBE');
+    });
     expect(tester.takeException(), isNull);
   });
 

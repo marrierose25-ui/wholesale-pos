@@ -189,10 +189,21 @@ void main() {
       expect((await profit()).netProfitMinor, 0);
     });
 
-    test('no reason, a price, a payment, a loan or ቀሪ እቃ are refused', () async {
+    test('money paid on top counts like any other money', () async {
+      final start = await stock();
+      await sales.saveSale(sale('g', price: 700, paid: {'BANK': 2100}));
+      expect(await stock(), start - 3000);
+      final p = await profit();
+      expect(p.revenueMinor, br(2100));
+      expect(p.netProfitMinor, br(2100) - br(3150));
+      await sales.voidSale('g', 'owner', 'mistake');
+      expect(await stock(), start);
+      expect((await profit()).netProfitMinor, 0);
+    });
+
+    test('no reason, a loan or ቀሪ እቃ are refused', () async {
       for (final bad in [
         sale('a', reason: ' '),
-        sale('b', price: 10, paid: {'CASH': 30}),
         sale('c', price: 10, paid: {'LOAN': 30}),
         sale('d', later: true),
       ]) {
@@ -210,7 +221,7 @@ void main() {
       );
     });
 
-    test('an edit cannot give it a price or make another sale free', () async {
+    test('it cannot be edited, and another sale cannot become free', () async {
       await sales.saveSale(sale('g'));
       await sales.saveSale(
         sale('n', customer: 'walk-in', price: 2100, paid: {'CASH': 6300}),
@@ -231,7 +242,7 @@ void main() {
       );
       await expectLater(
         sales.editSale(edit('g', 2100), userId: 'owner'),
-        says('Home/Giveaway stays free'),
+        says('Home/Giveaway can not be edited.'),
       );
       await expectLater(
         sales.editSale(edit('n', 0), userId: 'owner'),
@@ -302,11 +313,8 @@ void main() {
         userId: 'seller',
       );
       await bulk.leaveForPickup(orderId: 'f', userId: 'seller');
-      await expectLater(
-        bulk.archive('f', userId: 'seller'),
-        says('This faktur is not fully paid.'),
-      );
-      await pay('f', br(21150));
+      // What is paid is only a note: history does not ask for the rest.
+      await pay('f', br(150));
       await bulk.archive('f', userId: 'seller');
 
       // E-fix10: history is closed, except for its ቀሪ እቃ goods.

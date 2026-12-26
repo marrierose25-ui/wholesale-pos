@@ -57,6 +57,7 @@ abstract class BulkOrderRepository {
     required BulkOrder order,
     required String userId,
     String? refundMethod,
+    String? bankName,
   });
 
   /// Customers on the owner's bulk-order list, with open orders and owed.
@@ -124,6 +125,7 @@ abstract class BulkOrderRepository {
     required String orderId,
     required int cashMinor,
     required int bankMinor,
+    String? bankName,
     required bool full,
     required String userId,
   });
@@ -144,6 +146,7 @@ abstract class BulkOrderRepository {
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
     String? refundMethod,
+    String? bankName,
     required String userId,
   });
 

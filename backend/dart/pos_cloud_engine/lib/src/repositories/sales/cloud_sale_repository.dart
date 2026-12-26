@@ -114,6 +114,7 @@ class CloudSaleRepository implements SaleRepository {
         'payments': {
           'cash': edit.newPayments.cash,
           'bank': edit.newPayments.bank,
+          'bank_name': ?edit.newPayments.bankName,
           'loan': edit.newPayments.loan,
         },
       })
@@ -392,6 +393,7 @@ class CloudSaleRepository implements SaleRepository {
             saleId: row['sale_id'] as String? ?? '',
             method: row['method'] as String? ?? 'CASH',
             amountMinorUnits: _asInt(row['amount_minor_units']),
+            bankName: row['bank_name'] as String?,
             createdAt: row['created_at'] == null
                 ? DateTime.fromMillisecondsSinceEpoch(0)
                 : DateTime.parse(row['created_at'] as String),

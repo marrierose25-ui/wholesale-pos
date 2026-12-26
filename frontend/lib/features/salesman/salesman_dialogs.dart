@@ -3,6 +3,7 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/salesman.dart';
 
 import '../../core/feedback/feedback.dart';
+import '../../core/payments/bank_picker.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 
@@ -572,13 +573,15 @@ class _PayDialog extends StatefulWidget {
 }
 
 class _PayDialogState extends State<_PayDialog> {
-  late final _cash = TextEditingController(text: _plain(widget.sale.remaining));
+  final _cash = TextEditingController();
   final _bank = TextEditingController();
+  final _bankChoice = BankChoice();
 
   @override
   void dispose() {
     _cash.dispose();
     _bank.dispose();
+    _bankChoice.dispose();
     super.dispose();
   }
 
@@ -594,6 +597,7 @@ class _PayDialogState extends State<_PayDialog> {
           widget.sale.id,
           cashMinor: _money(_cash),
           bankMinor: _money(_bank),
+          bankName: _bankChoice.name,
           userId: widget.userId,
         );
         return true;
@@ -637,6 +641,10 @@ class _PayDialogState extends State<_PayDialog> {
             ),
           ),
         ),
+        if (_money(_bank) > 0) ...[
+          _gap(),
+          BankPicker(choice: _bankChoice, onChanged: () => setState(() {})),
+        ],
         _hint(
           _after < 0
               ? '${formatMoney(-_after)} too much'
@@ -647,7 +655,12 @@ class _PayDialogState extends State<_PayDialog> {
       actions: _buttons(
         context,
         label: 'Save payment',
-        onSave: _paying > 0 && _after >= 0 ? _save : null,
+        onSave:
+            _paying > 0 &&
+                _after >= 0 &&
+                !(_money(_bank) > 0 && _bankChoice.missing)
+            ? _save
+            : null,
       ),
     );
   }

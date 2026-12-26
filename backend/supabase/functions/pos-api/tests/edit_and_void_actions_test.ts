@@ -106,7 +106,7 @@ Deno.test("edit_sale forwards lines, normalised payments and the actor", async (
         unit_price_minor_units: 5000,
       },
     ],
-    payments: { cash: 10000, bank: 0, loan: 0 },
+    payments: { cash: 10000, bank: 0, loan: 0, bank_name: "CBE" },
   }, { id: OWNER_ID, role: "OWNER" });
 
   assertEquals(res.status, 200);
@@ -122,7 +122,7 @@ Deno.test("edit_sale forwards lines, normalised payments and the actor", async (
   // core sums per method.
   assertEquals(payload.payments, [
     { method: "CASH", amount_minor_units: 10000 },
-    { method: "BANK", amount_minor_units: 0 },
+    { method: "BANK", amount_minor_units: 0, bank_name: "CBE" },
     { method: "LOAN", amount_minor_units: 0 },
   ]);
   assertEquals(payload.lines.length, 1);

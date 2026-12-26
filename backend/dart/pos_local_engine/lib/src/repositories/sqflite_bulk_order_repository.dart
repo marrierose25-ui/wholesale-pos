@@ -435,6 +435,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required BulkOrder order,
     required String userId,
     String? refundMethod,
+    String? bankName,
   }) async {
     await requireFeature(_db, userId, feature: 'bulk_orders');
     await _db.transaction((txn) async {
@@ -706,6 +707,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         txn,
         orderId: order.id,
         refundMethod: refundMethod,
+        bankName: bankName,
         userId: userId,
       );
       final editedInfo = await _labelInfo(txn, order.id);
@@ -1139,8 +1141,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     });
   }
 
-  /// True when the customer owes on any faktur or has a
-  /// faktur that is not Finished.
+  /// True when the customer has a faktur that is not Finished, or one not yet
+  /// in history that is unpaid. Money left on a faktur in history is a note.
   Future<bool> _customerHasOpenOrOwingFakturs(
     DatabaseExecutor txn,
     String customerId,
@@ -1151,7 +1153,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       whereArgs: [customerId],
     );
     for (final order in await _hydrateAll(txn, rows)) {
-      if (order.step != BulkOrderStep.finished || order.balance > 0) {
+      if (order.step != BulkOrderStep.finished ||
+          (order.archivedAt == null && order.balance > 0)) {
         return true;
       }
     }
@@ -1204,6 +1207,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     DatabaseExecutor txn, {
     required String orderId,
     required String? refundMethod,
+    required String? bankName,
     required String userId,
   }) async {
     final order = await _hydrate(txn, await _orderRow(txn, orderId));
@@ -1221,6 +1225,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       txn,
       order: order,
       method: refundMethod!,
+      bankName: bankName,
       itemsPart: amount,
       workersPart: 0,
       userId: userId,
@@ -1231,6 +1236,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     DatabaseExecutor txn, {
     required BulkOrder order,
     required String method,
+    required String? bankName,
     required int itemsPart,
     required int workersPart,
     required String userId,
@@ -1250,6 +1256,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       'order_id': order.id,
       'kind': 'REFUND',
       'method': method,
+      'bank_name': method == 'BANK' ? bankName : null,
       'amount_minor_units': amount,
       'items_part_minor_units': itemsPart,
       'workers_part_minor_units': workersPart,
@@ -1321,6 +1328,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String orderId,
     required int cashMinor,
     required int bankMinor,
+    String? bankName,
     required bool full,
     required String userId,
   }) async {
@@ -1334,7 +1342,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       final group = _uuid.v4();
       for (final leg in [(method: 'CASH', amount: cashMinor), (method: 'BANK', amount: bankMinor)]) {
         if (leg.amount == 0) continue;
-        await _insertPaymentRow(txn, order: order, method: leg.method, amount: leg.amount, groupId: group, userId: userId);
+        await _insertPaymentRow(txn, order: order, method: leg.method, bankName: bankName, amount: leg.amount, groupId: group, userId: userId);
         order = await _hydrate(txn, await _orderRow(txn, orderId));
       }
       final info = await _labelInfo(txn, orderId);
@@ -1422,14 +1430,13 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       final order = await _hydrate(txn, await _orderRow(txn, orderId));
       if (order.archivedAt != null) throw Exception('This faktur is in history.');
       if (order.step != BulkOrderStep.finished) throw Exception('Give everything or send it to ቀሪ እቃ first.');
-      if (order.balance != 0) throw Exception('This faktur is not fully paid.');
       final base = await _snapshot(txn, orderId);
       final now = DateTime.now().toIso8601String();
       await txn.update('bulk_orders', {'archived_at': now, 'archived_by': userId, 'updated_at': now}, where: 'id = ?', whereArgs: [orderId]);
       await _enqueueOrder(txn, orderId, userId, base: base);
       final info = await _labelInfo(txn, orderId);
       await _posting.audit(txn, userId, 'FAKTUR_ARCHIVED',
-          'Saved faktur ${_orderSentence(info)} to history. ${MoneyUtils.formatBr(0)} remaining.');
+          'Saved faktur ${_orderSentence(info)} to history.');
     });
   }
 
@@ -1642,6 +1649,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     DatabaseExecutor txn, {
     required BulkOrder order,
     required String method,
+    required String? bankName,
     required int amount,
     String? groupId,
     required String userId,
@@ -1659,6 +1667,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       'order_id': order.id,
       'kind': 'PAYMENT',
       'method': method,
+      'bank_name': method == 'BANK' ? bankName : null,
       'amount_minor_units': amount,
       'items_part_minor_units': alloc.itemsPart,
       'workers_part_minor_units': alloc.workersPart,
@@ -1680,6 +1689,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String orderId,
     Map<String, int>? quantitiesMilliunits,
     String? refundMethod,
+    String? bankName,
     required String userId,
   }) async {
     await _db.transaction((txn) async {
@@ -1773,7 +1783,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         }
         if (refundMethod != 'REST') {
           if (refundMethod != 'CASH' && refundMethod != 'BANK') throw Exception('Choose how to give the money back.');
-          await _writeRefund(txn, order: after, method: refundMethod,
+          await _writeRefund(txn, order: after, method: refundMethod, bankName: bankName,
               itemsPart: value < paid ? value : paid, workersPart: 0, userId: userId);
         }
       }

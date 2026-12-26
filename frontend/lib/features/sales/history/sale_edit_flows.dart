@@ -3,6 +3,7 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
 import '../../../core/feedback/feedback.dart';
+import '../../../core/payments/bank_picker.dart';
 import '../../../core/theme/app_design.dart';
 import '../../../core/theme/ui_kit/ui_kit.dart';
 import '../void_refund_flow.dart';
@@ -136,6 +137,12 @@ Future<bool> showEditPaymentsDialog(
   final bank = TextEditingController(
     text: MoneyUtils.minorUnitsToString(start.bank),
   );
+  final bankChoice = BankChoice(
+    name: sale.payments
+        .where((p) => p.method == 'BANK')
+        .firstOrNull
+        ?.bankName,
+  );
   final saved = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
@@ -154,6 +161,8 @@ Future<bool> showEditPaymentsDialog(
           problem = 'Cash + bank can not be more than the sale total.';
         } else if (loan > 0 && noLoan) {
           problem = 'Pick a saved customer to leave money on loan.';
+        } else if (b > 0 && bankChoice.missing) {
+          problem = 'Choose which bank the money went into.';
         }
         return KitDialog(
           title: 'Edit payments',
@@ -176,6 +185,13 @@ Future<bool> showEditPaymentsDialog(
               numeric: true,
               onChanged: (_) => setLocal(() {}),
             ),
+            if (b > 0) ...[
+              const SizedBox(height: 10),
+              BankPicker(
+                choice: bankChoice,
+                onChanged: () => setLocal(() {}),
+              ),
+            ],
             const SizedBox(height: 8),
             SummaryRow(
               'On loan',
@@ -227,6 +243,7 @@ Future<bool> showEditPaymentsDialog(
                                 cash: c,
                                 bank: b,
                                 loan: loan,
+                                bankName: bankChoice.name,
                               ),
                               kind: kind,
                             ),

@@ -134,7 +134,7 @@ return `warning` naming the existing customer number and name.
 | `record_pickup` | POST | PICKUPS | Append PICKUP rows for collected quantities (free waiting, net of at-warehouse) |
 | `send_pickup_to_warehouse` | POST | PICKUPS | Create a PENDING warehouse picklist for free waiting quantity at a chosen warehouse store |
 | `pickup_history` | POST | PICKUPS | Append-only PICKUP/CANCEL history for one sale |
-| `cancel_pickup_remainder` | POST | OWNER_ONLY | Cancel waiting quantity: stock back, refund/credit returned |
+| `cancel_pickup_remainder` | POST | PICKUPS | Cancel waiting quantity: stock back, refund/credit returned |
 | `swap_collect_later` | POST | OWNER_ONLY | Cancel + replacement collect-later sale in one transaction |
 
 All pickup actions are thin wrappers over `SECURITY DEFINER` functions
@@ -163,7 +163,7 @@ check runs inside the RPC as well as at the gateway.
 | `unrelease_bulk_order`, `untake_bulk_order_line` | POST | OWNER_ONLY | Undo release or return goods |
 | `take_bulk_order_line` | POST | bulk_orders_take | Record goods handed over |
 | `bulk_order_leave_for_pickup` | POST | bulk_orders or bulk_orders_take | Send untaken goods to ቀሪ እቃ |
-| `archive_bulk_order` | POST | bulk_orders | Save a finished, fully paid faktur to history |
+| `archive_bulk_order` | POST | bulk_orders | Save a finished faktur to history, paid or not |
 | `set_bulk_order_rest_moved` | POST | OWNER_ONLY | Mark or undo the rest moved to a new faktur |
 | `faktur_pay` | POST | OWNER_ONLY | Pay one faktur by cash or bank |
 | `cancel_bulk_order_lines` | POST | bulk_orders or pickups for ቀሪ እቃ goods, otherwise OWNER_ONLY | Cancel untaken quantities and refund in the same transaction |
@@ -179,11 +179,18 @@ payment amounts. Archived orders allow only handover and cancellation of their
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
-| `get_shop_profile` | POST | any signed-in user (empty feature list) | Read the optional printed shop header (name, phone, address, TIN, footer note, logo) |
+| `get_shop_profile` | POST | any signed-in user (empty feature list) | Read the optional printed shop header (name, phone, address, TIN, footer note, logo) and `banks` |
 | `save_shop_profile` | POST | OWNER_ONLY | Save the shop header; non-owner sync pushes are rejected (`OWNER_AUTH_REQUIRED`) |
 
 Backed by `pos_get_shop_profile` / `pos_save_shop_profile` and the
 `shop_profile` branch of `pos_sync_apply_inventory_base`.
+
+`banks` is the owner's bank list, one name on each line. Every body that moves
+bank money takes an optional `bank_name` (60 letters at most, kept only on the
+bank part): the `BANK` payments of `insert_sale`, `payments` of `edit_sale`
+(without it the sale keeps the one it had), `faktur_pay`, `save_bulk_order`,
+`cancel_bulk_order_lines`, `cancel_pickup_remainder` and `pay_salesman_sale`.
+It is a copy of the name, so removing a bank changes no payment.
 
 ## Register Module
 
@@ -366,7 +373,7 @@ milliunits. Errors use the normal `{ ok: false, error }` envelope.
 | `salesman_to_give` | a warehouse tick | released sales that are not given yet, without prices |
 | `create_salesman_sale` | `salesman` tick | the new sale's id |
 | `give_salesman_sale` | a warehouse tick | |
-| `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `release_salesman_sale`, `pay_salesman_sale`, `cancel_salesman_sale`, `archive_salesman_sale` | owner only | |
+| `save_salesman_item`, `adjust_salesman_item`, `edit_salesman_sale`, `release_salesman_sale`, `pay_salesman_sale`, `cancel_salesman_sale` | owner only | A sale is in history by itself once it is given and paid |
 
 The exact fields are in `CloudSalesmanRepository`
 (`backend/dart/pos_cloud_engine`) and `pos_salesman_write`.

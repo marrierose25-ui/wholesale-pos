@@ -43,11 +43,11 @@ abstract interface class SalesmanRepository {
   Future<void> release(String saleId, {required String userId});
   Future<void> give(String saleId, {required String userId});
   Future<void> cancel(String saleId, {required String userId});
-  Future<void> archive(String saleId, {required String userId});
   Future<void> pay(
     String saleId, {
     required int cashMinor,
     required int bankMinor,
+    String? bankName,
     required String userId,
   });
 }

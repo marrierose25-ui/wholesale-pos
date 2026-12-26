@@ -61,6 +61,7 @@ CREATE TABLE shop_profile (
   tin TEXT,
   footer_note TEXT,
   logo_base64 TEXT,
+  banks TEXT,
   updated_at TEXT NOT NULL,
   updated_by TEXT
 )
@@ -342,6 +343,7 @@ CREATE TABLE sale_payments (
   sale_id TEXT NOT NULL,
   method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK', 'LOAN')),
   amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0),
+  bank_name TEXT,
   created_at TEXT NOT NULL,
   FOREIGN KEY(sale_id) REFERENCES sales(id) ON DELETE CASCADE
 )
@@ -399,6 +401,7 @@ CREATE TABLE sale_pickups (
   refund_minor_units INTEGER NOT NULL DEFAULT 0
     CHECK (refund_minor_units >= 0),
   refund_method TEXT CHECK (refund_method IN ('CASH', 'BANK', 'LOAN')),
+  bank_name TEXT,
   shift_id TEXT,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
@@ -916,6 +919,7 @@ CREATE TABLE bulk_order_payments (
   kind TEXT NOT NULL CHECK (kind IN ('PAYMENT', 'REFUND')),
   method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK')),
   amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0),
+  bank_name TEXT,
   items_part_minor_units INTEGER NOT NULL
     CHECK (items_part_minor_units >= 0),
   workers_part_minor_units INTEGER NOT NULL
@@ -1075,8 +1079,6 @@ CREATE TABLE salesman_sales (
   given_by TEXT,
   cancelled_at TEXT,
   cancelled_by TEXT,
-  archived_at TEXT,
-  archived_by TEXT,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -1089,6 +1091,7 @@ CREATE TABLE salesman_payments (
   sale_id TEXT NOT NULL REFERENCES salesman_sales(id),
   method TEXT NOT NULL CHECK (method IN ('CASH', 'BANK')),
   amount_minor_units INTEGER NOT NULL CHECK (amount_minor_units > 0),
+  bank_name TEXT,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL
 )

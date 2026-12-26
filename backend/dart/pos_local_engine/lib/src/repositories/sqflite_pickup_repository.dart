@@ -339,7 +339,8 @@ class SqflitePickupRepository implements PickupRepository {
     final rows = await _db.rawQuery(
       '''
       SELECT sp.id, sp.sale_item_id, sp.kind, sp.quantity_milliunits,
-             sp.refund_minor_units, sp.refund_method, sp.created_by,
+             sp.refund_minor_units, sp.refund_method, sp.bank_name,
+             sp.created_by,
              u.username AS actor_name, sp.created_at, sp.note
       FROM sale_pickups sp
       LEFT JOIN users u ON u.id = sp.created_by
@@ -357,6 +358,7 @@ class SqflitePickupRepository implements PickupRepository {
           quantityMilliunits: _int(row['quantity_milliunits']),
           refundMinorUnits: _int(row['refund_minor_units']),
           refundMethod: row['refund_method'] as String?,
+          bankName: row['bank_name'] as String?,
           createdBy: row['created_by'] as String,
           actorName: row['actor_name'] as String?,
           createdAt: DateTime.parse(row['created_at'] as String),
@@ -501,6 +503,7 @@ class SqflitePickupRepository implements PickupRepository {
     required String saleId,
     required Map<String, int> cancelMilliunits,
     required String refundMethod,
+    String? bankName,
     required String userId,
     String? note,
   }) async {
@@ -663,6 +666,7 @@ class SqflitePickupRepository implements PickupRepository {
         quantityMilliunits: qty,
         refundMinorUnits: refund,
         refundMethod: refundMethod,
+        bankName: refundMethod == 'BANK' ? bankName : null,
         shiftId: refundShiftId,
         createdBy: userId,
         createdAt: now,
@@ -733,6 +737,7 @@ class SqflitePickupRepository implements PickupRepository {
     required String saleId,
     required Map<String, int> cancelMilliunits,
     required String refundMethod,
+    String? bankName,
     required String userId,
   }) =>
       _db.transaction((txn) => _cancelInTransaction(
@@ -740,6 +745,7 @@ class SqflitePickupRepository implements PickupRepository {
         saleId: saleId,
         cancelMilliunits: cancelMilliunits,
         refundMethod: refundMethod,
+        bankName: bankName,
         userId: userId,
       ));
 

@@ -112,6 +112,7 @@ class PickupHistoryRow {
   final int quantityMilliunits;
   final int refundMinorUnits;
   final String? refundMethod;
+  final String? bankName;
   final String createdBy;
 
   /// Display name of [createdBy] when the directory knows it.
@@ -126,6 +127,7 @@ class PickupHistoryRow {
     required this.quantityMilliunits,
     required this.refundMinorUnits,
     this.refundMethod,
+    this.bankName,
     required this.createdBy,
     this.actorName,
     required this.createdAt,
@@ -172,6 +174,7 @@ abstract class PickupRepository {
     required String saleId,
     required Map<String, int> cancelMilliunits,
     required String refundMethod,
+    String? bankName,
     required String userId,
   });
 

@@ -355,6 +355,37 @@ void main() {
       expect(colors, contains(AppDesign.amountAmber));
     });
 
+    testWidgets('Others holds the items without a category', (tester) async {
+      Product named(String id, String? category) => Product(
+        id: id,
+        name: id,
+        code: id,
+        unit: 'Kg',
+        category: category,
+        sellingPriceMinorUnits: 100,
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+      );
+      final repo = FakeInventoryRepository()
+        ..stores.add(_store('s1', 'Main'))
+        ..items.addAll([
+          for (final p in [
+            named('Berbere', 'Spice'),
+            named('Rope', null),
+            named('Nails', '  '),
+          ])
+            InventoryItem(product: p, stocks: const []),
+        ]);
+      await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
+      await tester.pumpAndSettle();
+      expect(find.text('Berbere'), findsOneWidget);
+      await tester.tap(find.text('Others').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Berbere'), findsNothing);
+      expect(find.text('Rope'), findsOneWidget);
+      expect(find.text('Nails'), findsOneWidget);
+    });
+
     testWidgets('a refresh keeps the list on the screen while it reads', (
       tester,
     ) async {
@@ -439,7 +470,7 @@ void main() {
         ..add(item);
       await tester.pumpWidget(_wrap(InventoryScreen(repository: repo)));
       await tester.pumpAndSettle();
-      expect(find.text('1'), findsOneWidget);
+      expect(find.text('1'), findsNWidgets(2)); // row number, and Others 1
       expect(find.text('200 Kg'), findsOneWidget);
       expect(find.text('SKU-000123 · Others'), findsOneWidget);
       expect(tester.takeException(), isNull);

@@ -4,6 +4,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart'
     show CloudInventoryConflictException;
 import 'package:pos_core/pos_core.dart';
+import 'package:wholesale_pos_app/core/payments/bank_picker.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 
@@ -938,7 +939,8 @@ void main() {
       await tester.tap(next);
       await pumpFrames(tester, 8);
 
-      expect(find.byKey(const Key('pos_cash')), findsNothing);
+      expect(find.text('Paid on top (optional)'), findsOneWidget);
+      expect(find.text('On loan'), findsNothing);
       expect(find.byKey(const Key('pos_collect_later')), findsNothing);
       expect(find.text('Normal price'), findsOneWidget);
       expect(find.text('To pay'), findsOneWidget);
@@ -967,6 +969,78 @@ void main() {
     expect(sale.collectLater, isFalse);
     expect(sale.items.single.unitPriceSnapshotMinorUnits, 0);
     expect(sale.items.single.notes, 'home');
+  });
+
+  testWidgets('Home/Giveaway may pay something on top, into a bank', (
+    tester,
+  ) async {
+    bankListLoader = () async => ['CBE', 'Awash'];
+    addTearDown(() => bankListLoader = null);
+    final sales = _FakeSales();
+    final sugar = product('p-1', 'Sugar');
+    final inventory = FakePosInventoryRepository()
+      ..stores = [store('s-1', 'Main')]
+      ..results['s-1'] = [match(sugar, storeId: 's-1', storeName: 'Main')];
+    final credit = FakeCreditRepository();
+    for (final (id, name) in [
+      ('walk-in', 'Berari'),
+      ('giveaway', 'Home/Giveaway'),
+    ]) {
+      await credit.saveCustomer(
+        PosCustomer(id: id, name: name, createdAt: now, updatedAt: now),
+      );
+    }
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        host(sales: sales, inventory: inventory, credit: credit),
+      );
+      await openSaleForm(tester);
+      await pickStore(tester, 'Main');
+      await pickProduct(tester, 'Sugar');
+      await enterQuantity(tester, '2');
+      await pickCustomer(tester, 'Home/Giveaway');
+      final next = find.widgetWithText(BusyButton, 'Next: payment').last;
+      await tester.ensureVisible(next);
+      await pumpFrames(tester, 3);
+      await tester.tap(next);
+      await pumpFrames(tester, 8);
+
+      await tester.enterText(find.byKey(const Key('pos_cash')), '50');
+      await tester.enterText(find.byKey(const Key('pos_bank')), '30');
+      await pumpFrames(tester, 5);
+      final done = find.widgetWithText(BusyButton, 'Complete sale').last;
+      await enterReason(tester, 'home');
+      await tester.ensureVisible(done);
+      await pumpFrames(tester, 3);
+      await tester.tap(done);
+      await pumpFrames(tester, 5);
+      expect(sales.saved, isEmpty);
+      expect(
+        find.text('Choose which bank the money went into.'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.byKey(const Key('bank_picker')));
+      await tester.tap(find.byKey(const Key('bank_picker')));
+      await pumpFrames(tester, 8);
+      await tester.tap(find.text('CBE').last);
+      await pumpFrames(tester, 8);
+      await tester.ensureVisible(done);
+      await pumpFrames(tester, 3);
+      await tester.tap(done);
+      await pumpFrames(tester, 25);
+    });
+    final sale = sales.saved.single;
+    expect(sale.customerId, 'giveaway');
+    expect(sale.totalMinorUnits, 8000);
+    expect(sale.paymentMethod, 'MIXED');
+    expect(
+      [for (final p in sale.payments) (p.method, p.amountMinorUnits, p.bankName)],
+      [('CASH', 5000, null), ('BANK', 3000, 'CBE')],
+    );
+    final line = sale.items.single;
+    expect(line.lineTotalMinorUnits, 8000);
+    expect(line.unitPriceSnapshotMinorUnits, 4000);
+    expect(line.notes, 'home');
   });
 
   testWidgets('leaving Home/Giveaway empties the money boxes', (

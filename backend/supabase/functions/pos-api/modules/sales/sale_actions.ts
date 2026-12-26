@@ -35,6 +35,7 @@ export async function editSale(db: any, ctx: Ctx, body: any) {
     {
       method: "BANK",
       amount_minor_units: Number(body?.payments?.bank ?? 0),
+      bank_name: body?.payments?.bank_name ?? null,
     },
     {
       method: "LOAN",
@@ -95,22 +96,10 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
   // the API only checks the envelope shape, as it does for payments.
   const collectLater = sale.collect_later === true || sale.collect_later === 1;
   if (sale.customer_id === "giveaway") {
-    if (
-      collectLater || Number(sale.total_minor_units ?? 0) !== 0 ||
-      Number(sale.amount_paid_minor_units ?? 0) !== 0 ||
-      (payments?.length ?? 0) > 0 ||
-      items.some((i: any) =>
-        Number(
-          i.unit_price_minor_units ??
-            i.unit_price_snapshot_minor_units ?? 0,
-        ) !== 0
-      ) ||
-      !str(items[0]?.notes).trim()
-    ) {
+    if (collectLater || !str(items[0]?.notes).trim()) {
       return json({
         ok: false,
-        error:
-          "Home/Giveaway needs zero prices, no payment or ቀሪ እቃ, and a reason.",
+        error: "Home/Giveaway needs a reason, and no loan or ቀሪ እቃ.",
       }, 400);
     }
   } else if (

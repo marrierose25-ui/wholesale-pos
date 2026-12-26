@@ -120,13 +120,10 @@ void main() {
     b = await book();
     expect(b.customers, hasLength(1));
     expect(b.sale(second).remaining, br(30000));
-    await expectLater(
-      repo.archive(second, userId: 'owner'),
-      says('not fully paid'),
-    );
+    expect(b.sale(second).isHistory, isFalse);
     await expectLater(pay(second, bank: 30001), says('Only 30,000 Br'));
     await pay(second, bank: 30000);
-    await repo.archive(second, userId: 'owner');
+    expect((await book()).sale(second).isDone, isTrue);
 
     final sosi2 = await load('sosi', 920, 1050);
     b = await book();
@@ -245,7 +242,6 @@ void main() {
     for (final refused in [
       () => repo.release(sale, userId: 'seller'),
       () => repo.cancel(sale, userId: 'seller'),
-      () => repo.archive(sale, userId: 'seller'),
       () => repo.pay(sale, cashMinor: 1, bankMinor: 0, userId: 'seller'),
       () => sell(sosi, 10, 1000, edit: sale),
       () => repo.adjustItem(

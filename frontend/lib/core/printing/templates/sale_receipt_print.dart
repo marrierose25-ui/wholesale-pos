@@ -60,6 +60,9 @@ class SaleReceiptModel {
   final int changeMinorUnits;
   final Map<String, String> tenders;
 
+  /// The bank the bank part went into.
+  final String? bankName;
+
   /// R3 print: "Edited {date}" under the number for an edited sale.
   final DateTime? editedAt;
 
@@ -68,6 +71,9 @@ class SaleReceiptModel {
 
   /// True for Home/Giveaway free sales.
   final bool isGiveaway;
+
+  /// Home/Giveaway goods the person still paid something for.
+  final bool isPaidGiveaway;
 
   /// Optional reason for Home/Giveaway sales.
   final String? freeReason;
@@ -82,9 +88,11 @@ class SaleReceiptModel {
     required this.change,
     this.changeMinorUnits = 0,
     required this.tenders,
+    this.bankName,
     this.editedAt,
     this.collectLater = const [],
     this.isGiveaway = false,
+    this.isPaidGiveaway = false,
     this.freeReason,
   });
 
@@ -104,6 +112,7 @@ class SaleReceiptModel {
         ),
     ];
     final tenders = <String, String>{};
+    String? bankName;
     if (sale.payments.isNotEmpty) {
       final sums = <String, int>{};
       for (final payment in sale.payments) {
@@ -113,6 +122,10 @@ class SaleReceiptModel {
       tenders.addAll(
         sums.map((k, v) => MapEntry(k, MoneyUtils.formatBr(v))),
       );
+      bankName = sale.payments
+          .where((p) => p.method == 'BANK')
+          .firstOrNull
+          ?.bankName;
     } else if (sale.paymentMethod != 'MIXED') {
       tenders[sale.paymentMethod] = MoneyUtils.formatBr(sale.totalMinorUnits);
     }
@@ -131,9 +144,11 @@ class SaleReceiptModel {
       change: MoneyUtils.formatBr(sale.changeMinorUnits),
       changeMinorUnits: sale.changeMinorUnits,
       tenders: tenders,
+      bankName: bankName,
       editedAt: editedAt ?? sale.editedAt,
       collectLater: collectLater,
       isGiveaway: isGiveaway,
+      isPaidGiveaway: isGiveaway && sale.totalMinorUnits > 0,
       freeReason: (freeReason ?? '').isEmpty ? null : freeReason,
     );
   }
@@ -147,11 +162,16 @@ Future<pw.Document> buildSaleReceiptPrint({
   final customer = (model.customerName ?? '').trim();
   final totals = <MapEntry<String, String>>[
     MapEntry('Total (Br)', model.total),
-    if (!model.isGiveaway) ...[
+    if (!model.isGiveaway || model.isPaidGiveaway) ...[
       if (model.tenders.containsKey('CASH'))
         MapEntry('Paid in cash', model.tenders['CASH']!),
       if (model.tenders.containsKey('BANK'))
-        MapEntry('Paid by bank', model.tenders['BANK']!),
+        MapEntry(
+          model.bankName == null
+              ? 'Paid by bank'
+              : 'Paid by bank (${model.bankName})',
+          model.tenders['BANK']!,
+        ),
       if (model.tenders.containsKey('LOAN'))
         MapEntry('Loan', model.tenders['LOAN']!),
       if (model.changeMinorUnits > 0)
@@ -167,7 +187,10 @@ Future<pw.Document> buildSaleReceiptPrint({
       if (model.editedAt != null)
         MapEntry('Edited', formatPrintDateTime(model.editedAt!)),
       if (model.isGiveaway && (model.freeReason ?? '').isNotEmpty)
-        MapEntry('Free', model.freeReason!),
+        MapEntry(
+          model.isPaidGiveaway ? 'Reason' : 'Free',
+          model.freeReason!,
+        ),
     ],
     parties: [
       PrintParty(

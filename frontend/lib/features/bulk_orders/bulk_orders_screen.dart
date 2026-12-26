@@ -6,13 +6,13 @@ import 'package:pos_core/pos_core.dart';
 import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/history/history.dart';
+import '../../core/payments/bank_picker.dart';
 import '../../core/pickers/customer_type_ahead.dart';
 import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
-import '../pickups/pickups_screen.dart' show FakturPickupDetail;
 import 'bulk_order_editor_screen.dart';
 
 /// The one name of a faktur's step, for the customer page and the history.
@@ -1273,21 +1273,6 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
       if (mounted) setState(() { loading = false; error = friendlyError(e); });
     }
   }
-  Future<void> _openLater(BulkOrder order) async {
-    String store = '—';
-    try {
-      final stores = await widget.posInventory?.getSellableStores();
-      store = stores?.where((s) => s.id == order.storeId).firstOrNull?.name ?? store;
-    } catch (_) {}
-    if (!mounted) return;
-    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => FakturPickupDetail(
-      order: order, repository: widget.repository, currentUser: widget.currentUser,
-      city: widget.cityName, phone: widget.customer.phone ?? '', store: store,
-      onChanged: widget.onChanged,
-    )));
-    if (mounted) await _load();
-  }
-
   Future<void> _open([BulkOrder? order]) async {
     await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => BulkOrderEditorScreen(
       repository: widget.repository, currentUser: widget.currentUser,
@@ -1300,11 +1285,6 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
   @override
   Widget build(BuildContext context) {
     final open = orders.where((o) => !o.isCancelled && o.archivedAt == null).toList();
-    final later = [
-      for (final o in orders)
-        for (final l in o.lines)
-          if (!l.isDeleted && BulkOrderMath.leftForPickup(l, o.takes) > 0) (o, l),
-    ];
     final phone = MediaQuery.sizeOf(context).width < 600;
     final number = widget.customer.numberLabel;
     final fakturs = [
@@ -1325,7 +1305,6 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
       for (final o in open)
         Padding(padding: const EdgeInsets.only(bottom: 12), child: _card(o)),
     ];
-    final rest = later.isEmpty ? null : _restCard(later);
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
@@ -1360,30 +1339,9 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
           ? Center(child: Text(error!))
           : RefreshIndicator(
               onRefresh: () => refreshNow(context, _load),
-              child: LayoutBuilder(
-                builder: (context, box) => ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: box.maxWidth < 800
-                      ? [...fakturs, ?rest]
-                      : [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: fakturs,
-                                ),
-                              ),
-                              if (rest != null) ...[
-                                const SizedBox(width: 14),
-                                SizedBox(width: 330, child: rest),
-                              ],
-                            ],
-                          ),
-                        ],
-                ),
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: fakturs,
               ),
             ),
     );
@@ -1474,52 +1432,6 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
       ),
     );
   }
-
-  Widget _restCard(List<(BulkOrder, BulkOrderLine)> later) => KitCard(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const KitCardTitle('ቀሪ እቃ'),
-        const SizedBox(height: 8),
-        for (final (order, line) in later)
-          InkWell(
-            onTap: () => once(this, () => _openLater(order)),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      line.productNameSnapshot,
-                      style: TextStyle(
-                        color: AppDesign.textMuted,
-                        fontSize: 14,
-                        fontFamily: AppDesign.fontBody,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    [
-                      MoneyUtils.milliunitsToString(
-                        BulkOrderMath.leftForPickup(line, order.takes),
-                      ),
-                      ?line.unitLabel,
-                    ].join(' '),
-                    style: TextStyle(
-                      color: AppDesign.amountAmber,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: AppDesign.fontBody,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
-    ),
-  );
 }
 
 class _ArchivedFakturSource implements HistorySource {
@@ -1532,7 +1444,7 @@ class _ArchivedFakturSource implements HistorySource {
   _ArchivedFakturSource(this.repository, this.user, this.credit, this.inventory,
       [this.customerId, this.customerIds]);
   @override
-  List<HistoryFilter> get filters => const [];
+  List<HistoryFilter> get filters => const [HistoryFilter('rest', 'ቀሪ እቃ')];
   @override
   Future<List<HistoryEntry>> load(DateRange range) async => [
     for (final o in await repository.list())
@@ -1569,7 +1481,7 @@ Future<bool?> showFakturPayDialog({
 }) async {
   final cash = TextEditingController();
   final bank = TextEditingController();
-  var full = true;
+  final bankChoice = BankChoice();
   final done = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
@@ -1584,14 +1496,12 @@ Future<bool?> showFakturPayDialog({
         String? problem;
         if (c < 0 || b < 0) {
           problem = 'Enter amounts like 1500 or 1500.50.';
-        } else if (full && paying != due) {
-          problem = 'Cash + bank must equal ${formatMoney(due)}.';
-        } else if (!full && paying <= 0) {
+        } else if (paying <= 0) {
           problem = 'Enter the cash or bank amount received.';
-        } else if (!full && paying > due) {
+        } else if (paying > due) {
           problem = 'Cash + bank can not be more than ${formatMoney(due)}.';
-        } else if (!full && paying == due) {
-          problem = 'Cash + bank must be less than ${formatMoney(due)}.';
+        } else if (b > 0 && bankChoice.missing) {
+          problem = 'Choose which bank the money went into.';
         }
         return KitDialog(
           title: title,
@@ -1603,12 +1513,6 @@ Future<bool?> showFakturPayDialog({
               bold: true,
             ),
             const SizedBox(height: 8),
-            AppSegmented(
-              tabs: const ['Full', 'Partial'],
-              selectedIndex: full ? 0 : 1,
-              onSelect: (i) => setLocal(() => full = i == 0),
-            ),
-            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
@@ -1666,18 +1570,24 @@ Future<bool?> showFakturPayDialog({
                 ),
               ],
             ),
+            if (b > 0) ...[
+              const SizedBox(height: 4),
+              BankPicker(
+                choice: bankChoice,
+                onChanged: () => setLocal(() {}),
+              ),
+            ],
             const SizedBox(height: 8),
             SummaryRow(
               'Paying now',
               paying < 0 ? '—' : formatMoney(paying),
               bold: true,
             ),
-            if (!full)
-              SummaryRow(
-                'Left after this',
-                due - paying < 0 ? '—' : formatMoney(due - paying),
-                tone: SummaryTone.amber,
-              ),
+            SummaryRow(
+              'Left after this',
+              paying < 0 || due < paying ? '—' : formatMoney(due - paying),
+              tone: SummaryTone.amber,
+            ),
             if (problem != null) ...[
               const SizedBox(height: 6),
               Text(
@@ -1710,7 +1620,8 @@ Future<bool?> showFakturPayDialog({
                             orderId: orderId,
                             cashMinor: c,
                             bankMinor: b,
-                            full: full,
+                            bankName: bankChoice.name,
+                            full: paying == due,
                             userId: currentUser.id,
                           );
                           return true;
@@ -1736,6 +1647,36 @@ Future<bool?> showFakturPayDialog({
 /// Owner price list for one bulk-order customer.
 /// History entry builder for bulk orders (shared with the customer page).
 class BulkOrderHistorySource {
+  /// What of [line] went to ቀሪ እቃ, and what became of it.
+  static List<HistoryLine> _restLines(
+    BulkOrderLine line,
+    List<BulkOrderTake> takes,
+  ) {
+    final sent = takes.where((t) => t.isLater && t.lineId == line.id);
+    if (sent.isEmpty) return const [];
+    final waiting = BulkOrderMath.leftForPickup(line, takes);
+    final sentAt = sent.first.createdAt;
+    final given = [
+      for (final t in takes)
+        if (t.lineId == line.id && !t.isLater && !t.createdAt.isBefore(sentAt))
+          t.isTake ? t.quantityMilliunits : -t.quantityMilliunits,
+    ].fold(0, (sum, q) => sum + q);
+    final refunded = sent.first.quantityMilliunits - given - waiting;
+    HistoryLine row(int qty, StatusChipData status) => HistoryLine(
+      label: line.productNameSnapshot,
+      qtyText: '${MoneyUtils.milliunitsToString(qty)} ${line.unitLabel ?? ''}'
+          .trim(),
+      status: status,
+    );
+    return [
+      if (waiting > 0)
+        row(waiting, const StatusChipData('Waiting', tone: StatusTone.amber)),
+      if (given > 0)
+        row(given, const StatusChipData('Given', tone: StatusTone.green)),
+      if (refunded > 0) row(refunded, const StatusChipData('Refunded')),
+    ];
+  }
+
   static HistoryEntry entryFor(
     BulkOrder o,
     PosCustomer? customer, {
@@ -1755,12 +1696,14 @@ class BulkOrderHistorySource {
         )
         .length;
     final step = o.step;
+    final rest = [for (final l in live) ..._restLines(l, o.takes)];
     final balance = remaining?[o.id] ?? o.balance;
     final keys = <String>{
       if (o.isOpen && balance > 0) 'to_pay',
       if (step == BulkOrderStep.released) 'taking',
       if (step == BulkOrderStep.finished) 'finished',
       if (step == BulkOrderStep.cancelled) 'cancelled',
+      if (rest.isNotEmpty) 'rest',
     };
     final paidSoFar = o.totals.paid;
     final moneyChip = balance == 0
@@ -1812,6 +1755,7 @@ class BulkOrderHistorySource {
             amountMinor: BulkOrderMath.lineItemsTotal(l),
           ),
       ],
+      restLines: rest,
       chips: chips,
       totalMinor: totals.ownTotal,
       totalTone: o.isCancelled

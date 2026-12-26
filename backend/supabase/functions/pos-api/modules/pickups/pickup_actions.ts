@@ -313,6 +313,7 @@ export async function cancelPickupRemainder(db: any, ctx: Ctx, body: any) {
     p_lines: rows,
     p_refund_method: method,
     p_note: str(body?.note) || null,
+    p_refund_bank: str(body?.bank_name) || null,
   });
   if (error) return rpcFailure(error.message);
   const res = rpcJson(data);
@@ -326,7 +327,7 @@ export async function pickupHistory(db: any, ctx: Ctx, body: any) {
   // stays — the same rows pos_record/cancel wrote in their transactions.
   const { data, error } = await db.from("sale_pickups")
     .select(
-      "id, sale_item_id, kind, quantity_milliunits, refund_minor_units, refund_method, created_by, created_at, note",
+      "id, sale_item_id, kind, quantity_milliunits, refund_minor_units, refund_method, bank_name, created_by, created_at, note",
     )
     .eq("customer_id", ctx.customerId).eq("sale_id", saleId)
     .order("created_at", { ascending: true });

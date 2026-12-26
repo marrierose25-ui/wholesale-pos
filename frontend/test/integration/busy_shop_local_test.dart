@@ -368,7 +368,6 @@ class _BusyShop {
     'salesman give': (3, _loadGive),
     'salesman pay': (3, _loadPay),
     'salesman cancel': (1, _loadCancel),
-    'salesman archive': (1, _loadArchive),
     'cash in or out': (4, _cash),
     'ask cash void': (2, _askCashVoid),
     'decide cash void': (2, _decideCashVoid),
@@ -474,6 +473,32 @@ class _BusyShop {
       );
     }
     if (items.isEmpty) return null;
+    // Free goods, and sometimes something is paid on top of them.
+    if (customer == 'giveaway' && chance(50)) {
+      final shares = GiveawayMath.spread(this.money(4000), [
+        for (final i in items)
+          (
+            quantityMilliunits: i.billingQuantityMilliunits!,
+            normalMinor: chance(80) ? 1 + n(900000) : 0,
+          ),
+      ]);
+      for (final (i, s) in shares.indexed) {
+        items[i] = SaleItem(
+          id: items[i].id,
+          saleId: id,
+          productId: items[i].productId,
+          stockStoreId: items[i].stockStoreId,
+          productNameSnapshot: items[i].productNameSnapshot,
+          unitPriceSnapshotMinorUnits: s.unitPrice,
+          quantityText: items[i].quantityText,
+          billingQuantityMilliunits: items[i].billingQuantityMilliunits,
+          unitFactorMilliunits: items[i].unitFactorMilliunits,
+          lineDiscountMinorUnits: s.discount,
+          lineTotalMinorUnits: s.total,
+          notes: items[i].notes,
+        );
+      }
+    }
     final total = items.fold(0, (a, i) => a + i.lineTotalMinorUnits);
     final loanOk = customer != 'walk-in' && customer != 'giveaway';
     var cash = any([total, total, 0, n(total + 1)])!;
@@ -493,12 +518,11 @@ class _BusyShop {
             saleId: id,
             method: method,
             amountMinorUnits: sum,
+            bankName: method == 'BANK' ? _bank() : null,
             createdAt: now,
           ),
     ];
-    final method = customer == 'giveaway'
-        ? 'CASH'
-        : payments.isEmpty
+    final method = payments.isEmpty
         ? 'CASH'
         : payments.length > 1
         ? 'MIXED'
@@ -550,6 +574,9 @@ class _BusyShop {
     }
     return lines;
   }
+
+  /// The bank the money went into, as the payment windows ask.
+  String? _bank() => any<String?>([null, 'CBE', 'Awash', 'አቢሲንያ']);
 
   SalePaymentSplit _split(Sale s) {
     int by(String m) => s.payments
@@ -702,7 +729,12 @@ class _BusyShop {
       t,
       sale,
       lines,
-      SalePaymentSplit(cash: cash, bank: bank, loan: total - cash - bank),
+      SalePaymentSplit(
+        cash: cash,
+        bank: bank,
+        loan: total - cash - bank,
+        bankName: _bank(),
+      ),
       'PAYMENTS',
     );
   }
@@ -794,6 +826,7 @@ class _BusyShop {
       saleId: o.saleId,
       cancelMilliunits: what,
       refundMethod: method,
+      bankName: method == 'BANK' ? _bank() : null,
       userId: t.user,
     );
     return '${o.saleId} $what $method';
@@ -997,6 +1030,7 @@ class _BusyShop {
         order: order,
         userId: t.user,
         refundMethod: any(['CASH', 'BANK']),
+        bankName: _bank(),
       );
     }
     return '${o.id} ${[for (final l in lines) '${l.productNameSnapshot} ${l.quantityMilliunits} ${l.unitPriceMinorUnits} ${l.isDeleted}']}';
@@ -1012,6 +1046,7 @@ class _BusyShop {
       orderId: o.id,
       cashMinor: cash,
       bankMinor: sum - cash,
+      bankName: _bank(),
       full: full,
       userId: t.user,
     );
@@ -1088,13 +1123,14 @@ class _BusyShop {
       orderId: o.id,
       quantitiesMilliunits: whole ? null : what,
       refundMethod: method,
+      bankName: _bank(),
       userId: t.user,
     );
     try {
       await go(null);
     } catch (e) {
       if (!'$e'.contains('Refund needed')) rethrow;
-      await go(any(['CASH', 'BANK']));
+      await go(any(['CASH', 'BANK', 'REST']));
     }
     return '${o.id} ${whole ? 'all' : what}';
   }
@@ -1253,6 +1289,7 @@ class _BusyShop {
       s.id,
       cashMinor: cash,
       bankMinor: sum - cash,
+      bankName: _bank(),
       userId: t.user,
     );
     return '${s.id} $cash ${sum - cash}';
@@ -1262,13 +1299,6 @@ class _BusyShop {
     final s = await _loadOf(t, (s) => s.canCancel);
     if (s == null) return null;
     await t.app.salesman!.cancel(s.id, userId: t.user);
-    return s.id;
-  }
-
-  Future<Object?> _loadArchive(_Till t) async {
-    final s = await _loadOf(t, (s) => s.canArchive);
-    if (s == null) return null;
-    await t.app.salesman!.archive(s.id, userId: t.user);
     return s.id;
   }
 
@@ -1746,6 +1776,7 @@ class _BusyShop {
       ShopProfile(
         name: 'Megazen ${n(100)}',
         phone: '0912345678',
+        banks: [for (final b in ['CBE', 'Awash', 'አቢሲንያ']) if (chance(70)) b],
         updatedAt: DateTime.now(),
       ),
       userId: t.user,
@@ -1923,7 +1954,7 @@ class _BusyShop {
       'sales': sorted([
         for (final s in await app.sales.getSales(userId: me))
           '${s.id} ${s.status} ${s.totalMinorUnits} '
-              '${sorted([for (final p in s.payments) '${p.method} ${p.amountMinorUnits}'])} '
+              '${sorted([for (final p in s.payments) '${p.method} ${p.amountMinorUnits} ${p.bankName}'])} '
               '${sorted([for (final r in s.refundsByMethodMinorUnits.entries) '${r.key} ${r.value}'])} v${s.editCount} '
               '${sorted([for (final i in s.items) '${i.productNameSnapshot} ${i.billingQuantityMilliunits} ${i.cancelledQuantityMilliunits}'])}',
       ]),
@@ -1949,6 +1980,7 @@ class _BusyShop {
           '${o.id} ${o.numberLabel} ${o.status} ${o.step.name} '
               '${o.grandTotal} ${o.itemsPaid} ${o.workersPaid} ${o.balance} '
               '${o.archivedAt != null} ${o.restMovedAt != null} '
+              '${sorted([for (final p in o.payments) '${p.kind} ${p.method} ${p.amountMinorUnits} ${p.bankName}'])} '
               '${sorted([for (final l in o.lines) '${l.productId} ${l.quantityMilliunits} ${BulkOrderMath.taken(l, o.takes)} ${BulkOrderMath.leftForPickup(l, o.takes)} ${l.cancelledMilliunits} ${l.isDeleted}'])}',
       ]),
       'faktur report':
@@ -1974,7 +2006,8 @@ class _BusyShop {
           }(),
         for (final s in book.sales)
           '${s.id} ${s.quantityMilliunits} ${s.unitPriceMinorUnits} ${s.remaining} '
-              '${s.releasedAt != null} ${s.givenAt != null} ${s.isCancelled} ${s.isHistory}',
+              '${s.releasedAt != null} ${s.givenAt != null} ${s.isCancelled} ${s.isHistory} '
+              '${sorted([for (final p in s.payments) '${p.method} ${p.amountMinorUnits} ${p.bankName}'])}',
         'cash ${book.received('CASH')} bank ${book.received('BANK')}',
       ]),
       'purchases': sorted([
@@ -2036,7 +2069,8 @@ class _BusyShop {
         for (final u in await app.users.getAllUsers())
           '${u.username} ${u.role} ${sorted(u.permissions)} ${u.isActive}',
       ]),
-      'shop': (await app.shopProfile!.get())?.name,
+      'shop': '${(await app.shopProfile!.get())?.toMap()['name']} '
+          '${(await app.shopProfile!.get())?.banks}',
     };
   }
 

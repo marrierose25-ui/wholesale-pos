@@ -63,12 +63,14 @@ class SalesmanPayment {
 
   /// CASH or BANK.
   final String method;
+  final String? bankName;
   final int amountMinorUnits;
   final DateTime createdAt;
 
   const SalesmanPayment({
     required this.saleId,
     required this.method,
+    this.bankName,
     required this.amountMinorUnits,
     required this.createdAt,
   });
@@ -76,6 +78,7 @@ class SalesmanPayment {
   factory SalesmanPayment.fromMap(Map<String, Object?> m) => SalesmanPayment(
     saleId: m['sale_id'] as String,
     method: m['method'] as String,
+    bankName: m['bank_name'] as String?,
     amountMinorUnits: _int(m['amount_minor_units']),
     createdAt: _day(m['created_at']),
   );
@@ -118,7 +121,6 @@ class SalesmanSale {
   final DateTime? releasedAt;
   final DateTime? givenAt;
   final DateTime? cancelledAt;
-  final DateTime? archivedAt;
   final List<SalesmanPayment> payments;
 
   const SalesmanSale({
@@ -136,7 +138,6 @@ class SalesmanSale {
     this.releasedAt,
     this.givenAt,
     this.cancelledAt,
-    this.archivedAt,
     this.payments = const [],
   });
 
@@ -160,7 +161,6 @@ class SalesmanSale {
     releasedAt: _date(m['released_at']),
     givenAt: _date(m['given_at']),
     cancelledAt: _date(m['cancelled_at']),
-    archivedAt: _date(m['archived_at']),
     payments: payments,
   );
 
@@ -173,18 +173,19 @@ class SalesmanSale {
   );
   int get paid => payments.fold(0, (sum, p) => sum + p.amountMinorUnits);
   int get remaining => total - paid;
+  int get stillOwed => remaining > 0 ? remaining : 0;
   bool get isPaid => remaining <= 0;
 
-  bool get canRelease =>
-      releasedAt == null && !isCancelled && archivedAt == null;
-  bool get canEdit => givenAt == null && !isCancelled && archivedAt == null;
+  bool get canRelease => releasedAt == null && !isCancelled;
+  bool get canEdit => givenAt == null && !isCancelled;
   bool get canCancel => canEdit;
-  bool get canPay => !isPaid && !isCancelled && archivedAt == null;
-  bool get canArchive =>
-      givenAt != null && isPaid && !isCancelled && archivedAt == null;
+  bool get canPay => !isPaid && !isCancelled;
 
-  /// History holds the archived sales and the cancelled ones.
-  bool get isHistory => archivedAt != null || isCancelled;
+  /// Given and fully paid: the sale is in history without another press.
+  bool get isDone => givenAt != null && isPaid && !isCancelled;
+
+  /// History holds the finished sales and the cancelled ones.
+  bool get isHistory => isDone || isCancelled;
 }
 
 abstract final class SalesmanMath {
@@ -230,6 +231,9 @@ class SalesmanTotals {
   final int? stockValueMinor;
   final int saleCount;
 
+  /// What customers still have to pay.
+  final int notPaidMinor;
+
   const SalesmanTotals({
     this.cameMilliunits = 0,
     this.soldMilliunits = 0,
@@ -238,10 +242,15 @@ class SalesmanTotals {
     this.profitMinor = 0,
     this.stockValueMinor = 0,
     this.saleCount = 0,
+    this.notPaidMinor = 0,
   });
 
   int get leftMilliunits =>
       cameMilliunits + adjustedMilliunits - soldMilliunits;
+
+  /// All goods sold and all money in. A load oversold by two offline tills
+  /// is not finished.
+  bool get isFinished => leftMilliunits == 0 && notPaidMinor == 0;
 
   SalesmanTotals operator +(SalesmanTotals o) => SalesmanTotals(
     cameMilliunits: cameMilliunits + o.cameMilliunits,
@@ -255,6 +264,7 @@ class SalesmanTotals {
         ? null
         : stockValueMinor! + o.stockValueMinor!,
     saleCount: saleCount + o.saleCount,
+    notPaidMinor: notPaidMinor + o.notPaidMinor,
   );
 }
 
@@ -342,6 +352,7 @@ class SalesmanBook {
           ? null
           : SalesmanMath.amount(left < 0 ? 0 : left, cost),
       saleCount: live.length,
+      notPaidMinor: live.fold(0, (sum, s) => sum + s.stillOwed),
     );
   }
 
@@ -352,8 +363,7 @@ class SalesmanBook {
     (sum, item) => sum + totalsOf(item),
   );
 
-  int get notPaidMinor =>
-      _live.fold(0, (sum, s) => s.remaining > 0 ? sum + s.remaining : sum);
+  int get notPaidMinor => _live.fold(0, (sum, s) => sum + s.stillOwed);
   int get notPaidCount => _live.where((s) => !s.isPaid).length;
   int received(String method) =>
       _live.fold(0, (sum, s) => sum + s.paidBy(method));

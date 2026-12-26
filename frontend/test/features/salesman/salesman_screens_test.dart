@@ -6,6 +6,8 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:wholesale_pos_app/app_shell.dart';
 import 'package:wholesale_pos_app/core/backend/native_backend.dart';
+import 'package:wholesale_pos_app/core/payments/bank_picker.dart';
+import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/salesman/salesman_screen.dart';
@@ -134,6 +136,8 @@ void main() {
         tester.view.physicalSize = Size(width, height);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
+        bankListLoader = () async => ['CBE', 'Awash'];
+        addTearDown(() => bankListLoader = null);
 
         await show(salesman(owner));
         await page('empty');
@@ -191,20 +195,51 @@ void main() {
         await tapText('Omer');
         expect(find.text('Cancel sale'), findsNothing);
         await tapText('Mark as paid');
+        // Nothing is filled in before the owner types it.
+        for (final key in ['salesman_cash', 'salesman_bank']) {
+          final box = find.byKey(ValueKey(key));
+          expect(t.widget<TextField>(box).controller!.text, isEmpty);
+        }
         await type('salesman_cash', '20000');
         expect(find.text('30,000 remaining after this'), findsOneWidget);
         await page('pay');
         await save();
         expect(find.text('Send to history'), findsNothing);
+        // Given but not paid: still selling, with the debt in red.
+        await back();
+        await back();
+        expect(find.text('−30,000'), findsOneWidget);
+        expect(
+          t.widget<Text>(find.text('−30,000')).style!.color,
+          AppDesign.amountRed,
+        );
+        await tapText('Sosi');
+        await tapText('Omer');
         await tapText('Mark as paid');
         await type('salesman_cash', '');
         await type('salesman_bank', '30001');
         expect(find.text('1 too much'), findsOneWidget);
         await type('salesman_bank', '30000');
+        await settle(3);
+        expect(
+          t
+              .widget<BusyButton>(
+                find.byKey(const ValueKey('salesman_dialog_save')),
+              )
+              .onPressed,
+          isNull,
+        );
+        await tap(find.byKey(const Key('bank_picker')));
+        await tapText('Awash');
         await save();
+        expect(
+          (await db.query('salesman_payments', where: "method = 'BANK'"))
+              .single['bank_name'],
+          'Awash',
+        );
         await page('sale paid');
-        await tapText('Send to history');
         await settle(60);
+        expect(find.text('By itself when it is given and paid'), findsOneWidget);
         expect(find.text('Mark as paid'), findsNothing);
         await back();
         await back();

@@ -131,7 +131,7 @@ class _SalesmanItemScreenState extends State<SalesmanItemScreen> {
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: item.name,
-        chips: [salesmanItemChip(left)],
+        chips: [salesmanItemChip(totals)],
         actions: [
           if (!phone && _owner) adjust,
           if (!phone) add,

@@ -13,6 +13,9 @@ class SalePayment {
   /// `CASH`, `BANK` or `LOAN`. LOAN is money owed, not money collected.
   final String method;
   final int amountMinorUnits;
+
+  /// The bank it went into; null for cash, for loan and when nobody said.
+  final String? bankName;
   final DateTime createdAt;
 
   const SalePayment({
@@ -20,6 +23,7 @@ class SalePayment {
     required this.saleId,
     required this.method,
     required this.amountMinorUnits,
+    this.bankName,
     required this.createdAt,
   });
 
@@ -28,6 +32,7 @@ class SalePayment {
     'sale_id': saleId,
     'method': method,
     'amount_minor_units': amountMinorUnits,
+    'bank_name': bankName,
     'created_at': createdAt.toIso8601String(),
   };
 
@@ -36,6 +41,7 @@ class SalePayment {
     saleId: map['sale_id'] as String,
     method: map['method'] as String,
     amountMinorUnits: (map['amount_minor_units'] as num).toInt(),
+    bankName: map['bank_name'] as String?,
     createdAt: DateTime.parse(map['created_at'] as String),
   );
 }

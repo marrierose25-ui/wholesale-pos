@@ -192,8 +192,7 @@ class SalesmanScreenState extends State<SalesmanScreen>
   );
 
   Widget _items(SalesmanBook book) {
-    // A load oversold by two offline tills stays under Selling, in red.
-    bool finished(SalesmanItem i) => book.leftOf(i) == 0;
+    bool finished(SalesmanItem i) => book.totalsOf(i).isFinished;
     final shown = book.items.where((i) => finished(i) == _finished).toList();
     final done = book.items.where(finished).length;
     return _list([
@@ -590,6 +589,26 @@ class _ItemCard extends StatelessWidget {
                   const SizedBox(height: 8),
                   _Bar(all <= 0 ? 0 : left / all),
                   const SizedBox(height: 8),
+                  if (totals.notPaidMinor > 0) ...[
+                    Row(
+                      children: [
+                        Text('Not paid', style: muted),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '−${formatMoney(totals.notPaidMinor)}',
+                            textAlign: TextAlign.end,
+                            style: AppDesign.data(
+                              fontSize: 15,
+                              weight: FontWeight.w700,
+                              color: AppDesign.amountRed,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   Row(
                     children: [
                       Expanded(
