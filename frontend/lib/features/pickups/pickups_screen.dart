@@ -4,6 +4,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/history/history.dart';
 import '../../core/shell/refreshable_tab.dart';
@@ -288,11 +289,11 @@ class PickupsScreenState extends State<PickupsScreen>
             ),
         ],
         actions: [
+          RefreshButton(onRefresh: _load),
           MoreMenu(
             tooltip: 'ቀሪ እቃ options',
             items: [
               MoreMenuItem(label: 'History', onTap: _history),
-              MoreMenuItem(label: 'Refresh', onTap: _load),
             ],
           ),
         ],
@@ -359,7 +360,7 @@ class PickupsScreenState extends State<PickupsScreen>
     final showCityList =
         _tab == 1 && query.isEmpty && _selectedCity == null && _citiesLoaded;
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => refreshNow(context, _load),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 16, 12, 28),

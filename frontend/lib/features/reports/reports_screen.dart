@@ -5,6 +5,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
 import '../../core/printing/monthly_report_loader.dart';
 import '../../core/printing/print_actions.dart';
@@ -1845,6 +1846,7 @@ class ReportsScreenState extends State<ReportsScreen> {
               onTap: _openMonthlyReport,
             ),
           PeriodButton(controller: _periodController),
+          RefreshButton(onRefresh: loadReports),
           // On a phone the app bar is tight: the same print actions live in
           // the ⋮ menu, so only the icon is hidden there.
           if (tabPrintModel != null && !phone)
@@ -1887,7 +1889,6 @@ class ReportsScreenState extends State<ReportsScreen> {
               ],
               if (_canSeeCosts)
                 MoreMenuItem(label: 'Monthly report…', onTap: _openMonthlyReport),
-              MoreMenuItem(label: 'Refresh', onTap: loadReports),
             ],
           ),
         ],

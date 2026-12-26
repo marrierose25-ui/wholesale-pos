@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../shell/refresh.dart';
 import '../theme/app_design.dart';
 import '../theme/data_kit/empty_state.dart';
 import '../theme/ui_kit/ui_kit.dart';
@@ -112,7 +113,7 @@ class _HistoryDayLayoutState extends State<HistoryDayLayout> {
       final empty = SizedBox(height: 160, child: EmptyState(widget.emptyText));
       if (!widget.embedded && widget.onRefresh != null) {
         return RefreshIndicator(
-          onRefresh: widget.onRefresh!,
+          onRefresh: () => refreshNow(context, widget.onRefresh!),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             children: [empty],
@@ -161,7 +162,10 @@ class _HistoryDayLayoutState extends State<HistoryDayLayout> {
             children: children,
           );
           if (widget.onRefresh != null) {
-            list = RefreshIndicator(onRefresh: widget.onRefresh!, child: list);
+            list = RefreshIndicator(
+              onRefresh: () => refreshNow(context, widget.onRefresh!),
+              child: list,
+            );
           }
           return list;
         }

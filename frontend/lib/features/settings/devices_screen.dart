@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart'
     show CloudApiClient, CloudApiException;
 
+import '../../core/shell/refresh.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
@@ -291,11 +292,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
       appBar: AppTopBar(
         title: 'My devices',
         actions: [
-          RoundIconButton(
-            onTap: _loading ? null : _load,
-            icon: CupertinoIcons.arrow_clockwise,
-            tooltip: 'Refresh',
-          ),
+          RefreshButton(onRefresh: _load),
         ],
       ),
       body: AppBackground(

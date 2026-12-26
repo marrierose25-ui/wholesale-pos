@@ -355,6 +355,31 @@ void main() {
       expect(colors, contains(AppDesign.amountAmber));
     });
 
+    testWidgets('a refresh keeps the list on the screen while it reads', (
+      tester,
+    ) async {
+      final repo = _QueuedInventoryRepository()
+        ..stores.add(_store('s1', 'Main Branch'))
+        ..items.add(_item('Teff', onHand: 5000, reorder: 0));
+      final screen = GlobalKey<InventoryScreenState>();
+      await tester.pumpWidget(
+        _wrap(InventoryScreen(key: screen, repository: repo)),
+      );
+      await tester.pumpAndSettle();
+      final calls = repo.calls;
+      final answer = Completer<List<InventoryItem>>();
+      while (repo.answers.length < calls) {
+        repo.answers.add(Completer());
+      }
+      repo.answers.add(answer);
+      screen.currentState!.refresh(silent: true).ignore();
+      await tester.pump();
+      expect(find.text('Teff'), findsOneWidget);
+      answer.complete([_item('Teff', onHand: 9000, reorder: 0)]);
+      await tester.pumpAndSettle();
+      expect(find.text('9 Kg'), findsOneWidget);
+    });
+
     testWidgets('store selector narrows the list', (tester) async {
       final repo = FakeInventoryRepository()
         ..stores.addAll([_store('s1', 'Main'), _store('s2', 'Branch')])

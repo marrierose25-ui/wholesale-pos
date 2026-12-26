@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
@@ -134,11 +135,11 @@ class _SalesmanItemScreenState extends State<SalesmanItemScreen> {
         actions: [
           if (!phone && _owner) adjust,
           if (!phone) add,
+          RefreshButton(onRefresh: _reload),
           MoreMenu(
             tooltip: 'Item options',
             items: [
               if (_owner) MoreMenuItem(label: 'Edit item', onTap: _edit),
-              MoreMenuItem(label: 'Refresh', onTap: _reload),
             ],
           ),
         ],
@@ -147,7 +148,7 @@ class _SalesmanItemScreenState extends State<SalesmanItemScreen> {
           ? SalesmanBottomBar([if (_owner) adjust, add])
           : null,
       body: RefreshIndicator(
-        onRefresh: _reload,
+        onRefresh: () => refreshNow(context, _reload),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.all(phone ? 12 : 20),

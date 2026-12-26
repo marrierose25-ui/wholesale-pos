@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
@@ -151,11 +152,11 @@ class _SalesmanSaleScreenState extends State<SalesmanSaleScreen> {
         title: 'Sale ${sale.numberLabel}',
         chips: phone ? const [] : chips,
         actions: [
+          RefreshButton(onRefresh: _reload),
           MoreMenu(
             tooltip: 'Sale options',
             items: [
               if (phone && edit) MoreMenuItem(label: 'Edit', onTap: _edit),
-              MoreMenuItem(label: 'Refresh', onTap: _reload),
               if (phone && edit)
                 MoreMenuItem(
                   label: 'Cancel sale',

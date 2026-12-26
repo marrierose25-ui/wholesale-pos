@@ -26,6 +26,7 @@ import 'core/sync/owner_bootstrap_service.dart';
 import 'core/sync/sync_runtime.dart';
 import 'core/sync/sync_service.dart';
 import 'core/shell/phone_frame.dart';
+import 'core/shell/refresh.dart';
 import 'core/shell/refreshable_tab.dart';
 import 'phone_shortcuts.dart';
 import 'core/sync/sync_status.dart';
@@ -907,12 +908,33 @@ class _MainLayoutState extends State<MainLayout> {
     super.initState();
     _syncStatus = widget.syncRuntime?.service.status;
     _syncStatus?.addListener(_onSyncStatusChanged);
+    fetchFromOtherDevices = _syncStatus == null ? null : _fetchFromOtherDevices;
   }
 
   @override
   void dispose() {
     _syncStatus?.removeListener(_onSyncStatusChanged);
+    if (fetchFromOtherDevices == _fetchFromOtherDevices) {
+      fetchFromOtherDevices = null;
+    }
     super.dispose();
+  }
+
+  /// One sync round for the ↻ button. A round that is already running is waited
+  /// for instead. Without internet the page keeps what is on this device.
+  Future<bool> _fetchFromOtherDevices() async {
+    final service = widget.syncRuntime!.service;
+    if (service.isHalted || !service.status.value.configured) return false;
+    final ended = Completer<void>();
+    void end() => ended.isCompleted ? null : ended.complete();
+    service.status.addListener(end);
+    try {
+      service.syncNow(forcePull: true).ignore();
+      await ended.future.timeout(const Duration(seconds: 8), onTimeout: () {});
+      return service.status.value.applied > 0;
+    } finally {
+      service.status.removeListener(end);
+    }
   }
 
   /// A pull that wrote rows means another till rang up sales that no screen here
@@ -1064,6 +1086,11 @@ class _MainLayoutState extends State<MainLayout> {
     }
   }
 
+  void _selectTab(int index) {
+    setState(() => _selectedIndex = index);
+    _loadScreen(index, silent: true);
+  }
+
   /// Android's system back used to close the app from any tab. Treat it as
   /// "return to the first tab" instead, and only let the system exit from
   /// there. Wrapped around the tab content so a pushed route or an open sheet
@@ -1075,8 +1102,7 @@ class _MainLayoutState extends State<MainLayout> {
         if (didPop) return;
         if (_navFeatureKeys[_selectedIndex] == 'warehouse' && (_warehouseKey.currentState?.closeCity() ?? false)) return;
         if (_phoneKey.currentState?.handleBack() ?? false) return;
-        setState(() => _selectedIndex = 0);
-        _loadScreen(0, silent: true);
+        _selectTab(0);
       },
       child: child,
     );
@@ -1098,8 +1124,7 @@ class _MainLayoutState extends State<MainLayout> {
       return () {
         final index = _navFeatureKeys.indexOf(key);
         if (index >= 0) {
-          setState(() => _selectedIndex = index);
-          _loadScreen(index, silent: true);
+          _selectTab(index);
         }
       };
     }
@@ -1200,12 +1225,12 @@ class _MainLayoutState extends State<MainLayout> {
         currentUser: user,
         onOpenInventory: () {
           final idx = _navFeatureKeys.indexOf('inventory');
-          if (idx >= 0) setState(() => _selectedIndex = idx);
+          if (idx >= 0) _selectTab(idx);
         },
         onOpenPickups: () {
           _warehouseKey.currentState?.openPickups();
           final idx = _navFeatureKeys.indexOf('warehouse');
-          if (idx >= 0) setState(() => _selectedIndex = idx);
+          if (idx >= 0) _selectTab(idx);
         },
       ),
     );
@@ -1425,8 +1450,7 @@ class _MainLayoutState extends State<MainLayout> {
             ),
             selectedIndex: _selectedIndex,
             onSelect: (index) {
-              setState(() => _selectedIndex = index);
-              _loadScreen(index, silent: true);
+              _selectTab(index);
             },
             username: user.username,
             child: _backGuard(IndexedStack(index: _selectedIndex, children: screens)),
@@ -1508,8 +1532,7 @@ class _MainLayoutState extends State<MainLayout> {
                     Divider(color: AppDesign.stroke, height: 1),
                     InkWell(
                       onTap: () {
-                        setState(() => _selectedIndex = settingsIndex);
-                        _loadScreen(settingsIndex, silent: true);
+                        _selectTab(settingsIndex);
                       },
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
@@ -1591,8 +1614,7 @@ class _MainLayoutState extends State<MainLayout> {
         badge: badge,
         selected: _selectedIndex == index,
         onTap: () {
-          setState(() => _selectedIndex = index);
-          _loadScreen(index, silent: true);
+          _selectTab(index);
         },
       ),
     );

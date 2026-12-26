@@ -21,6 +21,12 @@ void main() {
       'created_at': now,
       'updated_at': now,
     });
+    await db.insert('stores', {
+      'id': 'store-0',
+      'name': 'depot',
+      'created_at': now,
+      'updated_at': now,
+    });
     final inventory = SqfliteInventoryRepository(db);
     for (final (id, name) in [
       ('p4', 'zeta'),
@@ -46,6 +52,22 @@ void main() {
     );
     expect(page2.map((i) => i.product.name).toList(), ['Gamma', 'zeta']);
     expect(cursor2, isNull);
+
+    // The stores of an item by name, as in the browser.
+    await db.insert('store_inventory', {
+      'id': 'later',
+      'store_id': 'store-0',
+      'product_id': 'p1',
+      'on_hand_milliunits': 1000,
+      'reorder_milliunits': 0,
+      'created_at': now,
+      'updated_at': now,
+    });
+    final (again, _) = await inventory.getInventoryPage(limit: 1);
+    expect([for (final s in again.single.stocks) s.storeName], [
+      'depot',
+      'Main',
+    ]);
   });
 }
 

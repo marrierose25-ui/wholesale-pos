@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/history/history.dart';
 import '../../core/pickers/customer_type_ahead.dart';
@@ -524,6 +525,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
               onTap: _addCity,
             ),
           if (!isPhone(context)) ...newFaktur,
+          RefreshButton(onRefresh: _load),
           MoreMenu(
             items: [
               MoreMenuItem(
@@ -545,14 +547,13 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
                   );
                 },
               ),
-              MoreMenuItem(label: 'Refresh', onTap: _load),
             ],
           ),
         ],
       ),
       bottomNavigationBar: PhoneActionBar.of(context, newFaktur),
       body: RefreshIndicator(
-        onRefresh: _load,
+        onRefresh: () => refreshNow(context, _load),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
@@ -1028,6 +1029,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
         chips: [StatusChip(plural(_customers.length, 'customer'))],
         actions: [
           if (!isPhone(context)) ...addCustomer,
+          RefreshButton(onRefresh: _load),
           MoreMenu(
             items: [
               MoreMenuItem(
@@ -1051,14 +1053,13 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
                   );
                 },
               ),
-              MoreMenuItem(label: 'Refresh', onTap: _load),
             ],
           ),
         ],
       ),
       bottomNavigationBar: PhoneActionBar.of(context, addCustomer),
       body: RefreshIndicator(
-        onRefresh: _load,
+        onRefresh: () => refreshNow(context, _load),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
@@ -1341,6 +1342,7 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
               label: 'New faktur',
               onTap: () => _open(),
             ),
+          RefreshButton(onRefresh: _load),
           MoreMenu(items: [MoreMenuItem(label: 'History', onTap: _history)]),
         ],
       ),
@@ -1357,7 +1359,7 @@ class _CustomerFakturScreenState extends State<_CustomerFakturScreen> {
           : error != null
           ? Center(child: Text(error!))
           : RefreshIndicator(
-              onRefresh: _load,
+              onRefresh: () => refreshNow(context, _load),
               child: LayoutBuilder(
                 builder: (context, box) => ListView(
                   padding: const EdgeInsets.all(16),

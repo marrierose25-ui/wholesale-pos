@@ -9,6 +9,7 @@ import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 import 'package:pos_core/reporting.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/data_kit/data_kit.dart';
@@ -257,6 +258,17 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     await _loadProductImages();
   }
 
+  Future<void> _reloadAll() async {
+    if (!mounted) return;
+    await Future.wait([
+      _refreshAfterEdit(),
+      _loadStoreNames(),
+      if (_canSeeCosts) _loadLastPurchaseCost(),
+      if (_profitSummary != null) _loadProfit(),
+      _loadLedger(refresh: true),
+    ]);
+  }
+
   /// Last purchase price = the most recent purchase line's cost per
   /// smallest unit (Task 1.1's `lastUnitCostPerSmallestUnitMm`), displayed
   /// per the biggest unit like every other catalog price.
@@ -499,6 +511,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               : const StatusChip('Inactive', tone: StatusTone.grey),
         ],
         actions: [
+          RefreshButton(onRefresh: _reloadAll),
           MoreMenu(
             items: [
               MoreMenuItem(label: 'Edit item', onTap: _openEditWizard),
@@ -567,9 +580,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
 
   Widget _buildGeneralTab() {
     return RefreshIndicator(
-      onRefresh: () async {
-        // Refresh product data if needed
-      },
+      onRefresh: () => refreshNow(context, _reloadAll),
       child: ListView(
         controller: _scrollController,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
@@ -1069,7 +1080,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     // subtitle holding the filter dropdown, then the ledger table.
     final shown = _shownLedger;
     return RefreshIndicator(
-      onRefresh: () => _loadLedger(refresh: true),
+      onRefresh: () => refreshNow(context, _reloadAll),
       child: ListView(
         controller: _scrollController,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),

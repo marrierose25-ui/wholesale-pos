@@ -918,7 +918,14 @@ void main() {
     // Jump straight to the bottom of the 200-row first page so the
     // load-more footer is built, then tap it.
     tester
-        .state<ScrollableState>(find.byType(Scrollable).last)
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byType(RefreshIndicator),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
         .position
         .jumpTo(1e9);
     await tester.pumpAndSettle();

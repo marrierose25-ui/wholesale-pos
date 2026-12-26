@@ -260,6 +260,15 @@ report entry appear only for users who can see costs (`canSeeCosts`: owner or
   `AppSegmented`, `StatusChip`, `BusyButton`, `FieldBox`, `SearchBox` and the
   period/KPI restyling. Every inner screen under `frontend/lib/features/**`
   uses `AppTopBar`; extra secondary actions live in `MoreMenu`.
+- `frontend/lib/core/shell/refresh.dart` owns the ↻ button (`RefreshButton`) of
+  every page whose numbers another device can change, and `refreshNow`, which
+  pull-to-refresh uses too: it shows what is on this device, runs one sync round
+  (native only, `fetchFromOtherDevices` set by `main.dart`) and shows the page
+  again when something came. Pages that are typed into (faktur editor, new
+  purchase, item form, sale edit, Transfer / Adjust / Stocktake) have none.
+- POS (`NewSaleScreen`, embedded): a customer or store chosen without an item is
+  dropped when the page is left (another tab, More or a pushed page). A sale
+  with an item stays until ↻, which asks first.
 - `frontend/lib/core/feedback/` owns `showResult` (green ✓ auto-close / red ✗
   with OK), `friendlyError` (plain-language error mapping) and `runAction`
   (one-call action + result). No raw exception text, SQL or stack traces are

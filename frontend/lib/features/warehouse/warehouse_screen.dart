@@ -8,6 +8,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/history/history.dart';
@@ -707,6 +708,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
             StatusChip(plural(_toGive.length, 'list'), tone: StatusTone.blue),
         ],
         actions: [
+          RefreshButton(onRefresh: refresh),
           MoreMenu(
             tooltip: 'Warehouse options',
             items: [
@@ -716,7 +718,6 @@ class WarehouseScreenState extends State<WarehouseScreen>
                   label: 'ቀሪ እቃ history',
                   onTap: _openPickupHistory,
                 ),
-              MoreMenuItem(label: 'Refresh', onTap: refresh),
             ],
           ),
         ],
@@ -812,7 +813,7 @@ class WarehouseScreenState extends State<WarehouseScreen>
         )
         .toList();
     return RefreshIndicator(
-      onRefresh: refresh,
+      onRefresh: () => refreshNow(context, refresh),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(12, 14, 12, 28),
@@ -1221,6 +1222,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
         chips: [StatusChip(_stepLabel(_order), tone: StatusTone.blue)],
         onBack: () => Navigator.of(context).pop(_changed ? true : null),
         actions: [
+          RefreshButton(onRefresh: _reload),
           MoreMenu(
             tooltip: 'Faktur options',
             items: [
@@ -1240,7 +1242,7 @@ class _BulkGiveDetailState extends State<_BulkGiveDetail> {
       ),
       body: AppBackground(
         child: RefreshIndicator(
-          onRefresh: _reload,
+          onRefresh: () => refreshNow(context, _reload),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),

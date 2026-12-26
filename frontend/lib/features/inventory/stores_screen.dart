@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
@@ -51,11 +52,14 @@ class StoresScreenState extends State<StoresScreen> {
     );
   }
 
-  void refresh() {
+  Future<void> refresh() async {
+    if (!mounted) return;
     final future = _load();
     setState(() {
       _future = future;
     });
+    // A failure is shown in the page.
+    await future.then<void>((_) {}, onError: (_) {});
   }
 
   void _snack(String message, {bool isError = false}) {
@@ -237,6 +241,7 @@ class StoresScreenState extends State<StoresScreen> {
         backTooltip: 'Back to Inventory',
         actions: [
           if (!isPhone(context)) mainButton,
+          RefreshButton(onRefresh: refresh),
         ],
       ),
       bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),

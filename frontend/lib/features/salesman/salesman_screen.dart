@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/history/history.dart';
 import '../../core/shell/refreshable_tab.dart';
@@ -130,6 +131,7 @@ class SalesmanScreenState extends State<SalesmanScreen>
         actions: [
           if (_tab == 1) PeriodButton(controller: _period),
           if (_owner && _tab != 1 && !isPhone(context)) newItem,
+          RefreshButton(onRefresh: refresh),
         ],
       ),
       bottomNavigationBar: _owner && _tab == 0
@@ -181,7 +183,7 @@ class SalesmanScreenState extends State<SalesmanScreen>
   );
 
   Widget _list(List<Widget> children) => RefreshIndicator(
-    onRefresh: refresh,
+    onRefresh: () => refreshNow(context, refresh),
     child: ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 28),

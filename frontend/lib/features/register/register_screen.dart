@@ -4,6 +4,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
@@ -378,6 +379,7 @@ class RegisterScreenState extends State<RegisterScreen>
               onTap: _openWorkersPay,
             ),
           if (!phone) ...cashButtons,
+          RefreshButton(onRefresh: loadData),
           MoreMenu(
             items: [
               if (canHistory)
@@ -387,10 +389,6 @@ class RegisterScreenState extends State<RegisterScreen>
                   label: 'Print day report',
                   onTap: () => widget.onPrintDayReport!(context, _today),
                 ),
-              MoreMenuItem(
-                label: 'Refresh',
-                onTap: () => loadData(silent: true),
-              ),
             ],
           ),
         ],

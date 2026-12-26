@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
@@ -148,6 +149,7 @@ class _CustomersScreenState extends State<CustomersScreen>
         showBack: false,
         actions: [
           if (!isPhone(context)) mainButton,
+          RefreshButton(onRefresh: _load),
           MoreMenu(
             items: [
               MoreMenuItem(
@@ -158,14 +160,13 @@ class _CustomersScreenState extends State<CustomersScreen>
                   printFileName('Customers', ''),
                 ),
               ),
-              MoreMenuItem(label: 'Refresh', onTap: _load),
             ],
           ),
         ],
       ),
       bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),
       body: RefreshIndicator(
-        onRefresh: _load,
+        onRefresh: () => refreshNow(context, _load),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),

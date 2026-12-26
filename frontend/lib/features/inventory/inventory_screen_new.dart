@@ -8,6 +8,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/reporting.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
 import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
@@ -118,15 +119,20 @@ class InventoryScreenState extends State<InventoryScreen>
 
   /// Public refresh seam used by the shared shell after local writes and sync pulls.
   Future<void> refresh({bool silent = false}) async {
-    await _loadInitial(silent: silent);
+    await _loadInitial(silent: silent, keep: true);
     await _loadCategories();
   }
 
-  Future<void> _loadInitial({bool silent = false}) async {
+  /// [keep] leaves the list and how far it was scrolled on the screen while
+  /// the same rows are read again.
+  Future<void> _loadInitial({bool silent = false, bool keep = false}) async {
     final ticket = ++_loadSeq;
+    final wanted = keep && _allItems.length > _pageSize
+        ? _allItems.length
+        : _pageSize;
     setState(() {
-      _isLoading = true;
-      _allItems.clear();
+      if (!keep || _allItems.isEmpty) _isLoading = true;
+      if (!keep) _allItems.clear();
       _hasMore = true;
       _nextCursor = null;
     });
@@ -135,7 +141,7 @@ class InventoryScreenState extends State<InventoryScreen>
       final loaded = <InventoryItem>[];
       String? cursor;
       bool hasMore = true;
-      while (loaded.length < _pageSize && hasMore) {
+      while (loaded.length < wanted && hasMore) {
         final page = await _fetchPage(cursor: cursor);
         loaded.addAll(_applyClientFilters(page.$1));
         hasMore = page.$2 != null && page.$2 != cursor;
@@ -648,6 +654,7 @@ class InventoryScreenState extends State<InventoryScreen>
         ],
         actions: [
           if (!isPhone(context)) mainButton,
+          RefreshButton(onRefresh: refresh),
           MoreMenu(items: _menuItems()),
         ],
       ),
@@ -740,7 +747,7 @@ class InventoryScreenState extends State<InventoryScreen>
                   child: _isLoading
                       ? const Center(child: CupertinoActivityIndicator())
                       : RefreshIndicator(
-                          onRefresh: _refresh,
+                          onRefresh: () => refreshNow(context, refresh),
                           child: _allItems.isEmpty
                               ? ListView(
                                   physics:

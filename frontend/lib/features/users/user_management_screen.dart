@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend, kDefaultStaffPermissions;
+import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
@@ -278,9 +279,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
         showBack: Navigator.of(context).canPop(),
         actions: [
           if (!isPhone(context)) mainButton,
-          MoreMenu(
-            items: [MoreMenuItem(label: 'Refresh', onTap: _loadUsers)],
-          ),
+          RefreshButton(onRefresh: _loadUsers),
         ],
       ),
       bottomNavigationBar: PhoneActionBar.of(context, [mainButton]),

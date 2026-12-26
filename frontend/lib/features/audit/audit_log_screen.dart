@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/history/history.dart';
 import '../../core/theme/data_kit/data_kit.dart';
@@ -348,7 +349,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
         showBack: Navigator.of(context).canPop(),
         actions: [
           PeriodButton(controller: _period),
-          MoreMenu(items: [MoreMenuItem(label: 'Refresh', onTap: _loadLogs)]),
+          RefreshButton(onRefresh: _loadLogs),
         ],
       ),
       body: AppBackground(

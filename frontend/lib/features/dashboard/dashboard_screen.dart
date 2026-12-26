@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
 import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
@@ -571,10 +572,10 @@ class DashboardScreenState extends State<DashboardScreen>
         showBack: false,
         actions: [
           PeriodButton(controller: _periodController),
+          RefreshButton(onRefresh: loadDashboard),
           MoreMenu(
             items: [
               MoreMenuItem(label: 'Sales history', onTap: _openCompletedSalesByDay),
-              MoreMenuItem(label: 'Refresh', onTap: loadDashboard),
             ],
           ),
         ],
@@ -596,7 +597,7 @@ class DashboardScreenState extends State<DashboardScreen>
               ),
             )
           : RefreshIndicator(
-              onRefresh: loadDashboard,
+              onRefresh: () => refreshNow(context, loadDashboard),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final pad = constraints.maxWidth < 600 ? 12.0 : 24.0;

@@ -2090,3 +2090,26 @@ long names and very large numbers, found the rest:
 
 Not checked: a real tablet, a printer, a real Google account, a live or staging
 server.
+
+## Refresh on every page, and three devices side by side (2026-12-26)
+
+- ↻ on every page whose numbers can change elsewhere; POS empties a sale without
+  an item when it is left.
+- Found on the way: pull-to-refresh on an item's General tab did nothing; every
+  sync emptied the Inventory list for a moment and lost the place in it;
+  Inventory and Warehouse opened from the Dashboard did not load again on native;
+  Register history kept old rows of the selected day on a PC.
+- One local shop used by the native app at 412x915, the native app at 1366x768
+  and the real web build in Chromium at both sizes, after 120 random actions:
+  every text and number of the ten main pages was compared. Only the order of
+  the stores under an item differed; it is by name everywhere now.
+- One press of ↻ on the phone and on the PC showed cash the other one had put in.
+
+- `flutter analyze --fatal-infos`: 0 issues
+- `flutter test`: `test/core` 1000 passed, 1 skipped; `features/a-i` 134 passed
+  and 1 failed because it looked for the last scrolling part of the page (fixed,
+  `features/inventory` again: 83 passed); `features/j-z` 615 passed; the rest 31
+  passed
+
+Not checked: the built Windows program and an Android phone or emulator (the
+native screens ran in the test engine), a live or staging server.

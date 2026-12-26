@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
+import '../shell/refresh.dart';
 import '../theme/app_design.dart';
 import '../theme/data_kit/empty_state.dart';
 import '../theme/data_kit/period.dart';
@@ -139,6 +140,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         actions: [
           if (!isPhone(context)) ...widget.actions,
           PeriodButton(controller: _period),
+          RefreshButton(onRefresh: _load),
           if (widget.moreItems.isNotEmpty) MoreMenu(items: widget.moreItems),
         ],
       ),

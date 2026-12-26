@@ -551,6 +551,7 @@ class SqfliteInventoryRepository
       ],
       where: stockWhereParts.join(' AND '),
       whereArgs: stockWhereArgs,
+      orderBy: 's.name COLLATE NOCASE ASC',
     );
 
     // Group stocks by product

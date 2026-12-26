@@ -178,6 +178,18 @@ void main() {
     });
   });
 
+  testWidgets('↻ shows what was moved while the item was open', (tester) async {
+    await tester.runAsync(() async {
+      await move('buy', 'PURCHASE_RECEIPT', 30, noon);
+      await openHistory(tester);
+      expect(find.text('+7 piece'), findsNothing);
+      await move('later', 'PURCHASE_RECEIPT', 7, noon);
+      await tester.tap(find.byTooltip('Refresh'));
+      await frames(tester);
+      expect(find.text('+7 piece'), findsOneWidget);
+    });
+  });
+
   testWidgets('a day shows only once all its rows are loaded', (tester) async {
     await tester.runAsync(() async {
       for (var i = 0; i < 90; i++) {

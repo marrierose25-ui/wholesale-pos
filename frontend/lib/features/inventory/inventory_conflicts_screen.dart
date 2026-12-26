@@ -1,8 +1,8 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
@@ -250,11 +250,7 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
       appBar: AppTopBar(
         title: 'Inventory sync conflicts',
         actions: [
-          RoundIconButton(
-            onTap: _busy || _loading ? null : _load,
-            icon: CupertinoIcons.refresh,
-            tooltip: 'Refresh',
-          ),
+          if (!_busy) RefreshButton(onRefresh: _load),
         ],
       ),
       body: _loading || _busy

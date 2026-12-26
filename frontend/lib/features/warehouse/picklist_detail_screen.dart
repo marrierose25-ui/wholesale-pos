@@ -5,6 +5,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
@@ -310,6 +311,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
         chips: [_statusChip()],
         onBack: () => Navigator.of(context).pop(_changed ? true : null),
         actions: [
+          RefreshButton(onRefresh: _load),
           MoreMenu(
             tooltip: 'List options',
             items: [
@@ -348,7 +350,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
       ),
       body: AppBackground(
         child: RefreshIndicator(
-          onRefresh: _load,
+          onRefresh: () => refreshNow(context, _load),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),

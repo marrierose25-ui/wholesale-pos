@@ -9,6 +9,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart'
     show CloudInventoryConflictException;
 
+import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
 import '../../core/theme/app_design.dart';
 
@@ -234,6 +235,45 @@ class NewSaleScreenState extends State<NewSaleScreen> {
       _loadStores(selectFallback: true),
       _loadCreditCustomers(),
     ]);
+  }
+
+  bool get _hasItem => _lines.any((l) => l.match != null);
+
+  /// The POS tab only: a customer or store chosen without an item is dropped
+  /// when the user goes to another tab or page. A sale with an item stays.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shown = Visibility.of(context) && TickerMode.valuesOf(context).enabled;
+    if (shown || !widget.embedded) return;
+    // After this frame: the fields are still being built now.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_busy && !_hasItem) _startOver();
+    });
+  }
+
+  void _startOver() {
+    _resetDraft();
+    setState(() {
+      _store = null;
+      _changeTop = false;
+    });
+  }
+
+  /// ↻ empties the sale. False when the user keeps the items in it.
+  Future<bool> _emptyForRefresh() async {
+    if (_hasItem) {
+      final ok = await confirmAction(
+        context,
+        title: 'Start this sale again?',
+        message: 'The customer, store and items in it are removed.',
+        confirmLabel: 'Refresh',
+        danger: true,
+      );
+      if (!ok || !mounted) return false;
+    }
+    _startOver();
+    return true;
   }
 
   /// Checkout step: 0 = store + items + customer, 1 = payment.
@@ -890,6 +930,7 @@ class NewSaleScreenState extends State<NewSaleScreen> {
             icon: CupertinoIcons.calendar,
             label: formatDayShort(DateTime.now()),
           ),
+        if (widget.embedded) RefreshButton(before: _emptyForRefresh, onRefresh: refresh),
         MoreMenu(
           items: [
             if (widget.onOpenSalesHistory != null)
@@ -1052,6 +1093,8 @@ class NewSaleScreenState extends State<NewSaleScreen> {
   Widget _topCard() {
     final store = _store;
     final customerField = CustomerTypeAhead(
+      // A new sale also forgets a half-typed name.
+      key: ValueKey(_draftSaleId),
       credit: widget.creditRepository,
       customers: _creditCustomers,
       selected: _creditCustomer,

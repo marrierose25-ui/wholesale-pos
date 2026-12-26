@@ -5,6 +5,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/utils/date_formatter.dart';
 
@@ -42,6 +43,7 @@ const _kTabOrder = [_Tab.transfer, _Tab.adjust, _Tab.stocktake, _Tab.history];
 
 class _StockOperationsScreenState extends State<StockOperationsScreen> {
   _Tab _tab = _Tab.transfer;
+  final _historyKey = GlobalKey<_HistoryTabState>();
   late Future<_OpsData> _future;
   bool _busy = false;
 
@@ -121,9 +123,16 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: const AppTopBar(
+      appBar: AppTopBar(
         title: 'Stock operations',
         backTooltip: 'Back to Inventory',
+        // The other tabs are forms: reading again would empty them.
+        actions: [
+          if (_tab == _Tab.history)
+            RefreshButton(
+              onRefresh: () async => _historyKey.currentState?._reload(),
+            ),
+        ],
       ),
       body: SafeArea(
         child: Column(
@@ -217,6 +226,7 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
                       },
                     ),
                     _Tab.history => _HistoryTab(
+                      key: _historyKey,
                       data: data,
                       repository: widget.repository,
                       storeName: (id) => _storeName(data, id),
@@ -1465,6 +1475,7 @@ class _HistoryTab extends StatefulWidget {
   final VoidCallback onChanged;
 
   const _HistoryTab({
+    super.key,
     required this.data,
     required this.repository,
     required this.storeName,
@@ -1565,13 +1576,16 @@ class _HistoryTabState extends State<_HistoryTab> {
     }
   }
 
-  void _reload() {
+  Future<void> _reload() async {
+    if (!mounted) return;
     _movements.clear();
     _hasMore = false;
     final f = _load();
     setState(() {
       _future = f;
     });
+    // A failure is shown in the page.
+    await f.then<void>((_) {}, onError: (_) {});
   }
 
   String _kindLabel(String kind) => switch (kind) {
@@ -1714,7 +1728,7 @@ class _HistoryTabState extends State<_HistoryTab> {
                 );
               }
               return RefreshIndicator(
-                onRefresh: () async => _reload(),
+                onRefresh: () => refreshNow(context, _reload),
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
                   children: [

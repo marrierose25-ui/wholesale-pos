@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/history/history.dart';
 import '../../core/theme/app_design.dart';
@@ -152,7 +153,10 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Register history',
-        actions: [PeriodButton(controller: _period)],
+        actions: [
+          PeriodButton(controller: _period),
+          RefreshButton(onRefresh: load),
+        ],
       ),
       body: AppBackground(
         child: LayoutBuilder(
@@ -169,7 +173,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
             final wide = constraints.maxWidth >= 900;
             if (!wide) {
               return RefreshIndicator(
-                onRefresh: load,
+                onRefresh: () => refreshNow(context, load),
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),
@@ -443,6 +447,13 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
   }
 
   @override
+  void didUpdateWidget(covariant RegisterDayPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The page read the days again: this day may have changed too.
+    if (!identical(oldWidget.day, widget.day)) _load();
+  }
+
+  @override
   void dispose() {
     _search.dispose();
     super.dispose();
@@ -526,7 +537,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
     final moneyIn = d.sumIn;
     final moneyOut = d.sumOut;
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => refreshNow(context, _load),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(14, 20, 20, 28),
