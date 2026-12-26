@@ -1385,8 +1385,8 @@ Future<T?> showAnchoredPanel<T>({
   if (anchorBox is! RenderBox || !anchorBox.hasSize) {
     return Future<T?>.value();
   }
-  final overlay = Overlay.of(context);
-  final overlayBox = overlay.context.findRenderObject();
+  final navigator = Navigator.of(context);
+  final overlayBox = navigator.overlay?.context.findRenderObject();
   if (overlayBox is! RenderBox) return Future<T?>.value();
 
   final anchorTopLeft = anchorBox.localToGlobal(
@@ -1418,62 +1418,78 @@ Future<T?> showAnchoredPanel<T>({
       .clamp(80.0, maxHeight)
       .toDouble();
 
-  final completer = Completer<T?>();
-  late final OverlayEntry entry;
-  LocalHistoryEntry? back;
-  void close(T? value) {
-    if (completer.isCompleted) return;
-    completer.complete(value);
-    entry.remove();
-    back?.remove();
-  }
-
-  // Back closes the open list first, not the page below it.
-  final route = ModalRoute.of(context);
-  if (route != null) {
-    back = LocalHistoryEntry(
-      impliesAppBarDismissal: false,
-      onRemove: () => close(null),
-    );
-    route.addLocalHistoryEntry(back);
-  }
-
-  entry = OverlayEntry(
-    builder: (overlayContext) => Stack(
-      children: [
-        Positioned.fill(
-          // MouseRegion: no hover or tooltip from what lies under it.
-          child: MouseRegion(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: () => close(null),
-            ),
-          ),
+  return navigator.push(
+    AnchoredRoute<T>(
+      left: left,
+      top: openAbove ? null : anchorTopLeft.dy + anchorSize.height + gap,
+      bottom: openAbove ? screen.height - anchorTopLeft.dy + gap : null,
+      width: panelWidth,
+      builder: (context, close) => Container(
+        constraints: BoxConstraints(maxHeight: availHeight),
+        decoration: BoxDecoration(
+          color: AppDesign.card,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppDesign.stroke),
+          boxShadow: AppDesign.cardShadow(),
         ),
-        Positioned(
-          left: left,
-          top: openAbove ? null : anchorTopLeft.dy + anchorSize.height + gap,
-          bottom: openAbove ? screen.height - anchorTopLeft.dy + gap : null,
-          width: panelWidth,
-          child: Material(
-            type: MaterialType.transparency,
-            child: Container(
-              constraints: BoxConstraints(maxHeight: availHeight),
-              decoration: BoxDecoration(
-                color: AppDesign.card,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppDesign.stroke),
-                boxShadow: AppDesign.cardShadow(),
-              ),
-              child: panelBuilder(overlayContext, close),
-            ),
-          ),
-        ),
-      ],
+        child: panelBuilder(context, close),
+      ),
     ),
   );
-  overlay.insert(entry);
-  return completer.future;
+}
+
+/// A small panel beside what opened it. A route of its own, so Back, Escape
+/// and a tap beside it close the panel and not the page below, whatever that
+/// page does with Back.
+class AnchoredRoute<T> extends PopupRoute<T> {
+  final double left, width;
+  final double? top, bottom;
+  final Widget Function(BuildContext context, bool Function([T? value]) close)
+  builder;
+
+  AnchoredRoute({
+    required this.left,
+    required this.width,
+    required this.builder,
+    this.top,
+    this.bottom,
+  });
+
+  @override
+  bool get barrierDismissible => true;
+  @override
+  Color? get barrierColor => null;
+  @override
+  String get barrierLabel => 'Close';
+  @override
+  Duration get transitionDuration => Duration.zero;
+
+  // False when it was closed already: a second quick tap does nothing.
+  bool _close([T? value]) {
+    if (!isCurrent) return false;
+    navigator!.pop(value);
+    return true;
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => Stack(
+    children: [
+      Positioned(
+        left: left,
+        top: top,
+        bottom: bottom,
+        width: width,
+        child: Material(
+          type: MaterialType.transparency,
+          child: builder(context, _close),
+        ),
+      ),
+    ],
+  );
 }
 
 /// One selectable row inside an [AnchoredOptionsPanel].

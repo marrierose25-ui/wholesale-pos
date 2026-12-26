@@ -202,7 +202,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
         ),
       ),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => name.dispose());
+    // No dispose: the window still draws its field while it closes.
     if (saved == true && mounted) {
       widget.onDataChanged?.call();
       await _load();
@@ -258,7 +258,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
         ),
       ),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => name.dispose());
+    // No dispose: the window still draws its field while it closes.
     if (saved == true && mounted) {
       widget.onDataChanged?.call();
       await _load();
@@ -354,7 +354,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
         },
       ),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => search.dispose());
+    // No dispose: the window still draws its field while it closes.
     if (picked == null || !mounted) return;
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -1729,10 +1729,7 @@ Future<bool?> showFakturPayDialog({
       },
     ),
   );
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    cash.dispose();
-    bank.dispose();
-  });
+  // No dispose: the window still draws its fields while it closes.
   return done;
 }
 

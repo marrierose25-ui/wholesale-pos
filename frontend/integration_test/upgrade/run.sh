@@ -34,7 +34,14 @@ alive() {
 adb uninstall $APP >/dev/null 2>&1 || true
 echo '== the old version makes a shop'
 adb install "$APKS/old.apk"
-start; heard FILLED; alive 10
+# Android may start a new program twice right after it was put on.
+for _ in 1 2 3; do
+  start
+  if (heard FILLED); then break; fi
+  adb shell pm clear $APP
+done
+adb logcat -d -s flutter | grep -q 'SHOP FILLED'
+alive 10
 
 echo '== the new version over it'
 adb install -r "$APKS/check.apk"

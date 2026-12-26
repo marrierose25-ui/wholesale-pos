@@ -1434,7 +1434,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         },
       ),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => price.dispose());
+    // No dispose: the window still draws its field while it closes.
     if (saved == true && mounted) {
       await _save();
       if (mounted) await _reload();
@@ -1485,7 +1485,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
         },
       ),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => qty.dispose());
+    // No dispose: the window still draws its field while it closes.
     if (saved == true && mounted) {
       await _save();
       if (mounted) await _reload();

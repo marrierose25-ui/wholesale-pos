@@ -83,65 +83,14 @@ Future<void> showMoreMenu(BuildContext context, List<MoreMenuItem> items) {
   final bottom = openAbove ? screen.height - anchorTopLeft.dy + gap : null;
 
   return navigator.push(
-    _MoreMenuRoute(
-      items: items,
+    AnchoredRoute<void>(
       left: left,
       top: top,
       bottom: bottom,
       width: panelWidth,
+      builder: (context, close) =>
+          _MoreMenuPanel(items: items, onClose: () => close()),
     ),
-  );
-}
-
-/// A route of its own, so Back, Escape and a tap beside it close the menu and
-/// not the page below, whatever that page does with Back.
-class _MoreMenuRoute extends PopupRoute<void> {
-  final List<MoreMenuItem> items;
-  final double left, width;
-  final double? top, bottom;
-
-  _MoreMenuRoute({
-    required this.items,
-    required this.left,
-    required this.width,
-    this.top,
-    this.bottom,
-  });
-
-  @override
-  bool get barrierDismissible => true;
-  @override
-  Color? get barrierColor => null;
-  @override
-  String get barrierLabel => 'Close';
-  @override
-  Duration get transitionDuration => Duration.zero;
-
-  // False when it was closed already: a second quick tap does nothing.
-  bool _close() {
-    if (!isCurrent) return false;
-    navigator!.pop();
-    return true;
-  }
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) => Stack(
-    children: [
-      Positioned(
-        left: left,
-        top: top,
-        bottom: bottom,
-        width: width,
-        child: Material(
-          type: MaterialType.transparency,
-          child: _MoreMenuPanel(items: items, onClose: _close),
-        ),
-      ),
-    ],
   );
 }
 

@@ -722,8 +722,8 @@ On a phone the database program comes with Android: SQLite 3.9 on Android 7,
 3.22 on Android 10, 3.32 on Android 13. Windows and the tests bring a new one.
 So the local SQL uses no `ON CONFLICT ... DO UPDATE`, `UPDATE ... FROM`,
 `RETURNING`, window or json functions, and `DROP COLUMN` only behind a version
-check; `test/core/database/old_android_sql_test.dart` looks for them. Android 7
-also refuses `LOWER()` in an index: `_uniqueName` then uses
+check; `test/core/database/old_android_sql_test.dart` looks for all of them but
+`UPDATE ... FROM`. Android 7 also refuses `LOWER()` in an index: `_uniqueName` then uses
 `COLLATE NOCASE`, the same rule for these names. The CI job `android-database`
 runs on Android 7 and 14.
 

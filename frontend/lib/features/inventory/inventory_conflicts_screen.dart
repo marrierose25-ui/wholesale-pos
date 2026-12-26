@@ -220,8 +220,7 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
         ),
       ),
     );
-    countController.dispose();
-    noteController.dispose();
+    // No dispose: the window still draws its fields while it closes.
     if (result == null || !mounted) return;
 
     setState(() {

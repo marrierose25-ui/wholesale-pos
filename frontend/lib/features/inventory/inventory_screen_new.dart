@@ -529,6 +529,7 @@ class InventoryScreenState extends State<InventoryScreen>
           }
 
           return AlertDialog(
+            scrollable: true,
             backgroundColor: AppDesign.card,
             title: Text(
               'Select Category',

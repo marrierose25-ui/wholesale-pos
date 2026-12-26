@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import 'core/auth/features.dart';
 import 'core/backend/app_backend.dart';
 import 'core/shell/phone_frame.dart';
+import 'core/shell/typing_room.dart';
 import 'core/shell/refreshable_tab.dart';
 import 'phone_shortcuts.dart';
 import 'core/theme/app_design.dart';
@@ -100,7 +100,7 @@ class _PosRootState extends State<PosRoot> {
       title: 'Wholesale POS',
       debugShowCheckedModeBanner: false,
       navigatorObservers: [_tapGuard],
-      builder: (_, child) => TapGuard(child: child),
+      builder: (_, child) => TapGuard(child: TypingRoom(child: child)),
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: _themeMode,
@@ -914,12 +914,7 @@ class _MainScaffoldState extends State<MainScaffold>
                 ),
                 child: SafeArea(
                   right: false,
-                  // A sideways phone with its keyboard open is too low for it all.
-                  child: LayoutBuilder(
-                    builder: (context, box) => SingleChildScrollView(
-                      child: SizedBox(
-                        height: max(box.maxHeight, 260),
-                        child: Column(
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
@@ -1036,9 +1031,6 @@ class _MainScaffoldState extends State<MainScaffold>
                     ),
                   ],
                 ),
-                      ),
-                    ),
-                  ),
                 ),
               ),
               Expanded(child: _backGuard(_tabSwitcher(screens))),

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 import 'dart:io' show Platform;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -28,6 +27,7 @@ import 'core/sync/owner_bootstrap_service.dart';
 import 'core/sync/sync_runtime.dart';
 import 'core/sync/sync_service.dart';
 import 'core/shell/phone_frame.dart';
+import 'core/shell/typing_room.dart';
 import 'core/shell/refresh.dart';
 import 'core/shell/refreshable_tab.dart';
 import 'phone_shortcuts.dart';
@@ -312,7 +312,8 @@ class _WholesalePosAppState extends State<WholesalePosApp> {
       title: 'Wholesale POS',
       debugShowCheckedModeBanner: false,
       navigatorObservers: [_tapGuard],
-      builder: (_, child) => ClockWarning(child: TapGuard(child: child)),
+      builder: (_, child) =>
+          ClockWarning(child: TapGuard(child: TypingRoom(child: child))),
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: _themeMode,
@@ -742,8 +743,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
       ),
     );
     if (renewed != true || !mounted) return;
+    // No dispose: the window still draws its fields while it closes.
     final password = passwordController.text;
-    passwordController.dispose();
     await service.acquire(
       user: user,
       username: user.username,
@@ -1477,12 +1478,7 @@ class _MainLayoutState extends State<MainLayout> {
                 ),
                 child: SafeArea(
                   right: false,
-                  // A sideways phone with its keyboard open is too low for it all.
-                  child: LayoutBuilder(
-                    builder: (context, box) => SingleChildScrollView(
-                      child: SizedBox(
-                        height: max(box.maxHeight, 260),
-                        child: Column(
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
@@ -1601,9 +1597,6 @@ class _MainLayoutState extends State<MainLayout> {
                     ),
                   ],
                 ),
-                      ),
-                    ),
-                  ),
                 ),
               ),
               Expanded(

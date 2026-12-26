@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/core/feedback/tap_guard.dart';
+import 'package:wholesale_pos_app/core/shell/typing_room.dart';
 import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/main.dart';
@@ -60,7 +61,11 @@ void main() {
 
     void calm(String after) {
       final error = tester.takeException();
-      if (error != null) fail('after $after: $error');
+      if (error == null) return;
+      fail(
+        'after $after: '
+        '${error is FlutterError ? error.toStringDeep() : error}',
+      );
     }
 
     Future<void> open() async {
@@ -73,7 +78,7 @@ void main() {
           key: UniqueKey(),
           theme: AppTheme.light(),
           navigatorObservers: [TapGuard.observer()],
-          builder: (_, child) => TapGuard(child: child),
+          builder: (_, child) => TapGuard(child: TypingRoom(child: child)),
           home: MainLayout(
             db: db,
             productRepository: SqfliteProductRepository(db),
@@ -116,10 +121,18 @@ void main() {
 
     final more = find.byKey(const ValueKey('phone_menu')).hitTestable();
     final sidebar = find.text('Wholesale POS').hitTestable();
+    // The ☰ menu has the app's name on it too, and is not a sidebar.
     bool atHome() =>
-        more.evaluate().isNotEmpty || sidebar.evaluate().isNotEmpty;
+        find.byType(Drawer).evaluate().isEmpty &&
+        (more.evaluate().isNotEmpty || sidebar.evaluate().isNotEmpty);
     Future<void> home() async {
-      FocusManager.instance.primaryFocus?.unfocus();
+      // A closed window gives the keyboard back to the field behind it.
+      Future<void> hideKeyboard() async {
+        FocusManager.instance.primaryFocus?.unfocus();
+        await settle();
+      }
+
+      await hideKeyboard();
       for (var i = 0; i < 8 && !atHome(); i++) {
         await tester.binding.handlePopRoute();
         await settle();
@@ -130,6 +143,7 @@ void main() {
           await settle();
         }
       }
+      await hideKeyboard();
       expect(atHome(), isTrue, reason:
           'the way back to the main pages from: '
           '${seen()}'
@@ -201,6 +215,14 @@ void main() {
       }
       await turn('on $page');
       await turn('back on $page');
+      // With the keyboard open there is much less room.
+      final fields = find.byType(EditableText).hitTestable();
+      if (fields.evaluate().isEmpty) continue;
+      await tester.showKeyboard(fields.first);
+      await settle();
+      calm('$page, keyboard');
+      await turn('on $page with the keyboard');
+      await turn('back on $page with the keyboard');
     }
 
     // A sale by hand.

@@ -372,7 +372,7 @@ Future<int?> showTakeQuantitySheet(
       },
     ),
   );
-  WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+  // No dispose: the window still draws its field while it closes.
   return result;
 }
 
