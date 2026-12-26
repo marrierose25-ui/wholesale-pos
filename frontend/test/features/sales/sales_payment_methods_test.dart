@@ -138,7 +138,12 @@ void main() {
       '2',
     );
     await tester.pump();
-    // Pick Walk-in customer so the form is complete (Round 4: no default).
+    // Phone redesign (Dec 2026): the picked line is filled in a sheet.
+    if (find.text('Done').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Done'));
+      await pumpFrames(tester, 10);
+    }
+    // Pick Walk-in customer so the form is complete (no default).
     await tester.enterText(
       find.byKey(const Key('customer_search_field')),
       'Berari',
@@ -216,7 +221,7 @@ void main() {
       // inputs plus the computed credit remainder.
       expect(find.byKey(const Key('pos_cash')), findsOneWidget);
       expect(find.byKey(const Key('pos_bank')), findsOneWidget);
-      expect(find.text('On credit'), findsWidgets);
+      expect(find.text('On loan'), findsWidgets);
     });
 
     expect(tester.takeException(), isNull);
@@ -237,7 +242,7 @@ void main() {
       await openFilledForm(tester);
       await nextStep(tester);
 
-      // Round 3: Note is optional, so posting is blocked when leaving money
+      // Note is optional, so posting is blocked when leaving money
       // on credit for a walk-in customer (no saved customer selected).
       await tester.enterText(find.byKey(const Key('pos_cash')), '0');
       await tester.pump();
@@ -326,8 +331,31 @@ void main() {
       await openFilledForm(tester);
       // No tenders entered: the whole Br 1,000 becomes customer credit.
       // Tap Change on CustomerTypeAhead to switch to the named debtor.
+      // Phone redesign (Dec 2026): customer and store are one line first.
+      await tester.tap(find.text('Change'));
+      await pumpFrames(tester, 3);
       await tester.tap(find.byKey(const Key('customer_change')));
       await pumpFrames(tester, 3);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(CustomerTypeAhead),
+          matching: find.byType(TextField),
+        ),
+        'Almaz',
+      );
+      await pumpFrames(tester, 10);
+      // "+ New customer" starts with the name already typed.
+      await tester.tap(find.text('+ New customer').last);
+      await pumpFrames(tester, 5);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Almaz'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel').last);
+      await pumpFrames(tester, 5);
       await tester.enterText(
         find.descendant(
           of: find.byType(CustomerTypeAhead),

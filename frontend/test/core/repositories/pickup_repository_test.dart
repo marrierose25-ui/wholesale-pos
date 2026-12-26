@@ -31,6 +31,7 @@ void main() {
       'password_hash': 'x',
       'salt': 'x',
       'role': 'CASHIER',
+      'permissions': '["pickups"]',
       'created_at': now,
     });
     await db.insert('shifts', {
@@ -164,7 +165,7 @@ void main() {
       whereArgs: ['stock-1'],
     );
     expect(stock.single['on_hand_milliunits'], 1200);
-    // D-REFUND/D-LOAN: the refund lives on the CANCEL row itself — share ==
+    // The refund lives on the CANCEL row itself — share ==
     // refunded, no credit_repayments mirror row.
     final cancels = await db.query(
       'sale_pickups',
@@ -185,10 +186,49 @@ void main() {
     expect(operations.single['status'], 'POSTED');
     final movements = await db.query(
       'stock_movements',
-      where: "kind = ? AND sale_item_id = ?",
-      whereArgs: ['ADJUSTMENT_IN', 'item-1'],
+      // Like the cloud's own row: it belongs to the cancellation.
+      where:
+          'kind = ? AND operation_id IN '
+          "(SELECT id FROM stock_operations WHERE source_kind = 'PICKUP_CANCEL')",
+      whereArgs: ['ADJUSTMENT_IN'],
     );
     expect(movements.single['quantity_milliunits'], 200);
+  });
+
+  test('refunding two lines works when the first never left the stock', () async {
+    await saveCollectLaterSale();
+    final first = (await db.query('sale_items')).single;
+    // A line of an older sale: its goods have no stock movement here.
+    await db.insert('sale_items', {...first, 'id': 'item-0'});
+    await db.update('sales', {
+      'subtotal_minor_units': 20000,
+      'total_minor_units': 20000,
+      'amount_paid_minor_units': 20000,
+    });
+    await db.update('sale_payments', {'amount_minor_units': 20000});
+    for (final order in [
+      {'item-0': 200, 'item-1': 200},
+      {'item-1': 200, 'item-0': 200},
+    ]) {
+      expect(
+        await pickups.cancelRemainder(
+          saleId: 'sale-1',
+          cancelMilliunits: order,
+          refundMethod: 'CASH',
+          userId: 'owner-1',
+        ),
+        4000,
+      );
+    }
+    expect(
+      await db.query('sale_pickups', where: "kind = 'CANCEL'"),
+      hasLength(4),
+    );
+    expect(
+      (await db.query('store_inventory')).single['on_hand_milliunits'],
+      1400,
+    );
+    expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
   });
 
   test('cash cancel without an open shift is refused', () async {
@@ -260,7 +300,6 @@ void main() {
     // cancel 300 as LOAN -> outstanding 100, void -> outstanding 0 and the
     // 600 cash tender comes back exactly once.
     await saveMixedCollectLaterSale();
-    final credit = SqfliteCreditRepository(db);
     final cancelRefund = await pickups.cancelRemainder(
       saleId: 'sale-1',
       cancelMilliunits: {'item-1': 300},
@@ -269,7 +308,7 @@ void main() {
     );
     expect(cancelRefund, 3000);
     // Debt after the cancel: 4000 loan - 3000 credited = 1000.
-    expect(await credit.customerOutstandingMinorUnits('c-1'), 1000);
+    expect(await SqfliteSaleRepository.customerOutstandingMinorUnits(db, 'c-1'), 1000);
 
     final shifts = SqfliteShiftRepository(db);
     final shift = Shift(
@@ -286,7 +325,7 @@ void main() {
 
     // Voiding drops the LOAN tender AND its LOAN cancel credit out of the
     // derived balance together, so the debt disappears without a refund row.
-    expect(await credit.customerOutstandingMinorUnits('c-1'), 0);
+    expect(await SqfliteSaleRepository.customerOutstandingMinorUnits(db, 'c-1'), 0);
     expect(
       await db.query('credit_repayments', where: "id LIKE 'refund:%'"),
       isEmpty,
@@ -316,11 +355,8 @@ void main() {
     expect(await pickups.listWaiting(), isEmpty);
   });
 
-  test('a LOAN cancel beyond the customer balance is refused (D-LOAN)',
+  test('a LOAN cancel is not limited by the customer balance',
       () async {
-    // 100.00 loan sale, customer already repaid 95.00 -> owes 5.00. A 50.00
-    // cancellation would credit 50.00 of debt that does not exist, so the
-    // whole action is refused and the owner is pointed at CASH/BANK.
     await sales.saveSale(Sale(
       id: 'sale-1',
       receiptNumber: 'CL-1',
@@ -371,6 +407,25 @@ void main() {
       'created_by': 'owner-1',
       'created_at': DateTime.now().toIso8601String(),
     });
+    // The customer balance no longer blocks a LOAN refund.
+    final refund = await pickups.cancelRemainder(
+      saleId: 'sale-1',
+      cancelMilliunits: {'item-1': 500},
+      refundMethod: 'LOAN',
+      userId: 'owner-1',
+    );
+    expect(refund, 5000);
+    final stock = await db.query(
+      'store_inventory',
+      where: 'id = ?',
+      whereArgs: ['stock-1'],
+    );
+    expect(stock.single['on_hand_milliunits'], 1500);
+  });
+
+  test('a LOAN cancel above the sale loan headroom is refused',
+      () async {
+    await saveMixedCollectLaterSale(); // 4000 loan headroom
     await expectLater(
       pickups.cancelRemainder(
         saleId: 'sale-1',
@@ -386,20 +441,22 @@ void main() {
         ),
       ),
     );
-    expect(
-      await db.query('sale_pickups', where: "kind = 'CANCEL'"),
-      isEmpty,
+    expect(await db.query('sale_pickups', where: "kind = 'CANCEL'"), isEmpty);
+    final first = await pickups.cancelRemainder(
+      saleId: 'sale-1',
+      cancelMilliunits: {'item-1': 300},
+      refundMethod: 'LOAN',
+      userId: 'owner-1',
     );
-    // Nothing moved: stock and balance are untouched.
-    final stock = await db.query(
-      'store_inventory',
-      where: 'id = ?',
-      whereArgs: ['stock-1'],
-    );
-    expect(stock.single['on_hand_milliunits'], 1000);
-    expect(
-      await SqfliteCreditRepository(db).customerOutstandingMinorUnits('c-1'),
-      500,
+    expect(first, 3000);
+    await expectLater(
+      pickups.cancelRemainder(
+        saleId: 'sale-1',
+        cancelMilliunits: {'item-1': 200},
+        refundMethod: 'LOAN',
+        userId: 'owner-1',
+      ),
+      throwsException,
     );
   });
 
@@ -473,7 +530,7 @@ void main() {
       status: 'OPEN',
       openedAt: DateTime.now(),
     ));
-    // D-SWAP: the drawer nets out — -30.00 refund + 45.00 replacement cash
+    // The drawer nets out — -30.00 refund + 45.00 replacement cash
     // = +15.00 versus before the swap, measured on expected cash.
     expect(
       (after['expected_cash'] as int) - (before['expected_cash'] as int),
@@ -534,14 +591,153 @@ void main() {
     expect(newSale, isEmpty);
   });
 
-  test('non-owner cannot cancel or swap', () async {
-    await saveCollectLaterSale();
+  test('cashier refunds 1 of 2 by cash; swap stays owner-only; no tick refused',
+      () async {
+    await db.update('products', {'avg_cost_mm': 500000},
+        where: 'id = ?', whereArgs: ['prod-1']);
+    await sales.saveSale(Sale(
+      id: 'sale-1',
+      receiptNumber: 'CL-1',
+      cashierId: 'owner-1',
+      deviceId: 'd-1',
+      shiftId: 'shift-1',
+      customerId: 'c-1',
+      customerName: 'Walk-in Customer',
+      collectLater: true,
+      subtotalMinorUnits: 20000,
+      discountMinorUnits: 0,
+      totalMinorUnits: 20000,
+      amountPaidMinorUnits: 20000,
+      changeMinorUnits: 0,
+      createdAt: DateTime.now(),
+      items: [
+        SaleItem(
+          id: 'item-1',
+          saleId: 'sale-1',
+          productId: 'prod-1',
+          stockStoreId: 'store-1',
+          productNameSnapshot: 'Flour',
+          unitPriceSnapshotMinorUnits: 10000,
+          quantityText: '2',
+          billingQuantityMilliunits: 2000,
+          lineTotalMinorUnits: 20000,
+          unitCostMm: 500000,
+          takeNowBillingMilliunits: 0,
+        ),
+      ],
+      payments: [
+        SalePayment(
+          id: 'pay-1',
+          saleId: 'sale-1',
+          method: 'CASH',
+          amountMinorUnits: 20000,
+          createdAt: DateTime.now(),
+        ),
+      ],
+    ));
+    await db.update('shifts', {'status': 'CLOSED'}, where: "id = 'shift-1'");
+    await db.insert('shifts', {
+      'id': 'shift-cashier',
+      'cashier_id': 'cashier-1',
+      'opening_cash_minor_units': 0,
+      'status': 'OPEN',
+      'opened_at': DateTime.now().toIso8601String(),
+    });
+    final shifts = SqfliteShiftRepository(db);
+    final cashierShift = Shift(
+      id: 'shift-cashier',
+      cashierId: 'cashier-1',
+      openingCashMinorUnits: 0,
+      status: 'OPEN',
+      openedAt: DateTime.now(),
+    );
+    final before = await shifts.getShiftSummary(cashierShift);
+    final refund = await pickups.cancelRemainder(
+      saleId: 'sale-1',
+      cancelMilliunits: {'item-1': 1000},
+      refundMethod: 'CASH',
+      userId: 'cashier-1',
+    );
+    expect(refund, 10000);
+    final after = await shifts.getShiftSummary(cashierShift);
+    expect(
+      (after['expected_cash'] as int) - (before['expected_cash'] as int),
+      -10000,
+    );
+    final stock = await db.query(
+      'store_inventory',
+      where: 'id = ?',
+      whereArgs: ['stock-1'],
+    );
+    expect(stock.single['on_hand_milliunits'], 1000);
+    final movement = await db.query(
+      'stock_movements',
+      // Like the cloud's own row: it belongs to the cancellation.
+      where:
+          'kind = ? AND operation_id IN '
+          "(SELECT id FROM stock_operations WHERE source_kind = 'PICKUP_CANCEL')",
+      whereArgs: ['ADJUSTMENT_IN'],
+    );
+    expect(movement.single['unit_cost_mm'], 500000);
+    // Slip shows the rest still waiting.
+    expect((await pickups.listWaiting()).single.lines.single.waitingMilliunits,
+        1000);
+
+    final replacement = Sale(
+      id: 'sale-2',
+      receiptNumber: 'CL-2',
+      cashierId: 'cashier-1',
+      deviceId: 'd-1',
+      shiftId: 'shift-cashier',
+      customerId: 'c-1',
+      customerName: 'Walk-in Customer',
+      collectLater: true,
+      subtotalMinorUnits: 4000,
+      discountMinorUnits: 0,
+      totalMinorUnits: 4000,
+      amountPaidMinorUnits: 4000,
+      changeMinorUnits: 0,
+      createdAt: DateTime.now(),
+      items: [
+        SaleItem(
+          id: 'item-2',
+          saleId: 'sale-2',
+          productId: 'prod-1',
+          stockStoreId: 'store-1',
+          productNameSnapshot: 'Flour',
+          unitPriceSnapshotMinorUnits: 10000,
+          quantityText: '0.4',
+          billingQuantityMilliunits: 400,
+          lineTotalMinorUnits: 4000,
+          takeNowBillingMilliunits: 0,
+        ),
+      ],
+    );
+    await expectLater(
+      pickups.swap(
+        saleId: 'sale-1',
+        cancelMilliunits: {'item-1': 400},
+        newSale: replacement,
+        userId: 'cashier-1',
+      ),
+      throwsException,
+    );
+
+    await db.insert('users', {
+      'id': 'cashier-no',
+      'username': 'cashierno',
+      'password_hash': 'x',
+      'salt': 'x',
+      'role': 'CASHIER',
+      'permissions': '[]',
+      'created_at': DateTime.now().toIso8601String(),
+    });
     await expectLater(
       pickups.cancelRemainder(
         saleId: 'sale-1',
-        cancelMilliunits: {'item-1': 100},
-        refundMethod: 'CASH',
-        userId: 'cashier-1',
+        cancelMilliunits: {'item-1': 400},
+        refundMethod: 'BANK',
+        userId: 'cashier-no',
       ),
       throwsException,
     );
@@ -609,7 +805,7 @@ void main() {
   });
 
   test('waiting order reports its stock store and warehouse flag', () async {
-    // Round 4 F3: the sale's stock store decides the detail's default
+    // The sale's stock store decides the detail's default
     // action. store-1 is a plain sellable store here, so the order starts
     // non-warehouse; flipping auto_picklist flips the flag.
     await saveCollectLaterSale();

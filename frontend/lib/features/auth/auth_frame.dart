@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 
-/// Round 3 auth frame (mockup 33): the shared layout of the sign-in and
+/// auth frame: the shared layout of the sign-in and
 /// activation screens. Wide (>= 900 px): a green brand panel on the left and
 /// the white form card centred on the right, max 400 px wide. Phone: a 140 px
 /// brand header on top with the card below.
@@ -18,7 +18,7 @@ class AuthFrame extends StatelessWidget {
     required this.title,
     required this.child,
     this.shopName,
-    this.tagline = 'Selling, stock and credit — in one place.',
+    this.tagline = 'Selling, stock and loans — in one place.',
   });
 
   String get _shop {
@@ -28,7 +28,7 @@ class AuthFrame extends StatelessWidget {
 
   Widget _brand({required bool compact}) {
     final shop = _shop;
-    final initial = shop.isEmpty ? 'W' : shop[0].toUpperCase();
+    final initial = shop.isEmpty ? 'W' : shop.characters.first.toUpperCase();
     return Container(
       color: AppDesign.accent,
       alignment: compact ? Alignment.center : Alignment.centerLeft,

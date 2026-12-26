@@ -86,7 +86,7 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
-    // Round 5 B1: a new database queues its Berari row; start empty.
+    // A new database queues its Berari row; start empty.
     await db.delete('sync_outbox');
     outbox = SqfliteSyncOutboxRepository(db);
   });
@@ -159,4 +159,21 @@ void main() {
     expect(left.map((e) => e.id), ['b']);
     expect(await outbox.quarantinedCount(), 0);
   });
+  test('different writers of one faktur are sent in separate batches', () async {
+    for (final (i, actor) in ['owner', 'cashier'].indexed) {
+      await db.insert('sync_outbox', {
+        'id': 'edit-$i',
+        'entity_type': SyncEntities.bulkOrder,
+        'entity_id': 'faktur',
+        'operation': SyncOperations.upsert,
+        'payload': jsonEncode({'actor_id': actor, 'bulk_order': {'id': 'faktur'}}),
+        'created_at': DateTime.utc(2026, 1, 1, 0, 0, i).toIso8601String(),
+      });
+    }
+    final backend = _CappedBackend(1 << 30);
+    final result = await SyncService(outbox, backend).syncNow();
+    expect(result.pushed, 2);
+    expect(backend.batchSizes, [1, 1]);
+  });
+
 }

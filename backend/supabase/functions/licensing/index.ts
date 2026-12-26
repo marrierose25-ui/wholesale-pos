@@ -65,7 +65,7 @@ const RATE_LIMIT_HASH_KEY = Deno.env.get("RATE_LIMIT_HASH_KEY") || SERVICE_KEY;
 // code probing is impractical.
 const ACTIVATE_LIMIT = 30;
 const ACTIVATE_WINDOW_SECONDS = 600;
-// Source-based bounds (Request 2 review): the per-code limit above does NOT
+// Source-based bounds: the per-code limit above does NOT
 // stop an attacker rotating through many candidate codes, because every new
 // code gets a fresh bucket. These two buckets close that hole:
 //   * per-source-hint — every activation attempt is charged against a
@@ -308,7 +308,7 @@ async function activateDevice(
     case "revoked":
       return json({ ok: false, error: "License revoked." }, 403);
     case "device_revoked":
-      // SEC-01 (A): the owner deactivated this till. The activation code
+      // The owner deactivated this till. The activation code
       // alone never brings it back; the owner reactivates it in Devices.
       return json({
         ok: false,
@@ -411,7 +411,7 @@ async function writeAudit(
     detail,
   });
   if (error) {
-    // SEC-07: never write the activation code to logs; a short SHA-256
+    // Never write the activation code to logs; a short SHA-256
     // prefix is enough for an operator to correlate with license_audit.
     console.error("license_audit insert failed:", error.message, {
       event,

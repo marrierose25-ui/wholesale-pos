@@ -85,7 +85,7 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
-      appBar: const AppTopBar(title: 'Settings'),
+      appBar: const AppTopBar(title: 'Settings', showBack: false),
       body: AppBackground(
         child: ListView(
           padding: const EdgeInsets.all(24),
@@ -104,7 +104,7 @@ class _WebSettingsScreenState extends State<WebSettingsScreen> {
                     child: Text(
                       widget.currentUser.username.isEmpty
                           ? '?'
-                          : widget.currentUser.username[0].toUpperCase(),
+                          : widget.currentUser.username.characters.first.toUpperCase(),
                       style: const TextStyle(
                         color: AppDesign.onBlue,
                         fontWeight: FontWeight.w700,

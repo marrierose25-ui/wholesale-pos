@@ -1,9 +1,9 @@
 import type { Ctx } from "../../shared/types.ts";
 import { json, rpcFailure, str } from "../../shared/helpers.ts";
 
-// F2 bulk orders: every action is a thin RPC call. The money, quantity,
+// Bulk orders: every action is a thin RPC call. The money, quantity,
 // stock, allocation and refund math lives in the SECURITY DEFINER functions
-// in migration 20270118000000_bulk_orders.sql — one transaction per call,
+// in the server schema — one transaction per call,
 // with the owner and feature gates repeated inside the function. These
 // handlers only check the envelope shape and forward the verified tenant
 // and actor; they never compute a total or an allocation themselves.
@@ -12,7 +12,44 @@ function rpcJson(data: any): any {
   return typeof data === "string" ? JSON.parse(data) : (data ?? {});
 }
 
-// take/untake arrive as (line_id, quantity). Round 5 C4 (M3): takes move no
+async function pickupOnly(db: any, ctx: Ctx): Promise<boolean> {
+  if (ctx.role === "OWNER") return false;
+  const whole = [
+    "bulk_orders",
+    "bulk_orders_take",
+    "warehouse",
+    "warehouse_fill",
+    "dashboard",
+    "history",
+    "register_history",
+  ];
+  const checks = await Promise.all(whole.map(
+    (feature) =>
+      db.rpc("pos_user_has_feature", {
+        p_customer: ctx.customerId,
+        p_user: ctx.userId,
+        p_feature: feature,
+      }),
+  ));
+  if (checks.some((c) => c.error)) {
+    throw new Error("Could not check faktur access.");
+  }
+  return !checks.some((c) => c.data === true);
+}
+
+async function pickupOrderIds(db: any, ctx: Ctx): Promise<Set<string>> {
+  const ids = new Set<string>();
+  for (let offset = 0;; offset += 500) {
+    const { data, error } = await db.from("bulk_order_takes").select("order_id")
+      .eq("customer_id", ctx.customerId).eq("kind", "LATER")
+      .order("id").range(offset, offset + 499);
+    if (error) throw new Error(error.message);
+    for (const row of data ?? []) ids.add(row.order_id);
+    if ((data?.length ?? 0) < 500) return ids;
+  }
+}
+
+// take/untake arrive as (line_id, quantity). Takes move no
 // stock — stock left at create through the reserve operation — so pos-api
 // hands take_core a payload with no stock operation.
 async function postTake(
@@ -65,12 +102,22 @@ export async function listBulkOrders(db: any, ctx: Ctx, body: any) {
   });
   if (error) return rpcFailure(error.message);
   const res = rpcJson(data);
-  return json({ ok: true, orders: res.orders ?? [] });
+  const orders = res.orders ?? [];
+  if (await pickupOnly(db, ctx)) {
+    const ids = await pickupOrderIds(db, ctx);
+    return json({ ok: true, orders: orders.filter((o: any) => ids.has(o.id)) });
+  }
+  return json({ ok: true, orders });
 }
 
 export async function getBulkOrder(db: any, ctx: Ctx, body: any) {
   const orderId = str(body?.order_id);
   if (!orderId) return json({ ok: false, error: "Order id required." }, 400);
+  if (
+    await pickupOnly(db, ctx) && !(await pickupOrderIds(db, ctx)).has(orderId)
+  ) {
+    return json({ ok: false, error: "Faktur not found." }, 404);
+  }
   const { data, error } = await db.rpc("pos_get_bulk_order", {
     p_customer: ctx.customerId,
     p_order_id: orderId,
@@ -155,35 +202,12 @@ export function untakeBulkOrderLine(db: any, ctx: Ctx, body: any) {
   return postTake(db, ctx, body, "RETURN");
 }
 
-export async function payBulkOrder(db: any, ctx: Ctx, body: any) {
-  const orderId = str(body?.order_id);
-  const cash = Number(body?.cash_minor_units);
-  const bank = Number(body?.bank_minor_units);
-  if (!orderId || !Number.isFinite(cash) || !Number.isFinite(bank)) {
-    return json({ ok: false, error: "Incomplete payment." }, 400);
-  }
-  const { error } = await db.rpc("pos_bulk_order_pay", {
-    p_customer: ctx.customerId,
-    p_actor: ctx.userId,
-    p_order_id: orderId,
-    p_cash: cash,
-    p_bank: bank,
-    p_shift_id: null,
-  });
-  if (error) return rpcFailure(error.message);
-  return json({ ok: true });
-}
-
-// Round 5 C7 (M6): split one payment across the oldest owing fakturs under a
-// single group id. The money, oldest-first due list and allocation live in the
-// SECURITY DEFINER pos_faktur_pay; this handler only forwards the verified
-// tenant and actor and returns the group id for the receipt label.
 export async function fakturPay(db: any, ctx: Ctx, body: any) {
-  const posCustomerId = str(body?.pos_customer_id);
+  const orderId = str(body?.order_id);
   const cash = Number(body?.cash_minor);
   const bank = Number(body?.bank_minor);
   if (
-    !posCustomerId || !Number.isFinite(cash) || !Number.isFinite(bank) ||
+    !orderId || !Number.isSafeInteger(cash) || !Number.isSafeInteger(bank) ||
     cash < 0 || bank < 0
   ) {
     return json({ ok: false, error: "Incomplete payment." }, 400);
@@ -191,8 +215,7 @@ export async function fakturPay(db: any, ctx: Ctx, body: any) {
   const { data, error } = await db.rpc("pos_faktur_pay", {
     p_customer: ctx.customerId,
     p_actor: ctx.userId,
-    p_pos_customer_id: posCustomerId,
-    p_up_to_order_id: str(body?.up_to_order_id) || null,
+    p_order_id: orderId,
     p_cash: cash,
     p_bank: bank,
     p_full: Boolean(body?.full),
@@ -201,18 +224,6 @@ export async function fakturPay(db: any, ctx: Ctx, body: any) {
   });
   if (error) return rpcFailure(error.message);
   return json({ ok: true, group_id: data });
-}
-
-export async function markBulkOrderPaidStep(db: any, ctx: Ctx, body: any) {
-  const orderId = str(body?.order_id);
-  if (!orderId) return json({ ok: false, error: "Order id required." }, 400);
-  const { error } = await db.rpc("pos_bulk_order_mark_paid_step", {
-    p_customer: ctx.customerId,
-    p_actor: ctx.userId,
-    p_order_id: orderId,
-  });
-  if (error) return rpcFailure(error.message);
-  return json({ ok: true });
 }
 
 export async function cancelBulkOrderLines(db: any, ctx: Ctx, body: any) {
@@ -252,7 +263,7 @@ export async function cancelBulkOrderLines(db: any, ctx: Ctx, body: any) {
   return json({ ok: true });
 }
 
-// Round 5 C9 (M9): "Customer takes the rest later" writes one LATER take row
+// "Customer takes the rest later" writes one LATER take row
 // per chosen live line with its untaken quantity. take_core owns the released
 // and permission gates, inserts the row and writes no stock or workers' pay.
 export async function leaveBulkOrderForPickup(
@@ -272,7 +283,7 @@ export async function leaveBulkOrderForPickup(
     return json(
       {
         ok: false,
-        error: "Release the order before leaving items for pickup.",
+        error: "Release the order before sending items to ቀሪ እቃ.",
       },
       400,
     );
@@ -331,4 +342,22 @@ export async function bulkOrdersReport(db: any, ctx: Ctx, body: any) {
   if (error) return rpcFailure(error.message);
   const res = rpcJson(data);
   return json({ ok: true, ...res });
+}
+
+export async function archiveBulkOrder(db: any, ctx: Ctx, body: any) {
+  const { error } = await db.rpc("pos_bulk_order_archive", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_order_id: str(body?.order_id),
+  });
+  return error ? rpcFailure(error.message) : json({ ok: true });
+}
+export async function setBulkOrderRestMoved(db: any, ctx: Ctx, body: any) {
+  const { error } = await db.rpc("pos_bulk_order_set_rest_moved", {
+    p_customer: ctx.customerId,
+    p_actor: ctx.userId,
+    p_order_id: str(body?.order_id),
+    p_moved: body?.moved === true,
+  });
+  return error ? rpcFailure(error.message) : json({ ok: true });
 }

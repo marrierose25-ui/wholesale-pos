@@ -8,7 +8,7 @@ const SESSION_TTL_SECONDS = 3650 * 24 * 3600; // ~10 years; matches SessionStore
 
 // Verification accepts only these cost factors. A malformed or hostile stored
 // value can no longer force an unbounded PBKDF2 run (CPU denial of service) or
-// silently downgrade below the 10k floor. Legacy 210k hashes keep working.
+// silently downgrade below the 10k floor.
 const PBKDF2_SUPPORTED_ITERATIONS = new Set([10000, 210000, 300000]);
 
 // Request/credential input bounds. These cap the work a single public request
@@ -26,76 +26,8 @@ const ACTOR_GRANT_TTL_SECONDS = 30 * 24 * 3600;
 const OWNER = "OWNER";
 const CASHIER = "CASHIER";
 
-const FEATURE_KEYS = new Set([
-  "dashboard",
-  "pos",
-  "register",
-  "warehouse",
-  "warehouse_fill",
-  "history",
-  "reports",
-  "users",
-  "audit",
-  "register_history",
-]);
-
-const OWNER_ONLY = new Set([
-  "void_sale",
-  "approve_void",
-  "reject_void",
-  "list_void_requests",
-  "reset_password",
-  "set_user_active",
-  "create_user",
-  "set_user_permissions",
-  "set_user_phone",
-  "delete_user",
-  "list_devices",
-  "deactivate_device",
-  "reactivate_device",
-]);
-
-const ACTION_FEATURES: Record<string, string[]> = {
-  dashboard_summary: ["dashboard"],
-  revenue_trend: ["dashboard"],
-  list_products: ["pos"],
-  save_product: ["pos"],
-  update_product: ["pos"],
-  deactivate_product: ["pos"],
-  reactivate_product: ["pos"],
-  next_receipt_number: ["pos"],
-  insert_sale: ["pos"],
-  get_sale: ["pos"],
-  get_shift: ["register"],
-  ensure_shift: ["register"],
-  register_snapshot: ["register"],
-  open_shift: ["register"],
-  close_shift: ["register"],
-  add_cash_movement: ["register"],
-  shift_summary: ["register"],
-  list_picklists: ["warehouse", "warehouse_fill"],
-  get_picklist_items: ["warehouse", "warehouse_fill"],
-  create_picklist: ["warehouse"],
-  update_picklist_items: ["warehouse"],
-  update_picklist_item: ["warehouse", "warehouse_fill"],
-  delete_picklist_item: ["warehouse", "warehouse_fill"],
-  delete_picklist: ["warehouse", "warehouse_fill"],
-  get_customers: ["warehouse"],
-  add_customer: ["warehouse"],
-  toggle_picklist_item: ["warehouse", "warehouse_fill"],
-  search_sales: ["history", "register_history"],
-  request_void: ["pos", "history", "register_history"],
-  report_summary: ["reports"],
-  list_users: ["users"],
-  list_audit: ["audit"],
-  shift_history: ["register_history"],
-  list_cash_movements: ["register_history"],
-};
-
-// --- Durable login throttle (audit #14, Request 2) -------------------------
-// The old limiter was an in-memory Map: every cold start (and every extra
-// function instance) reset it, so it never actually bounded a distributed
-// attacker. Limits now live in `rate_limit_buckets` behind the atomic
+// --- Durable login throttle -------------------------
+// Limits live in `rate_limit_buckets` behind the atomic
 // `rate_limit_hit` / `rate_limit_reset` RPCs — they survive restarts,
 // concurrent hits cannot bypass them, and bucket keys are HMAC-SHA256
 // digests so no raw username, activation code, or IP is stored.
@@ -365,13 +297,29 @@ async function derive(
   return new Uint8Array(bits);
 }
 
+export interface Session {
+  userId: string;
+  customerId: string;
+  tv: number;
+  /// Set on the session a device gets for its actor grant: it may only release
+  /// the owner's voids (see VOID_RELEASE_ACTIONS).
+  voidsOnly?: boolean;
+}
+
 // --- JWT signing/verification -------------------------------------------------
 async function signJwt(
-  claims: { sub: string; cid: string; role: string; tv: number },
+  claims: {
+    sub: string;
+    cid: string;
+    role: string;
+    tv: number;
+    voidsOnly?: boolean;
+  },
+  ttlSeconds = SESSION_TTL_SECONDS,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: "HS256", typ: "JWT" };
-  const payload = { ...claims, iat: now, exp: now + SESSION_TTL_SECONDS };
+  const payload = { ...claims, iat: now, exp: now + ttlSeconds };
   const head = b64uStr(JSON.stringify(header));
   const body = b64uStr(JSON.stringify(payload));
   const sig = await hmac(`${head}.${body}`);
@@ -380,7 +328,7 @@ async function signJwt(
 
 async function verifyJwt(
   token: string,
-): Promise<{ userId: string; customerId: string; tv: number } | null> {
+): Promise<Session | null> {
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const expectSig = await hmac(`${parts[0]}.${parts[1]}`);
@@ -400,6 +348,7 @@ async function verifyJwt(
     userId: String(payload.sub),
     customerId: String(payload.cid),
     tv: Number(payload.tv ?? 0),
+    voidsOnly: payload.voidsOnly === true,
   };
 }
 
@@ -797,6 +746,50 @@ async function issueActorGrant(db: any, body: any): Promise<Response> {
   });
 }
 
+/// Trades an OWNER's actor grant for a ten-minute session that can do nothing
+/// but release voids. The grant was minted from that owner's password on this
+/// very device, and it is what already proves who sold or changed a price, so
+/// a void does not need the password a second time.
+async function ownerVoidSession(db: any, body: any): Promise<Response> {
+  const license = String(body.license ?? "");
+  const grant = String(body.grant ?? "");
+  if (!license || !grant) {
+    return json({ ok: false, error: "Missing fields" }, 400);
+  }
+  if (license.length > MAX_LICENSE_LENGTH || grant.length > 256) {
+    return json({ ok: false, error: "Invalid credentials." }, 400);
+  }
+  const proof = await verifyStandaloneDeviceLicense(db, license);
+  if (!proof.ok) return json({ ok: false, error: proof.error }, proof.status);
+  const blocked = await probeAllowed(db, "posapi:grant", proof.activationCode);
+  if (blocked) return blocked;
+
+  const hash = await db.rpc("pos_actor_grant_hash", { p_token: grant });
+  if (hash.error) throw new Error(hash.error.message);
+  const { data, error } = await db.rpc("pos_resolve_actor_grant", {
+    p_customer: proof.customerId,
+    p_grant_hash: hash.data,
+    p_device_fingerprint: proof.deviceFingerprint,
+  });
+  if (error) throw new Error(error.message);
+  const actor = Array.isArray(data) ? data[0] : data;
+  const user = actor?.user_id
+    ? await loadActiveUser(db, proof.customerId, actor.user_id)
+    : null;
+  if (!user) return json({ ok: false, error: "Invalid credentials." }, 401);
+  if (user.role !== OWNER) {
+    return json({ ok: false, error: "Owner access required." }, 403);
+  }
+  const token = await signJwt({
+    sub: actor.user_id,
+    cid: proof.customerId,
+    role: OWNER,
+    tv: user.tokenVersion,
+    voidsOnly: true,
+  }, 600);
+  return json({ ok: true, token, user_id: actor.user_id });
+}
+
 /// Best-effort grant revocation. Token-version bumps already invalidate grants
 /// for credential/status changes; this reclaims the rows and covers device
 /// deactivation, which does not change token_version.
@@ -1048,7 +1041,7 @@ async function changePassword(db: any, ctx: Ctx, body: any): Promise<Response> {
   ) {
     return json({ ok: false, error: "Password is too long." }, 400);
   }
-  // SEC-04: guessing the current password here is the same attack as
+  // Guessing the current password here is the same attack as
   // guessing it at login, so it shares the login failure bucket (same key:
   // tenant + lower-cased username) and the same ceiling.
   const tkey = `${ctx.customerId}|${String(user.username ?? "").toLowerCase()}`;
@@ -1104,7 +1097,6 @@ async function changePassword(db: any, ctx: Ctx, body: any): Promise<Response> {
 }
 
 export {
-  ACTION_FEATURES,
   b64,
   b64u,
   b64uStr,
@@ -1116,7 +1108,6 @@ export {
   demoVersionMarked,
   derive,
   ensureDemoUser,
-  FEATURE_KEYS,
   hashPassword,
   hasUsers,
   hmac,
@@ -1128,7 +1119,7 @@ export {
   markDemoVersion,
   normalizePhone,
   OWNER,
-  OWNER_ONLY,
+  ownerVoidSession,
   PBKDF2_ITERATIONS,
   PBKDF2_SUPPORTED_ITERATIONS,
   publicSourceAllowed,

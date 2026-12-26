@@ -128,7 +128,7 @@ BEGIN
     v_cust, 'dp-owner', 'fp-dp', 3600)->>'grant');
   INSERT INTO dp_grants VALUES (v_grant);
 
-  -- P1: purchase + lines + stock legs apply atomically.
+  -- purchase + lines + stock legs apply atomically.
   v_lines := jsonb_build_array(
     jsonb_build_object('product_id', 'dp-prod', 'product_name', 'DP Prod',
       'unit', 'Kg', 'quantity_milliunits', 10000,
@@ -165,7 +165,7 @@ BEGIN
      AND entity_id = 'dpu-1';
   ASSERT v_status = 'APPLIED', 'mirror row applied';
 
-  -- P2: replay of the identical payload is a quiet no-op.
+  -- replay of the identical payload is a quiet no-op.
   PERFORM pg_temp.stage_dp('direct_purchase', 'dpu-1',
     pg_temp.dp_payload('dpu-1', 'dp-a', 'BANK', v_lines));
   PERFORM public.pos_sync_apply(v_cust, 500, 'fp-dp');
@@ -177,7 +177,7 @@ BEGIN
      AND product_id = 'dp-prod';
   ASSERT v_onhand = 15000, 'replay must not double stock';
 
-  -- P3: same id with different content is a permanent identity conflict.
+  -- same id with different content is a permanent identity conflict.
   PERFORM pg_temp.stage_dp('direct_purchase', 'dpu-1',
     pg_temp.dp_payload('dpu-1', 'dp-b', 'CASH', v_lines));
   PERFORM public.pos_sync_apply(v_cust, 500, 'fp-dp');
@@ -276,7 +276,7 @@ BEGIN
           WHERE customer_id = v_cust AND purchase_id = 'dpu-dup') = 2,
          'replay must not duplicate lines';
 
-  -- P4: missing store defers instead of rejecting — the parent may land
+  -- missing store defers instead of rejecting — the parent may land
   -- on a later pull, and the row retries on the next apply pass.
   PERFORM pg_temp.stage_dp('direct_purchase', 'dpu-defer',
     pg_temp.dp_payload('dpu-defer', 'dp-missing', 'CASH',
@@ -290,7 +290,7 @@ BEGIN
           WHERE customer_id = v_cust AND id = 'dpu-defer') = 0,
          'deferred purchase wrote nothing';
 
-  -- P5: pull feed exposes the purchases for a second device.
+  -- pull feed exposes the purchases for a second device.
   SELECT count(*) INTO v_count FROM public.direct_purchases
    WHERE customer_id = v_cust;
   ASSERT v_count = 2, 'both committed purchases are visible';
@@ -298,7 +298,7 @@ BEGIN
    WHERE customer_id = v_cust;
   ASSERT v_count = 4, 'all committed lines are visible';
 
-  -- P6: purchaser substitution. The payload names a DIFFERENT tenant
+  -- purchaser substitution. The payload names a DIFFERENT tenant
   -- user (dp-other, a cashier) while the grant actor is dp-owner. The
   -- payload field is never trusted: the purchase still applies (an
   -- offline purchase must never be lost to attribution drift), but the

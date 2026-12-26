@@ -1,7 +1,7 @@
 import 'package:pos_core/pos_core.dart';
 import 'package:test/test.dart';
 
-/// F4 core reporting (Task 2.1): the shared discount-allocation vector, the
+/// Core reporting: the shared discount-allocation vector, the
 /// smallest-unit quantity fallbacks and the report value types.
 ///
 /// The same vectors appear in `backend/supabase/tests/reporting_pnl/` — the

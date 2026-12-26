@@ -1,4 +1,4 @@
--- SEC-06 (20270107000000_security_hygiene.sql), on the replayed schema: a
+-- On the replayed schema: a
 -- cashier deactivated or removed through sync gets a new token_version, which
 -- ends their web session and every actor grant; pos-api's own bump is not
 -- doubled; reactivation does not bump.

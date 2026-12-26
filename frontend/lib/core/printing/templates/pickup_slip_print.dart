@@ -12,7 +12,7 @@ class PickupSlipLine {
   const PickupSlipLine({required this.item, required this.qty});
 }
 
-/// Pickup slip: what was collected this time and what is still waiting.
+/// ቀሪ እቃ slip: what was collected this time and what is still waiting.
 /// It never names the person who recorded the pickup.
 class PickupSlipModel {
   final String receiptNumber;
@@ -44,7 +44,10 @@ class PickupSlipModel {
       collected.add(
         PickupSlipLine(
           item: names[entry.key] ?? entry.key,
-          qty: formatQtyMilli(entry.value),
+          qty: [
+            for (final l in order.lines)
+              if (l.saleItemId == entry.key) l.qtyText(entry.value),
+          ].firstOrNull ?? formatQtyMilli(entry.value),
         ),
       );
     }
@@ -54,7 +57,7 @@ class PickupSlipModel {
       waiting.add(
         PickupSlipLine(
           item: line.productName,
-          qty: formatQtyMilli(line.waitingMilliunits),
+          qty: line.qtyText(line.waitingMilliunits),
         ),
       );
     }
@@ -74,7 +77,7 @@ Future<pw.Document> buildPickupSlipPrint({
   DateTime? generatedAt,
 }) {
   return buildPrintDocument(
-    title: 'Pickup slip',
+    title: 'ቀሪ እቃ slip',
     documentNumber: model.receiptNumber,
     header: header,
     pageFormat: PdfPageFormat.a5,

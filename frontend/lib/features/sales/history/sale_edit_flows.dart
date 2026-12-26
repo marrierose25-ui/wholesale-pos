@@ -88,7 +88,7 @@ String _splitText(SalePaymentSplit s) {
   final parts = <String>[
     if (s.cash > 0) 'cash ${formatMoney(s.cash)}',
     if (s.bank > 0) 'bank ${formatMoney(s.bank)}',
-    if (s.loan > 0) 'credit ${formatMoney(s.loan)}',
+    if (s.loan > 0) 'loan ${formatMoney(s.loan)}',
   ];
   return parts.isEmpty ? 'nothing paid' : parts.join(' · ');
 }
@@ -113,7 +113,7 @@ SalePaymentSplit adjustSplit(SalePaymentSplit old, int newTotal) {
   return SalePaymentSplit(cash: cash, bank: bank, loan: loan < 0 ? 0 : loan);
 }
 
-/// Edit payments dialog (mockup 12 left). With [newLines] it finishes an
+/// Edit payments dialog. With [newLines] it finishes an
 /// Edit items change (kind ITEMS) as ONE editSale call; without, it only
 /// moves money between cash / bank / credit (kind PAYMENTS).
 /// Returns true when the sale was saved.
@@ -143,14 +143,17 @@ Future<bool> showEditPaymentsDialog(
         final c = MoneyUtils.stringToMinorUnits(cash.text.trim()) ?? -1;
         final b = MoneyUtils.stringToMinorUnits(bank.text.trim()) ?? -1;
         final loan = total - c - b;
-        final walkIn = sale.customerId == null || sale.customerId == 'walk-in';
+        final noLoan =
+            sale.customerId == null ||
+            sale.customerId == 'walk-in' ||
+            sale.customerId == 'giveaway';
         String? problem;
         if (c < 0 || b < 0) {
           problem = 'Enter amounts like 1500 or 1500.50.';
         } else if (loan < 0) {
           problem = 'Cash + bank can not be more than the sale total.';
-        } else if (loan > 0 && walkIn) {
-          problem = 'Pick a saved customer to leave money on credit.';
+        } else if (loan > 0 && noLoan) {
+          problem = 'Pick a saved customer to leave money on loan.';
         }
         return KitDialog(
           title: 'Edit payments',
@@ -175,7 +178,7 @@ Future<bool> showEditPaymentsDialog(
             ),
             const SizedBox(height: 8),
             SummaryRow(
-              'Left on credit',
+              'On loan',
               loan < 0 ? '—' : formatMoney(loan),
               bold: true,
               tone: loan > 0 ? SummaryTone.amber : SummaryTone.normal,
@@ -246,8 +249,6 @@ Future<bool> showEditPaymentsDialog(
       },
     ),
   );
-  cash.dispose();
-  bank.dispose();
   if (saved == true) deps.onChanged?.call();
   return saved == true;
 }
@@ -275,7 +276,7 @@ Future<List<SaleEditLine>?> _currentLinesOrNull(
   }
 }
 
-/// Return items dialog (mockup 12 right): per line − / + (0..bought), the
+/// Return items dialog: per line − / + (0..bought), the
 /// refund amount and where it comes from. Saves ONE editSale(kind RETURN).
 Future<bool> showReturnItemsDialog(
   BuildContext context, {
@@ -415,7 +416,7 @@ Future<bool> showReturnItemsDialog(
               options: [
                 if (split.cash > 0) const KitOption('CASH', 'Cash drawer'),
                 if (split.bank > 0) const KitOption('BANK', 'Bank'),
-                if (split.loan > 0) const KitOption('LOAN', 'Reduce credit'),
+                if (split.loan > 0) const KitOption('LOAN', 'Off the loan'),
               ],
               onChanged: (v) => setLocal(() => source = v),
             ),
@@ -475,14 +476,11 @@ Future<bool> showReturnItemsDialog(
       },
     ),
   );
-  for (final c in controllers) {
-    c.dispose();
-  }
   if (saved == true) deps.onChanged?.call();
   return saved == true;
 }
 
-/// Void dialog (mockup 12 middle). Cashier → request to the owner; owner →
+/// Void dialog. Cashier → request to the owner; owner →
 /// immediate void (with the refund confirmation when credit was repaid).
 Future<bool> showVoidSaleDialog(
   BuildContext context, {
@@ -617,7 +615,6 @@ Future<bool> showVoidSaleDialog(
       ),
     ),
   );
-  reason.dispose();
   if (saved == true) deps.onChanged?.call();
   return saved == true;
 }

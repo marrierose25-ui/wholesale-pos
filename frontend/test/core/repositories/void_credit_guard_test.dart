@@ -6,7 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
-/// Owner decision 2026-12-13 (replaces CR-08 / assumption A2): a void that
+/// Owner decision 2026-12-13: a void that
 /// would leave the customer with a negative balance needs the owner to
 /// confirm a refund. Unconfirmed, nothing changes; confirmed, the excess is
 /// paid out of the open shift as a negative collection and the balance returns

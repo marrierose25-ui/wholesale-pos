@@ -189,7 +189,9 @@ class CloudInventoryRepository
                 reorderMilliunits:
                     ((stock)['reorder_milliunits'] as num?)?.toInt() ?? 0,
               ),
-          ],
+            // The order of the native app: capitals do not count.
+          ]..sort((a, b) =>
+              a.storeName.toLowerCase().compareTo(b.storeName.toLowerCase())),
         ),
     ];
   }

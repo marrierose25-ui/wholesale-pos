@@ -9,9 +9,8 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 
-/// Backups written by schema 6 stored sale-item quantities as plain
-/// integers. The importer must accept them and normalize rows to the
-/// schema 7 shape instead of rejecting the whole restore.
+import '../../helpers/empty_backup.dart';
+
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this.documentsPath);
 
@@ -49,7 +48,7 @@ void main() {
     }
   });
 
-  Map<String, dynamic> buildBackup({required int version}) {
+  Map<String, dynamic> buildBackup() {
     final now = DateTime.now().toIso8601String();
     final saleItem = <String, dynamic>{
       'id': 'item-1',
@@ -59,17 +58,10 @@ void main() {
       'unit_price_snapshot_minor_units': 2000,
       'line_discount_minor_units': 0,
       'line_total_minor_units': 6000,
+      'quantity_text': '3 bags',
+      'notes': 'haggled price',
     };
-    if (version < 7) {
-      saleItem['quantity'] = 3; // legacy integer column
-    } else {
-      saleItem['quantity_text'] = '3 bags';
-      saleItem['billing_quantity_milliunits'] = null;
-      saleItem['notes'] = 'haggled price';
-    }
-    return {
-      'exported_at': now,
-      'version': version,
+    return backupWith({
       'users': [
         {
           'id': 'owner-1',
@@ -81,7 +73,6 @@ void main() {
           'created_at': now,
         },
       ],
-      'products': <dynamic>[],
       'sales': [
         {
           'id': 'sale-1',
@@ -109,7 +100,6 @@ void main() {
           'opened_at': now,
         },
       ],
-      'cash_movements': <dynamic>[],
       'audit_logs': [
         {
           'id': 'log-1',
@@ -127,10 +117,7 @@ void main() {
       'settings': [
         {'key': 'theme_mode', 'value': 'light'},
       ],
-      if (version >= 20) 'picklists': <dynamic>[],
-      if (version >= 20) 'picklist_items': <dynamic>[],
-      if (version >= 21) 'picklist_customers': <dynamic>[],
-    };
+    });
   }
 
   Future<String> writeBackup(Map<String, dynamic> data) async {
@@ -139,33 +126,8 @@ void main() {
     return path;
   }
 
-  test(
-    'imports a v6 backup and normalizes legacy integer quantities',
-    () async {
-      final path = await writeBackup(buildBackup(version: 6));
-
-      await DataImporter.importFromJson(db, path, requestingUserId: 'owner-1');
-
-      final item = (await db.query(
-        'sale_items',
-        where: 'id = ?',
-        whereArgs: ['item-1'],
-      )).single;
-      expect(item['quantity_text'], '3');
-      expect(item['billing_quantity_milliunits'], 3000);
-
-      final sale = (await db.query(
-        'sales',
-        where: 'id = ?',
-        whereArgs: ['sale-1'],
-      )).single;
-      expect(sale['total_minor_units'], 6000);
-
-    },
-  );
-
-  test('imports a v7 backup with flexible quantities unchanged', () async {
-    final path = await writeBackup(buildBackup(version: 7));
+  test('typed quantities and notes come back unchanged', () async {
+    final path = await writeBackup(buildBackup());
 
     await DataImporter.importFromJson(db, path, requestingUserId: 'owner-1');
 
@@ -179,17 +141,19 @@ void main() {
     expect(item['notes'], 'haggled price');
   });
 
-  test('rejects backups older than v6 instead of guessing', () async {
-    final path = await writeBackup(buildBackup(version: 5));
-
-    await expectLater(
-      DataImporter.importFromJson(db, path, requestingUserId: 'owner-1'),
-      throwsException,
-    );
+  test('a backup of another version is refused', () async {
+    for (final version in [0, LocalDatabase.schemaVersion + 1, null]) {
+      final path = await writeBackup(buildBackup()..['version'] = version);
+      await expectLater(
+        DataImporter.importFromJson(db, path, requestingUserId: 'owner-1'),
+        throwsA(
+          predicate((e) => '$e'.contains('made by another version of the app')),
+        ),
+      );
+    }
     // The original data is untouched.
     expect(await db.query('sales'), isEmpty);
   });
-
 
   test(
     'warehouse picklists and tombstones round-trip through export and restore',
@@ -263,83 +227,6 @@ void main() {
   );
 
   test(
-    'legacy pre-v20 backup clears local picklists instead of leaving stale warehouse data',
-    () async {
-      final now = DateTime.now().toIso8601String();
-      await db.insert('picklist_customers', {
-        'id': 'old-directory-row',
-        'name': 'Old Directory',
-        'created_at': now,
-      });
-      await db.insert('picklists', {
-        'id': 'old-picklist',
-        'customer_name': 'Old',
-        'status': 'PENDING',
-        'created_by': 'owner-1',
-        'created_at': now,
-        'updated_at': now,
-      });
-      await db.insert('picklist_items', {
-        'id': 'old-item',
-        'picklist_id': 'old-picklist',
-        'product_name': 'Old product',
-        'requested_qty': 1,
-        'taken_qty': 0,
-        'updated_at': now,
-      });
-
-      final path = await writeBackup(buildBackup(version: 19));
-      await DataImporter.importFromJson(
-        db,
-        path,
-        requestingUserId: 'owner-1',
-      );
-
-      expect(await db.query('picklists'), isEmpty);
-      expect(await db.query('picklist_items'), isEmpty);
-      expect(await db.query('picklist_customers'), isEmpty);
-    },
-  );
-
-  test(
-    'pre-fix v24 backup without warehouse fields remains restorable and preserves local picklists',
-    () async {
-      final now = DateTime.now().toIso8601String();
-      await db.insert('picklists', {
-        'id': 'keep-picklist',
-        'customer_name': 'Keep',
-        'status': 'PENDING',
-        'created_by': 'owner-1',
-        'created_at': now,
-        'updated_at': now,
-      });
-      await db.insert('picklist_items', {
-        'id': 'keep-item',
-        'picklist_id': 'keep-picklist',
-        'product_name': 'Rice',
-        'requested_qty': 2,
-        'taken_qty': 1,
-        'updated_at': now,
-      });
-
-      final legacyBackup = buildBackup(version: 24)
-        ..remove('picklists')
-        ..remove('picklist_items')
-        ..remove('picklist_customers');
-      final path = await writeBackup(legacyBackup);
-
-      await DataImporter.importFromJson(
-        db,
-        path,
-        requestingUserId: 'owner-1',
-      );
-
-      expect((await db.query('picklists')).single['id'], 'keep-picklist');
-      expect((await db.query('picklist_items')).single['id'], 'keep-item');
-    },
-  );
-
-  test(
     'malformed picklist backup is rejected before changing existing warehouse data',
     () async {
       final now = DateTime.now().toIso8601String();
@@ -351,7 +238,7 @@ void main() {
         'created_at': now,
         'updated_at': now,
       });
-      final data = buildBackup(version: 24)
+      final data = buildBackup()
         ..['picklists'] = <dynamic>[]
         ..['picklist_items'] = [
           {
@@ -379,7 +266,7 @@ void main() {
   );
 
   test('a cashier cannot restore a backup', () async {
-    final path = await writeBackup(buildBackup(version: 7));
+    final path = await writeBackup(buildBackup());
 
     await expectLater(
       DataImporter.importFromJson(db, path, requestingUserId: 'cashier-9'),
@@ -387,9 +274,9 @@ void main() {
     );
   });
 
-  test('restores void_requests from a v8 backup', () async {
+  test('restores void_requests', () async {
     final now = DateTime.now().toIso8601String();
-    final data = buildBackup(version: 8)
+    final data = buildBackup()
       ..['void_requests'] = [
         {
           'id': 'vr-1',
@@ -412,17 +299,8 @@ void main() {
     expect(request['reason'], 'wrong price');
   });
 
-  test('v6 and v7 backups restore with an empty void_requests table', () async {
-    // void_requests was introduced in schema 8; older backups omit it.
-    final path = await writeBackup(buildBackup(version: 7));
-
-    await DataImporter.importFromJson(db, path, requestingUserId: 'owner-1');
-
-    expect(await db.query('void_requests'), isEmpty);
-  });
-
   test('rejects a malformed void_requests record', () async {
-    final data = buildBackup(version: 8)
+    final data = buildBackup()
       ..['void_requests'] = [
         {
           // Missing reason and status.
@@ -442,9 +320,9 @@ void main() {
     expect(await db.query('sales'), isEmpty);
   });
 
-  // Audit #7: a plaintext backup must never carry replayable credentials or
+  // A plaintext backup must never carry replayable credentials or
   // licensing / session / device-identity secrets.
-  test('export strips password_hash/salt and licensing secrets (#7)', () async {
+  test('export strips password_hash/salt and licensing secrets', () async {
     await db.insert('users', {
       'id': 'cashier-1',
       'username': 'sak',
@@ -510,7 +388,7 @@ void main() {
     'restore re-seeds a hash-free backup; owner kept, others locked',
     () async {
       final now = DateTime.now().toIso8601String();
-      final data = buildBackup(version: 8)
+      final data = buildBackup()
         ..['users'] = [
           {
             'id': 'owner-1',
@@ -581,47 +459,7 @@ void main() {
     expect(cashier['permissions'], jsonEncode(['pos']));
   });
 
-  test(
-    'backups predating the permissions column restore with defaults',
-    () async {
-      // buildBackup users carry no permissions key at all (schema ≤10 exports).
-      final now = DateTime.now().toIso8601String();
-      final data = buildBackup(version: 10)
-        ..['users'] = [
-          ...buildBackup(version: 10)['users'] as List,
-          {
-            'id': 'cashier-1',
-            'username': 'sak',
-            'role': 'CASHIER',
-            'is_active': 1,
-            'created_at': now,
-          },
-        ];
-      final path = await writeBackup(data);
-
-      await DataImporter.importFromJson(db, path, requestingUserId: 'owner-1');
-
-      final owner = (await db.query(
-        'users',
-        where: 'id = ?',
-        whereArgs: ['owner-1'],
-      )).single;
-      final cashier = (await db.query(
-        'users',
-        where: 'id = ?',
-        whereArgs: ['cashier-1'],
-      )).single;
-      // Owners bypass the tick list; staff get today's cashier matrix.
-      expect(jsonDecode(owner['permissions'] as String), isEmpty);
-      expect(jsonDecode(cashier['permissions'] as String), [
-        'pos',
-        'register',
-        'reports',
-      ]);
-    },
-  );
-
-  // F-001: restoring a backup must not leave stale unsynced outbox rows,
+  // Restoring a backup must not leave stale unsynced outbox rows,
   // orphaned proof photos, or stale sync cursors that would cause the next
   // drain to re-push pre-restore state to the cloud.
   test(
@@ -662,7 +500,7 @@ void main() {
         'value': '{"received_at":"2026-01-01T00:00:00Z","id":"sale-1"}',
       });
 
-      final path = await writeBackup(buildBackup(version: 8));
+      final path = await writeBackup(buildBackup());
       await DataImporter.importFromJson(db, path, requestingUserId: 'owner-1');
 
       expect(await db.query('sync_outbox'), isEmpty);

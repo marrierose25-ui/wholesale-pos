@@ -1,5 +1,7 @@
 import type { Ctx } from "../../shared/types.ts";
+import { ensureCategory } from "../catalog/product_actions.ts";
 import {
+  allRows,
   audit,
   json,
   rpcFailure,
@@ -44,7 +46,8 @@ export async function listSellableStores(db: any, ctx: Ctx, _body: any) {
 export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
   const storeId = str(body.store_id);
   if (!storeId) return json({ ok: false, error: "Missing store id." }, 400);
-  const query = str(body.query).slice(0, 100);
+  // "_" matches any one character: a name with a comma or bracket still hits.
+  const query = str(body.query).slice(0, 100).trim().replace(/[%,()"\\]/g, "_");
   const requestedLimit = Number(body.limit);
   const limit = Number.isInteger(requestedLimit)
     ? Math.min(50, Math.max(1, requestedLimit))
@@ -65,31 +68,29 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
     }, 404);
   }
 
-  const { data: stockRows, error: stockError } = await db.from(
-    "store_inventory",
-  )
-    .select("product_id, on_hand_milliunits")
-    .eq("customer_id", ctx.customerId)
-    .eq("store_id", storeId)
-    .is("deleted_at", null);
-  if (stockError) throw new Error(stockError.message);
-  const stock = stockRows ?? [];
+  const stock = await allRows(() =>
+    db.from("store_inventory")
+      .select("product_id, on_hand_milliunits")
+      .eq("customer_id", ctx.customerId)
+      .eq("store_id", storeId)
+      .is("deleted_at", null)
+  );
   if (!stock.length) return json({ ok: true, matches: [] });
 
-  const productIds = [...new Set(stock.map((row: any) => row.product_id))];
-  let productQuery = db.from("pos_products")
-    .select(
-      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, workers_price_minor_units, is_active, created_at, updated_at",
-    )
-    .eq("customer_id", ctx.customerId)
-    .eq("is_active", 1)
-    .in("id", productIds)
-    .order("name", { ascending: true })
-    .limit(limit);
-  if (query) productQuery = productQuery.ilike("name", `%${query}%`);
-  const { data: products, error: productError } = await productQuery;
-  if (productError) throw new Error(productError.message);
-  const rows = products ?? [];
+  // A shop can hold thousands of items, too many ids for one address line.
+  const productIds = new Set(stock.map((row: any) => row.product_id));
+  const products = await allRows(() => {
+    const q = db.from("pos_products")
+      .select(
+        "id, name, code, category, unit, pack_units_json, selling_price_minor_units, discount_price_minor_units, workers_price_minor_units, is_active, created_at, updated_at",
+      )
+      .eq("customer_id", ctx.customerId)
+      .eq("is_active", 1)
+      .order("name", { ascending: true });
+    return query ? q.or(`name.ilike.%${query}%,code.ilike.%${query}%`) : q;
+  });
+  const rows = products.filter((row: any) => productIds.has(row.id))
+    .slice(0, limit);
   if (!rows.length) return json({ ok: true, matches: [] });
 
   const { data: images, error: imageError } = await db.from("product_images")
@@ -115,6 +116,7 @@ export async function searchPosProducts(db: any, ctx: Ctx, body: any) {
         unit: row.unit,
         pack_units_json: row.pack_units_json ?? null,
         selling_price_minor_units: row.selling_price_minor_units,
+        discount_price_minor_units: row.discount_price_minor_units,
         workers_price_minor_units: row.workers_price_minor_units,
         is_active: row.is_active,
         created_at: row.created_at,
@@ -522,7 +524,7 @@ export async function deleteStore(db: any, ctx: Ctx, body: any) {
   const id = str(body.id);
   if (!id) return json({ ok: false, error: "Missing store id." }, 400);
   // Atomic server-side delete: pos_delete_store locks the store row, refuses
-  // while ANY live store_inventory row references it (zero-quantity counts),
+  // while anything is in stock there, removes its empty stock rows,
   // and tombstones in the same transaction — no check-then-act race.
   const { data, error } = await db.rpc("pos_delete_store", {
     p_customer: ctx.customerId,
@@ -530,7 +532,7 @@ export async function deleteStore(db: any, ctx: Ctx, body: any) {
   });
   if (error) {
     const msg = String(error.message ?? "");
-    if (msg.includes("still has inventory")) {
+    if (msg.includes("still has stock")) {
       return json({
         ok: false,
         error:
@@ -801,6 +803,7 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
   const storeId = str(body.store_id);
   if (!storeId) return json({ ok: false, error: "A store is required." }, 400);
 
+  await ensureCategory(db, ctx, p.category);
   const { data, error } = await db.rpc("pos_create_inventory_product", {
     p_customer: ctx.customerId,
     p_user: ctx.userId,
@@ -811,7 +814,8 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
       category: str(p.category) || undefined,
       unit: str(p.unit),
       selling_price_minor_units: sell,
-      // F1: cost field — the RPC also enforces this; send 0 without the tick.
+      discount_price_minor_units: p.discount_price_minor_units ?? null,
+      // Cost field — the RPC also enforces this; send 0 without the tick.
       bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
       pack_units_json: typeof p.pack_units_json === "string"
         ? p.pack_units_json
@@ -890,6 +894,7 @@ export async function createInventoryProductMulti(
     }
   }
 
+  await ensureCategory(db, ctx, p.category);
   const { data, error } = await db.rpc("pos_create_inventory_product_multi", {
     p_customer: ctx.customerId,
     p_user: ctx.userId,
@@ -900,7 +905,8 @@ export async function createInventoryProductMulti(
       category: str(p.category) || undefined,
       unit: str(p.unit),
       selling_price_minor_units: sell,
-      // F1: cost field — the RPC also enforces this; send 0 without the tick.
+      discount_price_minor_units: p.discount_price_minor_units ?? null,
+      // Cost field — the RPC also enforces this; send 0 without the tick.
       bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
       weight_text: str(p.weight_text) || undefined,
       description_text: str(p.description_text) || undefined,

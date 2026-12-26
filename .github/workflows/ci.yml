@@ -1,13 +1,10 @@
 name: CI
 
-# The audit's finding: nothing verified the app between a local `flutter test`
-# and a customer. build.yml only runs the suite (for SonarQube coverage), so a
-# lint regression, a web entry point that stopped compiling, or a test that
-# only passed on the developer's machine all reached `main`. This job is the
-# gate: analyze, test, then build the artefact we actually ship.
+# The gate between a change and a customer: analyze, test, then build what we
+# ship and press through it.
 on:
   push:
-    branches: [main, 'stage0/**', 'stage5/**', 'stage6/**', 'feature/inventory-reference-ui']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -59,11 +56,67 @@ jobs:
       - name: Build Windows desktop
         run: flutter build windows --release
 
-  # Edge Function gate: the Deno suites (licensing activation + rate limits,
-  # pos-api router/auth/device authorization, sync push security) previously
-  # only ran locally, so a regression could reach the branch green. Format,
-  # typecheck, and every test file must pass — same commands as
-  # docs/DEVELOPMENT.md, no credentials needed (tests use in-memory mocks).
+      # The program itself: it must still be open after 30 seconds.
+      - name: Start the Windows program
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem build/windows/x64/runner/Release/*.exe | Select-Object -First 1
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep 30
+          if ($app.HasExited) { throw "The program closed by itself: $($app.ExitCode)" }
+          $app.Refresh()
+          if (-not $app.Responding -or $app.MainWindowHandle -eq 0) { throw "No window, or it hangs" }
+          Stop-Process $app
+
+  # The whole app pressed through as a real Windows program.
+  windows-app:
+    name: Whole app on Windows (random presses ${{ matrix.seed }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [7, 8, 9]
+    defaults:
+      run:
+        working-directory: ./frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure unzip is available (Windows runner)
+        shell: bash
+        working-directory: .
+        run: command -v unzip || choco install unzip -y --no-progress
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Whole app, with a picture of the screen every minute
+        shell: pwsh
+        run: |
+          $shots = "$env:RUNNER_TEMP\shots"
+          New-Item -ItemType Directory -Force $shots | Out-Null
+          $camera = Start-Job -ArgumentList $shots {
+            param($shots)
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            while ($true) {
+              $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+              $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+              [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+              $picture.Save("$shots\$(Get-Date -Format HHmmss).png")
+              Start-Sleep 60
+            }
+          }
+          flutter test integration_test/whole_app_test.dart -d windows --dart-define=SEED=${{ matrix.seed }}
+          $result = $LASTEXITCODE
+          Stop-Job $camera
+          exit $result
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-screen-${{ matrix.seed }}
+          path: ${{ runner.temp }}/shots
+
+  # Edge Functions: format, types and every test. No credentials needed.
   deno:
     name: Edge Functions (Deno)
     runs-on: ubuntu-latest
@@ -90,12 +143,16 @@ jobs:
           backend/supabase/functions/pos-api/tests/
           backend/supabase/functions/sync/tests/
 
-  # Stage 0: native SQLite verification. FFI tests cannot prove the sqflite
-  # plugin path on Android; this job runs the same migration/downgrade suite
-  # on real emulator SQLite. Synthetic fixture only. (No iOS app is planned;
-  # the iOS job was removed 2026-12-13.)
+  # Android brings its own SQLite, which the tests on a computer do not use.
   android-database:
+    name: android-database (Android ${{ matrix.api == 24 && '7' || '14' }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 24 is the oldest Android the app installs on.
+        api: [24, 34]
     defaults:
       run:
         working-directory: ./frontend
@@ -119,14 +176,52 @@ jobs:
       - name: Android database integration tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           working-directory: ./frontend
           script: flutter test integration_test -d emulator-5554
 
-  supabase-replay:
-    name: Supabase cold migration replay
+  # An app with a week of work in it is updated on a real Android system, then
+  # killed again and again while it sells.
+  android-update:
+    name: Update and sudden stops (Android)
+    runs-on: ubuntu-latest
+    env:
+      APKS: /tmp/apks
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: flutter pub get
+        working-directory: ./frontend
+      - name: Build the apps
+        run: bash frontend/integration_test/upgrade/build.sh
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          script: bash frontend/integration_test/upgrade/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-pictures
+          path: /tmp/apks/*.png
+
+  server-database:
+    name: Server database (SQL tests)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -142,292 +237,64 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v4
-      - name: Replay baseline-to-head migrations on empty PostgreSQL 17
+      - name: Build it new and run every SQL test
         env:
           PGHOST: 127.0.0.1
           PGPORT: "${{ job.services.postgres.ports[5432] }}"
           PGUSER: postgres
           PGPASSWORD: postgres
+        run: bash backend/supabase/scripts/run_sql_suites.sh
+
+  # A whole shop on one machine: browsers, phones and computers on the real
+  # app code, the real Edge Functions and a real database, with connections
+  # that come and go. Every action is pressed in random order and then all of
+  # them must show the same numbers. A failure names its seed: run it again
+  # with backend/supabase/tests/two_devices/run.sh.
+  whole-shop:
+    name: Whole shop syncs (seed ${{ matrix.seed }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ['', 63, 71, 73]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      SEED: ${{ matrix.seed }}
+      TZ: Africa/Nairobi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+        working-directory: ./frontend
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - name: PostgREST
+        run: |
+          curl -fsSL -o /tmp/postgrest.tar.xz https://github.com/PostgREST/postgrest/releases/download/v12.2.3/postgrest-v12.2.3-linux-static-x64.tar.xz
+          tar -xJf /tmp/postgrest.tar.xz -C /tmp
+      - env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
         run: bash backend/supabase/scripts/replay_migrations.sh
-      - name: Round 3 data SQL tests
+      - name: Play
         env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/round3_test.sql
-      - name: Round 4 data SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/round4_test.sql
-      - name: Round 5 SQL test
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/round5_test.sql
-      # Every SQL gate runs with ON_ERROR_STOP=1 and explicit assertions —
-      # no || true masking. Any unexpected error or failed assertion exits
-      # non-zero and fails this job.
-      - name: H1 void invariants on the replayed schema
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/h1_void_invariants/h1_void_invariants_test.sql
-      - name: H1 void concurrency (two sessions, both orderings + race)
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: bash backend/supabase/tests/h1_void_invariants/concurrency.sh
-      - name: Request 2 licensing + rate-limit invariants
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/request2_licensing/request2_licensing_test.sql
-      - name: Request 2 licensing concurrency
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: bash backend/supabase/tests/request2_licensing/concurrency.sh
-      - name: Request 3 actor-authorization invariants
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/request3_actor_authorization/request3_actor_authorization_test.sql
-
-      # Request 3 acceptance: unchecked-RPC ACL closure, retryable-vs-
-      # permanent sync classification, two-actor finance attribution, and
-      # first-owner bootstrap invariants on the same replayed schema.
-      - name: Request 3 acceptance SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/request3_acceptance/request3_acceptance_test.sql
-      # Request 3 bootstrap concurrency: two real sessions race
-      # pos_setup_owner — different ids serialize to one owner, identical
-      # retries converge, mismatched credentials never overwrite.
-      - name: Request 3 owner bootstrap concurrency
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: bash backend/supabase/tests/request3_acceptance/concurrency.sh
-      # Inventory foundation: atomic product+stock+image creation, store
-      # tenant isolation, upsert convergence/newest-wins, missing-parent
-      # deferral, tombstones, image persistence and feature authorization.
-      - name: Inventory foundation SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/inventory_foundation/inventory_foundation_test.sql
-      # Inventory integrity: atomic store deletion, sync tombstone
-      # deferral, composite FKs/CHECKs, image newest-wins restore.
-      - name: Inventory integrity SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/inventory_foundation/inventory_integrity_test.sql
-      # Two real sessions race store deletion against stock creation in both
-      # orderings — neither may leave a deleted store with live inventory.
-      - name: Inventory store-delete concurrency
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: bash backend/supabase/tests/inventory_foundation/concurrency.sh
-      # POS inventory: atomic deduction/rollback, deterministic movement replay,
-      # offline conflict persistence, owner resolution, and original-store voids.
-      - name: POS inventory integrity SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/pos_inventory_integrity_test.sql
-      # Real two-session races prove concurrent sales cannot oversell and an
-      # identical sale replay converges to one durable deduction.
-      - name: POS inventory concurrency
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: bash backend/supabase/tests/pos_inventory/concurrency.sh
-
-      # Aggregate-level inventory operation and purchasing sync suites.
-      # These use isolated tenant fixtures and run against the same cold replay.
-      - name: Stock operations apply SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/stock_operations_apply_test.sql
-      - name: Stock operations sync end-to-end SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/stock_operations_e2e_test.sql
-      - name: Procurement sync end-to-end SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/procurement_e2e_test.sql
-      - name: Direct purchase sync end-to-end SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/direct_purchase_e2e_test.sql
-      - name: Multi-unit sale/purchase factor checks
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/pos_inventory/multi_unit_factors_test.sql
-      - name: Credit pull columns SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/credit/credit_pull_test.sql
-      - name: Credit guards SQL tests (delete guard, split guard, drawer, void, sync)
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/credit/credit_guards_test.sql
-      - name: Credit concurrency (overpayment race + two-device apply)
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: bash backend/supabase/tests/credit/concurrency.sh
-      # Phase 4: auto-picklist cancel on void, cashier auto-picklist sync,
-      # unit-factor lock with stock, product summary in smallest units.
-      - name: Picklist and multi-unit fixes SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/picklist_units/picklist_unit_fixes_test.sql
-      # SEC-02: anon/authenticated reach nothing in public, now or later.
-      - name: Default privileges SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/security/default_privileges_test.sql
-      # SEC-06: deactivating a cashier through sync ends their sessions.
-      - name: Security hygiene SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/security/security_hygiene_test.sql
-      # BIZ-01: synced sales and cash movements keep the till's time, clamped.
-      - name: Business time SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/business_time/business_time_test.sql
-      # Task 2.1 (F4 reporting): profit, per-day, per-item, inventory value and
-      # stock losses — the same fixture and numbers as the Dart suite.
-      - name: Reporting profit SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/reporting_pnl/reporting_pnl_test.sql
-      - name: Cost foundation SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/cost_foundation/cost_foundation_test.sql
-      # F1 collect-later: pushed sale_pickup apply, record/cancel/swap RPCs,
-      # owner/tenant/feature refusals, D-LOAN/D-VOID/D-SWAP/D-REPORT numbers.
-      - name: Collect-later SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/collect_later/collect_later_test.sql
-      # Phase 4B: exact pickup quantity/store, send-to-warehouse, at-warehouse
-      # free quantity, warehouse tick transfer; customer numbers trigger/unique.
-      - name: Collect-later review fixes SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/collect_later/review_fixes_test.sql
-      - name: Customer numbers SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/credit/customer_numbers_test.sql
-      - name: Customer numbers concurrency
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: bash backend/supabase/tests/credit/customer_numbers_concurrency.sh
-      - name: Bulk orders SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/bulk_orders/bulk_orders_test.sql
-      # Phase 6 F3: shop profile get/save RPCs, owner-only save, sync apply
-      # owner gate (OWNER_AUTH_REQUIRED) and newest-wins.
-      - name: Shop profile SQL tests
-        env:
-          PGHOST: 127.0.0.1
-          PGPORT: "${{ job.services.postgres.ports[5432] }}"
-          PGUSER: postgres
-          PGPASSWORD: postgres
-        run: psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/shop_profile/shop_profile_test.sql
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
+        run: POSTGREST=/tmp/postgrest bash backend/supabase/tests/two_devices/run.sh

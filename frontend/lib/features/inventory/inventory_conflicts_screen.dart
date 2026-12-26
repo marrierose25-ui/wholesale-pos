@@ -1,8 +1,8 @@
-import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
@@ -46,6 +46,7 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Cloud owner sign-in'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -78,21 +79,12 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
         ],
       ),
     );
-    if (accepted != true || !mounted) {
-      username.dispose();
-      password.dispose();
-      return false;
-    }
-    try {
-      await repository.authenticateOwner(
-        username: username.text.trim(),
-        password: password.text,
-      );
-      return true;
-    } finally {
-      username.dispose();
-      password.dispose();
-    }
+    if (accepted != true || !mounted) return false;
+    await repository.authenticateOwner(
+      username: username.text.trim(),
+      password: password.text,
+    );
+    return true;
   }
 
   Future<void> _load() async {
@@ -228,8 +220,7 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
         ),
       ),
     );
-    countController.dispose();
-    noteController.dispose();
+    // No dispose: the window still draws its fields while it closes.
     if (result == null || !mounted) return;
 
     setState(() {
@@ -258,11 +249,7 @@ class _InventoryConflictsScreenState extends State<InventoryConflictsScreen> {
       appBar: AppTopBar(
         title: 'Inventory sync conflicts',
         actions: [
-          RoundIconButton(
-            onTap: _busy || _loading ? null : _load,
-            icon: CupertinoIcons.refresh,
-            tooltip: 'Refresh',
-          ),
+          if (!_busy) RefreshButton(onRefresh: _load),
         ],
       ),
       body: _loading || _busy

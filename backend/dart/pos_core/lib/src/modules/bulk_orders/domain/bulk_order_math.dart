@@ -4,6 +4,12 @@ import 'entities/bulk_order.dart';
 /// Derived bulk-order totals. Nothing here is stored — every figure is
 /// recomputed from lines, takes and payments, and mirrored exactly in SQL.
 class BulkOrderTotals {
+  final int frontTotal;
+  final int frontPaid;
+  final int paid;
+  final int balance;
+  final int overpaid;
+  int get ownTotal => itemsTotal + workersTotal;
   final int itemsTotal;
   final int workersTotal;
   final int grandTotal;
@@ -13,6 +19,11 @@ class BulkOrderTotals {
   final int workersBalance;
 
   const BulkOrderTotals({
+    this.frontTotal = 0,
+    this.frontPaid = 0,
+    this.paid = 0,
+    this.balance = 0,
+    this.overpaid = 0,
     required this.itemsTotal,
     required this.workersTotal,
     required this.grandTotal,
@@ -66,7 +77,7 @@ abstract final class BulkOrderMath {
         unitFactorMilli: line.unitFactorMilliunits,
       );
 
-  /// Smallest-unit milliunits reserved by a faktur (M4). For each live line
+  /// Smallest-unit milliunits reserved by a faktur. For each live line
   /// sum `smallest-unit(quantity − cancelled)` per product; a cancelled order
   /// reserves nothing. Used to compute the reserve delta on create/edit/cancel.
   static Map<String, int> reservedByProduct(BulkOrder order) {
@@ -81,7 +92,7 @@ abstract final class BulkOrderMath {
   }
 
   /// Net quantity taken of a line: Σ TAKE − Σ RETURN, in billed milliunits.
-  /// LATER rows are not takes (M9) and are ignored.
+  /// LATER rows are not takes and are ignored.
   static int taken(BulkOrderLine line, List<BulkOrderTake> takes) {
     var sum = 0;
     for (final t in takes) {
@@ -99,7 +110,7 @@ abstract final class BulkOrderMath {
   static int untaken(BulkOrderLine line, List<BulkOrderTake> takes) =>
       activeQty(line) - taken(line, takes);
 
-  /// True when the customer chose to take the rest of this line later (M9).
+  /// True when the customer chose to take the rest of this line later.
   static bool isLeftForPickup(BulkOrderLine line, List<BulkOrderTake> takes) {
     for (final t in takes) {
       if (t.isLater && t.lineId == line.id && t.orderId == line.orderId) {
@@ -109,7 +120,7 @@ abstract final class BulkOrderMath {
     return false;
   }
 
-  /// Quantity left for pickup on this line, else 0 (M9).
+  /// Quantity left for pickup on this line, else 0.
   static int leftForPickup(BulkOrderLine line, List<BulkOrderTake> takes) =>
       isLeftForPickup(line, takes) ? untaken(line, takes) : 0;
 
@@ -121,24 +132,45 @@ abstract final class BulkOrderMath {
       items += lineItemsTotal(line);
       workers += lineWorkersTotal(line);
     }
-    var itemsPaid = 0;
-    var workersPaid = 0;
+    var paid = 0;
     for (final p in order.payments) {
-      final sign = p.isPayment ? 1 : -1;
-      itemsPaid += sign * p.itemsPartMinorUnits;
-      workersPaid += sign * p.workersPartMinorUnits;
+      paid += (p.isPayment ? 1 : -1) * p.amountMinorUnits;
     }
-    final itemsBalance = items - itemsPaid;
-    final workersBalance = workers - workersPaid;
+    final front = order.isCancelled ? 0 : order.frontBalance;
+    final grand = items + workers + front;
+    final itemsPaid = paid < items ? paid : items;
+    final rest = paid - itemsPaid;
+    final workersPaid = rest < workers ? rest : workers;
     return BulkOrderTotals(
       itemsTotal: items,
       workersTotal: workers,
-      grandTotal: items + workers,
+      frontTotal: front,
+      grandTotal: grand,
       itemsPaid: itemsPaid,
       workersPaid: workersPaid,
-      itemsBalance: itemsBalance,
-      workersBalance: workersBalance,
+      frontPaid: rest - workersPaid,
+      paid: paid,
+      balance: order.restMovedAt != null ? 0 : (grand > paid ? grand - paid : 0),
+      overpaid: paid > grand ? paid - grand : 0,
+      itemsBalance: items - itemsPaid,
+      workersBalance: workers - workersPaid,
     );
+  }
+
+  /// How the goods of a faktur (its revenue) are paid so far; [loan] is what
+  /// is still owed for them. The three add up to the items total. Money beyond
+  /// the goods (workers' price, front balance) leaves cash and bank in
+  /// proportion.
+  static ({int cash, int bank, int loan}) itemsTender(BulkOrder order) {
+    final t = totals(order);
+    var bank = 0;
+    for (final p in order.payments) {
+      if (!p.isCash) bank += (p.isPayment ? 1 : -1) * p.amountMinorUnits;
+    }
+    if (t.paid > t.itemsPaid) {
+      bank = CostMath.scaleByRatio(bank, t.itemsPaid, t.paid);
+    }
+    return (cash: t.itemsPaid - bank, bank: bank, loan: t.itemsBalance);
   }
 
   /// Splits a payment [amount] across the two buckets: items first, then
@@ -147,31 +179,21 @@ abstract final class BulkOrderMath {
     int amount,
     BulkOrderTotals totals,
   ) {
-    final itemsPart = amount < totals.itemsBalance
-        ? amount
-        : totals.itemsBalance;
-    final workersPart = amount - itemsPart;
-    if (workersPart > totals.workersBalance) {
+    if (amount < 0 || amount > totals.balance) {
       throw StateError("More than the order's balance");
     }
-    return (itemsPart: itemsPart, workersPart: workersPart);
+    final workersPart = amount < totals.workersBalance ? amount : totals.workersBalance;
+    final availableForWorkers = amount - (amount < totals.itemsBalance ? amount : totals.itemsBalance);
+    final workersShare = availableForWorkers < workersPart ? availableForWorkers : workersPart;
+    return (itemsPart: amount - workersShare, workersPart: workersShare);
   }
 
   /// Money already collected beyond the current totals after an edit or
   /// cancel — must be refunded before the change is accepted.
-  static ({int itemsRefund, int workersRefund}) refundNeeded(
-    BulkOrderTotals totals,
-  ) => (
-    itemsRefund: totals.itemsPaid > totals.itemsTotal
-        ? totals.itemsPaid - totals.itemsTotal
-        : 0,
-    workersRefund: totals.workersPaid > totals.workersTotal
-        ? totals.workersPaid - totals.workersTotal
-        : 0,
-  );
+  static int refundNeeded(BulkOrderTotals totals) => totals.overpaid;
 
   /// NONE / PARTIAL / TAKEN across the order's live lines. A line whose rest
-  /// is left for pickup (M9) counts as fulfilled in step terms.
+  /// is left for pickup counts as fulfilled in step terms.
   static String fulfilment(BulkOrder order) {
     var any = false;
     var allFulfilled = true;
@@ -191,87 +213,9 @@ abstract final class BulkOrderMath {
 
   /// UNPAID / PARTIAL / PAID.
   static String paymentStatus(BulkOrderTotals totals) {
-    if (totals.itemsBalance == 0 && totals.workersBalance == 0) return 'PAID';
-    if (totals.itemsPaid == 0 && totals.workersPaid == 0) return 'UNPAID';
+    if (totals.balance == 0 && totals.grandTotal > 0) return 'PAID';
+    if (totals.paid == 0) return 'UNPAID';
     return 'PARTIAL';
   }
 
-  /// Older fakturs of the same customer (M7): not cancelled, strictly before
-  /// [order] on `(createdAt, id)`, in oldest-first order.
-  static List<BulkOrder> _olderOrders(
-    BulkOrder order,
-    List<BulkOrder> customerOrders,
-  ) {
-    final older = customerOrders.where((o) =>
-        !o.isCancelled &&
-        o.customerId == order.customerId &&
-        (o.createdAt.isBefore(order.createdAt) ||
-            (o.createdAt == order.createdAt &&
-                o.id.compareTo(order.id) < 0))).toList();
-    older.sort((a, b) {
-      final byDate = a.createdAt.compareTo(b.createdAt);
-      return byDate != 0 ? byDate : a.id.compareTo(b.id);
-    });
-    return older;
-  }
-
-  /// Net `PAYMENT − REFUND` on [older] made strictly before [createdAt].
-  static int _netPaidBefore(BulkOrder older, DateTime createdAt) {
-    var sum = 0;
-    for (final p in older.payments) {
-      if (!p.createdAt.isBefore(createdAt)) continue;
-      sum += (p.isPayment ? 1 : -1) * p.amountMinorUnits;
-    }
-    return sum;
-  }
-
-  /// Previous balance (M7): what the customer still owed on older fakturs at
-  /// the moment [order] was created — Σ older (grandTotal − payments before
-  /// this faktur's createdAt).
-  static int previousBalance(BulkOrder order, List<BulkOrder> customerOrders) {
-    var sum = 0;
-    for (final older in _olderOrders(order, customerOrders)) {
-      sum += older.grandTotal - _netPaidBefore(older, order.createdAt);
-    }
-    return sum;
-  }
-
-  /// Net payments on older fakturs made at or after [order.createdAt].
-  static int paidTowardPrevious(
-    BulkOrder order,
-    List<BulkOrder> customerOrders,
-  ) {
-    var sum = 0;
-    for (final older in _olderOrders(order, customerOrders)) {
-      for (final p in older.payments) {
-        if (p.createdAt.isBefore(order.createdAt)) continue;
-        sum += (p.isPayment ? 1 : -1) * p.amountMinorUnits;
-      }
-    }
-    return sum;
-  }
-
-  /// Older fakturs that still had a balance at [order.createdAt], for the
-  /// "left from F-00011 (17 Dec)" caption and the print.
-  static List<BulkOrder> previousWithBalance(
-    BulkOrder order,
-    List<BulkOrder> customerOrders,
-  ) =>
-      _olderOrders(order, customerOrders)
-          .where((older) =>
-              older.grandTotal > _netPaidBefore(older, order.createdAt))
-          .toList();
-
-  /// Statement figures shown on the faktur editor, detail and print (M7).
-  /// `remaining` always equals this faktur's balance + older fakturs' current
-  /// balances.
-  static ({int grand, int paid, int remaining}) statement(
-    BulkOrder order,
-    List<BulkOrder> customerOrders,
-  ) {
-    final grand = order.grandTotal + previousBalance(order, customerOrders);
-    final ownPaid = order.itemsPaid + order.workersPaid;
-    final paid = ownPaid + paidTowardPrevious(order, customerOrders);
-    return (grand: grand, paid: paid, remaining: grand - paid);
-  }
 }

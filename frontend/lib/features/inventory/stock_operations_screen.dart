@@ -5,7 +5,10 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/catalog.dart';
 import 'package:pos_core/inventory.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/theme/app_design.dart';
+import '../../core/utils/date_formatter.dart';
+
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
@@ -40,6 +43,7 @@ const _kTabOrder = [_Tab.transfer, _Tab.adjust, _Tab.stocktake, _Tab.history];
 
 class _StockOperationsScreenState extends State<StockOperationsScreen> {
   _Tab _tab = _Tab.transfer;
+  final _historyKey = GlobalKey<_HistoryTabState>();
   late Future<_OpsData> _future;
   bool _busy = false;
 
@@ -119,9 +123,16 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppDesign.bg,
-      appBar: const AppTopBar(
+      appBar: AppTopBar(
         title: 'Stock operations',
         backTooltip: 'Back to Inventory',
+        // The other tabs are forms: reading again would empty them.
+        actions: [
+          if (_tab == _Tab.history)
+            RefreshButton(
+              onRefresh: () async => _historyKey.currentState?._reload(),
+            ),
+        ],
       ),
       body: SafeArea(
         child: Column(
@@ -129,7 +140,7 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
           children: [
             AppPillBar(
               key: const ValueKey('stock_ops_tabs'),
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               items: const [
                 AppPillItem('Transfer'),
                 AppPillItem('Adjust'),
@@ -215,6 +226,7 @@ class _StockOperationsScreenState extends State<StockOperationsScreen> {
                       },
                     ),
                     _Tab.history => _HistoryTab(
+                      key: _historyKey,
                       data: data,
                       repository: widget.repository,
                       storeName: (id) => _storeName(data, id),
@@ -262,11 +274,11 @@ String _stockText(_OpsData data, String? productId, int milliunits) {
 }
 
 /// Effective entry-unit index for [product]: the picker choice, or the
-/// smallest stock unit when the operator never touched the picker.
+/// biggest unit when the operator never touched the picker.
 int _entryUnitIndex(Product? product, int? selected) {
   final count = product?.unitOptionCount ?? 1;
   if (count <= 1) return 0;
-  return (selected ?? count - 1).clamp(0, count - 1);
+  return (selected ?? 0).clamp(0, count - 1);
 }
 
 /// Converts a quantity typed in unit [unitIndex] of [product] into
@@ -552,11 +564,7 @@ class _AdjustTabState extends State<_AdjustTab> {
               KitLabel(
                 'Quantity${_entryUnitSuffix(_product, _entryUnitIndex(_product, _unitIndex))}',
               ),
-              KitTextField(
-                controller: _qty,
-                hint: 'e.g. 2.5',
-                numeric: true,
-              ),
+              KitTextField(controller: _qty, hint: 'e.g. 2.5', numeric: true),
               _unitPicker(
                 product: _product,
                 unitIndex: _entryUnitIndex(_product, _unitIndex),
@@ -598,10 +606,7 @@ class _AdjustTabState extends State<_AdjustTab> {
                 ],
               ),
               const SizedBox(height: 8),
-              KitTextField(
-                controller: _reason,
-                hint: 'Why is stock changing?',
-              ),
+              KitTextField(controller: _reason, hint: 'Why is stock changing?'),
               const SizedBox(height: 14),
               const KitLabel('Notes'),
               KitTextField(controller: _notes, hint: 'Optional'),
@@ -613,11 +618,7 @@ class _AdjustTabState extends State<_AdjustTab> {
                 ),
               ],
               const SizedBox(height: 18),
-              BusyButton(
-                label: 'Post',
-                big: true,
-                onPressed: _submit,
-              ),
+              BusyButton(label: 'Post', big: true, onPressed: _submit),
             ],
           ),
         ),
@@ -845,7 +846,11 @@ class _TransferTabState extends State<_TransferTab> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.swap_horiz, size: 14, color: AppDesign.textLo),
+                        Icon(
+                          Icons.swap_horiz,
+                          size: 14,
+                          color: AppDesign.textLo,
+                        ),
                         const SizedBox(width: 4),
                         Text(
                           'Swap',
@@ -876,9 +881,7 @@ class _TransferTabState extends State<_TransferTab> {
               const KitLabel('Product'),
               KitSelect<String>(
                 value: _product,
-                hint: _from == null
-                    ? 'Select source first'
-                    : 'Select product',
+                hint: _from == null ? 'Select source first' : 'Select product',
                 options: [
                   for (final i in _stockedAtSource)
                     KitOption(
@@ -907,11 +910,7 @@ class _TransferTabState extends State<_TransferTab> {
               KitLabel(
                 'Quantity${_entryUnitSuffix(_selectedProduct, _entryUnitIndex(_selectedProduct, _unitIndex))}',
               ),
-              KitTextField(
-                controller: _qty,
-                hint: 'e.g. 2.5',
-                numeric: true,
-              ),
+              KitTextField(controller: _qty, hint: 'e.g. 2.5', numeric: true),
               _unitPicker(
                 product: _selectedProduct,
                 unitIndex: _entryUnitIndex(_selectedProduct, _unitIndex),
@@ -928,11 +927,7 @@ class _TransferTabState extends State<_TransferTab> {
                 ),
               ],
               const SizedBox(height: 18),
-              BusyButton(
-                label: 'Post',
-                big: true,
-                onPressed: _submit,
-              ),
+              BusyButton(label: 'Post', big: true, onPressed: _submit),
             ],
           ),
         ),
@@ -1480,6 +1475,7 @@ class _HistoryTab extends StatefulWidget {
   final VoidCallback onChanged;
 
   const _HistoryTab({
+    super.key,
     required this.data,
     required this.repository,
     required this.storeName,
@@ -1580,13 +1576,16 @@ class _HistoryTabState extends State<_HistoryTab> {
     }
   }
 
-  void _reload() {
+  Future<void> _reload() async {
+    if (!mounted) return;
     _movements.clear();
     _hasMore = false;
     final f = _load();
     setState(() {
       _future = f;
     });
+    // A failure is shown in the page.
+    await f.then<void>((_) {}, onError: (_) {});
   }
 
   String _kindLabel(String kind) => switch (kind) {
@@ -1729,7 +1728,7 @@ class _HistoryTabState extends State<_HistoryTab> {
                 );
               }
               return RefreshIndicator(
-                onRefresh: () async => _reload(),
+                onRefresh: () => refreshNow(context, _reload),
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
                   children: [
@@ -1888,7 +1887,6 @@ class _HistoryTabState extends State<_HistoryTab> {
         : delta > 0
         ? AppDesign.success
         : AppDesign.textLo;
-    final when = m.occurredAt.toLocal();
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1929,17 +1927,13 @@ class _HistoryTabState extends State<_HistoryTab> {
           const SizedBox(height: 4),
           Text(
             [
-              _kindLabel(m.kind),
+              m.sourceKind?.startsWith('BULK_ORDER_') ?? false
+                  ? 'Faktur'
+                  : _kindLabel(m.kind),
               widget.storeName(m.storeId),
-              if (m.saleId != null)
-                m.partnerName ?? 'Berari',
-              _stockText(widget.data, m.productId, m.quantityMilliunits),
-              '${when.day}/${when.month}/${when.year} '
-                  '${when.hour.toString().padLeft(2, '0')}:'
-                  '${when.minute.toString().padLeft(2, '0')}',
-              if (m.createdBy != null) m.createdBy!,
-              if (m.operationId != null)
-                'op ${m.operationId!.substring(0, m.operationId!.length > 8 ? 8 : m.operationId!.length)}',
+              ?m.partnerName ?? (m.saleId == null ? null : 'Berari'),
+              formatAddisDateTime(m.occurredAt),
+              ?m.createdByName,
             ].join(' · '),
             style: TextStyle(color: AppDesign.textLo, fontSize: 12),
           ),

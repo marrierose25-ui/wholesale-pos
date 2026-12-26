@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/auth/features.dart';
 import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
@@ -12,12 +13,12 @@ import '../../core/theme/data_kit/data_kit.dart';
 import '../../core/utils/plural.dart';
 import 'sales_by_day_screen.dart';
 
-import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
+import '../../core/feedback/feedback.dart';
 
-/// Dashboard (Task 3.2) — the data-screen kit from Task 3.1 over the
+/// Dashboard — the data-screen kit over the
 /// reporting contract: KPI grid, a compact revenue/profit bar chart and the
-/// top-items list. Every number comes from [ReportingRepository] (Task 2.1)
+/// top-items list. Every number comes from [ReportingRepository]
 /// and the existing dashboard stats; the screen runs no SQL.
 class DashboardScreen extends StatefulWidget {
   final SaleRepository saleRepository;
@@ -28,8 +29,7 @@ class DashboardScreen extends StatefulWidget {
   /// repository's compatibility delegates and skips cost-aware figures.
   final ReportingRepository? reporting;
 
-  /// Credit directory used for the "Credit collected" KPI (repayments in the
-  /// period). Optional so tests and partial backends still render.
+  /// Customer directory used by the sales history preview.
   final CreditRepository? creditRepository;
 
   /// Stock operations repository used for the low-stock count tile. The tile
@@ -41,7 +41,7 @@ class DashboardScreen extends StatefulWidget {
   /// is tapped.
   final VoidCallback? onOpenInventory;
 
-  /// Phase 4: enables the "Waiting pickup" tile when the backend exposes the
+  /// Enables the "ቀሪ እቃ" tile when the backend exposes the
   /// collect-later ledger and the account holds the `pickups` tick.
   final PickupRepository? pickupRepository;
   final VoidCallback? onOpenPickups;
@@ -49,7 +49,7 @@ class DashboardScreen extends StatefulWidget {
   /// Lets the sale preview offer Edit items / Return items.
   final PosInventoryRepository? posInventoryRepository;
 
-  /// Round 5 C11: fakturs appear in Sales history.
+  /// Fakturs appear in Sales history.
   final BulkOrderRepository? bulkOrders;
 
   const DashboardScreen({
@@ -101,7 +101,8 @@ class DashboardScreenState extends State<DashboardScreen>
   void initState() {
     super.initState();
     _waitingPickupsFuture =
-        widget.pickupRepository?.listWaiting() ?? Future.value(const []);
+        (widget.pickupRepository?.listWaiting() ?? Future.value(const []))
+              ..ignore();
     _periodController.addListener(_onPeriodChanged);
     loadDashboard();
     _midnightWatcher = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -294,7 +295,8 @@ class DashboardScreenState extends State<DashboardScreen>
         _profit = profit;
         _prevProfit = prevProfit;
         _waitingPickupsFuture =
-            widget.pickupRepository?.listWaiting() ?? Future.value(const []);
+            (widget.pickupRepository?.listWaiting() ?? Future.value(const []))
+              ..ignore();
         _inventoryValue = inventoryValue;
         _topProfit = topProfit;
         _topSales = topSales;
@@ -439,6 +441,31 @@ class DashboardScreenState extends State<DashboardScreen>
     return tiles;
   }
 
+  /// Phone: revenue is the one big number, with the sales, the profit and the
+  /// chart in the same block.
+  Widget _phoneHero() {
+    final revenue = _stats['revenue'] ?? 0;
+    return InkWell(
+      key: const ValueKey('dash_revenue'),
+      onTap: _openCompletedSalesByDay,
+      child: PhoneHero(
+        label: 'Revenue',
+        value: formatMoney(revenue),
+        sub: [
+          plural((_stats['sales_count'] as num?)?.toInt() ?? 0, 'sale'),
+          if (_canSeeCosts) 'profit ${_moneyOrDash(_profit?.netProfitMinor)}',
+          ?_changeCaption(revenue, 'revenue'),
+        ].join(' · '),
+        child: BestDayBars(
+          key: const ValueKey('dash_revenue_chart'),
+          bars: _revenueBars,
+          onBarTap: (day) => once(this, () => _openDay(day)),
+          height: 120,
+        ),
+      ),
+    );
+  }
+
   List<Widget> _row2() {
     final cash = _stats['cash_revenue'] ?? 0;
     final bank = _stats['bank_revenue'] ?? 0;
@@ -457,6 +484,14 @@ class DashboardScreenState extends State<DashboardScreen>
         caption: _changeCaption(bank, 'bank_revenue'),
         tone: StatusTone.blue,
       ),
+      if (_canSeeCosts && isPhone(context))
+        KpiLetterTile(
+          letter: 'A',
+          label: 'Total asset',
+          value: _moneyOrDash(_inventoryValue?.totalValueMinor),
+          caption: 'Stock value now',
+          tone: StatusTone.blue,
+        ),
     ];
     final repo = widget.pickupRepository;
     if (repo != null && widget.currentUser.can('pickups')) {
@@ -489,7 +524,7 @@ class DashboardScreenState extends State<DashboardScreen>
               onTap: widget.onOpenPickups,
               child: KpiLetterTile(
                 letter: 'W',
-                label: 'Waiting pickup',
+                label: 'ቀሪ እቃ',
                 value: customers == null
                     ? '—'
                     : '$customers customer${customers == 1 ? '' : 's'}',
@@ -524,16 +559,8 @@ class DashboardScreenState extends State<DashboardScreen>
   Widget _tileGrid(List<Widget> tiles, double width) {
     final columns = width >= 1000
         ? 4
-        : width >= 640
-        ? 2
-        : 1;
-    const gap = 12.0;
-    final w = (width - gap * (columns - 1)) / columns;
-    return Wrap(
-      spacing: gap,
-      runSpacing: gap,
-      children: [for (final t in tiles) SizedBox(width: w, child: t)],
-    );
+        : 2;
+    return TileRows(tiles, columns: columns);
   }
 
   @override
@@ -545,10 +572,10 @@ class DashboardScreenState extends State<DashboardScreen>
         showBack: false,
         actions: [
           PeriodButton(controller: _periodController),
+          RefreshButton(onRefresh: loadDashboard),
           MoreMenu(
             items: [
               MoreMenuItem(label: 'Sales history', onTap: _openCompletedSalesByDay),
-              MoreMenuItem(label: 'Refresh', onTap: loadDashboard),
             ],
           ),
         ],
@@ -570,7 +597,7 @@ class DashboardScreenState extends State<DashboardScreen>
               ),
             )
           : RefreshIndicator(
-              onRefresh: loadDashboard,
+              onRefresh: () => refreshNow(context, loadDashboard),
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final pad = constraints.maxWidth < 600 ? 12.0 : 24.0;
@@ -582,7 +609,7 @@ class DashboardScreenState extends State<DashboardScreen>
                       children: [
                         const KitCardTitle('Revenue by day'),
                         const SizedBox(height: 14),
-                        BestDayBars(bars: _revenueBars, onBarTap: _openDay),
+                        BestDayBars(bars: _revenueBars, onBarTap: (day) => once(this, () => _openDay(day))),
                       ],
                     ),
                   );
@@ -600,6 +627,17 @@ class DashboardScreenState extends State<DashboardScreen>
                       ],
                     ),
                   );
+                  if (isPhone(context)) {
+                    return ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 28),
+                      children: [
+                        PhoneStats(hero: _phoneHero(), _row2()),
+                        const SizedBox(height: 10),
+                        top,
+                      ],
+                    );
+                  }
                   return ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.fromLTRB(pad, 18, pad, 28),
@@ -609,14 +647,14 @@ class DashboardScreenState extends State<DashboardScreen>
                       _tileGrid(_row2(), width),
                       const SizedBox(height: 16),
                       if (width >= 900)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        IntrinsicHeight(child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Expanded(flex: 3, child: chart),
                             const SizedBox(width: 16),
                             Expanded(flex: 2, child: top),
                           ],
-                        )
+                        ))
                       else ...[
                         chart,
                         const SizedBox(height: 16),
@@ -699,6 +737,7 @@ class BestDayBars extends StatelessWidget {
                         ),
                       const SizedBox(height: 4),
                       Container(
+                        constraints: const BoxConstraints(maxWidth: 72),
                         height: ((height - 20) *
                                     bars[i].valueMinor.abs() /
                                     maxAbs +
@@ -759,7 +798,7 @@ class RankedBars extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (rows.isEmpty) {
-      return SizedBox(height: 120, child: EmptyState(emptyText));
+      return SizedBox(height: 170, child: EmptyState(emptyText));
     }
     final max = rows.fold<int>(0, (m, r) => r.$3 > m ? r.$3 : m);
     final barColor = color ?? AppDesign.accent;

@@ -1,0 +1,320 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/pos_core.dart';
+import 'package:pos_local_engine/pos_local_engine.dart';
+import 'package:sqflite/sqflite.dart';
+
+class _TempDocuments extends PathProviderPlatform {
+  @override
+  Future<String?> getApplicationDocumentsPath() async =>
+      Directory.systemTemp.path;
+}
+
+/// The client's example, step by step, on the tablet's database.
+void main() {
+  late Database db;
+  late SqfliteSalesmanRepository repo;
+  int br(int birr) => birr * 100;
+
+  Matcher says(String text) =>
+      throwsA(predicate((e) => '$e'.contains(text), 'says "$text"'));
+
+  Future<void> addUser(String id, String role, String rights) =>
+      db.insert('users', {
+        'id': id,
+        'username': id,
+        'password_hash': 'x',
+        'salt': 'x',
+        'role': role,
+        'permissions': rights,
+        'is_active': 1,
+        'created_at': DateTime.now().toIso8601String(),
+      });
+
+  setUp(() async {
+    db = await LocalDatabase.openInMemory();
+    repo = SqfliteSalesmanRepository(db);
+    await addUser('owner', 'OWNER', '[]');
+    await addUser('seller', 'CASHIER', '["salesman"]');
+    await addUser('store', 'CASHIER', '["warehouse"]');
+    await addUser('other', 'CASHIER', '["pos"]');
+  });
+  tearDown(() => db.close());
+
+  Future<String> load(String name, int bought, int selling, {int qty = 400}) =>
+      repo.saveItem(
+        name: name,
+        unit: 'carton',
+        boughtPriceMinorUnits: br(bought),
+        sellingPriceMinorUnits: br(selling),
+        quantityMilliunits: qty * 1000,
+        userId: 'owner',
+      );
+  Future<String> sell(
+    String item,
+    int qty,
+    int price, {
+    String customer = 'Omer',
+    String by = 'seller',
+    String? edit,
+  }) => repo.saveSale(
+    saleId: edit,
+    itemId: item,
+    customerName: customer,
+    quantityMilliunits: qty * 1000,
+    unitPriceMinorUnits: br(price),
+    userId: by,
+  );
+  Future<void> pay(String sale, {int cash = 0, int bank = 0}) => repo.pay(
+    sale,
+    cashMinor: br(cash),
+    bankMinor: br(bank),
+    userId: 'owner',
+  );
+  Future<SalesmanBook> book([String user = 'owner']) => repo.book(userId: user);
+  Future<int> toGive() async => (await repo.toGive(userId: 'store')).length;
+
+  Future<Map<String, Object?>> restOfTheShop() async => {
+    for (final t in await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' "
+      "AND name NOT LIKE 'salesman%' "
+      "AND name NOT IN ('audit_logs', 'sync_outbox')",
+    ))
+      t['name'] as String: '${await db.query(t['name'] as String)}',
+  };
+
+  test("the client's example, and no other table changes", () async {
+    final before = await restOfTheShop();
+    final sosi = await load('Sosi', 900, 1000);
+    final first = await sell(sosi, 50, 1000);
+    var b = await book();
+    expect(b.sale(first).total, br(50000));
+    expect(b.sale(first).numberLabel, 'S-00001');
+    expect(b.totalsOf(b.item(sosi)).profitMinor, br(5000));
+    expect(b.leftOf(b.item(sosi)), 350000);
+    expect(await toGive(), 0);
+    await repo.release(first, userId: 'owner');
+    expect(await toGive(), 1);
+    await repo.cancel(first, userId: 'owner');
+    b = await book();
+    expect(b.leftOf(b.item(sosi)), 400000);
+    expect(await toGive(), 0);
+    expect(b.all.salesMinor, 0);
+    expect(b.all.profitMinor, 0);
+
+    final second = await sell(sosi, 50, 1000, customer: ' omer ');
+    await expectLater(
+      repo.give(second, userId: 'store'),
+      says('not released'),
+    );
+    await repo.release(second, userId: 'owner');
+    await repo.give(second, userId: 'store');
+    await expectLater(
+      repo.cancel(second, userId: 'owner'),
+      says('already given'),
+    );
+    await pay(second, cash: 20000);
+    b = await book();
+    expect(b.customers, hasLength(1));
+    expect(b.sale(second).remaining, br(30000));
+    await expectLater(
+      repo.archive(second, userId: 'owner'),
+      says('not fully paid'),
+    );
+    await expectLater(pay(second, bank: 30001), says('Only 30,000 Br'));
+    await pay(second, bank: 30000);
+    await repo.archive(second, userId: 'owner');
+
+    final sosi2 = await load('sosi', 920, 1050);
+    b = await book();
+    expect(b.item(sosi2).name, 'Sosi 2');
+    expect(b.leftOf(b.item(sosi)), 350000);
+    await repo.adjustItem(
+      itemId: sosi2,
+      deltaMilliunits: -20000,
+      reason: 'megazen',
+      userId: 'owner',
+    );
+    b = await book();
+    expect(b.leftOf(b.item(sosi2)), 380000);
+    expect(b.all.salesMinor, br(50000));
+    expect(b.all.profitMinor, br(5000));
+
+    final third = await sell(sosi2, 20, 1050);
+    await pay(third, cash: 11000);
+    b = await book();
+    expect(b.all.salesMinor, br(71000));
+    expect(b.all.profitMinor, br(7600));
+    expect(b.all.stockValueMinor, br(646200));
+    expect(b.notPaidMinor, br(10000));
+    expect(b.notPaidCount, 1);
+    expect(b.received('CASH'), br(31000));
+    expect(b.received('BANK'), br(30000));
+
+    // Paid, then cancelled: it leaves every number.
+    await repo.cancel(third, userId: 'owner');
+    b = await book();
+    expect(b.received('CASH'), br(20000));
+    expect(b.notPaidMinor, 0);
+    expect(b.sale(third).paid, br(11000));
+
+    await repo.saveItem(
+      id: sosi,
+      name: 'Sosi',
+      unit: 'carton',
+      boughtPriceMinorUnits: br(950),
+      sellingPriceMinorUnits: br(1000),
+      quantityMilliunits: 400000,
+      userId: 'owner',
+    );
+    b = await book();
+    expect(b.totalsOf(b.item(sosi)).profitMinor, br(2500));
+    expect(await restOfTheShop(), before);
+  });
+
+  test('edits and closed sales', () async {
+    final sosi = await load('Sosi', 900, 1000);
+    final sale = await sell(sosi, 50, 1000);
+    await pay(sale, cash: 20000);
+    await expectLater(
+      sell(sosi, 401, 1000, by: 'owner', edit: sale),
+      says('Only 400 carton left'),
+    );
+    await expectLater(
+      sell(sosi, 19, 1000, by: 'owner', edit: sale),
+      says('already paid'),
+    );
+    await sell(sosi, 400, 1000, by: 'owner', edit: sale, customer: 'Ali');
+    final b = await book();
+    expect(b.sale(sale).customerName, 'Ali');
+    expect(b.leftOf(b.item(sosi)), 0);
+    await expectLater(sell(sosi, 1, 1000), says('Only 0 carton left'));
+    await repo.release(sale, userId: 'owner');
+    await repo.give(sale, userId: 'store');
+    await expectLater(
+      sell(sosi, 30, 1000, by: 'owner', edit: sale),
+      says('already given'),
+    );
+    Future<String> editItem({String unit = 'carton', int qty = 400}) =>
+        repo.saveItem(
+          id: sosi,
+          name: 'Sosi A',
+          unit: unit,
+          boughtPriceMinorUnits: null,
+          sellingPriceMinorUnits: br(1100),
+          quantityMilliunits: qty * 1000,
+          userId: 'owner',
+        );
+    await expectLater(editItem(unit: 'kg'), says('unit cannot change'));
+    await expectLater(editItem(qty: 399), says('already sold'));
+    await editItem(qty: 410);
+    final after = await book();
+    expect(after.item(sosi).name, 'Sosi A');
+    expect(after.costs[sosi], br(900));
+    await expectLater(
+      repo.adjustItem(
+        itemId: sosi,
+        deltaMilliunits: -11000,
+        reason: 'x',
+        userId: 'owner',
+      ),
+      says('Only 10 carton left'),
+    );
+    await expectLater(
+      repo.adjustItem(
+        itemId: sosi,
+        deltaMilliunits: 1000,
+        reason: ' ',
+        userId: 'owner',
+      ),
+      says('reason'),
+    );
+    final again = await load('SOSI', 1, 2);
+    expect((await book()).item(again).name, 'Sosi 2');
+  });
+
+  test('a seller sees no cost and does only the first step', () async {
+    final sosi = await load('Sosi', 900, 1000);
+    final sale = await sell(sosi, 50, 1000);
+    final seen = await book('seller');
+    expect(seen.costs, isEmpty);
+    expect(seen.totalsOf(seen.items.single).profitMinor, isNull);
+    for (final refused in [
+      () => repo.release(sale, userId: 'seller'),
+      () => repo.cancel(sale, userId: 'seller'),
+      () => repo.archive(sale, userId: 'seller'),
+      () => repo.pay(sale, cashMinor: 1, bankMinor: 0, userId: 'seller'),
+      () => sell(sosi, 10, 1000, edit: sale),
+      () => repo.adjustItem(
+        itemId: sosi,
+        deltaMilliunits: 1000,
+        reason: 'x',
+        userId: 'seller',
+      ),
+      () => repo.saveItem(
+        name: 'X',
+        unit: 'kg',
+        boughtPriceMinorUnits: 1,
+        sellingPriceMinorUnits: 1,
+        quantityMilliunits: 1,
+        userId: 'seller',
+      ),
+    ]) {
+      await expectLater(refused(), says('Only the owner'));
+    }
+    await repo.release(sale, userId: 'owner');
+    await expectLater(repo.give(sale, userId: 'seller'), says('access'));
+    await expectLater(book('other'), says('access'));
+    await expectLater(book('store'), says('access'));
+
+    // No text a cashier may read carries the bought price.
+    for (final row in await db.query('audit_logs')) {
+      expect(row['details'], isNot(contains('900')));
+    }
+    for (final row in await db.query('sync_outbox')) {
+      final type = row['entity_type'] as String;
+      if (!type.startsWith('salesman') ||
+          type == SyncEntities.salesmanItemCost) {
+        continue;
+      }
+      expect(row['payload'], isNot(contains('bought')));
+      expect(row['payload'], contains('actor_id'));
+    }
+
+    // The bought price stays until it is sent, then leaves the device.
+    await repo.forgetCosts();
+    expect((await book()).costs, isNotEmpty);
+    await db.update('sync_outbox', {'synced_at': 'x'});
+    await repo.forgetCosts();
+    expect((await book()).costs, isEmpty);
+  });
+
+  test('a backup brings every Salesman row back', () async {
+    final sosi = await load('Sosi', 900, 1000);
+    final sale = await sell(sosi, 50, 1000);
+    await pay(sale, cash: 100, bank: 200);
+    await repo.adjustItem(
+      itemId: sosi,
+      deltaMilliunits: -1000,
+      reason: 'x',
+      userId: 'owner',
+    );
+    Future<Map<String, Object?>> rows(Database d) async => {
+      for (final t in LocalDatabase.salesmanTables) t: '${await d.query(t)}',
+    };
+    PathProviderPlatform.instance = _TempDocuments();
+    final path = await DataExporter.exportToJson(
+      db,
+      requestingUserId: 'owner',
+    );
+    addTearDown(() => File(path).delete());
+    final before = await rows(db);
+    // Restored over a device that has other Salesman rows.
+    await sell(sosi, 1, 1000, customer: 'Ali');
+    await DataImporter.importFromJson(db, path, requestingUserId: 'owner');
+    expect(await rows(db), before);
+  });
+}

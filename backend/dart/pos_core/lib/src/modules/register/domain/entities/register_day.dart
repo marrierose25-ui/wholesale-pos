@@ -62,6 +62,12 @@ class RegisterDay {
       cashRefunds +
       (cashPaymentChanges < 0 ? -cashPaymentChanges : 0);
 
+  bool get hasActivity =>
+      sumIn != 0 ||
+      sumOut != 0 ||
+      bankSales != 0 ||
+      salesCount + creditsCount + debitsCount + voidedCount > 0;
+
   bool get reconciles => drawerStart + sumIn - sumOut == drawerEnd;
 
   Map<String, dynamic> toMap() => {

@@ -1,10 +1,10 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
@@ -13,11 +13,10 @@ import '../../core/take/take_widgets.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
-import 'warehouse_shared.dart';
 
-/// One warehouse list (Round 3, D5; Round 4 F1 "Give"): header card with the
+/// One warehouse list: header card with the
 /// customer and date, then the items table (Item | Ordered | Given | Left |
-/// [Give]) with a ⋮ per row: Give…, Edit entry, Delete entry. Give opens the
+/// [Give]) with a ⋮ per row: Give…, Edit the sale, Delete entry. Give opens the
 /// quantity sheet starting at 0. The screen ⋮ has Give all, Print list and
 /// Delete list (owner / warehouse tick). A COMPLETED list is frozen so closed
 /// history can never be restated.
@@ -25,18 +24,34 @@ class PicklistDetailScreen extends StatefulWidget {
   final PicklistRepository repository;
   final Picklist picklist;
 
-  /// Edit / delete entries and the list itself (warehouse tick or owner).
+  /// Who gives the goods.
+  final String? userId;
+
+  /// Delete entries and the list itself (warehouse tick or owner).
   final bool canEdit;
 
   /// Give quantities (fill tick, warehouse tick or owner).
   final bool canTake;
 
+  /// Takes goods off the list of a normal sale through the sale itself: the
+  /// whole sale (void) or some items (return), so the stock comes back. True =
+  /// done, false = cancelled, null = not such a sale: the list just changes.
+  final Future<bool?> Function(BuildContext context, {required bool wholeList})?
+  onTakeOffSale;
+
+  /// Opens the items of the list's sale. What a list asks for is the sale's:
+  /// only there do the stock and the money change with it. Null hides it.
+  final Future<bool> Function(BuildContext context)? onEditSale;
+
   const PicklistDetailScreen({
     super.key,
     required this.repository,
     required this.picklist,
+    this.userId,
     this.canEdit = true,
     this.canTake = true,
+    this.onTakeOffSale,
+    this.onEditSale,
   });
 
   @override
@@ -96,7 +111,6 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
       title: 'Give ${item.productName}',
       unitLabel: item.unit ?? '',
       maxMilli: left * 1000,
-      startMilli: 0,
       wholeOnly: true,
       onConfirm: (milli) async {
         final n = milli ~/ 1000;
@@ -108,7 +122,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
                 takenQty: item.takenQty + n,
                 updatedAt: DateTime.now(),
               ),
-            ]);
+            ], userId: widget.userId);
             return true;
           },
           successTitle: 'Given',
@@ -123,48 +137,19 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     if (mounted) await _load();
   }
 
-  Future<void> _editItem(PicklistItem item) async {
-    if (_readOnly) return;
-    final result = await showDialog<_EditItemResult>(
-      context: context,
-      builder: (_) => _EditItemDialog(item: item),
-    );
-    if (result == null || !mounted) return;
-    final ok = await runAction<bool>(
-      context,
-      action: () async {
-        await widget.repository.updatePicklistItem(
-          PicklistItem(
-            id: item.id,
-            picklistId: item.picklistId,
-            productName: result.productName,
-            requestedQty: result.requestedQty,
-            takenQty: item.takenQty,
-            unit: result.unit,
-            unitPriceMinorUnits: result.unitPriceMinorUnits,
-            lineTotalMinorUnits:
-                result.unitPriceMinorUnits * result.requestedQty,
-            pickupMilliunits: item.pickupMilliunits,
-            pickupStoreId: item.pickupStoreId,
-            updatedAt: DateTime.now(),
-          ),
-        );
-        return true;
-      },
-      successTitle: 'Entry saved',
-      successDetail: (_) => result.productName,
-      failTitle: 'Entry not saved',
-    );
-    if (ok == true) {
-      _changed = true;
-      await _load();
-    }
+  Future<void> _editSale() async {
+    if (!await widget.onEditSale!(context) || !mounted) return;
+    _changed = true;
+    await _load();
+    if (mounted && _items.isEmpty) Navigator.of(context).pop(true);
   }
 
   /// Soft-deletes one line. Deleting the last line also removes the header,
   /// so the screen pops and the queue refreshes.
   Future<void> _deleteItem(PicklistItem item) async {
     if (_readOnly) return;
+    if (await _tookOffSale(wholeList: false)) return;
+    if (!mounted) return;
     final confirmed = await confirmAction(
       context,
       title: 'Delete this entry?',
@@ -212,7 +197,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
           for (final i in _items)
             if (!i.isFulfilled)
               i.copyWith(takenQty: i.requestedQty, updatedAt: DateTime.now()),
-        ]);
+        ], userId: widget.userId);
         return true;
       },
       successTitle: 'List given',
@@ -225,15 +210,33 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     }
   }
 
+  /// True when the sale handled it, so there is nothing left to delete here.
+  Future<bool> _tookOffSale({required bool wholeList}) async {
+    final handler = widget.onTakeOffSale;
+    if (widget.picklist.saleId == null || handler == null) return false;
+    final done = await handler(context, wholeList: wholeList);
+    if (done == null) return false;
+    if (done && mounted) {
+      _changed = true;
+      await _load();
+      if (mounted && _items.isEmpty) Navigator.of(context).pop(true);
+    }
+    return true;
+  }
+
   /// Soft-deletes the whole list (owner / warehouse tick, as today).
   Future<void> _deleteList() async {
     if (_readOnly || !widget.canEdit) return;
+    if (await _tookOffSale(wholeList: true)) return;
+    if (!mounted) return;
     final ok = await confirmAction(
       context,
       title: 'Delete this list?',
       message:
           'The list for "${widget.picklist.customerName}" and all its items '
-          'are removed from every device.',
+          'are removed from every device.'
+          '${widget.picklist.saleId == null ? '' : ' The goods stay with the '
+                    'sale. To bring them back to the stock, void the sale.'}',
       confirmLabel: 'Delete list',
       danger: true,
     );
@@ -284,6 +287,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
         chips: [_statusChip()],
         onBack: () => Navigator.of(context).pop(_changed ? true : null),
         actions: [
+          RefreshButton(onRefresh: _load),
           MoreMenu(
             tooltip: 'List options',
             items: [
@@ -296,7 +300,18 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
                 onTap: () => printDocument(
                   context,
                   _printList,
-                  printFileName('WarehouseList', p.customerName),
+                  printFileName(
+                    'WarehouseList',
+                    p.customerName.trim().isEmpty ||
+                            sanitizePrintFileName(p.customerName) == 'document'
+                        ? (p.id.length > 8
+                              ? p.id.substring(0, 8)
+                              : p.id.isNotEmpty
+                              ? p.id
+                              : DateTime.now().millisecondsSinceEpoch
+                                    .toString())
+                        : p.customerName,
+                  ),
                 ),
               ),
               if (!_readOnly && widget.canEdit)
@@ -311,7 +326,7 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
       ),
       body: AppBackground(
         child: RefreshIndicator(
-          onRefresh: _load,
+          onRefresh: () => refreshNow(context, _load),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),
@@ -391,8 +406,8 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
     final items = <MoreMenuItem>[
       if (!_readOnly && widget.canTake && left > 0)
         MoreMenuItem(label: 'Give…', onTap: () => _give(item)),
-      if (!_readOnly && widget.canEdit)
-        MoreMenuItem(label: 'Edit entry', onTap: () => _editItem(item)),
+      if (!_readOnly && widget.canEdit && widget.onEditSale != null)
+        MoreMenuItem(label: 'Edit the sale', onTap: _editSale),
       if (!_readOnly && widget.canEdit)
         MoreMenuItem(
           label: 'Delete entry',
@@ -473,167 +488,6 @@ class _PicklistDetailScreenState extends State<PicklistDetailScreen> {
           ],
         );
       },
-    );
-  }
-}
-
-class _EditItemResult {
-  final String productName;
-  final int requestedQty;
-  final String? unit;
-  final int unitPriceMinorUnits;
-
-  const _EditItemResult({
-    required this.productName,
-    required this.requestedQty,
-    required this.unit,
-    required this.unitPriceMinorUnits,
-  });
-}
-
-class _EditItemDialog extends StatefulWidget {
-  final PicklistItem item;
-
-  const _EditItemDialog({required this.item});
-
-  @override
-  State<_EditItemDialog> createState() => _EditItemDialogState();
-}
-
-class _EditItemDialogState extends State<_EditItemDialog> {
-  final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _name;
-  late final TextEditingController _qty;
-  late final TextEditingController _price;
-  late String _unit;
-
-  @override
-  void initState() {
-    super.initState();
-    _name = TextEditingController(text: widget.item.productName);
-    _qty = TextEditingController(text: widget.item.requestedQty.toString());
-    _price = TextEditingController(
-      text: MoneyUtils.minorUnitsToString(widget.item.unitPriceMinorUnits),
-    );
-    _unit = widget.item.unit ?? '';
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _qty.dispose();
-    _price.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-    final qty = int.tryParse(_qty.text.trim()) ?? 0;
-    final unit = _unit.trim();
-    Navigator.of(context).pop(
-      _EditItemResult(
-        productName: _name.text.trim(),
-        requestedQty: qty,
-        unit: unit.isEmpty ? null : unit,
-        unitPriceMinorUnits: MoneyUtils.stringToMinorUnits(_price.text) ?? 0,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final unitOptions = <String>[
-      '',
-      ...kPicklistUnits,
-      if (_unit.isNotEmpty && !kPicklistUnits.contains(_unit)) _unit,
-    ];
-    return AlertDialog(
-      title: const Text('Edit entry'),
-      content: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: _name,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'Product name',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (value) => (value == null || value.trim().isEmpty)
-                    ? 'Product name is required.'
-                    : null,
-              ),
-              const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: TextFormField(
-                      controller: _qty,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: const InputDecoration(
-                        labelText: 'Qty',
-                        border: OutlineInputBorder(),
-                      ),
-                      validator: (value) {
-                        final qty = int.tryParse(value?.trim() ?? '');
-                        return (qty == null || qty <= 0) ? 'Qty?' : null;
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 4,
-                    child: AppDropdownField<String>(
-                      value: _unit,
-                      hint: 'Unit',
-                      options: [
-                        for (final unit in unitOptions)
-                          AnchoredOption(
-                            value: unit,
-                            title: unit.isEmpty ? '—' : unit,
-                          ),
-                      ],
-                      onChanged: (value) => setState(() => _unit = value ?? ''),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _price,
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                ],
-                decoration: const InputDecoration(
-                  labelText: 'Unit price (Br)',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (value) {
-                  final text = value?.trim() ?? '';
-                  if (text.isEmpty) return null;
-                  return MoneyUtils.stringToMinorUnits(text) == null
-                      ? 'Enter a valid price.'
-                      : null;
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(onPressed: _save, child: const Text('Save')),
-      ],
     );
   }
 }

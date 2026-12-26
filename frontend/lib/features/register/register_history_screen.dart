@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/history/history.dart';
 import '../../core/theme/app_design.dart';
@@ -12,7 +13,7 @@ import '../../core/utils/plural.dart';
 import '../sales/history/sale_history_source.dart';
 import 'register_kit.dart';
 
-/// Register history (Round 3, C7, mockup 17). There is no closing, so the
+/// Register history. There is no closing, so the
 /// history is a list of calendar days (Addis). Wide screens show the day list
 /// on the left and the selected day on the right; phones push the day.
 ///
@@ -26,6 +27,7 @@ class RegisterHistoryScreen extends StatefulWidget {
   final PickupRepository? pickupRepository;
   final CreditRepository? creditRepository;
   final PosInventoryRepository? inventoryRepository;
+  final WorkersPayRepository? workersPay;
   final VoidCallback? onChanged;
   final void Function(BuildContext context, DateTime day)? onPrintDayReport;
 
@@ -40,6 +42,7 @@ class RegisterHistoryScreen extends StatefulWidget {
     this.pickupRepository,
     this.creditRepository,
     this.inventoryRepository,
+    this.workersPay,
     this.onChanged,
     this.onPrintDayReport,
     this.periodController,
@@ -83,7 +86,9 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
         userId: widget.currentUser.id,
       );
       if (!mounted) return;
-      final ordered = [...days]..sort((a, b) => b.day.compareTo(a.day));
+      // Only days on which something happened (the web server sends them all).
+      final ordered = days.where((d) => d.hasActivity).toList()
+        ..sort((a, b) => b.day.compareTo(a.day));
       setState(() {
         _days = ordered;
         _loading = false;
@@ -116,6 +121,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
       pickupRepository: widget.pickupRepository,
       creditRepository: widget.creditRepository,
       inventoryRepository: widget.inventoryRepository,
+      workersPay: widget.workersPay,
       onChanged: _changed,
       onPrintDayReport: widget.onPrintDayReport,
     );
@@ -132,6 +138,7 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
           pickupRepository: widget.pickupRepository,
           creditRepository: widget.creditRepository,
           inventoryRepository: widget.inventoryRepository,
+          workersPay: widget.workersPay,
           onChanged: widget.onChanged,
           onPrintDayReport: widget.onPrintDayReport,
         ),
@@ -146,7 +153,10 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Register history',
-        actions: [PeriodButton(controller: _period)],
+        actions: [
+          PeriodButton(controller: _period),
+          RefreshButton(onRefresh: load),
+        ],
       ),
       body: AppBackground(
         child: LayoutBuilder(
@@ -163,14 +173,14 @@ class RegisterHistoryScreenState extends State<RegisterHistoryScreen> {
             final wide = constraints.maxWidth >= 900;
             if (!wide) {
               return RefreshIndicator(
-                onRefresh: load,
+                onRefresh: () => refreshNow(context, load),
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(14, 16, 14, 28),
                   children: [
                     for (final d in _days) ...[
                       RegisterDayCard(day: d, onTap: () => _openDayOnPhone(d)),
-                      const SizedBox(height: 10),
+                      SizedBox(height: isPhone(context) ? 0 : 10),
                     ],
                   ],
                 ),
@@ -228,7 +238,7 @@ class RegisterDayCard extends StatelessWidget {
       plural(day.salesCount, 'sale'),
       if (day.creditsCount > 0) plural(day.creditsCount, 'cash in', 'cash ins'),
       if (day.debitsCount > 0) plural(day.debitsCount, 'cash out', 'cash outs'),
-      if (day.voidedCount > 0) plural(day.voidedCount, 'voided'),
+      if (day.voidedCount > 0) '${day.voidedCount} voided',
     ].join(' · ');
     return Material(
       color: Colors.transparent,
@@ -236,7 +246,7 @@ class RegisterDayCard extends StatelessWidget {
         key: ValueKey('register_day_${day.day.toIso8601String()}'),
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppDesign.cardRadius),
-        child: Container(
+        child: CardBox(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: AppDesign.card,
@@ -313,6 +323,7 @@ class RegisterDayScreen extends StatelessWidget {
   final PickupRepository? pickupRepository;
   final CreditRepository? creditRepository;
   final PosInventoryRepository? inventoryRepository;
+  final WorkersPayRepository? workersPay;
   final VoidCallback? onChanged;
   final void Function(BuildContext context, DateTime day)? onPrintDayReport;
 
@@ -325,6 +336,7 @@ class RegisterDayScreen extends StatelessWidget {
     this.pickupRepository,
     this.creditRepository,
     this.inventoryRepository,
+    this.workersPay,
     this.onChanged,
     this.onPrintDayReport,
   });
@@ -357,6 +369,7 @@ class RegisterDayScreen extends StatelessWidget {
           pickupRepository: pickupRepository,
           creditRepository: creditRepository,
           inventoryRepository: inventoryRepository,
+          workersPay: workersPay,
           onChanged: onChanged,
           onPrintDayReport: null,
         ),
@@ -376,6 +389,7 @@ class RegisterDayPanel extends StatefulWidget {
   final PickupRepository? pickupRepository;
   final CreditRepository? creditRepository;
   final PosInventoryRepository? inventoryRepository;
+  final WorkersPayRepository? workersPay;
   final VoidCallback? onChanged;
   final void Function(BuildContext context, DateTime day)? onPrintDayReport;
 
@@ -389,6 +403,7 @@ class RegisterDayPanel extends StatefulWidget {
     this.pickupRepository,
     this.creditRepository,
     this.inventoryRepository,
+    this.workersPay,
     this.onChanged,
     this.onPrintDayReport,
   });
@@ -432,6 +447,13 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
   }
 
   @override
+  void didUpdateWidget(covariant RegisterDayPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The page read the days again: this day may have changed too.
+    if (!identical(oldWidget.day, widget.day)) _load();
+  }
+
+  @override
   void dispose() {
     _search.dispose();
     super.dispose();
@@ -472,6 +494,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
     movements: _movements,
     shifts: widget.shiftRepository,
     currentUser: widget.currentUser,
+    workersPay: widget.workersPay,
     onChanged: widget.onChanged,
   );
 
@@ -501,9 +524,9 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
 
   Future<void> _open(HistoryEntry entry) async {
     if (_tab == 0) {
-      await _saleSource.open(context, entry);
+      await once(this, () => _saleSource.open(context, entry));
     } else {
-      await _movementSource().open(context, entry);
+      await once(this, () => _movementSource().open(context, entry));
     }
     if (mounted) await _load();
   }
@@ -511,10 +534,10 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
   @override
   Widget build(BuildContext context) {
     final d = widget.day;
-    final moneyIn = d.cashSales + d.creditRepaymentsCash + d.creditsIn;
-    final moneyOut = d.debitsOut + d.cashRefunds;
+    final moneyIn = d.sumIn;
+    final moneyOut = d.sumOut;
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: () => refreshNow(context, _load),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(14, 20, 20, 28),
@@ -551,8 +574,6 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
             builder: (context, constraints) {
               final width = constraints.maxWidth;
               final columns = width >= 700 ? 4 : 2;
-              const gap = 12.0;
-              final tileWidth = (width - gap * (columns - 1)) / columns;
               final tiles = [
                 KpiLetterTile(
                   letter: 'S',
@@ -564,15 +585,19 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                 KpiLetterTile(
                   letter: '+',
                   label: 'Money in',
-                  value: '+${formatMoney(moneyIn)}',
-                  caption: 'Bank sales ${formatMoney(d.bankSales)}',
+                  value: moneyIn == 0 ? '0' : '+${formatMoney(moneyIn)}',
+                  caption: [
+                    if (d.bulkOrderCash != 0)
+                      'Faktur payments ${formatMoney(d.bulkOrderCash)}',
+                    'Bank sales ${formatMoney(d.bankSales)}',
+                  ].join(' · '),
                   tone: StatusTone.green,
                   valueColor: AppDesign.amountGreen,
                 ),
                 KpiLetterTile(
                   letter: '−',
                   label: 'Money out',
-                  value: '−${formatMoney(moneyOut)}',
+                  value: moneyOut == 0 ? '0' : '−${formatMoney(moneyOut)}',
                   caption: d.cashRefunds > 0
                       ? 'Refunds ${formatMoney(d.cashRefunds)}'
                       : null,
@@ -589,13 +614,17 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                   tone: StatusTone.blue,
                 ),
               ];
-              return Wrap(
-                spacing: gap,
-                runSpacing: gap,
-                children: [
-                  for (final t in tiles) SizedBox(width: tileWidth, child: t),
-                ],
-              );
+              if (isPhone(context)) {
+                return PhoneStats(
+                  hero: PhoneHero(
+                    label: 'Drawer at the end of the day',
+                    value: formatMoney(d.drawerEnd),
+                    color: AppDesign.amountGreen,
+                  ),
+                  tiles.take(3).toList(),
+                );
+              }
+              return TileRows(tiles, columns: columns);
             },
           ),
           const SizedBox(height: 8),
@@ -626,7 +655,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                 onSelect: (i) => setState(() => _tab = i),
               ),
               SizedBox(
-                width: 280,
+                width: isPhone(context) ? double.infinity : 280,
                 child: SearchBox(
                   controller: _search,
                   hint: 'Search this day',

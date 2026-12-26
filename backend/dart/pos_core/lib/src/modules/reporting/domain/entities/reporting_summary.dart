@@ -1,4 +1,4 @@
-/// Profit and inventory-value report value types (Task 2.1, F4 reporting).
+/// Profit and inventory-value report value types (reporting).
 ///
 /// Money is integer minor units, quantities are integer milliunits and every
 /// nullable figure means "not known yet", never zero:
@@ -23,6 +23,7 @@ class ProfitSummary {
   /// Cost of the lines that carry a cost snapshot, over the tracked period.
   /// Null when the whole period is before profit tracking started.
   final int? costMinor;
+  final int giveawayCostMinor;
 
   /// Revenue of those costed lines minus their cost. Null when untracked.
   final int? grossProfitMinor;
@@ -50,6 +51,7 @@ class ProfitSummary {
   const ProfitSummary({
     required this.revenueMinor,
     required this.costMinor,
+    this.giveawayCostMinor = 0,
     required this.grossProfitMinor,
     required this.stockLossMinor,
     required this.netProfitMinor,
@@ -62,6 +64,7 @@ class ProfitSummary {
   factory ProfitSummary.fromJson(Map<String, dynamic> json) => ProfitSummary(
     revenueMinor: _int(json['revenue_minor']),
     costMinor: _optionalInt(json['cost_minor']),
+    giveawayCostMinor: _int(json['giveaway_cost_minor']),
     grossProfitMinor: _optionalInt(json['gross_profit_minor']),
     stockLossMinor: _int(json['stock_loss_minor']),
     netProfitMinor: _optionalInt(json['net_profit_minor']),
@@ -74,6 +77,7 @@ class ProfitSummary {
   Map<String, dynamic> toJson() => {
     'revenue_minor': revenueMinor,
     'cost_minor': costMinor,
+    'giveaway_cost_minor': giveawayCostMinor,
     'gross_profit_minor': grossProfitMinor,
     'stock_loss_minor': stockLossMinor,
     'net_profit_minor': netProfitMinor,

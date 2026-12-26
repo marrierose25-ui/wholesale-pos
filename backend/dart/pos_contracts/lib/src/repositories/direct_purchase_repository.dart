@@ -80,7 +80,7 @@ abstract class DirectPurchaseRepository {
   /// no purchase history. Used to pre-fill purchase prices.
   Future<int?> lastUnitCostPerSmallestUnitMm(String productId);
 
-  /// Round 4 G1: corrects a mis-entered purchase. Owner rules: an edit that
+  /// Corrects a mis-entered purchase. Owner rules: an edit that
   /// would make stock negative is BLOCKED; the whole edit commits in one
   /// transaction (stock deltas, average cost, replaced lines, revision row,
   /// workers' pay adjustment, outbox entry — all or nothing).
@@ -106,4 +106,30 @@ abstract class DirectPurchaseRepository {
   /// Purchase-edit revisions of one purchase, oldest first — the
   /// "Changes" tab of the purchase preview.
   Future<List<PurchaseRevision>> getPurchaseRevisions(String purchaseId);
+
+  /// What a void of this purchase would take back, and who
+  /// already took the goods when its store is short.
+  Future<PurchaseVoidCheck> purchaseVoidCheck(String purchaseId);
+
+  /// Asks the owner to void a purchase. Throws [PurchaseVoidBlocked] when
+  /// its goods are already sold.
+  Future<void> requestPurchaseVoid(
+    String purchaseId, {
+    required String reason,
+    required String userId,
+  });
+
+  /// Owner only: takes the goods, their cost and the workers' pay back.
+  Future<void> voidPurchase(
+    String purchaseId, {
+    required String reason,
+    required String userId,
+  });
+
+  /// Owner only: decides the waiting request [requestId].
+  Future<void> approvePurchaseVoid(String requestId, {required String userId});
+  Future<void> rejectPurchaseVoid(String requestId, {required String userId});
+
+  /// Purchases whose void still waits for the owner, oldest request first.
+  Future<List<DirectPurchase>> pendingPurchaseVoids();
 }

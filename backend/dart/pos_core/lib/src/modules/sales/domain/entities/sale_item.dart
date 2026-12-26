@@ -30,11 +30,14 @@ class SaleItem {
   /// this factor to get stock milliunits.
   final int? unitFactorMilliunits;
 
-  /// F1 checkout: quantity the customer takes now, in the line's BILLED unit
+  /// checkout: quantity the customer takes now, in the line's BILLED unit
   /// (milliunits). Null means the full line; 0 means collect everything later.
   /// This is a checkout instruction, not a persisted sale_items column — the
   /// durable record is the `sale_pickups` row.
   final int? takeNowBillingMilliunits;
+
+  final int cancelledQuantityMilliunits;
+  final int refundMinorUnits;
 
   final int lineDiscountMinorUnits;
   final int lineTotalMinorUnits;
@@ -57,6 +60,8 @@ class SaleItem {
     this.billingQuantityMilliunits,
     this.unitFactorMilliunits,
     this.takeNowBillingMilliunits,
+    this.cancelledQuantityMilliunits = 0,
+    this.refundMinorUnits = 0,
     this.lineDiscountMinorUnits = 0,
     required this.lineTotalMinorUnits,
     this.notes,
@@ -111,6 +116,8 @@ class SaleItem {
       billingQuantityMilliunits: (map['billing_quantity_milliunits'] as num?)
           ?.toInt(),
       unitFactorMilliunits: (map['unit_factor_milliunits'] as num?)?.toInt(),
+      cancelledQuantityMilliunits: (map['cancelled_quantity_milliunits'] as num?)?.toInt() ?? 0,
+      refundMinorUnits: (map['refund_minor_units'] as num?)?.toInt() ?? 0,
       lineDiscountMinorUnits:
           (map['line_discount_minor_units'] as num?)?.toInt() ?? 0,
       lineTotalMinorUnits:

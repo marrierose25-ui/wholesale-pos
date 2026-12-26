@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
-import '../feedback/friendly_error.dart';
+import '../shell/refresh.dart';
 import '../theme/app_design.dart';
 import '../theme/data_kit/empty_state.dart';
 import '../theme/data_kit/period.dart';
@@ -10,8 +10,9 @@ import '../theme/data_kit/period_button.dart';
 import 'history_card.dart';
 import 'history_day_layout.dart';
 import 'history_models.dart';
+import '../feedback/feedback.dart';
 
-/// Shared history screen (mockups 01/02): top bar with the period button and
+/// Shared history screen: top bar with the period button and
 /// ⋮ menu, search box + filter pills with counts, summary line, entries
 /// grouped by day newest first in a 2-column grid on wide screens and 1
 /// column below 900 px. Search and pill filters work locally with no reload.
@@ -125,7 +126,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _open(HistoryEntry entry) async {
-    await widget.source.open(context, entry);
+    await once(this, () => widget.source.open(context, entry));
     if (mounted) _load();
   }
 
@@ -137,11 +138,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
         title: widget.title,
         showBack: widget.showBack,
         actions: [
-          ...widget.actions,
+          if (!isPhone(context)) ...widget.actions,
           PeriodButton(controller: _period),
+          RefreshButton(onRefresh: _load),
           if (widget.moreItems.isNotEmpty) MoreMenu(items: widget.moreItems),
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, widget.actions),
       body: AppBackground(
         child: _loading && _entries.isEmpty
             ? const Center(child: CircularProgressIndicator())
@@ -192,7 +195,7 @@ class HistoryEntryGrid extends StatelessWidget {
             : constraints.maxWidth;
         return Wrap(
           spacing: gap,
-          runSpacing: 12,
+          runSpacing: isPhone(context) ? 0 : 12,
           children: [
             for (final entry in ordered)
               SizedBox(

@@ -32,6 +32,17 @@ class AppDesign {
   static void setMode(Brightness brightness) =>
       _p = brightness == Brightness.light ? _lightPalette : _darkPalette;
 
+  /// Rebuilds everything under [context]. The colours are not inherited, so
+  /// after a switch of light and dark a const widget kept its old ones.
+  static void rebuildAll(BuildContext context) {
+    void visit(Element element) {
+      element.markNeedsBuild();
+      element.visitChildren(visit);
+    }
+
+    (context as Element).visitChildren(visit);
+  }
+
   // ---- Theme-aware surfaces + text -------------------------------------
   static Color get bg => _p.bg;
   static Color get bgElevated => _p.bgElevated;
@@ -60,7 +71,7 @@ class AppDesign {
   static Color get chipText => _p.chipText;
   static Color get selectedFill => _p.selectedFill;
 
-  // ---- Round 3 tokens (shared UI kit look) -----------------------------
+  // ---- tokens (shared UI kit look) -----------------------------
   static Color get screenBg => _p.screenBg;
   static Color get cardBorder => _p.cardBorder;
   static Color get fieldBorder => _p.fieldBorder;
@@ -95,6 +106,10 @@ class AppDesign {
   // inventory look's action colour, per owner decision D1.
   static const Color primary = Color(0xFF1E9E5A);
   static const Color onPrimary = Colors.white;
+
+  /// The floating bar at the bottom of a phone; white on it reads in light
+  /// and dark.
+  static const Color phoneBar = Color(0xFF14532D);
 
   // Price/money green — list prices and price accents.
   static const Color price = Color(0xFF3DB46D);
@@ -136,7 +151,7 @@ class AppDesign {
   static const double radiusPill = 999;
   static const double radiusButton = 100;
 
-  // Round 3 metrics.
+  // metrics.
   static const double cardRadius = 14;
   static const double fieldHeight = 46;
   static const double fieldRadius = 12;
@@ -144,7 +159,7 @@ class AppDesign {
   static const double pillRadius = 19;
   static const double roundIconButtonSize = 40;
 
-  /// Round 3 card elevation: `0 1 3 rgba(16,24,40,.06)`.
+  /// card elevation: `0 1 3 rgba(16,24,40,.06)`.
   static List<BoxShadow> get softCardShadow => [
     BoxShadow(
       color: const Color(0xFF101828).withValues(alpha: isDark ? 0.30 : 0.06),
@@ -205,7 +220,7 @@ class AppDesign {
   );
 
   // ---- Direction B typography -------------------------------------------
-  // Outfit for everything — body and data/money alike (owner decision D4:
+  // Outfit for everything — body and data/money alike (owner decision:
   // the previous families are removed entirely). The family ships as TTF assets
   // declared in pubspec.yaml, so it resolves offline on every platform
   // (Windows, Android, web) with no runtime fetch and no google_fonts
@@ -489,7 +504,7 @@ const AppPalette _darkPalette = AppPalette(
 
 const AppPalette _lightPalette = AppPalette(
   brightness: Brightness.light,
-  bg: Color(0xFFFAFAFA), // Linear/Vercel light canvas
+  bg: Color(0xFFF4F6F8), // the same as screenBg: one page, one colour
   bgElevated: Color(0xFFFFFFFF),
   card: Color(0xFFFFFFFF),
   cardSoft: Color(0xFFF3F4F6),
@@ -1365,12 +1380,13 @@ Future<T?> showAnchoredPanel<T>({
   double? width,
   double maxHeight = 340,
 }) {
+  if (!context.mounted) return Future<T?>.value();
   final anchorBox = context.findRenderObject();
   if (anchorBox is! RenderBox || !anchorBox.hasSize) {
     return Future<T?>.value();
   }
-  final overlay = Overlay.of(context);
-  final overlayBox = overlay.context.findRenderObject();
+  final navigator = Navigator.of(context);
+  final overlayBox = navigator.overlay?.context.findRenderObject();
   if (overlayBox is! RenderBox) return Future<T?>.value();
 
   final anchorTopLeft = anchorBox.localToGlobal(
@@ -1402,50 +1418,78 @@ Future<T?> showAnchoredPanel<T>({
       .clamp(80.0, maxHeight)
       .toDouble();
 
-  final completer = Completer<T?>();
-  late final OverlayEntry entry;
-  var removed = false;
-  void close(T? value) {
-    if (!completer.isCompleted) completer.complete(value);
-    if (!removed) {
-      removed = true;
-      entry.remove();
-    }
-  }
-
-  entry = OverlayEntry(
-    builder: (overlayContext) => Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: () => close(null),
-          ),
+  return navigator.push(
+    AnchoredRoute<T>(
+      left: left,
+      top: openAbove ? null : anchorTopLeft.dy + anchorSize.height + gap,
+      bottom: openAbove ? screen.height - anchorTopLeft.dy + gap : null,
+      width: panelWidth,
+      builder: (context, close) => Container(
+        constraints: BoxConstraints(maxHeight: availHeight),
+        decoration: BoxDecoration(
+          color: AppDesign.card,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppDesign.stroke),
+          boxShadow: AppDesign.cardShadow(),
         ),
-        Positioned(
-          left: left,
-          top: openAbove ? null : anchorTopLeft.dy + anchorSize.height + gap,
-          bottom: openAbove ? screen.height - anchorTopLeft.dy + gap : null,
-          width: panelWidth,
-          child: Material(
-            type: MaterialType.transparency,
-            child: Container(
-              constraints: BoxConstraints(maxHeight: availHeight),
-              decoration: BoxDecoration(
-                color: AppDesign.card,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppDesign.stroke),
-                boxShadow: AppDesign.cardShadow(),
-              ),
-              child: panelBuilder(overlayContext, close),
-            ),
-          ),
-        ),
-      ],
+        child: panelBuilder(context, close),
+      ),
     ),
   );
-  overlay.insert(entry);
-  return completer.future;
+}
+
+/// A small panel beside what opened it. A route of its own, so Back, Escape
+/// and a tap beside it close the panel and not the page below, whatever that
+/// page does with Back.
+class AnchoredRoute<T> extends PopupRoute<T> {
+  final double left, width;
+  final double? top, bottom;
+  final Widget Function(BuildContext context, bool Function([T? value]) close)
+  builder;
+
+  AnchoredRoute({
+    required this.left,
+    required this.width,
+    required this.builder,
+    this.top,
+    this.bottom,
+  });
+
+  @override
+  bool get barrierDismissible => true;
+  @override
+  Color? get barrierColor => null;
+  @override
+  String get barrierLabel => 'Close';
+  @override
+  Duration get transitionDuration => Duration.zero;
+
+  // False when it was closed already: a second quick tap does nothing.
+  bool _close([T? value]) {
+    if (!isCurrent) return false;
+    navigator!.pop(value);
+    return true;
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => Stack(
+    children: [
+      Positioned(
+        left: left,
+        top: top,
+        bottom: bottom,
+        width: width,
+        child: Material(
+          type: MaterialType.transparency,
+          child: builder(context, _close),
+        ),
+      ),
+    ],
+  );
 }
 
 /// One selectable row inside an [AnchoredOptionsPanel].
@@ -1756,7 +1800,7 @@ class AppDropdownField<T> extends StatelessWidget {
                                   ),
                               ],
                               close: (choice) {
-                                if (choice != null) {
+                                if (choice != null && state.mounted) {
                                   state.didChange(choice.option.value);
                                   onChanged?.call(choice.option.value);
                                 }

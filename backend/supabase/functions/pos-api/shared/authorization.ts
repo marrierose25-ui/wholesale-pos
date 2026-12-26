@@ -1,5 +1,6 @@
 import type { Ctx } from "./types.ts";
 import { loadActiveUser, OWNER } from "./auth.ts";
+import type { Session } from "./auth.ts";
 export type { Actor } from "./auth.ts";
 
 const FEATURE_KEYS = new Set([
@@ -18,21 +19,42 @@ const FEATURE_KEYS = new Set([
   // Cost/profit visibility inside inventory surfaces — a data-visibility
   // tick, never an action gate and never a nav destination.
   "cost_profit",
-  // F1 collect-later ledger and Pickups screen.
+  // Collect-later ledger and Pickups screen.
   "pickups",
-  // F2 bulk orders: entry/edit vs the worker take tick.
+  // Bulk orders: entry/edit vs the worker take tick.
   "bulk_orders",
   "bulk_orders_take",
+  // Loads sold outside the shop's own stock.
+  "salesman",
 ]);
 
 // Permanently owner-only: a feature tick NEVER grants these. Money-integrity
 // and account-admin mutations stay reserved for the all-access OWNER account,
 // regardless of which tabs a staff account can see.
+/// All a grant-made session may call: the six void decisions, the three reads
+/// that check whether they still apply, and asking for the row once more.
+const VOID_RELEASE_ACTIONS = new Set([
+  "void_sale",
+  "approve_void",
+  "reject_void",
+  "void_purchase",
+  "approve_purchase_void",
+  "reject_purchase_void",
+  "search_sales",
+  "list_void_requests",
+  "get_direct_purchase",
+  "send_again",
+]);
+
 const OWNER_ONLY = new Set([
   // Voids: a cashier may request_void, only an owner may void/approve/reject.
   "void_sale",
   "approve_void",
   "reject_void",
+  "void_purchase",
+  "send_again",
+  "approve_purchase_void",
+  "reject_purchase_void",
   // Reviewing the pending-void queue hydrates the whole sale behind every
   // request (items, totals, customer). That is an owner surface: a cashier
   // could otherwise read every other operator's sales from the Register tab.
@@ -58,29 +80,32 @@ const OWNER_ONLY = new Set([
   "list_devices",
   "deactivate_device",
   "reactivate_device",
-  // F1: cancelling and swapping collect-later sales moves stock and money.
-  "cancel_pickup_remainder",
   "swap_collect_later",
-  // F2: check/release/paid/cancel move revenue, stock release and money.
-  "release_bulk_order",
+  // Check/release/paid/cancel move revenue, stock release and money.
   "unrelease_bulk_order",
+  "set_bulk_order_rest_moved",
   "untake_bulk_order_line",
-  "pay_bulk_order",
-  "cancel_bulk_order_lines",
-  // Round 4 I1: only the owner edits the bulk-order customer list/prices.
+  "faktur_pay",
+  // Only the owner edits the bulk-order customer list/prices.
   "save_bulk_customer",
   "remove_bulk_customer",
-  "save_bulk_customer_prices",
-  // Round 5 C3/C7: faktur cities and faktur payments are owner-only.
+  // Faktur cities and faktur payments are owner-only.
   "save_faktur_city",
   "delete_faktur_city",
   "move_bulk_customer",
-  "faktur_pay",
-  // F3: the shop print header is an owner setting.
+  // The shop print header is an owner setting.
   "save_shop_profile",
-  // R3-B: only the owner decides cash-movement void requests.
+  // Only the owner decides cash-movement void requests.
   "approve_cash_void",
   "reject_cash_void",
+  // Salesman: a seller only adds sales; the SQL repeats every check.
+  "save_salesman_item",
+  "adjust_salesman_item",
+  "edit_salesman_sale",
+  "release_salesman_sale",
+  "pay_salesman_sale",
+  "cancel_salesman_sale",
+  "archive_salesman_sale",
 ]);
 
 // The cost_profit reports need BOTH ticks, which no OTHER entry can express:
@@ -99,6 +124,8 @@ const COST_REPORTS = new Set([
 // listed features. This replaces the old blanket OWNER_ONLY gate for the
 // readable/navigable actions so per-account ticks actually take effect. Keys
 // are action names; values are the feature keys that unlock them.
+// A page a tick opens must get the lists that page reads: the apps read them
+// from the device, so a browser that refuses them shows zeros instead.
 const ACTION_FEATURES: Record<string, string[]> = {
   // Dashboard
   dashboard_summary: ["dashboard"],
@@ -112,57 +139,102 @@ const ACTION_FEATURES: Record<string, string[]> = {
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
   get_sale: ["pos"],
-  // R3-B: editing a finished sale is a POS action (no owner approval).
+  // Editing a finished sale is a POS action (no owner approval).
   edit_sale: ["pos"],
-  // R3: the sale's own cashier or the owner (checked in the handler).
+  // The sale's own cashier or the owner (checked in the handler).
   get_sale_revisions: ["pos"],
-  mark_bulk_order_paid_step: ["bulk_orders"],
   request_cash_void: ["register"],
-  // R3: the Register screen reads these with the `register` tick, so it is
+  // The Register screen reads these with the `register` tick, so it is
   // accepted alongside the dedicated Register History tick.
   register_day: ["register_history", "register"],
   register_days: ["register_history", "register"],
-  // F1 collect-later ledger: cashiers with the Pickups tick may record what
-  // a customer collected; cancellation/swap are owner-only above.
-  list_waiting_pickups: ["pickups"],
+  // Collect-later ledger: the Pickups tick can record collection and refunds.
+  list_waiting_pickups: ["pickups", "dashboard", "reports"],
   list_done_pickups: ["pickups"],
   record_pickup: ["pickups"],
   list_warehouse_stores: ["pickups"],
+  cancel_pickup_remainder: ["pickups"],
   send_pickup_to_warehouse: ["pickups"],
   pickup_history: ["pickups"],
-  // F2 bulk orders: readers see the list/detail with either tick; the entry
+  // Bulk orders: readers see the list/detail with either tick; the entry
   // tick edits, the take tick only ticks released rows. The owner-only money
   // and lifecycle actions sit in OWNER_ONLY above.
-  list_bulk_orders: ["bulk_orders", "bulk_orders_take"],
-  get_bulk_order: ["bulk_orders", "bulk_orders_take"],
+  list_bulk_orders: [
+    "bulk_orders",
+    "bulk_orders_take",
+    "pickups",
+    "warehouse",
+    "warehouse_fill",
+    "dashboard",
+    "history",
+    "register_history",
+  ],
+  get_bulk_order: [
+    "bulk_orders",
+    "bulk_orders_take",
+    "pickups",
+    "warehouse",
+    "warehouse_fill",
+    "dashboard",
+    "history",
+    "register_history",
+  ],
   save_bulk_order: ["bulk_orders"],
-  take_bulk_order_line: ["bulk_orders_take"],
-  bulk_order_leave_for_pickup: ["bulk_orders_take"],
+  release_bulk_order: ["bulk_orders"],
+  cancel_bulk_order_lines: ["bulk_orders", "pickups"],
+  archive_bulk_order: ["bulk_orders"],
+  take_bulk_order_line: ["bulk_orders_take", "pickups"],
+  bulk_order_leave_for_pickup: ["bulk_orders", "bulk_orders_take"],
   bulk_orders_report: ["reports"],
-  list_bulk_customers: ["bulk_orders"],
-  list_faktur_cities: ["bulk_orders"],
-  // F3 shop profile: readable by any signed-in user (printed on documents);
+  list_bulk_customers: [
+    "bulk_orders",
+    "bulk_orders_take",
+    "pickups",
+    "warehouse",
+    "warehouse_fill",
+    "dashboard",
+  ],
+  list_faktur_cities: [
+    "bulk_orders",
+    "bulk_orders_take",
+    "pickups",
+    "warehouse",
+    "warehouse_fill",
+    "dashboard",
+  ],
+  // Shop profile: readable by any signed-in user (printed on documents);
   // an empty feature list means "no feature tick needed". Saving is OWNER_ONLY.
   get_shop_profile: [],
   // Customer credit: the directory and the repayment ledger ride the same
   // till permission as the loan sales that create the debt.
-  list_credit_customers: ["pos"],
-  list_credit_customer_credits: ["pos"],
-  credit_customer_balance: ["pos"],
+  list_credit_customers: [
+    "pos",
+    "bulk_orders",
+    "bulk_orders_take",
+    "warehouse",
+    "warehouse_fill",
+    "dashboard",
+    "history",
+    "register_history",
+  ],
   save_credit_customer: ["pos"],
-  list_credit_repayments: ["pos"],
-  loan_cancel_credits: ["pos"],
-  record_credit_repayment: ["pos"],
-  list_sellable_stores: ["pos"],
-  search_pos_products: ["pos"],
+  list_sellable_stores: [
+    "pos",
+    "bulk_orders",
+    "bulk_orders_take",
+    "pickups",
+    "warehouse",
+    "warehouse_fill",
+  ],
+  search_pos_products: ["pos", "bulk_orders", "bulk_orders_take"],
   // Register / shifts
-  get_shift: ["register"],
-  ensure_shift: ["register"],
+  get_shift: ["register", "pos"],
+  ensure_shift: ["register", "pos"],
   register_snapshot: ["register"],
   open_shift: ["register"],
   close_shift: ["register"],
   add_cash_movement: ["register"],
-  // H1: the workers' pay pill is visible to register users; paying is
+  // The workers' pay pill is visible to register users; paying is
   // owner-only, enforced inside pos_pay_workers itself.
   get_workers_pay: ["register"],
   pay_workers: ["register"],
@@ -174,40 +246,38 @@ const ACTION_FEATURES: Record<string, string[]> = {
   // creating lists and customers; `warehouse_fill` is the picker reading the
   // queue and ticking items off. Both may read the queue and toggle taken
   // quantities, but only `warehouse` may create.
-  list_picklists: ["warehouse", "warehouse_fill"],
-  get_picklist_items: ["warehouse", "warehouse_fill"],
+  list_picklists: ["warehouse", "warehouse_fill", "bulk_orders_take"],
+  get_picklist_items: ["warehouse", "warehouse_fill", "bulk_orders_take"],
   create_picklist: ["warehouse"],
   update_picklist_items: ["warehouse"],
   // Correcting or removing a line is a warehouse-floor action: both ticks may
   // do it (the owner asked fill workers to fix a wrong entry without waiting
   // for the shop). Creating a list and its customer directory stay shop-only.
-  update_picklist_item: ["warehouse", "warehouse_fill"],
   delete_picklist_item: ["warehouse", "warehouse_fill"],
   delete_picklist: ["warehouse", "warehouse_fill"],
-  get_customers: ["warehouse"],
+  get_customers: ["warehouse", "warehouse_fill", "bulk_orders_take"],
   add_customer: ["warehouse"],
-  toggle_picklist_item: ["warehouse", "warehouse_fill"],
   // History. search_sales is also needed by the Register History day drill-down
   // (which sales brought cash in that day), so register_history unlocks it too.
-  search_sales: ["history", "register_history"],
+  search_sales: ["history", "register_history", "dashboard", "reports"],
   // Requesting a void is a till action, not a history one: the cashier who rang
   // the sale asks for it from that sale's detail screen. Gating it on `history`
   // meant the default staff account (pos/register/reports) always got a 403.
   request_void: ["pos", "history", "register_history"],
   // Reports
-  report_summary: ["reports"],
+  report_summary: ["reports", "dashboard"],
   // Users (read-only list; mutations are OWNER_ONLY above)
   list_users: ["users"],
   // Audit
   list_audit: ["audit"],
   // Register History (cross-shift ledger browsing)
   shift_history: ["register_history", "register"],
-  list_cash_movements: ["register_history", "register"],
-  list_stores: ["inventory"],
+  list_cash_movements: ["register_history", "register", "reports"],
+  list_stores: ["inventory", "purchased"],
   create_store: ["inventory"],
   rename_store: ["inventory"],
   delete_store: ["inventory"],
-  list_inventory: ["inventory"],
+  list_inventory: ["inventory", "reports"],
   list_product_images: ["inventory"],
   replace_product_images: ["inventory"],
   create_inventory_product: ["inventory"],
@@ -233,21 +303,31 @@ const ACTION_FEATURES: Record<string, string[]> = {
   submit_purchase_order: ["inventory"],
   cancel_purchase_order: ["inventory"],
   post_purchase_receipt: ["inventory"],
-  list_purchase_receipts: ["inventory", "purchased"],
+  list_purchase_receipts: ["inventory", "purchased", "reports"],
   create_direct_purchase: ["inventory"],
-  list_direct_purchases: ["inventory", "purchased"],
+  list_direct_purchases: ["inventory", "purchased", "reports"],
   get_direct_purchase: ["inventory", "purchased"],
   last_purchase_cost: ["inventory", "purchased"],
   edit_purchase: ["inventory"],
+  purchase_void_check: ["inventory"],
+  request_purchase_void: ["inventory"],
   list_purchase_revisions: ["inventory", "purchased"],
+  // Salesman: the book carries bought prices for an owner only (SQL).
+  salesman_book: ["salesman"],
+  create_salesman_sale: ["salesman"],
+  salesman_to_give: ["warehouse", "warehouse_fill", "bulk_orders_take"],
+  give_salesman_sale: ["warehouse", "warehouse_fill", "bulk_orders_take"],
 };
 
 async function checkAuthorization(
   db: any,
-  session: { userId: string; customerId: string; tv: number } | null,
+  session: Session | null,
   action: string,
 ): Promise<{ ctx?: Ctx; error?: string; status?: number }> {
   if (!session) return { error: "Not signed in.", status: 401 };
+  if (session.voidsOnly && !VOID_RELEASE_ACTIONS.has(action)) {
+    return { error: "Sign in to do this.", status: 403 };
+  }
   const actor = await loadActiveUser(db, session.customerId, session.userId);
   if (!actor) return { error: "Session no longer valid.", status: 403 };
   if (session.tv !== actor.tokenVersion) {

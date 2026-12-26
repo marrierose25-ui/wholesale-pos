@@ -258,6 +258,16 @@ Deno.test("POS-only lookup is store-scoped and hides purchase price", async () =
   assertEquals("bought_price_minor_units" in match.product, false);
 });
 
+Deno.test("POS lookup finds an item by its code", async () => {
+  const seed = baseSeed();
+  seed.pos_products.find((p: Row) => p.id === "sugar")!.code = "SKU-7";
+  const result = await call(createMockDb(seed), "search_pos_products", {
+    store_id: "direct",
+    query: "sku-7",
+  });
+  assertEquals(result.json.matches.map((m: any) => m.product.id), ["sugar"]);
+});
+
 Deno.test("POS lookup refuses warehouse and other-tenant stores", async () => {
   const db = createMockDb(baseSeed());
   for (const storeId of ["warehouse", "other", "missing"]) {
@@ -548,6 +558,8 @@ Deno.test("preserved sale with rejected stock returns an explicit conflict", asy
       id: "sale-line-conflict",
       product_id: "sugar",
       stock_store_id: "direct",
+      // Only Home/Giveaway may have no price.
+      unit_price_snapshot_minor_units: 100,
     }],
   });
   assertEquals(result.status, 409);
@@ -577,6 +589,8 @@ Deno.test("unreconciled preserved sale is not reported as synchronized", async (
       id: "sale-line-unreconciled",
       product_id: "sugar",
       stock_store_id: "direct",
+      // Only Home/Giveaway may have no price.
+      unit_price_snapshot_minor_units: 100,
     }],
   });
   assertEquals(result.status, 409);

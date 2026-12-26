@@ -15,7 +15,7 @@ class Sale {
   final String? customerId;
   final String paymentMethod;
 
-  /// F1: the customer will collect part or all of this sale later. The full
+  /// The customer will collect part or all of this sale later. The full
   /// line quantity still leaves stock at sale time; PICKUP rows record what
   /// the customer has actually taken.
   final bool collectLater;
@@ -46,11 +46,11 @@ class Sale {
   /// enabled). Null while no linked picklist is COMPLETED.
   final DateTime? warehouseFulfilledAt;
 
-  /// R3: how many times the sale was edited (0 = never). The receipt
+  /// How many times the sale was edited (0 = never). The receipt
   /// number stays; history shows an "Edited" tag when this is > 0.
   final int editCount;
 
-  /// R3: when the latest edit happened (null when never edited).
+  /// When the latest edit happened (null when never edited).
   final DateTime? editedAt;
 
   final List<SaleItem> items;
@@ -59,6 +59,7 @@ class Sale {
   /// the `sale_payments` table existed — those are read through the flat
   /// `paymentMethod`/`amountPaidMinorUnits` header fields instead.
   final List<SalePayment> payments;
+  final Map<String, int> refundsByMethodMinorUnits;
 
   Sale({
     required this.id,
@@ -89,7 +90,13 @@ class Sale {
     this.editedAt,
     required this.items,
     this.payments = const [],
+    this.refundsByMethodMinorUnits = const {},
   });
+
+  int get refundedMinorUnits => refundsByMethodMinorUnits.values.fold(0, (a, b) => a + b);
+  int get revenueAfterRefundsMinorUnits => (totalMinorUnits - refundedMinorUnits).clamp(0, totalMinorUnits);
+  int refundedBy(String method) => refundsByMethodMinorUnits[method] ?? 0;
+  int get loanAfterRefundsMinorUnits => (loanMinorUnits - refundedBy('LOAN')).clamp(0, loanMinorUnits);
 
   Map<String, dynamic> toMap() {
     return {

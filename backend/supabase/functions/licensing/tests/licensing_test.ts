@@ -1,4 +1,4 @@
-// Licensing Edge Function handler tests (Request 2).
+// Licensing Edge Function handler tests.
 //
 // Covers: unlimited activation via the register_device RPC, deprecated
 // management/voucher endpoints, durable rate-limit 429s, and input
@@ -89,7 +89,7 @@ function makeDb(opts: {
             existing.last_heartbeat = new Date().toISOString();
             return { status: "refreshed", seats_used: used(), ...base };
           }
-          // SEC-01 (A), migration 20270105: revocation is sticky.
+          // Revocation is sticky.
           return { status: "device_revoked" };
         }
         d.table("device_registrations").push({
@@ -402,7 +402,7 @@ Deno.test("unknown action and non-POST are rejected", async () => {
   assertEquals(res.status, 405);
 });
 
-// SEC-07: the audit-failure log line carries a short hash, never the code.
+// The audit-failure log line carries a short hash, never the code.
 Deno.test("codeHashPrefix never reveals the activation code", async () => {
   const h = await codeHashPrefix(CODE);
   assertEquals(h.length, 12);

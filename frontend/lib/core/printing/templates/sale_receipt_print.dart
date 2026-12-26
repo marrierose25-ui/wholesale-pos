@@ -1,5 +1,6 @@
 import 'package:pdf/widgets.dart' as pw;
-import 'package:pos_contracts/pos_contracts.dart' show MoneyUtils;
+import 'package:pos_contracts/pos_contracts.dart'
+    show MoneyUtils, PickupHistoryRow;
 import 'package:pos_core/pos_core.dart';
 
 import '../print_document.dart';
@@ -18,6 +19,36 @@ class SaleReceiptLineModel {
   });
 }
 
+/// Sold minus handed over minus cancelled for each line of [sale], in the unit
+/// the line was sold in. Lines with nothing left are not listed.
+List<({String item, String qty})> saleRowsStillToCollect(
+  Sale sale,
+  List<PickupHistoryRow> pickups,
+) {
+  final rows = <({String item, String qty})>[];
+  for (final item in sale.items) {
+    final gone = pickups
+        .where((p) => p.saleItemId == item.id)
+        .fold<int>(0, (sum, p) => sum + p.quantityMilliunits);
+    final left = (item.stockQuantityMilliunits ?? 0) - gone;
+    if (left <= 0) continue;
+    final factor = item.unitFactorMilliunits ?? 1000;
+    // quantity_text is "10 carton": the unit is what follows the number.
+    final unit = item.quantityText.trim().replaceFirst(
+      RegExp(r'^[\d.,]+\s*'),
+      '',
+    );
+    final qty = MoneyUtils.milliunitsToString(
+      (left * 1000 + factor ~/ 2) ~/ factor,
+    );
+    rows.add((
+      item: item.productNameSnapshot,
+      qty: unit.isEmpty ? qty : '$qty $unit',
+    ));
+  }
+  return rows;
+}
+
 class SaleReceiptModel {
   final String receiptNumber;
   final DateTime date;
@@ -26,14 +57,20 @@ class SaleReceiptModel {
   final String total;
   final String amountPaid;
   final String change;
+  final int changeMinorUnits;
   final Map<String, String> tenders;
-  final String? creditBalance;
 
   /// R3 print: "Edited {date}" under the number for an edited sale.
   final DateTime? editedAt;
 
-  /// Collect-later reminder lines ("chew 30 kuntal waits at megazen").
-  final List<String> collectLater;
+  /// ቀሪ እቃ: what is still to be collected, see [saleRowsStillToCollect].
+  final List<({String item, String qty})> collectLater;
+
+  /// True for Home/Giveaway free sales.
+  final bool isGiveaway;
+
+  /// Optional reason for Home/Giveaway sales.
+  final String? freeReason;
 
   const SaleReceiptModel({
     required this.receiptNumber,
@@ -43,16 +80,17 @@ class SaleReceiptModel {
     required this.total,
     required this.amountPaid,
     required this.change,
+    this.changeMinorUnits = 0,
     required this.tenders,
-    this.creditBalance,
     this.editedAt,
     this.collectLater = const [],
+    this.isGiveaway = false,
+    this.freeReason,
   });
 
   factory SaleReceiptModel.fromSale(
     Sale sale, {
-    int? creditBalanceMinorUnits,
-    List<String> collectLater = const [],
+    List<({String item, String qty})> collectLater = const [],
     DateTime? editedAt,
     String? customerName,
   }) {
@@ -78,10 +116,11 @@ class SaleReceiptModel {
     } else if (sale.paymentMethod != 'MIXED') {
       tenders[sale.paymentMethod] = MoneyUtils.formatBr(sale.totalMinorUnits);
     }
-    final hasLoan =
-        sale.paymentMethod == 'LOAN' ||
-        sale.payments.any((p) => p.method == 'LOAN') ||
-        (creditBalanceMinorUnits ?? 0) > 0;
+    final isGiveaway = sale.customerId == 'giveaway' ||
+        (customerName ?? sale.customerName ?? '').trim() == 'Home/Giveaway';
+    final freeReason = isGiveaway && sale.items.isNotEmpty
+        ? sale.items.first.notes?.trim()
+        : null;
     return SaleReceiptModel(
       receiptNumber: sale.receiptNumber,
       date: sale.createdAt,
@@ -90,12 +129,12 @@ class SaleReceiptModel {
       total: MoneyUtils.formatBr(sale.totalMinorUnits),
       amountPaid: MoneyUtils.formatBr(sale.amountPaidMinorUnits),
       change: MoneyUtils.formatBr(sale.changeMinorUnits),
+      changeMinorUnits: sale.changeMinorUnits,
       tenders: tenders,
-      creditBalance: hasLoan && creditBalanceMinorUnits != null
-          ? MoneyUtils.formatBr(creditBalanceMinorUnits)
-          : null,
       editedAt: editedAt ?? sale.editedAt,
       collectLater: collectLater,
+      isGiveaway: isGiveaway,
+      freeReason: (freeReason ?? '').isEmpty ? null : freeReason,
     );
   }
 }
@@ -107,28 +146,28 @@ Future<pw.Document> buildSaleReceiptPrint({
 }) {
   final customer = (model.customerName ?? '').trim();
   final totals = <MapEntry<String, String>>[
-    MapEntry('TOTAL', model.total),
-    if (model.tenders.containsKey('CASH'))
-      MapEntry('Paid cash', model.tenders['CASH']!),
-    if (model.tenders.containsKey('BANK'))
-      MapEntry('Paid bank', model.tenders['BANK']!),
-    if (model.tenders.containsKey('LOAN'))
-      MapEntry('Left on credit', model.tenders['LOAN']!),
-    if (model.change.isNotEmpty &&
-        model.change != MoneyUtils.formatBr(0) &&
-        model.change != '0.00')
-      MapEntry('Change', model.change),
-    if (model.creditBalance != null)
-      MapEntry('Credit balance after sale', model.creditBalance!),
+    MapEntry('Total (Br)', model.total),
+    if (!model.isGiveaway) ...[
+      if (model.tenders.containsKey('CASH'))
+        MapEntry('Paid in cash', model.tenders['CASH']!),
+      if (model.tenders.containsKey('BANK'))
+        MapEntry('Paid by bank', model.tenders['BANK']!),
+      if (model.tenders.containsKey('LOAN'))
+        MapEntry('Loan', model.tenders['LOAN']!),
+      if (model.changeMinorUnits > 0)
+        MapEntry('Change', model.change),
+    ],
   ];
   return buildPrintDocument(
-    title: 'Sales receipt',
+    title: model.isGiveaway ? 'Home/Giveaway' : 'Sales receipt',
     documentNumber: model.receiptNumber,
     header: header,
     meta: [
       MapEntry('Date', formatPrintDateTime(model.date)),
       if (model.editedAt != null)
         MapEntry('Edited', formatPrintDateTime(model.editedAt!)),
+      if (model.isGiveaway && (model.freeReason ?? '').isNotEmpty)
+        MapEntry('Free', model.freeReason!),
     ],
     parties: [
       PrintParty(
@@ -139,19 +178,25 @@ Future<pw.Document> buildSaleReceiptPrint({
     sections: [
       PrintSection(
         table: PrintTableData(
-          headers: const ['Item', 'Qty', 'Unit price', 'Total'],
-          rightAligned: const {2, 3},
+          headers: const ['No.', 'Item', 'Qty', 'Unit price', 'Total'],
+          rightAligned: const {2, 3, 4},
           rows: [
-            for (final line in model.lines)
-              [line.item, line.qty, line.unitPrice, line.total],
+            for (final (i, line) in model.lines.indexed)
+              ['${i + 1}', line.item, line.qty, line.unitPrice, line.total],
           ],
         ),
       ),
-      PrintSection(totals: totals, boldTotals: const {'TOTAL'}),
+      PrintSection(totals: totals, boldTotals: const {'Total (Br)', 'Loan'}),
       if (model.collectLater.isNotEmpty)
         PrintSection(
-          heading: 'Still to collect',
-          dashedText: model.collectLater.join('\n'),
+          heading: 'ቀሪ እቃ',
+          table: PrintTableData(
+            headers: const ['Item', 'Qty'],
+            rightAligned: const {1},
+            rows: [
+              for (final row in model.collectLater) [row.item, row.qty],
+            ],
+          ),
         ),
     ],
     generatedAt: generatedAt ?? DateTime.now(),

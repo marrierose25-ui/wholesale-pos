@@ -104,7 +104,7 @@ void main() {
       expect(logs.length, 2);
       expect(logs.first['action'], 'SALE_VOIDED');
       // The audit detail references the amount, not a receipt number.
-      expect(logs.first['details'].contains('50.00 Br'), isTrue);
+      expect(logs.first['details'].contains('50 Br'), isTrue);
       expect(logs.first['details'].contains('REC-'), isFalse);
     },
   );

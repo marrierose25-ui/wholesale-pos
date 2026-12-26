@@ -247,7 +247,7 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
-    // Round 5 B1: a new database queues its Berari row; start empty.
+    // A new database queues its Berari row; start empty.
     await db.delete('sync_outbox');
   });
 
@@ -280,6 +280,18 @@ void main() {
         DateTime.parse('2026-10-28T10:15:00+00:00').toLocal().toIso8601String(),
       );
       expect('${sale['created_at']}'.contains('+'), isFalse);
+    });
+
+    test('the cloud corrects the day of a sale made with a wrong clock', () async {
+      await seedLocalSale(db, saleId: 'sale-1', receipt: 'R-1');
+      await SyncPullApplier(
+        db,
+      ).apply(pageOf('sales', [cloudSale()..['edit_count'] = 0]));
+
+      expect(
+        (await db.query('sales')).single['created_at'],
+        DateTime.parse('2026-10-28T10:15:00+00:00').toLocal().toIso8601String(),
+      );
     });
 
     test('lands a picklist line with its unit and price', () async {
@@ -607,7 +619,9 @@ void main() {
       expect(sale['void_reason'], 'Damaged');
     });
 
-    test('a void is ignored while this till still has it queued', () async {
+    // The cloud can only void a sale it has: the answer to the push was lost.
+    // Ignoring it left the sale paid on this till alone (Dec 25).
+    test('a void lands though the sale is still queued here', () async {
       await seedLocalSale(db, saleId: 'local-sale', receipt: 'REC-L');
       await db.insert('sync_outbox', {
         'id': 'outbox-1',
@@ -630,7 +644,7 @@ void main() {
         where: 'id = ?',
         whereArgs: ['local-sale'],
       )).single;
-      expect(sale['status'], 'COMPLETED');
+      expect(sale['status'], 'VOIDED');
     });
 
     test('lands a sale whose cashier and drawer exist only elsewhere', () async {
@@ -823,6 +837,44 @@ void main() {
         hasLength(1),
       );
     });
+
+    test('two people asked to void: the first one stands, also here', () async {
+      await seedLocalSale(db, saleId: 'local-sale', receipt: 'REC-L');
+      final now = DateTime.now().toIso8601String();
+      await db.insert('void_requests', {
+        'id': 'vr-1',
+        'sale_id': 'local-sale',
+        'requested_by': 'local-user',
+        'reason': 'Damaged',
+        'status': 'PENDING',
+        'created_at': now,
+      });
+      // Our own request has not left this device yet.
+      await db.insert('sync_outbox', {
+        'entity_type': 'void_request',
+        'entity_id': 'vr-1',
+        'operation': 'UPSERT',
+        'payload': '{}',
+        'created_at': now,
+      });
+
+      await SyncPullApplier(db).apply(
+        pageOf('void_requests', [
+          {
+            'id': 'vr-1',
+            'sale_id': 'local-sale',
+            'requested_by': 'user-1',
+            'reason': 'Customer left',
+            'status': 'PENDING',
+            'created_at': '2026-10-28T10:00:00+00:00',
+          },
+        ]),
+      );
+
+      final request = (await db.query('void_requests')).single;
+      expect(request['requested_by'], 'user-1');
+      expect(request['reason'], 'Customer left');
+    });
   });
 
   group('CloudSyncPuller', () {
@@ -903,60 +955,6 @@ void main() {
     });
 
     test(
-      'a one-time backfill re-reads picklist lines pulled before pricing',
-      () async {
-        // A row the old applier landed without the schema-21 price columns.
-        await db.insert('picklists', {
-          'id': 'pl-1',
-          'customer_name': 'Aymen',
-          'status': 'PENDING',
-          'created_by': 'user-1',
-          'created_at': '2026-11-06T07:00:00',
-          'updated_at': '2026-11-06T07:00:00',
-        });
-        await db.insert('picklist_items', {
-          'id': 'pi-1',
-          'picklist_id': 'pl-1',
-          'product_name': 'Sugar',
-          'requested_qty': 5,
-          'taken_qty': 0,
-          'unit': null,
-          'unit_price_minor_units': 0,
-          'line_total_minor_units': 0,
-          'updated_at': '2026-11-06T07:00:00',
-        });
-        // The cursor had already moved past it, so a normal pull would skip it.
-        await db.insert('settings', {
-          'key': CloudSyncPuller.cursorKeyFor('picklist_items'),
-          'value': jsonEncode({'received_at': 'stamp-1', 'id': '1'}),
-        });
-
-        final backend = PagingBackend({
-          'picklist_items': [
-            {
-              'id': 'pi-1',
-              'picklist_id': 'pl-1',
-              'product_name': 'Sugar',
-              'requested_qty': 5,
-              'taken_qty': 0,
-              'unit': 'Karton',
-              'unit_price_minor_units': 4550,
-              'line_total_minor_units': 22750,
-              'updated_at': '2026-11-06T08:00:00+00:00',
-            },
-          ],
-        });
-
-        await CloudSyncPuller(backend: backend, db: db).pullNow();
-
-        final item = (await db.query('picklist_items')).single;
-        expect(item['unit'], 'Karton');
-        expect(item['unit_price_minor_units'], 4550);
-        expect(item['line_total_minor_units'], 22750);
-      },
-    );
-
-    test(
       'round-trips a multi-key {received_at, k} cursor unchanged',
       () async {
         // product_images / stocktake_lines page by (received_at, keys) and
@@ -1030,7 +1028,7 @@ void main() {
     );
 
     test(
-      'pulls pos_customers, sale_payments and credit_repayments in order',
+      'pulls customers and sale payments in dependency order',
       () async {
         final backend = PagingBackend({
           'users': [cloudUser(id: 'user-1')],
@@ -1077,18 +1075,7 @@ void main() {
               'created_at': '2026-12-01T00:00:00+00:00',
             },
           ],
-          'credit_repayments': [
-            {
-              'id': 'cr-1',
-              'customer_id': 'cp-1',
-              'cash_minor_units': 1000,
-              'bank_minor_units': 500,
-              'note': null,
-              'shift_id': 'shift-1',
-              'created_by': 'user-1',
-              'created_at': '2026-12-01T00:00:00+00:00',
-            },
-          ],
+
         });
         final puller = CloudSyncPuller(backend: backend, db: db);
 
@@ -1101,19 +1088,16 @@ void main() {
         int idx(String table) => order.indexOf(table);
         expect(idx('pos_customers'), lessThan(idx('sales')));
         expect(idx('sale_payments'), greaterThan(idx('sale_items')));
-        expect(idx('credit_repayments'), greaterThan(idx('cash_movements')));
 
         // All three landed locally.
-        // Round 5 B1: plus the seeded Berari row.
+        // Plus the seeded Berari row.
         expect(
-          await db.query('pos_customers', where: "id <> 'walk-in'"),
+          await db.query('pos_customers', where: "id NOT IN ('walk-in', 'giveaway')"),
           hasLength(1),
         );
         expect(await db.query('sale_payments'), hasLength(3));
-        expect(await db.query('credit_repayments'), hasLength(1));
 
-        // The mixed sale's tenders and the repayment split correctly in the
-        // shift summary: cash 200+1000, bank 300+500, loan never collected.
+        // Loan counts as a sale and never as drawer money.
         final shiftRow = (await db.query(
           'shifts',
           where: 'id = ?',
@@ -1122,8 +1106,8 @@ void main() {
         final summary = await SqfliteShiftRepository(db).getShiftSummary(
           Shift.fromMap(shiftRow),
         );
-        expect(summary['cash_sales'], 1200);
-        expect(summary['bank_sales'], 800);
+        expect(summary['cash_sales'], 200);
+        expect(summary['bank_sales'], 300);
         expect(summary['voids'], 0);
       },
     );

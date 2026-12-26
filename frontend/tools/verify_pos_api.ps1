@@ -12,9 +12,9 @@
 # create rows under the tenant and are meant for a THROWAWAY test activation code.
 #
 # Usage (PowerShell, from anywhere):
-#   powershell -File tools\verify_pos_api.ps1 -ActivationCode MERCA-XXXX-XXXX-XXXX-XX `# read-only smoke
-#   powershell -File tools\verify_pos_api.ps1 -ActivationCode MERCA-... -SetupOwner -OwnerPassword 'a-long-strong-passphrase'
-#   powershell -File tools\verify_pos_api.ps1 -ActivationCode MERCA-... -Username owner -Password 'pw' -IncludeWrites
+#   powershell -File tools\verify_pos_api.ps1 -Url <pos-api URL> -ActivationCode MERCA-XXXX-XXXX-XXXX-XX `# read-only smoke
+#   powershell -File tools\verify_pos_api.ps1 -Url <pos-api URL> -ActivationCode MERCA-... -SetupOwner -OwnerPassword 'a-long-strong-passphrase'
+#   powershell -File tools\verify_pos_api.ps1 -Url <pos-api URL> -ActivationCode MERCA-... -Username owner -Password 'pw' -IncludeWrites
 #
 # Notes:
 #   * First run against a brand-new tenant: pass -SetupOwner to seed the owner
@@ -27,7 +27,8 @@
 
 [CmdletBinding()]
 param(
-    [string]$Url = 'https://trcthxyyuapwavzeisvm.supabase.co/functions/v1/pos-api',
+    [Parameter(Mandatory = $true)]
+    [string]$Url,
     [Parameter(Mandatory = $true)]
     [string]$ActivationCode,
     [string]$Username = 'owner',

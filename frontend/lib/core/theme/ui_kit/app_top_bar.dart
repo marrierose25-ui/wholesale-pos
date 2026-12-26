@@ -1,6 +1,8 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../app_design.dart';
+import 'phone_kit.dart';
 import 'round_icon_button.dart';
 
 /// Shared inner-screen top bar: round back button, title, optional status
@@ -15,6 +17,9 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback? onBack;
   final String backTooltip;
 
+  /// Small line under the title, on a phone.
+  final String? subtitle;
+
   const AppTopBar({
     super.key,
     required this.title,
@@ -23,15 +28,163 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
     this.actions = const [],
     this.onBack,
     this.backTooltip = 'Back',
+    this.subtitle,
   });
 
   @override
   Size get preferredSize => const Size.fromHeight(64);
 
+  /// A main page's name shrinks on a narrow phone; other titles (a customer's
+  /// name) are cut.
+  Widget _phoneTitle({required bool shrink, required double size}) {
+    final text = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: AppDesign.textStrong,
+        fontSize: size,
+        fontWeight: FontWeight.w700,
+        fontFamily: AppDesign.fontBody,
+        letterSpacing: -0.2,
+      ),
+    );
+    return shrink ? FittedBox(fit: BoxFit.scaleDown, child: text) : text;
+  }
+
+  Widget _phone(BuildContext context) {
+    final back = showBack
+        ? onBack ?? () => Navigator.of(context).maybePop()
+        : null;
+    final menu = back == null ? PhoneMenu.of(context) : null;
+    final openMenu = menu?.onOpen;
+    final strong = AppDesign.textStrong;
+    return Material(
+      color: AppDesign.card,
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: 60,
+          child: Padding(
+            padding: EdgeInsets.only(left: back == null && openMenu == null ? 16 : 4, right: 10),
+            child: Row(
+              children: [
+                if (back != null)
+                  IconButton(
+                    key: const ValueKey('app-top-bar-back'),
+                    tooltip: backTooltip,
+                    icon: Icon(
+                      CupertinoIcons.chevron_left,
+                      size: 22,
+                      color: strong,
+                    ),
+                    onPressed: back,
+                  )
+                else if (openMenu != null)
+                  IconButton(
+                    key: const ValueKey('phone_menu'),
+                    tooltip: 'Menu',
+                    icon: Badge(
+                      isLabelVisible: menu!.badge > 0,
+                      backgroundColor: AppDesign.danger,
+                      label: Text(
+                        menu.badge > 99 ? '99+' : '${menu.badge}',
+                        textScaler: TextScaler.noScaling,
+                      ),
+                      child: Icon(
+                        CupertinoIcons.line_horizontal_3,
+                        size: 25,
+                        color: strong,
+                      ),
+                    ),
+                    onPressed: openMenu,
+                  ),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        flex: 3,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Flexible(
+                              child: _phoneTitle(
+                                shrink: openMenu != null,
+                                size: back != null
+                                    ? 17
+                                    : openMenu != null
+                                    ? 20
+                                    : 22,
+                              ),
+                            ),
+                            if ((subtitle ?? '').isNotEmpty)
+                              Flexible(
+                                child: Text(
+                                  subtitle!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppDesign.body(
+                                    color: AppDesign.textSecondary,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (chips.isNotEmpty)
+                        Flexible(
+                          flex: 2,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (final chip in chips) ...[
+                                    chip,
+                                    const SizedBox(width: 6),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (actions.isNotEmpty)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth:
+                          MediaQuery.sizeOf(context).width *
+                          (openMenu == null ? 0.6 : 0.68),
+                    ),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      reverse: true,
+                      child: Row(
+                        children: [
+                          for (final action in actions) ...[
+                            const SizedBox(width: 6),
+                            action,
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final phone = MediaQuery.sizeOf(context).width < 600;
-    final height = phone ? 60.0 : 64.0;
+    if (isPhone(context)) return _phone(context);
     final topPad = MediaQuery.paddingOf(context).top;
     return Container(
       padding: EdgeInsets.only(top: topPad),
@@ -40,10 +193,10 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
         border: Border(bottom: BorderSide(color: AppDesign.hairline)),
       ),
       child: SizedBox(
-        height: height,
+        height: 64,
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: phone ? 12 : 20),
-          child: Row(
+          padding: EdgeInsets.symmetric(horizontal: 20),
+          child: LayoutBuilder(builder: (context, box) => Row(
             children: [
               if (showBack) ...[
                 RoundIconButton(
@@ -65,7 +218,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                         softWrap: true,
                         style: TextStyle(
                           color: AppDesign.textStrong,
-                          fontSize: phone ? 17 : 19,
+                          fontSize: 19,
                           fontWeight: FontWeight.w700,
                           fontFamily: AppDesign.fontBody,
                           letterSpacing: -0.2,
@@ -94,14 +247,14 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                   ],
                 ),
               ),
-              if (phone && actions.isNotEmpty)
-                Flexible(
-                  flex: 3,
+              if (actions.isNotEmpty)
+                // Many buttons scroll, so the title keeps its room.
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: box.maxWidth * 0.8),
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     reverse: true,
                     child: Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
                         for (final action in actions) ...[
                           const SizedBox(width: 8),
@@ -110,14 +263,9 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
                       ],
                     ),
                   ),
-                )
-              else
-                for (final action in actions) ...[
-                  const SizedBox(width: 8),
-                  action,
-                ],
+                ),
             ],
-          ),
+          )),
         ),
       ),
     );

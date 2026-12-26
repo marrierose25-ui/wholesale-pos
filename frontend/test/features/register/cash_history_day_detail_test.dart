@@ -8,7 +8,7 @@ import 'package:wholesale_pos_app/core/theme/data_kit/data_kit.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/register/register_history_screen.dart';
 
-// Register History day drill-down (Round 3, C7): the day-grouped
+// Register History day drill-down: the day-grouped
 // RegisterHistoryScreen lists each Addis day; on a phone, tapping a day pushes
 // RegisterDayScreen whose Sales/Credits/Debits tabs show that day's completed
 // sales, deposits and withdrawals one section at a time. Runs against the real
@@ -230,7 +230,7 @@ void main() {
       expect(find.text('8 Aug 2026'), findsOneWidget);
       expect(find.text('7 Aug 2026'), findsOneWidget);
       // Register history lists each day with counts and its drawer balance.
-      expect(find.textContaining('1 sale'), findsWidgets); // Round 5: A11
+      expect(find.textContaining('1 sale'), findsWidgets);
       expect(find.text('Drawer end'), findsWidgets);
       expect(
         find.descendant(
@@ -248,7 +248,7 @@ void main() {
       expect(inDay('Berari'), findsOneWidget);
       expect(inDay('Sugar 50kg'), findsOneWidget);
       expect(inDayContaining('1 bag'), findsWidgets);
-      expect(inDayContaining('120.00'), findsWidgets);
+      expect(inDayContaining('120'), findsWidgets);
       expect(inDay('Drawer start'), findsOneWidget);
       expect(inDay('Money in'), findsOneWidget);
       expect(inDay('Money out'), findsOneWidget);
@@ -258,14 +258,14 @@ void main() {
       // Other days' movements stay out.
       expect(inDay('Taxi fare'), findsNothing);
 
-      // Round 4: A5 the tabs are Cash in / Cash out — each shows only its own rows.
+      // The tabs are Cash in / Cash out — each shows only its own rows.
       await tester.runAsync(() async {
         await tapTab(tester, 'Cash in');
         await settle(tester);
       });
       expect(inDay('Cash in 1'), findsOneWidget);
       expect(inDay('Float top-up'), findsOneWidget);
-      expect(inDayContaining('50.00'), findsWidgets);
+      expect(inDayContaining('50'), findsWidgets);
       expect(inDay('Bank drop'), findsNothing);
       expect(inDay('Sugar 50kg'), findsNothing);
 
@@ -275,7 +275,7 @@ void main() {
       });
       expect(inDay('Cash out 1'), findsOneWidget);
       expect(inDay('Bank drop'), findsOneWidget);
-      expect(inDayContaining('20.00'), findsWidgets);
+      expect(inDayContaining('20'), findsWidgets);
       expect(inDay('Float top-up'), findsNothing);
     },
   );
@@ -336,6 +336,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('8 Aug 2026'), findsOneWidget);
-    expect(find.text('Sugar 50kg'), findsOneWidget);
+    // Phone redesign (Dec 2026): one line of small text holds this now.
+    expect(find.textContaining('Sugar 50kg'), findsOneWidget);
   });
 }

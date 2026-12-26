@@ -1,9 +1,9 @@
 import type { Ctx } from "../../shared/types.ts";
-import { json, rpcFailure, str } from "../../shared/helpers.ts";
+import { allRows, json, rpcFailure, str } from "../../shared/helpers.ts";
 
-// F1 Task 4.2 (round 2): every pickup action is a thin RPC call. The money,
+// Every pickup action is a thin RPC call. The money,
 // quantity, stock and debt math lives in the SECURITY DEFINER functions in
-// migration 20270116000000_collect_later.sql — one transaction per call,
+// the server schema — one transaction per call,
 // integer/NUMERIC math mirroring CollectLaterMath and DiscountAllocation,
 // with the owner and feature gates repeated inside the function. These
 // handlers only check the envelope shape and forward the verified tenant
@@ -45,7 +45,7 @@ function cancelLines(
     );
 }
 
-// Round 4 F3: a sale's stock store (first non-null stock_store_id across its
+// A sale's stock store (first non-null stock_store_id across its
 // lines) decides the detail screen's default action. Warehouse stores
 // (auto_picklist) get "Send to warehouse" first; sellable stores keep
 // "Hand over". A read-only lookup — no money or quantity math here — so it
@@ -55,12 +55,12 @@ async function withStoreKind(db: any, ctx: Ctx, orders: any[]) {
     ...new Set(orders.map((o: any) => str(o.sale_id)).filter(Boolean)),
   ];
   if (saleIds.length === 0) return;
-  const { data: items } = await db.from("sale_items")
-    .select("sale_id, stock_store_id")
-    .eq("customer_id", ctx.customerId)
-    .in("sale_id", saleIds);
+  const items = await allRows(() =>
+    db.from("sale_items").select("sale_id, stock_store_id")
+      .eq("customer_id", ctx.customerId).in("sale_id", saleIds)
+  );
   const storeBySale = new Map<string, string>();
-  for (const i of items ?? []) {
+  for (const i of items) {
     const saleId = str(i.sale_id);
     const store = str(i.stock_store_id);
     if (store && !storeBySale.has(saleId)) storeBySale.set(saleId, store);
@@ -83,6 +83,34 @@ async function withStoreKind(db: any, ctx: Ctx, orders: any[]) {
   }
 }
 
+// Quantities are in the item's smallest unit; its name goes along with them.
+export async function withStockUnits(db: any, ctx: Ctx, orders: any[]) {
+  const saleIds = orders.map((o: any) => str(o.sale_id)).filter(Boolean);
+  if (!saleIds.length) return;
+  const items = await allRows(() =>
+    db.from("sale_items").select("id, product_id")
+      .eq("customer_id", ctx.customerId).in("sale_id", saleIds)
+  );
+  const productOf = new Map<string, string>(
+    items.map((i: any) => [str(i.id), str(i.product_id)]),
+  );
+  const { data: products } = await db.from("pos_products")
+    .select("id, unit, pack_units_json").eq("customer_id", ctx.customerId)
+    .in("id", [...new Set(productOf.values())]);
+  const unitOf = new Map<string, string>();
+  for (const p of products ?? []) {
+    let packs: any[] = [];
+    try {
+      packs = JSON.parse(p.pack_units_json ?? "[]");
+    } catch { /* an old row: its own unit is the only one */ }
+    unitOf.set(str(p.id), str(packs?.at?.(-1)?.unit) || str(p.unit));
+  }
+  for (const line of orders.flatMap((o: any) => o.lines ?? [])) {
+    line.stock_unit = unitOf.get(productOf.get(str(line.sale_item_id)) ?? "") ??
+      "";
+  }
+}
+
 export async function listWaitingPickups(db: any, ctx: Ctx, body: any) {
   const { data, error } = await db.rpc("pos_list_waiting_pickups", {
     p_customer: ctx.customerId,
@@ -93,10 +121,11 @@ export async function listWaitingPickups(db: any, ctx: Ctx, body: any) {
   const res = rpcJson(data);
   const orders = res.orders ?? [];
   await withStoreKind(db, ctx, orders);
+  await withStockUnits(db, ctx, orders);
   return json({ ok: true, orders });
 }
 
-// Round 4 F2 "Done" pill: collect-later sales with nothing left waiting in
+// "Done" pill: collect-later sales with nothing left waiting in
 // the last 30 days. Read-only display aggregation — the same lineOut /
 // waiting formulas CollectLaterMath and pos_list_waiting_pickups use, with
 // no money math (the read-only detail never computes a refund).
@@ -144,18 +173,20 @@ export async function listDonePickups(db: any, ctx: Ctx, body: any) {
   }
 
   const saleIds = rows.map((s: any) => s.id as string);
-  const { data: items } = await db.from("sale_items")
-    .select(
-      "id, sale_id, product_name_snapshot, billing_quantity_milliunits, unit_factor_milliunits",
-    )
-    .eq("customer_id", ctx.customerId)
-    .in("sale_id", saleIds);
-  const { data: pickups } = await db.from("sale_pickups")
-    .select("sale_item_id, kind, quantity_milliunits")
-    .eq("customer_id", ctx.customerId)
-    .in("sale_id", saleIds);
+  const items = await allRows(() =>
+    db.from("sale_items")
+      .select(
+        "id, sale_id, product_name_snapshot, billing_quantity_milliunits, unit_factor_milliunits",
+      )
+      .eq("customer_id", ctx.customerId).in("sale_id", saleIds)
+  );
+  const pickups = await allRows(() =>
+    db.from("sale_pickups")
+      .select("sale_item_id, kind, quantity_milliunits")
+      .eq("customer_id", ctx.customerId).in("sale_id", saleIds)
+  );
   const usedByItem = new Map<string, { pickup: number; cancel: number }>();
-  for (const p of pickups ?? []) {
+  for (const p of pickups) {
     const slot = usedByItem.get(str(p.sale_item_id)) ??
       { pickup: 0, cancel: 0 };
     if (p.kind === "PICKUP") slot.pickup += Number(p.quantity_milliunits);
@@ -165,7 +196,7 @@ export async function listDonePickups(db: any, ctx: Ctx, body: any) {
 
   const orders: any[] = [];
   for (const sale of rows) {
-    const lines = (items ?? []).filter(
+    const lines = items.filter(
       (i: any) => i.sale_id === sale.id,
     );
     if (lines.length === 0) continue;
@@ -214,6 +245,7 @@ export async function listDonePickups(db: any, ctx: Ctx, body: any) {
     });
   }
   await withStoreKind(db, ctx, orders);
+  await withStockUnits(db, ctx, orders);
   return json({ ok: true, orders });
 }
 
@@ -221,7 +253,7 @@ export async function recordPickup(db: any, ctx: Ctx, body: any) {
   const saleId = str(body?.sale_id);
   const rows = lines(body);
   if (!saleId || rows.length === 0) {
-    return json({ ok: false, error: "Incomplete pickup." }, 400);
+    return json({ ok: false, error: "Nothing to hand over." }, 400);
   }
   const { data, error } = await db.rpc("pos_record_pickup", {
     p_customer: ctx.customerId,

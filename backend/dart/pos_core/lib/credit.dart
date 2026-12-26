@@ -4,4 +4,3 @@ library;
 
 export 'src/modules/credit/domain/entities/pos_customer.dart';
 export 'src/modules/credit/domain/entities/credit_repayment.dart';
-export 'src/modules/credit/credit_rounds.dart';

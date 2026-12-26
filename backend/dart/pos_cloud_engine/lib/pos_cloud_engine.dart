@@ -12,6 +12,7 @@ export 'src/repositories/bulk_orders/cloud_bulk_order_repository.dart';
 // Register (shifts)
 export 'src/repositories/register/cloud_shift_repository.dart';
 export 'src/repositories/register/cloud_workers_pay_repository.dart';
+export 'src/repositories/salesman/cloud_salesman_repository.dart';
 
 // Catalog (products)
 export 'src/repositories/catalog/cloud_product_repository.dart';

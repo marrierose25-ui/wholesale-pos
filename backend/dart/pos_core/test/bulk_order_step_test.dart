@@ -50,22 +50,12 @@ void main() {
     takes: takes,
   );
 
-  test('step follows Created → Check → Paid → Release → Finished', () {
+  test('step follows release and fulfilment without a payment step', () {
     expect(order().step, BulkOrderStep.created);
-    expect(order(checkedAt: t0).step, BulkOrderStep.checked);
-    expect(order(checkedAt: t0, paidStepAt: t0).step, BulkOrderStep.paid);
+    expect(order(checkedAt: t0, paidStepAt: t0).step, BulkOrderStep.created);
+    expect(order(releasedAt: t0).step, BulkOrderStep.released);
     expect(
-      order(checkedAt: t0, paidStepAt: t0, releasedAt: t0).step,
-      BulkOrderStep.released,
-    );
-    expect(
-      order(
-        checkedAt: t0,
-        paidStepAt: t0,
-        releasedAt: t0,
-        lines: [line()],
-        takes: [take()],
-      ).step,
+      order(releasedAt: t0, lines: [line()], takes: [take()]).step,
       BulkOrderStep.finished,
     );
   });

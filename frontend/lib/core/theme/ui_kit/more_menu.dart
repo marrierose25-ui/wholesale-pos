@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -53,8 +51,8 @@ Future<void> showMoreMenu(BuildContext context, List<MoreMenuItem> items) {
   if (anchorBox is! RenderBox || !anchorBox.hasSize) {
     return Future<void>.value();
   }
-  final overlay = Overlay.of(context);
-  final overlayBox = overlay.context.findRenderObject();
+  final navigator = Navigator.of(context);
+  final overlayBox = navigator.overlay?.context.findRenderObject();
   if (overlayBox is! RenderBox) return Future<void>.value();
 
   final anchorTopLeft = anchorBox.localToGlobal(
@@ -84,46 +82,21 @@ Future<void> showMoreMenu(BuildContext context, List<MoreMenuItem> items) {
   final top = openAbove ? null : anchorTopLeft.dy + anchorSize.height + gap;
   final bottom = openAbove ? screen.height - anchorTopLeft.dy + gap : null;
 
-  final completer = Completer<void>();
-  late final OverlayEntry entry;
-  var removed = false;
-  void close() {
-    if (!completer.isCompleted) completer.complete();
-    if (!removed) {
-      removed = true;
-      entry.remove();
-    }
-  }
-
-  entry = OverlayEntry(
-    builder: (overlayContext) => Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: close,
-          ),
-        ),
-        Positioned(
-          left: left,
-          top: top,
-          bottom: bottom,
-          width: panelWidth,
-          child: Material(
-            type: MaterialType.transparency,
-            child: _MoreMenuPanel(items: items, onClose: close),
-          ),
-        ),
-      ],
+  return navigator.push(
+    AnchoredRoute<void>(
+      left: left,
+      top: top,
+      bottom: bottom,
+      width: panelWidth,
+      builder: (context, close) =>
+          _MoreMenuPanel(items: items, onClose: () => close()),
     ),
   );
-  overlay.insert(entry);
-  return completer.future;
 }
 
 class _MoreMenuPanel extends StatelessWidget {
   final List<MoreMenuItem> items;
-  final VoidCallback onClose;
+  final bool Function() onClose;
 
   const _MoreMenuPanel({required this.items, required this.onClose});
 
@@ -157,8 +130,7 @@ class _MoreMenuPanel extends StatelessWidget {
             child: InkWell(
               onTap: item.enabled
                   ? () {
-                      onClose();
-                      item.onTap?.call();
+                      if (onClose()) item.onTap?.call();
                     }
                   : null,
               child: Opacity(

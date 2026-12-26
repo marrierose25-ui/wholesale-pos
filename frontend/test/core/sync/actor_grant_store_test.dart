@@ -6,7 +6,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:wholesale_pos_app/core/sync/actor_grant_store.dart';
 
-/// Request 3 P0 regression: a queued row must never borrow another user's
+/// regression: a queued row must never borrow another user's
 /// grant. A creates a sale offline; B signs in later; only B holds a grant.
 /// The sale's primary actor must resolve to NOTHING (deferred server-side),
 /// never to B.
@@ -79,5 +79,38 @@ void main() {
     final grants = await store.grantsForEntry(sale);
     expect(grants!.primary, 'grant-a');
   });
+
+  test('an item changed by the owner goes out as the owner later on', () async {
+    addTearDown(() => store.currentUserId = null);
+    await store.save('owner', grant: 'grant-owner');
+    await store.save('cashier', grant: 'grant-cashier');
+    store.currentUserId = 'owner';
+    await db.transaction(
+      (txn) => SyncOutbox.upsertRow(
+        txn,
+        entityType: SyncEntities.posCustomer,
+        entityId: 'c1',
+        row: {'id': 'c1', 'name': 'Aymen'},
+      ),
+    );
+    store.currentUserId = 'cashier';
+    final queued = (await SqfliteSyncOutboxRepository(db).pending())
+        .singleWhere((e) => e.entityId == 'c1');
+    expect((await store.grantsForEntry(queued))!.primary, 'grant-owner');
+  });
+
+  test('faktur payment selects the writer grant while a cashier is signed in', () async {
+    await store.save('owner', grant: 'grant-owner');
+    await store.save('cashier', grant: 'grant-cashier');
+    store.currentUserId = 'cashier';
+    final payment = entry(SyncEntities.bulkOrderPayment, 'payment', {
+      'actor_id': 'owner',
+      'bulk_order_payment': {'id': 'payment', 'created_by': 'owner'},
+    });
+    final grants = await store.grantsForEntry(payment);
+    expect(grants!.primary, 'grant-owner');
+    expect(grants.byActor.keys, contains('owner'));
+  });
+
 
 }

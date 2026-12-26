@@ -55,14 +55,12 @@ class CloudShiftRepository implements ShiftRepository {
     DateRange? period,
     String? status,
   }) async {
-    final json = await _api.call('shift_history', {
+    final rows = await _api.allRows('shift_history', 'shifts', {
       if (period != null) 'period_start': isoInstant(period.start),
       if (period != null) 'period_end': isoInstant(period.end),
       'status': ?status,
     });
-    final rows = json['shifts'];
-    if (rows is! List) return const [];
-    return rows.whereType<Map<String, dynamic>>().map(Shift.fromMap).toList();
+    return rows.map(Shift.fromMap).toList();
   }
 
   @override
@@ -94,17 +92,12 @@ class CloudShiftRepository implements ShiftRepository {
     String? shiftId,
     DateRange? period,
   }) async {
-    final json = await _api.call('list_cash_movements', {
+    final rows = await _api.allRows('list_cash_movements', 'movements', {
       'shift_id': ?shiftId,
       if (period != null) 'period_start': isoInstant(period.start),
       if (period != null) 'period_end': isoInstant(period.end),
     });
-    final rows = json['movements'];
-    if (rows is! List) return const [];
-    return rows
-        .whereType<Map<String, dynamic>>()
-        .map(CashMovement.fromMap)
-        .toList();
+    return rows.map(CashMovement.fromMap).toList();
   }
 
   @override

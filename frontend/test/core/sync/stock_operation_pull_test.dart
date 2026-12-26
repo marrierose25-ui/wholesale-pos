@@ -200,7 +200,7 @@ void main() {
     expect(await db.query('stock_movements'), hasLength(2));
   });
 
-  test('draft op applies without movements; posted echo cannot regress',
+  test('draft op applies without movements; an unsent finish stays',
       () async {
     final applier = SyncPullApplier(db);
     await applier.apply(
@@ -223,7 +223,6 @@ void main() {
     expect(await db.query('stocktake_lines'), hasLength(1));
     expect(await db.query('stock_movements'), isEmpty);
 
-    // A stale DRAFT replay after POSTED must not regress the operation.
     await applier.apply(
       _page({
         'stock_operations': [_op(status: 'POSTED')],
@@ -241,6 +240,15 @@ void main() {
     expect(op['status'], 'POSTED');
     expect((await stock('si-a'))['cloud_on_hand_milliunits'], 9000);
 
+    // Finished here, not sent yet. (The server itself never goes back.)
+    await db.insert('sync_outbox', {
+      'id': 'unsent',
+      'entity_type': 'stock_operation',
+      'entity_id': 'op-1',
+      'operation': 'UPSERT',
+      'payload': '{}',
+      'created_at': '2026-12-12T09:00:00.000',
+    });
     await applier.apply(_page({'stock_operations': [_op(status: 'DRAFT')]}));
     op = (await db.query('stock_operations')).single;
     expect(op['status'], 'POSTED');
@@ -292,7 +300,7 @@ void main() {
             kind: 'ADJUSTMENT_IN',
             storeId: _storeA,
             seq: 7,
-          ),
+          )..['created_by'] = 'worker-1',
         ],
       }),
     );
@@ -300,6 +308,8 @@ void main() {
     final movement = (await db.query('stock_movements')).single;
     expect(movement['status'], 'APPLIED');
     expect(movement['cloud_seq'], 7);
+    // Somebody else finished the same count first: every device names them.
+    expect(movement['created_by'], 'worker-1');
     // cloud_on_hand was 10000; the echo adds its delta once -> 12000, and
     // the visible projection stays 12000 (pending row is now applied).
     expect((await stock('si-a'))['cloud_on_hand_milliunits'], 12000);

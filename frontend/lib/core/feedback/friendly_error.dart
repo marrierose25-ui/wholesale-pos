@@ -33,6 +33,13 @@ const _databaseMarkers = <String>[
   'SQL',
 ];
 
+/// SQLite, Android and Linux, Windows.
+const _fullMarkers = <String>[
+  'disk is full',
+  'No space left on device',
+  'There is not enough space on the disk',
+];
+
 const _plainTextBlockedMarkers = <String>[
   ..._networkMarkers,
   ..._serverMarkers,
@@ -79,6 +86,10 @@ String friendlyError(Object error) {
   }
 
   // 6. Local database failures.
+  if (_fullMarkers.any(raw.contains)) {
+    return 'The storage of this device is full, so nothing was saved. '
+        'Delete some photos or files, then try again.';
+  }
   if (_isDatabaseError(type, message)) {
     return 'Something went wrong. Nothing was saved.';
   }
@@ -250,6 +261,10 @@ const Map<String, String> _exactMessages = {
   'Quantity exceeds what is left to take.':
       'That is more than what is left to take.',
   'Quantity exceeds what was taken.': 'That is more than what was taken.',
+  // The server says it so, when another device was first.
+  'Take exceeds the untaken quantity.':
+      'That is more than what is left to take.',
+  'Return exceeds the taken quantity.': 'That is more than what was taken.',
   'Quantity must be positive.': 'Quantity must be more than zero.',
   'Enter a payment amount greater than zero.':
       'Enter a payment amount more than zero.',
@@ -416,7 +431,7 @@ const Map<String, String> _exactMessages = {
   'A loan refund needs the sale customer.':
       'This refund needs the customer on the sale.',
   'A swap replacement must be collect-later.':
-      'The replacement must be a collect-later sale.',
+      'The replacement must be a ቀሪ እቃ sale.',
   'A swap must keep the same customer.':
       'Keep the same customer for the replacement.',
   'A swap replacement uses the caller’s open shift.':
@@ -426,7 +441,7 @@ const Map<String, String> _exactMessages = {
   'Send quantity must be positive.': 'Quantity must be more than zero.',
   'Send exceeds the free waiting quantity.':
       'That is more than the free waiting quantity.',
-  'The loan tender on this sale cannot cover the refund. Cancel with CASH or BANK instead.': 'The credit on this sale cannot cover the refund. Use Cash or Bank instead.',
+  'The loan tender on this sale cannot cover the refund. Cancel with CASH or BANK instead.': 'The loan on this sale cannot cover the refund. Use Cash or Bank instead.',
   'The customer owes less than the refund. Cancel with CASH or BANK instead.':
       'The customer owes less than the refund. Use Cash or Bank instead.',
 
@@ -484,9 +499,16 @@ const Map<String, String> _exactMessages = {
   'Sale totals do not match the line items or payment.':
       'The sale totals do not match the items or payment.',
   'A mixed sale needs at least one payment row.': 'Add at least one payment.',
-  'A credit sale needs a customer.': 'Choose a customer for a credit sale.',
+  'A loan sale needs a customer.': 'Choose a customer for a loan sale.',
+  'A loan sale needs an existing customer.':
+      'Choose a saved customer for a loan sale.',
+  'A credit sale needs a customer.': 'Choose a customer for a loan sale.',
   'A credit sale needs an existing customer.':
-      'Choose a saved customer for a credit sale.',
+      'Choose a saved customer for a loan sale.',
+  'Pick a saved customer to leave money on credit.':
+      'Choose a saved customer for a loan sale.',
+  'Pick a saved customer to leave money on loan.':
+      'Choose a saved customer for a loan sale.',
   'Sale contains an invalid line item.': 'One of the sale items is not valid.',
   'A line item total is too large.': 'A line total is too large.',
   'Sale contains an invalid payment.': 'One of the payments is not valid.',

@@ -6,7 +6,7 @@ import {
   deSnake,
   excludeDemoRows,
   json,
-  pageLimit,
+  pageRange,
   rpcFailure,
   str,
   strip,
@@ -73,13 +73,13 @@ export async function registerSnapshot(db: any, ctx: Ctx, body: any) {
 
 export async function shiftHistory(db: any, ctx: Ctx, body: any) {
   let q = db.from("shifts").select("*").eq("customer_id", ctx.customerId)
-    .order("opened_at", { ascending: false });
+    .order("opened_at", { ascending: false }).order("id");
   if (body.status) q = q.eq("status", body.status);
   if (body.period_start) q = q.gte("opened_at", body.period_start);
   if (body.period_end) q = q.lt("opened_at", body.period_end);
   q = excludeDemoRows(q, await demoUserIds(db, ctx), "cashier_id");
-  const limit = pageLimit(body);
-  const { data, error } = await q.limit(limit);
+  const [from, to, limit] = pageRange(body);
+  const { data, error } = await q.range(from, to);
   if (error) throw new Error(error.message);
   const shifts = strip(data);
   return json({ ok: true, shifts, truncated: shifts.length >= limit });
@@ -196,9 +196,9 @@ export async function listCashMovements(db: any, ctx: Ctx, body: any) {
   }
   if (body.period_end != null) q = q.lt("created_at", String(body.period_end));
   q = excludeDemoRows(q, await demoUserIds(db, ctx), "user_id");
-  const limit = pageLimit(body);
+  const [from, to, limit] = pageRange(body);
   const { data, error } = await q.order("created_at", { ascending: false })
-    .limit(limit);
+    .order("id").range(from, to);
   if (error) throw new Error(error.message);
   const rows = strip(data);
   const userIds = [...new Set(rows.map((r: any) => r.user_id).filter(Boolean))];
@@ -254,11 +254,20 @@ export async function rejectCashMovementVoid(db: any, ctx: Ctx, body: any) {
   return json({ ok: true });
 }
 
+/** The shop's calendar date (Addis, UTC+3, no summer time) of an instant. A
+ * plain date stays as it is. Cutting the UTC text instead gave yesterday: a
+ * browser's midnight in Addis is 21:00 UTC of the day before. */
+export function shopDate(value: unknown, shiftMs = 0): string {
+  const text = String(value ?? "");
+  const at = Date.parse(text);
+  if (!text.includes("T") || Number.isNaN(at)) return text.slice(0, 10);
+  return new Date(at + shiftMs + 3 * 3600000).toISOString().slice(0, 10);
+}
+
 export async function registerDay(db: any, ctx: Ctx, body: any) {
   const { data, error } = await db.rpc("pos_register_day", {
     p_customer: ctx.customerId,
-    // The SQL function takes an Addis calendar date, not a timestamp.
-    p_day: String(body?.day ?? "").slice(0, 10),
+    p_day: shopDate(body?.day),
   });
   if (error) return rpcFailure(error.message);
   return json({ ok: true, day: data ?? {} });
@@ -267,8 +276,9 @@ export async function registerDay(db: any, ctx: Ctx, body: any) {
 export async function registerDays(db: any, ctx: Ctx, body: any) {
   const { data, error } = await db.rpc("pos_register_days", {
     p_customer: ctx.customerId,
-    p_start: String(body?.period_start ?? "").slice(0, 10),
-    p_end: String(body?.period_end ?? "").slice(0, 10),
+    p_start: shopDate(body?.period_start),
+    // The period ends before this instant; the SQL counts its last day too.
+    p_end: shopDate(body?.period_end, -1),
   });
   if (error) return rpcFailure(error.message);
   return json({ ok: true, days: data ?? [] });

@@ -9,7 +9,7 @@ import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
 
-/// Round 5 A1/A3: faktur lines carry the product's workers' price through
+/// Faktur lines carry the product's workers' price through
 /// searchProducts, and a quantity above store stock disables Create.
 void main() {
   late Database db;
@@ -153,6 +153,10 @@ void main() {
       );
       await frames(12);
       await tester.tap(find.text('Sugar').last);
+      await frames();
+      await tester.tap(find.text('Pick unit'));
+      await frames();
+      await tester.tap(find.text('kuntal').last);
       await frames();
       BusyButton saveButton() =>
           tester.widget<BusyButton>(find.byKey(const Key('bulk_save')));

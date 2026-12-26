@@ -8,7 +8,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
-/// PK-01 (assumption A5): an auto-picklist line names the unit the cashier
+/// An auto-picklist line names the unit the cashier
 /// sold, and a fraction is picked in whole smallest units rounded up.
 void main() {
   late Database db;
@@ -210,62 +210,102 @@ void main() {
       expect(outbox, isNotEmpty);
     });
 
-    test(
-      'a completed picklist stays and a return list is queued for the '
-      'picked goods',
-      () async {
-        final listId = await sellAuto();
-        await db.update(
-          'picklists',
-          {'status': 'COMPLETED'},
-          where: 'id = ?',
-          whereArgs: [listId],
-        );
-        await db.update(
-          'picklist_items',
-          {'taken_qty': 1},
-          where: 'picklist_id = ?',
-          whereArgs: [listId],
-        );
-        await db.delete('sync_outbox');
-        await repository.voidSale('sale-1', 'user-1', 'wrong goods');
-        final list = (await db.query(
-          'picklists',
-          where: 'id = ?',
-          whereArgs: [listId],
-        )).single;
-        expect(list['deleted_at'], isNull);
-        expect(list['status'], 'COMPLETED');
+    test('a completed picklist stays as history and nothing new goes to the '
+        'warehouse; the stock is back', () async {
+      final listId = await sellAuto();
+      await db.update('picklists', {'status': 'COMPLETED'});
+      await db.update('picklist_items', {'taken_qty': 1});
+      await repository.voidSale('sale-1', 'user-1', 'wrong goods');
+      final list = (await db.query('picklists')).single;
+      expect(list['id'], listId);
+      expect(list['deleted_at'], isNull);
+      expect(list['status'], 'COMPLETED');
+      final stock = (await db.query(
+        'store_inventory',
+        where: "product_id = 'carton-prod'",
+      )).single;
+      expect(stock['on_hand_milliunits'], 1200000);
+    });
 
-        final returned = (await db.query(
-          'picklists',
-          where: 'id = ?',
-          whereArgs: ['return:$listId'],
-        )).single;
-        expect(returned['status'], 'PENDING');
-        expect(returned['sale_id'], isNull);
-        expect(returned['customer_name'], startsWith('Return: '));
-        final returnLines = await db.query(
-          'picklist_items',
-          where: 'picklist_id = ?',
-          whereArgs: ['return:$listId'],
+    test('goods can not leave the list of a sale: the stock would be lost',
+        () async {
+      final listId = await sellAuto();
+      final lists = SqflitePicklistRepository(db);
+      final item = (await lists.getItems(listId)).single;
+      final refused = throwsA(
+        predicate((e) => '$e'.contains(Picklist.belongsToSale)),
+      );
+      await expectLater(lists.deletePicklist(listId), refused);
+      await expectLater(lists.deletePicklistItem(listId, item.id), refused);
+      expect(await lists.getItems(listId), hasLength(1));
+    });
+
+    Future<void> edit(int revision, List<(String, int, int)> lines) =>
+        repository.editSale(
+          SaleEdit(
+            saleId: 'sale-1',
+            expectedRevision: revision,
+            newLines: [
+              for (final (product, unit, qty) in lines)
+                SaleEditLine(
+                  productId: product,
+                  unitIndex: unit,
+                  quantityMilliunits: qty,
+                  unitPriceMinorUnits: 100,
+                ),
+            ],
+            newPayments: SalePaymentSplit(
+              cash: lines.fold(0, (sum, l) => sum + l.$3 ~/ 10),
+              bank: 0,
+              loan: 0,
+            ),
+            kind: 'ITEMS',
+          ),
+          userId: 'user-1',
         );
-        expect(returnLines, hasLength(1));
-        expect(returnLines.single['requested_qty'], 1);
-        expect(returnLines.single['taken_qty'], 0);
-        final queued = await db.query(
-          'sync_outbox',
-          where: "entity_type = 'picklist' AND entity_id = ?",
-          whereArgs: ['return:$listId'],
-        );
-        expect(queued, isNotEmpty);
-        final audit = await db.query(
-          'audit_logs',
-          where: "action = 'VOIDED_SALE_PICKLIST_RETURN'",
-        );
-        expect(audit, hasLength(1));
-      },
-    );
+    Future<List<String>> waiting() async => [
+      for (final r in await db.rawQuery(
+        'SELECT pi.* FROM picklist_items pi JOIN picklists p '
+        'ON p.id = pi.picklist_id WHERE pi.deleted_at IS NULL '
+        'AND p.deleted_at IS NULL ORDER BY pi.product_name, pi.rowid',
+      ))
+        '${r['product_name']} ${r['taken_qty']}/${r['requested_qty']} '
+            '${r['unit']}',
+    ];
+
+    test('an edit or a return changes what the warehouse gives out', () async {
+      await db.update(
+        'products',
+        {'name': 'carton-prod'},
+        where: "id = 'carton-prod'",
+      );
+      await save(
+        line(id: 'i1', productId: 'carton-prod', billed: 10000, factor: 12000),
+      );
+      expect(await waiting(), ['carton-prod 0/10 Carton']);
+      await edit(0, [('carton-prod', 0, 4000), ('kg-prod', 0, 2000)]);
+      expect(await waiting(), ['Rice 0/2 kg', 'carton-prod 0/4 Carton']);
+      // 3 cartons are given; the customer then keeps 5, then 2.
+      await db.update(
+        'picklist_items',
+        {'taken_qty': 3},
+        where: "product_name = 'carton-prod'",
+      );
+      await edit(1, [('carton-prod', 0, 5000)]);
+      expect(await waiting(), ['carton-prod 3/5 Carton']);
+      await edit(2, [('carton-prod', 0, 2000)]);
+      expect(await waiting(), ['carton-prod 3/3 Carton']);
+      expect(
+        await db.query('picklists', where: "status = 'COMPLETED'"),
+        hasLength(1),
+      );
+      // The list is finished; more goods get a list of their own.
+      await edit(3, [('carton-prod', 0, 7000)]);
+      expect(await waiting(), [
+        'carton-prod 3/3 Carton',
+        'carton-prod 0/4 Carton',
+      ]);
+    });
 
     test('manual picklists are never touched by a void', () async {
       await sellAuto();

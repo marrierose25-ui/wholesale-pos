@@ -19,7 +19,7 @@ class SaleScreensDeps {
   final PickupRepository? pickups;
   final CreditRepository? credit;
 
-  /// Round 5 C11: fakturs appear in Sales history. When null, no fakturs are
+  /// Fakturs appear in Sales history. When null, no fakturs are
   /// loaded.
   final BulkOrderRepository? bulkOrders;
 
@@ -51,7 +51,7 @@ String salePaymentLabel(Sale sale) {
   if (sale.payments.isEmpty) {
     methods.add(switch (sale.paymentMethod) {
       'BANK' => 'Bank',
-      'LOAN' => 'Credit',
+      'LOAN' => 'Loan',
       'MIXED' => 'Mixed',
       _ => 'Cash',
     });
@@ -61,7 +61,7 @@ String salePaymentLabel(Sale sale) {
         methods.add(switch (m) {
           'CASH' => 'Cash',
           'BANK' => 'Bank',
-          _ => 'Credit',
+          _ => 'Loan',
         });
       }
     }
@@ -80,7 +80,16 @@ int salePaidBy(Sale sale, String method) {
       .fold<int>(0, (s, p) => s + p.amountMinorUnits);
 }
 
-/// Round 5 B2: the customer name shown for a sale follows the customer's
+/// What was paid by [method] after collect-later refunds. Used
+/// only for display and summing; edit dialogs use [salePaidBy] (the amounts
+/// really paid).
+int salePaidByAfterRefunds(Sale sale, String method) {
+  final paid = salePaidBy(sale, method);
+  final net = paid - sale.refundedBy(method);
+  return net;
+}
+
+/// The customer name shown for a sale follows the customer's
 /// CURRENT directory name; the stored snapshot is the fallback and Berari
 /// is the final fallback.
 String saleCustomerName(Sale sale, PosCustomer? customer) {
@@ -92,11 +101,12 @@ String saleCustomerName(Sale sale, PosCustomer? customer) {
     return customer.name.trim();
   }
   if (id == 'walk-in') return 'Berari';
+  if (id == 'giveaway') return 'Home/Giveaway';
   final snapshot = (sale.customerName ?? '').trim();
   return snapshot.isEmpty ? 'Berari' : snapshot;
 }
 
-/// Sales history over the shared history engine (Round 3, C3, mockup 01).
+/// Sales history over the shared history engine.
 /// [day] pins the list to one Addis day (register day Sales tab); otherwise
 /// the period button decides.
 class SaleHistorySource implements HistorySource {
@@ -111,7 +121,8 @@ class SaleHistorySource implements HistorySource {
   List<HistoryFilter> get filters => const [
     HistoryFilter('cash', 'Cash'),
     HistoryFilter('bank', 'Bank'),
-    HistoryFilter('credit', 'Credit'),
+    HistoryFilter('loan', 'Loan'),
+    HistoryFilter('free', 'Free'),
     HistoryFilter('voided', 'Voided'),
     HistoryFilter('edited', 'Edited'),
     HistoryFilter('faktur', 'Faktur'),
@@ -147,7 +158,7 @@ class SaleHistorySource implements HistorySource {
     return entries;
   }
 
-  /// Round 5 C11: one Sales-history card for a faktur (M8 payment chip,
+  /// One Sales-history card for a faktur (M8 payment chip,
   /// workers' price as a final line, own grand total, 'faktur' filter key).
   static HistoryEntry fakturEntry(BulkOrder o, PosCustomer? customer) {
     final name = (customer?.name ?? o.customerName ?? '').trim().isEmpty
@@ -188,6 +199,12 @@ class SaleHistorySource implements HistorySource {
             label: "Workers' price",
             qtyText: '',
             amountMinor: o.workersTotal,
+          ),
+        if (o.frontBalance > 0)
+          HistoryLine(
+            label: 'የፊት ቀሪ',
+            qtyText: '',
+            amountMinor: o.frontBalance,
           ),
       ],
       chips: [
@@ -231,20 +248,27 @@ class SaleHistorySource implements HistorySource {
     final sub = customer == null ? '' : customerSubline(customer);
     final voided = sale.status == 'VOIDED';
     final chips = <StatusChipData>[
-      StatusChipData(
-        salePaymentLabel(sale),
-        tone: sale.loanMinorUnits > 0 ? StatusTone.amber : StatusTone.green,
-      ),
+      if (sale.customerId == 'giveaway')
+        StatusChipData('Free: ${sale.items.isEmpty ? '' : sale.items.first.notes ?? ''}', tone: StatusTone.green)
+      else if (sale.loanAfterRefundsMinorUnits > 0) ...[
+        if (salePaidByAfterRefunds(sale, 'CASH') > 0)
+          const StatusChipData('Cash', tone: StatusTone.green),
+        if (salePaidByAfterRefunds(sale, 'BANK') > 0)
+          const StatusChipData('Bank', tone: StatusTone.green),
+        StatusChipData('Loan ${formatMoney(sale.loanAfterRefundsMinorUnits)}', tone: StatusTone.amber),
+      ] else
+        StatusChipData(salePaymentLabel(sale), tone: StatusTone.green),
       if (sale.isEdited) const StatusChipData('Edited', tone: StatusTone.amber),
       if (sale.collectLater)
-        const StatusChipData('Collect later', tone: StatusTone.blue),
+        const StatusChipData('ቀሪ እቃ', tone: StatusTone.blue),
       if (!voided && sale.hasPendingVoidRequest)
         const StatusChipData('Void waiting', tone: StatusTone.red),
     ];
     final keys = <String>{
-      if (salePaidBy(sale, 'CASH') > 0) 'cash',
-      if (salePaidBy(sale, 'BANK') > 0) 'bank',
-      if (sale.loanMinorUnits > 0) 'credit',
+      if (sale.customerId == 'giveaway') 'free',
+      if (salePaidByAfterRefunds(sale, 'CASH') > 0) 'cash',
+      if (salePaidByAfterRefunds(sale, 'BANK') > 0) 'bank',
+      if (sale.loanAfterRefundsMinorUnits > 0) 'loan',
       if (voided) 'voided',
       if (sale.isEdited) 'edited',
     };
@@ -252,7 +276,7 @@ class SaleHistorySource implements HistorySource {
     return HistoryEntry(
       id: sale.id,
       partyName: name,
-      partyInitial: name.isEmpty ? '?' : name[0].toUpperCase(),
+      partyInitial: name.isEmpty ? '?' : name.characters.first.toUpperCase(),
       partySub: sub,
       docNo: sale.receiptNumber,
       time: time,
@@ -265,10 +289,10 @@ class SaleHistorySource implements HistorySource {
           ),
       ],
       chips: chips,
-      totalMinor: sale.totalMinorUnits,
+      totalMinor: sale.revenueAfterRefundsMinorUnits,
       totalTone: voided
           ? HistoryTotalTone.greyStruck
-          : sale.loanMinorUnits > 0
+          : sale.loanAfterRefundsMinorUnits > 0
           ? HistoryTotalTone.amber
           : HistoryTotalTone.green,
       voidNote: voided
@@ -292,10 +316,10 @@ class SaleHistorySource implements HistorySource {
     for (final e in visible) {
       final order = _byOrder[e.id];
       if (order != null) {
-        // Round 5 C11: a faktur counts as one sale; Paid adds what was paid
+        // A faktur counts as one sale; Paid adds what was paid
         // on it, Owed its balance.
         count++;
-        total += order.grandTotal;
+        total += order.itemsTotal + order.workersTotal;
         for (final p in order.payments) {
           final sign = p.isPayment ? 1 : -1;
           if (p.isCash) {
@@ -304,16 +328,16 @@ class SaleHistorySource implements HistorySource {
             bank += sign * p.amountMinorUnits;
           }
         }
-        credit += order.balance;
+        // Unpaid faktur balances are not loan tenders.
         continue;
       }
       final sale = _byId[e.id];
       if (sale == null || sale.status == 'VOIDED') continue;
       count++;
-      total += sale.totalMinorUnits;
-      cash += salePaidBy(sale, 'CASH');
-      bank += salePaidBy(sale, 'BANK');
-      credit += sale.loanMinorUnits;
+      total += sale.revenueAfterRefundsMinorUnits;
+      cash += salePaidByAfterRefunds(sale, 'CASH');
+      bank += salePaidByAfterRefunds(sale, 'BANK');
+      credit += sale.loanAfterRefundsMinorUnits;
     }
     return HistorySummary([
       HistorySummaryItem(plural(count, 'sale'), ''),
@@ -325,7 +349,7 @@ class SaleHistorySource implements HistorySource {
       HistorySummaryItem('Cash', formatMoney(cash)),
       HistorySummaryItem('Bank', formatMoney(bank)),
       HistorySummaryItem(
-        'Credit',
+        'Loan',
         formatMoney(credit),
         tone: HistorySummaryTone.amber,
       ),
@@ -341,6 +365,7 @@ class SaleHistorySource implements HistorySource {
           builder: (_) => BulkOrderEditorScreen(
             repository: deps.bulkOrders!,
             creditRepository: deps.credit,
+            posInventory: deps.inventory,
             currentUser: deps.currentUser,
             order: order,
           ),

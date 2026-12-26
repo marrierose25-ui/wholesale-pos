@@ -26,7 +26,7 @@ Future<bool> runVoidWithRefundConfirmation(
       builder: (context) => AlertDialog(
         title: const Text('Refund the customer?'),
         content: Text(
-          'The customer already paid $amount towards this credit sale. '
+          'The customer already paid $amount towards this loan sale. '
           'Voiding it will refund $amount in cash from the drawer.',
         ),
         actions: [

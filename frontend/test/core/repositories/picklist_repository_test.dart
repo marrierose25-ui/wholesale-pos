@@ -63,64 +63,24 @@ void main() {
     return rows;
   }
 
-  test(
-    'editing a line recomputes its total and re-derives the status',
-    () async {
-      await repository.createPicklist(header(), [
-        item(id: 'i1'),
-        item(id: 'i2', product: 'Flour', requested: 2, taken: 2),
-      ]);
-
-      await repository.updatePicklistItem(
-        item(id: 'i1', product: 'Salt', requested: 3, price: 1000),
-      );
-
-      final lines = await repository.getItems('p1');
-      final salt = lines.firstWhere((line) => line.id == 'i1');
-      expect(salt.productName, 'Salt');
-      expect(salt.requestedQty, 3);
-      expect(salt.unitPriceMinorUnits, 1000);
-      expect(salt.lineTotalMinorUnits, 3000);
-
-      final list = (await repository.getPicklists()).single;
-      expect(list.status, Picklist.statusPartial);
-    },
-  );
-
-  test('lowering the requested quantity clamps taken progress and re-derives status', () async {
-    await repository.createPicklist(header(), [item(requested: 5, taken: 3)]);
-
-    await repository.updatePicklistItem(
-      item(requested: 2, taken: 3, price: 4550),
-    );
-
-    final line = (await repository.getItems('p1')).single;
-    expect(line.requestedQty, 2);
-    // The warehouse had taken 3 of 5; after the correction only 2 were ever
-    // requested, so the stored progress is clamped instead of exceeding it.
-    expect(line.takenQty, 2);
-    expect(line.isFulfilled, isTrue);
-    expect(line.lineTotalMinorUnits, 4550 * 2);
-
-    final list = (await repository.getPicklists()).single;
-    expect(list.status, Picklist.statusCompleted);
-  });
-
-  test('an edit whose line total cannot be represented is rejected', () async {
-    await repository.createPicklist(header(), [item()]);
-
+  test('more than the list has can not be given', () async {
+    await repository.createPicklist(header(), [item(requested: 5)]);
     await expectLater(
-      repository.updatePicklistItem(
-        // 2,000,000,000 x 2 is above the cloud's 32-bit money column.
-        item(requested: 2, price: 2000000000),
-      ),
+      repository.updateItemQuantities('p1', [item(requested: 5, taken: 6)]),
       throwsA(isA<Exception>()),
     );
+    expect((await repository.getItems('p1')).single.takenQty, 0);
+  });
 
-    final line = (await repository.getItems('p1')).single;
-    expect(line.productName, 'Sugar');
-    expect(line.requestedQty, 5);
-    expect(line.unitPriceMinorUnits, 4550);
+  test('a list whose line total cannot be represented is rejected', () async {
+    await expectLater(
+      // 2,000,000,000 x 2 is above the cloud's 32-bit money column.
+      repository.createPicklist(header(), [
+        item(requested: 2, price: 2000000000),
+      ]),
+      throwsA(isA<Exception>()),
+    );
+    expect(await repository.getPicklists(), isEmpty);
   });
 
   test(
@@ -181,13 +141,13 @@ void main() {
     expect(lines.every((row) => row['deleted_at'] != null), isTrue);
   });
 
-  test('a completed list stays frozen for edit and delete', () async {
+  test('a completed list stays frozen for giving and delete', () async {
     await repository.createPicklist(header(status: Picklist.statusCompleted), [
       item(taken: 5),
     ]);
 
     await expectLater(
-      repository.updatePicklistItem(item(product: 'Salt')),
+      repository.updateItemQuantities('p1', [item(taken: 1)]),
       throwsA(isA<Exception>()),
     );
     await expectLater(
@@ -202,8 +162,8 @@ void main() {
     expect(await repository.getItems('p1'), hasLength(1));
   });
 
-  // F1: an auto-picklist line is linked to its sale line (`sale_item_id`),
-  // so ticking it records a PICKUP for the line's waiting quantity in the
+  // An auto-picklist line is linked to its sale line (`sale_item_id`),
+  // so giving it records a PICKUP for the line's waiting quantity in the
   // same transaction. Manual lists carry no link and stay untouched.
   group('auto-picklist pickup link', () {
     Future<void> seedCollectLaterSale() async {
@@ -271,20 +231,23 @@ void main() {
 
     Future<void> linkItemToSale(String itemId) => db.update(
       'picklist_items',
-      {'sale_item_id': 'item-1'},
+      {'sale_item_id': 'item-1', 'pickup_milliunits': 1000},
       where: 'id = ?',
       whereArgs: [itemId],
     );
 
+    Future<void> give(int taken) =>
+        repository.updateItemQuantities('p1', [item(taken: taken)]);
+
     Future<List<Map<String, Object?>>> pickupRows() =>
         db.query('sale_pickups');
 
-    test('ticking a linked line records a PICKUP for the waiting qty', () async {
+    test('giving a linked line records a PICKUP for the waiting qty', () async {
       await seedCollectLaterSale();
       await repository.createPicklist(header(), [item()]);
       await linkItemToSale('i1');
 
-      await repository.toggleItemTaken('p1', 'i1', true);
+      await give(5);
 
       final pickups = await pickupRows();
       expect(pickups, hasLength(1));
@@ -306,7 +269,7 @@ void main() {
       await seedCollectLaterSale();
       await repository.createPicklist(header(), [item()]);
 
-      await repository.toggleItemTaken('p1', 'i1', true);
+      await give(5);
 
       expect(await pickupRows(), isEmpty);
       expect(
@@ -319,14 +282,14 @@ void main() {
       );
     });
 
-    test('unticking a collected line is refused', () async {
+    test('taking back a collected line is refused', () async {
       await seedCollectLaterSale();
       await repository.createPicklist(header(), [item()]);
       await linkItemToSale('i1');
 
-      await repository.toggleItemTaken('p1', 'i1', true);
+      await give(3);
       await expectLater(
-        repository.toggleItemTaken('p1', 'i1', false),
+        give(0),
         throwsA(isA<Exception>()),
       );
 

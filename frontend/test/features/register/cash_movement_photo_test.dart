@@ -11,7 +11,7 @@ import 'package:wholesale_pos_app/features/register/register_kit.dart';
 
 // Optional proof photos on register cash movements (mainly debits: "upload
 // proof the cash left the drawer"). Covers the storage round-trip through the
-// repository and the Round 3 history card / preview UI: a Photo chip only on
+// repository and the history card / preview UI: a Photo chip only on
 // movements that carry a proof, and a Photo tab in the preview.
 void main() {
   late Database db;

@@ -8,7 +8,7 @@ import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
 
-/// Phase 5 bulk orders UI: owner bar only for the owner, the ✓ tick stays
+/// Bulk orders UI: owner bar only for the owner, the ✓ tick stays
 /// locked until the order is released, and a taker gets the qty sheet.
 class _FakeBulk implements BulkOrderRepository {
   List<BulkOrder> orders = [];
@@ -74,16 +74,6 @@ class _FakeBulk implements BulkOrderRepository {
   Future<void> removeBulkCustomer(String customerId, {required String userId}) async {}
 
   @override
-  Future<Map<String, int>> customerPrices(String customerId) async => const {};
-
-  @override
-  Future<void> saveCustomerPrices(
-    String customerId,
-    Map<String, int> pricesByProduct, {
-    required String userId,
-  }) async {}
-
-  @override
   Future<void> release(String orderId, {required String userId}) async {}
 
   @override
@@ -106,21 +96,16 @@ class _FakeBulk implements BulkOrderRepository {
     required String userId,
   }) async {}
 
-  @override
-  Future<void> pay({
-    required String orderId,
-    required int cashMinorUnits,
-    required int bankMinorUnits,
-    required String userId,
-  }) async {}
+
 
   @override
-  Future<void> markPaidStep(String orderId, {required String userId}) async {}
+  Future<void> archive(String orderId, {required String userId}) async {}
+  @override
+  Future<void> setRestMoved(String orderId, bool moved, {required String userId}) async {}
 
   @override
   Future<String> payFaktur({
-    required String customerId,
-    String? upToOrderId,
+    required String orderId,
     required int cashMinor,
     required int bankMinor,
     required bool full,
@@ -219,7 +204,7 @@ Future<void> _pump(WidgetTester tester, Widget home) async {
 }
 
 void main() {
-  testWidgets('D1 city cards show owner city action only for the owner', (
+  testWidgets('city cards show owner city action only for the owner', (
     tester,
   ) async {
     final customer = BulkCustomer(
@@ -229,7 +214,6 @@ void main() {
         createdAt: _now,
       ),
       openOrders: 1,
-      owed: 21000,
     );
     final repo = _FakeBulk()..customers = [customer];
     await _pump(
@@ -288,7 +272,7 @@ void main() {
     expect(find.text('Uncheck'), findsNothing);
   });
 
-  testWidgets('D6 Edit quantity is only offered before release', (
+  testWidgets('Edit quantity is only offered before release', (
     tester,
   ) async {
     final cashier = _user(
@@ -324,7 +308,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     // Footer labels exist from the start.
     expect(find.text('Items total'), findsOneWidget);
-    expect(find.text('Grand total'), findsOneWidget);
+    expect(find.text('Total'), findsWidgets);
     // No order yet: the table is empty, totals are zero.
     expect(find.byType(BulkOrderEditorScreen), findsOneWidget);
   });
@@ -333,7 +317,7 @@ void main() {
     tester,
   ) async {
     // Stored 2,000 milliunits with 500 already cancelled: the editor shows
-    // only the live 1.5, but saving must not shrink the order line (G10).
+    // only the live 1.5, but saving must not shrink the order line.
     final repo = _FakeBulk()
       ..detail = _order(lines: [
         _line(qty: 2000, cancelled: 500),
@@ -359,11 +343,18 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 300));
-    // Editing a stored order is required before Save is enabled (G10).
-    await tester.enterText(find.byType(TextField).first, '1.6');
+    // Editing a stored order is required before Save is enabled.
+    final rowMenu = find.byWidgetPredicate((w) =>
+      w is MoreMenu && w.items.any((item) => item.label == 'Edit quantity'));
+    await tester.ensureVisible(rowMenu);
+    await tester.tap(rowMenu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit quantity'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('faktur_qty_field')), '1.6');
     await tester.pump();
+    await tester.tap(find.byKey(const Key('faktur_qty_save')));
 
-    await tester.tap(find.byKey(const Key('bulk_save')));
     await tester.pumpAndSettle();
 
     expect(repo.saved, isNotNull);

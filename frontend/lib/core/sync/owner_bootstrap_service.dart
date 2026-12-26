@@ -26,7 +26,7 @@ class OwnerBootstrapResult {
   const OwnerBootstrapResult(this.status, [this.detail]);
 }
 
-/// Reconciles a natively-created first owner with the cloud (Request 3 P0).
+/// Reconciles a natively-created first owner with the cloud.
 ///
 /// The deadlock this closes: a new native install creates its OWNER locally
 /// and queues the `user` sync row, but `pos_sync_apply` refuses to create an

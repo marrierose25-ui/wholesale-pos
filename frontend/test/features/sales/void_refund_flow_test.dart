@@ -42,7 +42,7 @@ void main() {
   }
 
   testWidgets('both confirmations refund and void', (tester) async {
-    final r = await run(tester, ['Continue', 'Refund 2,500.00 Br and void']);
+    final r = await run(tester, ['Continue', 'Refund 2,500 Br and void']);
     expect(r.calls, [false, true]);
     expect(r.result, isTrue);
   });

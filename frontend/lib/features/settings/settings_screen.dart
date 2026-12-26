@@ -8,6 +8,7 @@ import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
 import '../../core/backend/app_backend.dart';
 import '../../core/backend/native_backend.dart';
+import '../../core/backup/drive_backup.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/sync/sync_runtime.dart';
@@ -16,6 +17,7 @@ import '../../core/sync/sync_status.dart';
 import '../audit/audit_log_screen.dart';
 import '../users/user_management_screen.dart';
 import 'devices_screen.dart';
+import 'drive_backup_tile.dart';
 import 'shop_details_section.dart';
 
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
@@ -29,6 +31,9 @@ class SettingsScreen extends StatefulWidget {
   final VoidCallback onLogout;
   final SyncRuntime? syncRuntime;
 
+  /// Null in a build without a Google client: the tile is not shown.
+  final DriveBackup? driveBackup;
+
   const SettingsScreen({
     super.key,
     required this.currentUser,
@@ -37,6 +42,7 @@ class SettingsScreen extends StatefulWidget {
     required this.onToggleTheme,
     required this.onLogout,
     this.syncRuntime,
+    this.driveBackup,
   });
 
   @override
@@ -61,7 +67,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (widget.backend is NativeBackend) {
       // ONE sqflite round-trip for both values — two initState queries
       // serialize on the ffi isolate and the second leaks a pending timer
-      // during widget-test teardown (Stage 4.1.4).
+      // during widget-test teardown.
       _loadBootstrap();
     } else {
       _loadRememberPreference();
@@ -81,7 +87,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
-  /// Stage 4.1.4: persistent owner recovery entry point. Loads the durable
+  /// Persistent owner recovery entry point. Loads the durable
   /// pending-transition count (and corruption state) so the owner can retry
   /// authorization any time — after restart, deferral, or a missing cloud
   /// target that has since synced.
@@ -126,6 +132,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final go = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Authorize pending voids'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -190,8 +197,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
       }
     } finally {
-      passwordController.dispose();
-      usernameController.dispose();
       if (mounted) {
         setState(() => _isReconcilingOwnerActions = false);
         _refreshPendingOwnerActions();
@@ -247,7 +252,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _importData() async {
     if (!_supportsLocalDataOps) return;
     // Use file_selector for picking files - available on mobile/desktop
-    final typeGroup = XTypeGroup(label: 'JSON Backup', extensions: ['json']);
+    final typeGroup = XTypeGroup(label: 'Backup', extensions: ['json', 'gz']);
     final file = await openFile(acceptedTypeGroups: [typeGroup]);
 
     if (file == null) return;
@@ -276,7 +281,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
 
-    if (confirm != true) return;
+    if (confirm != true || !mounted) return;
 
     setState(() => _isImporting = true);
     try {
@@ -355,7 +360,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       builder: (context) => const _ActivationCodeDialog(),
     );
-    if (code == null || code.trim().isEmpty) return;
+    if (code == null || code.trim().isEmpty || !mounted) return;
 
     setState(() => _isSyncing = true);
     try {
@@ -390,7 +395,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  /// Operator surface for quarantined sync records (Request 3): the cloud
+  /// Operator surface for quarantined sync records: the cloud
   /// permanently refused these rows, so they are kept — payload, identity,
   /// error and timestamps intact — until the operator retries or discards
   /// each one deliberately. Nothing here ever deletes automatically.
@@ -543,7 +548,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Text(
                 widget.currentUser.username.isEmpty
                     ? '?'
-                    : widget.currentUser.username[0].toUpperCase(),
+                    : widget.currentUser.username.characters.first.toUpperCase(),
                 style: TextStyle(
                   color: AppDesign.accent,
                   fontWeight: FontWeight.w700,
@@ -680,7 +685,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'Waiting for you and data',
           Column(
             children: [
-              // Stage 4.1.4: persistent owner recovery for voids
+              // A build without cloud can never send them: no row there.
+              if (const bool.hasEnvironment('WHOLESALE_POS_API_URL') ||
+                  _pendingStoreCorrupt) ...[
+              // Persistent owner recovery for voids
               // recorded offline. Owner-gated by the enclosing
               // `_isOwner` block; the server re-verifies anyway.
               ListTile(
@@ -717,10 +725,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap:
                     (_pendingOwnerActions != 0 || _pendingStoreCorrupt) &&
                         !_isReconcilingOwnerActions
-                    ? _authorizePendingOwnerActions
+                    ? () => once(this, _authorizePendingOwnerActions)
                     : null,
               ),
               const Divider(height: 1, indent: 56),
+              ],
+              if (widget.driveBackup != null) ...[
+                DriveBackupTile(
+                  backup: widget.driveBackup!,
+                  ownerId: widget.currentUser.id,
+                ),
+                const Divider(height: 1, indent: 56),
+              ],
               ListTile(
                 leading: Icon(
                   CupertinoIcons.square_arrow_down,
@@ -728,7 +744,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 title: const Text('Export Data (Backup)'),
                 subtitle: const Text(
-                  'Owner only. The backup includes password hashes, so '
+                  'Owner only. The file holds all sales and customers, so '
                   'store it securely.',
                 ),
                 trailing: _isExporting
@@ -754,7 +770,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(CupertinoIcons.chevron_right),
-                onTap: _isImporting ? null : _importData,
+                onTap: _isImporting ? null : () => once(this, _importData),
               ),
             ],
           ),

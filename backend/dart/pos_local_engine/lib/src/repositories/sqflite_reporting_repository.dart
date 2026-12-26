@@ -6,6 +6,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_core/register.dart';
 import 'package:pos_core/reporting.dart';
 import 'feature_gate.dart';
+import 'rows_by_parent.dart';
 import 'sqflite_shift_repository.dart';
 
 class SqfliteReportingRepository implements ReportingRepository {
@@ -25,10 +26,6 @@ class SqfliteReportingRepository implements ReportingRepository {
       'CASE WHEN sales.payment_method = \'$method\' '
       'THEN sales.total_minor_units ELSE 0 END)';
 
-  /// Cash + bank collected on one sale row — the revenue figure.
-  static final String _collectedSql =
-      '(${_tenderSql('CASH')} + ${_tenderSql('BANK')})';
-
   @override
   Future<List<Map<String, dynamic>>> getRevenueTrend(
     DateRange period, {
@@ -43,7 +40,7 @@ class SqfliteReportingRepository implements ReportingRepository {
       '''
       SELECT substr(created_at, 1, 10) AS day,
         COUNT(*) AS count,
-        COALESCE(SUM(sales.total_minor_units), 0) AS total
+        COALESCE(SUM(sales.total_minor_units - COALESCE((SELECT SUM(pk.refund_minor_units) FROM sale_pickups pk WHERE pk.sale_id = sales.id AND pk.kind = 'CANCEL'), 0)), 0) AS total
       FROM sales
       WHERE status = 'COMPLETED'
         AND ${notDemoOperator('cashier_id')}
@@ -53,7 +50,7 @@ class SqfliteReportingRepository implements ReportingRepository {
     ''',
       args,
     );
-    // Round 5 A14: faktur items totals per day on checked_at, +1 count each.
+    // Faktur items totals per day on checked_at, +1 count each.
     final fakturRows = await _db.rawQuery('''
       SELECT substr(o.checked_at, 1, 10) AS day,
         COUNT(DISTINCT o.id) AS count,
@@ -109,10 +106,10 @@ class SqfliteReportingRepository implements ReportingRepository {
 
     // Count every completed sale (loans included); sum money only from the
     // tenders that actually collected it (cash + bank rows, with the header
-    // fallback for pre-v35 sales).
+    // fallback for sales without payment rows).
     final revenueRow = await _db.rawQuery('''
       SELECT COUNT(*) AS count,
-             COALESCE(SUM(sales.total_minor_units), 0) AS total
+             COALESCE(SUM(sales.total_minor_units - COALESCE((SELECT SUM(pk.refund_minor_units) FROM sale_pickups pk WHERE pk.sale_id = sales.id AND pk.kind = 'CANCEL'), 0)), 0) AS total
       FROM sales
       WHERE $completed
     ''', rangeArgs);
@@ -126,8 +123,10 @@ class SqfliteReportingRepository implements ReportingRepository {
       SELECT COALESCE(SUM(${_tenderSql('BANK')}), 0) AS total
       FROM sales WHERE $completed AND payment_method <> 'LOAN'
     ''', rangeArgs);
+    final cashRefundRow = await _db.rawQuery("SELECT COALESCE(SUM(pk.refund_minor_units),0) AS total FROM sale_pickups pk JOIN sales s ON s.id=pk.sale_id WHERE pk.kind='CANCEL' AND pk.refund_method='CASH' AND s.status='COMPLETED' AND ${notDemoOperator('s.cashier_id')} AND pk.created_at >= ? AND pk.created_at < ?", rangeArgs);
+    final bankRefundRow = await _db.rawQuery("SELECT COALESCE(SUM(pk.refund_minor_units),0) AS total FROM sale_pickups pk JOIN sales s ON s.id=pk.sale_id WHERE pk.kind='CANCEL' AND pk.refund_method='BANK' AND s.status='COMPLETED' AND ${notDemoOperator('s.cashier_id')} AND pk.created_at >= ? AND pk.created_at < ?", rangeArgs);
 
-    // Round 5 A14: faktur payments (cash / bank) made in the range add to
+    // Faktur payments (cash / bank) made in the range add to
     // the collected tiles; refunds subtract.
     Future<int> fakturPayments(String method) async {
       final rows = await _db.rawQuery('''
@@ -179,7 +178,7 @@ class SqfliteReportingRepository implements ReportingRepository {
       }
     }
 
-    // F2 bulk orders checked in the range: their items total is revenue and
+    // bulk orders checked in the range: their items total is revenue and
     // each order counts as one sale. Workers' price is excluded.
     final bulkRow = await _db.rawQuery('''
       SELECT COUNT(DISTINCT o.id) AS count,
@@ -208,9 +207,9 @@ class SqfliteReportingRepository implements ReportingRepository {
       'revenue': revenue + bulkRevenue,
       'sales_count': salesCount + bulkCount,
       'cash_revenue':
-          (cashRow.first['total'] as int) + await fakturPayments('CASH'),
+          (cashRow.first['total'] as int) - (cashRefundRow.first['total'] as int) + await fakturPayments('CASH'),
       'bank_revenue':
-          (bankRow.first['total'] as int) + await fakturPayments('BANK'),
+          (bankRow.first['total'] as int) - (bankRefundRow.first['total'] as int) + await fakturPayments('BANK'),
       'average_sale': salesCount + bulkCount == 0
           ? 0
           : (revenue + bulkRevenue) ~/ (salesCount + bulkCount),
@@ -250,17 +249,22 @@ class SqfliteReportingRepository implements ReportingRepository {
     String? userId,
     DateRange? period,
   }) async {
-    await requireFeature(_db, userId, feature: 'reports');
+    await requireFeature(
+      _db,
+      userId,
+      feature: 'reports',
+      aliases: const ['dashboard'],
+    );
     final rangeArgs = period == null
         ? <dynamic>[]
         : [period.start.toIso8601String(), period.end.toIso8601String()];
     final rangeClause = period == null
         ? ''
         : ' AND sales.created_at >= ? AND sales.created_at < ?';
-    // MU-03: lines billed in different units of one product (2 Carton +
+    // Lines billed in different units of one product (2 Carton +
     // 5 Piece) are summed in smallest-unit milliunits, never as raw billed
     // quantities, and the total is labelled with the smallest unit.
-    // Round 5 A14: credit sales count like the dashboard revenue, and live
+    // Credit sales count like the dashboard revenue, and live
     // faktur lines are unioned in (smallest-unit qty, line total rounded
     // half up per line).
     final rows = await _db.rawQuery('''
@@ -277,8 +281,9 @@ class SqfliteReportingRepository implements ReportingRepository {
               THEN si.billing_quantity_milliunits
             ELSE (si.billing_quantity_milliunits
                   * si.unit_factor_milliunits + 500) / 1000
-          END AS total_qty_milliunits,
-          si.line_total_minor_units AS line_total,
+          END - COALESCE((SELECT SUM(pk.quantity_milliunits) FROM sale_pickups pk WHERE pk.sale_id = si.sale_id AND pk.sale_item_id = si.id AND pk.kind = 'CANCEL'), 0) AS total_qty_milliunits,
+          si.line_total_minor_units - COALESCE((SELECT SUM(pk.refund_minor_units)
+            FROM sale_pickups pk WHERE pk.sale_id = si.sale_id AND pk.sale_item_id = si.id AND pk.kind = 'CANCEL'), 0) AS line_total,
           si.product_id AS product_id
         FROM sale_items si
         JOIN sales ON si.sale_id = sales.id
@@ -311,22 +316,20 @@ class SqfliteReportingRepository implements ReportingRepository {
         if (row['product_id'] != null) row['product_id'] as String,
     };
     final units = <String, String>{};
-    if (productIds.isNotEmpty) {
-      final placeholders = List.filled(productIds.length, '?').join(',');
-      final products = await _db.query(
-        'products',
-        columns: ['id', 'unit', 'pack_units_json'],
-        where: 'id IN ($placeholders)',
-        whereArgs: productIds.toList(),
-      );
-      for (final product in products) {
-        final packUnits = Product.packUnitsFromJson(product['pack_units_json']);
-        final smallest = packUnits.isEmpty
-            ? product['unit'] as String?
-            : packUnits.last.unit;
-        if (smallest != null && smallest.trim().isNotEmpty) {
-          units[product['id'] as String] = smallest;
-        }
+    final products = await rowsByParent(
+      _db,
+      productIds,
+      column: 'id',
+      sql: (marks) =>
+          'SELECT id, unit, pack_units_json FROM products WHERE id IN ($marks)',
+    );
+    for (final [product] in products.values) {
+      final packUnits = Product.packUnitsFromJson(product['pack_units_json']);
+      final smallest = packUnits.isEmpty
+          ? product['unit'] as String?
+          : packUnits.last.unit;
+      if (smallest != null && smallest.trim().isNotEmpty) {
+        units[product['id'] as String] = smallest;
       }
     }
     return [
@@ -342,7 +345,7 @@ class SqfliteReportingRepository implements ReportingRepository {
   }
 
   // -------------------------------------------------------------------
-  // Task 2.1 — F4 reporting.
+  // reporting.
   //
   // Every figure below follows the reporting contract exactly:
   //  * revenue is the line total minus the line's share of the header
@@ -376,6 +379,8 @@ class SqfliteReportingRepository implements ReportingRepository {
       trackingStartedAt: tracking,
     );
     final totals = _ProfitTotals()..addAll(lines);
+    final giveawayCost = lines.where((l) => l.giveaway && l.tracked)
+        .fold<int>(0, (sum, l) => sum + (l.costMinor ?? 0));
     final tracked = _periodIsTracked(to, tracking);
     final stockLoss = await _stockLossMinor(
       from: from,
@@ -384,8 +389,9 @@ class SqfliteReportingRepository implements ReportingRepository {
     );
     return ProfitSummary(
       revenueMinor: totals.revenueMinor,
-      costMinor: tracked ? totals.costMinor : null,
-      grossProfitMinor: tracked ? totals.grossProfitMinor : null,
+      costMinor: tracked ? totals.costMinor - giveawayCost : null,
+      giveawayCostMinor: giveawayCost,
+      grossProfitMinor: tracked ? totals.grossProfitMinor + giveawayCost : null,
       stockLossMinor: stockLoss,
       netProfitMinor: tracked ? totals.grossProfitMinor - stockLoss : null,
       marginBasisPoints: tracked
@@ -577,6 +583,7 @@ class SqfliteReportingRepository implements ReportingRepository {
     final rows = await _db.rawQuery(
       '''
       SELECT s.id AS sale_id,
+             s.customer_id AS customer_id,
              s.created_at AS created_at,
              s.discount_minor_units AS header_discount,
              si.id AS line_id,
@@ -596,7 +603,7 @@ class SqfliteReportingRepository implements ReportingRepository {
       args,
     );
 
-    // F1 (D-REPORT): a collect-later CANCEL reduces its sale line's revenue
+    // A collect-later CANCEL reduces its sale line's revenue
     // by the refund actually credited and its cost by the cancelled quantity
     // at the line's frozen cost — on the SALE's day, because the reduction
     // rides inside the sale's own line rather than appearing on the cancel
@@ -661,11 +668,12 @@ class SqfliteReportingRepository implements ReportingRepository {
             (cancel?.refundMinor ?? 0);
         lines.add(
           _RevenueLine(
+            giveaway: row['customer_id'] == 'giveaway',
             saleId: saleId,
             productId: row['product_id'] as String,
             productName: row['product_name'] as String? ?? '',
             occurredAt: occurredAt,
-            qtyMilli: qtyMilli,
+            qtyMilli: qtyMilli - cancelQty,
             revenueMinor: revenueMinor,
             costMinor: unitCostMm == null
                 ? null
@@ -678,7 +686,7 @@ class SqfliteReportingRepository implements ReportingRepository {
         );
       }
     }
-    // F2 bulk orders: a checked order's live lines are revenue on the day it
+    // bulk orders: a checked order's live lines are revenue on the day it
     // was checked, and the order counts as one sale. Workers' price never
     // enters revenue. The filter mirrors pos_report_sale_revenue_lines.
     final bulkRows = await _db.rawQuery(
@@ -868,7 +876,8 @@ class SqfliteReportingRepository implements ReportingRepository {
         ? ''
         : ' AND sales.created_at >= ? AND sales.created_at < ?';
     return _db.rawQuery('''
-      SELECT users.username, COUNT(sales.id) AS total_sales, COALESCE(SUM(sales.total_minor_units), 0) AS total_revenue
+      SELECT users.username, COUNT(sales.id) AS total_sales, COALESCE(SUM(sales.total_minor_units - COALESCE((SELECT SUM(pk.refund_minor_units)
+        FROM sale_pickups pk WHERE pk.sale_id = sales.id AND pk.kind = 'CANCEL'), 0)), 0) AS total_revenue
       FROM sales
       JOIN users ON sales.cashier_id = users.id
       WHERE sales.status = 'COMPLETED'
@@ -883,6 +892,7 @@ class SqfliteReportingRepository implements ReportingRepository {
 /// One completed sale line, ready for the profit reports.
 class _RevenueLine {
   _RevenueLine({
+    this.giveaway = false,
     required this.saleId,
     required this.productId,
     required this.productName,
@@ -893,6 +903,8 @@ class _RevenueLine {
     required this.tracked,
   });
 
+  final bool giveaway;
+
   final String saleId;
   final String productId;
   final String productName;
@@ -900,7 +912,7 @@ class _RevenueLine {
   final int qtyMilli;
 
   /// Line total minus this line's share of the header discount, minus the
-  /// collect-later CANCEL refunds credited against the line (F1 D-REPORT).
+  /// collect-later CANCEL refunds credited against the line.
   final int revenueMinor;
 
   /// Cost at the line's `unit_cost_mm` snapshot, or null when unknown.

@@ -1,77 +1,54 @@
 #!/usr/bin/env bash
-# Run the full local PostgreSQL 17 gate exactly as CI does:
-#   1. reset the scratch database to empty (safe: throwaway container only)
-#   2. bash backend/supabase/scripts/replay_migrations.sh
-#   3. every `psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/...` line and
-#      every `bash backend/supabase/tests/...concurrency.sh` line in
-#      .github/workflows/ci.yml, in file order, continuing after failures.
+# Builds the server database new and runs every SQL test on a copy of its own:
+# tests/**/*_test.sql and tests/**/*concurrency.sh.
 #
-# Usage (same env vars as replay_migrations.sh / CI):
 #   PGHOST=127.0.0.1 PGPORT=55432 PGUSER=postgres PGPASSWORD=postgres \
 #     bash backend/supabase/scripts/run_sql_suites.sh
 #
-# NEVER point this at a real Supabase project — it drops the public schema.
+# For a throwaway local PostgreSQL 17 only: it erases its `pos_test*` databases.
 set -uo pipefail
+cd "$(dirname "$0")/../../.."
 
-REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-cd "$REPO_ROOT"
+export PGHOST="${PGHOST:-127.0.0.1}" PGPORT="${PGPORT:-55432}"
+export PGUSER="${PGUSER:-postgres}" PGPASSWORD="${PGPASSWORD:-postgres}"
+case "$PGHOST" in
+  127.0.0.1 | localhost | /*) ;;
+  *) echo "only a local database, not $PGHOST" >&2; exit 1 ;;
+esac
 
-PGHOST="${PGHOST:-127.0.0.1}"
-PGPORT="${PGPORT:-55432}"
-PGUSER="${PGUSER:-postgres}"
-PGPASSWORD="${PGPASSWORD:-postgres}"
-export PGHOST PGPORT PGUSER PGPASSWORD
+fresh() { # name, then the database to copy
+  psql -q -d postgres -v ON_ERROR_STOP=1 -c "SET client_min_messages = error" \
+    -c "DROP DATABASE IF EXISTS $1" -c "CREATE DATABASE $1 TEMPLATE $2"
+}
 
-PSQL="psql -v ON_ERROR_STOP=1 -q"
+one() {
+  local test=$1 db output
+  db=pos_test_$(basename "${test%.*}")_$$
+  fresh "$db" pos_test || return 1
+  export PGDATABASE=$db
+  if output=$(case "$test" in
+    *.sql) psql -v ON_ERROR_STOP=1 -f "$test" ;;
+    *) bash "$test" ;;
+  esac 2>&1 </dev/null); then
+    echo "PASS $test"
+  else
+    printf 'FAIL %s\n%s\n' "$test" "$(tail -n 20 <<<"$output")"
+  fi
+  psql -q -d postgres -c "DROP DATABASE $db"
+}
 
-echo "== resetting scratch database $PGHOST:$PGPORT =="
-$PSQL <<'SQL'
-DROP SCHEMA IF EXISTS public CASCADE;
--- Extensions live outside the public schema and survive the drop; the
--- baseline creates them without IF NOT EXISTS, so remove them too.
-DROP EXTENSION IF EXISTS pgcrypto CASCADE;
-DROP EXTENSION IF EXISTS "uuid-ossp" CASCADE;
-CREATE SCHEMA public;
-GRANT ALL ON SCHEMA public TO postgres;
-GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
-SQL
-
-echo "== cold migration replay =="
-if ! bash backend/supabase/scripts/replay_migrations.sh; then
-  echo "FAIL replay_migrations.sh"
-  echo "0 passed, 1 failed"
-  exit 1
+if [ $# -gt 0 ]; then
+  one "$1"
+  exit
 fi
-echo "PASS replay_migrations.sh"
 
-# Run every psql and concurrency test line from ci.yml, in file order.
-# stdin is closed for each test so psql cannot swallow the next line.
-passed=0
-failed=0
-while IFS= read -r line; do
-  case "$line" in
-    "psql "*)
-      file="${line##*-f }"
-      if psql -v ON_ERROR_STOP=1 -f "$file" >/dev/null 2>&1 </dev/null; then
-        echo "PASS $file"
-        passed=$((passed + 1))
-      else
-        echo "FAIL $file"
-        failed=$((failed + 1))
-      fi
-      ;;
-    "bash "*)
-      script="${line#bash }"
-      if bash "$script" >/dev/null 2>&1 </dev/null; then
-        echo "PASS $script"
-        passed=$((passed + 1))
-      else
-        echo "FAIL $script"
-        failed=$((failed + 1))
-      fi
-      ;;
-  esac
-done < <(grep -oE 'psql -v ON_ERROR_STOP=1 -f backend/supabase/tests/[^ ]+\.sql|bash backend/supabase/tests/[^ ]+concurrency\.sh' .github/workflows/ci.yml)
-
-echo "$passed passed, $failed failed"
-[ "$failed" -eq 0 ]
+fresh pos_test template0 || exit 1
+PGDATABASE=pos_test bash backend/supabase/scripts/replay_migrations.sh || exit 1
+results=$(find backend/supabase/tests -name '*_test.sql' -o -name '*concurrency.sh' |
+  sort | xargs -P 4 -n 1 bash backend/supabase/scripts/run_sql_suites.sh)
+echo "$results"
+psql -q -d postgres -c "DROP DATABASE pos_test"
+passed=$(grep -c '^PASS ' <<<"$results")
+total=$(find backend/supabase/tests -name '*_test.sql' -o -name '*concurrency.sh' | wc -l)
+echo "$passed of $total passed"
+[ "$passed" -eq "$total" ]

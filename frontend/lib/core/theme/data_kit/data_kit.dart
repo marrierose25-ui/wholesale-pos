@@ -1,4 +1,4 @@
-/// Shared data-screen kit (Task 3.1) — the one import data screens use:
+/// Shared data-screen kit — the one import data screens use:
 ///
 /// ```dart
 /// import '../../core/theme/data_kit/data_kit.dart';

@@ -1,7 +1,7 @@
 # Feature Development
 
-Authoritative source: `docs/architecture/feature-ownership.md` (table ownership
-map, feature-gate matrix, owner-only actions) and
+Authoritative source: `docs/architecture/feature-ownership.md` (who owns which
+page, table and right) and
 `docs/architecture/architecture-rules.md`. This file summarizes.
 
 ## Ownership
@@ -34,6 +34,5 @@ surfaces where applicable, and documented (`feature-ownership.md`,
 ## Protected areas
 
 Do not modify without explicit authorization: sync semantics, licensing,
-schema/migrations, production business logic, UI layout/styling of shipped
-screens, and the duplicated shell implementations in `main.dart` /
-`app_shell.dart`.
+schema/migrations, production business logic and the
+layout of shipped screens.

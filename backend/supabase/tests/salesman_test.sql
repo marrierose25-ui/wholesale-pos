@@ -1,0 +1,359 @@
+\set ON_ERROR_STOP on
+-- Salesman: the client's example on the server, web rules, device sync,
+-- races between devices, tenant isolation and the secret bought price.
+BEGIN;
+
+CREATE FUNCTION pg_temp.eq(what text, got anyelement, want anyelement)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF got IS DISTINCT FROM want THEN
+    RAISE EXCEPTION '%: got %, want %', what, got, want;
+  END IF;
+END; $$;
+
+CREATE FUNCTION pg_temp.shop(t uuid) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE u text;
+BEGIN
+  INSERT INTO public.customers (id, name) VALUES (t, 'Salesman test');
+  FOREACH u IN ARRAY ARRAY['owner', 'seller', 'store', 'other', 'training'] LOOP
+    INSERT INTO public.pos_users (id, customer_id, username, role, pw_salt, pw_hash,
+      active, permissions, is_demo)
+    VALUES (u, t, u, CASE WHEN u = 'owner' THEN 'OWNER' ELSE 'CASHIER' END, '', '', true,
+      CASE u WHEN 'seller' THEN '["salesman"]' WHEN 'training' THEN '["salesman"]'
+        WHEN 'store' THEN '["warehouse"]' ELSE '["pos"]' END::jsonb, u = 'training');
+    INSERT INTO public.actor_grants
+      (grant_hash, customer_id, user_id, device_fingerprint, expires_at)
+    SELECT public.pos_actor_grant_hash(t || u || d), t, u, d, now() + interval '1 hour'
+    FROM unnest(ARRAY['A', 'B']) d;
+  END LOOP;
+END; $$;
+
+-- A web call as [who]; returns the answer or the refusal text.
+CREATE FUNCTION pg_temp.web(t uuid, who text, action text, body jsonb)
+RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN public.pos_salesman_write(t, who, action, body)->>'id';
+EXCEPTION WHEN raise_exception OR insufficient_privilege THEN RETURN SQLERRM;
+END; $$;
+
+-- One device push of one row, staged the way the sync gateway stages it.
+CREATE FUNCTION pg_temp.push(t uuid, dev text, who text, kind text, r jsonb)
+RETURNS text LANGUAGE plpgsql AS $$
+DECLARE v text;
+BEGIN
+  INSERT INTO public.sync_mirror (customer_id, entity_type, entity_id, operation,
+    device_id, payload, actor_grant_hash)
+  VALUES (t, kind, r->>'id', 'UPSERT', dev,
+    jsonb_build_object(kind, r, 'actor_id', who),
+    public.pos_actor_grant_hash(t || who || dev))
+  ON CONFLICT (customer_id, entity_type, entity_id) DO UPDATE SET
+    device_id = EXCLUDED.device_id, payload = EXCLUDED.payload,
+    actor_grant_hash = EXCLUDED.actor_grant_hash, apply_status = 'PENDING',
+    apply_error = NULL, applied_at = NULL
+  WHERE kind IN ('salesman_item', 'salesman_item_cost', 'salesman_sale');
+  PERFORM public.pos_sync_apply(t, 200, dev);
+  SELECT apply_status || COALESCE(' ' || apply_error, '') INTO v FROM public.sync_mirror
+  WHERE customer_id = t AND entity_type = kind AND entity_id = r->>'id';
+  RETURN v;
+END; $$;
+
+CREATE FUNCTION pg_temp.item(id text, name text, at timestamptz, qty bigint DEFAULT 400000)
+RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('id', id, 'base_name', name, 'batch_no', 1, 'name', name,
+    'unit', 'carton', 'selling_price_minor_units', 100000, 'quantity_milliunits', qty,
+    'came_at', at, 'created_by', 'owner', 'created_at', at, 'updated_at', at);
+$$;
+CREATE FUNCTION pg_temp.buyer(id text, name text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('id', id, 'name', name, 'phone', null, 'created_by', 'seller',
+    'created_at', now(), 'updated_at', now());
+$$;
+CREATE FUNCTION pg_temp.sale(id text, item text, buyer text, qty bigint, at timestamptz)
+RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('id', id, 'sale_no', 1, 'item_id', item, 'customer_id', buyer,
+    'quantity_milliunits', qty, 'unit_price_minor_units', 100000, 'released_at', null,
+    'given_at', null, 'cancelled_at', null, 'archived_at', null, 'created_by', 'seller',
+    'created_at', at, 'updated_at', at);
+$$;
+
+-- 1. The client's example through the web actions.
+DO $$
+DECLARE
+  t uuid := gen_random_uuid();
+  b jsonb;
+  v_cost bigint;
+BEGIN
+  PERFORM pg_temp.shop(t);
+  PERFORM pg_temp.eq('add', pg_temp.web(t, 'owner', 'save_salesman_item',
+    '{"id":"sosi","name":"Sosi","unit":"carton","quantity_milliunits":400000,"price_minor_units":100000,"bought_price_minor_units":90000}'), 'sosi');
+  PERFORM pg_temp.eq('sell', pg_temp.web(t, 'seller', 'create_salesman_sale',
+    '{"id":"s1","item_id":"sosi","customer_name":"Omer","quantity_milliunits":50000,"price_minor_units":100000}'), 's1');
+  PERFORM pg_temp.eq('sell again is one sale', pg_temp.web(t, 'seller', 'create_salesman_sale',
+    '{"id":"s1","item_id":"sosi","customer_name":"Omer","quantity_milliunits":50000,"price_minor_units":100000}'), 's1');
+  PERFORM pg_temp.eq('left', public.pos_salesman_left(t, 'sosi', NULL), 350000::bigint);
+  PERFORM pg_temp.eq('nothing to give', jsonb_array_length(public.pos_salesman_to_give(t, 'store')->'sales'), 0);
+  PERFORM pg_temp.eq('seller cannot release', pg_temp.web(t, 'seller', 'release_salesman_sale', '{"id":"s1"}'),
+    'Only the owner can do this.');
+  PERFORM pg_temp.eq('release', pg_temp.web(t, 'owner', 'release_salesman_sale', '{"id":"s1"}'), 's1');
+  PERFORM pg_temp.eq('one to give', jsonb_array_length(public.pos_salesman_to_give(t, 'store')->'sales'), 1);
+  PERFORM pg_temp.eq('cancel', pg_temp.web(t, 'owner', 'cancel_salesman_sale', '{"id":"s1"}'), 's1');
+  PERFORM pg_temp.eq('back', public.pos_salesman_left(t, 'sosi', NULL), 400000::bigint);
+  PERFORM pg_temp.eq('gone from the store', jsonb_array_length(public.pos_salesman_to_give(t, 'store')->'sales'), 0);
+
+  PERFORM pg_temp.web(t, 'seller', 'create_salesman_sale',
+    '{"id":"s2","item_id":"sosi","customer_name":" omer ","quantity_milliunits":50000,"price_minor_units":100000}');
+  PERFORM pg_temp.eq('not released', pg_temp.web(t, 'store', 'give_salesman_sale', '{"id":"s2"}'), 'This sale is not released.');
+  PERFORM pg_temp.web(t, 'owner', 'release_salesman_sale', '{"id":"s2"}');
+  PERFORM pg_temp.eq('give', pg_temp.web(t, 'store', 'give_salesman_sale', '{"id":"s2"}'), 's2');
+  PERFORM pg_temp.eq('cancel after give', pg_temp.web(t, 'owner', 'cancel_salesman_sale', '{"id":"s2"}'), 'The goods are already given.');
+  PERFORM pg_temp.eq('pay', pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s2","payment_id":"p1","cash_minor_units":2000000}'), 's2');
+  PERFORM pg_temp.eq('pay again is one payment', pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s2","payment_id":"p1","cash_minor_units":2000000}'), 's2');
+  PERFORM pg_temp.eq('archive unpaid', pg_temp.web(t, 'owner', 'archive_salesman_sale', '{"id":"s2"}'), 'This sale is not fully paid.');
+  PERFORM pg_temp.eq('too much', pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s2","payment_id":"p2","bank_minor_units":3000001}'), 'Only 30,000 Br is not paid.');
+  PERFORM pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s2","payment_id":"p3","bank_minor_units":3000000}');
+  PERFORM pg_temp.eq('archive', pg_temp.web(t, 'owner', 'archive_salesman_sale', '{"id":"s2"}'), 's2');
+
+  PERFORM pg_temp.web(t, 'owner', 'save_salesman_item',
+    '{"id":"sosi2","name":"sosi","unit":"carton","quantity_milliunits":400000,"price_minor_units":105000,"bought_price_minor_units":92000}');
+  PERFORM pg_temp.web(t, 'owner', 'adjust_salesman_item', '{"id":"a1","item_id":"sosi2","quantity_milliunits":-20000,"reason":"megazen"}');
+  PERFORM pg_temp.eq('left 380', public.pos_salesman_left(t, 'sosi2', NULL), 380000::bigint);
+  PERFORM pg_temp.web(t, 'seller', 'create_salesman_sale',
+    '{"id":"s3","item_id":"sosi2","customer_name":"Omer","quantity_milliunits":20000,"price_minor_units":105000}');
+  PERFORM pg_temp.web(t, 'owner', 'pay_salesman_sale', '{"id":"s3","payment_id":"p4","cash_minor_units":1100000}');
+  PERFORM pg_temp.eq('total below paid', pg_temp.web(t, 'owner', 'edit_salesman_sale',
+    '{"id":"s3","customer_name":"Omer","quantity_milliunits":10000,"price_minor_units":105000}'),
+    '11,000 Br is already paid. The total cannot be less.');
+  PERFORM pg_temp.eq('more than left', pg_temp.web(t, 'owner', 'edit_salesman_sale',
+    '{"id":"s3","customer_name":"Omer","quantity_milliunits":381000,"price_minor_units":105000}'),
+    'Only 380 carton left.');
+
+  b := public.pos_salesman_book(t, 'owner');
+  PERFORM pg_temp.eq('one buyer', jsonb_array_length(b->'customers'), 1);
+  PERFORM pg_temp.eq('names', (SELECT string_agg(i->>'name', ',' ORDER BY i->>'id') FROM jsonb_array_elements(b->'items') i), 'Sosi,Sosi 2');
+  PERFORM pg_temp.eq('numbers', (SELECT string_agg(s->>'sale_no', ',' ORDER BY s->>'id') FROM jsonb_array_elements(b->'sales') s), '1,2,3');
+  PERFORM pg_temp.eq('buyer id', b->'sales'->0->>'customer_id', b->'customers'->0->>'id');
+  PERFORM pg_temp.eq('costs', jsonb_array_length(b->'costs'), 2);
+  PERFORM pg_temp.eq('profit', (SELECT SUM(public.pos_salesman_amount((s->>'quantity_milliunits')::bigint, (s->>'unit_price_minor_units')::bigint)
+      - public.pos_salesman_amount((s->>'quantity_milliunits')::bigint, k.bought_price_minor_units))::bigint
+    FROM jsonb_array_elements(b->'sales') s JOIN public.salesman_item_costs k ON k.customer_id = t AND k.id = s->>'item_id'
+    WHERE s->>'cancelled_at' IS NULL), 760000::bigint);
+  -- The seller's answer has no trace of a bought price.
+  b := public.pos_salesman_book(t, 'seller');
+  PERFORM pg_temp.eq('seller sees no cost', b ? 'costs' OR b::text ~* 'bought|cost|90000|92000', false);
+  PERFORM pg_temp.eq('log has no cost', EXISTS (SELECT 1 FROM public.pos_audit_logs
+    WHERE customer_id = t AND details ~ '900 Br|920 Br'), false);
+  PERFORM pg_temp.eq('log', (SELECT count(*) FROM public.pos_audit_logs
+    WHERE customer_id = t AND action = 'SALESMAN_SALE_ADDED'
+      AND details = 'Added S-00003 for Omer: 20 carton of Sosi 2, total 21,000 Br.'), 1::bigint);
+  -- Nothing outside Salesman was touched.
+  PERFORM pg_temp.eq('no sale', (SELECT count(*) FROM public.sales WHERE customer_id = t), 0::bigint);
+  PERFORM pg_temp.eq('no stock', (SELECT count(*) FROM public.stock_movements WHERE customer_id = t), 0::bigint);
+  PERFORM pg_temp.eq('no cash', (SELECT count(*) FROM public.cash_movements WHERE customer_id = t), 0::bigint);
+END; $$;
+
+-- 2. Two devices, and two shops with the same ids.
+DO $$
+DECLARE
+  t uuid := gen_random_uuid();
+  o uuid := gen_random_uuid();
+  t0 timestamptz := now() - interval '1 hour';
+  s jsonb;
+  v record;
+BEGIN
+  PERFORM pg_temp.shop(t);
+  PERFORM pg_temp.shop(o);
+  -- Children first: they wait for their parents.
+  PERFORM pg_temp.eq('cost waits', pg_temp.push(t, 'A', 'owner', 'salesman_item_cost',
+    jsonb_build_object('id', 'i1', 'bought_price_minor_units', 90000, 'updated_by', 'owner', 'updated_at', t0)),
+    'PENDING DEFERRED: the Salesman item has not landed yet.');
+  PERFORM pg_temp.eq('sale waits', pg_temp.push(t, 'A', 'seller', 'salesman_sale',
+    pg_temp.sale('s1', 'i1', 'c1', 50000, t0)), 'PENDING DEFERRED: the item or the customer has not landed yet.');
+  PERFORM pg_temp.eq('buyer', pg_temp.push(t, 'A', 'seller', 'salesman_customer', pg_temp.buyer('c1', 'Omer')), 'APPLIED');
+  PERFORM pg_temp.eq('item', pg_temp.push(t, 'A', 'owner', 'salesman_item', pg_temp.item('i1', 'Sosi', t0)), 'APPLIED');
+  PERFORM pg_temp.eq('nothing waits', (SELECT count(*) FROM public.sync_mirror WHERE customer_id = t AND apply_status <> 'APPLIED'), 0::bigint);
+  PERFORM pg_temp.eq('item by seller', pg_temp.push(t, 'A', 'seller', 'salesman_item', pg_temp.item('i9', 'X', t0)),
+    'REJECTED Only the owner can do this.');
+  PERFORM pg_temp.eq('sale by other', pg_temp.push(t, 'A', 'other', 'salesman_sale', pg_temp.sale('s9', 'i1', 'c1', 1000, t0))
+    LIKE 'REJECTED Not authorized%', true);
+
+  -- Device B named its load Sosi as well, offline.
+  PERFORM pg_temp.push(t, 'B', 'owner', 'salesman_item', pg_temp.item('i2', 'sosi', t0));
+  PERFORM pg_temp.eq('second load', (SELECT name || batch_no FROM public.salesman_items WHERE customer_id = t AND id = 'i2'), 'Sosi 22');
+  -- B changes the price before it learned the new name: the name stays.
+  PERFORM pg_temp.push(t, 'B', 'owner', 'salesman_item',
+    pg_temp.item('i2', 'sosi', t0 + interval '1 minute') || '{"selling_price_minor_units":105000}');
+  PERFORM pg_temp.eq('price, name', (SELECT name || selling_price_minor_units FROM public.salesman_items WHERE customer_id = t AND id = 'i2'), 'Sosi 2105000');
+  -- An older copy changes nothing.
+  PERFORM pg_temp.push(t, 'A', 'owner', 'salesman_item', pg_temp.item('i2', 'Old', t0));
+  PERFORM pg_temp.eq('older copy', (SELECT name || selling_price_minor_units FROM public.salesman_items WHERE customer_id = t AND id = 'i2'), 'Sosi 2105000');
+
+  -- Both devices sold more than there is while offline. Both sales are real.
+  PERFORM pg_temp.eq('oversold', pg_temp.push(t, 'B', 'seller', 'salesman_sale', pg_temp.sale('s2', 'i1', 'c1', 390000, t0)), 'APPLIED');
+  PERFORM pg_temp.eq('own number', (SELECT sale_no FROM public.salesman_sales WHERE customer_id = t AND id = 's2'), 2::bigint);
+  PERFORM pg_temp.eq('left below zero', public.pos_salesman_left(t, 'i1', NULL), -40000::bigint);
+
+  -- A seller's row cannot release, price or cancel an existing sale.
+  s := pg_temp.sale('s1', 'i1', 'c1', 1000, now()) || jsonb_build_object('released_at', now(), 'cancelled_at', now());
+  PERFORM pg_temp.push(t, 'A', 'seller', 'salesman_sale', s);
+  SELECT * INTO v FROM public.salesman_sales WHERE customer_id = t AND id = 's1';
+  PERFORM pg_temp.eq('seller changes nothing', v.quantity_milliunits = 50000 AND v.released_at IS NULL AND v.cancelled_at IS NULL, true);
+
+  -- Owner releases on A, storekeeper gives on B, owner cancels on A offline.
+  s := pg_temp.sale('s1', 'i1', 'c1', 50000, t0) || jsonb_build_object('released_at', now(), 'updated_at', now());
+  PERFORM pg_temp.eq('release', pg_temp.push(t, 'A', 'owner', 'salesman_sale', s), 'APPLIED');
+  PERFORM pg_temp.eq('give', pg_temp.push(t, 'B', 'store', 'salesman_sale',
+    s || jsonb_build_object('given_at', now(), 'updated_at', now() + interval '1 second', 'quantity_milliunits', 1)), 'APPLIED');
+  PERFORM pg_temp.eq('late cancel', pg_temp.push(t, 'A', 'owner', 'salesman_sale',
+    s || jsonb_build_object('cancelled_at', now(), 'updated_at', now() + interval '2 seconds')), 'REJECTED The goods are already given.');
+  SELECT * INTO v FROM public.salesman_sales WHERE customer_id = t AND id = 's1';
+  PERFORM pg_temp.eq('given stays, quantity stays', v.given_at IS NOT NULL AND v.cancelled_at IS NULL AND v.quantity_milliunits = 50000, true);
+  PERFORM pg_temp.eq('the device will take it back', v.updated_at, now() + interval '2 seconds');
+  PERFORM pg_temp.eq('given by', v.given_by, 'store');
+  -- A device that did not know "given" cannot take it back.
+  PERFORM pg_temp.push(t, 'A', 'owner', 'salesman_sale', s || jsonb_build_object('updated_at', now() + interval '3 seconds', 'quantity_milliunits', 60000));
+  SELECT * INTO v FROM public.salesman_sales WHERE customer_id = t AND id = 's1';
+  PERFORM pg_temp.eq('no way back', v.given_at IS NOT NULL AND v.quantity_milliunits = 50000, true);
+
+  -- The other way round: cancelled first, given later.
+  s := pg_temp.sale('s2', 'i1', 'c1', 390000, t0) || jsonb_build_object('released_at', now(), 'updated_at', now());
+  PERFORM pg_temp.push(t, 'A', 'owner', 'salesman_sale', s || jsonb_build_object('cancelled_at', now()));
+  PERFORM pg_temp.eq('late give', pg_temp.push(t, 'B', 'store', 'salesman_sale',
+    s || jsonb_build_object('given_at', now(), 'updated_at', now() + interval '1 second')), 'REJECTED This sale is cancelled.');
+  PERFORM pg_temp.eq('goods are back', public.pos_salesman_left(t, 'i1', NULL), 350000::bigint);
+
+  -- A sale made and finished offline by the owner arrives in one row.
+  PERFORM pg_temp.eq('all steps at once', pg_temp.push(t, 'A', 'owner', 'salesman_sale', pg_temp.sale('s3', 'i2', 'c1', 1000, t0)
+    || jsonb_build_object('released_at', now(), 'given_at', now(), 'archived_at', now(), 'updated_at', now())), 'APPLIED');
+  SELECT * INTO v FROM public.salesman_sales WHERE customer_id = t AND id = 's3';
+  PERFORM pg_temp.eq('steps', v.released_at IS NOT NULL AND v.given_at IS NOT NULL AND v.archived_at IS NOT NULL AND v.created_by = 'seller', true);
+
+  -- Payments: replay is one payment, a seller cannot pay.
+  s := jsonb_build_object('id', 'p1', 'sale_id', 's1', 'method', 'CASH', 'amount_minor_units', 500, 'created_by', 'owner', 'created_at', now());
+  PERFORM pg_temp.eq('pay', pg_temp.push(t, 'A', 'owner', 'salesman_payment', s), 'APPLIED');
+  PERFORM pg_temp.push(t, 'A', 'owner', 'salesman_payment', s);
+  PERFORM pg_temp.eq('one payment', (SELECT count(*) FROM public.salesman_payments WHERE customer_id = t), 1::bigint);
+  PERFORM pg_temp.eq('seller pays', pg_temp.push(t, 'A', 'seller', 'salesman_payment', s || '{"id":"p2"}'), 'REJECTED Only the owner can do this.');
+  PERFORM pg_temp.eq('training stays home', pg_temp.push(t, 'A', 'training', 'salesman_sale', pg_temp.sale('s8', 'i1', 'c1', 1000, t0))
+    LIKE 'APPLIED Training%', true);
+  PERFORM pg_temp.eq('no training sale', (SELECT count(*) FROM public.salesman_sales WHERE customer_id = t AND id = 's8'), 0::bigint);
+
+  -- The other shop has the same ids and sees nothing of this one.
+  PERFORM pg_temp.eq('other shop is empty', public.pos_salesman_book(o, 'owner'),
+    '{"items":[],"customers":[],"sales":[],"payments":[],"adjustments":[],"costs":[]}'::jsonb);
+  PERFORM pg_temp.eq('other shop cannot pay', pg_temp.web(o, 'owner', 'pay_salesman_sale', '{"id":"s1","payment_id":"x","cash_minor_units":1}'),
+    'That sale could not be found.');
+  PERFORM pg_temp.push(o, 'A', 'owner', 'salesman_item', pg_temp.item('i1', 'Sosi', t0));
+  PERFORM pg_temp.push(o, 'A', 'seller', 'salesman_customer', pg_temp.buyer('c1', 'Ali'));
+  PERFORM pg_temp.push(o, 'A', 'seller', 'salesman_sale', pg_temp.sale('s1', 'i1', 'c1', 1000, t0));
+  PERFORM pg_temp.eq('numbers per shop', (SELECT sale_no FROM public.salesman_sales WHERE customer_id = o AND id = 's1'), 1::bigint);
+  PERFORM pg_temp.eq('first shop unchanged', (SELECT quantity_milliunits FROM public.salesman_sales WHERE customer_id = t AND id = 's1'), 50000::bigint);
+END; $$;
+
+-- 3. Nobody but the server reaches the tables or the functions.
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT c.oid, c.relname, c.relrowsecurity FROM pg_class c
+    WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname LIKE 'salesman\_%' LOOP
+    IF NOT r.relrowsecurity OR has_table_privilege('anon', r.oid, 'SELECT')
+       OR has_table_privilege('authenticated', r.oid, 'SELECT') THEN
+      RAISE EXCEPTION '% is open', r.relname;
+    END IF;
+  END LOOP;
+  FOR r IN SELECT p.oid, p.proname FROM pg_proc p
+    WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE '%salesman%' LOOP
+    IF has_function_privilege('anon', r.oid, 'EXECUTE')
+       OR has_function_privilege('authenticated', r.oid, 'EXECUTE') THEN
+      RAISE EXCEPTION '% is open', r.proname;
+    END IF;
+  END LOOP;
+END; $$;
+
+-- The same press twice (pos-api request_key): one run, one answer.
+DO $$
+DECLARE
+  t uuid := gen_random_uuid();
+  got text;
+BEGIN
+  INSERT INTO public.customers (id, name) VALUES (t, 'Pressed twice');
+  got := concat_ws(' | ',
+    COALESCE(public.pos_request_claim(t, 'u', 'k')::text, 'go'),
+    COALESCE(public.pos_request_claim(t, 'u', 'k')::text, 'go'));
+  PERFORM public.pos_request_done(t, 'k', '{"ok": true}');
+  got := concat_ws(' | ', got, public.pos_request_claim(t, 'u', 'k')::text,
+    COALESCE(public.pos_request_claim(t, 'u', 'refused')::text, 'go'));
+  PERFORM public.pos_request_done(t, 'refused', NULL);
+  got := concat_ws(' | ', got, COALESCE(public.pos_request_claim(t, 'u', 'refused')::text, 'go'));
+  IF got <> 'go | {"busy": true} | {"ok": true} | go | go' THEN
+    RAISE EXCEPTION 'pressed twice: %', got;
+  END IF;
+  IF has_table_privilege('anon', 'public.api_requests', 'SELECT')
+     OR has_function_privilege('authenticated', 'public.pos_request_claim(uuid, text, text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'api_requests is open';
+  END IF;
+END; $$;
+
+-- 4. pos_sync_changed: the tables with rows past a device's cursors.
+DO $$
+DECLARE
+  t uuid := gen_random_uuid();
+  got text[];
+BEGIN
+  INSERT INTO public.customers (id, name) VALUES (t, 'Sync test');
+  INSERT INTO public.faktur_cities (customer_id, id, name, created_by, created_at, updated_at)
+    VALUES (t, 'b', 'Adama', 'o', now(), now());
+  SELECT array_agg(x) INTO got FROM unnest(ARRAY[
+    public.pos_sync_changed(t, '[{"table":"c","from":"faktur_cities"},{"table":"s","from":"sales"}]') = '{c}',
+    public.pos_sync_changed(gen_random_uuid(), '[{"table":"c","from":"faktur_cities"}]') = '{}',
+    public.pos_sync_changed(t, jsonb_build_array(jsonb_build_object('table', 'c', 'from', 'faktur_cities',
+      'at', (SELECT received_at FROM public.faktur_cities WHERE customer_id = t), 'keys', '["id"]'::jsonb, 'values', '["a"]'::jsonb))) = '{c}',
+    public.pos_sync_changed(t, jsonb_build_array(jsonb_build_object('table', 'c', 'from', 'faktur_cities',
+      'at', (SELECT received_at FROM public.faktur_cities WHERE customer_id = t), 'keys', '["id"]'::jsonb, 'values', '["b"]'::jsonb))) = '{}',
+    public.pos_sync_changed(t, jsonb_build_array(jsonb_build_object('table', 'c', 'from', 'faktur_cities',
+      'at', (SELECT received_at FROM public.faktur_cities WHERE customer_id = t)))) = '{c}',
+    public.pos_sync_changed(t, '[{"table":"m","from":"stock_movements","seq":"0"},{"table":"i","from":"product_images","at":"2026-01-01T00:00:00Z","keys":["product_id","image_id"],"values":["x'') OR true --","y"]}]') = '{}'
+  ]) x;
+  IF got <> '{true,true,true,true,true,true}' THEN RAISE EXCEPTION 'pos_sync_changed %', got; END IF;
+  IF has_function_privilege('anon', 'public.pos_sync_changed(uuid, jsonb)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.pos_sync_changed(uuid, jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'pos_sync_changed is open';
+  END IF;
+END; $$;
+
+-- 5. Editing a sale keeps what its goods cost, also beside one of unknown cost.
+DO $$
+DECLARE
+  t uuid := gen_random_uuid();
+  lines jsonb := jsonb_build_array(
+    jsonb_build_object('id', 'k-li-1', 'product_id', 'k-a', 'stock_store_id', 'k-store',
+      'product_name_snapshot', 'A', 'unit_price_snapshot_minor_units', 1000, 'quantity_text', '2',
+      'billing_quantity_milliunits', 2000, 'unit_factor_milliunits', 1000, 'line_total_minor_units', 2000),
+    jsonb_build_object('id', 'k-li-2', 'product_id', 'k-b', 'stock_store_id', 'k-store',
+      'product_name_snapshot', 'B', 'unit_price_snapshot_minor_units', 1000, 'quantity_text', '1',
+      'billing_quantity_milliunits', 1000, 'unit_factor_milliunits', 1000, 'line_total_minor_units', 1000));
+BEGIN
+  INSERT INTO public.customers (id, name) VALUES (t, 'Costs');
+  INSERT INTO public.pos_users (id, customer_id, username, role, pw_salt, pw_hash, active, permissions)
+    VALUES ('k-owner', t, 'kowner', 'OWNER', '', '', true, '[]');
+  INSERT INTO public.shifts (id, customer_id, cashier_id, status, opening_cash_minor_units, device_id, opened_at)
+    VALUES ('k-shift', t, 'k-owner', 'OPEN', 0, 'k-device', now());
+  INSERT INTO public.stores (id, customer_id, name, pos_direct_deduction, created_at, updated_at)
+    VALUES ('k-store', t, 'Store', true, now(), now());
+  INSERT INTO public.pos_products (id, customer_id, name, code, unit, selling_price_minor_units, is_active, avg_cost_mm, created_at, updated_at)
+    VALUES ('k-a', t, 'A', 'KA', 'Carton', 1000, 1, 500000, now(), now()),
+           ('k-b', t, 'B', 'KB', 'Carton', 1000, 1, NULL, now(), now());
+  INSERT INTO public.store_inventory (id, customer_id, store_id, product_id, on_hand_milliunits, reorder_milliunits, created_at, updated_at)
+    VALUES ('k-s1', t, 'k-store', 'k-a', 100000, 0, now(), now()),
+           ('k-s2', t, 'k-store', 'k-b', 100000, 0, now(), now());
+  PERFORM public.pos_create_sale(t, 'k-owner', 'k-device', 'k-shift', 'K-1', lines, 'CASH', 0::bigint, 3000::bigint,
+    'X', 'k-sale', '[{"id":"k-p","method":"CASH","amount_minor_units":3000}]'::jsonb, NULL, false, NULL);
+  IF (SELECT unit_cost_mm FROM public.sale_items WHERE customer_id = t AND id = 'k-li-1') IS DISTINCT FROM 500000 THEN
+    RAISE EXCEPTION 'the sale has no cost to lose';
+  END IF;
+  PERFORM public.pos_sale_edit_apply_core(t, 'k-owner', jsonb_build_object('sale_id', 'k-sale',
+    'revision_id', 'k-r1', 'revision_no', 1, 'payments', '[{"method":"CASH","amount_minor_units":3000}]'::jsonb,
+    'lines', lines));
+  IF (SELECT unit_cost_mm FROM public.sale_items WHERE customer_id = t AND id = 'k-li-1') IS DISTINCT FROM 500000 THEN
+    RAISE EXCEPTION 'the edit lost the cost of the other goods';
+  END IF;
+END; $$;
+ROLLBACK;

@@ -1,4 +1,4 @@
-// Wholesale POS — Sync Gateway Edge Function (Phase 18)
+// Wholesale POS — Sync Gateway Edge Function
 //
 // The multi-tenant replacement for shipping a Supabase secret key inside a
 // build. Clients present their SIGNED LICENSE (issued by the licensing
@@ -104,7 +104,7 @@ const PUBLIC_KEY_HEX = requireEnv("SYNC_LICENSE_PUBLIC_KEY", 64);
 // main module, so the export changes nothing in production.
 export const PULL_TABLES: Record<
   string,
-  { from: string; select: string; keys?: string[] }
+  { from: string; select: string; keys?: string[]; ownerOnly?: boolean }
 > = {
   users: {
     from: "pos_users",
@@ -119,7 +119,7 @@ export const PULL_TABLES: Record<
   products: {
     from: "pos_products",
     select:
-      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, bought_price_minor_units, workers_price_minor_units, avg_cost_mm, is_active, created_at, updated_at, received_at",
+      "id, name, code, category, unit, pack_units_json, selling_price_minor_units, discount_price_minor_units, bought_price_minor_units, workers_price_minor_units, avg_cost_mm, is_active, created_at, updated_at, received_at",
   },
   // Inventory foundation: stores and per-store stock. Both are mutable
   // master data, read straight through like the picklist tables.
@@ -144,18 +144,22 @@ export const PULL_TABLES: Record<
   // Mixed-payment tenders (cash/bank collected, loan outstanding). Children
   // of the sale aggregate; pushed inside the sale payload, pulled as rows.
   sale_payments: { from: "sale_payments", select: "*" },
-  // F1 collect-later ledger: append-only PICKUP/CANCEL rows against a sale
+  // Collect-later ledger: append-only PICKUP/CANCEL rows against a sale
   // line. CANCEL rows carry the refund that actually left (cash/bank) or the
   // debt credit (loan); they are never updated or deleted.
   sale_pickups: { from: "sale_pickups", select: "*" },
-  // F2 bulk orders: the mutable order header, its lines (children of the
+  // Bulk orders: the mutable order header, its lines (children of the
   // order aggregate, pulled so consumers see the same shape), and the
   // append-only take/payment ledgers.
-  bulk_orders: { from: "bulk_orders", select: "*" },
+  bulk_orders: {
+    from: "bulk_orders",
+    select:
+      "customer_id, id, pos_customer_id, order_no, store_id, status, note, created_by, created_at, updated_at, checked_at, checked_by, released_at, released_by, cancelled_at, cancelled_by, received_at, paid_step_at, paid_step_by, front_balance_minor_units, discount_on, archived_at, archived_by, rest_moved_at, rest_moved_by",
+  },
   bulk_order_lines: { from: "bulk_order_lines", select: "*" },
   bulk_order_takes: { from: "bulk_order_takes", select: "*" },
   bulk_order_payments: { from: "bulk_order_payments", select: "*" },
-  // F3 shop print header: one mutable row per tenant.
+  // Shop print header: one mutable row per tenant.
   shop_profile: { from: "shop_profile", select: "*" },
   // Applied movements are the authoritative cross-device stock feed. Rejected
   // deductions stay in the owner conflict queue and never move a balance.
@@ -207,19 +211,34 @@ export const PULL_TABLES: Record<
   // append-only repayment ledger.
   pos_customers: { from: "pos_customers", select: "*" },
   credit_repayments: { from: "credit_repayments", select: "*" },
-  // Round 3 sale-edit ledger: the immutable revisions and the signed
+  // sale-edit ledger: the immutable revisions and the signed
   // payment deltas, so every till keeps the old sale version viewable.
   sale_revisions: { from: "sale_revisions", select: "*" },
   sale_payment_changes: { from: "sale_payment_changes", select: "*" },
-  // Round 4 G1/H1: purchase-edit revisions and the workers' pay ledger pull
+  // Purchase-edit revisions and the workers' pay ledger pull
   // as plain rows, same shape as sale_revisions / credit_repayments.
   purchase_revisions: { from: "purchase_revisions", select: "*" },
   workers_pay_entries: { from: "workers_pay_entries", select: "*" },
-  // Round 4 I1: the owner's bulk-order customer list and fixed prices pull
+  // The owner's bulk-order customer list and fixed prices pull
   // as plain rows like pos_customers.
   bulk_customers: { from: "bulk_customers", select: "*" },
+  // The app stopped asking for it in Dec 2026. A device that is updated later
+  // still does, and one refused table ends its whole pull: never remove a
+  // table from this list.
   bulk_customer_prices: { from: "bulk_customer_prices", select: "*" },
   faktur_cities: { from: "faktur_cities", select: "*" },
+  // Salesman. The bought price is the owner's secret: a licence alone never
+  // gets it, only a device where an owner is signed in (see pull).
+  salesman_item_costs: {
+    from: "salesman_item_costs",
+    select: "id, bought_price_minor_units, updated_by, updated_at, received_at",
+    ownerOnly: true,
+  },
+  salesman_items: { from: "salesman_items", select: "*" },
+  salesman_customers: { from: "salesman_customers", select: "*" },
+  salesman_sales: { from: "salesman_sales", select: "*" },
+  salesman_payments: { from: "salesman_payments", select: "*" },
+  salesman_adjustments: { from: "salesman_adjustments", select: "*" },
 };
 const TABLES = Object.keys(PULL_TABLES);
 
@@ -231,6 +250,7 @@ const ENTITY_ALIAS: Record<string, string> = {
   sale_items: "sale",
   shifts: "shift",
   cash_movements: "cash_movement",
+  cash_void: "cash_void",
   void_requests: "void_request",
   sale: "sale",
   sale_edit: "sale_edit",
@@ -238,12 +258,12 @@ const ENTITY_ALIAS: Record<string, string> = {
   sale_payment_changes: "sale_edit",
   purchase_edit: "purchase_edit",
   purchase_revisions: "purchase_edit",
+  purchase_void_request: "purchase_void_request",
   workers_pay_entry: "workers_pay_entry",
   workers_pay_entries: "workers_pay_entry",
   bulk_customers: "bulk_customer",
   bulk_customer: "bulk_customer",
   bulkCustomer: "bulk_customer",
-  bulk_customer_prices: "bulk_customer_price",
   bulk_customer_price: "bulk_customer_price",
   bulkCustomerPrices: "bulk_customer_price",
   faktur_cities: "faktur_city",
@@ -307,6 +327,12 @@ const ENTITY_ALIAS: Record<string, string> = {
   bulkOrderPayments: "bulk_order_payment",
   shop_profile: "shop_profile",
   shopProfile: "shop_profile",
+  salesman_item: "salesman_item",
+  salesman_item_cost: "salesman_item_cost",
+  salesman_customer: "salesman_customer",
+  salesman_sale: "salesman_sale",
+  salesman_payment: "salesman_payment",
+  salesman_adjustment: "salesman_adjustment",
 };
 
 // Master data, i.e. everything a shop EDITS after creating. A ledger row is
@@ -317,6 +343,8 @@ const ENTITY_ALIAS: Record<string, string> = {
 // older version forever. Two surfaces editing one account/saved name resolve in
 // `pos_sync_apply` on `updated_at`, not on who staged last.
 const MUTABLE_ENTITIES = new Set([
+  // Asked for, then decided.
+  "cash_void",
   "user",
   "product",
   // A picklist's status and its items' taken quantities change as workers tick
@@ -347,22 +375,27 @@ const MUTABLE_ENTITIES = new Set([
   // Category names and the archive flag are edited after creation, so a
   // later rename/archive must replace the earlier mirror copy, not freeze.
   "product_category",
-  // CR-03: a customer is renamed, re-phoned and soft-deleted after creation.
+  // A customer is renamed, re-phoned and soft-deleted after creation.
   // Staging it as an immutable row made the second push look like a duplicate:
   // the device was told APPLIED and dropped its outbox row while the cloud kept
   // the older copy forever.
   "pos_customer",
-  // F2: a bulk order is edited, checked, released and cancelled after
+  // A bulk order is edited, checked, released and cancelled after
   // creation, so a later payload must replace the mirror copy. Takes and
   // payments stay immutable ledger rows.
   "bulk_order",
-  // F3: the owner edits the shop header in place.
+  // The owner edits the shop header in place.
   "shop_profile",
-  // Round 4 I1: list membership and fixed prices are edited in place.
+  // List membership and fixed prices are edited in place.
   "bulk_customer",
   "bulk_customer_price",
-  // Round 5 C3: faktur cities are renamed in place.
+  // Faktur cities are renamed in place.
   "faktur_city",
+  // Salesman: loads, their bought price and the steps of a sale change after
+  // creation. Payments, corrections and customers are written once.
+  "salesman_item",
+  "salesman_item_cost",
+  "salesman_sale",
 ]);
 
 // Max outbox entries accepted in one push batch (abuse guard).
@@ -384,14 +417,16 @@ const MAX_GRANT_LENGTH = 512;
 const RATE_WINDOW_SECONDS = 60;
 const PUSH_DEVICE_LIMIT = 120;
 const PUSH_TENANT_LIMIT = 600;
-const PULL_DEVICE_LIMIT = 240;
-const PULL_TENANT_LIMIT = 1200;
+// Sized for older apps, which ask for each of some 46 tables with a request of
+// its own every few seconds; `pull_many` needs one.
+const PULL_DEVICE_LIMIT = 900;
+const PULL_TENANT_LIMIT = 9000;
 const GLOBAL_SHARDS = 8;
 const PUSH_GLOBAL_LIMIT_PER_SHARD = 2500;
-const PULL_GLOBAL_LIMIT_PER_SHARD = 5000;
+const PULL_GLOBAL_LIMIT_PER_SHARD = 20000;
 
 // ---------------------------------------------------------------------------
-// Privileged state transitions are NOT applied here (Stage 4.1 / audit H1).
+// Privileged state transitions are NOT applied here.
 // ---------------------------------------------------------------------------
 // This function previously inspected pushed payloads for `status: 'VOIDED'`
 // sales and APPROVED/REJECTED void requests and replayed them through
@@ -453,6 +488,8 @@ export async function handleSyncRequest(
         return await push(db, auth, body);
       case "pull":
         return await pull(db, auth, body);
+      case "pull_many":
+        return await pullMany(db, auth, body);
       case "recover":
         return await recover(db, auth, body);
       case "ping":
@@ -579,6 +616,82 @@ async function push(
   const staged: { entryId: string; entityId: string; entityType: string }[] =
     [];
 
+  // Applying is server-owned and idempotent: every staged entry is replayed
+  // through pos_create_sale / pos_add_cash_movement, which recompute the money
+  // and enforce the shift and receipt invariants. The third argument is the
+  // VERIFIED device fingerprint; pos_sync_apply refuses to resolve an actor
+  // for any row whose staged device does not match it.
+  async function applyStaged() {
+    if (staged.length === 0) return;
+    const { data, error } = await db.rpc("pos_sync_apply", {
+      p_customer: auth.customerId,
+      p_limit: Math.max(staged.length, 200),
+      p_device_fingerprint: auth.fingerprint,
+    });
+    if (error) {
+      // The entries are safely stored; report them retryable so the client
+      // keeps its outbox until the apply path works again. The raw
+      // database error is logged, never returned.
+      console.error(
+        "sync push apply failed:",
+        staged.map((s) => s.entryId).join(","),
+        error.message,
+      );
+      for (const s of staged) {
+        results.push({
+          entryId: s.entryId,
+          entityId: s.entityId,
+          status: "failed",
+          error: "APPLY_FAILED",
+        });
+      }
+    } else {
+      // Read back the verdict per staged entity: APPLIED, REJECTED (permanent,
+      // with the server's reason), DEFERRED (waiting for a valid actor grant —
+      // the client MUST keep the outbox row) or still PENDING (stored, will be
+      // applied on the next push).
+      const { data: rows, error: readErr } = await db.from("sync_mirror")
+        .select("entity_type, entity_id, device_id, apply_status, apply_error")
+        .eq("customer_id", auth.customerId)
+        .in("entity_id", staged.map((s) => s.entityId));
+      if (readErr) throw new Error(readErr.message);
+      const byKey: Record<string, any> = {};
+      for (const r of rows ?? []) byKey[`${r.entity_type}:${r.entity_id}`] = r;
+      for (const s of staged) {
+        const r = byKey[`${s.entityType}:${s.entityId}`];
+        const state = String(r?.apply_status ?? "PENDING");
+        const reason = String(r?.apply_error ?? "");
+        let status: string;
+        // Another device's change of the same record took its place before the
+        // answer was read: send ours again.
+        if (
+          r && r.device_id !== auth.fingerprint &&
+          MUTABLE_ENTITIES.has(s.entityType)
+        ) {
+          status = "failed";
+        } else if (state === "APPLIED") status = "applied";
+        else if (state === "REJECTED") status = "rejected";
+        else if (reason.startsWith("ACTOR_AUTH_REQUIRED")) status = "deferred";
+        else if (reason.startsWith("RETRYABLE:")) status = "retryable";
+        else if (reason.startsWith("DEFERRED:")) status = "deferred";
+        else if (reason.startsWith("INVENTORY_CONFLICT:")) status = "deferred";
+        else status = "stored";
+        if (status === "deferred") deferred++;
+        results.push({
+          entryId: s.entryId,
+          entityId: s.entityId,
+          status,
+          error: state === "REJECTED" || status === "deferred"
+            ? reason
+            : undefined,
+        });
+      }
+      // `data` is unused beyond its error; kept for parity with the RPC call.
+      void data;
+    }
+    staged.length = 0;
+  }
+
   for (const entry of entries) {
     const entryId = String(entry.entryId ?? "");
     const entityId = String(entry.entityId ?? "");
@@ -640,7 +753,7 @@ async function push(
     }
     const actorGrantHash = grant ? await sha256Hex(grant) : null;
 
-    // Per-actor grants (Request 3 acceptance): a business record can name a
+    // Per-actor grants: a business record can name a
     // creator AND a completer/deleter who are different people. The client
     // sends `actorGrants` as a map of claimed-actor-id -> raw grant token;
     // only SHA-256 digests are staged, keyed the same way, so
@@ -678,6 +791,12 @@ async function push(
     // otherwise the device would be told 'stored' for a row the cloud had already
     // applied and its edit would be silently dropped.
     const mutable = MUTABLE_ENTITIES.has(entityType);
+    // Two changes of one record in one batch: apply the first before the second
+    // takes its place. Each has its own author, and its own rights.
+    if (
+      mutable &&
+      staged.some((s) => s.entityType === entityType && s.entityId === entityId)
+    ) await applyStaged();
     const now = new Date().toISOString();
     const staging: Record<string, unknown> = {
       customer_id: auth.customerId,
@@ -702,7 +821,7 @@ async function push(
       ignoreDuplicates: !mutable,
     });
     if (ins.error) {
-      // SEC-07: raw Postgres text stays in the server log, keyed by entry.
+      // Raw Postgres text stays in the server log, keyed by entry.
       console.error("sync push store failed:", entryId, ins.error.message);
       results.push({
         entryId,
@@ -742,72 +861,7 @@ async function push(
     staged.push({ entryId, entityId, entityType });
   }
 
-  // Applying is server-owned and idempotent: every staged entry is replayed
-  // through pos_create_sale / pos_add_cash_movement, which recompute the money
-  // and enforce the shift and receipt invariants. The third argument is the
-  // VERIFIED device fingerprint; pos_sync_apply refuses to resolve an actor
-  // for any row whose staged device does not match it.
-  if (staged.length > 0) {
-    const { data, error } = await db.rpc("pos_sync_apply", {
-      p_customer: auth.customerId,
-      p_limit: Math.max(staged.length, 200),
-      p_device_fingerprint: auth.fingerprint,
-    });
-    if (error) {
-      // The entries are safely stored; report them retryable so the client
-      // keeps its outbox until the apply path works again. SEC-07: the raw
-      // database error is logged, never returned.
-      console.error(
-        "sync push apply failed:",
-        staged.map((s) => s.entryId).join(","),
-        error.message,
-      );
-      for (const s of staged) {
-        results.push({
-          entryId: s.entryId,
-          entityId: s.entityId,
-          status: "failed",
-          error: "APPLY_FAILED",
-        });
-      }
-    } else {
-      // Read back the verdict per staged entity: APPLIED, REJECTED (permanent,
-      // with the server's reason), DEFERRED (waiting for a valid actor grant —
-      // the client MUST keep the outbox row) or still PENDING (stored, will be
-      // applied on the next push).
-      const { data: rows, error: readErr } = await db.from("sync_mirror")
-        .select("entity_type, entity_id, apply_status, apply_error")
-        .eq("customer_id", auth.customerId)
-        .in("entity_id", staged.map((s) => s.entityId));
-      if (readErr) throw new Error(readErr.message);
-      const byKey: Record<string, any> = {};
-      for (const r of rows ?? []) byKey[`${r.entity_type}:${r.entity_id}`] = r;
-      for (const s of staged) {
-        const r = byKey[`${s.entityType}:${s.entityId}`];
-        const state = String(r?.apply_status ?? "PENDING");
-        const reason = String(r?.apply_error ?? "");
-        let status: string;
-        if (state === "APPLIED") status = "applied";
-        else if (state === "REJECTED") status = "rejected";
-        else if (reason.startsWith("ACTOR_AUTH_REQUIRED")) status = "deferred";
-        else if (reason.startsWith("RETRYABLE:")) status = "retryable";
-        else if (reason.startsWith("DEFERRED:")) status = "deferred";
-        else if (reason.startsWith("INVENTORY_CONFLICT:")) status = "deferred";
-        else status = "stored";
-        if (status === "deferred") deferred++;
-        results.push({
-          entryId: s.entryId,
-          entityId: s.entityId,
-          status,
-          error: state === "REJECTED" || status === "deferred"
-            ? reason
-            : undefined,
-        });
-      }
-      // `data` is unused beyond its error; kept for parity with the RPC call.
-      void data;
-    }
-  }
+  await applyStaged();
 
   // No privileged transitions are applied from pushed payloads (see the
   // comment where terminalState used to live). A pushed VOIDED sale or a
@@ -820,6 +874,13 @@ async function push(
   // only, because the device discards every verdict on ok:false and would
   // resend the whole batch forever.
   const failed = results.filter((r) => r.status === "failed").length;
+  // Once in about 50 pushes, so every day or two: drop old sync copies.
+  if (Math.random() < 0.02) {
+    const { error } = await db.rpc("pos_tidy", {
+      p_customer: auth.customerId,
+    });
+    if (error) console.error("pos_tidy failed:", error.message);
+  }
   return json({
     ok: true,
     stored,
@@ -953,6 +1014,24 @@ async function recover(
   return json({ ok: true, results });
 }
 
+// True when the presented actor grant is live on this device and names an
+// owner of this shop. Anything else reads as "no": the page is just empty.
+async function isOwnerGrant(
+  db: any,
+  auth: { customerId: string; fingerprint: string },
+  rawGrant: unknown,
+): Promise<boolean> {
+  const grant = String(rawGrant ?? "").trim();
+  if (!grant || grant.length > MAX_GRANT_LENGTH) return false;
+  const { data, error } = await db.rpc("pos_resolve_actor_grant", {
+    p_customer: auth.customerId,
+    p_grant_hash: await sha256Hex(grant),
+    p_device_fingerprint: auth.fingerprint,
+  });
+  if (error) throw new Error(`owner grant: ${error.message}`);
+  return data?.[0]?.role === "OWNER";
+}
+
 // ---------------------------------------------------------------------------
 // Action: pull — delta feed so every device of a shop sees the same ledger.
 // Clients page ONE table at a time (a keyset cursor is only ordered within a
@@ -983,35 +1062,8 @@ async function pull(
   const cursor = body.cursor && typeof body.cursor === "object"
     ? body.cursor
     : null;
-  // The cursor is interpolated into a PostgREST `.or(...)` expression, which
-  // parses commas, parentheses and dots — every value is quoted by
-  // pgrstQuote before it touches the query string, and BOTH halves are
-  // validated against their real shapes first, so a crafted cursor cannot
-  // inject extra filter terms (or escape the tenant filter). Ids are NOT
-  // restricted to the old [A-Za-z0-9_-] shape: the server itself mints ids
-  // like 'inventory-conflict:<movement>' and 'si-sync-<uuid>-<uuid>' (81
-  // chars), so the bound is length + no control characters instead.
-  if (cursor) {
-    const cSeq = String(cursor.seq ?? "");
-    const cAt = String(cursor.received_at ?? "");
-    const sequenceCursor = cSeq !== "" && cAt === "" && cursor.id == null &&
-      cursor.k == null;
-    if (sequenceCursor) {
-      if (!/^[0-9]{1,18}$/.test(cSeq)) {
-        return json({ ok: false, error: "Invalid cursor." }, 400);
-      }
-    } else {
-      const kObj = cursor.k;
-      const kValid = kObj != null && typeof kObj === "object" &&
-        Object.values(kObj as Record<string, unknown>).every(isCursorValue);
-      if (
-        !/^[0-9T:.+\-]{10,40}Z?$/.test(cAt) ||
-        Number.isNaN(Date.parse(cAt)) ||
-        (!isCursorValue(cursor.id) && !kValid)
-      ) {
-        return json({ ok: false, error: "Invalid cursor." }, 400);
-      }
-    }
+  if (cursor && !isValidCursor(cursor)) {
+    return json({ ok: false, error: "Invalid cursor." }, 400);
   }
   // A first sync has no cursor yet. Start from the beginning of the tenant's
   // history instead of rejecting the call — the request is already
@@ -1036,8 +1088,8 @@ async function pull(
       error: `tables must name exactly one table: ${TABLES.join(", ")}`,
     }, 400);
   }
-  const wanted = [requested[0]];
-  if (!TABLES.includes(wanted[0])) {
+  const wanted = requested[0];
+  if (!TABLES.includes(wanted)) {
     return json({
       ok: false,
       error: `tables must be one of: ${TABLES.join(", ")}`,
@@ -1048,81 +1100,248 @@ async function pull(
   // hard cap (audit #12: skipped rows / no pagination).
   const pageLimit = Math.min(Math.max(Number(body.limit) || 1000, 1), 1000);
 
-  const changes: Record<string, unknown[]> = {};
-  let nextCursor: Record<string, unknown> | null = null;
-  let hasMore = false;
-  for (const t of wanted) {
-    const spec = PULL_TABLES[t];
-    const keys = spec.keys ?? ["id"];
-    let q = db.from(spec.from).select(spec.select).eq(
-      "customer_id",
-      auth.customerId,
-    );
-    if (t === "stock_movements") {
-      const cSeq = String(cursor?.seq ?? "0");
-      q = q.eq("status", "APPLIED").gt("cloud_seq", cSeq);
-    } else if (cursor) {
-      const cAt = String(cursor.received_at ?? "");
-      const kObj = cursor.k;
-      const kValues = kObj != null && typeof kObj === "object"
-        ? kObj as Record<string, unknown>
-        : null;
-      const hasKeyset = kValues != null &&
-        keys.every((key) => isCursorValue(kValues[key]));
-      if (hasKeyset) {
-        // {received_at, k:{<key>: value}} — the multi-key cursor this table
-        // itself emitted on its last page.
-        q = q.or(keysetFilter(cAt, keys, (key) => String(kValues![key])));
-      } else if (keys.length === 1 && isCursorValue(cursor[keys[0]])) {
-        // {received_at, id} — the shape single-key tables have always used.
-        q = q.or(
-          keysetFilter(cAt, keys, (key) => String(cursor[keys[0]])),
-        );
-      } else {
-        // Shape mismatch — e.g. an old {received_at,id} cursor handed to a
-        // multi-key table, or an id-less cursor. Restart at that
-        // received_at with >= semantics: pages may repeat rows, but every
-        // applier is an upsert, so duplicates converge and no row is lost.
-        q = q.gte("received_at", cAt);
-      }
-    } else {
-      q = q.gt("received_at", since);
-    }
-    const query = t === "stock_movements"
-      ? q.order("cloud_seq", { ascending: true })
-      : ["received_at", ...keys].reduce(
-        (qq: any, col: string) => qq.order(col, { ascending: true }),
-        q,
-      );
-    const { data, error } = await query.limit(pageLimit);
-    if (error) throw new Error(`pull ${t}: ${error.message}`);
-    const rows = data ?? [];
-    changes[t] = rows;
-    if (rows.length === pageLimit) hasMore = true;
-    const last = rows[rows.length - 1];
-    if (last) {
-      nextCursor = t === "stock_movements"
-        ? { seq: String(last.cloud_seq) }
-        : keys.length === 1
-        ? {
-          received_at: String(last.received_at),
-          [keys[0]]: String(last[keys[0]]),
-        }
-        : {
-          received_at: String(last.received_at),
-          k: Object.fromEntries(
-            keys.map((key) => [key, String(last[key])]),
-          ),
-        };
-    }
+  const spec = PULL_TABLES[wanted];
+  if (spec.ownerOnly && !await isOwnerGrant(db, auth, body.actorGrant)) {
+    return json({
+      ok: true,
+      changes: { [wanted]: [] },
+      server_time: new Date().toISOString(),
+      next_cursor: null,
+      has_more: false,
+    });
   }
+  const page = await pullPage(
+    db,
+    auth.customerId,
+    wanted,
+    cursor,
+    since,
+    pageLimit,
+  );
   return json({
     ok: true,
-    changes,
+    changes: { [wanted]: page.rows },
     server_time: new Date().toISOString(),
-    next_cursor: nextCursor,
-    has_more: hasMore,
+    next_cursor: page.next_cursor,
+    has_more: page.has_more,
   });
+}
+
+function isValidCursor(cursor: Record<string, any>): boolean {
+  // The cursor is interpolated into a PostgREST `.or(...)` expression, which
+  // parses commas, parentheses and dots — every value is quoted by
+  // pgrstQuote before it touches the query string, and BOTH halves are
+  // validated against their real shapes first, so a crafted cursor cannot
+  // inject extra filter terms (or escape the tenant filter). Ids are NOT
+  // restricted to the old [A-Za-z0-9_-] shape: the server itself mints ids
+  // like 'inventory-conflict:<movement>' and 'si-sync-<uuid>-<uuid>' (81
+  // chars), so the bound is length + no control characters instead.
+  const cSeq = String(cursor.seq ?? "");
+  const cAt = String(cursor.received_at ?? "");
+  const sequenceCursor = cSeq !== "" && cAt === "" && cursor.id == null &&
+    cursor.k == null;
+  if (sequenceCursor) {
+    if (!/^[0-9]{1,18}$/.test(cSeq)) {
+      return false;
+    }
+  } else {
+    const kObj = cursor.k;
+    const kValid = kObj != null && typeof kObj === "object" &&
+      Object.values(kObj as Record<string, unknown>).every(isCursorValue);
+    if (
+      !/^[0-9T:.+\-]{10,40}Z?$/.test(cAt) ||
+      Number.isNaN(Date.parse(cAt)) ||
+      (!isCursorValue(cursor.id) && !kValid)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// A row is stamped when its transaction STARTS but appears when it commits, so
+/// a slow writer can surface a row older than one already handed out. The last
+/// page therefore never moves the cursor past the newest [SETTLE]: those
+/// rows are simply sent again (every applier is idempotent) until they settle.
+export const SETTLE = { ms: 15_000 };
+
+async function pullPage(
+  db: any,
+  customerId: string,
+  t: string,
+  cursor: Record<string, any> | null,
+  since: string,
+  pageLimit: number,
+): Promise<
+  {
+    rows: any[];
+    next_cursor: Record<string, unknown> | null;
+    has_more: boolean;
+  }
+> {
+  const spec = PULL_TABLES[t];
+  const keys = spec.keys ?? ["id"];
+  let q = db.from(spec.from).select(spec.select).eq(
+    "customer_id",
+    customerId,
+  );
+  if (t === "stock_movements") {
+    const cSeq = String(cursor?.seq ?? "0");
+    q = q.eq("status", "APPLIED").gt("cloud_seq", cSeq);
+  } else if (cursor) {
+    const cAt = String(cursor.received_at ?? "");
+    const kObj = cursor.k;
+    const kValues = kObj != null && typeof kObj === "object"
+      ? kObj as Record<string, unknown>
+      : null;
+    const hasKeyset = kValues != null &&
+      keys.every((key) => isCursorValue(kValues[key]));
+    if (hasKeyset) {
+      // {received_at, k:{<key>: value}} — the multi-key cursor this table
+      // itself emitted on its last page.
+      q = q.or(keysetFilter(cAt, keys, (key) => String(kValues![key])));
+    } else if (keys.length === 1 && isCursorValue(cursor[keys[0]])) {
+      // {received_at, id} — the shape single-key tables have always used.
+      q = q.or(
+        keysetFilter(cAt, keys, (key) => String(cursor[keys[0]])),
+      );
+    } else {
+      // Shape mismatch — e.g. an old {received_at,id} cursor handed to a
+      // multi-key table, or an id-less cursor. Restart at that
+      // received_at with >= semantics: pages may repeat rows, but every
+      // applier is an upsert, so duplicates converge and no row is lost.
+      q = q.gte("received_at", cAt);
+    }
+  } else {
+    q = q.gt("received_at", since);
+  }
+  const query = t === "stock_movements"
+    ? q.order("cloud_seq", { ascending: true })
+    : ["received_at", ...keys].reduce(
+      (qq: any, col: string) => qq.order(col, { ascending: true }),
+      q,
+    );
+  const { data, error } = await query.limit(pageLimit);
+  if (error) throw new Error(`pull ${t}: ${error.message}`);
+  const rows = data ?? [];
+  const hasMore = rows.length === pageLimit;
+  if (t === "stock_movements") {
+    // cloud_seq is handed out under the tenant lock: already in commit order.
+    const last = rows[rows.length - 1];
+    return {
+      rows,
+      next_cursor: last ? { seq: String(last.cloud_seq) } : null,
+      has_more: hasMore,
+    };
+  }
+  const settled = Date.now() - SETTLE.ms;
+  const last = hasMore
+    ? rows[rows.length - 1]
+    : rows.findLast((r: any) => !(Date.parse(r.received_at) > settled));
+  return {
+    rows,
+    next_cursor: !last ? null : keys.length === 1
+      ? {
+        received_at: String(last.received_at),
+        [keys[0]]: String(last[keys[0]]),
+      }
+      : {
+        received_at: String(last.received_at),
+        k: Object.fromEntries(keys.map((key) => [key, String(last[key])])),
+      },
+    has_more: hasMore,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Action: pull_many — one request per sync round instead of one per table.
+// Body: { pages: [{ table, cursor? }, ...], limit? } in the caller's
+// dependency order. The answer holds only the tables that have rows, in that
+// order. It stops after a table with more pages (its children must wait) or
+// once the answer is large; `next` then names the first table not looked at.
+// ---------------------------------------------------------------------------
+const PULL_MANY_ROWS = 2000;
+
+async function pullMany(
+  db: any,
+  auth: { customerId: string; fingerprint: string },
+  body: any,
+): Promise<Response> {
+  const limited = await syncRateLimit(
+    db,
+    "sync:pull",
+    auth.customerId,
+    auth.fingerprint,
+    PULL_DEVICE_LIMIT,
+    PULL_TENANT_LIMIT,
+    PULL_GLOBAL_LIMIT_PER_SHARD,
+  );
+  if (!limited.allowed) return tooManyRequests(limited.retryAfter);
+
+  const pages: any[] = Array.isArray(body.pages) ? body.pages : [];
+  const names = pages.map((p) => String(p?.table ?? ""));
+  if (
+    pages.length === 0 || new Set(names).size !== names.length ||
+    !names.every((t) => TABLES.includes(t))
+  ) {
+    return json({
+      ok: false,
+      error: `pages must name each table once: ${TABLES.join(", ")}`,
+    }, 400);
+  }
+  for (const p of pages) {
+    if (p.cursor == null) continue;
+    if (typeof p.cursor !== "object" || !isValidCursor(p.cursor)) {
+      return json({ ok: false, error: "Invalid cursor." }, 400);
+    }
+  }
+  const pageLimit = Math.min(Math.max(Number(body.limit) || 1000, 1), 1000);
+
+  const owner = names.some((t) => PULL_TABLES[t].ownerOnly) &&
+    await isOwnerGrant(db, auth, body.actorGrant);
+  const asked = pages.filter((p) => owner || !PULL_TABLES[p.table].ownerOnly);
+
+  // One query finds the tables with news; on a quiet round that is all.
+  const { data, error } = await db.rpc("pos_sync_changed", {
+    p_customer: auth.customerId,
+    p_pages: asked.map((p) => {
+      const keys = PULL_TABLES[p.table].keys ?? ["id"];
+      const c = p.cursor ?? {};
+      const values = keys.map((key) => keys.length === 1 ? c[key] : c.k?.[key]);
+      return {
+        table: p.table,
+        from: PULL_TABLES[p.table].from,
+        seq: p.table === "stock_movements" ? String(c.seq ?? "0") : null,
+        at: c.received_at ?? null,
+        // A cursor of another shape restarts at its time, like pullPage does.
+        ...(values.every(isCursorValue) ? { keys, values } : {}),
+      };
+    }),
+  });
+  if (error) throw new Error(`pull_many: ${error.message}`);
+  const changed = new Set<string>(data ?? []);
+
+  const out: unknown[] = [];
+  let total = 0;
+  let next: string | null = null;
+  for (const [i, p] of asked.entries()) {
+    if (!changed.has(p.table)) continue;
+    const page = await pullPage(
+      db,
+      auth.customerId,
+      p.table,
+      p.cursor ?? null,
+      "1970-01-01T00:00:00Z",
+      pageLimit,
+    );
+    out.push({ table: p.table, ...page });
+    total += page.rows.length;
+    if (page.has_more || total >= PULL_MANY_ROWS) {
+      next = asked[i + 1]?.table ?? null;
+      break;
+    }
+  }
+  return json({ ok: true, pages: out, next });
 }
 
 // ---------------------------------------------------------------------------

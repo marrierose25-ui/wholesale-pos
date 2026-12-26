@@ -7,7 +7,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'supabase_sync_backend.dart';
 
 /// Pushes the local outbox through the `sync` Edge Function gateway
-/// (Phase 18) instead of talking to PostgREST with a secret key.
+/// instead of talking to PostgREST with a secret key.
 ///
 /// Why this exists: an APK or a buyer's desktop build can never contain a
 /// key that bypasses row-level security — anything shipped inside a
@@ -22,7 +22,7 @@ import 'supabase_sync_backend.dart';
 ///   * a device activated AFTER app start begins syncing without a restart;
 ///   * an un-activated device keeps rows queued (push throws, SyncService
 ///     swallows and retries) — nothing is ever lost or sent unauthenticated.
-class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
+class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchPullBackend {
   /// Settings key holding the signed license — must match `_licenseCodeKey`
   /// in main.dart's LicenseWrapper (the activation flow writes it there).
   static const String licenseSettingKey = 'license_code';
@@ -38,12 +38,18 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
   /// never stored in the outbox payload itself.
   final SyncGrantProvider? _grantProvider;
 
+  /// The signed-in person's grant, sent with a pull of
+  /// [ownerTables] only: those rows need an owner, not just a licence.
+  final Future<String?> Function()? _userGrantProvider;
+  static const ownerTables = {'salesman_item_costs'};
+
   final http.Client _client;
 
   SyncGatewayBackend({
     required String fnUrl,
     required this._licenseProvider,
     this._grantProvider,
+    this._userGrantProvider,
     http.Client? client,
   }) : _fnUrl = fnUrl.endsWith('/')
            ? fnUrl.substring(0, fnUrl.length - 1)
@@ -96,12 +102,16 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
     required bool isMobile,
     required Future<String?> Function() licenseProvider,
     SyncGrantProvider? grantProvider,
+    Future<String?> Function()? userGrantProvider,
+    http.Client? client,
   }) {
     if (gatewayUrl.isNotEmpty) {
       return SyncGatewayBackend(
         fnUrl: gatewayUrl,
+        client: client,
         licenseProvider: licenseProvider,
         grantProvider: grantProvider,
+        userGrantProvider: userGrantProvider,
       );
     }
     final hasSecret = secretUrl.isNotEmpty && secretKey.isNotEmpty;
@@ -302,7 +312,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
     return text.isEmpty ? 'waiting on the cloud' : text;
   }
 
-  /// Quarantine recovery (Request 3 P1): asks the gateway to re-queue each
+  /// Quarantine recovery: asks the gateway to re-queue each
   /// entry's still-REJECTED staged row and re-run it through pos_sync_apply.
   /// The payload is NOT re-sent — the server already holds it; only the
   /// entity identity is needed to find the staged row.
@@ -427,13 +437,78 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
     int limit = 1000,
     List<String>? tables,
   }) async {
+    final decoded = await _postPull({
+      'action': 'pull',
+      'limit': limit,
+      if (tables != null && tables.isNotEmpty) 'tables': tables,
+      if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
+    }, needsGrant: (tables ?? const []).any(ownerTables.contains));
+
+    final raw = decoded['changes'];
+    return SyncPullResult(
+      changes: {
+        if (raw is Map)
+          for (final MapEntry(:key, :value) in raw.entries)
+            if (value is List) '$key': _rowsOf(value),
+      },
+      nextCursor: _cursorOf(decoded['next_cursor']),
+      hasMore: decoded['has_more'] == true,
+    );
+  }
+
+  @override
+  Future<SyncBatchPullResult> pullMany(
+    Map<String, Map<String, dynamic>?> cursors, {
+    int limit = 1000,
+  }) async {
+    final decoded = await _postPull({
+      'action': 'pull_many',
+      'limit': limit,
+      'pages': [
+        for (final MapEntry(:key, :value) in cursors.entries)
+          {'table': key, 'cursor': ?value},
+      ],
+    }, needsGrant: cursors.keys.any(ownerTables.contains));
+    final pages = decoded['pages'];
+    if (pages is! List) throw Exception('Sync gateway pull: unexpected body.');
+    return SyncBatchPullResult(
+      pages: [
+        for (final page in pages.whereType<Map>())
+          (
+            '${page['table']}',
+            SyncPullResult(
+              changes: {'${page['table']}': _rowsOf(page['rows'])},
+              nextCursor: _cursorOf(page['next_cursor']),
+              hasMore: page['has_more'] == true,
+            ),
+          ),
+      ],
+      next: decoded['next'] as String?,
+    );
+  }
+
+  static List<Map<String, dynamic>> _rowsOf(Object? rows) => [
+    if (rows is List)
+      for (final row in rows)
+        if (row is Map) row.cast<String, dynamic>(),
+  ];
+
+  // The cursor is opaque: {seq}, {received_at, id} or {received_at, k:{…}}
+  // depending on the table. Hand it back untouched on the next page.
+  static Map<String, dynamic>? _cursorOf(Object? cursor) =>
+      cursor is Map ? Map<String, dynamic>.from(cursor) : null;
+
+  Future<Map> _postPull(
+    Map<String, dynamic> body, {
+    required bool needsGrant,
+  }) async {
     final license = await _licenseProvider();
     if (license == null || license.trim().isEmpty) {
       throw const SyncAuthException(
         'This device has no activation code yet, so it cannot reach the cloud.',
       );
     }
-
+    final grant = needsGrant ? await _userGrantProvider?.call() : null;
     final res = await _client
         .post(
           Uri.parse(_fnUrl),
@@ -442,11 +517,9 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
             'User-Agent': 'WholesalePOS-Sync/1.0',
           },
           body: jsonEncode({
-            'action': 'pull',
+            ...body,
+            'actorGrant': ?grant,
             'license': license.trim(),
-            'limit': limit,
-            if (tables != null && tables.isNotEmpty) 'tables': tables,
-            if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
           }),
         )
         .timeout(pullTimeout);
@@ -466,32 +539,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend {
     if (decoded['ok'] == false) {
       throw Exception('Sync gateway rejected pull: ${decoded['error']}');
     }
-
-    final changes = <String, List<Map<String, dynamic>>>{};
-    final raw = decoded['changes'];
-    if (raw is Map) {
-      raw.forEach((table, rows) {
-        if (rows is List) {
-          changes['$table'] = [
-            for (final row in rows)
-              if (row is Map) row.cast<String, dynamic>(),
-          ];
-        }
-      });
-    }
-
-    // The cursor is opaque: {seq}, {received_at, id} or {received_at, k:{…}}
-    // depending on the table. Hand it back untouched on the next page.
-    final nc = decoded['next_cursor'];
-    final Map<String, dynamic>? nextCursor = nc is Map
-        ? Map<String, dynamic>.from(nc)
-        : null;
-
-    return SyncPullResult(
-      changes: changes,
-      nextCursor: nextCursor,
-      hasMore: decoded['has_more'] == true,
-    );
+    return decoded;
   }
 
   /// The gateway's own wording for a refusal, so the operator sees

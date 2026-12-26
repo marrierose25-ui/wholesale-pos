@@ -276,7 +276,10 @@ void main() {
     expect(report.storeInventory, lessThanOrEqualTo(1));
   });
 
-  test('a tombstone cannot be undone by an old pending update', () async {
+  // The cloud sends its rows as they are now, never an old one, so whatever it
+  // sends last counts. Until Dec 25 the dates decided, and a device whose clock
+  // ran ahead stayed different from the others forever.
+  test('what the cloud sends last counts, whatever its date', () async {
     final t1 = DateTime(2026, 1, 1, 10).toIso8601String();
     final t2 = DateTime(2026, 1, 1, 11).toIso8601String();
     final t3 = DateTime(2026, 1, 1, 12).toIso8601String();
@@ -314,7 +317,7 @@ void main() {
     );
     expect(afterDelete.single['deleted_at'], isNotNull);
 
-    // An OLDER pending update (t2 < t3) must not resurrect the row.
+    // Brought back on a device whose clock is behind (t2 < t3).
     await pull(deviceB, {
       'store_inventory': [
         {
@@ -334,7 +337,8 @@ void main() {
       where: 'id = ?',
       whereArgs: [id],
     );
-    expect(finalRow.single['deleted_at'], isNotNull);
+    expect(finalRow.single['deleted_at'], isNull);
+    // Quantities follow the numbered movements, not this row.
     expect(finalRow.single['on_hand_milliunits'], 5000);
   });
 

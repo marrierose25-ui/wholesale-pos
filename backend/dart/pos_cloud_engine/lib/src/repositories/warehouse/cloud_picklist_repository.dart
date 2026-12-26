@@ -60,8 +60,9 @@ class CloudPicklistRepository implements PicklistRepository {
   @override
   Future<void> updateItemQuantities(
     String picklistId,
-    List<PicklistItem> updatedItems,
-  ) async {
+    List<PicklistItem> updatedItems, {
+    String? userId,
+  }) async {
     await _api.call('update_picklist_items', {
       'picklist_id': picklistId,
       'items': [
@@ -85,31 +86,6 @@ class CloudPicklistRepository implements PicklistRepository {
   @override
   Future<void> addCustomer(PicklistCustomer customer) async {
     await _api.call('add_customer', {'customer': customer.toMap()});
-  }
-
-  @override
-  Future<void> toggleItemTaken(
-    String picklistId,
-    String itemId,
-    bool isTaken,
-  ) async {
-    await _api.call('toggle_picklist_item', {
-      'picklist_id': picklistId,
-      'item_id': itemId,
-      'is_taken': isTaken,
-    });
-  }
-
-  @override
-  Future<void> updatePicklistItem(PicklistItem item) async {
-    await _api.call('update_picklist_item', {
-      'picklist_id': item.picklistId,
-      'item_id': item.id,
-      'product_name': item.productName,
-      'requested_qty': item.requestedQty,
-      'unit': item.unit,
-      'unit_price_minor_units': item.unitPriceMinorUnits,
-    });
   }
 
   @override

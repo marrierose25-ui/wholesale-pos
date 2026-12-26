@@ -624,7 +624,7 @@ void main() {
     );
 
     test('numberLabel pads to 4 digits and grows above 9999', () {
-      expect(customer(null).numberLabel, '—'); // Round 4: A15
+      expect(customer(null).numberLabel, '—');
       expect(customer(1).numberLabel, 'C-0001');
       expect(customer(5).numberLabel, 'C-0005');
       expect(customer(9999).numberLabel, 'C-9999');
@@ -638,7 +638,7 @@ void main() {
       expect(c.matchesNumberQuery('0005'), isTrue);
       expect(c.matchesNumberQuery('5'), isTrue);
       expect(c.matchesNumberQuery('6'), isFalse);
-      expect(customer(null).matchesNumberQuery('—'), isTrue); // Round 4: A15
+      expect(customer(null).matchesNumberQuery('—'), isTrue);
     });
   });
 

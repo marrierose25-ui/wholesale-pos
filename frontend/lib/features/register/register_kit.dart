@@ -5,16 +5,20 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 import 'package:pos_core/pos_core.dart';
+import 'package:pos_core/register.dart' show workersPayByPerson, workersPayTotal;
 
 import '../../core/feedback/feedback.dart';
 import '../../core/history/history.dart';
+import '../../core/printing/print_actions.dart';
+import '../../core/printing/print_document.dart';
+import '../../core/printing/templates/workers_pay_print.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/proof_photo.dart';
 
-/// Round 3 register pieces shared by the Register tab (C6), Register
-/// history (C7) and the movement preview (C8).
+/// register pieces shared by the Register tab, Register
+/// history and the movement preview.
 
 /// "Credit" for money in (DEPOSIT), "Debit" for money out.
 String movementKind(CashMovement m) => m.isDeposit ? 'Cash in' : 'Cash out';
@@ -67,7 +71,7 @@ class MovementAvatar extends StatelessWidget {
   }
 }
 
-/// One credit / debit card (mockup 16): reason bold, "Debit · Sara · 13:02",
+/// One credit / debit card: reason bold, "Debit · Sara · 13:02",
 /// photo thumbnail, signed amount; voided → struck + red note; pending void
 /// → amber "Void waiting" chip.
 class CashMovementCard extends StatelessWidget {
@@ -187,7 +191,7 @@ class CashMovementCard extends StatelessWidget {
   }
 }
 
-/// New credit / debit dialog (mockup 18 left). Saves through [save] with
+/// New credit / debit dialog. Saves through [save] with
 /// runAction; returns true when saved. [drawerNow] feeds the "Drawer after"
 /// line (a debit bigger than the drawer shows the line in amber).
 Future<bool> showNewMovementDialog(
@@ -450,16 +454,18 @@ Future<bool> showVoidMovementDialog(
       ),
     ),
   );
-  reason.dispose();
   return saved == true;
 }
 
-/// Credit / debit preview (C8, mockup 18 right): details grid, the photo
+/// Credit / debit preview : details grid, the photo
 /// large below (tap → zoom), ⋮ Void.
 class CashMovementPreviewScreen extends StatefulWidget {
   final CashMovement movement;
   final ShiftRepository shifts;
   final User currentUser;
+
+  /// Shows what a workers' pay cash out was for; null hides it.
+  final WorkersPayRepository? workersPay;
   final VoidCallback? onChanged;
 
   const CashMovementPreviewScreen({
@@ -467,6 +473,7 @@ class CashMovementPreviewScreen extends StatefulWidget {
     required this.movement,
     required this.shifts,
     required this.currentUser,
+    this.workersPay,
     this.onChanged,
   });
 
@@ -477,6 +484,34 @@ class CashMovementPreviewScreen extends StatefulWidget {
 
 class _CashMovementPreviewScreenState extends State<CashMovementPreviewScreen> {
   late CashMovement _m = widget.movement;
+  WorkersPayPrintModel? _paidFor;
+  String? _paidForError;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_m.purpose == 'WORKERS_PAY') _loadPaidFor();
+  }
+
+  Future<void> _loadPaidFor() async {
+    try {
+      final p = await widget.workersPay?.payment(_m.id);
+      if (p == null || !mounted) return;
+      final left = p.before + workersPayTotal(p.earned) - p.paid;
+      setState(
+        () => _paidFor = WorkersPayPrintModel.of(
+          p.earned,
+          totals: {
+            if (p.before != 0) 'Left from before': p.before,
+            'Paid': p.paid,
+            if (left != 0) 'Left after this payment': left,
+          },
+        ),
+      );
+    } catch (e) {
+      if (mounted) setState(() => _paidForError = friendlyError(e));
+    }
+  }
 
   Future<void> _void() async {
     final saved = await showVoidMovementDialog(
@@ -509,8 +544,44 @@ class _CashMovementPreviewScreenState extends State<CashMovementPreviewScreen> {
         : m.isVoidPending
         ? const StatusChipData('Void waiting', tone: StatusTone.amber)
         : const StatusChipData('Active', tone: StatusTone.green);
+    final paidFor = _paidFor;
     return HistoryPreviewScaffold(
-      title: '${movementKind(m)} · ${MoneyUtils.formatBr(m.amountMinorUnits)}',
+      below: _paidForError != null
+          ? Text(_paidForError!)
+          : paidFor == null
+          ? null
+          : KitCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'What this paid for',
+                          style: TextStyle(
+                            color: AppDesign.textStrong,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            fontFamily: AppDesign.fontBody,
+                          ),
+                        ),
+                      ),
+                      _workersPayPrint(paidFor),
+                    ],
+                  ),
+                  WorkersPayBreakdown(paidFor),
+                  const SizedBox(height: 8),
+                  for (final t in paidFor.totals.entries)
+                    SummaryRow(
+                      t.key,
+                      formatMoney(t.value),
+                      bold: t.key == 'Paid',
+                    ),
+                ],
+              ),
+            ),
+      title: movementKind(m),
       chips: [status],
       moreItems: [
         if (!m.isVoidApproved && !m.isVoidPending)
@@ -578,12 +649,14 @@ class CashMovementHistorySource implements HistorySource {
   final List<CashMovement> movements;
   final ShiftRepository shifts;
   final User currentUser;
+  final WorkersPayRepository? workersPay;
   final VoidCallback? onChanged;
 
   CashMovementHistorySource({
     required this.movements,
     required this.shifts,
     required this.currentUser,
+    this.workersPay,
     this.onChanged,
   });
 
@@ -640,6 +713,7 @@ class CashMovementHistorySource implements HistorySource {
             movement: m,
             shifts: shifts,
             currentUser: currentUser,
+            workersPay: workersPay,
             onChanged: onChanged,
           ),
         ),
@@ -648,10 +722,11 @@ class CashMovementHistorySource implements HistorySource {
   }
 }
 
-/// Round 4 H2: the workers' pay dialog behind the Register "Workers' pay"
+/// The workers' pay dialog behind the Register "Workers' pay"
 /// pill. Summarizes what the workers earned since the last moment the
-/// running balance was 0, lists the entries in that window and lets the
-/// owner pay all or part from the register.
+/// running balance was 0 and lets the owner pay all or part from the
+/// register. Purchase opens its items; Faktur opens the customers, and a
+/// customer opens what was loaded for them.
 Future<bool> showWorkersPayDialog(
   BuildContext context, {
   required bool isOwner,
@@ -671,6 +746,210 @@ Future<bool> showWorkersPayDialog(
     ),
   );
   return saved == true;
+}
+
+Widget _workersPayPrint(WorkersPayPrintModel model) => PrintActions(
+  buildDocument: () async =>
+      buildWorkersPayPrint(model: model, header: await loadPrintHeader()),
+  fileName: printFileName('WorkersPay', model.person ?? ''),
+);
+
+/// Purchase and Faktur with their totals; each opens its details. Used by the
+/// Workers' pay window and by a past payment.
+class WorkersPayBreakdown extends StatelessWidget {
+  final WorkersPayPrintModel model;
+
+  const WorkersPayBreakdown(this.model, {super.key});
+
+  String signed(int v) =>
+      v > 0 ? '+${formatMoney(v)}' : v < 0 ? '−${formatMoney(-v)}' : formatMoney(0);
+
+  static final _uuidInNote = RegExp(
+    r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
+  );
+
+  String what(WorkersPayEntry e) {
+    if (e.description != null) return e.description!;
+    if (e.kind == 'PAYOUT' || e.kind == 'PAYOUT_VOID') return 'Paid';
+    if (e.note != null && e.note!.trim().isNotEmpty) {
+      // Old rows and server rows carry a raw UUID in the note;
+      // show the readable document reference instead.
+      var note = e.note!;
+      final match = _uuidInNote.firstMatch(note);
+      if (match != null) {
+        final id = match.group(0)!;
+        final ref = switch (e.kind) {
+          'PURCHASE' || 'PURCHASE_EDIT' =>
+            'DP-${id.substring(0, 8).toUpperCase()}',
+          'BULK_LOAD' || 'BULK_RETURN' => 'F-${id.substring(0, 6).toUpperCase()}',
+          _ => null,
+        };
+        if (ref != null) note = note.replaceRange(match.start, match.end, ref);
+      }
+      return note;
+    }
+    return switch (e.kind) {
+      'PURCHASE' || 'PURCHASE_EDIT' => 'Purchase',
+      'BULK_LOAD' || 'BULK_RETURN' => 'Faktur',
+      _ => e.kind,
+    };
+  }
+
+  Widget _workersTable(List<WorkersPayEntry> entries) {
+    if (entries.isEmpty) return const Text('Nothing earned or paid yet');
+    Text amount(WorkersPayEntry e) => Text(signed(e.amountMinorUnits),
+      style: TextStyle(color: e.amountMinorUnits < 0 ? AppDesign.amountRed : AppDesign.amountGreen,
+        fontFamily: AppDesign.fontBody, fontWeight: FontWeight.w600));
+    String qty(WorkersPayEntry e) => e.quantityMilliunits == null
+        ? '–' : formatQty(e.quantityMilliunits!, e.unit ?? '');
+    String rate(WorkersPayEntry e) => e.rateMinorUnits == null ? '–' : formatMoney(e.rateMinorUnits!);
+    return LayoutBuilder(builder: (context, constraints) {
+      if (constraints.maxWidth < 600) {
+        return Column(children: [
+          for (final e in entries)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppDesign.hairline))),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(child: Text(e.item == null ? what(e) : '${e.item} · ${qty(e)}',
+                    style: TextStyle(fontFamily: AppDesign.fontBody, color: AppDesign.textStrong))),
+                  amount(e),
+                ]),
+                if (e.item != null) Text('${rate(e)} per ${e.unit ?? 'unit'} · ${what(e)}'),
+                Text(formatAddisDateTime(e.createdAt)),
+              ]),
+            ),
+        ]);
+      }
+      Widget cells(List<Widget> values) => Row(children: [
+        for (var i = 0; i < values.length; i++) ...[
+          if (i > 0) const SizedBox(width: 14),
+          Expanded(flex: i <= 2 ? 3 : 2, child: values[i]),
+        ],
+      ]);
+      return Column(children: [
+        Container(color: AppDesign.headerTint, padding: const EdgeInsets.all(10),
+          child: cells([for (final h in ['Date','What','Item','Qty','Rate','Amount']) KitHeadCell(h, align: h == 'Qty' || h == 'Rate' || h == 'Amount' ? TextAlign.right : TextAlign.left)])),
+        for (final e in entries)
+          Container(padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: AppDesign.hairline))),
+            child: cells([Text(formatAddisDateTime(e.createdAt)), Text(what(e)),
+              Text(e.item ?? '–'), Text(qty(e), textAlign: TextAlign.right), Text(rate(e), textAlign: TextAlign.right), Align(alignment: Alignment.centerRight, child: amount(e))])),
+      ]);
+    });
+  }
+
+  Widget _openRow(String label, int total, VoidCallback onTap) => InkWell(
+    onTap: onTap,
+    child: Container(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppDesign.hairline)),
+      ),
+      child: Row(
+        children: [
+          Expanded(child: SummaryRow(label, signed(total), bold: true)),
+          const SizedBox(width: 6),
+          Icon(
+            CupertinoIcons.chevron_right,
+            size: 16,
+            color: AppDesign.textMuted,
+          ),
+        ],
+      ),
+    ),
+  );
+
+  /// One level deeper: its own sheet, so Back returns to the one under it.
+  Future<void> _open(
+    BuildContext context,
+    String title,
+    int total,
+    Widget list,
+    WorkersPayPrintModel print,
+  ) => showDialog<void>(
+    context: context,
+    builder: (context) => KitDialog(
+      title: title,
+      maxWidth: 760,
+      badge: _workersPayPrint(print),
+      body: [
+        list,
+        const SizedBox(height: 10),
+        SummaryRow('Total', signed(total), bold: true),
+      ],
+      actions: [
+        BusyButton(
+          label: 'Back',
+          style: BusyButtonStyle.outline,
+          onPressed: () async => Navigator.of(context).pop(),
+        ),
+      ],
+    ),
+  );
+
+  void _openFakturs(BuildContext context) => _open(
+    context,
+    'Faktur',
+    workersPayTotal(model.fakturs),
+    model.fakturs.isEmpty
+        ? _workersTable(model.fakturs)
+        : Column(
+            children: [
+              for (final p in workersPayByPerson(model.fakturs))
+                _openRow(
+                  p.name,
+                  p.total,
+                  () => _open(
+                    context,
+                    p.name,
+                    p.total,
+                    _workersTable(p.entries),
+                    WorkersPayPrintModel(fakturs: p.entries, person: p.name),
+                  ),
+                ),
+            ],
+          ),
+    WorkersPayPrintModel(fakturs: model.fakturs),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    Widget part(
+      String label,
+      List<WorkersPayEntry> entries,
+      WorkersPayPrintModel print,
+    ) {
+      final total = workersPayTotal(entries);
+      return _openRow(
+        label,
+        total,
+        () => _open(context, label, total, _workersTable(entries), print),
+      );
+    }
+
+    return Column(
+      children: [
+        part(
+          'Purchase',
+          model.purchases,
+          WorkersPayPrintModel(purchases: model.purchases),
+        ),
+        _openRow(
+          'Faktur',
+          workersPayTotal(model.fakturs),
+          () => _openFakturs(context),
+        ),
+        if (model.paid.isNotEmpty)
+          part(
+            'Already paid',
+            model.paid,
+            WorkersPayPrintModel(paid: model.paid),
+          ),
+      ],
+    );
+  }
 }
 
 class _WorkersPayDialog extends StatefulWidget {
@@ -703,71 +982,12 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
     super.dispose();
   }
 
-  /// The window: entries newest-first, cut at the last moment the running
-  /// balance was 0 (walking backwards, the point where the accumulated
-  /// newer entries equal the current balance).
-  List<WorkersPayEntry> get _window {
-    final window = <WorkersPayEntry>[];
-    var acc = 0;
-    for (final e in widget.entries) {
-      window.add(e);
-      acc += e.amountMinorUnits;
-      if (acc == widget.balance) break;
-    }
-    return window;
-  }
-
-  String signed(int v) =>
-      v > 0 ? '+${formatMoney(v)}' : v < 0 ? '−${formatMoney(-v)}' : formatMoney(0);
-
-  static final _uuidInNote = RegExp(
-    r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
-  );
-
-  String what(WorkersPayEntry e) {
-    if (e.kind == 'PAYOUT' || e.kind == 'PAYOUT_VOID') return 'Paid';
-    if (e.note != null && e.note!.trim().isNotEmpty) {
-      // Round 5 A7: old rows and server rows carry a raw UUID in the note;
-      // show the readable document reference instead.
-      var note = e.note!;
-      final match = _uuidInNote.firstMatch(note);
-      if (match != null) {
-        final id = match.group(0)!;
-        final ref = switch (e.kind) {
-          'PURCHASE' || 'PURCHASE_EDIT' =>
-            'DP-${id.substring(0, 8).toUpperCase()}',
-          'BULK_LOAD' || 'BULK_RETURN' => 'F-${id.substring(0, 6).toUpperCase()}',
-          _ => null,
-        };
-        if (ref != null) note = note.replaceRange(match.start, match.end, ref);
-      }
-      return note;
-    }
-    return switch (e.kind) {
-      'PURCHASE' || 'PURCHASE_EDIT' => 'Purchase',
-      'BULK_LOAD' || 'BULK_RETURN' => 'Faktur',
-      _ => e.kind,
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
-    final window = _window;
-    var purchases = 0;
-    var bulk = 0;
-    var paid = 0;
-    for (final e in window) {
-      switch (e.kind) {
-        case 'PURCHASE':
-        case 'PURCHASE_EDIT':
-          purchases += e.amountMinorUnits;
-        case 'BULK_LOAD':
-        case 'BULK_RETURN':
-          bulk += e.amountMinorUnits;
-        default:
-          paid += e.amountMinorUnits;
-      }
-    }
+    final model = WorkersPayPrintModel.of(
+      widget.entries,
+      totals: {'To pay': widget.balance},
+    );
     final value = MoneyUtils.stringToMinorUnits(amount.text.trim());
     final payable = widget.isOwner &&
         value != null &&
@@ -775,86 +995,13 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
         value <= widget.balance;
     return KitDialog(
       title: "Workers' pay",
+      maxWidth: 760,
+      badge: _workersPayPrint(model),
       actions: const [],
       body: [
-        SummaryRow('Unloading purchases', signed(purchases)),
-        SummaryRow('Loading fakturs', signed(bulk)),
-        SummaryRow('Already paid', signed(paid)),
+        WorkersPayBreakdown(model),
+        const SizedBox(height: 8),
         SummaryRow('To pay', formatMoney(widget.balance), bold: true),
-        const SizedBox(height: 10),
-        LinesTable(
-          columns: const [
-            LinesTableColumn('Date', flex: 3),
-            LinesTableColumn('What', flex: 4),
-            LinesTableColumn('Amount', flex: 2, align: TextAlign.right),
-          ],
-          rowCount: window.length,
-          emptyText: 'Nothing earned or paid yet',
-          cells: (i) {
-            final e = window[i];
-            return [
-              Text(
-                formatAddisDateTime(e.createdAt),
-                style: TextStyle(
-                  color: AppDesign.textMuted,
-                  fontSize: 12,
-                  fontFamily: AppDesign.fontBody,
-                ),
-              ),
-              Text(
-                what(e),
-                style: TextStyle(
-                  color: AppDesign.textStrong,
-                  fontSize: 12.5,
-                  fontFamily: AppDesign.fontBody,
-                ),
-              ),
-              Text(
-                signed(e.amountMinorUnits),
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  color: e.amountMinorUnits >= 0
-                      ? AppDesign.amountGreen
-                      : AppDesign.amountRed,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: AppDesign.fontBody,
-                ),
-              ),
-            ];
-          },
-          phoneRow: (i) {
-            final e = window[i];
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      what(e),
-                      style: TextStyle(
-                        color: AppDesign.textStrong,
-                        fontSize: 12.5,
-                        fontFamily: AppDesign.fontBody,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    signed(e.amountMinorUnits),
-                    style: TextStyle(
-                      color: e.amountMinorUnits >= 0
-                          ? AppDesign.amountGreen
-                          : AppDesign.amountRed,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      fontFamily: AppDesign.fontBody,
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
         if (widget.isOwner && widget.balance > 0) ...[
           const SizedBox(height: 12),
           Row(
@@ -878,7 +1025,7 @@ class _WorkersPayDialogState extends State<_WorkersPayDialog> {
             controller: amount,
             numeric: true,
             bold: true,
-            hint: '0.00',
+            hint: '0',
             height: 48,
             onChanged: (_) => setState(() {}),
           ),

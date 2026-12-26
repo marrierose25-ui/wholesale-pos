@@ -20,6 +20,7 @@ export 'src/modules/register/domain/entities/cash_movement.dart';
 export 'src/modules/register/domain/entities/register_day.dart';
 export 'src/modules/register/domain/entities/shift.dart';
 export 'src/modules/register/domain/entities/workers_pay_entry.dart';
+export 'src/modules/salesman/salesman.dart';
 export 'src/modules/shop/domain/entities/shop_profile.dart';
 export 'src/modules/sales/domain/collect_later_math.dart';
 export 'src/modules/sales/domain/sale_edit_math.dart';

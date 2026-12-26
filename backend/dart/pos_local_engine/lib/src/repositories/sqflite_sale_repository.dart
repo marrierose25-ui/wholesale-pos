@@ -127,6 +127,19 @@ class SqfliteSaleRepository implements SaleRepository {
         if (line.quantityMilliunits <= 0 || line.unitPriceMinorUnits < 0) {
           throw Exception('Sale contains an invalid line item.');
         }
+        if (sale['customer_id'] == 'giveaway') {
+          if (line.unitPriceMinorUnits != 0) {
+            throw Exception('Home/Giveaway stays free: no price and no payment.');
+          }
+        } else if (line.unitPriceMinorUnits == 0 &&
+            // A line that was already free before this rule may stay.
+            !oldItems.any(
+              (i) =>
+                  i['product_id'] == line.productId &&
+                  i['unit_price_snapshot_minor_units'] == 0,
+            )) {
+          throw Exception('Only Home/Giveaway can have a zero price.');
+        }
         final productRows = await txn.query(
           'products',
           columns: ['name', 'unit', 'pack_units_json', 'avg_cost_mm'],
@@ -177,7 +190,7 @@ class SqfliteSaleRepository implements SaleRepository {
           }
         }
         if (oldId != null) consumedOldIds.add(oldId);
-        // R3-G3: quantity_text carries the billed unit, the same
+        // Quantity_text carries the billed unit, the same
         // "12 kuntal" text a normal sale stores.
         final packUnits = Product.packUnitsFromJson(
           productRow['pack_units_json'],
@@ -200,7 +213,9 @@ class SqfliteSaleRepository implements SaleRepository {
           'unit_factor_milliunits': factor,
           'line_discount_minor_units': 0,
           'line_total_minor_units': lineTotal,
-          'notes': null,
+          'notes': oldItems
+              .where((i) => i['id'] == oldId)
+              .firstOrNull?['notes'],
           'unit_cost_mm': oldId == null
               ? (productRow['avg_cost_mm'] as num?)?.toInt()
               : snapshotCostByProduct[line.productId],
@@ -214,11 +229,13 @@ class SqfliteSaleRepository implements SaleRepository {
       if (edit.newPayments.loan > 0) {
         final customerId = sale['customer_id'] as String?;
         if (customerId == null || customerId.trim().isEmpty) {
-          throw Exception('Pick a saved customer to leave money on credit.');
+          throw Exception('Pick a saved customer to leave money on loan.');
         }
-        if (customerId == 'walk-in') {
+        if (customerId == 'walk-in' || customerId == 'giveaway') {
           throw Exception(
-            'Berari pays in full. Pick a saved customer to leave money on credit.',
+            customerId == 'giveaway'
+                ? 'Home/Giveaway cannot leave money on loan.'
+                : 'Berari pays in full. Pick a saved customer to leave money on loan.',
           );
         }
         final customer = await txn.query(
@@ -229,7 +246,7 @@ class SqfliteSaleRepository implements SaleRepository {
           limit: 1,
         );
         if (customer.isEmpty) {
-          throw Exception('Pick a saved customer to leave money on credit.');
+          throw Exception('Pick a saved customer to leave money on loan.');
         }
       }
 
@@ -350,7 +367,8 @@ class SqfliteSaleRepository implements SaleRepository {
           'occurred_at': sale['created_at'],
           'created_at': iso,
           'created_by': userId,
-          'status': 'APPLIED',
+          // Counts in the visible stock until the cloud's copy arrives.
+          'status': 'PENDING',
         });
       }
 
@@ -385,6 +403,7 @@ class SqfliteSaleRepository implements SaleRepository {
         if (keepIds.contains(id)) continue;
         await removeSaleLine(txn, id);
       }
+      await _fitWarehouseListToSale(txn, sale, newItemMaps, iso, revisionId);
       await txn.delete(
         'sale_payments',
         where: 'sale_id = ?',
@@ -506,6 +525,179 @@ class SqfliteSaleRepository implements SaleRepository {
     });
   }
 
+  /// After an edit or a return the warehouse gives out exactly what the sale
+  /// still holds: open lines shrink, grow or go, and goods added to the sale
+  /// get a list of their own. Goods already given stay given. pos-api's
+  /// fitPicklistsToSale does the same for the browser.
+  static Future<void> _fitWarehouseListToSale(
+    Transaction txn,
+    Map<String, Object?> sale,
+    List<Map<String, dynamic>> newItems,
+    String nowText,
+    String revisionId,
+  ) async {
+    // A collect-later sale keeps its goods in ቀሪ እቃ and guards them there.
+    if (sale['collect_later'] == 1) return;
+    final saleId = sale['id'] as String;
+    final rows = await txn.rawQuery(
+      'SELECT pi.*, p.status AS list_status FROM picklist_items pi '
+      'JOIN picklists p ON p.id = pi.picklist_id '
+      'WHERE p.sale_id = ? AND p.deleted_at IS NULL '
+      'AND pi.deleted_at IS NULL ORDER BY pi.rowid',
+      [saleId],
+    );
+    if (rows.isEmpty) return;
+    // A list made in the browser carries the sale line only in its own id.
+    String lineOf(Map<String, Object?> r) =>
+        r['sale_item_id'] as String? ??
+        (r['id'] as String).replaceFirst('auto:', '');
+    final byLine = {for (final i in newItems) i['id'] as String: i};
+    final missing = <SaleItem>[];
+    final touched = <String>{};
+    for (final lineId in {...rows.map(lineOf), ...byLine.keys}) {
+      final item = byLine[lineId];
+      final mine = rows.where((r) => lineOf(r) == lineId).toList();
+      ({int qty, String? unit})? pick;
+      if (item != null) {
+        final saleItem = SaleItem.fromMap(item);
+        pick = await _pickQuantityFor(
+          txn,
+          saleItem,
+          saleItem.billingQuantityMilliunits ?? 0,
+        );
+        if (mine.isEmpty) {
+          missing.add(saleItem);
+          continue;
+        }
+      }
+      // Goods given in another unit can not be compared: the picker decides.
+      if (pick != null &&
+          mine.any(
+            (r) => (r['taken_qty'] as int) > 0 && r['unit'] != pick!.unit,
+          )) {
+        continue;
+      }
+      var left = pick?.qty ?? 0;
+      Map<String, Object?>? open;
+      for (final r in mine) {
+        left -= r['taken_qty'] as int;
+        if (r['list_status'] != Picklist.statusCompleted) open = r;
+      }
+      if (left < 0) left = 0;
+      if (open == null) {
+        if (left > 0) {
+          final billed = item!['billing_quantity_milliunits'] as int;
+          missing.add(
+            SaleItem.fromMap({
+              ...item,
+              // The part the finished list has not covered.
+              'billing_quantity_milliunits': billed * left ~/ pick!.qty,
+            }),
+          );
+        }
+        continue;
+      }
+      final requested = (open['taken_qty'] as int) + left;
+      if (requested == open['requested_qty'] && pick?.unit == open['unit']) {
+        continue;
+      }
+      touched.add(open['picklist_id'] as String);
+      final price = item?['unit_price_snapshot_minor_units'] as int?;
+      await txn.update(
+        'picklist_items',
+        requested == 0
+            ? {'deleted_at': nowText, 'updated_at': nowText}
+            : {
+                'requested_qty': requested,
+                if (pick != null) 'unit': pick.unit,
+                if (item != null) ...{
+                  'unit_price_minor_units': price,
+                  'line_total_minor_units': item['line_total_minor_units'],
+                },
+                'updated_at': nowText,
+              },
+        where: 'id = ?',
+        whereArgs: [open['id']],
+      );
+      await _queueRow(
+        txn,
+        SyncEntities.picklistItem,
+        open['id'] as String,
+        revisionId,
+      );
+    }
+    for (final listId in touched) {
+      final items = await txn.query(
+        'picklist_items',
+        columns: ['requested_qty', 'taken_qty'],
+        where: 'picklist_id = ? AND deleted_at IS NULL',
+        whereArgs: [listId],
+      );
+      final given = items.where((i) => (i['taken_qty'] as int) > 0).length;
+      final done = items.every(
+        (i) => (i['taken_qty'] as int) >= (i['requested_qty'] as int),
+      );
+      await txn.update(
+        'picklists',
+        {
+          'updated_at': nowText,
+          if (items.isEmpty) 'deleted_at': nowText,
+          if (items.isNotEmpty)
+            'status': done
+                ? Picklist.statusCompleted
+                : given > 0
+                ? Picklist.statusPartial
+                : Picklist.statusPending,
+        },
+        where: 'id = ?',
+        whereArgs: [listId],
+      );
+      await _queueRow(txn, SyncEntities.picklist, listId, revisionId);
+    }
+    if (missing.isNotEmpty) {
+      await _createAutoPicklistForSale(
+        txn,
+        Sale(
+          id: saleId,
+          receiptNumber: sale['receipt_number'] as String,
+          cashierId: sale['cashier_id'] as String,
+          deviceId: sale['device_id'] as String,
+          shiftId: sale['shift_id'] as String,
+          subtotalMinorUnits: 0,
+          discountMinorUnits: 0,
+          totalMinorUnits: 0,
+          amountPaidMinorUnits: 0,
+          changeMinorUnits: 0,
+          customerName: sale['customer_name'] as String?,
+          createdAt: DateTime.parse(nowText),
+          items: missing,
+        ),
+      );
+    }
+  }
+
+  /// Queued with the edit it belongs to: when the cloud refuses that edit, it
+  /// refuses this too.
+  static Future<void> _queueRow(
+    Transaction txn,
+    String entityType,
+    String id,
+    String revisionId,
+  ) async => SyncOutbox.upsert(
+    txn,
+    entityType: entityType,
+    entityId: id,
+    payload: {
+      SyncEntities.payloadKeys[entityType]!: (await txn.query(
+        entityType == SyncEntities.picklist ? 'picklists' : 'picklist_items',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      )).single,
+      'sale_edit_id': revisionId,
+    },
+  );
+
   /// Deletes a line an edit dropped. Its deduction stays in the ledger as a
   /// plain ADJUSTMENT_OUT of the sale, so the edit's return balances it and a
   /// void never restores it a second time.
@@ -580,7 +772,7 @@ class SqfliteSaleRepository implements SaleRepository {
         throw Exception(
           '${item['product_name_snapshot']}: '
           '${MoneyUtils.milliunitsToString(atWarehouse)} is at the warehouse. '
-          'Cancel it in Pickups first.',
+          'Cancel it in ቀሪ እቃ first.',
         );
       }
     }
@@ -623,6 +815,16 @@ class SqfliteSaleRepository implements SaleRepository {
       throw Exception('Sale contains invalid totals or payment method.');
     }
     var itemSubtotal = 0;
+    if (sale.customerId == 'giveaway') {
+      if (sale.collectLater || sale.totalMinorUnits != 0 ||
+          sale.amountPaidMinorUnits != 0 || sale.payments.isNotEmpty ||
+          sale.items.any((i) => i.unitPriceSnapshotMinorUnits != 0) ||
+          (sale.items.first.notes ?? '').trim().isEmpty) {
+        throw Exception('Home/Giveaway needs zero prices, no payment or ቀሪ እቃ, and a reason.');
+      }
+    } else if (sale.items.any((i) => i.unitPriceSnapshotMinorUnits == 0)) {
+      throw Exception('Only Home/Giveaway can have a zero price.');
+    }
     for (final item in sale.items) {
       _validateLineItem(item);
       itemSubtotal += item.lineTotalMinorUnits;
@@ -639,7 +841,7 @@ class SqfliteSaleRepository implements SaleRepository {
     if (sale.payments.isNotEmpty) {
       _validatePayments(sale);
     } else if (sale.paymentMethod == 'MIXED') {
-      // CR-06: a mixed sale is defined by its split. Without payment rows
+      // A mixed sale is defined by its split. Without payment rows
       // there is nothing allocating the total across cash/bank/loan.
       throw Exception('A mixed sale needs at least one payment row.');
     } else if ((sale.paymentMethod == 'CASH' &&
@@ -654,7 +856,7 @@ class SqfliteSaleRepository implements SaleRepository {
                 sale.changeMinorUnits != 0))) {
       throw Exception('Sale totals do not match the line items or payment.');
     }
-    // CR-06: any loan amount — a whole LOAN sale or the loan part of a MIXED
+    // Any loan amount — a whole LOAN sale or the loan part of a MIXED
     // one — is money owed by a named debtor, so it needs a live customer row
     // in this same transaction.
     final loanMinorUnits = sale.payments.isNotEmpty
@@ -665,11 +867,13 @@ class SqfliteSaleRepository implements SaleRepository {
     if (loanMinorUnits > 0) {
       final customerId = sale.customerId;
       if (customerId == null || customerId.trim().isEmpty) {
-        throw Exception('A credit sale needs a customer.');
+        throw Exception('A loan sale needs a customer.');
       }
-      if (customerId == 'walk-in') {
+      if (customerId == 'walk-in' || customerId == 'giveaway') {
         throw Exception(
-          'Berari pays in full. Pick a saved customer to leave money on credit.',
+          customerId == 'giveaway'
+              ? 'Home/Giveaway cannot leave money on loan.'
+              : 'Berari pays in full. Pick a saved customer to leave money on loan.',
         );
       }
       final customer = await txn.query(
@@ -680,7 +884,7 @@ class SqfliteSaleRepository implements SaleRepository {
         limit: 1,
       );
       if (customer.isEmpty) {
-        throw Exception('A credit sale needs an existing customer.');
+        throw Exception('A loan sale needs an existing customer.');
       }
     }
     await txn.insert('sales', sale.toMap());
@@ -710,7 +914,7 @@ class SqfliteSaleRepository implements SaleRepository {
 
     if (sale.collectLater) {
       // The full line already left stock above. PICKUP rows only record how
-      // much the customer took at the counter; the rest waits in the F1
+      // much the customer took at the counter; the rest waits in the
       // ledger and is written by the Pickups screens.
       for (final item in sale.items) {
         // Warehouse (auto-picklist) lines never write a PICKUP at sale:
@@ -799,8 +1003,8 @@ class SqfliteSaleRepository implements SaleRepository {
     if (autoRows.isEmpty) return;
     final autoStoreIds = autoRows.map((r) => r['id'] as String).toSet();
 
-    // PK-01: build every qualifying line first, in the unit the cashier sold
-    // (assumption A5), so a sale with nothing to pick writes no empty header.
+    // Build every qualifying line first, in the unit the cashier sold
+    //, so a sale with nothing to pick writes no empty header.
     final lines =
         <
           ({
@@ -916,110 +1120,17 @@ class SqfliteSaleRepository implements SaleRepository {
     }
   }
 
-  /// PK-02: a voided sale must not still be picked and shipped. Every
+  /// A voided sale must not still be picked and shipped. Every
   /// open picklist generated for it (PENDING or PARTIAL) is cancelled the way
   /// the warehouse cancels any list — header and lines tombstoned with
   /// `deleted_at` and queued for sync — because picklists have no separate
-  /// cancelled status. A list the warehouse already COMPLETED is left as the
-  /// record of goods that left, and the owner gets an audit row instead.
-  /// Manual picklists (no sale_id) are never touched.
-  /// Owner decision 2026-12-13: goods already picked for a voided sale go
-  /// back automatically. The completed list stays as history; a PENDING
-  /// "Return: ..." list asks the warehouse to put back what was taken. Its
-  /// ids ('return:<id>') match what the cloud writes when it applies the same
-  /// void (migration 20270109), so the two converge instead of duplicating.
-  /// No sale link, so the sale's fulfilment is not affected.
-  static Future<void> _createReturnPicklist(
-    Transaction txn,
-    String listId,
-    String saleId,
-    String actorUserId,
-    String nowText,
-  ) async {
-    final returnId = 'return:$listId';
-    final existing = await txn.query(
-      'picklists',
-      columns: ['id'],
-      where: 'id = ?',
-      whereArgs: [returnId],
-      limit: 1,
-    );
-    if (existing.isNotEmpty) return;
-    final header = (await txn.query(
-      'picklists',
-      columns: ['customer_name'],
-      where: 'id = ?',
-      whereArgs: [listId],
-      limit: 1,
-    )).single;
-    await txn.insert('picklists', {
-      'id': returnId,
-      'customer_name': 'Return: ${header['customer_name']}',
-      'status': Picklist.statusPending,
-      'created_by': actorUserId,
-      'sale_id': null,
-      'created_at': nowText,
-      'updated_at': nowText,
-      'deleted_at': null,
-    });
-    await SyncOutbox.upsertRow(
-      txn,
-      entityType: SyncEntities.picklist,
-      entityId: returnId,
-      row: (await txn.query(
-        'picklists',
-        where: 'id = ?',
-        whereArgs: [returnId],
-        limit: 1,
-      )).single,
-    );
-    final items = await txn.query(
-      'picklist_items',
-      where: 'picklist_id = ? AND deleted_at IS NULL',
-      whereArgs: [listId],
-    );
-    for (final item in items) {
-      final taken = item['taken_qty'] as int? ?? 0;
-      final itemId = 'return:${item['id']}';
-      await txn.insert('picklist_items', {
-        'id': itemId,
-        'picklist_id': returnId,
-        'product_name': item['product_name'],
-        'requested_qty': taken > 0 ? taken : item['requested_qty'],
-        'taken_qty': 0,
-        'unit': item['unit'],
-        'unit_price_minor_units': item['unit_price_minor_units'],
-        'line_total_minor_units': item['line_total_minor_units'],
-        'updated_at': nowText,
-        'deleted_at': null,
-      });
-      await SyncOutbox.upsertRow(
-        txn,
-        entityType: SyncEntities.picklistItem,
-        entityId: itemId,
-        row: (await txn.query(
-          'picklist_items',
-          where: 'id = ?',
-          whereArgs: [itemId],
-          limit: 1,
-        )).single,
-      );
-    }
-    await txn.insert('audit_logs', {
-      'id': const Uuid().v4(),
-      'user_id': actorUserId,
-      'action': 'VOIDED_SALE_PICKLIST_RETURN',
-      'details':
-          'Voided sale $saleId had a completed picklist $listId: return '
-          'list $returnId created.',
-      'created_at': nowText,
-    });
-  }
-
+  /// cancelled status. A list the warehouse already COMPLETED stays as the
+  /// record of goods that left. The void itself puts the stock back, so
+  /// nothing new goes to the warehouse (client, 2026-12-25: this replaces the
+  /// "Return: ..." list of 2026-12-13). Manual picklists are never touched.
   static Future<void> _cancelSaleLinkedPicklists(
     Transaction txn,
     String saleId,
-    String actorUserId,
   ) async {
     final lists = await txn.query(
       'picklists',
@@ -1031,10 +1142,7 @@ class SqfliteSaleRepository implements SaleRepository {
     final nowText = DateTime.now().toIso8601String();
     for (final list in lists) {
       final listId = list['id'] as String;
-      if (list['status'] == Picklist.statusCompleted) {
-        await _createReturnPicklist(txn, listId, saleId, actorUserId, nowText);
-        continue;
-      }
+      if (list['status'] == Picklist.statusCompleted) continue;
       final items = await txn.query(
         'picklist_items',
         columns: ['id'],
@@ -1081,7 +1189,7 @@ class SqfliteSaleRepository implements SaleRepository {
     }
   }
 
-  /// PK-01 (assumption A5): what the warehouse picks for one sale line.
+  /// What the warehouse picks for one sale line.
   ///
   /// The label is the unit the line was billed in — found by matching the
   /// line's `unit_factor_milliunits` against the product's unit chain — so
@@ -1171,8 +1279,8 @@ class SqfliteSaleRepository implements SaleRepository {
   /// amount-paid/change fields keep their per-method contract: CASH records
   /// the tendered amount with change, MIXED records the collected cash+bank
   /// with no change, BANK/LOAN settle for the total as before.
-  /// F1 Task 4.2 (D-VOID): what voiding [sale] would refund
-  /// (owner decision 2026-12-13, replacing the CR-08 refusal): the money the
+  /// What voiding [sale] would refund
+  /// (owner decision 2026-12-13): the money the
   /// customer already repaid beyond the debt that survives the void. 0 when
   /// there is nothing to refund. The cash/bank leg of a collect-later void
   /// needs no row here — the shift summary nets it from the sale's tenders
@@ -1285,7 +1393,7 @@ class SqfliteSaleRepository implements SaleRepository {
         : 0;
   }
 
-  /// What the customer still owes (F1 D-LOAN): the loan parts of their
+  /// What the customer still owes: the loan parts of their
   /// COMPLETED sales, minus the debt their LOAN collect-later cancellations
   /// already credited, minus everything collected. Voided sales and their
   /// CANCEL rows drop out of both sides automatically.
@@ -1542,7 +1650,7 @@ class SqfliteSaleRepository implements SaleRepository {
       if (restored.isNotEmpty) continue;
 
       final deductedQuantity = deduction['quantity_milliunits'] as int;
-      // F1 Task 4.2: the remainder already cancelled from a collect-later line
+      // The remainder already cancelled from a collect-later line
       // came back through PICKUP_CANCEL, so the void only restores what was
       // still out of the shop. Never restore more than was deducted.
       final canceledRows = await txn.rawQuery(
@@ -1563,7 +1671,7 @@ class SqfliteSaleRepository implements SaleRepository {
       final returning = quantity - skipped;
 
       // Restocked units come back at the cost snapshot frozen on the sale
-      // line. A NULL snapshot (pre-v45 rows, unknown cost) leaves the
+      // line. A NULL snapshot (unknown cost) leaves the
       // average untouched; the movement still records the current average.
       final lineRows = await txn.query(
         'sale_items',
@@ -1867,9 +1975,9 @@ class SqfliteSaleRepository implements SaleRepository {
         'created_at': DateTime.now().toIso8601String(),
       });
       // The void is authoritative locally but the cloud must re-verify the
-      // owner through pos-api (Stage 4.1): record the pending transition in
+      // owner through pos-api: record the pending transition in
       // the same transaction so it survives restarts until authorized.
-      await _cancelSaleLinkedPicklists(txn, saleId, userId);
+      await _cancelSaleLinkedPicklists(txn, saleId);
       await PendingOwnerActions.record(
         txn,
         kind: PendingOwnerActions.voidSale,
@@ -1896,7 +2004,8 @@ class SqfliteSaleRepository implements SaleRepository {
       _db,
       userId,
       feature: 'history',
-      aliases: const ['register_history'],
+      // Dashboard and Reports are made of these sales.
+      aliases: const ['register_history', 'dashboard', 'reports'],
     );
     final where = <String>[];
     final args = <dynamic>[];
@@ -2028,7 +2137,15 @@ class SqfliteSaleRepository implements SaleRepository {
       if (pending.isNotEmpty) {
         throw Exception('A void request is already pending for this sale.');
       }
-      final requestId = const Uuid().v4();
+      // The same id on every device: two people without a connection who ask
+      // for the same sale ask one question, not two.
+      final asked = await txn.query(
+        'void_requests',
+        columns: ['id'],
+        where: 'sale_id = ?',
+        whereArgs: [saleId],
+      );
+      final requestId = 'vr:$saleId:${asked.length}';
       await txn.insert('void_requests', {
         'id': requestId,
         'sale_id': saleId,
@@ -2217,7 +2334,7 @@ class SqfliteSaleRepository implements SaleRepository {
         'details': 'Void request $requestId approved for sale $saleId.',
         'created_at': now,
       });
-      await _cancelSaleLinkedPicklists(txn, saleId, ownerId);
+      await _cancelSaleLinkedPicklists(txn, saleId);
       await _enqueueSale(txn, saleId);
       await _enqueueVoidRequest(txn, requestId);
       await PendingOwnerActions.record(
@@ -2381,12 +2498,7 @@ class SqfliteSaleRepository implements SaleRepository {
     final ids = saleMaps.map((map) => map['id'] as String).toList();
     final itemsBySale = <String, List<SaleItem>>{};
     final paymentsBySale = <String, List<SalePayment>>{};
-    // sale_payments only exists from schema v35; guard for databases that
-    // were opened before the upgrade finished (tests build minimal schemas).
-    final hasPaymentsTable = (await _db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'sale_payments'",
-    )).isNotEmpty;
+    final refundsBySale = <String, Map<String, int>>{};
     const chunkSize = 400;
     for (var start = 0; start < ids.length; start += chunkSize) {
       final end = start + chunkSize > ids.length
@@ -2400,11 +2512,20 @@ class SqfliteSaleRepository implements SaleRepository {
         whereArgs: chunk,
         orderBy: 'rowid ASC',
       );
+      final cancellations = <String, Map<String, Object?>>{};
+      final rows = await _db.rawQuery(
+        "SELECT sale_item_id, SUM(quantity_milliunits) AS cancelled_quantity_milliunits, "
+        "SUM(refund_minor_units) AS refund_minor_units FROM sale_pickups "
+        "WHERE kind = 'CANCEL' AND sale_id IN ($placeholders) GROUP BY sale_item_id",
+        chunk,
+      );
+      for (final row in rows) {
+        cancellations[row['sale_item_id'] as String] = row;
+      }
       for (final row in itemMaps) {
-        final item = SaleItem.fromMap(row);
+        final item = SaleItem.fromMap({...row, ...?cancellations[row['id']]});
         itemsBySale.putIfAbsent(item.saleId, () => []).add(item);
       }
-      if (!hasPaymentsTable) continue;
       final paymentMaps = await _db.query(
         'sale_payments',
         where: 'sale_id IN ($placeholders)',
@@ -2414,6 +2535,17 @@ class SqfliteSaleRepository implements SaleRepository {
       for (final row in paymentMaps) {
         final payment = SalePayment.fromMap(row);
         paymentsBySale.putIfAbsent(payment.saleId, () => []).add(payment);
+      }
+      final refundMaps = await _db.rawQuery(
+        "SELECT sale_id, refund_method, SUM(refund_minor_units) AS amount "
+        "FROM sale_pickups WHERE kind = 'CANCEL' AND sale_id IN ($placeholders) "
+        'GROUP BY sale_id, refund_method',
+        chunk,
+      );
+      for (final row in refundMaps) {
+        final method = row['refund_method'] as String? ?? 'CASH';
+        refundsBySale.putIfAbsent(row['sale_id'] as String, () => {})[method] =
+            (row['amount'] as num?)?.toInt() ?? 0;
       }
     }
 
@@ -2457,6 +2589,7 @@ class SqfliteSaleRepository implements SaleRepository {
             : DateTime.tryParse(map['edited_at'] as String),
         items: itemsBySale[saleId] ?? const [],
         payments: paymentsBySale[saleId] ?? const [],
+        refundsByMethodMinorUnits: refundsBySale[saleId] ?? const {},
       );
     }).toList();
   }

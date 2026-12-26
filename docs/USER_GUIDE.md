@@ -1,0 +1,136 @@
+# User guide
+
+For the people in the shop. The owner sees every page. Everyone else sees the
+pages the owner ticked for them under **Users**.
+
+## Moving around
+
+- On a computer or tablet the pages are in the menu on the left.
+- On a phone the four pages you use most are at the bottom; **☰** opens all.
+- **↻** brings what other devices did and shows the page again.
+- **⋮** holds the less used buttons of a page: history, print, stores.
+
+## Selling (POS)
+
+1. Pick the store and the customer. **Berari** is anyone without a name.
+2. Add items, the unit, the quantity and the price. A smaller unit takes its own
+   price, or its share of the big one. You can not sell more than the store has.
+3. Goods the customer takes later: set how many are left for later. They wait
+   under **ቀሪ እቃ**.
+4. **Next: payment.** Type cash and bank. What is left is a loan, and needs a
+   customer with a name.
+5. **Complete sale.** Print the receipt if you want.
+
+If you leave the page before adding an item, the customer and store are
+forgotten. With an item in it, the sale waits for you.
+
+**Home/Giveaway** as the customer takes goods out for free, with a reason. Their
+cost lowers the profit.
+
+## Fixing a sale
+
+Open it in **Sales history**:
+
+- **Edit** changes items, prices and payment. The receipt number stays, and the
+  sale shows "Edited".
+- **Void** gives the goods and the money back. A worker asks for it and the
+  owner decides; the owner can void at once.
+
+## Faktur
+
+For big orders that are paid over time.
+
+1. **Faktur** opens on the cities, each with its number of open fakturs. Pick a
+   city, a customer, then **New faktur**. The goods leave the stock right away.
+2. **የፊት ቀሪ** is what the customer still owes from before. It is added to the
+   total but is not a sale.
+3. **Release** sends it to the warehouse, where the goods are given out. What is
+   not taken can be sent to **ቀሪ እቃ**.
+4. **Mark paid** records cash or bank, as often as needed.
+5. **Save to history** when all is given and paid.
+
+If the unpaid rest goes on a new faktur, the owner closes the old one with
+**⋮ > Rest moved to a new faktur** and types the rest as የፊት ቀሪ on the new one.
+
+## ቀሪ እቃ and Warehouse
+
+- **ቀሪ እቃ** lists goods that are paid but not taken. Hand them over, send them
+  to a warehouse, refund them or swap them.
+- **Warehouse** shows what must be given: sales, fakturs and Salesman. Tick what
+  leaves. To change an amount press **⋮ > Edit the sale**: the stock, the money
+  and the list change together.
+
+## Inventory
+
+- **New item:** name, units from big to small, bought and selling price, stock
+  per store, photos.
+- Open an item to see its stock, its prices and everything that happened to it.
+- **⋮ > Stock operations:** Adjust, Transfer between stores, Stocktake (count).
+- **⋮ > Stores:** add, rename, and choose which stores can be sold from.
+- **Inventory conflicts** (owner): two devices sold the same goods without
+  internet. Count the item and type the number.
+
+## Purchased
+
+**New purchase** adds bought goods to a store. **Edit purchase** corrects it. A
+void takes the goods out again; it is refused when some are already sold, and
+then shows which.
+
+## Register
+
+- The cash in the drawer now, and everything that moved it today.
+- **+ Cash in** and **− Cash out**, with a reason and a photo if you want.
+- **Workers' pay:** what the workers earned on purchases and fakturs, and paying
+  it (owner).
+- **Register history:** one card per day. Tap a day for its sales and cash, or
+  to print it.
+
+## Customers, Reports, Dashboard
+
+- **Customers** keeps names, phones and notes.
+- **Reports** shows sales, purchases, inventory, profit, expenses, faktur and
+  ቀሪ እቃ for any period, against the one before it. Bought prices and profit are
+  only for the owner and people with the **Costs & profit** tick.
+- **Dashboard** is the short version for today.
+
+## Salesman
+
+For loads that are not in the shop's own stock.
+
+1. **Salesman > New item**: name, unit, how many, bought and selling price. The
+   same name again starts a new load ("sugar 2").
+2. Open it and sell to a customer.
+3. **Release** the sale; the warehouse then gives it.
+4. **Mark as paid**, cash or bank, then save it to history.
+
+Only the owner sees the bought price and the profit. This money is not in the
+Register, Reports or Dashboard.
+
+## Users (owner)
+
+Add a worker with a phone number and a first password, and tick the pages they
+may open. A worker who left: deactivate, then delete. Their old sales keep the
+name. **demo** is for practice; its sales do not count.
+
+## Settings
+
+- **Cloud Sync:** when it last ran and what still waits. A refused record is
+  listed with its reason; try it again or throw it away.
+- **My devices** (owner): deactivate a lost phone here.
+- **Shop details** (owner): the name, phone, address, TIN and logo on prints.
+- **Export Data (Backup)** and **Restore Data (Import)** (owner). Restore
+  replaces **everything** on this device. After it, close the app and open it
+  again, activate the device again and sign in again. Workers need a new password
+  from the owner. A backup from another version of the app is refused.
+- **Google Drive backup** (owner): a copy every day.
+
+## When something is wrong
+
+| What you see | What to do |
+| --- | --- |
+| No internet | Go on selling. Everything is sent when it is back. |
+| A red line about the clock | Set the date and time of the device right. |
+| "Wrong username or password" | The username is the phone number. The owner can set a new password under **Users**. |
+| Activation is refused on a device that worked before | The owner deactivated it, and can bring it back in **My devices** on another device. |
+| "This database belongs to a newer version" | Install the newest app. Nothing is lost. |
+| A number looks different on another device | Press **↻** on both. |

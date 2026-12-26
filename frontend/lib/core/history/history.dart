@@ -1,4 +1,4 @@
-/// Shared history engine (Round 3): pure-Dart entry/source model, the
+/// Shared history engine: pure-Dart entry/source model, the
 /// history screen, the entry card and the preview scaffold.
 library;
 

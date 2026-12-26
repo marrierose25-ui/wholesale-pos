@@ -1,20 +1,24 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:pos_core/inventory.dart';
 import 'package:pos_core/pos_core.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
 
+import '../../core/shell/refresh.dart';
 import '../../core/feedback/feedback.dart';
 import '../../core/shell/refreshable_tab.dart';
 import '../../core/theme/app_design.dart';
+import '../../core/theme/data_kit/kpi_tile.dart' show TileRows;
 import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/plural.dart';
+import '../inventory/purchase_void_flow.dart';
 import '../sales/history/sale_edit_flows.dart';
 import '../sales/history/sale_history_source.dart';
 import 'register_history_screen.dart';
 import 'register_kit.dart';
 
-/// The register (Round 3, C6, mockup 16). There is no closing: the day
+/// The register. There is no closing: the day
 /// resets at midnight and the drawer cash carries over. KPI row, today's
 /// credits/debits, the "Drawer today" breakdown and, for the owner, the
 /// "Waiting for you" approvals (sale voids and credit/debit voids).
@@ -26,12 +30,15 @@ class RegisterScreen extends StatefulWidget {
   final CreditRepository? creditRepository;
   final PosInventoryRepository? inventoryRepository;
 
-  /// Round 4 H2: the workers' pay ledger. Null on backends without the
+  /// The workers' pay ledger. Null on backends without the
   /// feature — the pill then never shows.
   final WorkersPayRepository? workersPayRepository;
+
+  /// Purchase voids wait for the owner next to the sale voids.
+  final DirectPurchaseRepository? directPurchaseRepository;
   final VoidCallback onShiftUpdated;
 
-  /// Opens the day report print (R3-E). The ⋮ item is hidden when null.
+  /// Opens the day report print. The ⋮ item is hidden when null.
   final void Function(BuildContext context, DateTime day)? onPrintDayReport;
 
   const RegisterScreen({
@@ -43,6 +50,7 @@ class RegisterScreen extends StatefulWidget {
     this.creditRepository,
     this.inventoryRepository,
     this.workersPayRepository,
+    this.directPurchaseRepository,
     required this.onShiftUpdated,
     this.onPrintDayReport,
   });
@@ -64,8 +72,9 @@ class RegisterScreenState extends State<RegisterScreen>
   List<CashMovement> _movements = const [];
   List<VoidRequest> _saleVoids = const [];
   List<CashMovement> _cashVoids = const [];
+  List<DirectPurchase> _purchaseVoids = const [];
 
-  // Round 4 H2: the workers' pay pill state (balance + the last 30 days of
+  // The workers' pay pill state (balance + the last 30 days of
   // ledger rows for the since-last-zero window). Null when the backend has
   // no workers'-pay feature or the reads fail.
   int? _workersBalance;
@@ -131,7 +140,15 @@ class RegisterScreenState extends State<RegisterScreen>
       }
       var saleVoids = const <VoidRequest>[];
       var cashVoids = const <CashMovement>[];
+      var purchaseVoids = const <DirectPurchase>[];
       if (_isOwner) {
+        try {
+          purchaseVoids =
+              await widget.directPurchaseRepository?.pendingPurchaseVoids() ??
+              const [];
+        } catch (_) {
+          // An older server: the other requests still show.
+        }
         saleVoids = await widget.saleRepository.getPendingVoidRequests(
           userId: userId,
         );
@@ -147,9 +164,7 @@ class RegisterScreenState extends State<RegisterScreen>
       if (workersPay != null) {
         try {
           workersBalance = await workersPay.balance();
-          workersEntries = await workersPay.entries(
-            from: DateTime.now().subtract(const Duration(days: 30)),
-          );
+          workersEntries = await workersPay.entries(window: true);
         } catch (_) {
           // Older backends without the ledger: the pill stays hidden.
         }
@@ -163,6 +178,7 @@ class RegisterScreenState extends State<RegisterScreen>
           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
         _saleVoids = saleVoids;
         _cashVoids = cashVoids;
+        _purchaseVoids = purchaseVoids;
         _workersBalance = workersBalance;
         _workersEntries = workersEntries;
         _isLoading = false;
@@ -199,7 +215,7 @@ class RegisterScreenState extends State<RegisterScreen>
     await loadData(silent: true);
   }
 
-  /// Round 4 H2: the workers'-pay pill tap — the ledger dialog, and the
+  /// The workers'-pay pill tap — the ledger dialog, and the
   /// owner's "Pay workers" action. The ledger write itself (WITHDRAWAL +
   /// PAYOUT, one transaction, balance + drawer checks) lives in the
   /// repository; this only shows the result and reloads.
@@ -231,6 +247,7 @@ class RegisterScreenState extends State<RegisterScreen>
         builder: (_) => CashMovementPreviewScreen(
           movement: m,
           shifts: widget.shiftRepository,
+          workersPay: widget.workersPayRepository,
           currentUser: widget.currentUser,
           onChanged: widget.onShiftUpdated,
         ),
@@ -249,6 +266,7 @@ class RegisterScreenState extends State<RegisterScreen>
           pickupRepository: widget.pickupRepository,
           creditRepository: widget.creditRepository,
           inventoryRepository: widget.inventoryRepository,
+          workersPay: widget.workersPayRepository,
           onChanged: widget.onShiftUpdated,
           onPrintDayReport: widget.onPrintDayReport,
         ),
@@ -284,6 +302,19 @@ class RegisterScreenState extends State<RegisterScreen>
     if (ok == true) await loadData(silent: true);
   }
 
+  Future<void> _decidePurchaseVoid(DirectPurchase p, bool approve) async {
+    if (await decidePurchaseVoid(
+      context,
+      repository: widget.directPurchaseRepository!,
+      purchase: p,
+      user: widget.currentUser,
+      approve: approve,
+    )) {
+      widget.onShiftUpdated();
+      await loadData(silent: true);
+    }
+  }
+
   Future<void> _decideCashVoid(CashMovement m, bool approve) async {
     final ok = await runAction<bool>(
       context,
@@ -311,35 +342,44 @@ class RegisterScreenState extends State<RegisterScreen>
     }
   }
 
+  bool get _showWorkersPay =>
+      _workersBalance != null &&
+      (_workersBalance != 0 || _workersEntries.isNotEmpty);
+
   @override
   Widget build(BuildContext context) {
     final canHistory = widget.currentUser.can('register_history');
+    final phone = isPhone(context);
+    final cashButtons = [
+      _ActionPill(
+        label: '+ Cash in',
+        color: AppDesign.amountGreen,
+        onTap: _shift == null ? null : () => _newMovement(true),
+      ),
+      _ActionPill(
+        label: '− Cash out',
+        color: AppDesign.amountRed,
+        onTap: _shift == null ? null : () => _newMovement(false),
+      ),
+    ];
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
         title: 'Register',
         showBack: false,
         actions: [
-          const TopBarPill(icon: CupertinoIcons.calendar, label: 'Today'),
-          // H2: the workers'-pay pill — hidden only when the balance is 0
+          if (MediaQuery.sizeOf(context).width >= 1000)
+            const TopBarPill(icon: CupertinoIcons.calendar, label: 'Today'),
+          // The workers'-pay pill — hidden only when the balance is 0
           // AND nothing was earned or paid in the last 30 days.
-          if (_workersBalance != null &&
-              (_workersBalance != 0 || _workersEntries.isNotEmpty))
+          if (_showWorkersPay && !phone)
             TopBarPill(
               icon: CupertinoIcons.person_2,
               label: "Workers' pay ${formatMoney(_workersBalance!)}",
               onTap: _openWorkersPay,
             ),
-          _ActionPill(
-            label: '+ Cash in',
-            color: AppDesign.amountGreen,
-            onTap: _shift == null ? null : () => _newMovement(true),
-          ),
-          _ActionPill(
-            label: '− Cash out',
-            color: AppDesign.amountRed,
-            onTap: _shift == null ? null : () => _newMovement(false),
-          ),
+          if (!phone) ...cashButtons,
+          RefreshButton(onRefresh: loadData),
           MoreMenu(
             items: [
               if (canHistory)
@@ -349,14 +389,13 @@ class RegisterScreenState extends State<RegisterScreen>
                   label: 'Print day report',
                   onTap: () => widget.onPrintDayReport!(context, _today),
                 ),
-              MoreMenuItem(
-                label: 'Refresh',
-                onTap: () => loadData(silent: true),
-              ),
             ],
           ),
         ],
       ),
+      bottomNavigationBar: _isLoading || _loadError != null
+          ? null
+          : PhoneActionBar.of(context, cashButtons),
       body: AppBackground(child: _body()),
     );
   }
@@ -395,7 +434,9 @@ class RegisterScreenState extends State<RegisterScreen>
             children: [
               _drawerCard(),
               if (_isOwner &&
-                  (_saleVoids.isNotEmpty || _cashVoids.isNotEmpty)) ...[
+                  (_saleVoids.isNotEmpty ||
+                      _cashVoids.isNotEmpty ||
+                      _purchaseVoids.isNotEmpty)) ...[
                 const SizedBox(height: 14),
                 _waitingCard(),
               ],
@@ -455,14 +496,14 @@ class RegisterScreenState extends State<RegisterScreen>
       _SmallKpi(
         letter: '+',
         label: 'Cash in',
-        value: '+${formatMoney(credits)}',
+        value: credits == 0 ? '0' : '+${formatMoney(credits)}',
         caption: day == null ? null : '${day.creditsCount} today',
         tone: StatusTone.green,
       ),
       _SmallKpi(
         letter: '−',
         label: 'Cash out',
-        value: '−${formatMoney(debits)}',
+        value: debits == 0 ? '0' : '−${formatMoney(debits)}',
         caption: day == null ? null : '${day.debitsCount} today',
         tone: StatusTone.red,
       ),
@@ -472,17 +513,23 @@ class RegisterScreenState extends State<RegisterScreen>
         : width >= 700
         ? 3
         : 2;
-    const gap = 12.0;
-    final tileWidth = (width - gap * (columns - 1)) / columns;
-    return Wrap(
-      spacing: gap,
-      runSpacing: gap,
-      children: [
-        for (var i = 0; i < tiles.length; i++)
-          SizedBox(
-            width: i == 0 && columns == 2 ? width : tileWidth,
-            child: tiles[i],
+    if (isPhone(context)) {
+      return PhoneStats(hero: tiles.first, [
+        ...tiles.skip(1),
+        if (_showWorkersPay)
+          PhoneRow(
+            "Workers' pay",
+            value: formatMoney(_workersBalance!),
+            onTap: _openWorkersPay,
           ),
+      ]);
+    }
+    if (columns == 5) return TileRows(tiles, columns: 5);
+    return Column(
+      children: [
+        SizedBox(width: double.infinity, child: tiles.first),
+        const SizedBox(height: 12),
+        TileRows(tiles.sublist(1), columns: columns == 3 ? 4 : 2),
       ],
     );
   }
@@ -580,10 +627,6 @@ class RegisterScreenState extends State<RegisterScreen>
           const SizedBox(height: 8),
           SummaryRow('From yesterday', formatMoney(day.drawerStart)),
           SummaryRow('Cash sales', money(day.cashSales)),
-          SummaryRow(
-            'Credit repayments (cash)',
-            money(day.creditRepaymentsCash),
-          ),
           if (day.bulkOrderCash != 0)
             SummaryRow('Faktur payments (cash)', money(day.bulkOrderCash)),
           SummaryRow('Cash in', money(day.creditsIn)),
@@ -593,7 +636,7 @@ class RegisterScreenState extends State<RegisterScreen>
           if (day.voidRefundsCash != 0)
             SummaryRow('Refunds for voided sales', money(-day.voidRefundsCash)),
           if (day.cashRefunds != 0)
-            SummaryRow('Pickup cash refunds', money(-day.cashRefunds)),
+            SummaryRow('ቀሪ እቃ refunds', money(-day.cashRefunds)),
           if (day.cashPaymentChanges != 0)
             SummaryRow(
               'Cash changes from edits',
@@ -623,13 +666,15 @@ class RegisterScreenState extends State<RegisterScreen>
   }
 
   Widget _waitingCard() {
-    final count = _saleVoids.length + _cashVoids.length;
+    final count =
+        _saleVoids.length + _cashVoids.length + _purchaseVoids.length;
     Widget item(
       String title,
       String sub,
       Future<void> Function() reject,
-      Future<void> Function() approve,
-    ) {
+      Future<void> Function() approve, {
+      String? effect,
+    }) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Column(
@@ -654,6 +699,17 @@ class RegisterScreenState extends State<RegisterScreen>
                 fontFamily: AppDesign.fontBody,
               ),
             ),
+            if (effect != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                effect,
+                style: TextStyle(
+                  color: AppDesign.textSecondary,
+                  fontSize: 11.5,
+                  fontFamily: AppDesign.fontBody,
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             Row(
               children: [
@@ -692,6 +748,14 @@ class RegisterScreenState extends State<RegisterScreen>
           () => _decideCashVoid(m, false),
           () => _decideCashVoid(m, true),
         ),
+      for (final p in _purchaseVoids)
+        item(
+          'Void purchase ${purchaseReference(p)}',
+          '${p.voidRequestedByName ?? ''} · "${p.voidReason ?? ''}"',
+          () => _decidePurchaseVoid(p, false),
+          () => _decidePurchaseVoid(p, true),
+          effect: purchaseVoidEffect(p),
+        ),
     ];
     return KitCard(
       child: Column(
@@ -721,6 +785,14 @@ class _ActionPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return BusyButton(
+        label: label,
+        big: true,
+        style: BusyButtonStyle.outline,
+        onPressed: onTap == null ? null : () async => onTap!(),
+      );
+    }
     return Semantics(
       button: true,
       label: label,
@@ -761,6 +833,15 @@ class _DrawerTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) {
+      return PhoneHero(
+        label: 'Cash in drawer now',
+        value: value,
+        valueKey: const Key('register_drawer_now'),
+        sub: caption,
+        color: AppDesign.amountGreen,
+      );
+    }
     return Container(
       constraints: const BoxConstraints(minHeight: 112),
       padding: const EdgeInsets.all(16),
@@ -808,7 +889,7 @@ class _DrawerTile extends StatelessWidget {
   }
 }
 
-/// White KPI tile with a letter badge (mockups 16/17).
+/// White KPI tile with a letter badge.
 class _SmallKpi extends StatelessWidget {
   final String letter;
   final String label;

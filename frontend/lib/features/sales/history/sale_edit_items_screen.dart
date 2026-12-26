@@ -12,13 +12,13 @@ import 'sale_history_source.dart';
 
 class _EditRow {
   final PosInventoryProductMatch match;
-  int unitIndex;
+  int? unitIndex;
   final TextEditingController qty;
   final TextEditingController price;
 
   /// The original line (null for an item added in this edit).
   final SaleItem? original;
-  final int originalUnitIndex;
+  final int? originalUnitIndex;
 
   _EditRow({
     required this.match,
@@ -54,7 +54,7 @@ class _EditRow {
   /// Smallest-unit milliunits this row takes from stock.
   int get baseMilli {
     final q = qtyMilli ?? 0;
-    final factor = product.unitFactorMilliunitsAt(unitIndex);
+    final factor = product.unitFactorMilliunitsAt(unitIndex ?? 0);
     return (q * factor + 500) ~/ 1000;
   }
 
@@ -64,7 +64,7 @@ class _EditRow {
   }
 }
 
-/// Edit items (Round 3, C5, mockup 11): the POS table for an existing sale.
+/// Edit items: the POS table for an existing sale.
 /// Changed cells get an amber border and "was X" under the total. Save opens
 /// Edit payments prefilled when the total changed, and both are saved as ONE
 /// editSale call (kind ITEMS). Pops true when saved.
@@ -164,6 +164,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
     if (_rows.isEmpty) return 'Keep at least one item, or void the sale.';
     final base = <String, int>{};
     for (final r in _rows) {
+      if (r.unitIndex == null) return 'Pick the unit of ${r.product.name} to go on.';
       if (r.qtyMilli == null || r.qtyMilli! <= 0) {
         return 'Enter a quantity greater than zero for ${r.product.name}.';
       }
@@ -225,11 +226,11 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
       _rows.add(
         _EditRow(
           match: match,
-          unitIndex: 0,
+          unitIndex: match.product.unitOptionCount == 1 ? 0 : null,
           qtyText: '1',
-          priceText: MoneyUtils.minorUnitsToString(
+          priceText: match.product.unitOptionCount == 1 ? MoneyUtils.minorUnitsToString(
             match.product.priceForUnitIndex(0),
-          ),
+          ) : '',
         ),
       );
     });
@@ -241,7 +242,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
       for (final r in _rows)
         SaleEditLine(
           productId: r.product.id,
-          unitIndex: r.unitIndex,
+          unitIndex: r.unitIndex!,
           quantityMilliunits: r.qtyMilli!,
           unitPriceMinorUnits: r.priceMinor!,
         ),
@@ -288,6 +289,18 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
   Widget build(BuildContext context) {
     final problem = _loading ? null : _problem;
     final canSave = !_loading && problem == null && _changed;
+    final buttons = [
+      BusyButton(
+        label: 'Cancel',
+        style: BusyButtonStyle.outline,
+        onPressed: () async => Navigator.of(context).pop(false),
+      ),
+      BusyButton(
+        key: const Key('edit_items_save'),
+        label: 'Save changes',
+        onPressed: canSave ? _save : null,
+      ),
+    ];
     return Scaffold(
       backgroundColor: AppDesign.screenBg,
       appBar: AppTopBar(
@@ -297,18 +310,10 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
           const StatusChip('Will be tagged Edited', tone: StatusTone.amber),
         ],
         actions: [
-          BusyButton(
-            label: 'Cancel',
-            style: BusyButtonStyle.outline,
-            onPressed: () async => Navigator.of(context).pop(false),
-          ),
-          BusyButton(
-            key: const Key('edit_items_save'),
-            label: 'Save changes',
-            onPressed: canSave ? _save : null,
-          ),
+          if (!isPhone(context)) ...buttons,
         ],
       ),
+      bottomNavigationBar: PhoneActionBar.of(context, buttons),
       body: AppBackground(child: _body(problem)),
     );
   }
@@ -440,6 +445,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
     final was = r.original?.lineTotalMinorUnits;
     final unitSelect = KitSelect<int>(
       value: r.unitIndex,
+      hint: 'Pick unit',
       options: [
         for (var i = 0; i < r.product.unitOptionCount; i++)
           KitOption(i, r.product.unitLabelAt(i)),
@@ -462,6 +468,8 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
     );
     final price = KitTextField(
       controller: r.price,
+      hint: '–',
+      enabled: r.unitIndex != null,
       numeric: true,
       alignRight: true,
       highlight: r.original != null && r.priceChanged,
@@ -472,7 +480,7 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          total == null ? '—' : formatMoney(total),
+          total == null ? '–' : formatMoney(total),
           style: AppDesign.data(
             fontSize: 13.5,
             weight: FontWeight.w700,
@@ -504,6 +512,9 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
             fontFamily: AppDesign.fontBody,
           ),
         ),
+        if (r.unitIndex == null)
+          Text('Pick the unit of ${r.product.name} to go on.',
+            style: TextStyle(color: AppDesign.amountAmber)),
         Text(
           '${r.product.formatStockBreakdown(r.match.onHandMilliunits)} '
           'in ${r.match.storeName}',
@@ -523,6 +534,52 @@ class _SaleEditItemsScreenState extends State<SaleEditItemsScreen> {
         r.dispose();
       }),
     );
+    if (isPhone(context)) {
+      final text = r.qty.text.trim();
+      final unit = r.unitIndex == null
+          ? ''
+          : r.product.unitLabelAt(r.unitIndex!);
+      return DecoratedBox(
+        key: ObjectKey(r),
+        decoration: BoxDecoration(
+          color: changed && r.original != null
+              ? AppDesign.chipAmberFill.withValues(alpha: 0.35)
+              : null,
+          border: Border(bottom: BorderSide(color: AppDesign.hairline)),
+        ),
+        child: PhoneLine(
+          name: r.product.name,
+          detail: [
+            '${text.isEmpty ? '0' : text} $unit × ${r.price.text}',
+            if (changed && was != null && was != total)
+              'was ${formatMoney(was)}',
+          ].join(' · '),
+          total: total == null ? '–' : formatMoney(total),
+          stock:
+              '${r.product.formatStockBreakdown(r.match.onHandMilliunits)} '
+              'in ${r.match.storeName}',
+          warning: r.unitIndex == null
+              ? 'Pick the unit of ${r.product.name} to go on.'
+              : null,
+          openNow: r.original == null && text.isEmpty,
+          unit: r.product.unitOptionCount <= 1 ? null : unitSelect,
+          qty: QtyStepper(
+            controller: r.qty,
+            max: 1 << 40,
+            hint: '0',
+            fieldWidth: 110,
+            autofocus: text.isEmpty,
+            onChanged: (_) => setState(() {}),
+          ),
+          priceLabel: unit.isEmpty ? 'Price' : 'Price for 1 $unit',
+          price: price,
+          onRemove: () => setState(() {
+            _rows.remove(r);
+            r.dispose();
+          }),
+        ),
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         color: changed && r.original != null

@@ -335,7 +335,7 @@ Deno.test("feature gate allows cashier holding the tick", async () => {
   assertEquals(r.json.ok, true);
 });
 
-// F4 reporting (Task 2.1): the five profit reports are the ONE place where a
+// Reporting: the five profit reports are the ONE place where a
 // single tick is not enough — `reports` reaches the screen and `cost_profit`
 // unlocks cost, so a cashier holding only one of them must be refused.
 Deno.test("profit reports need reports AND cost_profit", async () => {
@@ -475,7 +475,7 @@ Deno.test("save_product validates and rejects duplicate names", async () => {
   assert(typeof ok.json.id === "string");
 });
 
-// MU-01: an update that omits pack_units_json keeps the stored units; a
+// An update that omits pack_units_json keeps the stored units; a
 // malformed value is refused; a valid array is stored canonically.
 Deno.test("update_product only touches pack units when sent", async () => {
   const stored = JSON.stringify([{ unit: "Piece", factor_milliunits: 12000 }]);
@@ -679,7 +679,12 @@ Deno.test("insert_sale validates items and payment method", async () => {
       payment_method: "cash",
       shift_id: "shift-1",
     },
-    items: [{ product_name: "Flour", quantity: 2 }],
+    // Only Home/Giveaway may have no price.
+    items: [{
+      product_name: "Flour",
+      quantity: 2,
+      unit_price_minor_units: 100,
+    }],
     device_id: "dev-9",
   });
   assertEquals(ok.status, 200);
@@ -693,7 +698,7 @@ Deno.test("insert_sale validates items and payment method", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Credit: CR-04 deleting a debtor
+// Credit: deleting a debtor
 // ---------------------------------------------------------------------------
 
 // pos_credit_customer_balances has no default handler: the shape mirrors the
@@ -706,6 +711,12 @@ function creditDb(
   return createMockDb(
     {
       ...baseSeed(),
+      bulk_orders: orders.map((o) => ({
+        ...o,
+        customer_id: CID,
+        pos_customer_id: "c1",
+        archived_at: null,
+      })),
       pos_customers: [{
         id: "c1",
         customer_id: CID,
@@ -728,7 +739,7 @@ function creditDb(
         pos_customer_id: "c1",
         outstanding_minor_units: outstanding,
       }],
-      // Round 5 C10: deleting also checks the customer's open fakturs.
+      // Deleting also checks the customer's open fakturs.
       pos_list_bulk_orders: () => ({ orders }),
     },
   );
@@ -738,14 +749,12 @@ Deno.test("bulk order money actions are owner-only", async () => {
   const db = await cashierDb(["pos", "bulk_orders", "bulk_orders_take"]);
   for (
     const action of [
-      "release_bulk_order",
+      "faktur_pay",
+      "set_bulk_order_rest_moved",
       "unrelease_bulk_order",
       "untake_bulk_order_line",
-      "pay_bulk_order",
-      "cancel_bulk_order_lines",
       "save_bulk_customer",
       "remove_bulk_customer",
-      "save_bulk_customer_prices",
     ]
   ) {
     const r = await cashierCall(db, action, { order_id: "bo-1" });
@@ -808,76 +817,94 @@ Deno.test("delete_credit_customer is owner-only", async () => {
   assertEquals(live.length, 1);
 });
 
-Deno.test("delete_credit_customer refuses a customer who still owes money", async () => {
+Deno.test("a loan does not block deleting a customer", async () => {
   const db = creditDb(5000);
   const r = await ownerCall(db, "delete_credit_customer", { id: "c1" });
-  assertEquals(r.status, 409);
-  assertEquals(
-    r.json.error,
-    "This customer still owes money. Settle the balance first.",
-  );
-  const live = db.table("pos_customers").filter((c) => c.deleted_at === null);
-  assertEquals(live.length, 1, "a debtor must not be soft-deleted");
-});
-
-Deno.test("delete_credit_customer soft-deletes a settled customer", async () => {
-  const db = creditDb(0);
-  const r = await ownerCall(db, "delete_credit_customer", { id: "c1" });
   assertEquals(r.status, 200);
-  assertEquals(r.json.ok, true);
-  const row = db.table("pos_customers").find((c) => c.id === "c1");
-  assert(row, "customer row must still exist (soft delete)");
-  assert(row!.deleted_at, "expected deleted_at to be set");
 });
 
-Deno.test("delete_credit_customer refuses a customer who owes on a faktur", async () => {
-  // Round 5 C10: 10 x 5,000 + 10 x 200 workers' price; 50,000 paid leaves 2,000.
-  const order = (paidItems: number, paidWorkers: number) => ({
-    id: "f1",
-    customer_id: "c1",
-    status: "OPEN",
-    cancelled_at: null,
-    lines: [{
-      quantity_milliunits: 10000,
-      cancelled_milliunits: 0,
-      unit_price_minor_units: 5000,
-      workers_price_minor_units: 200,
-      deleted_at: null,
-    }],
-    payments: [{
-      kind: "PAYMENT",
-      items_part_minor_units: paidItems,
-      workers_part_minor_units: paidWorkers,
-    }],
-  });
-  const owing = creditDb(0, [order(50000, 0)]);
-  const refused = await ownerCall(owing, "delete_credit_customer", {
-    id: "c1",
-  });
-  assertEquals(refused.status, 409);
-  assertEquals(
-    refused.json.error,
-    "This customer still owes on faktur. Settle it first.",
-  );
-  assertEquals(owing.table("pos_customers")[0].deleted_at, null);
-
-  const paid = creditDb(0, [order(50000, 2000)]);
-  const ok = await ownerCall(paid, "delete_credit_customer", { id: "c1" });
-  assertEquals(ok.status, 200);
+Deno.test("an open faktur blocks deletion even when paid", async () => {
+  const db = creditDb(0, [{ id: "f1" }]);
+  const r = await ownerCall(db, "delete_credit_customer", { id: "c1" });
+  assertEquals(r.status, 409);
+  assertEquals(r.json.error, "This customer still has an open faktur.");
 });
 
-Deno.test("Berari cannot be renamed or removed", async () => {
-  // Round 5 B1: the walk-in customer is fixed, for the owner too.
+Deno.test("fixed customers cannot be renamed or removed", async () => {
+  // The walk-in customer is fixed, for the owner too.
   const db = creditDb(0);
   const removed = await ownerCall(db, "delete_credit_customer", {
     id: "walk-in",
   });
   assertEquals(removed.status, 400);
+  assertEquals(removed.json.error, "Berari cannot be removed.");
+  const removedGiveaway = await ownerCall(db, "delete_credit_customer", {
+    id: "giveaway",
+  });
+  assertEquals(removedGiveaway.status, 400);
+  assertEquals(removedGiveaway.json.error, "Home/Giveaway cannot be removed.");
   const renamed = await ownerCall(db, "save_credit_customer", {
     customer: { id: "walk-in", name: "Someone" },
   });
   assertEquals(renamed.status, 400);
   assertEquals(renamed.json.error, "Berari cannot be renamed.");
+  const renamedGiveaway = await ownerCall(db, "save_credit_customer", {
+    customer: { id: "giveaway", name: "Someone" },
+  });
+  assertEquals(renamedGiveaway.status, 400);
+  assertEquals(renamedGiveaway.json.error, "Home/Giveaway cannot be renamed.");
+});
+
+Deno.test("D7 bulk_orders_take reads faktur cities and customers but not save", async () => {
+  const db = createMockDb({
+    ...baseSeed(),
+    pos_users: [
+      userRow(),
+      userRow({
+        id: CASHIER_ID,
+        username: "0922222222",
+        role: "CASHIER",
+        permissions: ["bulk_orders_take"],
+      }),
+    ],
+    faktur_cities: [{
+      id: "city-1",
+      customer_id: CID,
+      name: "Adama",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      deleted_at: null,
+    }],
+  }, {
+    pos_list_bulk_orders: () => ({ orders: [] }),
+  });
+  const cities = await cashierCall(db, "list_faktur_cities");
+  assertEquals(cities.status, 200);
+  assertEquals(cities.json.ok, true);
+  const customers = await cashierCall(db, "list_bulk_customers");
+  assertEquals(customers.status, 200);
+  assertEquals(customers.json.ok, true);
+  assertEquals(
+    (await cashierCall(db, "save_faktur_city", { name: "Moyale" })).status,
+    403,
+  );
+
+  for (
+    const action of [
+      "list_faktur_cities",
+      "list_bulk_customers",
+      "save_faktur_city",
+    ]
+  ) {
+    const refused = await cashierCall(cashierDb(["pos"]), action, {
+      name: "Moyale",
+    });
+    assertEquals(
+      refused.status,
+      403,
+      `${action} must refuse a pos-only cashier`,
+    );
+  }
 });
 
 Deno.test("next_receipt_number returns string receipt", async () => {
@@ -941,12 +968,8 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "insert_sale",
   "get_sale",
   "list_credit_customers",
-  "list_credit_customer_credits",
-  "credit_customer_balance",
   "save_credit_customer",
   "delete_credit_customer",
-  "list_credit_repayments",
-  "record_credit_repayment",
   "search_sales",
   "void_sale",
   "request_void",
@@ -975,8 +998,6 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "update_picklist_items",
   "get_customers",
   "add_customer",
-  "toggle_picklist_item",
-  "update_picklist_item",
   "delete_picklist_item",
   "delete_picklist",
   "list_stores",
@@ -1021,10 +1042,16 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "last_purchase_cost",
   "edit_purchase",
   "list_purchase_revisions",
+  "purchase_void_check",
+  "request_purchase_void",
+  "void_purchase",
+  "approve_purchase_void",
+  "send_again",
+  "reject_purchase_void",
   "dashboard_summary",
   "revenue_trend",
   "report_summary",
-  // F4 reporting (Task 2.1): profit, per-day, per-item, inventory value and
+  // Reporting: profit, per-day, per-item, inventory value and
   // stock losses — the `cost_profit` reports.
   "report_profit_summary",
   "report_profit_by_day",
@@ -1035,7 +1062,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "list_devices",
   "deactivate_device",
   "reactivate_device",
-  // F1 collect later (Task 4.2/4.3): pickups board, record, owner cancel,
+  // Collect later: pickups board, record, owner cancel,
   // swap and per-line history.
   "list_waiting_pickups",
   "list_done_pickups",
@@ -1045,23 +1072,23 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "cancel_pickup_remainder",
   "swap_collect_later",
   "pickup_history",
-  // F2 bulk orders: entry/edit, worker take tick, owner money actions.
+  // Bulk orders: entry/edit, worker take tick, owner money actions.
   "list_bulk_orders",
   "get_bulk_order",
   "save_bulk_order",
   "release_bulk_order",
+  "archive_bulk_order",
+  "set_bulk_order_rest_moved",
   "unrelease_bulk_order",
   "take_bulk_order_line",
   "untake_bulk_order_line",
-  "pay_bulk_order",
   "cancel_bulk_order_lines",
   "bulk_orders_report",
-  // Round 4 I1: bulk-order customer list and fixed prices.
+  // Bulk-order customer list and fixed prices.
   "list_bulk_customers",
   "save_bulk_customer",
   "remove_bulk_customer",
-  "save_bulk_customer_prices",
-  // Round 5: faktur cities, oldest-first payment, left for pickup, and the
+  // Faktur cities, oldest-first payment, left for pickup, and the
   // cancel credits behind the customer tiles.
   "list_faktur_cities",
   "save_faktur_city",
@@ -1069,25 +1096,35 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "move_bulk_customer",
   "faktur_pay",
   "bulk_order_leave_for_pickup",
-  "loan_cancel_credits",
-  // F3 shop profile
+  // Shop profile
   "get_shop_profile",
   "save_shop_profile",
-  // R3-B: sale edits, cash voids and register days.
+  // Sale edits, cash voids and register days.
   "edit_sale",
-  "mark_bulk_order_paid_step",
   "request_cash_void",
   "approve_cash_void",
   "reject_cash_void",
   "register_day",
   "register_days",
-  // Round 4 H1: the workers' pay ledger (pill + owner payout).
+  // The workers' pay ledger (pill + owner payout).
   "get_workers_pay",
   "pay_workers",
   // Registered monolith actions from earlier rounds that were missing from
   // this parity list (sale edit revision history and store rename).
   "get_sale_revisions",
   "rename_store",
+  // Salesman.
+  "salesman_book",
+  "salesman_to_give",
+  "create_salesman_sale",
+  "give_salesman_sale",
+  "save_salesman_item",
+  "adjust_salesman_item",
+  "edit_salesman_sale",
+  "release_salesman_sale",
+  "pay_salesman_sale",
+  "cancel_salesman_sale",
+  "archive_salesman_sale",
 ];
 
 Deno.test(
@@ -1125,7 +1162,7 @@ Deno.test("every registered action is reachable (never 'Unknown action')", async
   }
 });
 
-// SEC-04: guessing the current password in change_password is charged to the
+// Guessing the current password in change_password is charged to the
 // same failure bucket as login, so it is throttled the same way.
 Deno.test("change_password wrong guesses share the login throttle", async () => {
   resetMockRateLimits();
@@ -1183,7 +1220,7 @@ Deno.test("get_sale answers whether a timed-out sale was recorded", async () => 
 });
 
 // ---------------------------------------------------------------------------
-// Voids of part-repaid credit sales (owner decision 2026-12-13, 20270109)
+// Voids of part-repaid credit sales (owner decision 2026-12-13)
 // ---------------------------------------------------------------------------
 
 function refundDb(refund: number) {
@@ -1255,4 +1292,103 @@ Deno.test("void_sale with nothing to refund needs no confirmation", async () => 
   });
   assertEquals(r.status, 200);
   assertEquals(calls, ["void"]);
+});
+
+Deno.test("a page opened by one tick gets every list that page reads", () => {
+  const pages: Record<string, string[]> = {
+    dashboard: [
+      "report_summary",
+      "search_sales",
+      "list_bulk_customers",
+      "list_faktur_cities",
+    ],
+    reports: [
+      "search_sales",
+      "list_direct_purchases",
+      "list_purchase_receipts",
+      "list_inventory",
+      "list_cash_movements",
+    ],
+    pickups: ["list_faktur_cities", "list_bulk_customers"],
+    warehouse: ["list_bulk_orders", "get_bulk_order", "list_faktur_cities"],
+    warehouse_fill: ["list_bulk_orders", "get_bulk_order", "get_customers"],
+    bulk_orders: ["list_credit_customers", "list_sellable_stores"],
+    bulk_orders_take: ["list_picklists", "get_picklist_items", "get_customers"],
+  };
+  for (const [tick, actions] of Object.entries(pages)) {
+    for (const action of actions) {
+      assert(ACTION_FEATURES[action].includes(tick), `${tick}: ${action}`);
+    }
+  }
+});
+
+Deno.test("the owner can give a worker every right there is", async () => {
+  const source = await Deno.readTextFile(
+    new URL(
+      "../../../../dart/pos_contracts/lib/src/repositories/feature_gate.dart",
+      import.meta.url,
+    ),
+  );
+  const list = source.match(/kFeatureOrder = \[([\s\S]*?)\];/)![1];
+  const all = [...list.matchAll(/^\s*'(\w+)',/gm)].map((m) => m[1]);
+  assert(all.length > 10);
+  const seed = baseSeed();
+  seed.pos_users.push(userRow({ id: CASHIER_ID, role: "CASHIER" }));
+  const db = createMockDb(seed);
+  const r = await ownerCall(db, "set_user_permissions", {
+    target_user_id: CASHIER_ID,
+    permissions: all,
+  });
+  assertEquals(r.status, 200);
+  assertEquals(db.table("pos_users")[1].permissions, all);
+});
+
+Deno.test("a city goes when its only customer is deleted", async () => {
+  const seed = baseSeed();
+  seed.pos_customers = [{ id: "c-1", customer_id: CID, deleted_at: null }];
+  seed.faktur_cities = [{ id: "ct", customer_id: CID, deleted_at: null }];
+  seed.bulk_customers = [{
+    id: "b",
+    customer_id: CID,
+    pos_customer_id: "c-1",
+    city_id: "ct",
+    deleted_at: null,
+  }];
+  const db = createMockDb(seed);
+  const held = await ownerCall(db, "delete_faktur_city", { city_id: "ct" });
+  assertEquals(held.status, 400);
+  db.table("pos_customers")[0].deleted_at = "2026-12-26T00:00:00Z";
+  const gone = await ownerCall(db, "delete_faktur_city", { city_id: "ct" });
+  assertEquals(gone.status, 200);
+  assert(db.table("faktur_cities")[0].deleted_at);
+});
+
+Deno.test("a press sent again after a lost answer runs once", async () => {
+  let answer: unknown = null;
+  let runs = 0;
+  const db = createMockDb(baseSeed(), {
+    pos_request_claim: () => answer,
+    pos_request_done: (p) => {
+      answer = p.p_answer;
+      return null;
+    },
+    pos_add_cash_movement: () => {
+      runs++;
+      return { ok: true };
+    },
+  });
+  const press = () =>
+    ownerCall(db, "add_cash_movement", {
+      shift_id: "s1",
+      type: "DEPOSIT",
+      amount_minor_units: 100,
+      reason: "tea",
+      request_key: "k1",
+    });
+  const first = await press();
+  assertEquals(first.status, 200);
+  assertEquals(await press(), first);
+  assertEquals(runs, 1);
+  answer = { busy: true };
+  assertEquals((await press()).status, 425);
 });

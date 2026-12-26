@@ -118,5 +118,8 @@ Future<void> savePdfDocument(
 String printFileName(String doc, String part, {DateTime? date}) {
   final d = date ?? DateTime.now();
   final safePart = sanitizePrintFileName(part);
+  if (safePart == 'document') {
+    return sanitizePrintFileName('${doc}_${formatPrintDate(d)}.pdf');
+  }
   return sanitizePrintFileName('${doc}_${safePart}_${formatPrintDate(d)}.pdf');
 }

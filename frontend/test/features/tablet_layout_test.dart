@@ -46,26 +46,26 @@ void main() {
     permissions: const [],
   );
 
-  Widget shell() => MainLayout(
+  Widget shell({User? user}) => MainLayout(
     db: db,
     productRepository: SqfliteProductRepository(db),
     saleRepository: SqfliteSaleRepository(db),
     userRepository: SqfliteUserRepository(db),
     shiftRepository: SqfliteShiftRepository(db),
     deviceId: 'test-device',
-    currentUser: staff,
+    currentUser: user ?? staff,
     onLogout: () {},
     isDarkMode: true,
     onToggleTheme: () {},
   );
 
-  Future<void> pumpAt(WidgetTester tester, Size size) async {
+  Future<void> pumpAt(WidgetTester tester, Size size, {User? user}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
     await tester.runAsync(() async {
-      await tester.pumpWidget(MaterialApp(home: shell()));
+      await tester.pumpWidget(MaterialApp(home: shell(user: user)));
       await Future<void>.delayed(const Duration(milliseconds: 150));
       await tester.pump();
       await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -98,11 +98,125 @@ void main() {
     expect(find.text('Wholesale POS'), findsWidgets);
   });
 
-  testWidgets('phone width still collapses to the compact hamburger layout', (
+  // The other pages are in a side menu behind the button in the header (asked
+  // by the owner, Dec 26 2026); the daily ones in the floating bar.
+  testWidgets('phone width gets the floating bar and the side menu', (
     tester,
   ) async {
     // Companion guard: proves the breakpoint is width-driven, not always-wide.
-    await pumpAt(tester, const Size(390, 844));
+    await pumpAt(
+      tester,
+      const Size(390, 844),
+      user: User(
+        id: staff.id,
+        username: 'staff',
+        passwordHash: 'x',
+        salt: 'y',
+        role: 'OWNER',
+      ),
+    );
     expect(find.byIcon(CupertinoIcons.line_horizontal_3), findsOneWidget);
+    expect(find.byType(Drawer), findsNothing);
+    final menu = find.byKey(const ValueKey('phone_menu')).hitTestable();
+    final drawer = find.byType(Drawer);
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    Future<void> open() async {
+      await tester.tap(menu);
+      await settle();
+      expect(drawer, findsOneWidget);
+    }
+
+    // The daily pages are not in it, the others are, Settings last.
+    await open();
+    Finder row(String label) =>
+        find.descendant(of: drawer, matching: find.text(label));
+    expect(row('POS'), findsNothing);
+    expect(row('Stores'), findsOneWidget);
+    expect(
+      tester.getTopLeft(row('Settings')).dy,
+      greaterThan(tester.getTopLeft(row('Reports')).dy),
+    );
+
+    // The cross, a touch beside it and the back button close it.
+    await tester.tap(find.byTooltip('Close menu'));
+    await settle();
+    expect(drawer, findsNothing);
+    await open();
+    await tester.tapAt(const Offset(380, 400));
+    await settle();
+    expect(drawer, findsNothing);
+    await open();
+    await tester.binding.handlePopRoute();
+    await settle();
+    expect(drawer, findsNothing);
+
+    // A page from the menu keeps the bar and the menu button; there too the
+    // back button closes the menu first, and only then leaves the page.
+    await open();
+    await tester.tap(row('Customers'));
+    await settle();
+    expect(drawer, findsNothing);
+    expect(find.text('Customers').hitTestable(), findsOneWidget);
+    expect(find.text('POS').hitTestable(), findsOneWidget);
+    await open();
+    await tester.binding.handlePopRoute();
+    await settle();
+    expect(drawer, findsNothing);
+    expect(find.text('Customers').hitTestable(), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle();
+    expect(find.text('Customers').hitTestable(), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 11));
+  });
+
+  testWidgets('phone bottom bar supports a warehouse badge', (tester) async {
+    final now = DateTime.now().toIso8601String();
+    await tester.runAsync(() async {
+      for (var i = 0; i < 3; i++) {
+        await db.insert('picklists', {
+          'id': 'pick-$i',
+          'customer_name': 'Customer',
+          'status': 'PENDING',
+          'created_by': staff.id,
+          'created_at': now,
+          'updated_at': now,
+        });
+      }
+    });
+    final warehouseUser = User(
+      id: staff.id,
+      username: 'staff',
+      passwordHash: 'x',
+      salt: 'y',
+      role: 'CASHIER',
+      permissions: const ['warehouse'],
+    );
+    tester.view.physicalSize = const Size(400, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(MaterialApp(home: shell(user: warehouseUser)));
+      for (var i = 0; i < 8; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+      }
+    });
+    expect(find.text('Warehouse'), findsWidgets);
+    expect(find.text('3'), findsWidgets);
+    final badge = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_CountDot').last;
+    final number = find.descendant(of: badge, matching: find.text('3'));
+    final center = tester.getCenter(badge);
+    final textCenter = tester.getCenter(number);
+    expect((center.dx - textCenter.dx).abs(), lessThanOrEqualTo(1.5));
+    expect((center.dy - textCenter.dy).abs(), lessThanOrEqualTo(1.5));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

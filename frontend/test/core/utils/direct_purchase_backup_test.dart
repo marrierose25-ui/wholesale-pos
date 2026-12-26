@@ -228,7 +228,7 @@ void main() {
     },
   );
 
-  test('a v33 backup missing the purchase tables is rejected', () async {
+  test('a backup missing the purchase tables is rejected', () async {
     final exportPath = await exportWithPurchase();
     final data =
         jsonDecode(await File(exportPath).readAsString()) as Map<String, dynamic>;
@@ -258,12 +258,12 @@ void main() {
     }
   });
 
-  test('a pre-v33 backup claiming purchase data is rejected', () async {
+  test('a backup from another version is rejected', () async {
     final exportPath = await exportWithPurchase();
     final data =
         jsonDecode(await File(exportPath).readAsString()) as Map<String, dynamic>;
-    data['version'] = 32;
-    final tampered = p.join(tempDir.path, 'old-version.json');
+    data['version'] = LocalDatabase.schemaVersion + 1;
+    final tampered = p.join(tempDir.path, 'other-version.json');
     await File(tampered).writeAsString(jsonEncode(data));
 
     final target = await LocalDatabase.openInMemory();

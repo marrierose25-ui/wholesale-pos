@@ -1,11 +1,8 @@
-// Extracted verbatim from the pre-Stage-6 application implementation.
-// Signatures and documentation are unchanged; only the SQLite factory
-// line (which belongs to the implementation package) was removed.
 import 'package:pos_contracts/src/utils/date_range.dart';
 import 'package:pos_core/reporting.dart';
 
 abstract class ReportingRepository {
-  /// Cost-aware profit for one period (Task 2.1, F4 reporting).
+  /// Cost-aware profit for one period (reporting).
   ///
   /// Revenue is each completed sale line's total minus its share of the
   /// sale's header discount ([DiscountAllocation]); voided sales are

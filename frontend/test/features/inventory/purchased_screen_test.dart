@@ -14,6 +14,9 @@ import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
 // ---------------------------------------------------------------------------
 
 class FakeDirectPurchases implements DirectPurchaseRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
   int creates = 0;
   final List<DirectPurchase> items = [];
   final List<int> requestedOffsets = [];
@@ -287,7 +290,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  // Round 3: the history screen stores every purchase under the party name
+  // The history screen stores every purchase under the party name
   // "Into Store" (the harness has no inventory repo, so the store falls back
   // to its generic name) and carries the DP- reference on the card.
   Future<void> openCard(WidgetTester tester) async {
@@ -350,7 +353,7 @@ void main() {
       expect(find.text('Flour'), findsOneWidget);
       expect(find.text('2 Pc'), findsOneWidget);
       // Total: 2000 * 5000 / 1000 = 10,000 minor units = Birr 100.00
-      expect(find.text('100.00 Br'), findsWidgets);
+      expect(find.text('100 Br'), findsWidgets);
     },
   );
 
@@ -368,13 +371,13 @@ void main() {
     await pump(tester, h);
 
     expect(find.text('Flour'), findsOneWidget);
-    // Round 5: G0
+
     await tester.tap(find.byType(HistoryDayCard).last);
     await tester.pumpAndSettle();
     expect(find.text('Sugar'), findsOneWidget);
 
     await tester.enterText(
-      find.byType(TextField), // Round 5: G0
+      find.byType(TextField),
       'sugar',
     );
     await tester.pumpAndSettle();
@@ -398,7 +401,7 @@ void main() {
 
     final yesterdayInMonth = _testYesterday.month == _testNow.month;
     expect(find.text('Flour'), findsOneWidget);
-    // Round 5: G0
+
     if (yesterdayInMonth) {
       await tester.tap(find.byType(HistoryDayCard).last);
       await tester.pumpAndSettle();
@@ -427,7 +430,7 @@ void main() {
 
     // This week includes today and Monday, but not last month.
     expect(find.text('DP-DP1'), findsOneWidget);
-    // Round 5: G0
+
     await tester.tap(find.byType(HistoryDayCard).last);
     await tester.pumpAndSettle();
     expect(find.text('DP-DP2'), findsOneWidget);
@@ -471,7 +474,7 @@ void main() {
     expect(find.text('Flour'), findsOneWidget);
     expect(find.text('Sugar'), findsOneWidget);
     // Total: (2000*5000 + 5000*4000)/1000 = 30,000 = Birr 300.00
-    expect(find.text('300.00 Br'), findsWidgets);
+    expect(find.text('300 Br'), findsWidgets);
     expect(find.text('Paid'), findsNothing);
     expect(find.text('Balance'), findsNothing);
   });
@@ -611,9 +614,9 @@ void main() {
     expect(find.text('DP-DP1'), findsWidgets);
     expect(find.text('Supplier'), findsNothing);
     expect(find.text('Store'), findsWidgets);
-    expect(find.text('Payment'), findsOneWidget);
+    expect(find.text('Payment'), findsNothing);
     expect(find.text('Total'), findsWidgets);
-    expect(find.text('100.00 Br'), findsWidgets);
+    expect(find.text('100 Br'), findsWidgets);
     expect(find.text('Paid'), findsNothing);
     expect(find.text('Balance'), findsNothing);
   });
@@ -660,11 +663,11 @@ void main() {
     // Items table: name, quantity+unit, unit price, line total.
     expect(find.text('Flour'), findsWidgets);
     expect(find.text('2 Pc'), findsWidgets);
-    expect(find.text('50.00 Br'), findsWidgets);
+    expect(find.text('50 Br'), findsWidgets);
     expect(find.text('Sugar'), findsWidgets);
     expect(find.text('5 Pc'), findsWidgets);
-    expect(find.text('40.00 Br'), findsWidgets);
-    expect(find.text('300.00 Br'), findsWidgets);
+    expect(find.text('40 Br'), findsWidgets);
+    expect(find.text('300 Br'), findsWidgets);
   });
 
   testWidgets(
@@ -681,7 +684,7 @@ void main() {
 
       // The method is a status chip and a detail row; no paid/balance money
       // is invented for a direct purchase.
-      expect(find.text('Cash'), findsWidgets);
+      expect(find.text('Cash'), findsNothing);
       expect(find.textContaining('not separately stored'), findsNothing);
       expect(find.text('Paid'), findsNothing);
       expect(find.text('Balance'), findsNothing);
@@ -803,7 +806,7 @@ void main() {
     await pump(tester, h);
 
     await tester.enterText(
-      find.byType(TextField), // Round 5: G0
+      find.byType(TextField),
       'sugar',
     );
     await tester.pumpAndSettle();

@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-/// R3: one immutable edit of a sale (kind ITEMS, PAYMENTS or RETURN).
+/// One immutable edit of a sale (kind ITEMS, PAYMENTS or RETURN).
 /// [beforeJson]/[afterJson] hold `{lines, payments, totals}` snapshots so
 /// the Changes tab can show the old and new version side by side.
 class SaleRevision {

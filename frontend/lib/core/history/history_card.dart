@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 
 import '../theme/app_design.dart';
-import '../theme/ui_kit/status_chip.dart';
+import '../theme/ui_kit/ui_kit.dart';
 import 'history_models.dart';
 
 /// "16:05" for today, otherwise "17 Dec · 16:05".
@@ -47,7 +47,7 @@ const List<String> _monthShort = [
   'Dec',
 ];
 
-/// History entry card (mockup 01): tinted header with the party initial,
+/// History entry card: tinted header with the party initial,
 /// name, sub line, doc number and time; up to two item lines; chips and the
 /// total in the footer. Voided entries show a grey struck total and a red
 /// void note.
@@ -65,8 +65,39 @@ class HistoryCard extends StatelessWidget {
     HistoryTotalTone.greyStruck => AppDesign.textMuted,
   };
 
+  Widget _phoneRow() {
+    final where = [
+      entry.docNo,
+      formatHistoryTime(entry.time, now: now),
+      entry.partySub,
+    ].where((t) => t.trim().isNotEmpty).join(' · ');
+    final shown = entry.lines.take(3).map((l) {
+      final qty = l.qtyText.trim();
+      return qty.isEmpty ? l.label : '${l.label} $qty';
+    });
+    final extra = entry.lines.length - shown.length;
+    return PhoneBand(
+      child: PhoneRow(
+        entry.partyName,
+        sub: [
+          where,
+          if (entry.lines.isNotEmpty)
+            '${shown.join(', ')}${extra > 0 ? ' +$extra more' : ''}',
+          if (entry.progressLabel != null) entry.progressLabel!,
+          if (entry.voidNote != null) entry.voidNote!,
+        ].join('\n'),
+        struck: entry.partyStruck,
+        value: entry.totalMinor == null ? null : formatMoney(entry.totalMinor!),
+        valueColor: _totalColor,
+        chips: phoneChips(entry.chips),
+        onTap: onTap,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (isPhone(context)) return _phoneRow();
     final firstLines = entry.lines.take(entry.maxLines).toList();
     final extra = entry.lines.length - firstLines.length;
 
@@ -83,7 +114,7 @@ class HistoryCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            color: entry.headerTint ?? AppDesign.headerTint,
+            color: AppDesign.headerTint,
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -121,6 +152,9 @@ class HistoryCard extends StatelessWidget {
                           fontWeight: FontWeight.w700,
                           fontFamily: AppDesign.fontBody,
                           height: 1.2,
+                          decoration: entry.partyStruck
+                              ? TextDecoration.lineThrough
+                              : null,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -142,7 +176,8 @@ class HistoryCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
+                    if (entry.docNo.isNotEmpty)
+                      Text(
                       entry.docNo,
                       style: TextStyle(
                         color: AppDesign.link,
@@ -229,13 +264,16 @@ class HistoryCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: _TotalText(entry: entry, color: _totalColor),
+                    // Cards about goods only have no money to show.
+                    if (entry.totalMinor != null) ...[
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: _TotalText(entry: entry, color: _totalColor),
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
                 if (entry.voidNote != null)
@@ -348,16 +386,6 @@ class _TotalText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (entry.totalMinor == null) {
-      return Text(
-        '—',
-        style: AppDesign.data(
-          fontSize: 16,
-          weight: FontWeight.w700,
-          color: AppDesign.textMuted,
-        ),
-      );
-    }
     final struck = entry.totalTone == HistoryTotalTone.greyStruck;
     return Text(
       MoneyUtils.formatBr(entry.totalMinor!),

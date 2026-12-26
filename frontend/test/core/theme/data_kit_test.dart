@@ -186,7 +186,8 @@ void main() {
   });
 
   group('KpiTile and KpiGrid', () {
-    testWidgets('2 columns at 360 px and 4 columns at 1280 px, no overflow', (
+    // Phone redesign (Dec 2026): under 600 px the tiles are rows, not a grid.
+    testWidgets('rows at 360 px and 4 columns at 1280 px, no overflow', (
       tester,
     ) async {
       for (final size in const [Size(360, 800), Size(1280, 800)]) {
@@ -194,7 +195,7 @@ void main() {
         tester.view.devicePixelRatio = 1.0;
         await tester.pumpWidget(
           host(
-            Padding(
+            SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: KpiGrid(
                 children: [
@@ -218,10 +219,11 @@ void main() {
         final y1 = tester.getTopLeft(find.byKey(const ValueKey('kpi-1'))).dy;
         final y2 = tester.getTopLeft(find.byKey(const ValueKey('kpi-2'))).dy;
         final y3 = tester.getTopLeft(find.byKey(const ValueKey('kpi-3'))).dy;
-        expect(y1, y0);
         if (size.width < 600) {
-          expect(y2, greaterThan(y0));
+          expect(y1, greaterThan(y0));
+          expect(y2, greaterThan(y1));
         } else {
+          expect(y1, y0);
           expect(y2, y0);
           expect(y3, y0);
         }
@@ -345,7 +347,7 @@ void main() {
         positive.style?.fontFeatures,
         contains(const FontFeature.tabularFigures()),
       );
-      final negative = tester.widget<Text>(find.text('-5.00 Br'));
+      final negative = tester.widget<Text>(find.text('-5 Br'));
       expect(negative.style?.color, AppDesign.danger);
     });
 

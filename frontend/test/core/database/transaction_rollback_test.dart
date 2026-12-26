@@ -9,8 +9,9 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 
 import '../../helpers/sale_fixtures.dart';
+import '../../helpers/empty_backup.dart';
 
-/// Stage 6.0 characterisation of the write transactions in the repository
+/// The write transactions in the repository
 /// layer.
 ///
 /// Every test induces a genuine SQLite failure *after* earlier statements in
@@ -38,7 +39,7 @@ void main() {
     tempDir = await Directory.systemTemp.createTemp('stage60_rollback_');
     PathProviderPlatform.instance = _FakePathProvider(tempDir.path);
     db = await LocalDatabase.openInMemory();
-    // Round 5 B1: a new database queues its Berari row; start empty.
+    // A new database queues its Berari row; start empty.
     await db.delete('sync_outbox');
     final now = DateTime.now().toIso8601String();
     await db.insert('users', {
@@ -280,9 +281,7 @@ void main() {
   group('restore', () {
     Map<String, dynamic> buildBackup() {
       final now = DateTime.now().toIso8601String();
-      return {
-        'exported_at': now,
-        'version': LocalDatabase.schemaVersion,
+      return backupWith({
         'users': [
           {
             'id': 'owner-1',
@@ -304,24 +303,19 @@ void main() {
             'updated_at': now,
           },
         ],
-        'sales': <dynamic>[],
-        'sale_items': <dynamic>[],
-        'stock_movements': <dynamic>[],
-        'inventory_sync_conflicts': <dynamic>[],
-        'inventory_stock_adjustments': <dynamic>[],
-        'stock_operations': <dynamic>[],
-        'stocktake_lines': <dynamic>[],
-        'direct_purchases': <dynamic>[],
-        'direct_purchase_lines': <dynamic>[],
-        'shifts': <dynamic>[],
-        'cash_movements': <dynamic>[],
-        'audit_logs': <dynamic>[],
+        'shifts': [
+          {
+            'id': 'restored-shift',
+            'cashier_id': 'owner-1',
+            'opening_cash_minor_units': 0,
+            'status': 'CLOSED',
+            'opened_at': now,
+          },
+        ],
         'devices': [
           {'id': 'restored-device', 'name': 'Restored', 'platform': 'Windows'},
         ],
-        'counters': <dynamic>[],
-        'settings': <dynamic>[],
-      };
+      });
     }
 
     Future<String> writeBackup(Map<String, dynamic> data) async {
@@ -358,6 +352,7 @@ void main() {
               'receipt_number': 'REC-R',
               'cashier_id': 'owner-1',
               'device_id': 'restored-device',
+              'shift_id': 'restored-shift',
               'payment_method': 'CASH',
               'subtotal_minor_units': 1000,
               'discount_minor_units': 0,
@@ -425,6 +420,7 @@ void main() {
             'receipt_number': 'REC-X',
             'cashier_id': 'missing-user',
             'device_id': 'restored-device',
+            'shift_id': 'restored-shift',
             'payment_method': 'CASH',
             'subtotal_minor_units': 1000,
             'discount_minor_units': 0,
@@ -442,7 +438,7 @@ void main() {
           await writeBackup(backup),
           requestingUserId: 'owner-1',
         ),
-        throwsA(anything),
+        throwsA(predicate((e) => '$e'.contains('foreign-key'))),
       );
 
       expect((await db.query('products')).single['id'], 'local-product');

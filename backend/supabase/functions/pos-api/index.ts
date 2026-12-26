@@ -16,7 +16,7 @@
 //   Existing customer projects must compare remote migration history before deployment.
 //
 // Transport (POST /functions/v1/pos-api):
-//   * Unauthenticated: { action: 'login' | 'setup_owner' | 'has_users' | 'issue_actor_grant', ... }
+//   * Unauthenticated: { action: 'login' | 'setup_owner' | 'has_users' | 'issue_actor_grant' | 'owner_void_session', ... }
 //   * Authenticated:   header `Authorization: Bearer <jwt>` + { action, ... }
 //   * Every response is { ok: true, ... } or { ok: false, error }.
 //
@@ -42,6 +42,7 @@ import {
   hasUsers,
   issueActorGrant,
   login,
+  ownerVoidSession,
   setupOwner,
   verifyJwt,
 } from "./shared/auth.ts";
@@ -69,6 +70,7 @@ import * as pickups from "./modules/pickups/pickup_actions.ts";
 import * as shopProfile from "./modules/settings/shop_profile_actions.ts";
 import * as users from "./modules/users/index.ts";
 import * as warehouse from "./modules/warehouse/index.ts";
+import * as salesman from "./modules/salesman/salesman_actions.ts";
 
 type Handler = (db: any, ctx: Ctx, body: any) => Promise<Response>;
 type PublicHandler = (db: any, body: any) => Promise<Response>;
@@ -82,6 +84,8 @@ const PUBLIC_ACTIONS: Record<string, PublicHandler> = {
   // Mint a delegated, device-bound sync credential after verifying the user's
   // password AND the signed device licence. See shared/auth.ts.
   issue_actor_grant: issueActorGrant,
+  // Releases the voids an owner recorded on this device.
+  owner_void_session: ownerVoidSession,
 };
 
 // pos-api bodies are small JSON action envelopes. 1 MB is far above any real
@@ -118,7 +122,7 @@ export const ACTIONS: Record<string, Handler> = {
   edit_sale: sales.editSale,
   get_sale_revisions: sales.getSaleRevisions,
 
-  // F1 collect-later pickups
+  // Collect-later pickups
   list_waiting_pickups: pickups.listWaitingPickups,
   list_done_pickups: pickups.listDonePickups,
   record_pickup: pickups.recordPickup,
@@ -128,43 +132,50 @@ export const ACTIONS: Record<string, Handler> = {
   pickup_history: pickups.pickupHistory,
   swap_collect_later: pickups.swapCollectLater,
 
-  // F2 bulk orders
+  // Bulk orders
   list_bulk_orders: bulkOrders.listBulkOrders,
   get_bulk_order: bulkOrders.getBulkOrder,
   save_bulk_order: bulkOrders.saveBulkOrder,
   release_bulk_order: bulkOrders.releaseBulkOrder,
+  archive_bulk_order: bulkOrders.archiveBulkOrder,
+  set_bulk_order_rest_moved: bulkOrders.setBulkOrderRestMoved,
   unrelease_bulk_order: bulkOrders.unreleaseBulkOrder,
   take_bulk_order_line: bulkOrders.takeBulkOrderLine,
   untake_bulk_order_line: bulkOrders.untakeBulkOrderLine,
-  pay_bulk_order: bulkOrders.payBulkOrder,
   faktur_pay: bulkOrders.fakturPay,
-  mark_bulk_order_paid_step: bulkOrders.markBulkOrderPaidStep,
   cancel_bulk_order_lines: bulkOrders.cancelBulkOrderLines,
   bulk_order_leave_for_pickup: bulkOrders.leaveBulkOrderForPickup,
   bulk_orders_report: bulkOrders.bulkOrdersReport,
-  // Round 4 I1: the owner's bulk-order customer list and fixed prices.
+  // The owner's bulk-order customer list and fixed prices.
   list_bulk_customers: bulkCustomers.listBulkCustomers,
   save_bulk_customer: bulkCustomers.saveBulkCustomer,
   remove_bulk_customer: bulkCustomers.removeBulkCustomer,
-  save_bulk_customer_prices: bulkCustomers.saveBulkCustomerPrices,
   list_faktur_cities: bulkCustomers.listFakturCities,
   save_faktur_city: bulkCustomers.saveFakturCity,
   delete_faktur_city: bulkCustomers.deleteFakturCity,
   move_bulk_customer: bulkCustomers.moveBulkCustomer,
 
-  // F3 shop profile (owner-only save; read for every signed-in user)
+  // Salesman: loads sold outside the shop's own stock.
+  salesman_book: salesman.salesmanBook,
+  salesman_to_give: salesman.salesmanToGive,
+  create_salesman_sale: salesman.salesmanWrite("create_salesman_sale"),
+  give_salesman_sale: salesman.salesmanWrite("give_salesman_sale"),
+  save_salesman_item: salesman.salesmanWrite("save_salesman_item"),
+  adjust_salesman_item: salesman.salesmanWrite("adjust_salesman_item"),
+  edit_salesman_sale: salesman.salesmanWrite("edit_salesman_sale"),
+  release_salesman_sale: salesman.salesmanWrite("release_salesman_sale"),
+  pay_salesman_sale: salesman.salesmanWrite("pay_salesman_sale"),
+  cancel_salesman_sale: salesman.salesmanWrite("cancel_salesman_sale"),
+  archive_salesman_sale: salesman.salesmanWrite("archive_salesman_sale"),
+
+  // Shop profile (owner-only save; read for every signed-in user)
   get_shop_profile: shopProfile.getShopProfile,
   save_shop_profile: shopProfile.saveShopProfile,
 
   // Customer credit / receivables
   list_credit_customers: credit.listCreditCustomers,
-  list_credit_customer_credits: credit.listCreditCustomerCredits,
-  credit_customer_balance: credit.creditCustomerBalance,
   save_credit_customer: credit.saveCreditCustomer,
   delete_credit_customer: credit.deleteCreditCustomer,
-  list_credit_repayments: credit.listCreditRepayments,
-  loan_cancel_credits: credit.loanCancelCredits,
-  record_credit_repayment: credit.recordCreditRepayment,
 
   // Shifts + cash
   get_shift: register.getActiveShift,
@@ -200,8 +211,6 @@ export const ACTIONS: Record<string, Handler> = {
   update_picklist_items: warehouse.updatePicklistItems,
   get_customers: warehouse.getCustomers,
   add_customer: warehouse.addCustomer,
-  toggle_picklist_item: warehouse.togglePicklistItem,
-  update_picklist_item: warehouse.updatePicklistItem,
   delete_picklist_item: warehouse.deletePicklistItem,
   delete_picklist: warehouse.deletePicklist,
 
@@ -252,6 +261,12 @@ export const ACTIONS: Record<string, Handler> = {
   get_direct_purchase: procurement.getDirectPurchase,
   last_purchase_cost: procurement.lastPurchaseCost,
   edit_purchase: procurement.editPurchase,
+  purchase_void_check: procurement.purchaseVoidCheck,
+  request_purchase_void: procurement.requestPurchaseVoid,
+  void_purchase: procurement.voidPurchase,
+  approve_purchase_void: procurement.approvePurchaseVoid,
+  send_again: procurement.sendAgain,
+  reject_purchase_void: procurement.rejectPurchaseVoid,
   list_purchase_revisions: procurement.listPurchaseRevisions,
 
   // Device management (owner-only; see OWNER_ONLY in authorization.ts)
@@ -263,7 +278,7 @@ export const ACTIONS: Record<string, Handler> = {
   dashboard_summary: reporting.dashboardSummary,
   revenue_trend: reporting.revenueTrend,
   report_summary: reporting.reportSummary,
-  // F4 reporting (Task 2.1): cost-aware profit, per day, per item, inventory
+  // Reporting: cost-aware profit, per day, per item, inventory
   // value and stock losses. Both `reports` and `cost_profit` are required
   // (COST_REPORTS in shared/authorization.ts).
   report_profit_summary: reporting.profitSummary,
@@ -323,7 +338,7 @@ export async function handleRequest(
     if (auth.error) {
       return json({ ok: false, error: auth.error }, auth.status ?? 403);
     }
-    // Per-device identity for shift/receipt operations (audit D1). Optional:
+    // Per-device identity for shift/receipt operations. Optional:
     // empty -> NULL so the shared perpetual shift still matches.
     const ctx: Ctx = {
       ...auth.ctx!,
@@ -334,7 +349,31 @@ export async function handleRequest(
     if (!handler) {
       return json({ ok: false, error: `Unknown action: ${action}` }, 400);
     }
-    return await handler(client, ctx, body);
+    const key = str(body.request_key).slice(0, 64);
+    if (!key) return await handler(client, ctx, body);
+
+    // The same press again, because its answer got lost on the way.
+    const claim = await client.rpc("pos_request_claim", {
+      p_customer: ctx.customerId,
+      p_user: ctx.userId,
+      p_key: key,
+    });
+    if (claim.error) throw new Error(claim.error.message);
+    if (claim.data?.busy) {
+      return json(
+        { ok: false, error: "Still saving. Try again shortly." },
+        425,
+      );
+    }
+    if (claim.data) return json(claim.data);
+    const res = await handler(client, ctx, body);
+    const done = await client.rpc("pos_request_done", {
+      p_customer: ctx.customerId,
+      p_key: key,
+      p_answer: res.ok ? await res.clone().json() : null,
+    });
+    if (done.error) console.error("pos-api request key:", done.error);
+    return res;
   } catch (err) {
     console.error("pos-api error:", err);
     return json({ ok: false, error: "Internal error." }, 500);

@@ -1,0 +1,1237 @@
+[
+ {
+  "type": "pos_customer",
+  "id": "walk-in",
+  "actor": "owner-1",
+  "payload": {
+   "customer": {
+    "id": "walk-in",
+    "name": "Berari",
+    "phone": null,
+    "customer_no": null,
+    "notes": null,
+    "created_at": "2026-12-25T05:04:02.818843Z",
+    "updated_at": "2026-12-25T05:04:02.818843Z",
+    "deleted_at": null
+   }
+  }
+ },
+ {
+  "type": "pos_customer",
+  "id": "giveaway",
+  "actor": "owner-1",
+  "payload": {
+   "customer": {
+    "id": "giveaway",
+    "name": "Home/Giveaway",
+    "phone": null,
+    "customer_no": null,
+    "notes": null,
+    "created_at": "2026-12-25T05:04:02.835968Z",
+    "updated_at": "2026-12-25T05:04:02.835968Z",
+    "deleted_at": null
+   }
+  }
+ },
+ {
+  "type": "shift",
+  "id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+  "actor": "owner-1",
+  "payload": {
+   "shift": {
+    "id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+    "cashier_id": "owner-1",
+    "opening_cash_minor_units": 0,
+    "closing_cash_minor_units": null,
+    "expected_cash_minor_units": null,
+    "status": "OPEN",
+    "opened_at": "2026-12-25T05:04:02.839128Z",
+    "closed_at": null
+   }
+  }
+ },
+ {
+  "type": "faktur_city",
+  "id": "1101dc13-1a5e-40bb-91a0-825fcadb51e8",
+  "actor": "owner-1",
+  "payload": {
+   "faktur_city": {
+    "id": "1101dc13-1a5e-40bb-91a0-825fcadb51e8",
+    "name": "Jigjiga",
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.844777Z",
+    "updated_at": "2026-12-25T05:04:02.844777Z",
+    "deleted_at": null
+   }
+  }
+ },
+ {
+  "type": "bulk_customer",
+  "id": "bc:aymen-tahir",
+  "actor": "owner-1",
+  "payload": {
+   "bulk_customer": {
+    "id": "bc:aymen-tahir",
+    "customer_id": "aymen-tahir",
+    "added_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.847958Z",
+    "updated_at": "2026-12-25T05:04:02.847958Z",
+    "deleted_at": null,
+    "city_id": "1101dc13-1a5e-40bb-91a0-825fcadb51e8"
+   }
+  }
+ },
+ {
+  "type": "sale",
+  "id": "s1",
+  "actor": "owner-1",
+  "payload": {
+   "sale": {
+    "id": "s1",
+    "receipt_number": "REC-s1",
+    "cashier_id": "owner-1",
+    "device_id": "device-1",
+    "shift_id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+    "customer_name": null,
+    "customer_id": "walk-in",
+    "payment_method": "CASH",
+    "subtotal_minor_units": 11200000,
+    "discount_minor_units": 0,
+    "total_minor_units": 11200000,
+    "amount_paid_minor_units": 11200000,
+    "change_minor_units": 0,
+    "status": "COMPLETED",
+    "void_reason": null,
+    "voided_at": null,
+    "voided_by": null,
+    "voided_shift_id": null,
+    "created_at": "2026-12-25T05:04:02.849643Z",
+    "synced_at": null,
+    "collect_later": 0,
+    "edited_at": null,
+    "edit_count": 0
+   },
+   "items": [
+    {
+     "id": "item-s1",
+     "sale_id": "s1",
+     "product_id": "sugar",
+     "stock_store_id": "store-1",
+     "product_name_snapshot": "sugar",
+     "unit_price_snapshot_minor_units": 700000,
+     "quantity_text": "16",
+     "billing_quantity_milliunits": 16000,
+     "unit_factor_milliunits": null,
+     "line_discount_minor_units": 0,
+     "line_total_minor_units": 11200000,
+     "notes": null,
+     "unit_cost_mm": 425000000
+    }
+   ],
+   "payments": [
+    {
+     "id": "pay-s1-CASH",
+     "sale_id": "s1",
+     "method": "CASH",
+     "amount_minor_units": 11200000,
+     "created_at": "2026-12-25T05:04:02.849643Z"
+    }
+   ],
+   "pickups": []
+  }
+ },
+ {
+  "type": "sale",
+  "id": "s2",
+  "actor": "owner-1",
+  "payload": {
+   "sale": {
+    "id": "s2",
+    "receipt_number": "REC-s2",
+    "cashier_id": "owner-1",
+    "device_id": "device-1",
+    "shift_id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+    "customer_name": null,
+    "customer_id": "aymen-2",
+    "payment_method": "MIXED",
+    "subtotal_minor_units": 7000000,
+    "discount_minor_units": 0,
+    "total_minor_units": 7000000,
+    "amount_paid_minor_units": 5000000,
+    "change_minor_units": 0,
+    "status": "COMPLETED",
+    "void_reason": null,
+    "voided_at": null,
+    "voided_by": null,
+    "voided_shift_id": null,
+    "created_at": "2026-12-25T05:04:02.854072Z",
+    "synced_at": null,
+    "collect_later": 0,
+    "edited_at": null,
+    "edit_count": 0
+   },
+   "items": [
+    {
+     "id": "item-s2",
+     "sale_id": "s2",
+     "product_id": "duket",
+     "stock_store_id": "store-1",
+     "product_name_snapshot": "duket",
+     "unit_price_snapshot_minor_units": 1000000,
+     "quantity_text": "7",
+     "billing_quantity_milliunits": 7000,
+     "unit_factor_milliunits": null,
+     "line_discount_minor_units": 0,
+     "line_total_minor_units": 7000000,
+     "notes": null,
+     "unit_cost_mm": 750000000
+    }
+   ],
+   "payments": [
+    {
+     "id": "pay-s2-CASH",
+     "sale_id": "s2",
+     "method": "CASH",
+     "amount_minor_units": 5000000,
+     "created_at": "2026-12-25T05:04:02.854072Z"
+    },
+    {
+     "id": "pay-s2-LOAN",
+     "sale_id": "s2",
+     "method": "LOAN",
+     "amount_minor_units": 2000000,
+     "created_at": "2026-12-25T05:04:02.854072Z"
+    }
+   ],
+   "pickups": []
+  }
+ },
+ {
+  "type": "sale",
+  "id": "s3",
+  "actor": "owner-1",
+  "payload": {
+   "sale": {
+    "id": "s3",
+    "receipt_number": "REC-s3",
+    "cashier_id": "owner-1",
+    "device_id": "device-1",
+    "shift_id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+    "customer_name": null,
+    "customer_id": "giveaway",
+    "payment_method": "CASH",
+    "subtotal_minor_units": 0,
+    "discount_minor_units": 0,
+    "total_minor_units": 0,
+    "amount_paid_minor_units": 0,
+    "change_minor_units": 0,
+    "status": "COMPLETED",
+    "void_reason": null,
+    "voided_at": null,
+    "voided_by": null,
+    "voided_shift_id": null,
+    "created_at": "2026-12-25T05:04:02.859365Z",
+    "synced_at": null,
+    "collect_later": 0,
+    "edited_at": null,
+    "edit_count": 0
+   },
+   "items": [
+    {
+     "id": "item-s3",
+     "sale_id": "s3",
+     "product_id": "zeyt",
+     "stock_store_id": "store-1",
+     "product_name_snapshot": "zeyt",
+     "unit_price_snapshot_minor_units": 0,
+     "quantity_text": "3",
+     "billing_quantity_milliunits": 3000,
+     "unit_factor_milliunits": null,
+     "line_discount_minor_units": 0,
+     "line_total_minor_units": 0,
+     "notes": "home",
+     "unit_cost_mm": 105000000
+    }
+   ],
+   "payments": [],
+   "pickups": []
+  }
+ },
+ {
+  "type": "sale",
+  "id": "s4",
+  "actor": "owner-1",
+  "payload": {
+   "sale": {
+    "id": "s4",
+    "receipt_number": "REC-s4",
+    "cashier_id": "owner-1",
+    "device_id": "device-1",
+    "shift_id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+    "customer_name": null,
+    "customer_id": "aymen-2",
+    "payment_method": "LOAN",
+    "subtotal_minor_units": 2000000,
+    "discount_minor_units": 0,
+    "total_minor_units": 2000000,
+    "amount_paid_minor_units": 2000000,
+    "change_minor_units": 0,
+    "status": "COMPLETED",
+    "void_reason": null,
+    "voided_at": null,
+    "voided_by": null,
+    "voided_shift_id": null,
+    "created_at": "2026-12-25T05:04:02.863670Z",
+    "synced_at": null,
+    "collect_later": 1,
+    "edited_at": null,
+    "edit_count": 0
+   },
+   "items": [
+    {
+     "id": "item-s4",
+     "sale_id": "s4",
+     "product_id": "zeyt",
+     "stock_store_id": "store-1",
+     "product_name_snapshot": "zeyt",
+     "unit_price_snapshot_minor_units": 200000,
+     "quantity_text": "10",
+     "billing_quantity_milliunits": 10000,
+     "unit_factor_milliunits": null,
+     "line_discount_minor_units": 0,
+     "line_total_minor_units": 2000000,
+     "notes": null,
+     "unit_cost_mm": 105000000
+    }
+   ],
+   "payments": [
+    {
+     "id": "pay-s4-LOAN",
+     "sale_id": "s4",
+     "method": "LOAN",
+     "amount_minor_units": 2000000,
+     "created_at": "2026-12-25T05:04:02.863670Z"
+    }
+   ],
+   "pickups": [
+    {
+     "id": "5d49e397-5aab-4e25-9886-eef265111cf7",
+     "sale_id": "s4",
+     "sale_item_id": "item-s4",
+     "kind": "PICKUP",
+     "quantity_milliunits": 6000,
+     "refund_minor_units": 0,
+     "refund_method": null,
+     "shift_id": null,
+     "created_by": "owner-1",
+     "created_at": "2026-12-25T05:04:02.866211Z",
+     "note": null
+    }
+   ]
+  }
+ },
+ {
+  "type": "sale_pickup",
+  "id": "f0734f56-7e5e-408d-bf15-65b62716fe82",
+  "actor": "cashier-1",
+  "payload": {
+   "actor_id": "cashier-1",
+   "sale_pickup": {
+    "id": "f0734f56-7e5e-408d-bf15-65b62716fe82",
+    "sale_id": "s4",
+    "sale_item_id": "item-s4",
+    "kind": "CANCEL",
+    "quantity_milliunits": 2000,
+    "refund_minor_units": 400000,
+    "refund_method": "LOAN",
+    "shift_id": null,
+    "created_by": "cashier-1",
+    "created_at": "2026-12-25T05:04:02.871547Z",
+    "note": null
+   }
+  }
+ },
+ {
+  "type": "stock_operation",
+  "id": "2668f9e2-6c05-4339-b4b8-70ccf9b8466a",
+  "actor": "owner-1",
+  "payload": {
+   "stock_operation": {
+    "id": "2668f9e2-6c05-4339-b4b8-70ccf9b8466a",
+    "kind": "ADJUSTMENT",
+    "status": "POSTED",
+    "store_id": "store-1",
+    "to_store_id": null,
+    "notes": "PICKUP_CANCEL",
+    "created_by": "cashier-1",
+    "created_at": "2026-12-25T05:04:02.871547Z",
+    "posted_at": "2026-12-25T05:04:02.871547Z",
+    "source_kind": "PICKUP_CANCEL",
+    "source_id": "f0734f56-7e5e-408d-bf15-65b62716fe82"
+   },
+   "stocktake_lines": [],
+   "stock_movements": [
+    {
+     "id": "2668f9e2-6c05-4339-b4b8-70ccf9b8466a:mv:1",
+     "sale_id": "s4",
+     "sale_item_id": "item-s4",
+     "operation_id": "2668f9e2-6c05-4339-b4b8-70ccf9b8466a",
+     "kind": "ADJUSTMENT_IN",
+     "store_id": "store-1",
+     "product_id": "zeyt",
+     "quantity_milliunits": 2000,
+     "occurred_at": "2026-12-25T05:04:02.871547Z",
+     "created_at": "2026-12-25T05:04:02.873858Z",
+     "created_by": "cashier-1",
+     "cloud_seq": null,
+     "status": "PENDING",
+     "unit_cost_mm": 105000000
+    }
+   ]
+  }
+ },
+ {
+  "type": "bulk_order",
+  "id": "f1",
+  "actor": "owner-1",
+  "payload": {
+   "actor_id": "owner-1",
+   "bulk_order": {
+    "id": "f1",
+    "order_no": 1,
+    "customer_id": "aymen-tahir",
+    "store_id": "store-1",
+    "status": "OPEN",
+    "note": null,
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.899134Z",
+    "updated_at": "2026-12-25T05:04:02.899134Z",
+    "checked_at": "2026-12-25T05:04:02.899134Z",
+    "checked_by": "owner-1",
+    "released_at": null,
+    "released_by": null,
+    "cancelled_at": null,
+    "cancelled_by": null,
+    "paid_step_at": null,
+    "paid_step_by": null,
+    "front_balance_minor_units": 0,
+    "discount_on": 0,
+    "archived_at": null,
+    "archived_by": null,
+    "rest_moved_at": null,
+    "rest_moved_by": null
+   },
+   "lines": [
+    {
+     "id": "f1-sugar",
+     "order_id": "f1",
+     "line_no": 1,
+     "product_id": "sugar",
+     "product_name_snapshot": "sugar",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 20000,
+     "list_price_minor_units": 850000,
+     "unit_price_minor_units": 850000,
+     "workers_price_minor_units": 3000,
+     "unit_cost_mm": 425000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.899134Z",
+     "updated_at": "2026-12-25T05:04:02.899134Z",
+     "deleted_at": null
+    }
+   ]
+  }
+ },
+ {
+  "type": "bulk_order_reserve",
+  "id": "3a492f11-317f-4048-91df-0efd87eec891",
+  "actor": "owner-1",
+  "payload": {
+   "stock_operation": {
+    "id": "3a492f11-317f-4048-91df-0efd87eec891",
+    "kind": "ADJUSTMENT",
+    "status": "POSTED",
+    "store_id": "store-1",
+    "to_store_id": null,
+    "notes": "FAKTUR_RESERVE",
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.904667Z",
+    "posted_at": "2026-12-25T05:04:02.904667Z",
+    "source_kind": "BULK_ORDER_RESERVE",
+    "source_id": "f1"
+   },
+   "stocktake_lines": [],
+   "stock_movements": [
+    {
+     "id": "3a492f11-317f-4048-91df-0efd87eec891:mv:0",
+     "sale_id": null,
+     "sale_item_id": null,
+     "operation_id": "3a492f11-317f-4048-91df-0efd87eec891",
+     "kind": "ADJUSTMENT_OUT",
+     "store_id": "store-1",
+     "product_id": "sugar",
+     "quantity_milliunits": 20000,
+     "occurred_at": "2026-12-25T05:04:02.904667Z",
+     "created_at": "2026-12-25T05:04:02.905428Z",
+     "created_by": "owner-1",
+     "cloud_seq": null,
+     "status": "PENDING",
+     "unit_cost_mm": 425000000
+    }
+   ],
+   "order_id": "f1",
+   "actor_id": "owner-1"
+  }
+ },
+ {
+  "type": "bulk_order_payment",
+  "id": "a1e5a4f3-9700-4a67-9df7-11e74027d036",
+  "actor": "owner-1",
+  "payload": {
+   "actor_id": "owner-1",
+   "bulk_order_payment": {
+    "id": "a1e5a4f3-9700-4a67-9df7-11e74027d036",
+    "order_id": "f1",
+    "kind": "PAYMENT",
+    "method": "CASH",
+    "amount_minor_units": 15000000,
+    "items_part_minor_units": 15000000,
+    "workers_part_minor_units": 0,
+    "shift_id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+    "group_id": "2a33cbcf-11df-45d6-9e0d-c6d4e778250e",
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.931633Z"
+   }
+  }
+ },
+ {
+  "type": "bulk_order",
+  "id": "f1",
+  "actor": "owner-1",
+  "payload": {
+   "actor_id": "owner-1",
+   "bulk_order": {
+    "id": "f1",
+    "order_no": 1,
+    "customer_id": "aymen-tahir",
+    "store_id": "store-1",
+    "status": "OPEN",
+    "note": null,
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.899134Z",
+    "updated_at": "2026-12-25T05:04:02.936207Z",
+    "checked_at": "2026-12-25T05:04:02.899134Z",
+    "checked_by": "owner-1",
+    "released_at": null,
+    "released_by": null,
+    "cancelled_at": null,
+    "cancelled_by": null,
+    "paid_step_at": null,
+    "paid_step_by": null,
+    "front_balance_minor_units": 0,
+    "discount_on": 0,
+    "archived_at": null,
+    "archived_by": null,
+    "rest_moved_at": "2026-12-25T05:04:02.936207Z",
+    "rest_moved_by": "owner-1"
+   },
+   "lines": [
+    {
+     "id": "f1-sugar",
+     "order_id": "f1",
+     "line_no": 1,
+     "product_id": "sugar",
+     "product_name_snapshot": "sugar",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 20000,
+     "list_price_minor_units": 850000,
+     "unit_price_minor_units": 850000,
+     "workers_price_minor_units": 3000,
+     "unit_cost_mm": 425000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.899134Z",
+     "updated_at": "2026-12-25T05:04:02.899134Z",
+     "deleted_at": null
+    }
+   ]
+  }
+ },
+ {
+  "type": "bulk_order",
+  "id": "f2",
+  "actor": "owner-1",
+  "payload": {
+   "actor_id": "owner-1",
+   "bulk_order": {
+    "id": "f2",
+    "order_no": 2,
+    "customer_id": "aymen-tahir",
+    "store_id": "store-1",
+    "status": "OPEN",
+    "note": null,
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.960757Z",
+    "updated_at": "2026-12-25T05:04:02.960757Z",
+    "checked_at": "2026-12-25T05:04:02.960757Z",
+    "checked_by": "owner-1",
+    "released_at": null,
+    "released_by": null,
+    "cancelled_at": null,
+    "cancelled_by": null,
+    "paid_step_at": null,
+    "paid_step_by": null,
+    "front_balance_minor_units": 2060000,
+    "discount_on": 1,
+    "archived_at": null,
+    "archived_by": null,
+    "rest_moved_at": null,
+    "rest_moved_by": null
+   },
+   "lines": [
+    {
+     "id": "f2-sugar",
+     "order_id": "f2",
+     "line_no": 1,
+     "product_id": "sugar",
+     "product_name_snapshot": "sugar",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 50000,
+     "list_price_minor_units": 800000,
+     "unit_price_minor_units": 800000,
+     "workers_price_minor_units": 3000,
+     "unit_cost_mm": 425000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:02.960757Z",
+     "deleted_at": null
+    },
+    {
+     "id": "f2-duket",
+     "order_id": "f2",
+     "line_no": 2,
+     "product_id": "duket",
+     "product_name_snapshot": "duket",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 20000,
+     "list_price_minor_units": 1500000,
+     "unit_price_minor_units": 1500000,
+     "workers_price_minor_units": 3000,
+     "unit_cost_mm": 750000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:02.960757Z",
+     "deleted_at": null
+    },
+    {
+     "id": "f2-zeyt",
+     "order_id": "f2",
+     "line_no": 3,
+     "product_id": "zeyt",
+     "product_name_snapshot": "zeyt",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 100000,
+     "list_price_minor_units": 210000,
+     "unit_price_minor_units": 210000,
+     "workers_price_minor_units": 500,
+     "unit_cost_mm": 105000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:02.960757Z",
+     "deleted_at": null
+    }
+   ]
+  }
+ },
+ {
+  "type": "bulk_order_reserve",
+  "id": "3cbba6a9-2870-420f-b75a-fa421c44894a",
+  "actor": "owner-1",
+  "payload": {
+   "stock_operation": {
+    "id": "3cbba6a9-2870-420f-b75a-fa421c44894a",
+    "kind": "ADJUSTMENT",
+    "status": "POSTED",
+    "store_id": "store-1",
+    "to_store_id": null,
+    "notes": "FAKTUR_RESERVE",
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.967750Z",
+    "posted_at": "2026-12-25T05:04:02.967750Z",
+    "source_kind": "BULK_ORDER_RESERVE",
+    "source_id": "f2"
+   },
+   "stocktake_lines": [],
+   "stock_movements": [
+    {
+     "id": "3cbba6a9-2870-420f-b75a-fa421c44894a:mv:0",
+     "sale_id": null,
+     "sale_item_id": null,
+     "operation_id": "3cbba6a9-2870-420f-b75a-fa421c44894a",
+     "kind": "ADJUSTMENT_OUT",
+     "store_id": "store-1",
+     "product_id": "duket",
+     "quantity_milliunits": 20000,
+     "occurred_at": "2026-12-25T05:04:02.967750Z",
+     "created_at": "2026-12-25T05:04:02.968483Z",
+     "created_by": "owner-1",
+     "cloud_seq": null,
+     "status": "PENDING",
+     "unit_cost_mm": 750000000
+    },
+    {
+     "id": "3cbba6a9-2870-420f-b75a-fa421c44894a:mv:1",
+     "sale_id": null,
+     "sale_item_id": null,
+     "operation_id": "3cbba6a9-2870-420f-b75a-fa421c44894a",
+     "kind": "ADJUSTMENT_OUT",
+     "store_id": "store-1",
+     "product_id": "sugar",
+     "quantity_milliunits": 50000,
+     "occurred_at": "2026-12-25T05:04:02.967750Z",
+     "created_at": "2026-12-25T05:04:02.969548Z",
+     "created_by": "owner-1",
+     "cloud_seq": null,
+     "status": "PENDING",
+     "unit_cost_mm": 425000000
+    },
+    {
+     "id": "3cbba6a9-2870-420f-b75a-fa421c44894a:mv:2",
+     "sale_id": null,
+     "sale_item_id": null,
+     "operation_id": "3cbba6a9-2870-420f-b75a-fa421c44894a",
+     "kind": "ADJUSTMENT_OUT",
+     "store_id": "store-1",
+     "product_id": "zeyt",
+     "quantity_milliunits": 100000,
+     "occurred_at": "2026-12-25T05:04:02.967750Z",
+     "created_at": "2026-12-25T05:04:02.970624Z",
+     "created_by": "owner-1",
+     "cloud_seq": null,
+     "status": "PENDING",
+     "unit_cost_mm": 105000000
+    }
+   ],
+   "order_id": "f2",
+   "actor_id": "owner-1"
+  }
+ },
+ {
+  "type": "bulk_order_payment",
+  "id": "4e90b73d-b9e1-4c7c-a6db-4aca0dd226ef",
+  "actor": "owner-1",
+  "payload": {
+   "actor_id": "owner-1",
+   "bulk_order_payment": {
+    "id": "4e90b73d-b9e1-4c7c-a6db-4aca0dd226ef",
+    "order_id": "f2",
+    "kind": "PAYMENT",
+    "method": "CASH",
+    "amount_minor_units": 30000000,
+    "items_part_minor_units": 30000000,
+    "workers_part_minor_units": 0,
+    "shift_id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+    "group_id": "0471ff95-b409-409c-8adb-3669bc769306",
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.996965Z"
+   }
+  }
+ },
+ {
+  "type": "bulk_order_payment",
+  "id": "4cd3928a-2517-403c-a5f1-3092a55b75da",
+  "actor": "owner-1",
+  "payload": {
+   "actor_id": "owner-1",
+   "bulk_order_payment": {
+    "id": "4cd3928a-2517-403c-a5f1-3092a55b75da",
+    "order_id": "f2",
+    "kind": "PAYMENT",
+    "method": "BANK",
+    "amount_minor_units": 60000000,
+    "items_part_minor_units": 60000000,
+    "workers_part_minor_units": 0,
+    "shift_id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+    "group_id": "0471ff95-b409-409c-8adb-3669bc769306",
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.999590Z"
+   }
+  }
+ },
+ {
+  "type": "bulk_order",
+  "id": "f2",
+  "actor": "cashier-1",
+  "payload": {
+   "actor_id": "cashier-1",
+   "bulk_order": {
+    "id": "f2",
+    "order_no": 2,
+    "customer_id": "aymen-tahir",
+    "store_id": "store-1",
+    "status": "OPEN",
+    "note": null,
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.960757Z",
+    "updated_at": "2026-12-25T05:04:03.009177Z",
+    "checked_at": "2026-12-25T05:04:02.960757Z",
+    "checked_by": "owner-1",
+    "released_at": "2026-12-25T05:04:03.009177Z",
+    "released_by": "cashier-1",
+    "cancelled_at": null,
+    "cancelled_by": null,
+    "paid_step_at": null,
+    "paid_step_by": null,
+    "front_balance_minor_units": 2060000,
+    "discount_on": 1,
+    "archived_at": null,
+    "archived_by": null,
+    "rest_moved_at": null,
+    "rest_moved_by": null
+   },
+   "lines": [
+    {
+     "id": "f2-sugar",
+     "order_id": "f2",
+     "line_no": 1,
+     "product_id": "sugar",
+     "product_name_snapshot": "sugar",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 50000,
+     "list_price_minor_units": 800000,
+     "unit_price_minor_units": 800000,
+     "workers_price_minor_units": 3000,
+     "unit_cost_mm": 425000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:02.960757Z",
+     "deleted_at": null
+    },
+    {
+     "id": "f2-duket",
+     "order_id": "f2",
+     "line_no": 2,
+     "product_id": "duket",
+     "product_name_snapshot": "duket",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 20000,
+     "list_price_minor_units": 1500000,
+     "unit_price_minor_units": 1500000,
+     "workers_price_minor_units": 3000,
+     "unit_cost_mm": 750000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:02.960757Z",
+     "deleted_at": null
+    },
+    {
+     "id": "f2-zeyt",
+     "order_id": "f2",
+     "line_no": 3,
+     "product_id": "zeyt",
+     "product_name_snapshot": "zeyt",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 100000,
+     "list_price_minor_units": 210000,
+     "unit_price_minor_units": 210000,
+     "workers_price_minor_units": 500,
+     "unit_cost_mm": 105000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:02.960757Z",
+     "deleted_at": null
+    }
+   ]
+  }
+ },
+ {
+  "type": "workers_pay_entry",
+  "id": "wp:load:3db614ee-0ea3-4d45-a486-07e731f54013",
+  "actor": "owner-1",
+  "payload": {
+   "workers_pay_entry": {
+    "id": "wp:load:3db614ee-0ea3-4d45-a486-07e731f54013",
+    "kind": "BULK_LOAD",
+    "source_id": "3db614ee-0ea3-4d45-a486-07e731f54013",
+    "amount_minor_units": 150000,
+    "note": "F-00002 · sugar 50 kuntal",
+    "created_by": "cashier-1",
+    "created_at": "2026-12-25T05:04:03.013962Z"
+   }
+  }
+ },
+ {
+  "type": "bulk_order_take",
+  "id": "3db614ee-0ea3-4d45-a486-07e731f54013",
+  "actor": "cashier-1",
+  "payload": {
+   "actor_id": "cashier-1",
+   "bulk_order_take": {
+    "id": "3db614ee-0ea3-4d45-a486-07e731f54013",
+    "order_id": "f2",
+    "line_id": "f2-sugar",
+    "kind": "TAKE",
+    "quantity_milliunits": 50000,
+    "stock_operation_id": null,
+    "created_by": "cashier-1",
+    "created_at": "2026-12-25T05:04:03.013962Z"
+   }
+  }
+ },
+ {
+  "type": "workers_pay_entry",
+  "id": "wp:load:2a71fdb1-5842-4f4d-b64c-acc9c541ed10",
+  "actor": "owner-1",
+  "payload": {
+   "workers_pay_entry": {
+    "id": "wp:load:2a71fdb1-5842-4f4d-b64c-acc9c541ed10",
+    "kind": "BULK_LOAD",
+    "source_id": "2a71fdb1-5842-4f4d-b64c-acc9c541ed10",
+    "amount_minor_units": 60000,
+    "note": "F-00002 · duket 20 kuntal",
+    "created_by": "cashier-1",
+    "created_at": "2026-12-25T05:04:03.018604Z"
+   }
+  }
+ },
+ {
+  "type": "bulk_order_take",
+  "id": "2a71fdb1-5842-4f4d-b64c-acc9c541ed10",
+  "actor": "cashier-1",
+  "payload": {
+   "actor_id": "cashier-1",
+   "bulk_order_take": {
+    "id": "2a71fdb1-5842-4f4d-b64c-acc9c541ed10",
+    "order_id": "f2",
+    "line_id": "f2-duket",
+    "kind": "TAKE",
+    "quantity_milliunits": 20000,
+    "stock_operation_id": null,
+    "created_by": "cashier-1",
+    "created_at": "2026-12-25T05:04:03.018604Z"
+   }
+  }
+ },
+ {
+  "type": "bulk_order_take",
+  "id": "15f4dee6-95f0-45a0-9e52-24959dadf222",
+  "actor": "cashier-1",
+  "payload": {
+   "actor_id": "cashier-1",
+   "bulk_order_take": {
+    "id": "15f4dee6-95f0-45a0-9e52-24959dadf222",
+    "order_id": "f2",
+    "line_id": "f2-zeyt",
+    "kind": "LATER",
+    "quantity_milliunits": 100000,
+    "stock_operation_id": null,
+    "created_by": "cashier-1",
+    "created_at": "2026-12-25T05:04:03.023479Z"
+   }
+  }
+ },
+ {
+  "type": "bulk_order",
+  "id": "f2",
+  "actor": "cashier-1",
+  "payload": {
+   "actor_id": "cashier-1",
+   "bulk_order": {
+    "id": "f2",
+    "order_no": 2,
+    "customer_id": "aymen-tahir",
+    "store_id": "store-1",
+    "status": "OPEN",
+    "note": null,
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.960757Z",
+    "updated_at": "2026-12-25T05:04:03.026657Z",
+    "checked_at": "2026-12-25T05:04:02.960757Z",
+    "checked_by": "owner-1",
+    "released_at": "2026-12-25T05:04:03.009177Z",
+    "released_by": "cashier-1",
+    "cancelled_at": null,
+    "cancelled_by": null,
+    "paid_step_at": null,
+    "paid_step_by": null,
+    "front_balance_minor_units": 2060000,
+    "discount_on": 1,
+    "archived_at": null,
+    "archived_by": null,
+    "rest_moved_at": null,
+    "rest_moved_by": null
+   },
+   "lines": [
+    {
+     "id": "f2-sugar",
+     "order_id": "f2",
+     "line_no": 1,
+     "product_id": "sugar",
+     "product_name_snapshot": "sugar",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 50000,
+     "list_price_minor_units": 800000,
+     "unit_price_minor_units": 800000,
+     "workers_price_minor_units": 3000,
+     "unit_cost_mm": 425000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:02.960757Z",
+     "deleted_at": null
+    },
+    {
+     "id": "f2-duket",
+     "order_id": "f2",
+     "line_no": 2,
+     "product_id": "duket",
+     "product_name_snapshot": "duket",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 20000,
+     "list_price_minor_units": 1500000,
+     "unit_price_minor_units": 1500000,
+     "workers_price_minor_units": 3000,
+     "unit_cost_mm": 750000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:02.960757Z",
+     "deleted_at": null
+    },
+    {
+     "id": "f2-zeyt",
+     "order_id": "f2",
+     "line_no": 3,
+     "product_id": "zeyt",
+     "product_name_snapshot": "zeyt",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 100000,
+     "list_price_minor_units": 210000,
+     "unit_price_minor_units": 210000,
+     "workers_price_minor_units": 500,
+     "unit_cost_mm": 105000000,
+     "cancelled_milliunits": 4000,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:03.026657Z",
+     "deleted_at": null
+    }
+   ]
+  }
+ },
+ {
+  "type": "bulk_order_reserve",
+  "id": "7006ae5e-9c55-4e5b-9500-ab7ae505094f",
+  "actor": "cashier-1",
+  "payload": {
+   "stock_operation": {
+    "id": "7006ae5e-9c55-4e5b-9500-ab7ae505094f",
+    "kind": "ADJUSTMENT",
+    "status": "POSTED",
+    "store_id": "store-1",
+    "to_store_id": null,
+    "notes": "FAKTUR_RESERVE",
+    "created_by": "cashier-1",
+    "created_at": "2026-12-25T05:04:03.031751Z",
+    "posted_at": "2026-12-25T05:04:03.031751Z",
+    "source_kind": "BULK_ORDER_RESERVE",
+    "source_id": "f2"
+   },
+   "stocktake_lines": [],
+   "stock_movements": [
+    {
+     "id": "7006ae5e-9c55-4e5b-9500-ab7ae505094f:mv:0",
+     "sale_id": null,
+     "sale_item_id": null,
+     "operation_id": "7006ae5e-9c55-4e5b-9500-ab7ae505094f",
+     "kind": "ADJUSTMENT_IN",
+     "store_id": "store-1",
+     "product_id": "zeyt",
+     "quantity_milliunits": 4000,
+     "occurred_at": "2026-12-25T05:04:03.031751Z",
+     "created_at": "2026-12-25T05:04:03.032617Z",
+     "created_by": "cashier-1",
+     "cloud_seq": null,
+     "status": "PENDING",
+     "unit_cost_mm": 105000000
+    }
+   ],
+   "order_id": "f2",
+   "actor_id": "cashier-1"
+  }
+ },
+ {
+  "type": "bulk_order_payment",
+  "id": "46bbfe6c-e533-4ad2-911d-f3bc3d165946",
+  "actor": "owner-1",
+  "payload": {
+   "actor_id": "owner-1",
+   "bulk_order_payment": {
+    "id": "46bbfe6c-e533-4ad2-911d-f3bc3d165946",
+    "order_id": "f2",
+    "kind": "PAYMENT",
+    "method": "CASH",
+    "amount_minor_units": 2478000,
+    "items_part_minor_units": 2220000,
+    "workers_part_minor_units": 258000,
+    "shift_id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+    "group_id": "0b469526-bd89-41ee-bd15-35b8ea2aecfe",
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:03.040199Z"
+   }
+  }
+ },
+ {
+  "type": "bulk_order",
+  "id": "f2",
+  "actor": "owner-1",
+  "payload": {
+   "actor_id": "owner-1",
+   "bulk_order": {
+    "id": "f2",
+    "order_no": 2,
+    "customer_id": "aymen-tahir",
+    "store_id": "store-1",
+    "status": "OPEN",
+    "note": null,
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:02.960757Z",
+    "updated_at": "2026-12-25T05:04:03.045574Z",
+    "checked_at": "2026-12-25T05:04:02.960757Z",
+    "checked_by": "owner-1",
+    "released_at": "2026-12-25T05:04:03.009177Z",
+    "released_by": "cashier-1",
+    "cancelled_at": null,
+    "cancelled_by": null,
+    "paid_step_at": null,
+    "paid_step_by": null,
+    "front_balance_minor_units": 2060000,
+    "discount_on": 1,
+    "archived_at": "2026-12-25T05:04:03.045574Z",
+    "archived_by": "owner-1",
+    "rest_moved_at": null,
+    "rest_moved_by": null
+   },
+   "lines": [
+    {
+     "id": "f2-sugar",
+     "order_id": "f2",
+     "line_no": 1,
+     "product_id": "sugar",
+     "product_name_snapshot": "sugar",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 50000,
+     "list_price_minor_units": 800000,
+     "unit_price_minor_units": 800000,
+     "workers_price_minor_units": 3000,
+     "unit_cost_mm": 425000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:02.960757Z",
+     "deleted_at": null
+    },
+    {
+     "id": "f2-duket",
+     "order_id": "f2",
+     "line_no": 2,
+     "product_id": "duket",
+     "product_name_snapshot": "duket",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 20000,
+     "list_price_minor_units": 1500000,
+     "unit_price_minor_units": 1500000,
+     "workers_price_minor_units": 3000,
+     "unit_cost_mm": 750000000,
+     "cancelled_milliunits": 0,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:02.960757Z",
+     "deleted_at": null
+    },
+    {
+     "id": "f2-zeyt",
+     "order_id": "f2",
+     "line_no": 3,
+     "product_id": "zeyt",
+     "product_name_snapshot": "zeyt",
+     "unit_label": null,
+     "unit_factor_milliunits": 1000,
+     "quantity_milliunits": 100000,
+     "list_price_minor_units": 210000,
+     "unit_price_minor_units": 210000,
+     "workers_price_minor_units": 500,
+     "unit_cost_mm": 105000000,
+     "cancelled_milliunits": 4000,
+     "created_at": "2026-12-25T05:04:02.960757Z",
+     "updated_at": "2026-12-25T05:04:03.026657Z",
+     "deleted_at": null
+    }
+   ]
+  }
+ },
+ {
+  "type": "workers_pay_entry",
+  "id": "wp:pay:b7ff5751-220f-4f92-b158-7b1eb8cb5ca7",
+  "actor": "owner-1",
+  "payload": {
+   "workers_pay_entry": {
+    "id": "wp:pay:b7ff5751-220f-4f92-b158-7b1eb8cb5ca7",
+    "kind": "PAYOUT",
+    "source_id": "b7ff5751-220f-4f92-b158-7b1eb8cb5ca7",
+    "amount_minor_units": -150000,
+    "note": "Workers' pay",
+    "created_by": "owner-1",
+    "created_at": "2026-12-25T05:04:03.050358Z"
+   }
+  }
+ },
+ {
+  "type": "cash_movement",
+  "id": "b7ff5751-220f-4f92-b158-7b1eb8cb5ca7",
+  "actor": "owner-1",
+  "payload": {
+   "cash_movement": {
+    "id": "b7ff5751-220f-4f92-b158-7b1eb8cb5ca7",
+    "shift_id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+    "type": "WITHDRAWAL",
+    "amount_minor_units": 150000,
+    "reason": "Workers' pay",
+    "created_at": "2026-12-25T05:04:03.050358Z",
+    "user_id": "owner-1",
+    "photo": null,
+    "void_status": null,
+    "void_reason": null,
+    "void_requested_by": null,
+    "void_requested_at": null,
+    "voided_by": null,
+    "voided_at": null,
+    "purpose": "WORKERS_PAY"
+   }
+  }
+ },
+ {
+  "type": "shift",
+  "id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+  "actor": "owner-1",
+  "payload": {
+   "shift": {
+    "id": "e505f0f2-b82a-44a7-9ab3-79c872b52f5e",
+    "cashier_id": "owner-1",
+    "opening_cash_minor_units": 0,
+    "closing_cash_minor_units": 63528000,
+    "expected_cash_minor_units": 16050000,
+    "status": "CLOSED",
+    "opened_at": "2026-12-25T05:04:02.839128Z",
+    "closed_at": "2026-12-25T05:04:03.055587Z"
+   }
+  }
+ }
+]

@@ -32,6 +32,8 @@ class CloudPickupRepository implements PickupRepository {
           saleFromWarehouseStore: order['from_warehouse_store'] == true,
           saleDate: DateTime.parse(order['sale_date'] as String),
           waitingItemCount: _int(order['waiting_item_count']),
+          loanMinorUnits: _int(order['loan_minor_units']),
+          loanAvailableMinorUnits: _int(order['loan_available_minor_units']),
           lines: [
             for (final line in (order['lines'] as List? ?? const []))
               WaitingPickupLine(
@@ -45,6 +47,7 @@ class CloudPickupRepository implements PickupRepository {
                 unitFactorMilliunits: line['unit_factor_milliunits'] == null
                     ? null
                     : _int(line['unit_factor_milliunits']),
+                stockUnit: line['stock_unit'] as String? ?? '',
                 revenueMinorUnits: _int(line['revenue_minor_units']),
               ),
           ],
@@ -85,6 +88,7 @@ class CloudPickupRepository implements PickupRepository {
                 unitFactorMilliunits: line['unit_factor_milliunits'] == null
                     ? null
                     : _int(line['unit_factor_milliunits']),
+                stockUnit: line['stock_unit'] as String? ?? '',
                 revenueMinorUnits: _int(line['revenue_minor_units']),
               ),
           ],

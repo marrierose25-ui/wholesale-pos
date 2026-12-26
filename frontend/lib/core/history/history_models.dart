@@ -23,6 +23,9 @@ class HistoryLine {
 class HistoryEntry {
   final String id;
   final String partyName;
+
+  /// Strikes [partyName] through (a voided purchase).
+  final bool partyStruck;
   final String partyInitial;
   final String partySub;
   final String docNo;
@@ -38,8 +41,6 @@ class HistoryEntry {
   /// Red line under the footer (e.g. "Voided by owner: wrong item").
   final String? voidNote;
 
-  /// Optional header tint override; defaults to `AppDesign.headerTint`.
-  final Color? headerTint;
 
   /// Lower-cased party + phone + docNo + items for local search.
   final String searchText;
@@ -57,6 +58,7 @@ class HistoryEntry {
   const HistoryEntry({
     required this.id,
     required this.partyName,
+    this.partyStruck = false,
     required this.partyInitial,
     required this.partySub,
     required this.docNo,
@@ -67,7 +69,6 @@ class HistoryEntry {
     this.totalMinor,
     this.totalTone = HistoryTotalTone.green,
     this.voidNote,
-    this.headerTint,
     required this.searchText,
     this.filterKeys = const {},
     required this.day,

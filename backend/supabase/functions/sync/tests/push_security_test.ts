@@ -1,4 +1,4 @@
-// Stage 4.1 / audit H1 regression tests for the sync gateway.
+// Regression tests for the sync gateway.
 //
 // Proves that a valid licensed device can NO LONGER turn a pushed payload
 // into an owner-authorized transition: pos_void_sale / pos_approve_void /
@@ -22,6 +22,9 @@ Deno.env.set(
 Deno.env.set("SYNC_LICENSE_PUBLIC_KEY", pubHex);
 
 const { handleSyncRequest } = await import("../index.ts");
+
+// The clean-up after a push runs by chance; keep it out of these tests.
+Math.random = () => 1;
 
 // --- Minimal PostgREST-style mock -----------------------------------------
 type Row = Record<string, unknown>;
@@ -556,7 +559,7 @@ Deno.test("push: invalid license is rejected before any staging", async () => {
   if (db.mirrorRows.length !== 0) throw new Error("rows staged without auth");
 });
 
-// SEC-07: a database failure during apply is logged server-side; the device
+// A database failure during apply is logged server-side; the device
 // receives a generic code, never the raw Postgres text.
 Deno.test("push: raw database errors are never returned to the device", async () => {
   const db = seededDb();

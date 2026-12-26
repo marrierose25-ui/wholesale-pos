@@ -176,7 +176,7 @@ DELETE FROM public.void_requests
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 DELETE FROM public.pos_audit_logs
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
--- Round 4: E2 - cash_movement_reconciliations table was removed.
+-- cash_movement_reconciliations table was removed.
 DELETE FROM public.cash_movements
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 DELETE FROM public.sale_items
@@ -734,22 +734,18 @@ BEGIN
     pg_temp.line('item-same-batch', 'p-same-batch', 'store-same-batch', 250)));
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P51 same-batch classification defers first sale',
-    (v_result->>'applied')::integer = 1
+  -- The sale of a till lands whatever the store allows by now: its goods are
+  -- gone. It used to wait one pass for the store.
+  PERFORM pg_temp.expect_true('P51 same-batch classification and first sale land',
+    (v_result->>'applied')::integer = 2
     AND (v_result->>'rejected')::integer = 0
-    AND (v_result->>'deferred')::integer = 1
-    AND EXISTS (SELECT 1 FROM public.sync_mirror
-      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-        AND entity_id = 'sale-same-batch' AND apply_status = 'PENDING')
-    AND NOT EXISTS (SELECT 1 FROM public.sales
-      WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-        AND id = 'sale-same-batch')
-    AND pg_temp.stock('store-same-batch', 'p-same-batch') = 1000);
+    AND (v_result->>'deferred')::integer = 0
+    AND pg_temp.stock('store-same-batch', 'p-same-batch') = 750);
 
   v_result := public.pos_sync_apply(
     'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 100, 'dev-pos');
-  PERFORM pg_temp.expect_true('P52 deferred same-batch sale applies once',
-    (v_result->>'applied')::integer = 1
+  PERFORM pg_temp.expect_true('P52 same-batch sale applies once',
+    (v_result->>'applied')::integer = 0
     AND pg_temp.stock('store-same-batch', 'p-same-batch') = 750
     AND (SELECT count(*) = 1 FROM public.stock_movements
       WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
@@ -795,6 +791,37 @@ BEGIN
         AND user_id = 'pos-owner'
         AND action = 'STORE_POS_DEDUCTION_UPDATED'
         AND details LIKE '%store-staff-classification%'));
+END $$;
+
+-- Two offline sales, each short of the goods the other one already took ---------
+DELETE FROM public.sync_mirror
+WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+SELECT pg_temp.seed_product('p-cross-a', 'store-direct', 1000);
+SELECT pg_temp.seed_product('p-cross-b', 'store-direct', 1000);
+SELECT pg_temp.stage_sale('sale-cross-1', jsonb_build_array(
+  pg_temp.line('item-cross-1a', 'p-cross-a', 'store-direct', 500),
+  pg_temp.line('item-cross-1b', 'p-cross-b', 'store-direct', 5000)));
+SELECT pg_temp.stage_sale('sale-cross-2', jsonb_build_array(
+  pg_temp.line('item-cross-2a', 'p-cross-a', 'store-direct', 5000),
+  pg_temp.line('item-cross-2b', 'p-cross-b', 'store-direct', 500)));
+DO $$
+DECLARE
+  shop constant uuid := 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  line text;
+BEGIN
+  PERFORM public.pos_sync_apply(shop, 100, 'dev-pos');
+  -- Another device asked in between; its answer is not this sale's.
+  UPDATE public.sync_mirror SET apply_error = 'ACTOR_AUTH_REQUIRED: x'
+  WHERE customer_id = shop AND entity_id = 'sale-cross-2';
+  FOREACH line IN ARRAY ARRAY['item-cross-1b', 'item-cross-2a'] LOOP
+    PERFORM public.pos_resolve_inventory_conflict(shop, 'pos-owner',
+      'inventory-conflict:stock:' || line || ':deduct', 100, 'counted');
+  END LOOP;
+  PERFORM pg_temp.expect_true('two sales do not block each other''s count',
+    NOT EXISTS (SELECT 1 FROM public.sync_mirror
+      WHERE customer_id = shop AND apply_status = 'PENDING')
+    AND pg_temp.stock('store-direct', 'p-cross-a') = 100
+    AND pg_temp.stock('store-direct', 'p-cross-b') = 100);
 END $$;
 
 SELECT 'pos_inventory_integrity_test: ALL PASSED' AS result;

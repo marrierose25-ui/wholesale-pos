@@ -73,7 +73,7 @@ export async function readJsonBody(
   }
 }
 
-// Best-effort client-address HINT for rate limiting (Request 2 review).
+// Best-effort client-address HINT for rate limiting.
 //
 // Honesty note: whether Supabase's hosted edge ingress rewrites, appends to,
 // or passes through X-Forwarded-For is NOT authoritatively documented.
@@ -153,7 +153,7 @@ export async function audit(
   }
 }
 
-// Task 1.3: cost fields are owner/cost_profit-only. Hiding them in the UI
+// Cost fields are owner/cost_profit-only. Hiding them in the UI
 // is not enough — every read path strips them here when the actor lacks
 // the tick. avg_cost_mm lives on product rows, unit_cost_mm on sale items
 // and stock movements.
@@ -166,6 +166,22 @@ export function stripCostFields<T>(row: T): T {
   return row;
 }
 
+// One answer of the database holds at most 1000 rows and does not say that
+// more were left out, so long lists are read page by page.
+export async function allRows(
+  makeQuery: () => any,
+  uniqueColumn = "id",
+): Promise<any[]> {
+  const rows: any[] = [];
+  for (let start = 0;; start += 1000) {
+    const { data, error } = await makeQuery().order(uniqueColumn)
+      .range(start, start + 999);
+    if (error) throw new Error(error.message);
+    rows.push(...(data ?? []));
+    if ((data ?? []).length < 1000) return rows;
+  }
+}
+
 export async function hydrateItems(db: any, ctx: Ctx, sales: any[]) {
   if (!sales.length) return;
   const ids = sales.map((s) => s.id);
@@ -174,19 +190,42 @@ export async function hydrateItems(db: any, ctx: Ctx, sales: any[]) {
   const CHUNK = 500;
   for (let i = 0; i < ids.length; i += CHUNK) {
     const chunk = ids.slice(i, i + CHUNK);
-    const { data: items, error } = await db.from("sale_items").select("*")
-      .eq("customer_id", ctx.customerId).in("sale_id", chunk);
-    if (error) throw new Error(`hydrateItems: ${error.message}`);
+    // ctid: the lines as they were written, like the receipt.
+    const items = await allRows(
+      () =>
+        db.from("sale_items").select("*")
+          .eq("customer_id", ctx.customerId).in("sale_id", chunk),
+      "ctid",
+    );
     for (const it of strip(items)) {
       if (!ctx.canSeeCosts) stripCostFields(it);
       (bySale[it.sale_id] ??= []).push(it);
     }
+    const itemById = new Map<string, any>();
+    for (const id of chunk) {
+      for (const item of bySale[id] ?? []) itemById.set(item.id, item);
+    }
+    const cancels = await allRows(() =>
+      db.from("sale_pickups")
+        .select("id, sale_item_id, quantity_milliunits, refund_minor_units")
+        .eq("customer_id", ctx.customerId).eq("kind", "CANCEL")
+        .in("sale_id", chunk)
+    );
+    for (const cancel of cancels) {
+      const item = itemById.get(cancel.sale_item_id);
+      if (!item) continue;
+      item.cancelled_quantity_milliunits =
+        (item.cancelled_quantity_milliunits ?? 0) +
+        Number(cancel.quantity_milliunits ?? 0);
+      item.refund_minor_units = (item.refund_minor_units ?? 0) +
+        Number(cancel.refund_minor_units ?? 0);
+    }
     // Mixed-payment tenders ride along so the client can show the cash /
     // bank / loan split. Sales without rows keep the legacy header shape.
-    const { data: payments, error: payErr } = await db
-      .from("sale_payments").select("*")
-      .eq("customer_id", ctx.customerId).in("sale_id", chunk);
-    if (payErr) throw new Error(`hydrateItems: ${payErr.message}`);
+    const payments = await allRows(() =>
+      db.from("sale_payments").select("*")
+        .eq("customer_id", ctx.customerId).in("sale_id", chunk)
+    );
     for (const p of strip(payments)) {
       (byPayments[p.sale_id] ??= []).push(p);
     }
@@ -239,6 +278,14 @@ export async function demoUserIds(db: any, ctx: Ctx): Promise<string[]> {
 }
 
 export const MAX_PAGE = 1000;
+
+// The lines of a page: `limit` rows from `offset` on, for clients that ask for
+// the next page until one is not full.
+export function pageRange(body: any): [number, number, number] {
+  const limit = pageLimit(body);
+  const from = Math.max(Math.floor(Number(body?.offset)) || 0, 0);
+  return [from, from + limit - 1, limit];
+}
 
 export function pageLimit(body: any, fallback: number = MAX_PAGE): number {
   const n = Number(body?.limit);

@@ -32,7 +32,7 @@ class NewPurchaseScreen extends StatefulWidget {
   /// nudge sync. The screen pops `true` on success regardless.
   final VoidCallback? onDataChanged;
 
-  /// Round 4 G1: when given, the form edits THIS purchase instead of
+  /// When given, the form edits THIS purchase instead of
   /// posting a new one — title "Edit purchase", save button "Save
   /// changes", lines prefilled, save through [DirectPurchaseRepository
   /// .editPurchase] (expectedEditCount rides on [editing.editCount]).
@@ -434,7 +434,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     });
     try {
       if (_editing) {
-        // Round 4 G1: the correction commits in one transaction on the
+        // The correction commits in one transaction on the
         // repository — stock deltas, average cost, replaced lines, the
         // revision and the workers' pay adjustment.
         await widget.repository.editPurchase(
@@ -632,10 +632,6 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
                 big: true,
                 tone: SummaryTone.green,
               ),
-              if (hint != null) ...[
-                const SizedBox(height: 6),
-                note(hint, AppDesign.amountAmber),
-              ],
             ],
           ),
         ),
@@ -930,9 +926,14 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (var i = 0; i < _lines.length; i++)
-                  _phoneLine(i, _lines[i]),
-                Padding(padding: const EdgeInsets.all(12), child: search),
+                if (isPhone(context)) ...[
+                  Padding(padding: const EdgeInsets.all(12), child: search),
+                  for (final row in _lines) _compactLine(row),
+                ] else ...[
+                  for (var i = 0; i < _lines.length; i++)
+                    _phoneLine(i, _lines[i]),
+                  Padding(padding: const EdgeInsets.all(12), child: search),
+                ],
               ],
             );
           }
@@ -1038,6 +1039,41 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
       _removeButton(row),
     ),
   );
+
+  /// Phone: one short row per item, changed in a sheet.
+  Widget _compactLine(_PurchaseLine row) {
+    final product = row.product;
+    final unit = product.unitLabelAt(row.billedUnitIndex);
+    final total = _rowTotal(row);
+    final qty = row.quantity.text.trim();
+    return DecoratedBox(
+      key: ObjectKey(row),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: AppDesign.hairline)),
+      ),
+      child: PhoneLine(
+        name: product.name,
+        detail: '${qty.isEmpty ? '0' : qty} $unit × ${row.price.text}',
+        total: total == null ? '–' : formatMoney(total),
+        stock: _stockText(product) ?? product.code,
+        openNow: qty.isEmpty,
+        unit: product.unitOptionCount <= 1 ? null : _unitSelect(row),
+        qty: _busy
+            ? null
+            : QtyStepper(
+                controller: row.quantity,
+                max: 1 << 40,
+                hint: '0',
+                fieldWidth: 110,
+                autofocus: qty.isEmpty,
+                onChanged: (_) => setState(() {}),
+              ),
+        priceLabel: 'Bought price for 1 $unit',
+        price: _priceField(row),
+        onRemove: _busy ? null : () => _removeLine(row),
+      ),
+    );
+  }
 
   Widget _phoneLine(int index, _PurchaseLine row) => Container(
     decoration: BoxDecoration(

@@ -4,7 +4,7 @@ import 'package:pos_core/pos_core.dart';
 
 import '../print_document.dart';
 
-/// One day's register report (Round 3, mockup 36): the Sales box, the Drawer
+/// One day's register report: the Sales box, the Drawer
 /// box, Credits, Debits (voided rows marked VOIDED), Top items and Voids and
 /// edits. Built from the register day figures plus that day's sales and cash
 /// movements.
@@ -99,7 +99,7 @@ Future<pw.Document> buildDayReportPrint({
           MapEntry('Total sales', MoneyUtils.formatBr(salesTotal)),
           MapEntry('Cash', MoneyUtils.formatBr(r.cashSales)),
           MapEntry('Bank', MoneyUtils.formatBr(r.bankSales)),
-          MapEntry('Credit', MoneyUtils.formatBr(creditTotal)),
+          MapEntry('Loan', MoneyUtils.formatBr(creditTotal)),
         ],
         boldTotals: const {'Total sales'},
       ),

@@ -13,6 +13,11 @@ class Picklist {
   static const String statusPartial = 'PARTIAL';
   static const String statusCompleted = 'COMPLETED';
 
+  /// Why goods can not be taken off the list of a normal sale.
+  static const String belongsToSale =
+      'This list belongs to a sale. Void the sale or return its items, and '
+      'the stock comes back by itself.';
+
   final String id;
   final String customerName;
   final String status;

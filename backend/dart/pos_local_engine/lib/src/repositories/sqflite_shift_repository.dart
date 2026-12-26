@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
+import 'feature_gate.dart';
 
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/register.dart';
@@ -19,36 +20,9 @@ class SqfliteShiftRepository implements ShiftRepository {
     return !start.isBefore(DateTime(now.year, now.month, now.day));
   }
 
-  /// Owner always passes; staff must hold [feature] (or one of [aliases]).
-  static Future<void> _requireFeature(
-    DatabaseExecutor executor,
-    String? userId, {
-    required String feature,
-    List<String> aliases = const [],
-  }) async {
-    // No user identified (e.g. tests that predate this gate): skip the check.
-    if (userId == null || userId.isEmpty) return;
-    final rows = await executor.query(
-      'users',
-      columns: ['role', 'permissions'],
-      where: 'id = ? AND deleted_at IS NULL',
-      whereArgs: [userId],
-      limit: 1,
-    );
-    if (rows.isEmpty) {
-      throw Exception('User not found.');
-    }
-    if (rows.first['role'] == 'OWNER') return;
-    final held = User.decodePermissions(rows.first['permissions']);
-    final allowed = <String>{...held, ...aliases};
-    if (!allowed.contains(feature)) {
-      throw Exception('This account does not have access to $feature.');
-    }
-  }
-
   @override
   Future<Shift?> getActiveShift({String? userId}) async {
-    await _requireFeature(_db, userId, feature: 'register');
+    await requireFeature(_db, userId, feature: 'register', aliases: ['pos']);
     final maps = await _db.query(
       'shifts',
       where: 'status = ?',
@@ -61,7 +35,8 @@ class SqfliteShiftRepository implements ShiftRepository {
 
   @override
   Future<Shift> ensureActiveShift(String cashierId, {String? userId}) async {
-    await _requireFeature(_db, userId, feature: 'register');
+    // Whoever may sell needs the drawer their sale goes into.
+    await requireFeature(_db, userId, feature: 'register', aliases: ['pos']);
     final existing = await getActiveShift(userId: userId);
     if (existing != null) return existing;
     final shift = Shift(
@@ -98,7 +73,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     DateRange? period,
     String? status,
   }) async {
-    await _requireFeature(_db, userId, feature: 'register_history');
+    await requireFeature(_db, userId, feature: 'register_history');
     // A training account's register sessions are not the shop's history, and its
     // money never entered the drawer, so it is left out of the balance sums
     // below too: a till that trained all day still closes on real cash.
@@ -163,6 +138,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     required String userId,
     String? photo,
   }) async {
+    await requireFeature(_db, userId, feature: 'register');
     if (amount <= 0) throw Exception('Movement amount must be positive.');
     if (!{'WITHDRAWAL', 'DEPOSIT', 'EXPENSE'}.contains(type)) {
       throw Exception('Invalid cash movement type.');
@@ -202,7 +178,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         'amount_minor_units': amount,
         'reason': reason.trim(),
         'created_at': createdAt,
-        // The legacy TEXT column stays empty (schema 16): the JPEG lives as a
+        // The TEXT column stays empty: the JPEG lives as a
         // BLOB in cash_movement_photos so ledger reads and backups stop
         // carrying a base64 copy of every proof.
       });
@@ -230,15 +206,15 @@ class SqfliteShiftRepository implements ShiftRepository {
     String? shiftId,
     DateRange? period,
   }) async {
-    // R3: the Register tab lists TODAY's credits/debits, so 'register' is
+    // The Register tab lists TODAY's credits/debits, so 'register' is
     // enough for a period that starts today; older days need history.
-    await _requireFeature(
+    await requireFeature(
       _db,
       userId,
       feature: 'register_history',
       aliases: period != null && _startsToday(period.start)
-          ? const ['register']
-          : const [],
+          ? const ['register', 'reports']
+          : const ['reports'],
     );
     final clauses = <String>[notDemoOperator('cm.user_id')];
     final args = <Object?>[];
@@ -267,8 +243,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       final bytes = map.remove('photo_bytes');
       if (bytes is List<int> && bytes.isNotEmpty) {
         // Re-encoded at the boundary so CashMovement keeps its transport shape
-        // (a base64 string the ledger view decodes for MemoryImage). A row that
-        // an older backup restored into the legacy TEXT column still reads.
+        // (a base64 string the ledger view decodes for MemoryImage).
         map['photo'] = base64Encode(bytes);
       }
       return CashMovement.fromMap(map);
@@ -310,7 +285,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     required String userId,
   }) async {
     if (reason.trim().isEmpty) throw Exception('A reason is required.');
-    await _requireFeature(_db, userId, feature: 'register');
+    await requireFeature(_db, userId, feature: 'register');
     final ownerRows = await _db.query(
       'users',
       columns: ['role'],
@@ -321,7 +296,10 @@ class SqfliteShiftRepository implements ShiftRepository {
     final isOwner = ownerRows.isNotEmpty && ownerRows.first['role'] == 'OWNER';
     final now = DateTime.now().toIso8601String();
     await _db.transaction((txn) async {
-      await _movementRow(txn, movementId);
+      final row = await _movementRow(txn, movementId);
+      if (const ['PENDING', 'APPROVED'].contains(row['void_status'])) {
+        throw Exception('This movement is already voided or waiting.');
+      }
       await txn.update(
         'cash_movements',
         {
@@ -329,8 +307,8 @@ class SqfliteShiftRepository implements ShiftRepository {
           'void_reason': reason.trim(),
           'void_requested_by': userId,
           'void_requested_at': now,
-          if (isOwner) 'voided_by': userId,
-          if (isOwner) 'voided_at': now,
+          'voided_by': isOwner ? userId : null,
+          'voided_at': isOwner ? now : null,
         },
         where: 'id = ?',
         whereArgs: [movementId],
@@ -350,11 +328,11 @@ class SqfliteShiftRepository implements ShiftRepository {
           'details': 'Approved cash movement void $movementId.',
           'created_at': now,
         });
-        // H1: an owner's request voids at once — apply the payout-void
+        // An owner's request voids at once — apply the payout-void
         // bookkeeping in the same transaction, like approveCashMovementVoid.
         await _applyPayoutVoid(txn, movementId, userId, now);
       }
-      await _enqueueCashMovement(txn, movementId);
+      await _enqueueCashVoid(txn, movementId, userId);
     });
   }
 
@@ -384,16 +362,16 @@ class SqfliteShiftRepository implements ShiftRepository {
         'created_at': now,
       });
 
-      // H1: voiding a workers' pay payout gives the money back to the
+      // Voiding a workers' pay payout gives the money back to the
       // ledger (PAYOUT_VOID, positive) and writes the WORKERS_PAY_VOIDED
       // audit row, in the same transaction — mirroring the server core.
       await _applyPayoutVoid(txn, movementId, userId, now);
 
-      await _enqueueCashMovement(txn, movementId);
+      await _enqueueCashVoid(txn, movementId, userId);
     });
   }
 
-  /// H1: when an APPROVED void lands on a workers'-pay payout, insert the
+  /// When an APPROVED void lands on a workers'-pay payout, insert the
   /// positive PAYOUT_VOID ledger entry (deterministic
   /// 'wp:payvoid:<movementId>'), enqueue it and write the audit row.
   Future<void> _applyPayoutVoid(
@@ -458,7 +436,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         'details': 'Rejected cash movement void $movementId.',
         'created_at': now,
       });
-      await _enqueueCashMovement(txn, movementId);
+      await _enqueueCashVoid(txn, movementId, userId);
     });
   }
 
@@ -473,6 +451,9 @@ class SqfliteShiftRepository implements ShiftRepository {
     ];
   }
 
+  /// The sale's tender as it stands now. An edit rewrites these rows, so the
+  /// drawer must not add `sale_payment_changes` on top: that counted every
+  /// edited sale twice.
   String _tenderSql(String method) =>
       'COALESCE((SELECT SUM(sp.amount_minor_units) FROM sale_payments sp '
       'WHERE sp.sale_id = sales.id AND sp.method = \'$method\'), '
@@ -485,7 +466,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       "CASE WHEN $col LIKE '%Z' OR $col LIKE '%+00:00' "
       "THEN date(datetime($col, '+3 hours')) ELSE substr($col, 1, 10) END";
 
-  /// Round 4 H1: public so the workers' pay payout can check the drawer
+  /// Public so the workers' pay payout can check the drawer
   /// inside its own transaction; [executor] defaults to the repository
   /// database.
   Future<int> drawerBalanceAt(
@@ -528,11 +509,6 @@ class SqfliteShiftRepository implements ShiftRepository {
       'FROM bulk_order_payments WHERE shift_id = ? AND created_at < ?',
       [shiftId, atIso],
     );
-    final paymentChanges = await scalar(
-      "SELECT COALESCE(SUM(delta_minor_units), 0) AS v FROM sale_payment_changes "
-      "WHERE method = 'CASH' AND created_at < ?",
-      [atIso],
-    );
     final pickupRefunds = await scalar(
       "SELECT COALESCE(SUM(pk.refund_minor_units), 0) AS v FROM sale_pickups pk "
       "JOIN sales cs ON cs.id = pk.sale_id WHERE pk.kind = 'CANCEL' "
@@ -558,8 +534,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     return opening +
         cashSales +
         creditCash +
-        bulkCash +
-        paymentChanges -
+        bulkCash -
         pickupRefunds -
         voidRefunds +
         deposits -
@@ -576,24 +551,27 @@ class SqfliteShiftRepository implements ShiftRepository {
       DateRange(start: day, end: day.add(const Duration(days: 1))),
       userId: userId,
     );
-    return days.firstWhere(
-      (d) => d.day == day,
-      orElse: () => RegisterDay(
-        day: day,
-        drawerStart: 0,
-        cashSales: 0,
-        bankSales: 0,
-        creditRepaymentsCash: 0,
-        creditsIn: 0,
-        debitsOut: 0,
-        cashRefunds: 0,
-        cashPaymentChanges: 0,
-        drawerEnd: 0,
-        salesCount: 0,
-        creditsCount: 0,
-        debitsCount: 0,
-        voidedCount: 0,
-      ),
+    for (final d in days) {
+      if (d.day == day) return d;
+    }
+    // A quiet day still starts with the cash left from the day before.
+    final shift = await getActiveShift(userId: userId);
+    final drawer = shift == null ? 0 : await drawerBalanceAt(day, shift.id);
+    return RegisterDay(
+      day: day,
+      drawerStart: drawer,
+      cashSales: 0,
+      bankSales: 0,
+      creditRepaymentsCash: 0,
+      creditsIn: 0,
+      debitsOut: 0,
+      cashRefunds: 0,
+      cashPaymentChanges: 0,
+      drawerEnd: drawer,
+      salesCount: 0,
+      creditsCount: 0,
+      debitsCount: 0,
+      voidedCount: 0,
     );
   }
 
@@ -602,9 +580,9 @@ class SqfliteShiftRepository implements ShiftRepository {
     DateRange range, {
     String? userId,
   }) async {
-    // R3: today's drawer (Register tab) needs 'register'; older days need
+    // Today's drawer (Register tab) needs 'register'; older days need
     // 'register_history'.
-    await _requireFeature(
+    await requireFeature(
       _db,
       userId,
       feature: 'register_history',
@@ -661,7 +639,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     final movements = await grouped(
       'SELECT ${_dayExpr('created_at')} AS day, '
       "COALESCE(SUM(CASE WHEN type = 'DEPOSIT' THEN amount_minor_units ELSE 0 END), 0) AS credits_in, "
-      // H2: the register-day debits figures EXCLUDE workers'-pay payouts
+      // The register-day debits figures EXCLUDE workers'-pay payouts
       // (they are not an expense; the drawer total still subtracts every
       // withdrawal) and surface them separately as workers_paid.
       "COALESCE(SUM(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') AND "
@@ -677,13 +655,6 @@ class SqfliteShiftRepository implements ShiftRepository {
       "AND ${notDemoOperator('user_id')} AND (void_status IS NULL OR void_status <> 'APPROVED') "
       'GROUP BY day',
       [shift.id, start, end],
-    );
-    final paymentChanges = await grouped(
-      'SELECT ${_dayExpr('created_at')} AS day, '
-      "COALESCE(SUM(delta_minor_units), 0) AS payment_changes "
-      "FROM sale_payment_changes WHERE method = 'CASH' "
-      'AND created_at >= ? AND created_at < ? GROUP BY day',
-      [start, end],
     );
     final refunds = await grouped(
       'SELECT ${_dayExpr('pk.created_at')} AS day, '
@@ -706,7 +677,6 @@ class SqfliteShiftRepository implements ShiftRepository {
       ...credits.keys,
       ...bulkPayments.keys,
       ...movements.keys,
-      ...paymentChanges.keys,
       ...refunds.keys,
       ...voids.keys,
     };
@@ -731,7 +701,7 @@ class SqfliteShiftRepository implements ShiftRepository {
           creditsIn: pick(movements, 'credits_in'),
           debitsOut: pick(movements, 'debits_out'),
           cashRefunds: pick(refunds, 'cash_refunds'),
-          cashPaymentChanges: pick(paymentChanges, 'payment_changes'),
+          cashPaymentChanges: 0,
           drawerEnd: await drawerBalanceAt(
             day.add(const Duration(days: 1)),
             shift.id,
@@ -754,7 +724,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     Shift shift, {
     String? userId,
   }) async {
-    await _requireFeature(_db, userId, feature: 'register');
+    await requireFeature(_db, userId, feature: 'register');
     // One OPEN shift is shared by every login on the device, so the practice
     // money a demo cashier rang up would otherwise sit in the real drawer's
     // expected cash. Excluded here and in every sum below, so the balance the
@@ -764,7 +734,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     // Drawer takings are the tenders actually collected: a mixed sale adds
     // only its cash portion to the drawer and its bank portion to bank
     // takings; the loan portion is credit, never money received. Sales
-    // without sale_payments rows (pre-v35) fall back to the header, where
+    // without sale_payments rows fall back to the header, where
     // CASH/BANK collected the full total.
     String tender(String method) =>
         'COALESCE('
@@ -828,10 +798,10 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
-    // F1 collect-later cancellations: the CANCEL row's refund_minor_units is
+    // collect-later cancellations: the CANCEL row's refund_minor_units is
     // the money that actually left (CASH out of this drawer, BANK out of the
     // account). Rows of a since-voided sale no longer subtract — the void
-    // already took the whole tender back out (D-VOID).
+    // already took the whole tender back out.
     final pickupRefunds = await _db.rawQuery(
       '''
       SELECT COALESCE(SUM(CASE WHEN pk.refund_method = 'CASH'
@@ -847,7 +817,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
-    // Round 4: H2 bulk-order CASH and BANK payments count IN FULL (items
+    // H2 bulk-order CASH and BANK payments count IN FULL (items
     // part + workers part) in the takings and the drawer — the round-2
     // rule "the workers' price never touches expected cash" is gone.
     final bulkPayments = await _db.rawQuery(
@@ -868,17 +838,11 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
-    final cashPaymentChanges = await _db.rawQuery(
-      "SELECT COALESCE(SUM(delta_minor_units), 0) AS total "
-      "FROM sale_payment_changes WHERE method = 'CASH'",
-    );
-
     final cashTotal =
         ((cashSales.first['total'] as int?) ?? 0) +
         ((creditCollections.first['cash_total'] as num?)?.toInt() ?? 0) -
         ((pickupRefunds.first['cash_total'] as num?)?.toInt() ?? 0) +
-        ((bulkPayments.first['cash_total'] as num?)?.toInt() ?? 0) +
-        ((cashPaymentChanges.first['total'] as num?)?.toInt() ?? 0);
+        ((bulkPayments.first['cash_total'] as num?)?.toInt() ?? 0);
     final bankTotal =
         ((bankSales.first['total'] as int?) ?? 0) +
         ((creditCollections.first['bank_total'] as num?)?.toInt() ?? 0) -
@@ -913,7 +877,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     DateRange day, {
     String? userId,
   }) async {
-    await _requireFeature(_db, userId, feature: 'register');
+    await requireFeature(_db, userId, feature: 'register');
     final shift = await getActiveShift(userId: userId);
     if (shift == null) {
       return {
@@ -969,7 +933,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     ''',
       [shift.id, start, end],
     );
-    // F1: collect-later cancel refunds taken today come out of the same
+    // Collect-later cancel refunds taken today come out of the same
     // takings the tenders went into (see getShiftSummary).
     final pickupRefunds = await _db.rawQuery(
       '''
@@ -987,20 +951,12 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id, start, end],
     );
 
-    final cashChanges = await _db.rawQuery(
-      "SELECT COALESCE(SUM(delta_minor_units), 0) AS total "
-      "FROM sale_payment_changes WHERE method = 'CASH' "
-      'AND created_at >= ? AND created_at < ?',
-      [start, end],
-    );
-
     int asInt(Object? v) => (v as num?)?.toInt() ?? 0;
     return {
       'balance': summary['expected_cash'] ?? 0,
       'today_cash_sales':
           asInt(sales.first['cash_sales']) +
-          asInt(credit.first['cash_total']) +
-          asInt(cashChanges.first['total']) -
+          asInt(credit.first['cash_total']) -
           asInt(pickupRefunds.first['cash_total']),
       'today_bank_sales':
           asInt(sales.first['bank_sales']) +
@@ -1024,7 +980,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     final db = executor ?? _db;
     // Only the cash tender leaves the drawer; a voided mixed sale refunds
     // its cash portion here while the bank/loan portions were never cash.
-    // F1 (D-VOID): a collect-later sale already refunded part of that cash
+    // A collect-later sale already refunded part of that cash
     // through its CANCEL rows, so the voiding shift only pays what is left —
     // the cash tender minus the CASH cancel credits, never below zero.
     final rows = await db.rawQuery(
@@ -1058,6 +1014,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     int closingCash, {
     String? userId,
   }) async {
+    await requireFeature(_db, userId, feature: 'register');
     if (closingCash < 0) throw Exception('Closing cash cannot be negative.');
     await _db.transaction((txn) async {
       final rows = await txn.query(
@@ -1085,7 +1042,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         [shift.id],
       );
       // Only cross-shift cash refunds reduce this drawer; see
-      // [_cashRefundsForShift] for the same-shift netting rule. F1 (D-VOID):
+      // [_cashRefundsForShift] for the same-shift netting rule.
       // a collect-later sale's CASH cancel credits already left their own
       // drawers, so only the untendered remainder comes out of this one.
       final cashVoids = await txn.rawQuery(
@@ -1115,9 +1072,9 @@ class SqfliteShiftRepository implements ShiftRepository {
         'AND ${notDemoOperator('created_by')}',
         [shift.id],
       );
-      // F1: the same pickup-refund netting getShiftSummary applies — a CASH
+      // The same pickup-refund netting getShiftSummary applies — a CASH
       // cancel refund already left this drawer, so the counted figure must
-      // not expect it back (D-SWAP/D-VOID drawer parity).
+      // not expect it back (same as the drawer).
       final pickupCash = await txn.rawQuery(
         '''
         SELECT COALESCE(SUM(pk.refund_minor_units), 0) AS total
@@ -1176,6 +1133,31 @@ class SqfliteShiftRepository implements ShiftRepository {
     );
   }
 
+  Future<void> _enqueueCashVoid(
+    Transaction txn,
+    String movementId,
+    String userId,
+  ) async {
+    final row = await _movementRow(txn, movementId);
+    await SyncOutbox.upsert(
+      txn,
+      entityType: SyncEntities.cashVoid,
+      entityId: movementId,
+      payload: {
+        'actor_id': userId,
+        'cash_void': {
+          for (final column in const [
+            'void_status',
+            'void_reason',
+            'void_requested_by',
+            'void_requested_at',
+          ])
+            column: row[column],
+        },
+      },
+    );
+  }
+
   Future<void> _enqueueCashMovement(Transaction txn, String movementId) async {
     final rows = await txn.query(
       'cash_movements',
@@ -1185,7 +1167,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     );
     if (rows.isEmpty) return;
     final movement = Map<String, Object?>.from(rows.first);
-    // The legacy TEXT column is empty under schema 16 — the proof lives as a
+    // The TEXT column is empty: the proof lives as a
     // BLOB in cash_movement_photos. Re-attach it here (base64, the shape the
     // cloud row and the PWA expect) so an app-captured proof reaches the
     // browser instead of being stranded on the till that recorded it.

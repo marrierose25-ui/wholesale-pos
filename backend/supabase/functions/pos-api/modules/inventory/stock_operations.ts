@@ -1,5 +1,11 @@
 import type { Ctx } from "../../shared/types.ts";
-import { audit, json, str, stripCostFields } from "../../shared/helpers.ts";
+import {
+  allRows,
+  audit,
+  json,
+  str,
+  stripCostFields,
+} from "../../shared/helpers.ts";
 
 // Web stock operations (owner decision 2026-12-13: the browser build does
 // what a native till does). Each write builds the same aggregate the native
@@ -7,7 +13,7 @@ import { audit, json, str, stripCostFields } from "../../shared/helpers.ts";
 // lines, movements with ids `<op>:mv:<seq>` — and posts it through
 // pos_apply_stock_operation, the single server ledger writer, in one
 // statement. Confirming a stocktake goes through pos_confirm_stocktake
-// (migration 20270111) so the stale-count guard holds the stock rows while
+// so the stale-count guard holds the stock rows while
 // the movements post. Rules and messages mirror the native repository.
 
 const MAX_MOVEMENTS = 500;
@@ -372,7 +378,28 @@ export async function listStockMovements(db: any, ctx: Ctx, body: any) {
     .range(offset, offset + limit - 1);
   if (error) throw new Error(error.message);
   const rows = (data ?? []).map((m: any) => cleanForCtx(m, ctx));
+  const operationIds = [
+    ...new Set(rows.map((r: any) => r.operation_id).filter(Boolean)),
+  ];
+  if (operationIds.length) {
+    const ops = await db.from("stock_operations")
+      .select("id,source_kind,source_id")
+      .eq("customer_id", ctx.customerId).in("id", operationIds);
+    if (ops.error) throw new Error(ops.error.message);
+    const kinds = new Map(
+      (ops.data ?? []).map((o: any) => [o.id, o.source_kind]),
+    );
+    for (const row of rows) row.source_kind = kinds.get(row.operation_id);
+    await hydrateFakturContext(db, ctx, rows, ops.data ?? []);
+  }
   await hydrateSaleContext(db, ctx, rows);
+  const users = await db.from("pos_users").select("id, username")
+    .eq("customer_id", ctx.customerId)
+    .in("id", [...new Set(rows.map((r: any) => r.created_by).filter(Boolean))]);
+  const userNames = new Map(
+    (users.data ?? []).map((u: any) => [u.id, u.username]),
+  );
+  for (const r of rows) r.created_by_name = userNames.get(r.created_by) ?? null;
   return json({ ok: true, movements: rows });
 }
 
@@ -429,6 +456,63 @@ async function hydrateSaleContext(db: any, ctx: Ctx, rows: any[]) {
   }
 }
 
+// The same for a faktur: its customer, and the item's price when the faktur
+// has one price for it.
+async function hydrateFakturContext(
+  db: any,
+  ctx: Ctx,
+  rows: any[],
+  ops: any[],
+) {
+  const orderOf = new Map<string, string>(
+    ops.filter((o) => o.source_kind === "BULK_ORDER_RESERVE" && o.source_id)
+      .map((o) => [o.id, o.source_id]),
+  );
+  if (!orderOf.size) return;
+  const orderIds = [...new Set(orderOf.values())];
+  const [orders, lines] = await Promise.all([
+    db.from("bulk_orders").select("id, pos_customer_id")
+      .eq("customer_id", ctx.customerId).in("id", orderIds),
+    db.from("bulk_order_lines").select(
+      "order_id, product_id, unit_price_minor_units, unit_factor_milliunits",
+    ).eq("customer_id", ctx.customerId).in("order_id", orderIds)
+      .is("deleted_at", null),
+  ]);
+  if (orders.error || lines.error) return;
+  const buyers = (orders.data ?? []).map((o: any) => o.pos_customer_id);
+  const pc = await db.from("pos_customers").select("id, name")
+    .eq("customer_id", ctx.customerId).in("id", [...new Set(buyers)]);
+  const names = new Map<string, string>(
+    (pc.data ?? []).map((c: any) => [c.id, c.name]),
+  );
+  const buyerOf = new Map<string, string>(
+    (orders.data ?? []).map((o: any) => [o.id, o.pos_customer_id]),
+  );
+  for (const r of rows) {
+    const order = orderOf.get(r.operation_id);
+    if (!order) continue;
+    r.partner_name = names.get(buyerOf.get(order) ?? "") ?? null;
+    const own = (lines.data ?? []).filter((l: any) =>
+      l.order_id === order && l.product_id === r.product_id
+    );
+    const [price, factor] = [
+      Number(own[0]?.unit_price_minor_units),
+      Number(own[0]?.unit_factor_milliunits),
+    ];
+    if (
+      !own.length ||
+      own.some((l: any) =>
+        Number(l.unit_price_minor_units) !== price ||
+        Number(l.unit_factor_milliunits) !== factor
+      )
+    ) continue;
+    r.unit_price_minor_units = price;
+    r.line_total_minor_units = Math.round(
+      price * Number(r.quantity_milliunits) / factor,
+    );
+  }
+}
+
 export async function listStockOperations(db: any, ctx: Ctx, body: any) {
   const limit = Math.min(
     Math.max(Number(body.limit) || 100, 1),
@@ -443,15 +527,19 @@ export async function listStockOperations(db: any, ctx: Ctx, body: any) {
   const ids = ops.map((o: any) => o.id);
   const [lines, moves] = ids.length
     ? await Promise.all([
-      db.from("stocktake_lines").select("*")
-        .eq("customer_id", ctx.customerId).in("operation_id", ids),
-      db.from("stock_movements").select("*")
-        .eq("customer_id", ctx.customerId).in("operation_id", ids)
-        .order("id", { ascending: true }),
+      allRows(
+        () =>
+          db.from("stocktake_lines").select("*")
+            .eq("customer_id", ctx.customerId).in("operation_id", ids)
+            .order("operation_id"),
+        "product_id",
+      ),
+      allRows(() =>
+        db.from("stock_movements").select("*")
+          .eq("customer_id", ctx.customerId).in("operation_id", ids)
+      ),
     ])
-    : [{ data: [], error: null }, { data: [], error: null }];
-  if (lines.error) throw new Error(lines.error.message);
-  if (moves.error) throw new Error(moves.error.message);
+    : [[], []];
   const group = (rows: any[]) => {
     const m = new Map<string, any[]>();
     for (const r of rows) {
@@ -461,8 +549,8 @@ export async function listStockOperations(db: any, ctx: Ctx, body: any) {
     }
     return m;
   };
-  const linesBy = group(lines.data ?? []);
-  const movesBy = group(moves.data ?? []);
+  const linesBy = group(lines);
+  const movesBy = group(moves);
   return json({
     ok: true,
     operations: ops.map((o: any) => ({
@@ -474,13 +562,13 @@ export async function listStockOperations(db: any, ctx: Ctx, body: any) {
 }
 
 export async function listLowStock(db: any, ctx: Ctx, body: any) {
-  let q = db.from("store_inventory")
-    .select("store_id, product_id, on_hand_milliunits, reorder_milliunits")
-    .eq("customer_id", ctx.customerId).is("deleted_at", null);
-  if (str(body.store_id)) q = q.eq("store_id", str(body.store_id));
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
-  const low = (data ?? []).filter((r: any) =>
+  const data = await allRows(() => {
+    const q = db.from("store_inventory")
+      .select("store_id, product_id, on_hand_milliunits, reorder_milliunits")
+      .eq("customer_id", ctx.customerId).is("deleted_at", null);
+    return str(body.store_id) ? q.eq("store_id", str(body.store_id)) : q;
+  });
+  const low = data.filter((r: any) =>
     Number(r.on_hand_milliunits) <= Number(r.reorder_milliunits)
   ).sort((a: any, b: any) =>
     (Number(a.on_hand_milliunits) - Number(a.reorder_milliunits)) -
@@ -488,20 +576,19 @@ export async function listLowStock(db: any, ctx: Ctx, body: any) {
   );
   if (low.length === 0) return json({ ok: true, items: [] });
   const storeIds = [...new Set(low.map((r: any) => r.store_id))];
-  const productIds = [...new Set(low.map((r: any) => r.product_id))];
   const [stores, products] = await Promise.all([
     db.from("stores").select("id, name").eq("customer_id", ctx.customerId)
       .in("id", storeIds).is("deleted_at", null),
-    db.from("pos_products").select("*").eq("customer_id", ctx.customerId)
-      .in("id", productIds),
+    allRows(() =>
+      db.from("pos_products").select("*").eq("customer_id", ctx.customerId)
+    ),
   ]);
   if (stores.error) throw new Error(stores.error.message);
-  if (products.error) throw new Error(products.error.message);
   const storeName = new Map<string, string>(
     (stores.data ?? []).map((s: any) => [s.id, s.name]),
   );
   const productById = new Map<string, any>(
-    (products.data ?? []).map((p: any) => [
+    products.map((p: any) => [
       p.id,
       clean(ctx.canSeeCosts ? p : stripCostFields({ ...p })),
     ]),

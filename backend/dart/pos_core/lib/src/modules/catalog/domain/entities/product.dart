@@ -21,6 +21,7 @@ class Product {
   /// JSON array in the `pack_units_json` column.
   final List<ProductPackUnit> packUnits;
   final int sellingPriceMinorUnits;
+  final int? discountPriceMinorUnits;
 
   /// Purchase/cost price in minor units. Defaults to 0 for products created
   /// before the inventory foundation (and for saved-name rows that never
@@ -42,7 +43,7 @@ class Product {
   final String? imageData;
 
   /// Stable UUID assigned when the image is first saved to product_images.
-  /// Matches the composite PK (product_id, image_id) in the v34 schema.
+  /// Matches the composite PK (product_id, image_id).
   final String? imageId;
   final bool isActive;
   final DateTime createdAt;
@@ -58,6 +59,7 @@ class Product {
     required this.unit,
     this.packUnits = const [],
     required this.sellingPriceMinorUnits,
+    this.discountPriceMinorUnits,
     this.boughtPriceMinorUnits = 0,
     this.workersPriceMinorUnits = 0,
     this.avgCostMm,
@@ -78,6 +80,7 @@ class Product {
     String? unit,
     List<ProductPackUnit>? packUnits,
     int? sellingPriceMinorUnits,
+    Object? discountPriceMinorUnits = _sentinel,
     int? boughtPriceMinorUnits,
     int? workersPriceMinorUnits,
     Object? avgCostMm = _sentinel,
@@ -101,6 +104,7 @@ class Product {
     packUnits: packUnits ?? this.packUnits,
     sellingPriceMinorUnits:
         sellingPriceMinorUnits ?? this.sellingPriceMinorUnits,
+    discountPriceMinorUnits: discountPriceMinorUnits == _sentinel ? this.discountPriceMinorUnits : discountPriceMinorUnits as int?,
     boughtPriceMinorUnits: boughtPriceMinorUnits ?? this.boughtPriceMinorUnits,
     workersPriceMinorUnits:
         workersPriceMinorUnits ?? this.workersPriceMinorUnits,
@@ -125,6 +129,7 @@ class Product {
           ? null
           : jsonEncode([for (final u in packUnits) u.toMap()]),
       'selling_price_minor_units': sellingPriceMinorUnits,
+      'discount_price_minor_units': discountPriceMinorUnits,
       'bought_price_minor_units': boughtPriceMinorUnits,
       'workers_price_minor_units': workersPriceMinorUnits,
       'avg_cost_mm': avgCostMm,
@@ -150,6 +155,7 @@ class Product {
       packUnits: _parsePackUnits(map['pack_units_json']),
       sellingPriceMinorUnits:
           (map['selling_price_minor_units'] as num?)?.toInt() ?? 0,
+      discountPriceMinorUnits: (map['discount_price_minor_units'] as num?)?.toInt(),
       boughtPriceMinorUnits:
           (map['bought_price_minor_units'] as num?)?.toInt() ?? 0,
       workersPriceMinorUnits:
@@ -207,7 +213,7 @@ class Product {
     // of it fit inside the unit above (factorMilliunits / 1000).
     var factor = 1000;
     for (var k = count - 1; k > clamped; k--) {
-      // MU-06: a tiny factor (0.0001) would round a level to 0 and make
+      // A tiny factor (0.0001) would round a level to 0 and make
       // every bigger unit worth nothing; clamp each level to at least 1.
       factor = (factor * packUnits[k - 1].factorMilliunits + 500) ~/ 1000;
       if (factor < 1) factor = 1;
@@ -289,11 +295,13 @@ class Product {
     }
     final negative = smallestMilliunits < 0;
     final magnitude = negative ? -smallestMilliunits : smallestMilliunits;
-    final text = [
+    final parts = [
       for (final p in decomposeStock(magnitude))
         '${_milliToString(p.milliunits)} ${p.unit}',
-    ].join(' + ');
-    return negative ? '-($text)' : text;
+    ];
+    final text = parts.join(' + ');
+    if (!negative) return text;
+    return parts.length == 1 ? '-$text' : '-($text)';
   }
 
   /// Milliunits → short decimal ("1.5"), trailing zeros dropped. Mirrors

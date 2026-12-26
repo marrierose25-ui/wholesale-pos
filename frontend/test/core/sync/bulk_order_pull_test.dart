@@ -3,7 +3,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// Phase 5: the four bulk-order tables pull like every other ledger —
+/// The four bulk-order tables pull like every other ledger —
 /// orders/lines newest-wins, takes/payments insert-or-ignore, and a pulled
 /// take never moves local stock (the movement arrives via stock_movements).
 void main() {
@@ -59,7 +59,9 @@ void main() {
   Map<String, Object?> orderRow({int orderNo = 12}) => {
     'id': 'bo-1',
     'order_no': orderNo,
-    'customer_id': 'c-1',
+    // As the server sends it: customer_id is the shop.
+    'customer_id': '00000000-0000-0000-0000-000000000001',
+    'pos_customer_id': 'c-1',
     'store_id': 'store-1',
     'status': 'OPEN',
     'note': null,
@@ -92,6 +94,35 @@ void main() {
     'updated_at': '2026-12-10T10:00:00+00:00',
     'deleted_at': null,
   };
+
+  test('a line of a refused faktur change goes away again', () async {
+    final added = {...lineRow(), 'id': 'line-2', 'line_no': 2};
+    await SyncPullApplier(db).apply(
+      SyncPullResult(changes: {
+        'bulk_orders': [orderRow()],
+        'bulk_order_lines': [lineRow(), added],
+      }),
+    );
+    await SyncOutbox.upsert(
+      db,
+      entityType: SyncEntities.bulkOrder,
+      entityId: 'bo-1',
+      payload: {
+        'lines': [lineRow(), added],
+        'base_lines': [lineRow()],
+      },
+    );
+    final outbox = SqfliteSyncOutboxRepository(db);
+    final entry = (await outbox.pending()).singleWhere(
+      (e) => e.entityType == SyncEntities.bulkOrder,
+    );
+    // The owner released it on another device first.
+    await outbox.markQuarantined({entry.id: 'Only the owner can change it.'});
+    expect(
+      [for (final l in await db.query('bulk_order_lines')) l['id']],
+      ['line-1'],
+    );
+  });
 
   test('pull applies all four bulk tables in one page', () async {
     final applier = SyncPullApplier(db);
@@ -140,7 +171,7 @@ void main() {
     expect(payment['items_part_minor_units'], 9000);
   });
 
-  test('server row wins on updated_at; takes and payments ignore replays',
+  test('an unsent change stays; takes and payments ignore replays',
       () async {
     final applier = SyncPullApplier(db);
     await applier.apply(
@@ -149,13 +180,17 @@ void main() {
         'bulk_order_lines': [lineRow()],
       }),
     );
-    // Local copy is newer than the pulled one: the pulled update is skipped.
-    await db.update(
-      'bulk_orders',
-      {'updated_at': '2099-01-01T00:00:00.000'},
-      where: 'id = ?',
-      whereArgs: ['bo-1'],
-    );
+    // Changed here and not sent yet: the pulled update is skipped. (By its
+    // date alone the local copy no longer wins, since Dec 25: a device whose
+    // clock runs ahead kept its own row forever.)
+    await db.insert('sync_outbox', {
+      'id': 'unsent',
+      'entity_type': 'bulk_order',
+      'entity_id': 'bo-1',
+      'operation': 'UPSERT',
+      'payload': '{}',
+      'created_at': '2026-12-12T09:00:00.000',
+    });
     await applier.apply(
       SyncPullResult(changes: {
         'bulk_orders': [

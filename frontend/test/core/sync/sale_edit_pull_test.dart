@@ -3,7 +3,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// R3-B: a sale edited on another device reaches this one through the pulled
+/// A sale edited on another device reaches this one through the pulled
 /// sale_revisions feed. Device B's copy of the sale is rewritten from the
 /// revision's after_json — new lines, new payments, recomputed totals, the
 /// Edited stamp — while the stock difference is NOT posted again here (it
@@ -174,6 +174,32 @@ void main() {
     },
   );
 
+  test('two cash rows an older version left become the cloud\'s one', () async {
+    await db.insert('sale_payments', {
+      'id': 'cloud-pay',
+      'sale_id': 'sale-1',
+      'method': 'CASH',
+      'amount_minor_units': 10000,
+      'created_at': '2026-12-17T10:00:00',
+    });
+    await SyncPullApplier(db).apply(
+      SyncPullResult(
+        changes: {
+          'sale_payments': [
+            {
+              'id': 'cloud-pay',
+              'sale_id': 'sale-1',
+              'method': 'CASH',
+              'amount_minor_units': 10000,
+              'created_at': '2026-12-17T10:00:00+00:00',
+            },
+          ],
+        },
+      ),
+    );
+    expect((await db.query('sale_payments')).single['id'], 'cloud-pay');
+  });
+
   test('a pulled rewrite replaces lines, payments and totals', () async {
     final report = await SyncPullApplier(db).apply(page());
     // One revision row + one payment-change row.
@@ -270,9 +296,10 @@ void main() {
       whereArgs: ['sale-1'],
     );
     final report = await SyncPullApplier(db).apply(page());
-    // The revision itself is skipped; only its insert-or-ignore
-    // payment-change ledger row lands (1).
-    expect(report.saleRevisions, 1);
+    // Changed (Dec 2026): a sale pulled after its edit already counts the
+    // edit, so the revision itself was lost. Now it lands beside its payment
+    // change (2); the lines and totals still stay as they are.
+    expect(report.saleRevisions, 2);
 
     final items = await db.query(
       'sale_items',

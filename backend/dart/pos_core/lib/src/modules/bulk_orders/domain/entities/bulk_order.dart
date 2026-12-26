@@ -31,6 +31,12 @@ class BulkOrder {
   final String? releasedBy;
   final DateTime? cancelledAt;
   final String? cancelledBy;
+  final int frontBalance;
+  final bool discountOn;
+  final DateTime? archivedAt;
+  final String? archivedBy;
+  final DateTime? restMovedAt;
+  final String? restMovedBy;
 
   /// Display name of the customer, joined by the repository — never stored.
   final String? customerName;
@@ -58,6 +64,12 @@ class BulkOrder {
     this.releasedBy,
     this.cancelledAt,
     this.cancelledBy,
+    this.frontBalance = 0,
+    this.discountOn = false,
+    this.archivedAt,
+    this.archivedBy,
+    this.restMovedAt,
+    this.restMovedBy,
     this.customerName,
     this.lines = const [],
     this.takes = const [],
@@ -71,7 +83,7 @@ class BulkOrder {
   bool get isCancelled => status == 'CANCELLED';
 
   /// Created → Released → Loading → Finished. Cancelled wins over
-  /// every other step; Finished is derived from the take ledger (M8/M9).
+  /// every other step; Finished is derived from the take ledger.
   BulkOrderStep get step {
     if (isCancelled) return BulkOrderStep.cancelled;
     if (isReleased &&
@@ -80,12 +92,10 @@ class BulkOrder {
       return BulkOrderStep.finished;
     }
     if (isReleased) return BulkOrderStep.released;
-    if (isPaidStep) return BulkOrderStep.paid;
-    if (isChecked) return BulkOrderStep.checked;
     return BulkOrderStep.created;
   }
 
-  /// Any live line whose rest was left for pickup (M9).
+  /// Any live line whose rest was left for pickup.
   bool get hasPickupLeft => lines.any((line) =>
       !line.isDeleted && BulkOrderMath.leftForPickup(line, takes) > 0);
 
@@ -105,7 +115,7 @@ class BulkOrder {
   int get workersBalance => totals.workersBalance;
 
   /// `itemsBalance + workersBalance` — the unpaid part shown as credit.
-  int get balance => itemsBalance + workersBalance;
+  int get balance => totals.balance;
 
   Map<String, dynamic> toMap() => {
     'id': id,
@@ -125,6 +135,12 @@ class BulkOrder {
     'released_by': releasedBy,
     'cancelled_at': cancelledAt?.toIso8601String(),
     'cancelled_by': cancelledBy,
+    'front_balance_minor_units': frontBalance,
+    'discount_on': discountOn ? 1 : 0,
+    'archived_at': archivedAt?.toIso8601String(),
+    'archived_by': archivedBy,
+    'rest_moved_at': restMovedAt?.toIso8601String(),
+    'rest_moved_by': restMovedBy,
   };
 
   factory BulkOrder.fromMap(Map<String, dynamic> map) => BulkOrder(
@@ -153,6 +169,12 @@ class BulkOrder {
         ? null
         : DateTime.parse(map['cancelled_at'] as String),
     cancelledBy: map['cancelled_by'] as String?,
+    frontBalance: (map['front_balance_minor_units'] as num?)?.toInt() ?? 0,
+    discountOn: map['discount_on'] == true || map['discount_on'] == 1,
+    archivedAt: DateTime.tryParse(map['archived_at'] as String? ?? ''),
+    archivedBy: map['archived_by'] as String?,
+    restMovedAt: DateTime.tryParse(map['rest_moved_at'] as String? ?? ''),
+    restMovedBy: map['rest_moved_by'] as String?,
   );
 }
 
@@ -369,23 +391,21 @@ class BulkOrderPayment {
       );
 }
 
-/// One customer on the owner's bulk-order list (I1), with the derived
+/// One customer on the owner's bulk-order list, with the derived
 /// figures the list screen shows: open orders and what the customer owes.
 class BulkCustomer {
   final PosCustomer customer;
   final String? cityId;
   final int openOrders;
-  final int owed;
 
   const BulkCustomer({
     required this.customer,
     this.cityId,
     this.openOrders = 0,
-    this.owed = 0,
   });
 }
 
-/// A city on the faktur list (Round 5 C3): like product categories, the
+/// A city on the faktur list: like product categories, the
 /// owner adds, renames and deletes them; each faktur customer belongs to one.
 class FakturCity {
   final String id;

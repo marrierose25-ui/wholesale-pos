@@ -64,4 +64,28 @@ void main() {
     expect(find.text('Edit items'), findsNothing);
     expect(find.text('Void sale'), findsNothing);
   });
+
+  testWidgets('back closes the menu, not the page that asks before it leaves', (
+    tester,
+  ) async {
+    var asked = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PopScope<void>(
+          canPop: false,
+          onPopInvokedWithResult: (_, _) => asked++,
+          child: Scaffold(
+            body: MoreMenu(items: [MoreMenuItem(label: 'Edit', onTap: () {})]),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('more-menu-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Edit'), findsNothing);
+    expect(asked, 0);
+  });
 }

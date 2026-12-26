@@ -3,7 +3,7 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 
-/// Round 4 H1: the workers' pay ledger. Real SQLite end to end: a purchase
+/// The workers' pay ledger. Real SQLite end to end: a purchase
 /// earns, a bulk-order load earns, a purchase edit adjusts, an owner payout
 /// pays from the drawer (and shows in the register day, excluded from the
 /// debits) and voiding the payout gives the money back.
@@ -233,7 +233,7 @@ void main() {
       'audit_logs',
       where: "action = 'WORKERS_PAID'",
     );
-    expect(audit.single['details'], contains('400.00'));
+    expect(audit.single['details'], contains('400'));
 
     // Paying more than the workers earned is refused (240.00 left).
     await expectLater(

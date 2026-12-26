@@ -9,7 +9,7 @@ import 'feature_gate.dart';
 import 'sqflite_sale_repository.dart';
 import 'stock_posting.dart';
 
-/// SQLite implementation of the F1 collect-later ledger.
+/// SQLite implementation of the collect-later ledger.
 ///
 /// Every write runs append-only: a correction is another PICKUP/CANCEL row.
 /// Stock already left the till at sale time, so a PICKUP moves no stock; a
@@ -37,22 +37,26 @@ class SqflitePickupRepository implements PickupRepository {
     }
   }
 
-  /// The caller's own open shift. Never somebody else's: a cash refund comes
-  /// out of the drawer the caller is responsible for.
-  Future<Map<String, Object?>> _callerOpenShift(
-    DatabaseExecutor txn,
-    String userId,
-  ) async {
+  /// The shop's one open drawer, whoever opened it, as for a sale.
+  Future<Map<String, Object?>> _openShift(DatabaseExecutor txn) async {
     final rows = await txn.query(
       'shifts',
-      where: "cashier_id = ? AND status = 'OPEN'",
-      whereArgs: [userId],
+      where: "status = 'OPEN'",
       limit: 1,
     );
     if (rows.isEmpty) {
       throw Exception('Open a shift first: the refund comes from the drawer.');
     }
     return rows.first;
+  }
+
+  Future<String> _stockUnit(Object? productId) async {
+    final rows = await _db.query(
+      'products',
+      where: 'id = ?',
+      whereArgs: [productId],
+    );
+    return rows.isEmpty ? '' : Product.fromMap(rows.first).stockUnit;
   }
 
   int _int(Object? value) => (value as num?)?.toInt() ?? 0;
@@ -91,7 +95,7 @@ class SqflitePickupRepository implements PickupRepository {
     return _int(rows.first['qty']);
   }
 
-  /// R3-G4: takes [extra] milliunits out of the untaken warehouse picklist
+  /// Takes [extra] milliunits out of the untaken warehouse picklist
   /// lines for [saleItemId] inside the caller's transaction, so cancelling
   /// (or swapping) quantity already sent to the warehouse reduces that
   /// picklist line atomically with the CANCEL row. A line that reaches zero
@@ -183,7 +187,7 @@ class SqflitePickupRepository implements PickupRepository {
   Future<List<WaitingPickupOrder>> listDone({String? search, DateTime? from}) =>
       _loadOrders(search: search, done: true, from: from);
 
-  /// Shared loader behind [listWaiting] and [listDone] (Round 4 F2). Waiting
+  /// Shared loader behind [listWaiting] and [listDone]. Waiting
   /// keeps only sales with at least one line still waiting; Done keeps the
   /// fully resolved collect-later sales since [from] (default: the last 30
   /// days) and reports every
@@ -197,7 +201,15 @@ class SqflitePickupRepository implements PickupRepository {
     final cutoff = from ?? DateTime.now().subtract(const Duration(days: 30));
     final sales = await _db.query(
       'sales',
-      where: "collect_later = 1 AND status = 'COMPLETED'",
+      // Three years hold thousands of these sales; only a few still wait.
+      where: "collect_later = 1 AND status = 'COMPLETED' AND "
+          "${done ? 'created_at >= ?' : """EXISTS (
+            SELECT 1 FROM sale_items i WHERE i.sale_id = sales.id
+               AND (i.billing_quantity_milliunits
+                    * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
+                   > (SELECT COALESCE(SUM(p.quantity_milliunits), 0)
+                        FROM sale_pickups p WHERE p.sale_item_id = i.id))"""}",
+      whereArgs: [if (done) cutoff.toIso8601String()],
       orderBy: 'created_at DESC',
     );
     final result = <WaitingPickupOrder>[];
@@ -209,10 +221,6 @@ class SqflitePickupRepository implements PickupRepository {
           !(customer ?? '').toLowerCase().contains(term) &&
           !receipt.toLowerCase().contains(term)) {
         continue;
-      }
-      if (done) {
-        final created = DateTime.parse(sale['created_at'] as String);
-        if (created.isBefore(cutoff)) continue;
       }
       String? phone;
       final customerId = sale['customer_id'] as String?;
@@ -235,7 +243,7 @@ class SqflitePickupRepository implements PickupRepository {
         orderBy: 'rowid ASC',
       );
       // Each waiting line carries its revenue after the header-discount
-      // share so the detail screen can preview the exact D-REFUND refund.
+      // share so the detail screen can preview the exact refund.
       // DiscountAllocation wants the shares computed over every line in
       // sale_item_id order — the same order the cancel path uses.
       final byId = [...items]
@@ -278,12 +286,13 @@ class SqflitePickupRepository implements PickupRepository {
           waitingMilliunits: waiting,
           atWarehouseMilliunits: atWarehouse,
           unitFactorMilliunits: item['unit_factor_milliunits'] as int?,
+          stockUnit: await _stockUnit(item['product_id']),
           revenueMinorUnits: revenueByItemId[itemId] ?? 0,
         ));
       }
       // Waiting needs something still open; Done needs nothing left waiting.
       if (done ? waitingCount > 0 : lines.isEmpty) continue;
-      // F3: the sale's stock store decides the detail screen's default
+      // The sale's stock store decides the detail screen's default
       // action — the first non-null stock store across the sale's items.
       String? saleStoreId;
       for (final item in items) {
@@ -304,6 +313,8 @@ class SqflitePickupRepository implements PickupRepository {
         );
         fromWarehouseStore = _int(storeRows.firstOrNull?['auto_picklist']) == 1;
       }
+      final saleLoan = await _saleLoanMinorUnits(_db, sale);
+      final earlierLoan = await _loanCancelRefunds(_db, saleId);
       result.add(WaitingPickupOrder(
         saleId: saleId,
         receiptNumber: receipt,
@@ -315,6 +326,9 @@ class SqflitePickupRepository implements PickupRepository {
         saleDate: DateTime.parse(sale['created_at'] as String),
         lines: lines,
         waitingItemCount: done ? 0 : waitingCount,
+        loanMinorUnits: saleLoan,
+        loanAvailableMinorUnits:
+            saleLoan > earlierLoan ? saleLoan - earlierLoan : 0,
       ));
     }
     return result;
@@ -351,7 +365,15 @@ class SqflitePickupRepository implements PickupRepository {
     ];
   }
 
-  Future<void> _enqueuePickup(Transaction txn, String pickupId) async {
+  /// [firstId] and [lines] tell the cloud which cancellations belong together:
+  /// they are accepted or refused as one.
+  Future<void> _enqueuePickup(
+    Transaction txn,
+    String pickupId,
+    String userId, {
+    String? firstId,
+    List<Map<String, Object?>>? lines,
+  }) async {
     final rows = await txn.query(
       'sale_pickups',
       where: 'id = ?',
@@ -359,12 +381,13 @@ class SqflitePickupRepository implements PickupRepository {
       limit: 1,
     );
     if (rows.isEmpty) return;
-    await SyncOutbox.upsertRow(
-      txn,
-      entityType: SyncEntities.salePickup,
-      entityId: pickupId,
-      row: rows.first,
-    );
+    await SyncOutbox.upsert(txn, entityType: SyncEntities.salePickup, entityId: pickupId,
+      payload: {
+        'actor_id': userId,
+        'sale_pickup': SyncOutbox.timestampsToUtc(rows.first),
+        'first_id': ?firstId,
+        'lines': ?lines,
+      });
   }
 
   @override
@@ -425,7 +448,7 @@ class SqflitePickupRepository implements PickupRepository {
           createdBy: userId,
           createdAt: now,
         ).toMap());
-        await _enqueuePickup(txn, pickupId);
+        await _enqueuePickup(txn, pickupId, userId);
       }
       await _posting.audit(
         txn,
@@ -459,7 +482,7 @@ class SqflitePickupRepository implements PickupRepository {
         : 0;
   }
 
-  /// What this sale's earlier LOAN CANCEL rows already credited (D-LOAN).
+  /// What this sale's earlier LOAN CANCEL rows already credited.
   Future<int> _loanCancelRefunds(
     DatabaseExecutor txn,
     String saleId,
@@ -481,7 +504,6 @@ class SqflitePickupRepository implements PickupRepository {
     required String userId,
     String? note,
   }) async {
-    await _requireOwner(txn, userId);
     await requireFeature(txn, userId, feature: 'pickups');
     if (!{'CASH', 'BANK', 'LOAN'}.contains(refundMethod)) {
       throw Exception('Invalid refund method.');
@@ -531,7 +553,7 @@ class SqflitePickupRepository implements PickupRepository {
       );
       final atWarehouse = await _atWarehouseMilliunits(txn, itemId);
       final free = waiting - atWarehouse;
-      // R3-G4: the dialog allows up to the whole waiting quantity. Anything
+      // The dialog allows up to the whole waiting quantity. Anything
       // above the free part is taken out of the untaken warehouse list.
       if (qty > waiting) {
         throw Exception('Cancellation exceeds the waiting quantity.');
@@ -550,7 +572,7 @@ class SqflitePickupRepository implements PickupRepository {
     }
     if (selected.isEmpty) return 0;
 
-    // D-REFUND: refund_minor_units always equals the cancelled quantity's
+    // refund_minor_units always equals the cancelled quantity's
     // revenue share — no clamping. The shares are exact rationals split by
     // largest remainder across the lines of this one call.
     final shares = CollectLaterMath.cancelRefundShares([
@@ -571,18 +593,16 @@ class SqflitePickupRepository implements PickupRepository {
     // anyway, but failing fast keeps the error message precise).
     String? refundShiftId;
     if (refundMethod == 'CASH') {
-      final shift = await _callerOpenShift(txn, userId);
+      final shift = await _openShift(txn);
       refundShiftId = shift['id'] as String;
     } else if (refundMethod == 'BANK') {
       // A bank refund is recorded against the shift that collected the sale's
       // bank tender, so the shift's bank takings net out.
       refundShiftId = sale['shift_id'] as String?;
     } else {
-      // D-LOAN: a LOAN cancel credits the customer's debt — it pays nothing
+      // A LOAN cancel credits the customer's debt — it pays nothing
       // back and writes no credit_repayments row. It is refused when the
-      // credit would exceed what this sale's loan can carry or what the
-      // customer still owes; the owner is told to use CASH or BANK for the
-      // rest. share == refunded always, so the whole call is refused.
+      // credit would exceed this sale's remaining loan headroom.
       final customerId = sale['customer_id'] as String?;
       if (customerId == null || customerId.isEmpty) {
         throw Exception('A loan refund needs the sale customer.');
@@ -596,31 +616,22 @@ class SqflitePickupRepository implements PickupRepository {
           'Cancel with CASH or BANK instead.',
         );
       }
-      final outstanding =
-          await SqfliteSaleRepository.customerOutstandingMinorUnits(
-        txn,
-        customerId,
-      );
-      if (totalRefund > outstanding) {
-        throw Exception(
-          'The customer owes less than the refund. '
-          'Cancel with CASH or BANK instead.',
-        );
-      }
-    }
 
+
+    }
     final now = DateTime.now();
     final operationId = _uuid.v4();
     final firstCancelId = _uuid.v4();
     var seq = 0;
     String? operationStoreId;
     // The operation header must exist before its movements (foreign key).
-    final firstItemId = selected.first['itemId'] as String;
     final firstDeduction = await txn.query(
       'stock_movements',
       columns: ['store_id'],
-      where: "sale_id = ? AND sale_item_id = ? AND kind = 'SALE_DEDUCTION'",
-      whereArgs: [saleId, firstItemId],
+      where:
+          "sale_id = ? AND kind = 'SALE_DEDUCTION' "
+          'AND sale_item_id IN (${List.filled(selected.length, '?').join(',')})',
+      whereArgs: [saleId, for (final r in selected) r['itemId']],
       limit: 1,
     );
     if (firstDeduction.isNotEmpty) {
@@ -638,12 +649,12 @@ class SqflitePickupRepository implements PickupRepository {
         'source_id': firstCancelId,
       });
     }
-    for (final row in selected) {
+    for (final (i, row) in selected.indexed) {
       final item = row['item'] as Map<String, Object?>;
       final itemId = row['itemId'] as String;
       final qty = row['qty'] as int;
       final refund = row['refund'] as int;
-      final pickupId = seq == 0 ? firstCancelId : _uuid.v4();
+      final pickupId = i == 0 ? firstCancelId : _uuid.v4();
       await txn.insert('sale_pickups', SalePickup(
         id: pickupId,
         saleId: saleId,
@@ -657,7 +668,16 @@ class SqflitePickupRepository implements PickupRepository {
         createdAt: now,
         note: note,
       ).toMap());
-      await _enqueuePickup(txn, pickupId);
+      await _enqueuePickup(
+        txn,
+        pickupId,
+        userId,
+        firstId: firstCancelId,
+        lines: [
+          for (final r in selected)
+            {'sale_item_id': r['itemId'], 'quantity_milliunits': r['qty']},
+        ],
+      );
       await _releaseAtWarehouse(
         txn,
         itemId,
@@ -665,8 +685,8 @@ class SqflitePickupRepository implements PickupRepository {
         now,
       );
 
-      // D-STOCK: only a CANCEL moves stock — an ADJUSTMENT_IN at the line's
-      // frozen cost. PICKUP_CANCEL is never stock loss in the Task 2.1
+      // Only a CANCEL moves stock — an ADJUSTMENT_IN at the line's
+      // frozen cost. PICKUP_CANCEL is never stock loss in the
       // reports.
       final deductions = await txn.query(
         'stock_movements',
@@ -690,8 +710,6 @@ class SqflitePickupRepository implements PickupRepository {
         seq: ++seq,
         userId: userId,
         occurredAt: now,
-        saleId: saleId,
-        saleItemId: itemId,
         inboundUnitCostMm: (item['unit_cost_mm'] as num?)?.toInt(),
       );
     }
@@ -749,7 +767,7 @@ class SqflitePickupRepository implements PickupRepository {
               (old.first['customer_name'] as String? ?? '')) {
         throw Exception('A swap must keep the same customer.');
       }
-      final shift = await _callerOpenShift(txn, userId);
+      final shift = await _openShift(txn);
       if (newSale.shiftId != shift['id']) {
         throw Exception('A swap replacement uses the caller’s open shift.');
       }

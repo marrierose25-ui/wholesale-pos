@@ -8,7 +8,7 @@ import '../sync/sync_outbox.dart';
 import 'sql_time.dart';
 import 'sqflite_shift_repository.dart';
 
-/// SQLite [WorkersPayRepository] (Round 4 H1).
+/// SQLite [WorkersPayRepository].
 ///
 /// The balance is `SUM(amount_minor_units)` over the whole ledger; the
 /// [payWorkers] payout mirrors the server `pos_pay_workers` core exactly:
@@ -31,7 +31,23 @@ class SqfliteWorkersPayRepository implements WorkersPayRepository {
   }
 
   @override
-  Future<List<WorkersPayEntry>> entries({DateTime? from, DateTime? to}) async {
+  Future<List<WorkersPayEntry>> entries({DateTime? from, DateTime? to, bool window = false}) async {
+    final raw = await _raw(from: from, to: to);
+    return _rows(window ? workersPayWindow(raw, await balance()) : raw);
+  }
+
+  @override
+  Future<WorkersPayPayment?> payment(String movementId) async {
+    final found = workersPayPayment(await _raw(), movementId);
+    if (found == null) return null;
+    return (
+      earned: await _rows(found.earned),
+      before: found.before,
+      paid: found.paid,
+    );
+  }
+
+  Future<List<WorkersPayEntry>> _raw({DateTime? from, DateTime? to}) async {
     final clauses = <String>[];
     final args = <Object?>[];
     if (from != null) {
@@ -51,6 +67,46 @@ class SqfliteWorkersPayRepository implements WorkersPayRepository {
       args,
     );
     return [for (final row in rows) WorkersPayEntry.fromMap(row)];
+  }
+
+  Future<List<WorkersPayEntry>> _rows(List<WorkersPayEntry> entries) async {
+    Set<String> ids(Set<String> kinds) => {
+      for (final e in entries)
+        if (kinds.contains(e.kind) && e.sourceId != null) e.sourceId!,
+    };
+    Future<List<Map<String, Object?>>> selectIds(
+      String sql, Set<String> ids,
+    ) async {
+      final result = <Map<String, Object?>>[];
+      final all = ids.toList();
+      for (var i = 0; i < all.length; i += 100) {
+        final group = all.skip(i).take(100).toList();
+        result.addAll(await _db.rawQuery(
+          '$sql (${List.filled(group.length, '?').join(',')})', group,
+        ));
+      }
+      return result;
+    }
+    final revisions = await selectIds(
+      'SELECT id, purchase_id FROM purchase_revisions WHERE id IN',
+      ids({'PURCHASE_EDIT'}),
+    );
+    final lines = await selectIds(
+      'SELECT id, purchase_id, product_name, unit, quantity_milliunits, '
+      'workers_price_minor_units FROM direct_purchase_lines WHERE purchase_id IN',
+      {...ids({'PURCHASE'}), for (final r in revisions) r['purchase_id'] as String},
+    );
+    final takes = await selectIds(
+      'SELECT t.id, t.quantity_milliunits, l.product_name_snapshot, '
+      'l.unit_label, l.workers_price_minor_units, o.order_no, '
+      'o.customer_id AS buyer_id, c.name AS buyer_name FROM bulk_order_takes t '
+      'JOIN bulk_order_lines l ON l.id = t.line_id '
+      'JOIN bulk_orders o ON o.id = t.order_id '
+      'LEFT JOIN pos_customers c ON c.id = o.customer_id WHERE t.id IN',
+      ids({'BULK_LOAD', 'BULK_RETURN'}),
+    );
+    return workersPayRows(entries,
+      purchaseLines: lines, revisions: revisions, takes: takes);
   }
 
   @override

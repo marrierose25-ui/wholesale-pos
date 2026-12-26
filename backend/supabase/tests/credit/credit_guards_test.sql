@@ -1,4 +1,4 @@
--- Credit/multi-unit Phase 3 guards, on the REAL replayed schema.
+-- Credit/multi-unit guards, on the REAL replayed schema.
 --
 -- Covers the server halves of tasks 3.3, 3.5, 3.6 and 3.7:
 --
@@ -10,7 +10,7 @@
 --   3.6  pos_record_credit_repayment locks the customer row before reading
 --        the balance, and the credit_repayment sync branch records the
 --        RESOLVED actor as created_by rather than a payload claim.
---   3.7  (20270109) a void that would drive a credit customer's balance negative
+--   3.7 a void that would drive a credit customer's balance negative
 --        refunds the excess instead of being refused (it used to be refused
 --        by pos_void_sale and by the void_request sync branch).
 --   3.4  debt collected at the till lands in the drawer: pos_expected_cash,
@@ -256,12 +256,16 @@ SELECT pg_temp.stage(
     'deleted_at', (now() + interval '2 hours')::text)),
   pg_temp.grant('owner'));
 SELECT pg_temp.apply();
-SELECT pg_temp.expect_true('3.3b owner cannot delete a debtor',
-  pg_temp.verdict('pos_customer', 'cg-debtor') LIKE 'REJECTED:%'
+-- — a loan no longer blocks deletion; only an open faktur does.
+SELECT pg_temp.expect_true('3.3b owner may delete a debtor with no open faktur',
+  pg_temp.verdict('pos_customer', 'cg-debtor') = 'APPLIED:'
   AND (SELECT deleted_at FROM public.pos_customers
         WHERE customer_id = '66666666-6666-6666-6666-666666666666'
-          AND id = 'cg-debtor') IS NULL,
+          AND id = 'cg-debtor') IS NOT NULL,
   pg_temp.verdict('pos_customer', 'cg-debtor'));
+-- Keep the fixture live for the repayment checks below.
+UPDATE public.pos_customers SET deleted_at = NULL
+ WHERE customer_id = '66666666-6666-6666-6666-666666666666' AND id = 'cg-debtor';
 
 -- 3.3c: the owner may tombstone a settled customer.
 SELECT pg_temp.stage(
@@ -449,7 +453,7 @@ SELECT pg_temp.expect_true('3.7 setup: debtor outstanding is 4700',
     WHERE pos_customer_id = 'cg-debtor') = 4700,
   'derived balance');
 
--- 3.7a (owner decision 2026-12-13, migration 20270109): voiding the loan
+-- 3.7a (owner decision 2026-12-13): voiding the loan
 -- sale is no longer refused; it would refund what was repaid beyond the
 -- surviving debt. Surviving debt = 1000 (sale 6), repaid = 1300 -> 300.
 SELECT pg_temp.expect_true('3.7a refund amount is quoted before the void',
@@ -719,7 +723,7 @@ SELECT pg_temp.expect_true('3.4e a collection on another shift stays there',
        '66666666-6666-6666-6666-666666666666', 'cg-shift-other'));
 
 -- ================================================================= 3.2 ====
--- CR-03: a customer is mutable master data, so the newest payload wins — but
+-- A customer is mutable master data, so the newest payload wins — but
 -- only when it is genuinely newer. A replayed older push must not undo a newer
 -- edit, and the actor must hold the "pos" feature.
 

@@ -6,7 +6,7 @@ import '../../core/history/history.dart';
 import '../../core/theme/data_kit/period.dart';
 import '../sales/history/sale_history_source.dart';
 
-/// Sales history drill-down (Round 3, C3): the shared history engine with
+/// Sales history drill-down: the shared history engine with
 /// sale cards. The route and constructor stay the same for every caller.
 class SalesByDayScreen extends StatelessWidget {
   final SaleRepository saleRepository;

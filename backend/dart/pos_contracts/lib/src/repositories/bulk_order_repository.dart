@@ -62,7 +62,7 @@ abstract class BulkOrderRepository {
   /// Customers on the owner's bulk-order list, with open orders and owed.
   Future<List<BulkCustomer>> listBulkCustomers();
 
-  /// All live faktur cities (Round 5 C3).
+  /// All live faktur cities.
   Future<List<FakturCity>> listCities();
 
   /// Owner: creates or renames a faktur city.
@@ -93,19 +93,12 @@ abstract class BulkOrderRepository {
   /// customer has open orders).
   Future<void> removeBulkCustomer(String customerId, {required String userId});
 
-  /// Fixed per-biggest-unit prices of one bulk-order customer.
-  Future<Map<String, int>> customerPrices(String customerId);
-
-  /// Owner: replaces the customer's fixed prices (products absent from the
-  /// map go back to the normal selling price).
-  Future<void> saveCustomerPrices(
-    String customerId,
-    Map<String, int> pricesByProduct, {
-    required String userId,
-  });
-
   /// Owner: unlocks workers' take ticks.
   Future<void> release(String orderId, {required String userId});
+
+  Future<void> archive(String orderId, {required String userId});
+
+  Future<void> setRestMoved(String orderId, bool moved, {required String userId});
 
   /// Owner: relocks take ticks; takes already made stay.
   Future<void> unrelease(String orderId, {required String userId});
@@ -126,24 +119,9 @@ abstract class BulkOrderRepository {
     required String userId,
   });
 
-  /// Records a payment split across cash and bank (0 allowed on either
-  /// side, not both). Cash lands in the caller's open shift.
-  Future<void> pay({
-    required String orderId,
-    required int cashMinorUnits,
-    required int bankMinorUnits,
-    required String userId,
-  });
-
-  /// Owner confirms the Paid step. Allowed with zero cash when the whole
-  /// order is on credit. Never clears a later extra payment.
-  Future<void> markPaidStep(String orderId, {required String userId});
-
-  /// Owner: one payment (cash + bank) split across the customer's open
-  /// fakturs oldest first, all rows sharing one group id. Returns the group id.
+  /// Owner: payment belongs to one faktur.
   Future<String> payFaktur({
-    required String customerId,
-    String? upToOrderId,
+    required String orderId,
     required int cashMinor,
     required int bankMinor,
     required bool full,
