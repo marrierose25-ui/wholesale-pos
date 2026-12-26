@@ -36,15 +36,26 @@ void main() {
     final trail = <String>[];
     Future<void> settle([int n = 10]) async {
       for (var i = 0; i < n; i++) {
+        // Away from a real phone: its keyboard takes half of the screen.
+        if (!Platform.isAndroid && !Platform.isWindows) {
+          tester.view.viewInsets = FakeViewPadding(
+            bottom: tester.testTextInput.isVisible
+                ? tester.view.physicalSize.height * 0.5
+                : 0,
+          );
+        }
         await tester.pump(const Duration(milliseconds: 60));
       }
     }
+
+    String seen() =>
+        '${[for (final e in find.byType(Text).hitTestable().evaluate()) (e.widget as Text).data]}';
 
     Future<void> until(Finder what) async {
       for (var i = 0; i < 100 && what.evaluate().isEmpty; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
-      expect(what, findsWidgets);
+      expect(what, findsWidgets, reason: seen());
     }
 
     void calm(String after) {
@@ -121,7 +132,7 @@ void main() {
       }
       expect(atHome(), isTrue, reason:
           'the way back to the main pages from: '
-          '${find.byType(Text).hitTestable().evaluate().map((e) => (e.widget as Text).data)}'
+          '${seen()}'
           ' after ${trail.skip(max(0, trail.length - 12)).join(' > ')}');
     }
 
@@ -134,8 +145,15 @@ void main() {
           of: find.byType(ListView).first,
           matching: find.text(page),
         );
-        await tester.ensureVisible(item);
+        final list = find.descendant(
+          of: find.byType(ListView).first,
+          matching: find.byType(Scrollable),
+        );
+        tester.state<ScrollableState>(list.first).position.jumpTo(0);
         await settle(3);
+        await tester.scrollUntilVisible(item, 40, scrollable: list.first);
+        await settle(3);
+        expect(item.hitTestable(), findsOneWidget, reason: '$page: ${seen()}');
         await tester.tap(item.hitTestable());
         await settle(20);
         calm(page);
@@ -212,13 +230,14 @@ void main() {
     await until(found);
     await tester.tap(found);
     await settle();
-    await tester.enterText(
-      find.descendant(
-        of: find.byType(QtyStepper),
-        matching: find.byType(TextField),
+    final quantity = find.descendant(
+      of: find.byWidgetPredicate(
+        (w) => w is QtyStepper || w is KitTextField && w.hint == '0',
       ),
-      '1',
-    );
+      matching: find.byType(TextField),
+    ).first;
+    await until(quantity);
+    await tester.enterText(quantity, '1');
     await settle();
     // A phone asks for the quantity in a sheet, a wide screen in the row.
     final done = find.text('Done').hitTestable();

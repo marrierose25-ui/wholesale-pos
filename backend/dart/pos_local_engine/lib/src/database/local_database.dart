@@ -1203,11 +1203,17 @@ class LocalDatabase {
       // Older versions stepped over rows they could not read, and those never
       // come again by themselves. Read the shop once more from the start; the
       // cloud's row wins where nothing waits here.
-      await db.delete(
-        'settings',
-        where: "key LIKE 'sync_cursor.%' OR key LIKE 'sync_orphan_strikes.%'",
+      final whole = await db.query(
+        'sqlite_master',
+        where: "type = 'table' AND name IN ('settings', 'shifts')",
       );
-      await _adoptLostShifts(db);
+      if (whole.length == 2) {
+        await db.delete(
+          'settings',
+          where: "key LIKE 'sync_cursor.%' OR key LIKE 'sync_orphan_strikes.%'",
+        );
+        await _adoptLostShifts(db);
+      }
     }
     if (pause != null) await pause('late');
   }
@@ -1360,14 +1366,16 @@ class LocalDatabase {
     );
     if (repairTables.length == 2) {
       await db.execute(
-        'UPDATE picklist_items SET line_total_minor_units = '
-        'CAST(ROUND(si.line_total_minor_units * picklist_items.pickup_milliunits '
-        '* 1.0 / (si.billing_quantity_milliunits * '
+        // Not UPDATE ... FROM: Android 13 and older can not read that.
+        'UPDATE picklist_items SET line_total_minor_units = ('
+        'SELECT CAST(ROUND(si.line_total_minor_units * '
+        'picklist_items.pickup_milliunits * 1.0 / '
+        '(si.billing_quantity_milliunits * '
         'si.unit_factor_milliunits / 1000.0)) AS INTEGER) '
-        'FROM sale_items si WHERE si.id = picklist_items.sale_item_id '
-        'AND picklist_items.pickup_milliunits > 0 '
-        'AND si.billing_quantity_milliunits > 0 '
-        'AND si.unit_factor_milliunits > 0',
+        'FROM sale_items si WHERE si.id = picklist_items.sale_item_id) '
+        'WHERE pickup_milliunits > 0 AND sale_item_id IN ('
+        'SELECT id FROM sale_items WHERE billing_quantity_milliunits > 0 '
+        'AND unit_factor_milliunits > 0)',
       );
     }
     await _applyRound4PurchaseEdit(db);
@@ -1669,9 +1677,12 @@ class LocalDatabase {
         deleted_at TEXT
       )
     ''');
-    await db.execute(
-      'CREATE UNIQUE INDEX IF NOT EXISTS faktur_cities_live_name '
-      'ON faktur_cities(lower(name)) WHERE deleted_at IS NULL',
+    await _uniqueName(
+      db,
+      'faktur_cities_live_name',
+      'faktur_cities',
+      'lower(name)',
+      where: ' WHERE deleted_at IS NULL',
     );
     final bcCols = await db.rawQuery('PRAGMA table_info(bulk_customers)');
     if (bcCols.isNotEmpty && !bcCols.any((c) => c['name'] == 'city_id')) {
@@ -2333,9 +2344,12 @@ class LocalDatabase {
     // live stores may not share a name ignoring case and surrounding
     // whitespace. Tombstoned stores are excluded so a deleted name can be
     // registered again.
-    await db.execute(
-      'CREATE UNIQUE INDEX IF NOT EXISTS stores_name_unique '
-      'ON stores(LOWER(TRIM(name))) WHERE deleted_at IS NULL',
+    await _uniqueName(
+      db,
+      'stores_name_unique',
+      'stores',
+      'LOWER(TRIM(name))',
+      where: ' WHERE deleted_at IS NULL',
     );
     // One live stock record per product per store. Partial so a tombstoned
     // row never blocks re-stocking the same pair.
@@ -3620,10 +3634,32 @@ class LocalDatabase {
       'CREATE INDEX IF NOT EXISTS purchase_receipt_lines_receipt '
       'ON purchase_receipt_lines(receipt_id)',
     );
-    await db.execute(
-      'CREATE UNIQUE INDEX IF NOT EXISTS suppliers_name_unique '
-      'ON suppliers(LOWER(TRIM(name)))',
+    await _uniqueName(
+      db,
+      'suppliers_name_unique',
+      'suppliers',
+      'LOWER(TRIM(name))',
     );
+  }
+
+  /// No two rows of [table] with one name, ignoring case and outer spaces.
+  /// Old Androids (7 was tried) refuse LOWER in an index; NOCASE is the same
+  /// rule there.
+  static Future<void> _uniqueName(
+    DatabaseExecutor db,
+    String index,
+    String table,
+    String name, {
+    String where = '',
+  }) async {
+    String sql(String name) =>
+        'CREATE UNIQUE INDEX IF NOT EXISTS $index ON $table($name)$where';
+    try {
+      await db.execute(sql(name));
+    } on DatabaseException catch (e) {
+      if (!'$e'.contains('non-deterministic')) rethrow;
+      await db.execute(sql('TRIM(name) COLLATE NOCASE'));
+    }
   }
 
   /// Schema v33: direct purchases — an immediate buy-and-stock transaction

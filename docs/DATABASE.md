@@ -716,6 +716,17 @@ backups through the `settings` export. Cloud counterparts land in
 - Mark Paid is the only step that stamps `checked_at` / `checked_by` and line
   `unit_cost_mm`; `release` requires `paid_step_at`.
 
+## SQL that every Android can read
+
+On a phone the database program comes with Android: SQLite 3.9 on Android 7,
+3.22 on Android 10, 3.32 on Android 13. Windows and the tests bring a new one.
+So the local SQL uses no `ON CONFLICT ... DO UPDATE`, `UPDATE ... FROM`,
+`RETURNING`, window or json functions, and `DROP COLUMN` only behind a version
+check; `test/core/database/old_android_sql_test.dart` looks for them. Android 7
+also refuses `LOWER()` in an index: `_uniqueName` then uses
+`COLLATE NOCASE`, the same rule for these names. The CI job `android-database`
+runs on Android 7 and 14.
+
 ## Schema v54 (Salesman)
 
 `_applySalesman` adds six tables and touches no existing one. Loads sold

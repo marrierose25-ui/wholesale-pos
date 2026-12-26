@@ -128,6 +128,13 @@ Future<void> _sellForever(Database db, void Function(String) say) async {
       .values
       .single;
   final sold = await count("SELECT COUNT(*) FROM sales WHERE id LIKE 'kill-%'");
+  if (await LocalDatabase.getSetting(db, 'kill_test_start') == null) {
+    await db.update(
+      'store_inventory',
+      {'on_hand_milliunits': 1000000000},
+      where: "product_id = 'sugar'",
+    );
+  }
   final left = await count(
     'SELECT SUM(on_hand_milliunits) FROM store_inventory '
     "WHERE product_id = 'sugar'",

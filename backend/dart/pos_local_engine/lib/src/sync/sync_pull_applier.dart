@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:sqflite/sqflite.dart';
@@ -3143,36 +3144,29 @@ class SyncPullApplier {
         throw StateError('Cloud returned an invalid supplier.');
       }
       if (createdBy != null) await _ensureUser(txn, createdBy);
-      await txn.rawInsert(
-        '''
-        INSERT INTO suppliers (
-          id, name, contact_person, phone, email, address, notes,
-          archived_at, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          name = excluded.name,
-          contact_person = excluded.contact_person,
-          phone = excluded.phone,
-          email = excluded.email,
-          address = excluded.address,
-          notes = excluded.notes,
-          archived_at = excluded.archived_at,
-          updated_at = excluded.updated_at
-      ''',
-        [
-          id,
-          name.trim(),
-          _str(row['contact_person']),
-          _str(row['phone']),
-          _str(row['email']),
-          _str(row['address']),
-          _str(row['notes']),
-          _localIso(row['archived_at']),
-          createdBy ?? '',
-          _localIso(row['created_at']) ?? _nowIso(),
-          _localIso(row['updated_at']) ?? _nowIso(),
-        ],
-      );
+      final incoming = {
+        'id': id,
+        'name': name.trim(),
+        'contact_person': _str(row['contact_person']),
+        'phone': _str(row['phone']),
+        'email': _str(row['email']),
+        'address': _str(row['address']),
+        'notes': _str(row['notes']),
+        'archived_at': _localIso(row['archived_at']),
+        'created_by': createdBy ?? '',
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
+      };
+      await _save(txn, 'suppliers', incoming, (old) => {
+        'name': incoming['name'],
+        'contact_person': incoming['contact_person'],
+        'phone': incoming['phone'],
+        'email': incoming['email'],
+        'address': incoming['address'],
+        'notes': incoming['notes'],
+        'archived_at': incoming['archived_at'],
+        'updated_at': incoming['updated_at'],
+      });
       count++;
     }
     return count;
@@ -3229,39 +3223,29 @@ class SyncPullApplier {
           effective = localStatus;
         }
       }
-      await txn.rawInsert(
-        '''
-        INSERT INTO purchase_orders (
-          id, supplier_id, store_id, status, notes, created_by,
-          created_at, updated_at, submitted_at, cancelled_at, completed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          supplier_id = excluded.supplier_id,
-          store_id = excluded.store_id,
-          status = excluded.status,
-          notes = excluded.notes,
-          submitted_at = COALESCE(
-            purchase_orders.submitted_at, excluded.submitted_at),
-          cancelled_at = COALESCE(
-            purchase_orders.cancelled_at, excluded.cancelled_at),
-          completed_at = COALESCE(
-            purchase_orders.completed_at, excluded.completed_at),
-          updated_at = excluded.updated_at
-      ''',
-        [
-          id,
-          supplierId,
-          storeId,
-          effective,
-          _str(row['notes']),
-          createdBy ?? '',
-          _localIso(row['created_at']) ?? _nowIso(),
-          _localIso(row['updated_at']) ?? _nowIso(),
-          _localIso(row['submitted_at']),
-          _localIso(row['cancelled_at']),
-          _localIso(row['completed_at']),
-        ],
-      );
+      final incoming = {
+        'id': id,
+        'supplier_id': supplierId,
+        'store_id': storeId,
+        'status': effective,
+        'notes': _str(row['notes']),
+        'created_by': createdBy ?? '',
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'updated_at': _localIso(row['updated_at']) ?? _nowIso(),
+        'submitted_at': _localIso(row['submitted_at']),
+        'cancelled_at': _localIso(row['cancelled_at']),
+        'completed_at': _localIso(row['completed_at']),
+      };
+      await _save(txn, 'purchase_orders', incoming, (old) => {
+        'supplier_id': incoming['supplier_id'],
+        'store_id': incoming['store_id'],
+        'status': incoming['status'],
+        'notes': incoming['notes'],
+        'updated_at': incoming['updated_at'],
+        'submitted_at': old['submitted_at'] ?? incoming['submitted_at'],
+        'cancelled_at': old['cancelled_at'] ?? incoming['cancelled_at'],
+        'completed_at': old['completed_at'] ?? incoming['completed_at'],
+      });
       count++;
     }
     for (final row in lines) {
@@ -3292,32 +3276,26 @@ class SyncPullApplier {
             'AND received_milliunits = 0',
         whereArgs: [orderId, productId, id],
       );
-      await txn.rawInsert(
-        '''
-        INSERT INTO purchase_order_lines (
-          id, order_id, product_id, line_no, description,
-          ordered_milliunits, received_milliunits, unit_cost_minor_units
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          ordered_milliunits = excluded.ordered_milliunits,
-          received_milliunits = MAX(
-            purchase_order_lines.received_milliunits,
-            excluded.received_milliunits),
-          unit_cost_minor_units = excluded.unit_cost_minor_units,
-          description = excluded.description,
-          line_no = excluded.line_no
-      ''',
-        [
-          id,
-          orderId,
-          productId,
-          _nullableInt(row['line_no']) ?? 0,
-          _str(row['description']),
-          ordered,
+      final incoming = {
+        'id': id,
+        'order_id': orderId,
+        'product_id': productId,
+        'line_no': _nullableInt(row['line_no']) ?? 0,
+        'description': _str(row['description']),
+        'ordered_milliunits': ordered,
+        'received_milliunits': received,
+        'unit_cost_minor_units': cost,
+      };
+      await _save(txn, 'purchase_order_lines', incoming, (old) => {
+        'ordered_milliunits': incoming['ordered_milliunits'],
+        'unit_cost_minor_units': incoming['unit_cost_minor_units'],
+        'description': incoming['description'],
+        'line_no': incoming['line_no'],
+        'received_milliunits': max(
+          old['received_milliunits'] as int,
           received,
-          cost,
-        ],
-      );
+        ),
+      });
       count++;
     }
     return count;
@@ -3770,25 +3748,18 @@ class SyncPullApplier {
       }
       await _ensureUser(txn, createdBy);
       // A void made here did not know of an edit on another device.
-      await txn.rawInsert(
-        '''
-        INSERT INTO workers_pay_entries (
-          id, kind, source_id, amount_minor_units, note, created_by,
-          created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET
-          amount_minor_units = excluded.amount_minor_units
-      ''',
-        [
-          id,
-          kind,
-          _str(row['source_id']),
-          amount,
-          _str(row['note']),
-          createdBy,
-          createdAt,
-        ],
-      );
+      final incoming = {
+        'id': id,
+        'kind': kind,
+        'source_id': _str(row['source_id']),
+        'amount_minor_units': amount,
+        'note': _str(row['note']),
+        'created_by': createdBy,
+        'created_at': createdAt,
+      };
+      await _save(txn, 'workers_pay_entries', incoming, (old) => {
+        'amount_minor_units': incoming['amount_minor_units'],
+      });
       count++;
     }
     return count;
@@ -3822,38 +3793,27 @@ class SyncPullApplier {
       final toStoreId = _str(row['to_store_id']);
       final createdBy = _str(row['created_by']);
       if (createdBy != null) await _ensureUser(txn, createdBy);
-      await txn.rawInsert(
-        '''
-        INSERT INTO stock_operations (
-          id, kind, status, store_id, to_store_id, notes,
-          created_by, created_at, posted_at, source_kind, source_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          status = CASE WHEN ? THEN stock_operations.status
-            ELSE excluded.status END,
-          posted_at = COALESCE(
-            stock_operations.posted_at, excluded.posted_at),
-          notes = excluded.notes,
-          source_kind = COALESCE(
-            stock_operations.source_kind, excluded.source_kind),
-          source_id = COALESCE(
-            stock_operations.source_id, excluded.source_id)
-      ''',
-        [
-          id,
-          kind,
-          status,
-          storeId,
-          toStoreId,
-          _str(row['notes']),
-          createdBy ?? '',
-          _localIso(row['created_at']) ?? _nowIso(),
-          _localIso(row['posted_at']),
-          _str(row['source_kind']),
-          _str(row['source_id']),
-          await _hasPending(txn, SyncEntities.stockOperation, id) ? 1 : 0,
-        ],
-      );
+      final pending = await _hasPending(txn, SyncEntities.stockOperation, id);
+      final incoming = {
+        'id': id,
+        'kind': kind,
+        'status': status,
+        'store_id': storeId,
+        'to_store_id': toStoreId,
+        'notes': _str(row['notes']),
+        'created_by': createdBy ?? '',
+        'created_at': _localIso(row['created_at']) ?? _nowIso(),
+        'posted_at': _localIso(row['posted_at']),
+        'source_kind': _str(row['source_kind']),
+        'source_id': _str(row['source_id']),
+      };
+      await _save(txn, 'stock_operations', incoming, (old) => {
+        'status': pending ? old['status'] : status,
+        'notes': incoming['notes'],
+        'posted_at': old['posted_at'] ?? incoming['posted_at'],
+        'source_kind': old['source_kind'] ?? incoming['source_kind'],
+        'source_id': old['source_id'] ?? incoming['source_id'],
+      });
       count++;
     }
     return count;
@@ -4841,6 +4801,32 @@ class SyncPullApplier {
   // ---------------------------------------------------------------------------
   // Helpers.
   // ---------------------------------------------------------------------------
+
+  /// Writes [incoming], or what [change] makes of the row already kept here.
+  /// Not `ON CONFLICT DO UPDATE`: Android 10 and older can not read that.
+  Future<void> _save(
+    Transaction txn,
+    String table,
+    Map<String, Object?> incoming,
+    Map<String, Object?> Function(Map<String, Object?> old) change,
+  ) async {
+    final old = await txn.query(
+      table,
+      where: 'id = ?',
+      whereArgs: [incoming['id']],
+      limit: 1,
+    );
+    if (old.isEmpty) {
+      await txn.insert(table, incoming);
+    } else {
+      await txn.update(
+        table,
+        change(old.single),
+        where: 'id = ?',
+        whereArgs: [incoming['id']],
+      );
+    }
+  }
 
   Future<bool> _exists(Transaction txn, String table, String id) async {
     final rows = await txn.query(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -913,7 +914,12 @@ class _MainScaffoldState extends State<MainScaffold>
                 ),
                 child: SafeArea(
                   right: false,
-                  child: Column(
+                  // A sideways phone with its keyboard open is too low for it all.
+                  child: LayoutBuilder(
+                    builder: (context, box) => SingleChildScrollView(
+                      child: SizedBox(
+                        height: max(box.maxHeight, 260),
+                        child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
@@ -1030,6 +1036,9 @@ class _MainScaffoldState extends State<MainScaffold>
                     ),
                   ],
                 ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
               Expanded(child: _backGuard(_tabSwitcher(screens))),

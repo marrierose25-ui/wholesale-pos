@@ -834,7 +834,8 @@ class EditorLayout extends StatelessWidget {
         return Column(
           children: [
             Expanded(child: scroll),
-            bottomBar!,
+            // Room to type in, on a sideways phone with its keyboard open.
+            if (constraints.maxHeight >= 200) bottomBar!,
           ],
         );
       },
