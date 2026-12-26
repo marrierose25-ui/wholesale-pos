@@ -16,7 +16,7 @@ plugged in. Server part: nothing new since the section below.
 | Update over the client's version | CI `android-update`, Android 14 | every row kept; then killed 20 times while selling (10,856 sales), no half sale and nothing lost; the release app opens on the same data |
 | Oldest and newest Android | CI `android-database`, Android 7 and 14 | database tests and `whole_app_test.dart` passed |
 | Android's own old SQLite | repositories, sync, features and core tests on SQLite 3.9.1 | app code passed; the only failures are test tools that use `DROP COLUMN` or a newer snapshot |
-| Windows program | CI `windows-app` and the release program started for 30 s in `verify` | passed on 220c66d |
+| Windows program | CI `windows-app` with random presses 7, 8 and 9, and the release program started for 30 s in `verify` | passed. One earlier run stood still until its time was over, most likely because a press on Logo opened Windows' own file window; the test now closes that window by itself |
 | Random presses | `whole_app_test.dart` in the test engine: 320x640 seeds 1, 3, 4, 5; 412x915 seed 8; 800x1280 seed 9 | passed; the screen turns with and without keyboard |
 | Amounts x3,137 | every page at 360x740, 800x1280 and 1366x768 | all fit after one fix |
 | New device after 3 years | local server, 42,007 sales, 306,051 stock movements | all rows in 888 s, the sales after about 200 s; the app can be used meanwhile |

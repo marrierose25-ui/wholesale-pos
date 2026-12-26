@@ -157,6 +157,7 @@ jobs:
   android-database:
     name: android-database (Android ${{ matrix.api == 24 && '7' || '14' }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
