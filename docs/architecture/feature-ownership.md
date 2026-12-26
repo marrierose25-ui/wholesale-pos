@@ -118,7 +118,9 @@ a floating bottom pill (Dashboard, POS, Faktur, Register), a ☰ button on the
 main pages that opens a side menu with every page, and one header per page. The shared phone parts are
 in `core/theme/ui_kit/`: `phone_kit.dart` (rows, one big number, bottom
 buttons), `phone_line.dart` (cart line with its sheet) and `phone_band.dart`
-(cards become full-width bands). From 600 px up nothing changed.
+(cards become full-width bands). From 600 px up nothing changed. Both apps put
+`core/shell/typing_room.dart` around every page: with the keyboard open on a
+sideways phone the page keeps 300 points of height and scrolls.
 
 **Convergence Status:** The `app_shell.dart` is used by both entry points. Feature additions only require changes to `app_shell.dart`; the entry points simply construct different backend implementations. Full seam convergence (where NativeBackend uses pos_contracts interfaces) is deferred to later stages.
 

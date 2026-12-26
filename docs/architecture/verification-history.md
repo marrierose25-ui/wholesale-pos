@@ -1,5 +1,36 @@
 # Verification History — Wholesale POS
 
+## Phone menu, older Android, old version, big amounts, busy shop with years of data — 2026-12-26
+
+**Change:** a phone has a ☰ side menu and a floating bottom pill. Fixed on the
+way: the app could not make its database on Android 7 and sent SQL that Android
+13 and older do not know; a device on the old version next to the new one (two
+sync bugs); a cut title at very large amounts; a broken product picture in
+Edit item; Back with an open list; pages, forms and windows on a sideways phone
+with the keyboard open; windows that disposed a field while closing; the
+category list in Inventory; Android restarting the app when a scanner is
+plugged in. Server part: nothing new since the section below.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Update over the client's version | CI `android-update`, Android 14 | every row kept; then killed 20 times while selling (10,856 sales), no half sale and nothing lost; the release app opens on the same data |
+| Oldest and newest Android | CI `android-database`, Android 7 and 14 | database tests and `whole_app_test.dart` passed |
+| Android's own old SQLite | repositories, sync, features and core tests on SQLite 3.9.1 | app code passed; the only failures are test tools that use `DROP COLUMN` or a newer snapshot |
+| Windows program | CI `windows-app` and the release program started for 30 s in `verify` | passed on 220c66d |
+| Random presses | `whole_app_test.dart` in the test engine: 320x640 seeds 1, 3, 4, 5; 412x915 seed 8; 800x1280 seed 9 | passed; the screen turns with and without keyboard |
+| Amounts x3,137 | every page at 360x740, 800x1280 and 1366x768 | all fit after one fix |
+| New device after 3 years | local server, 42,007 sales, 306,051 stock movements | all rows in 888 s, the sales after about 200 s; the app can be used meanwhile |
+| 10 devices with 3 years | 5 PCs, 4 phones, 1 web, 25 rounds at the same moment, four on a bad connection | 0 differences; an action at most 2.6 s, a sync 3.1 s (middle), all on one 4-core machine |
+| Flutter suite | `flutter analyze --fatal-infos`, `flutter test` in two parts | No issues, **1,812 passed, 1 skipped, 0 failed** |
+| Deno, SQL | fmt and tests; `run_sql_suites.sh` | **191** and **37 passed, 0 failed** |
+
+The first run with 10 devices showed three numbers that differed between web and
+devices. The copied rows were wrong (6,000 drawers, edited purchases with the
+line ids of the original), not the app; with correct copies nothing differed.
+
+**Not verified:** a real tablet or phone in the hand, a printer with Amharic
+paper, a barcode scanner, a live server, days of real use.
+
 ## Years of data, long run, wrong date, full storage, Android app — 2026-12-26
 
 **Change:** pages stay fast with three years of sales (42,000 sales, 5,005
