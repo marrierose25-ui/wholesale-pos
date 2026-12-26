@@ -15,6 +15,10 @@ app test runs on the Android emulator. Server part: `pos-api` and migration
 | Web, 3 years | pos-api on local PostgreSQL | register days of a year: timed out before, 122 ms after; faktur list 6-7 s to 0.5 s |
 | Long run | 900 rounds, 9,000 page visits, 900 sales | 922 to 1,061 ms a round, memory 446 to 479 MB |
 | Date 400 days wrong | busy shop, 200 steps, device ahead and device behind | 0 differences |
+| Quiet sync | 3,000 rounds against the local server | memory 290 to 297 MB, file size unchanged |
+| Android emulator | CI job `android-database`, `whole_app_test.dart` | passed on 4d46ae6 |
+| Tests of the tests | 242 one-operator changes in the money code | the missed ones that change a number now have a test (`money_guards_test.dart`, `money_edges_test.dart`); no wrong number found |
+| Flutter suite | `flutter analyze --fatal-infos`, `flutter test` in parts | No issues, **1,806 passed, 1 skipped, 0 failed** |
 | Full storage | 3 MB disk, and `hard_times_test.dart` | sale refused, nothing half saved, app opens |
 | SQL suites | `run_sql_suites.sh` | **37 passed, 0 failed** |
 | Deno | `deno fmt --check`, `test` on pos-api and sync | clean, **173 passed, 0 failed** |
