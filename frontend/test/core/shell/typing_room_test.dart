@@ -73,6 +73,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a copy and paste menu survives turning the phone', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(412, 915);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) => TypingRoom(child: child),
+        home: const Scaffold(body: Center(child: TextField())),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), 'rice');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 400);
+    await tester.pumpAndSettle();
+    await tester.longPressAt(
+      tester.getTopLeft(find.byType(EditableText)) + const Offset(10, 8),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Cut'), findsOneWidget);
+    for (final size in const [Size(915, 412), Size(412, 915)]) {
+      tester.view.physicalSize = size;
+      tester.view.viewInsets = FakeViewPadding(bottom: size.height / 2);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('rice'), findsOneWidget);
+    }
+  });
+
   testWidgets('Back closes an open list and not the page', (tester) async {
     var pageBacks = 0;
     await tester.pumpWidget(
