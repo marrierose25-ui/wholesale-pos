@@ -837,6 +837,44 @@ void main() {
         hasLength(1),
       );
     });
+
+    test('two people asked to void: the first one stands, also here', () async {
+      await seedLocalSale(db, saleId: 'local-sale', receipt: 'REC-L');
+      final now = DateTime.now().toIso8601String();
+      await db.insert('void_requests', {
+        'id': 'vr-1',
+        'sale_id': 'local-sale',
+        'requested_by': 'local-user',
+        'reason': 'Damaged',
+        'status': 'PENDING',
+        'created_at': now,
+      });
+      // Our own request has not left this device yet.
+      await db.insert('sync_outbox', {
+        'entity_type': 'void_request',
+        'entity_id': 'vr-1',
+        'operation': 'UPSERT',
+        'payload': '{}',
+        'created_at': now,
+      });
+
+      await SyncPullApplier(db).apply(
+        pageOf('void_requests', [
+          {
+            'id': 'vr-1',
+            'sale_id': 'local-sale',
+            'requested_by': 'user-1',
+            'reason': 'Customer left',
+            'status': 'PENDING',
+            'created_at': '2026-10-28T10:00:00+00:00',
+          },
+        ]),
+      );
+
+      final request = (await db.query('void_requests')).single;
+      expect(request['requested_by'], 'user-1');
+      expect(request['reason'], 'Customer left');
+    });
   });
 
   group('CloudSyncPuller', () {

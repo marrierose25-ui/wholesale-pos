@@ -189,9 +189,13 @@ SELECT pg_temp.expect_error(
 -- once nothing is in stock the delete succeeds and takes the empty rows
 -- with it. The apps always worked so; here an empty row used to block, and a
 -- store that ever had goods could not be deleted in the browser (Dec 25).
-UPDATE public.store_inventory SET on_hand_milliunits = 0
+-- Its goods left through a stock movement, as they do in a shop.
+SELECT set_config('pos.stock_movement', 'on', false);
+UPDATE public.store_inventory
+SET on_hand_milliunits = 0, movement_sync_seq = movement_sync_seq + 1
 WHERE customer_id = '33333333-3333-3333-3333-333333333333'
   AND store_id = 'st-j1';
+SELECT set_config('pos.stock_movement', '', false);
 DO $$
 DECLARE v_res jsonb;
 BEGIN
@@ -278,11 +282,8 @@ BEGIN
     WHERE id = 'si-j-sync' AND deleted_at IS NULL));
 END $$;
 
--- a NEW live inventory row cannot be inserted against the tombstoned
--- store — the sync branch's parent check requires deleted_at IS NULL, and
--- the RPC check would refuse. Verify via direct RPC-style insert attempt:
--- the composite FK still allows it (row exists), so the guard is the sync
--- deferral + API/RPC rule — assert the sync path defers instead.
+-- Somebody without internet still put goods in the store after another device
+-- deleted it: the goods are real, so the store comes back with them.
 SELECT pg_temp.stage(
   '33333333-3333-3333-3333-333333333333', 'store_inventory', 'si-j-late',
   jsonb_build_object('store_inventory', jsonb_build_object(
@@ -292,15 +293,12 @@ SELECT pg_temp.stage(
 SELECT public.pos_sync_apply('33333333-3333-3333-3333-333333333333', 500, 'fp-j1');
 DO $$
 BEGIN
-  PERFORM pg_temp.expect_true('J6 inventory on deleted store deferred', EXISTS (
-    SELECT 1 FROM public.sync_mirror
-    WHERE customer_id = '33333333-3333-3333-3333-333333333333'
-      AND entity_type = 'store_inventory' AND entity_id = 'si-j-late'
-      AND apply_status = 'PENDING'
-      AND apply_error LIKE 'DEFERRED: store%'));
-  PERFORM pg_temp.expect_true('J6 no live row on deleted store', NOT EXISTS (
+  PERFORM pg_temp.expect_true('J6 the goods landed', EXISTS (
     SELECT 1 FROM public.store_inventory
-    WHERE id = 'si-j-late'));
+    WHERE id = 'si-j-late' AND deleted_at IS NULL AND on_hand_milliunits = 50));
+  PERFORM pg_temp.expect_true('J6 no live row on deleted store', EXISTS (
+    SELECT 1 FROM public.stores
+    WHERE id = 'st-j-sync' AND deleted_at IS NULL));
 END $$;
 
 -- ===========================================================================

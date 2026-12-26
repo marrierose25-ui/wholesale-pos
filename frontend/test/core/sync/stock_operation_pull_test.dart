@@ -300,7 +300,7 @@ void main() {
             kind: 'ADJUSTMENT_IN',
             storeId: _storeA,
             seq: 7,
-          ),
+          )..['created_by'] = 'worker-1',
         ],
       }),
     );
@@ -308,6 +308,8 @@ void main() {
     final movement = (await db.query('stock_movements')).single;
     expect(movement['status'], 'APPLIED');
     expect(movement['cloud_seq'], 7);
+    // Somebody else finished the same count first: every device names them.
+    expect(movement['created_by'], 'worker-1');
     // cloud_on_hand was 10000; the echo adds its delta once -> 12000, and
     // the visible projection stays 12000 (pending row is now applied).
     expect((await stock('si-a'))['cloud_on_hand_milliunits'], 12000);

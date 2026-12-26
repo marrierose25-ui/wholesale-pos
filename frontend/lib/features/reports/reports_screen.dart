@@ -1500,8 +1500,10 @@ class ReportsScreenState extends State<ReportsScreen> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
+          scrollable: true,
           title: const Text('Monthly report'),
           content: DropdownButtonFormField<DateTime>(
+            isExpanded: true,
             initialValue: selected,
             decoration: const InputDecoration(labelText: 'Month'),
             items: [

@@ -444,6 +444,28 @@ void main() {
     );
   });
 
+  test('the owner pays cash into a drawer that a worker opened', () async {
+    await db.update('shifts', {'cashier_id': 'worker-1'});
+    await bulk.save(
+      order: paymentOrder(
+        id: 'fa',
+        productId: 'sugar',
+        qty: 40000,
+        workersPrice: 990,
+      ),
+      userId: 'owner-1',
+    );
+    await bulk.payFaktur(
+      orderId: 'fa',
+      cashMinor: 10000,
+      bankMinor: 0,
+      full: false,
+      userId: 'owner-1',
+    );
+    final paid = await db.query('bulk_order_payments');
+    expect(paid.single['shift_id'], 'shift-1');
+  });
+
   test('6. cancel whole order with nothing taken restores start stock',
       () async {
     await bulk.save(order: order(), userId: 'owner-1');

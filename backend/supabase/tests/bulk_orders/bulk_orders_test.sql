@@ -215,7 +215,7 @@ LANGUAGE sql AS $$ SELECT token FROM bo_grants WHERE label = p_label $$;
 
 INSERT INTO public.shifts (id, customer_id, cashier_id, status,
                            opening_cash_minor_units, device_id, opened_at)
-VALUES ('bo-shift', '99999999-9999-9999-9999-999999999999', 'bo-owner',
+VALUES ('bo-shift', '99999999-9999-9999-9999-999999999999', 'bo-entry',
         'OPEN', 0, 'fp-bo1', now());
 
 INSERT INTO public.stores
@@ -539,7 +539,7 @@ SELECT public.pos_faktur_pay(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1',
   6000, 1000, false, NULL, NULL);
 
-SELECT pg_temp.expect_true('pay: cash resolves the caller open shift',
+SELECT pg_temp.expect_true('pay: cash goes in the open drawer, whoever opened it',
   (SELECT shift_id FROM public.bulk_order_payments
     WHERE customer_id = '99999999-9999-9999-9999-999999999999'
       AND order_id = 'bo-1' AND method = 'CASH') = 'bo-shift');

@@ -87,6 +87,9 @@ online.
   `pos_direct_deduction`. Each line has one movement `stock:<line id>:deduct`
   and at most one `stock:<line id>:restore`. Transfers, counts, purchases and
   fakturs are one `stock_operation` with its movements.
+- **A store deleted while it was in use.** Goods that somebody moved, counted
+  or bought into it without internet are real, so the store comes back with
+  them (with a few letters behind its name if the name is taken).
 - **Sold twice offline.** The sale stays, its deduction is refused and an
   `inventory_sync_conflicts` row tells the owner to count the item. Stock never
   goes below zero. A faktur takes what there is, and gets the rest when goods

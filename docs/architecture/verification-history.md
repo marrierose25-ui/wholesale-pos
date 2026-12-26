@@ -8,12 +8,13 @@ git history has the older ones.
 | Check | Command | Result |
 | --- | --- | --- |
 | Static analysis | `flutter analyze --fatal-infos` | no issues |
-| Flutter suite | `flutter test`, in two parts | **1,703 passed, 0 failed** |
+| Flutter suite | `flutter test`, in two parts | **1,706 passed, 0 failed** |
 | Dart packages | `dart analyze` in all four; `dart test` | no issues; pos_core **91**, pos_contracts **1** passed |
 | Edge Functions | `deno check`, `deno fmt --check`, `deno test` | clean, **191 passed, 0 failed** |
 | Server database | `run_sql_suites.sh` | **37 of 37 passed** |
 | Two devices and break-in | `tests/two_devices/run.sh` | passed; 4,064 break-in tries, 0 got through |
-| Random shop | `SEED=<n> tests/two_devices/run.sh`, 300 steps | 8 different shops, 0 differences between devices, lists, stock and sales |
+| Random shop | `SEED=<n> tests/two_devices/run.sh`, 300 steps | the last 9 different shops, 0 differences between devices, lists, stock and sales |
+| Random presses | `whole_app_test.dart` in the test engine, phones of 320x640 to 412x915, turned with and without keyboard | 6 runs of 500 presses passed |
 | Web build | `flutter build web --release -t lib/main_web.dart` | built |
 | Android 7's SQLite | the Flutter suite on SQLite 3.9.1 | 1,456 passed; `schema_test.dart` differs in one index on purpose (Android 7 refuses `LOWER` there), `deploy_web_guard_test.dart` needs the whole repository and passed above |
 

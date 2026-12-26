@@ -37,16 +37,11 @@ class SqflitePickupRepository implements PickupRepository {
     }
   }
 
-  /// The caller's own open shift. Never somebody else's: a cash refund comes
-  /// out of the drawer the caller is responsible for.
-  Future<Map<String, Object?>> _callerOpenShift(
-    DatabaseExecutor txn,
-    String userId,
-  ) async {
+  /// The shop's one open drawer, whoever opened it, as for a sale.
+  Future<Map<String, Object?>> _openShift(DatabaseExecutor txn) async {
     final rows = await txn.query(
       'shifts',
-      where: "cashier_id = ? AND status = 'OPEN'",
-      whereArgs: [userId],
+      where: "status = 'OPEN'",
       limit: 1,
     );
     if (rows.isEmpty) {
@@ -598,7 +593,7 @@ class SqflitePickupRepository implements PickupRepository {
     // anyway, but failing fast keeps the error message precise).
     String? refundShiftId;
     if (refundMethod == 'CASH') {
-      final shift = await _callerOpenShift(txn, userId);
+      final shift = await _openShift(txn);
       refundShiftId = shift['id'] as String;
     } else if (refundMethod == 'BANK') {
       // A bank refund is recorded against the shift that collected the sale's
@@ -772,7 +767,7 @@ class SqflitePickupRepository implements PickupRepository {
               (old.first['customer_name'] as String? ?? '')) {
         throw Exception('A swap must keep the same customer.');
       }
-      final shift = await _callerOpenShift(txn, userId);
+      final shift = await _openShift(txn);
       if (newSale.shiftId != shift['id']) {
         throw Exception('A swap replacement uses the caller’s open shift.');
       }

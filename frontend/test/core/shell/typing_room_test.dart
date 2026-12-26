@@ -37,6 +37,42 @@ void main() {
     expect(starts, 1);
   });
 
+  testWidgets('a window stays whole while the phone is turned', (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) => TypingRoom(child: child),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => AlertDialog(
+                scrollable: true,
+                title: const Text('New store'),
+                content: const TextField(autofocus: true),
+                actions: [
+                  TextButton(onPressed: () {}, child: const Text('Save')),
+                ],
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(640, 320);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Back closes an open list and not the page', (tester) async {
     var pageBacks = 0;
     await tester.pumpWidget(

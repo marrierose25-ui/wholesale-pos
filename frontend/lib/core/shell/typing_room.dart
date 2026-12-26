@@ -18,6 +18,7 @@ class TypingRoom extends StatefulWidget {
 class _TypingRoomState extends State<TypingRoom> {
   // The app moves in and out of the scroll view without starting again.
   final _app = GlobalKey();
+  double _keyboard = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -28,19 +29,30 @@ class _TypingRoomState extends State<TypingRoom> {
     final media = MediaQuery.of(context);
     final keyboard = media.viewInsets.bottom;
     if (keyboard == 0 || media.size.height - keyboard >= TypingRoom.lowest) {
+      _keyboard = keyboard;
       return app;
     }
     return Padding(
       padding: EdgeInsets.only(bottom: keyboard),
       child: SingleChildScrollView(
-        child: SizedBox(
-          height: TypingRoom.lowest,
-          child: MediaQuery(
-            data: media.copyWith(
-              size: Size(media.size.width, TypingRoom.lowest),
-              viewInsets: media.viewInsets.copyWith(bottom: 0),
+        // A window lets go of the keyboard's place slowly, after the phone was
+        // turned. It has room for that until it is done.
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(
+            begin: TypingRoom.lowest + _keyboard,
+            end: TypingRoom.lowest,
+          ),
+          duration: const Duration(milliseconds: 100),
+          child: app,
+          builder: (_, height, app) => SizedBox(
+            height: height,
+            child: MediaQuery(
+              data: media.copyWith(
+                size: Size(media.size.width, height),
+                viewInsets: media.viewInsets.copyWith(bottom: 0),
+              ),
+              child: app!,
             ),
-            child: app,
           ),
         ),
       ),

@@ -48,9 +48,18 @@ void main() {
       'name': 'Till',
       'platform': 'Windows',
     });
+    // A worker opened the drawer; the owner's refund still comes out of it.
+    await db.insert('users', {
+      'id': 'u-worker',
+      'username': 'worker',
+      'password_hash': 'x',
+      'salt': 'x',
+      'role': 'CASHIER',
+      'created_at': nowIso,
+    });
     await db.insert('shifts', {
       'id': 'shift-1',
-      'cashier_id': 'u-owner',
+      'cashier_id': 'u-worker',
       'opening_cash_minor_units': 0,
       'status': 'OPEN',
       'opened_at': nowIso,

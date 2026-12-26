@@ -1559,7 +1559,7 @@ BEGIN
     v_shift_id := NULL;
     IF upper(p_refund_method) = 'CASH' THEN
       SELECT sh.id INTO v_shift_id FROM public.shifts sh
-      WHERE sh.customer_id = p_customer AND sh.cashier_id = p_actor
+      WHERE sh.customer_id = p_customer
         AND sh.status = 'OPEN'
       LIMIT 1;
       IF v_shift_id IS NULL THEN
@@ -1713,7 +1713,7 @@ BEGIN
     IF v_shift_id IS NULL OR NOT EXISTS (
       SELECT 1 FROM public.shifts sh
       WHERE sh.customer_id = p_customer AND sh.id = v_shift_id
-        AND (p_from_sync OR (sh.status = 'OPEN' AND sh.cashier_id = p_actor))) THEN
+        AND (p_from_sync OR sh.status = 'OPEN')) THEN
       RAISE EXCEPTION 'Cash faktur payments need an open shift.';
     END IF;
   END IF;
@@ -2394,7 +2394,7 @@ BEGIN
       v_shift_id := NULL;
       IF v_refund_method = 'CASH' THEN
         SELECT sh.id INTO v_shift_id FROM public.shifts sh
-        WHERE sh.customer_id = p_customer AND sh.cashier_id = p_actor
+        WHERE sh.customer_id = p_customer
           AND sh.status = 'OPEN'
         LIMIT 1;
         IF v_shift_id IS NULL THEN
@@ -4020,6 +4020,36 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION public.pos_reopen_used_stores(p_customer uuid, p_payload jsonb) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+DECLARE
+  st record;
+BEGIN
+  -- Somebody without internet still used a store that was deleted meanwhile.
+  -- Its goods are real, so the store comes back with them.
+  FOR st IN
+    SELECT s.id, s.name FROM public.stores s
+    WHERE s.customer_id = p_customer AND s.deleted_at IS NOT NULL
+      AND pg_catalog.strpos(p_payload::text, pg_catalog.to_jsonb(s.id)::text) > 0
+    FOR UPDATE
+  LOOP
+    UPDATE public.stores s
+    SET deleted_at = NULL, updated_at = now(),
+        name = CASE WHEN EXISTS (
+          SELECT 1 FROM public.stores x
+          WHERE x.customer_id = p_customer AND x.deleted_at IS NULL
+            AND lower(btrim(x.name)) = lower(btrim(st.name)))
+          THEN btrim(st.name) || ' ' || left(st.id, 4) ELSE s.name END
+    WHERE s.customer_id = p_customer AND s.id = st.id;
+    UPDATE public.store_inventory
+    SET deleted_at = NULL, updated_at = now()
+    WHERE customer_id = p_customer AND store_id = st.id AND deleted_at IS NOT NULL;
+  END LOOP;
+END;
+$$;
+
 CREATE FUNCTION public.pos_edited_the_sale_of_list(p_customer uuid, p_user text, p_list text, p_sale text) RETURNS boolean
     LANGUAGE sql STABLE
     SET search_path TO ''
@@ -4246,7 +4276,7 @@ BEGIN
   due := (t->>'balance')::bigint;
   IF COALESCE(p_cash,0)<0 OR COALESCE(p_bank,0)<0 OR amount<=0 OR amount>due OR (p_full AND amount<>due)
   THEN RAISE EXCEPTION 'Enter an amount within this faktur’s balance.'; END IF;
-  SELECT id INTO sh FROM public.shifts WHERE customer_id=p_customer AND cashier_id=p_actor AND status='OPEN' LIMIT 1;
+  SELECT id INTO sh FROM public.shifts WHERE customer_id=p_customer AND status='OPEN' LIMIT 1;
   IF COALESCE(p_cash,0)>0 AND sh IS NULL THEN RAISE EXCEPTION 'Cash faktur payments need an open shift.'; END IF;
   FOR leg IN SELECT * FROM (VALUES ('CASH',COALESCE(p_cash,0)), ('BANK',COALESCE(p_bank,0))) AS x(method,amount) LOOP
     a := leg.amount;
@@ -4431,7 +4461,8 @@ BEGIN
        OR NEW.product_id IS DISTINCT FROM OLD.product_id) THEN
     RAISE EXCEPTION 'STOCK_MOVEMENT_REQUIRED: movement-backed stock cannot change product or store.';
   END IF;
-  IF OLD.movement_sync_seq > 0
+  -- Goods can not vanish with their row; an emptied one closes with its store.
+  IF OLD.movement_sync_seq > 0 AND OLD.on_hand_milliunits <> 0
      AND OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL THEN
     RAISE EXCEPTION 'STOCK_MOVEMENT_REQUIRED: movement-backed stock cannot be tombstoned.';
   END IF;
@@ -10940,6 +10971,11 @@ BEGIN
         CONTINUE;
       END IF;
 
+      IF rec.entity_type IN ('stock_operation', 'store_inventory', 'direct_purchase',
+           'purchase_edit', 'purchase_order', 'purchase_receipt', 'bulk_order') THEN
+        PERFORM public.pos_reopen_used_stores(p_customer, rec.payload);
+      END IF;
+
       IF rec.entity_type = 'sale' THEN
         PERFORM public.pos_require_feature(p_customer, v_actor_id, 'pos');
         s := rec.payload->'sale';
@@ -12003,6 +12039,25 @@ BEGIN
           PERFORM 1 FROM public.stores
           WHERE customer_id = p_customer AND id = rec.entity_id
           FOR UPDATE;
+          -- What this device did in the store before it deleted it goes first.
+          IF EXISTS (
+            SELECT 1 FROM public.sync_mirror o
+            WHERE o.customer_id = p_customer AND o.device_id = rec.device_id
+              AND o.apply_status = 'PENDING'
+              AND o.entity_type IN ('stock_operation', 'store_inventory',
+                'direct_purchase', 'purchase_edit', 'purchase_order',
+                'purchase_receipt', 'bulk_order')
+              AND pg_catalog.strpos(o.payload::text,
+                pg_catalog.to_jsonb(rec.entity_id)::text) > 0
+          ) THEN
+            UPDATE public.sync_mirror
+            SET apply_error = 'DEFERRED: the store is still in use.',
+                received_at = now()
+            WHERE customer_id = p_customer
+              AND entity_type = rec.entity_type AND entity_id = rec.entity_id;
+            deferred := deferred + 1;
+            CONTINUE;
+          END IF;
           IF FOUND AND EXISTS (
             SELECT 1 FROM public.store_inventory
             WHERE customer_id = p_customer

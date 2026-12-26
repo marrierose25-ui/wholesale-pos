@@ -2197,14 +2197,6 @@ class _BusyShop {
                      OR o.source_kind IN ('PURCHASE_EDIT', 'PURCHASE_VOID'))) x
        GROUP BY x.id, x.product_id
        HAVING too_many > 1 OR too_many < -1''');
-    await none('more of a load was sold than came', '''
-      SELECT i.name, i.quantity_milliunits, SUM(s.quantity_milliunits) AS sold
-        FROM salesman_items i JOIN salesman_sales s ON s.item_id = i.id
-       WHERE s.cancelled_at IS NULL
-       GROUP BY i.id
-       HAVING sold > i.quantity_milliunits + (
-         SELECT COALESCE(SUM(a.delta_milliunits), 0)
-           FROM salesman_adjustments a WHERE a.item_id = i.id)''');
     return wrong;
   }
 

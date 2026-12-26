@@ -37,16 +37,11 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     }
   }
 
-  /// The caller's own open shift. Never somebody else's: a cash payment or
-  /// refund comes out of the drawer the caller is responsible for.
-  Future<Map<String, Object?>> _callerOpenShift(
-    DatabaseExecutor txn,
-    String userId,
-  ) async {
+  /// The shop's one open drawer, whoever opened it, as for a sale.
+  Future<Map<String, Object?>> _openShift(DatabaseExecutor txn) async {
     final rows = await txn.query(
       'shifts',
-      where: "cashier_id = ? AND status = 'OPEN'",
-      whereArgs: [userId],
+      where: "status = 'OPEN'",
       limit: 1,
     );
     if (rows.isEmpty) {
@@ -55,17 +50,13 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     return rows.first;
   }
 
-  /// The caller's open shift id when one exists, else null — for BANK
+  /// The open drawer's id when there is one, else null — for BANK
   /// rows that attribute to a drawer when there is one but never require it.
-  Future<String?> _openShiftIdOrNull(
-    DatabaseExecutor txn,
-    String userId,
-  ) async {
+  Future<String?> _openShiftIdOrNull(DatabaseExecutor txn) async {
     final rows = await txn.query(
       'shifts',
       columns: ['id'],
-      where: "cashier_id = ? AND status = 'OPEN'",
-      whereArgs: [userId],
+      where: "status = 'OPEN'",
       limit: 1,
     );
     return rows.isEmpty ? null : rows.first['id'] as String;
@@ -1248,9 +1239,9 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     if (amount <= 0) return;
     String? shiftId;
     if (method == 'CASH') {
-      shiftId = (await _callerOpenShift(txn, userId))['id'] as String;
+      shiftId = (await _openShift(txn))['id'] as String;
     } else {
-      shiftId = await _openShiftIdOrNull(txn, userId);
+      shiftId = await _openShiftIdOrNull(txn);
     }
     final now = DateTime.now();
     final paymentId = _uuid.v4();
@@ -1658,9 +1649,9 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     final alloc = BulkOrderMath.allocate(amount, order.totals);
     String? shiftId;
     if (method == 'CASH') {
-      shiftId = (await _callerOpenShift(txn, userId))['id'] as String;
+      shiftId = (await _openShift(txn))['id'] as String;
     } else {
-      shiftId = await _openShiftIdOrNull(txn, userId);
+      shiftId = await _openShiftIdOrNull(txn);
     }
     final paymentId = _uuid.v4();
     await txn.insert('bulk_order_payments', {

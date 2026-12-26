@@ -2647,8 +2647,9 @@ class SyncPullApplier {
     Map<String, dynamic> row,
   ) async {
     final status = _str(row['status']);
-    if (status == null || await _hasPending(txn, 'void_request', id)) return;
-    // Two people asked: the first to arrive is the one who asked.
+    if (status == null) return;
+    // Two people asked: the first to arrive is the one who asked. The cloud
+    // does not send this row again after our own, so take it now.
     await txn.update(
       'void_requests',
       {
@@ -2659,7 +2660,9 @@ class SyncPullApplier {
       where: 'id = ?',
       whereArgs: [id],
     );
-    if (status == 'PENDING') return;
+    if (status == 'PENDING' || await _hasPending(txn, 'void_request', id)) {
+      return;
+    }
     // Decided here and not told yet: the cloud says later which one stands.
     try {
       final waiting = await PendingOwnerActions.load(txn);
@@ -4010,6 +4013,8 @@ class SyncPullApplier {
         'product_id': productId,
         'quantity_milliunits': quantity,
         'status': 'APPLIED',
+        // Two people may have finished the same count.
+        'created_by': ?actor,
         'cloud_seq': cloudSeq,
         // The cloud's average knows the purchases of every device.
         'unit_cost_mm': ?_nullableInt(row['unit_cost_mm']),
