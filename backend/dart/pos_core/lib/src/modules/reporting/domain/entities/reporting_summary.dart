@@ -1,4 +1,4 @@
-/// Profit and inventory-value report value types (Task 2.1, F4 reporting).
+/// Profit and inventory-value report value types (reporting).
 ///
 /// Money is integer minor units, quantities are integer milliunits and every
 /// nullable figure means "not known yet", never zero:

@@ -182,7 +182,7 @@ void main() {
       expect(row['day'], '2026-12-25');
     });
 
-    group('purchase void (Round 6 M13)', () {
+    group('purchase void', () {
       Future<OwnerActionReconcileResult> run(
         String kind,
         String target, {

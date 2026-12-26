@@ -73,7 +73,7 @@ export async function readJsonBody(
   }
 }
 
-// Best-effort client-address HINT for rate limiting (Request 2 review).
+// Best-effort client-address HINT for rate limiting.
 //
 // Honesty note: whether Supabase's hosted edge ingress rewrites, appends to,
 // or passes through X-Forwarded-For is NOT authoritatively documented.
@@ -153,7 +153,7 @@ export async function audit(
   }
 }
 
-// Task 1.3: cost fields are owner/cost_profit-only. Hiding them in the UI
+// Cost fields are owner/cost_profit-only. Hiding them in the UI
 // is not enough — every read path strips them here when the actor lacks
 // the tick. avg_cost_mm lives on product rows, unit_cost_mm on sale items
 // and stock movements.

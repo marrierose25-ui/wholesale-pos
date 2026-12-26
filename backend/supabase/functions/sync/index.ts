@@ -1,4 +1,4 @@
-// Wholesale POS — Sync Gateway Edge Function (Phase 18)
+// Wholesale POS — Sync Gateway Edge Function
 //
 // The multi-tenant replacement for shipping a Supabase secret key inside a
 // build. Clients present their SIGNED LICENSE (issued by the licensing
@@ -144,11 +144,11 @@ export const PULL_TABLES: Record<
   // Mixed-payment tenders (cash/bank collected, loan outstanding). Children
   // of the sale aggregate; pushed inside the sale payload, pulled as rows.
   sale_payments: { from: "sale_payments", select: "*" },
-  // F1 collect-later ledger: append-only PICKUP/CANCEL rows against a sale
+  // Collect-later ledger: append-only PICKUP/CANCEL rows against a sale
   // line. CANCEL rows carry the refund that actually left (cash/bank) or the
   // debt credit (loan); they are never updated or deleted.
   sale_pickups: { from: "sale_pickups", select: "*" },
-  // F2 bulk orders: the mutable order header, its lines (children of the
+  // Bulk orders: the mutable order header, its lines (children of the
   // order aggregate, pulled so consumers see the same shape), and the
   // append-only take/payment ledgers.
   bulk_orders: {
@@ -159,7 +159,7 @@ export const PULL_TABLES: Record<
   bulk_order_lines: { from: "bulk_order_lines", select: "*" },
   bulk_order_takes: { from: "bulk_order_takes", select: "*" },
   bulk_order_payments: { from: "bulk_order_payments", select: "*" },
-  // F3 shop print header: one mutable row per tenant.
+  // Shop print header: one mutable row per tenant.
   shop_profile: { from: "shop_profile", select: "*" },
   // Applied movements are the authoritative cross-device stock feed. Rejected
   // deductions stay in the owner conflict queue and never move a balance.
@@ -211,15 +211,15 @@ export const PULL_TABLES: Record<
   // append-only repayment ledger.
   pos_customers: { from: "pos_customers", select: "*" },
   credit_repayments: { from: "credit_repayments", select: "*" },
-  // Round 3 sale-edit ledger: the immutable revisions and the signed
+  // sale-edit ledger: the immutable revisions and the signed
   // payment deltas, so every till keeps the old sale version viewable.
   sale_revisions: { from: "sale_revisions", select: "*" },
   sale_payment_changes: { from: "sale_payment_changes", select: "*" },
-  // Round 4 G1/H1: purchase-edit revisions and the workers' pay ledger pull
+  // Purchase-edit revisions and the workers' pay ledger pull
   // as plain rows, same shape as sale_revisions / credit_repayments.
   purchase_revisions: { from: "purchase_revisions", select: "*" },
   workers_pay_entries: { from: "workers_pay_entries", select: "*" },
-  // Round 4 I1: the owner's bulk-order customer list and fixed prices pull
+  // The owner's bulk-order customer list and fixed prices pull
   // as plain rows like pos_customers.
   bulk_customers: { from: "bulk_customers", select: "*" },
   // The app stopped asking for it in Dec 2026. A device that is updated later
@@ -375,21 +375,21 @@ const MUTABLE_ENTITIES = new Set([
   // Category names and the archive flag are edited after creation, so a
   // later rename/archive must replace the earlier mirror copy, not freeze.
   "product_category",
-  // CR-03: a customer is renamed, re-phoned and soft-deleted after creation.
+  // A customer is renamed, re-phoned and soft-deleted after creation.
   // Staging it as an immutable row made the second push look like a duplicate:
   // the device was told APPLIED and dropped its outbox row while the cloud kept
   // the older copy forever.
   "pos_customer",
-  // F2: a bulk order is edited, checked, released and cancelled after
+  // A bulk order is edited, checked, released and cancelled after
   // creation, so a later payload must replace the mirror copy. Takes and
   // payments stay immutable ledger rows.
   "bulk_order",
-  // F3: the owner edits the shop header in place.
+  // The owner edits the shop header in place.
   "shop_profile",
-  // Round 4 I1: list membership and fixed prices are edited in place.
+  // List membership and fixed prices are edited in place.
   "bulk_customer",
   "bulk_customer_price",
-  // Round 5 C3: faktur cities are renamed in place.
+  // Faktur cities are renamed in place.
   "faktur_city",
   // Salesman: loads, their bought price and the steps of a sale change after
   // creation. Payments, corrections and customers are written once.
@@ -426,7 +426,7 @@ const PUSH_GLOBAL_LIMIT_PER_SHARD = 2500;
 const PULL_GLOBAL_LIMIT_PER_SHARD = 20000;
 
 // ---------------------------------------------------------------------------
-// Privileged state transitions are NOT applied here (Stage 4.1 / audit H1).
+// Privileged state transitions are NOT applied here.
 // ---------------------------------------------------------------------------
 // This function previously inspected pushed payloads for `status: 'VOIDED'`
 // sales and APPROVED/REJECTED void requests and replayed them through
@@ -630,7 +630,7 @@ async function push(
     });
     if (error) {
       // The entries are safely stored; report them retryable so the client
-      // keeps its outbox until the apply path works again. SEC-07: the raw
+      // keeps its outbox until the apply path works again. The raw
       // database error is logged, never returned.
       console.error(
         "sync push apply failed:",
@@ -753,7 +753,7 @@ async function push(
     }
     const actorGrantHash = grant ? await sha256Hex(grant) : null;
 
-    // Per-actor grants (Request 3 acceptance): a business record can name a
+    // Per-actor grants: a business record can name a
     // creator AND a completer/deleter who are different people. The client
     // sends `actorGrants` as a map of claimed-actor-id -> raw grant token;
     // only SHA-256 digests are staged, keyed the same way, so
@@ -821,7 +821,7 @@ async function push(
       ignoreDuplicates: !mutable,
     });
     if (ins.error) {
-      // SEC-07: raw Postgres text stays in the server log, keyed by entry.
+      // Raw Postgres text stays in the server log, keyed by entry.
       console.error("sync push store failed:", entryId, ins.error.message);
       results.push({
         entryId,

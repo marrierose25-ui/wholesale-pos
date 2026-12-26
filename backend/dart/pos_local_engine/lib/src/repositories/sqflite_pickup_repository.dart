@@ -9,7 +9,7 @@ import 'feature_gate.dart';
 import 'sqflite_sale_repository.dart';
 import 'stock_posting.dart';
 
-/// SQLite implementation of the F1 collect-later ledger.
+/// SQLite implementation of the collect-later ledger.
 ///
 /// Every write runs append-only: a correction is another PICKUP/CANCEL row.
 /// Stock already left the till at sale time, so a PICKUP moves no stock; a
@@ -100,7 +100,7 @@ class SqflitePickupRepository implements PickupRepository {
     return _int(rows.first['qty']);
   }
 
-  /// R3-G4: takes [extra] milliunits out of the untaken warehouse picklist
+  /// Takes [extra] milliunits out of the untaken warehouse picklist
   /// lines for [saleItemId] inside the caller's transaction, so cancelling
   /// (or swapping) quantity already sent to the warehouse reduces that
   /// picklist line atomically with the CANCEL row. A line that reaches zero
@@ -192,7 +192,7 @@ class SqflitePickupRepository implements PickupRepository {
   Future<List<WaitingPickupOrder>> listDone({String? search, DateTime? from}) =>
       _loadOrders(search: search, done: true, from: from);
 
-  /// Shared loader behind [listWaiting] and [listDone] (Round 4 F2). Waiting
+  /// Shared loader behind [listWaiting] and [listDone]. Waiting
   /// keeps only sales with at least one line still waiting; Done keeps the
   /// fully resolved collect-later sales since [from] (default: the last 30
   /// days) and reports every
@@ -206,7 +206,15 @@ class SqflitePickupRepository implements PickupRepository {
     final cutoff = from ?? DateTime.now().subtract(const Duration(days: 30));
     final sales = await _db.query(
       'sales',
-      where: "collect_later = 1 AND status = 'COMPLETED'",
+      // Three years hold thousands of these sales; only a few still wait.
+      where: "collect_later = 1 AND status = 'COMPLETED' AND "
+          "${done ? 'created_at >= ?' : """EXISTS (
+            SELECT 1 FROM sale_items i WHERE i.sale_id = sales.id
+               AND (i.billing_quantity_milliunits
+                    * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
+                   > (SELECT COALESCE(SUM(p.quantity_milliunits), 0)
+                        FROM sale_pickups p WHERE p.sale_item_id = i.id))"""}",
+      whereArgs: [if (done) cutoff.toIso8601String()],
       orderBy: 'created_at DESC',
     );
     final result = <WaitingPickupOrder>[];
@@ -218,10 +226,6 @@ class SqflitePickupRepository implements PickupRepository {
           !(customer ?? '').toLowerCase().contains(term) &&
           !receipt.toLowerCase().contains(term)) {
         continue;
-      }
-      if (done) {
-        final created = DateTime.parse(sale['created_at'] as String);
-        if (created.isBefore(cutoff)) continue;
       }
       String? phone;
       final customerId = sale['customer_id'] as String?;
@@ -244,7 +248,7 @@ class SqflitePickupRepository implements PickupRepository {
         orderBy: 'rowid ASC',
       );
       // Each waiting line carries its revenue after the header-discount
-      // share so the detail screen can preview the exact D-REFUND refund.
+      // share so the detail screen can preview the exact refund.
       // DiscountAllocation wants the shares computed over every line in
       // sale_item_id order — the same order the cancel path uses.
       final byId = [...items]
@@ -293,7 +297,7 @@ class SqflitePickupRepository implements PickupRepository {
       }
       // Waiting needs something still open; Done needs nothing left waiting.
       if (done ? waitingCount > 0 : lines.isEmpty) continue;
-      // F3: the sale's stock store decides the detail screen's default
+      // The sale's stock store decides the detail screen's default
       // action — the first non-null stock store across the sale's items.
       String? saleStoreId;
       for (final item in items) {
@@ -483,7 +487,7 @@ class SqflitePickupRepository implements PickupRepository {
         : 0;
   }
 
-  /// What this sale's earlier LOAN CANCEL rows already credited (D-LOAN).
+  /// What this sale's earlier LOAN CANCEL rows already credited.
   Future<int> _loanCancelRefunds(
     DatabaseExecutor txn,
     String saleId,
@@ -554,7 +558,7 @@ class SqflitePickupRepository implements PickupRepository {
       );
       final atWarehouse = await _atWarehouseMilliunits(txn, itemId);
       final free = waiting - atWarehouse;
-      // R3-G4: the dialog allows up to the whole waiting quantity. Anything
+      // The dialog allows up to the whole waiting quantity. Anything
       // above the free part is taken out of the untaken warehouse list.
       if (qty > waiting) {
         throw Exception('Cancellation exceeds the waiting quantity.');
@@ -573,7 +577,7 @@ class SqflitePickupRepository implements PickupRepository {
     }
     if (selected.isEmpty) return 0;
 
-    // D-REFUND: refund_minor_units always equals the cancelled quantity's
+    // refund_minor_units always equals the cancelled quantity's
     // revenue share — no clamping. The shares are exact rationals split by
     // largest remainder across the lines of this one call.
     final shares = CollectLaterMath.cancelRefundShares([
@@ -601,7 +605,7 @@ class SqflitePickupRepository implements PickupRepository {
       // bank tender, so the shift's bank takings net out.
       refundShiftId = sale['shift_id'] as String?;
     } else {
-      // D-LOAN: a LOAN cancel credits the customer's debt — it pays nothing
+      // A LOAN cancel credits the customer's debt — it pays nothing
       // back and writes no credit_repayments row. It is refused when the
       // credit would exceed this sale's remaining loan headroom.
       final customerId = sale['customer_id'] as String?;
@@ -686,8 +690,8 @@ class SqflitePickupRepository implements PickupRepository {
         now,
       );
 
-      // D-STOCK: only a CANCEL moves stock — an ADJUSTMENT_IN at the line's
-      // frozen cost. PICKUP_CANCEL is never stock loss in the Task 2.1
+      // Only a CANCEL moves stock — an ADJUSTMENT_IN at the line's
+      // frozen cost. PICKUP_CANCEL is never stock loss in the
       // reports.
       final deductions = await txn.query(
         'stock_movements',

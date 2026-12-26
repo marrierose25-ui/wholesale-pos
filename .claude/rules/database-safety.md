@@ -1,13 +1,12 @@
 # Database Safety
 
-Authoritative source: `docs/DATABASE.md`,
-`docs/architecture/database-migration-log.md`,
-`docs/architecture/database-risk-register.md`, and
+Authoritative source: `docs/DATABASE.md` and
 `backend/dart/pos_local_engine/lib/src/database/local_database.dart`.
 
 ## Rules
 
-- `LocalDatabase.schemaVersion = 54` is the ONLY schema version definition.
+- `LocalDatabase.schemaVersion` (now 1) is the ONLY schema version definition;
+  the tables are in `schema.dart` beside it.
 - Schema changes happen exclusively through `_onUpgrade` migrations in
   `local_database.dart` — additive, guarded (`PRAGMA table_info` checks), and
   atomic (the whole upgrade runs in one transaction and rolls back cleanly).
@@ -17,8 +16,7 @@ Authoritative source: `docs/DATABASE.md`,
 - Backup/export (`DataExporter`/`DataImporter` in `pos_local_engine`) must keep
   working across versions; restore writes a recovery snapshot first and runs
   `PRAGMA foreign_key_check` before commit.
-- Tests proving this live in `frontend/test/core/database/` with real fixture
-  databases under `frontend/test/fixtures/database/` — extend them, don't
+- Tests proving this live in `frontend/test/core/database/` — extend them, don't
   bypass them.
 - Whenever `schemaVersion` changes, refresh the demo seed:
   `UPDATE_DEMO_SEED=1 flutter test test/tools/generate_demo_seed_test.dart`

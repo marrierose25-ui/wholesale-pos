@@ -26,7 +26,7 @@ class WaitingPickupLine {
   }
 
   /// The line's revenue after its header-discount share — the base the
-  /// D-REFUND cancelled-quantity share is computed from, so a confirm
+  /// The cancelled-quantity share is computed from, so a confirm
   /// dialog can show the exact refund [PickupRepository.cancelRemainder]
   /// will return.
   final int revenueMinorUnits;
@@ -56,11 +56,11 @@ class WaitingPickupOrder {
   /// swap replacement must carry. May be null on pre-directory sales.
   final String? customerId;
 
-  /// Contact number for the To-give/Pickups cards (Round 4 F2). Joined from
+  /// Contact number for the To-give/Pickups cards. Joined from
   /// the customer directory; null when the customer is unknown or offline.
   final String? customerPhone;
 
-  /// The stock store the sale's lines were deducted from (Round 4 F3) —
+  /// The stock store the sale's lines were deducted from —
   /// the first non-null stock store across the sale's items. Null on sales
   /// posted before stock stores were tracked.
   final String? saleStoreId;
@@ -73,7 +73,7 @@ class WaitingPickupOrder {
   final List<WaitingPickupLine> lines;
   final int waitingItemCount;
 
-  /// Round 6 D5: the sale's LOAN tender total and how much of it is still
+  /// The sale's LOAN tender total and how much of it is still
   /// available to take a refund "Off the loan" (loan minus earlier LOAN
   /// cancellations).
   final int loanMinorUnits;
@@ -146,7 +146,7 @@ class SwapResult {
   });
 }
 
-/// F1 collect-later ledger. Every write is append-only: a correction is a new
+/// collect-later ledger. Every write is append-only: a correction is a new
 /// row, never an update or delete of an existing one.
 abstract class PickupRepository {
   /// Open collect-later sales with their lines' waiting quantities.

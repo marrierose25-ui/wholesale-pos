@@ -1,4 +1,4 @@
-# pos-api Endpoint Inventory
+# pos-api actions
 
 All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{...}}`. Five actions (`login`, `setup_owner`, `has_users`, `issue_actor_grant`, `owner_void_session`) accept unauthenticated transport; `issue_actor_grant` still requires password and signed-license verification.
 
@@ -35,7 +35,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | `delete_store` | POST | INVENTORY | Delete an empty store |
 | `list_inventory` | POST | INVENTORY | Per-store inventory balances; `avg_cost_mm` stripped without `cost_profit` |
 | `create_inventory_product` | POST | INVENTORY | Create a product with initial store stock |
-| `save_product_image` | POST | INVENTORY | Save a product image (v34: composite PK customer_id,product_id,image_id; up to 5 images; hero mirrors image_id onto products.image_id) |
+| `save_product_image` | POST | INVENTORY | Save a product image (up to 5; the main one is also named in `products.image_id`) |
 | `list_inventory_conflicts` | POST | OWNER_ONLY | List persisted inventory conflicts |
 | `resolve_inventory_conflict` | POST | OWNER_ONLY | Record an audited reconciliation decision |
 | `stock_adjust` | POST | INVENTORY | Post a signed adjustment (`ADJUSTMENT_IN/OUT`) for one store and product; returns the operation aggregate |
@@ -47,7 +47,7 @@ All actions POST to `/functions/v1/pos-api` with `{"action":"<name>","payload":{
 | `list_stock_operations` | POST | INVENTORY | Stock operations with their lines and movements (max 200); movement `unit_cost_mm` stripped without `cost_profit` |
 | `list_low_stock` | POST | INVENTORY | Products at or below their reorder threshold, per live store |
 
-Web stock operations (web/app parity, 2026-12-13): the write actions build
+The write actions build
 the same `{stock_operation, stocktake_lines, stock_movements}` aggregate a
 native till pushes and post it through `pos_apply_stock_operation` in one
 statement, so the browser and the app share one ledger writer and the same
@@ -82,8 +82,7 @@ The two lookup actions grant no catalogue, stock, or store-management capability
 | `send_again` | POST | OWNER_ONLY | `id` = sale, purchase or void request: the next pull brings it once more, for a till whose offline void was decided otherwise |
 | `last_purchase_cost` | POST | INVENTORY or PURCHASED | `cost_mm` per smallest unit of the newest purchase line for `product_id` across direct purchases and receipts; with no purchase history it falls back to the product's bought price converted by the biggest-unit factor (`null` only when neither exists); powers purchase price pre-fill |
 
-Web procurement (web/app parity, 2026-12-13): suppliers and purchase orders
-are written by the `pos_web_*` functions (migration 20270112), which hold the
+Suppliers and purchase orders are written by the `pos_web_*` functions, which hold the
 rules and messages of the native repositories in one transaction. Receipts and
 direct purchases build the aggregate a native till pushes and call the same
 apply functions as sync, so stock moves through the one ledger writer.
@@ -95,7 +94,7 @@ apply functions as sync, so stock moves through the one ledger writer.
 | `insert_sale` | POST | POS | Record a sale; inventory lines deduct atomically |
 | `search_sales` | POST | HISTORY / REGISTER_HISTORY | Filtered history query, 1000 rows a page (`limit`, `offset`) |
 | `next_receipt_number` | POST | POS | Atomic counter increment |
-| `void_sale` | POST | OWNER_ONLY | Finalize void and restore original-store stock once. If the customer already repaid part of a credit sale, answers 409 `REFUND_REQUIRED` with `refund_minor_units` until `refund_confirmed: true` is sent; then the excess is refunded (20270109) |
+| `void_sale` | POST | OWNER_ONLY | Finalize void and restore original-store stock once. If the customer already repaid part of a credit sale, answers 409 `REFUND_REQUIRED` with `refund_minor_units` until `refund_confirmed: true` is sent; then the excess is refunded |
 | `request_void` | POST | POS / HISTORY / REGISTER_HISTORY | Cashier submits void request |
 | `list_void_requests` | POST | OWNER_ONLY | Hydrated pending requests for owner |
 | `approve_void` | POST | OWNER_ONLY | Approve request and restore stock; same `refund_confirmed` rule as `void_sale` |
@@ -106,7 +105,7 @@ or `UNRECONCILED`. If the sale was preserved but its stock deduction was rejecte
 or remains incomplete, the response is HTTP 409 with the sale `id` and durable
 `conflict_ids`; callers must not report inventory synchronization as successful.
 
-Web/app parity (2026-12-13): after the sale commits, `insert_sale` writes the
+After the sale commits, `insert_sale` writes the
 same automatic warehouse picklist a native till makes when a line deducts from
 a store with `auto_picklist` on (`modules/sales/auto_picklist.ts`). The list id
 is `auto:<sale id>` and each line `auto:<sale item id>`, so a retried call adds
@@ -127,7 +126,7 @@ Loans remain on their sales. Customer numbers are assigned by the database trigg
 (`pos_customers_assign_no`); duplicate phones do not block the save, they
 return `warning` naming the existing customer number and name.
 
-## Pickups Module (F1 collect later)
+## Pickups Module (ቀሪ እቃ)
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
@@ -138,12 +137,10 @@ return `warning` naming the existing customer number and name.
 | `cancel_pickup_remainder` | POST | OWNER_ONLY | Cancel waiting quantity: stock back, refund/credit returned |
 | `swap_collect_later` | POST | OWNER_ONLY | Cancel + replacement collect-later sale in one transaction |
 
-All pickup actions are thin wrappers over the `SECURITY DEFINER` RPCs in
-migrations `20270116000000_collect_later.sql` and
-`20270117000000_review_fixes.sql` (`pos_list_waiting_pickups`,
-`pos_record_pickup`, `pos_cancel_pickup_remainder`,
-`pos_swap_collect_later`, `pos_send_pickup_to_warehouse`,
-`pos_toggle_picklist_pickup_item`); the tenant comes from the verified caller
+All pickup actions are thin wrappers over `SECURITY DEFINER` functions
+ (`pos_list_waiting_pickups`, `pos_record_pickup`,
+`pos_cancel_pickup_remainder`, `pos_swap_collect_later`,
+`pos_send_pickup_to_warehouse`, `pos_give_picklist_items`); the tenant comes from the verified caller
 and EXECUTE is revoked from PUBLIC/anon/authenticated. Quantities are
 smallest-unit milliunits. `cancel_pickup_remainder` returns
 `{refund_minor}`; `swap_collect_later` returns
@@ -151,12 +148,12 @@ smallest-unit milliunits. `cancel_pickup_remainder` returns
 `initial_pickups` so the replacement's take-now PICKUP rows commit in the
 same transaction. `send_pickup_to_warehouse` returns `{picklist_id}` and
 only accepts a live store with `auto_picklist` and `pos_direct_deduction`.
-Ticking a collect-later picklist line through `toggle_picklist_item` calls
-`pos_toggle_picklist_pickup_item`, which records the exact `PICKUP` and
+Giving a collect-later picklist line through `update_picklist_items` calls
+`pos_give_picklist_items`, which records the exact `PICKUP` and
 posts the warehouse-to-counter `TRANSFER` when the stores differ. The OWNER
 check runs inside the RPC as well as at the gateway.
 
-## Bulk Orders Module (F2)
+## Bulk Orders Module (Faktur)
 
 | Action | Method | Requires Auth | Summary |
 | --- | --- | --- | --- |
@@ -178,7 +175,7 @@ and excluded from revenue, cost and profit. Paid parts are derived from the
 payment amounts. Archived orders allow only handover and cancellation of their
 ቀሪ እቃ goods. The gateway and SQL both enforce permissions.
 
-## Settings Module (F3 shop profile)
+## Settings Module
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
@@ -186,8 +183,7 @@ payment amounts. Archived orders allow only handover and cancellation of their
 | `save_shop_profile` | POST | OWNER_ONLY | Save the shop header; non-owner sync pushes are rejected (`OWNER_AUTH_REQUIRED`) |
 
 Backed by `pos_get_shop_profile` / `pos_save_shop_profile` and the
-`shop_profile` branch of `pos_sync_apply_inventory_base` in migration
-`20270119000000_shop_profile.sql`.
+`shop_profile` branch of `pos_sync_apply_inventory_base`.
 
 ## Register Module
 
@@ -203,39 +199,20 @@ Backed by `pos_get_shop_profile` / `pos_save_shop_profile` and the
 | `shift_summary` | POST | REGISTER | End-of-shift reconciliation |
 | `shift_history` | POST | REGISTER_HISTORY | Cross-shift history, 1000 rows a page (`limit`, `offset`) |
 
-## Finance Module
-
-| Action | Method | Requires Auth | Summary |
-| -------- | -------- | -------------- | --------- |
-| `finance_categories` | POST | FINANCE | All categories |
-| `finance_deleted_categories` | POST | FINANCE | Recycled categories |
-| `finance_summaries` | POST | FINANCE | Category summaries |
-| `finance_create_category` | POST | FINANCE | Add income/expense bucket |
-| `finance_rename_category` | POST | FINANCE | Update name |
-| `finance_delete_category` | POST | FINANCE | Soft-delete |
-| `finance_restore_category` | POST | FINANCE | Restore from recycle bin |
-| `finance_permanently_delete_category` | POST | FINANCE | Hard-delete category |
-| `finance_add_entry` | POST | FINANCE | Create PENDING entry |
-| `finance_update_entry` | POST | FINANCE | Edit pending entry |
-| `finance_mark_completed` | POST | FINANCE | Move to COMPLETED |
-| `finance_delete_entry` | POST | FINANCE | Soft-delete entry |
-| `finance_search_entries` | POST | FINANCE | Paginated filtered list |
-| `finance_person_totals` | POST | FINANCE | Per-person totals |
-
 ## Warehouse Module
 
 | Action | Method | Requires Auth | Summary |
 | -------- | -------- | -------------- | --------- |
 | `create_picklist` | POST | WAREHOUSE | New picklist with items |
-| `update_picklist_items` | POST | WAREHOUSE | Bulk update quantities |
-| `update_picklist_item` | POST | WAREHOUSE / WAREHOUSE_FILL | Single-line edit |
+| `update_picklist_items` | POST | WAREHOUSE | How much of each line is given; never more than it asks for, never back |
 | `delete_picklist_item` | POST | WAREHOUSE / WAREHOUSE_FILL | Remove a line |
 | `delete_picklist` | POST | WAREHOUSE / WAREHOUSE_FILL | Cancel entire picklist |
-| `toggle_picklist_item` | POST | WAREHOUSE / WAREHOUSE_FILL | Toggle received state |
 | `list_picklists` | POST | WAREHOUSE / WAREHOUSE_FILL / BULK_ORDERS_TAKE | Paginated, filterable |
 | `get_picklist_items` | POST | WAREHOUSE / WAREHOUSE_FILL / BULK_ORDERS_TAKE | Detail + items |
 | `get_customers` | POST | WAREHOUSE / WAREHOUSE_FILL / BULK_ORDERS_TAKE | Supplier/customer directory |
 | `add_customer` | POST | WAREHOUSE | Add contact |
+
+What a list asks for belongs to its sale: to change it, edit the sale.
 
 `delete_picklist`, `delete_picklist_item` and a changed quantity in
 `update_picklist_item` answer 409 when the list belongs to a normal sale that
@@ -326,10 +303,9 @@ the tick (`Ctx.canSeeCosts`). On reads, purchase-price fields
 field: `save_product` drops it and the create RPCs / product sync upsert store
 0 (or keep the stored value on update) unless the actor is OWNER or holds
 `cost_profit` — enforced in pos-api and again inside
-`pos_create_inventory_product{,_multi}` / `pos_sync_apply_inventory_base`
-(migration `20270114000000_cost_visibility.sql`).
+`pos_create_inventory_product{,_multi}` / `pos_sync_apply_inventory_base`.
 
-## Round 3 actions (schema v50)
+## Editing a sale, voiding cash
 
 - `edit_sale` — any actor with the `pos` feature; rewrites a completed sale
   through `pos_sale_edit_apply_core`. The server recomputes totals from the
@@ -342,7 +318,7 @@ field: `save_product` drops it and the create RPCs / product sync upsert store
 All four are JWT actions only. Approve/reject are listed in `OWNER_ONLY` and
 their SQL functions revoke EXECUTE from `anon`/`authenticated`.
 
-### `get_sale_revisions` (Round 3 finish)
+### `get_sale_revisions`
 
 Returns the immutable edit history of one sale, oldest first.
 
@@ -358,7 +334,7 @@ Returns the immutable edit history of one sale, oldest first.
 - **Errors:** `400` when `sale_id` is missing; `404` when the sale does not
   exist in this tenant; `403` when a cashier asks for another cashier's sale.
 
-### `rename_store` (Round 3 finish)
+### `rename_store`
 
 Renames a live store without touching its stock or history.
 
@@ -379,7 +355,7 @@ accept either the `register_history` or the shorter `register` feature tick.
 This lets a cashier with only the register tick open the day drill-down; write
 actions and owner decisions keep their original gates.
 
-## Salesman actions (schema v54)
+## Salesman Module
 
 Loads sold outside the shop's own stock. Money is in minor units, quantities in
 milliunits. Errors use the normal `{ ok: false, error }` envelope.

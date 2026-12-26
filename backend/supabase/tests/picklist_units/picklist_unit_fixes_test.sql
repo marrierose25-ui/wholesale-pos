@@ -1,4 +1,4 @@
--- Phase 4 (auto-picklists and multi-unit products), on the REAL replayed
+-- (auto-picklists and multi-unit products), on the REAL replayed
 -- schema:
 --
 --   4.2  PK-02  pos_void_sale / pos_approve_void cancel (tombstone) the open
@@ -7,17 +7,17 @@
 --   4.3  PK-03  a cashier with only "pos" may sync the picklist a sale made
 --               (sale-linked, PENDING, nothing taken) but not a manual
 --               picklist and not a completion.
---   4.5  Unit sizes (owner decision 2026-12-13, 20270110, replaces MU-02):
+--   4.5  Unit sizes (owner decision 2026-12-13):
 --               a product sync that changes the factor chain of a stocked
 --               product is applied (the device pushes its own rescale
 --               adjustments); pos_update_product_unit_chain keeps the
 --               biggest-unit count by posting ADJUSTMENT movements, rescales
 --               reorder thresholds, moves nothing on a relabel, and waits for
 --               an open stocktake.
---   4.7  Web stocktake confirm (20270111): pos_confirm_stocktake posts the
+--   4.7  Web stocktake confirm: pos_confirm_stocktake posts the
 --               counted difference, is idempotent, refuses a stale count and
 --               a cancelled stocktake.
---   4.6  MU-03  pos_product_summary sums quantities in smallest-unit
+--   4.6  pos_product_summary sums quantities in smallest-unit
 --               milliunits and names that unit.
 --
 -- Never run against production.
@@ -506,7 +506,7 @@ SELECT pg_temp.expect_true('4.7d refusals moved no stock',
   '');
 
 -- ================================================================= 4.8 ====
--- Web procurement (20270112): same rules as the native repositories.
+-- Web procurement: same rules as the native repositories.
 SELECT public.pos_web_save_supplier('c4c4c4c4-c4c4-c4c4-c4c4-c4c4c4c4c4c4', 'pu-owner', 'pu-sup',
   '{"name":"  Acme Wholesale ","phone":"0911"}'::jsonb, true);
 SELECT pg_temp.expect_error('4.8a duplicate supplier name is refused',

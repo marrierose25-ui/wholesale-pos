@@ -17,8 +17,8 @@ import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../core/utils/proof_photo.dart';
 
-/// Round 3 register pieces shared by the Register tab (C6), Register
-/// history (C7) and the movement preview (C8).
+/// register pieces shared by the Register tab, Register
+/// history and the movement preview.
 
 /// "Credit" for money in (DEPOSIT), "Debit" for money out.
 String movementKind(CashMovement m) => m.isDeposit ? 'Cash in' : 'Cash out';
@@ -71,7 +71,7 @@ class MovementAvatar extends StatelessWidget {
   }
 }
 
-/// One credit / debit card (mockup 16): reason bold, "Debit · Sara · 13:02",
+/// One credit / debit card: reason bold, "Debit · Sara · 13:02",
 /// photo thumbnail, signed amount; voided → struck + red note; pending void
 /// → amber "Void waiting" chip.
 class CashMovementCard extends StatelessWidget {
@@ -191,7 +191,7 @@ class CashMovementCard extends StatelessWidget {
   }
 }
 
-/// New credit / debit dialog (mockup 18 left). Saves through [save] with
+/// New credit / debit dialog. Saves through [save] with
 /// runAction; returns true when saved. [drawerNow] feeds the "Drawer after"
 /// line (a debit bigger than the drawer shows the line in amber).
 Future<bool> showNewMovementDialog(
@@ -457,7 +457,7 @@ Future<bool> showVoidMovementDialog(
   return saved == true;
 }
 
-/// Credit / debit preview (C8, mockup 18 right): details grid, the photo
+/// Credit / debit preview : details grid, the photo
 /// large below (tap → zoom), ⋮ Void.
 class CashMovementPreviewScreen extends StatefulWidget {
   final CashMovement movement;
@@ -722,7 +722,7 @@ class CashMovementHistorySource implements HistorySource {
   }
 }
 
-/// Round 4 H2: the workers' pay dialog behind the Register "Workers' pay"
+/// The workers' pay dialog behind the Register "Workers' pay"
 /// pill. Summarizes what the workers earned since the last moment the
 /// running balance was 0 and lets the owner pay all or part from the
 /// register. Purchase opens its items; Faktur opens the customers, and a
@@ -772,7 +772,7 @@ class WorkersPayBreakdown extends StatelessWidget {
     if (e.description != null) return e.description!;
     if (e.kind == 'PAYOUT' || e.kind == 'PAYOUT_VOID') return 'Paid';
     if (e.note != null && e.note!.trim().isNotEmpty) {
-      // Round 5 A7: old rows and server rows carry a raw UUID in the note;
+      // Old rows and server rows carry a raw UUID in the note;
       // show the readable document reference instead.
       var note = e.note!;
       final match = _uuidInNote.firstMatch(note);

@@ -247,7 +247,7 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
-    // Round 5 B1: a new database queues its Berari row; start empty.
+    // A new database queues its Berari row; start empty.
     await db.delete('sync_outbox');
   });
 
@@ -917,60 +917,6 @@ void main() {
     });
 
     test(
-      'a one-time backfill re-reads picklist lines pulled before pricing',
-      () async {
-        // A row the old applier landed without the schema-21 price columns.
-        await db.insert('picklists', {
-          'id': 'pl-1',
-          'customer_name': 'Aymen',
-          'status': 'PENDING',
-          'created_by': 'user-1',
-          'created_at': '2026-11-06T07:00:00',
-          'updated_at': '2026-11-06T07:00:00',
-        });
-        await db.insert('picklist_items', {
-          'id': 'pi-1',
-          'picklist_id': 'pl-1',
-          'product_name': 'Sugar',
-          'requested_qty': 5,
-          'taken_qty': 0,
-          'unit': null,
-          'unit_price_minor_units': 0,
-          'line_total_minor_units': 0,
-          'updated_at': '2026-11-06T07:00:00',
-        });
-        // The cursor had already moved past it, so a normal pull would skip it.
-        await db.insert('settings', {
-          'key': CloudSyncPuller.cursorKeyFor('picklist_items'),
-          'value': jsonEncode({'received_at': 'stamp-1', 'id': '1'}),
-        });
-
-        final backend = PagingBackend({
-          'picklist_items': [
-            {
-              'id': 'pi-1',
-              'picklist_id': 'pl-1',
-              'product_name': 'Sugar',
-              'requested_qty': 5,
-              'taken_qty': 0,
-              'unit': 'Karton',
-              'unit_price_minor_units': 4550,
-              'line_total_minor_units': 22750,
-              'updated_at': '2026-11-06T08:00:00+00:00',
-            },
-          ],
-        });
-
-        await CloudSyncPuller(backend: backend, db: db).pullNow();
-
-        final item = (await db.query('picklist_items')).single;
-        expect(item['unit'], 'Karton');
-        expect(item['unit_price_minor_units'], 4550);
-        expect(item['line_total_minor_units'], 22750);
-      },
-    );
-
-    test(
       'round-trips a multi-key {received_at, k} cursor unchanged',
       () async {
         // product_images / stocktake_lines page by (received_at, keys) and
@@ -1106,7 +1052,7 @@ void main() {
         expect(idx('sale_payments'), greaterThan(idx('sale_items')));
 
         // All three landed locally.
-        // Round 5 B1: plus the seeded Berari row.
+        // Plus the seeded Berari row.
         expect(
           await db.query('pos_customers', where: "id NOT IN ('walk-in', 'giveaway')"),
           hasLength(1),

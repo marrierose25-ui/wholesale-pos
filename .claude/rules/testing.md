@@ -19,8 +19,9 @@ Authoritative sources: `docs/DEVELOPMENT.md`,
   test did — do not replace real persistence tests with mocks.
 - Preserve test scenarios, fixtures, and assertions. Never weaken a test to
   make production code pass; if a test exposes a real defect, report it.
-- Historical migration behavior is guarded by fixture databases in
-  `frontend/test/fixtures/database/` — extend fixtures for new versions.
+- `frontend/test/core/database/schema_test.dart` compares a new database with
+  `schema_v1.json`. A new version adds its own snapshot and an upgrade test that
+  starts from a filled database of the version before.
 - Widget tests must reflect the current `AppBackend` seam; use
   `NativeBackend(db: ..., deviceId: ..., users: ...)` for native-backed screens.
 - After code changes, run `graphify update .` from the repo root (see

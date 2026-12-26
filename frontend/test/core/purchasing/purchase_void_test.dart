@@ -7,7 +7,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// Round 6 M13: a purchase entered by mistake is taken back. Real SQLite.
+/// A purchase entered by mistake is taken back. Real SQLite.
 /// 20 kg of sugar at 0.50 are on the shelf, 80 kg at 1.00 are bought, so the
 /// average is 0.90. A void has to bring back exactly 20 kg at 0.50.
 void main() {

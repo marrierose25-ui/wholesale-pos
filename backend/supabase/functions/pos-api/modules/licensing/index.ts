@@ -1,6 +1,6 @@
 // Device management for the shop's activation code(s).
 //
-// Security posture (Request 2):
+// Security posture:
 //   * OWNER-only — enforced upstream by OWNER_ONLY in shared/authorization.ts
 //     (verified JWT + active OWNER row + token-version match). `ctx.customerId`
 //     comes from the verified token, never from the request body.
@@ -93,7 +93,7 @@ export async function listDevices(
     is_self: (verifiedFp ?? selfFp).length > 0 &&
       r.device_fingerprint === (verifiedFp ?? selfFp),
   }));
-  // SEC-01 (A): deactivated tills stay deactivated until the owner
+  // Deactivated tills stay deactivated until the owner
   // reactivates them, so the owner needs to see them. One entry per
   // fingerprint (the most recent revocation) and only for fingerprints with
   // no active registration.
@@ -134,7 +134,7 @@ export async function listDevices(
 }
 
 // reactivate_device — owner-only. The only way a deactivated till gets back
-// in (SEC-01 A, migration 20270105): presenting the activation code again is
+// in: presenting the activation code again is
 // refused with DEVICE_REVOKED. The whole decision (tenant check, license
 // lock, deterministic row choice) runs in pos_reactivate_device.
 // Input:  { action, registration_id }
@@ -254,7 +254,7 @@ export async function deactivateDevice(
   // the target registration is the device identity this request claims.
   // Bearer semantics apply: presenting another active device's license
   // asserts THAT device, so self-protection follows the license, not the
-  // physical hardware (documented limitation — Request 3 threat model).
+  // physical hardware (documented limitation).
   if (reg.device_fingerprint === selfFp) {
     return json(
       { ok: false, error: "You cannot deactivate the device you are using." },

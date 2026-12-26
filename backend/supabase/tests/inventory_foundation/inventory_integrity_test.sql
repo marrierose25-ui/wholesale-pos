@@ -89,7 +89,8 @@ DELETE FROM customers
 WHERE id = '33333333-3333-3333-3333-333333333333';
 
 INSERT INTO customers (id, name)
-VALUES ('33333333-3333-3333-3333-333333333333', 'Inv Integrity Shop');
+VALUES ('33333333-3333-3333-3333-333333333333', 'Inv Integrity Shop'),
+       ('22222222-2222-2222-2222-222222222222', 'Another shop');
 INSERT INTO licenses (activation_code, customer_id, seat_limit)
 VALUES ('INT-CODE-AAAA-BBBB-CCCC-0003',
         '33333333-3333-3333-3333-333333333333', 1);
@@ -122,7 +123,7 @@ VALUES
    2000, 900, 1, now(), now());
 
 -- ===========================================================================
--- J7 first (constraints underpin everything else)
+-- first (constraints underpin everything else)
 -- ===========================================================================
 
 -- Negative quantities are refused by CHECK.
@@ -164,7 +165,7 @@ DELETE FROM public.stores WHERE id = 'st-other'
 -- J1/J2/J3  pos_delete_store
 -- ===========================================================================
 
--- J2: positive inventory blocks.
+-- positive inventory blocks.
 INSERT INTO public.store_inventory
   (id, customer_id, store_id, product_id, on_hand_milliunits)
 VALUES ('si-j-pos', '33333333-3333-3333-3333-333333333333', 'st-j1', 'p-j1',
@@ -174,7 +175,7 @@ SELECT pg_temp.expect_error(
   'SELECT public.pos_delete_store(''33333333-3333-3333-3333-333333333333'', ''st-j1'')',
   'still has stock');
 
--- J1: an empty row beside it changes nothing.
+-- an empty row beside it changes nothing.
 INSERT INTO public.store_inventory
   (id, customer_id, store_id, product_id, on_hand_milliunits,
    reorder_milliunits)
@@ -185,7 +186,7 @@ SELECT pg_temp.expect_error(
   'SELECT public.pos_delete_store(''33333333-3333-3333-3333-333333333333'', ''st-j1'')',
   'still has stock');
 
--- J5: once nothing is in stock the delete succeeds and takes the empty rows
+-- once nothing is in stock the delete succeeds and takes the empty rows
 -- with it. The apps always worked so; here an empty row used to block, and a
 -- store that ever had goods could not be deleted in the browser (Dec 25).
 UPDATE public.store_inventory SET on_hand_milliunits = 0
@@ -205,7 +206,7 @@ BEGIN
     WHERE store_id = 'st-j1' AND deleted_at IS NULL));
 END $$;
 
--- J3: a fresh empty store deletes cleanly; repeat call is idempotent.
+-- a fresh empty store deletes cleanly; repeat call is idempotent.
 INSERT INTO public.stores
   (id, customer_id, name, created_at, updated_at)
 VALUES ('st-j-empty', '33333333-3333-3333-3333-333333333333', 'Empty',
@@ -277,7 +278,7 @@ BEGIN
     WHERE id = 'si-j-sync' AND deleted_at IS NULL));
 END $$;
 
--- J6: a NEW live inventory row cannot be inserted against the tombstoned
+-- a NEW live inventory row cannot be inserted against the tombstoned
 -- store — the sync branch's parent check requires deleted_at IS NULL, and
 -- the RPC check would refuse. Verify via direct RPC-style insert attempt:
 -- the composite FK still allows it (row exists), so the guard is the sync

@@ -13,7 +13,7 @@ import '../../core/utils/plural.dart';
 import '../sales/history/sale_history_source.dart';
 import 'register_kit.dart';
 
-/// Register history (Round 3, C7, mockup 17). There is no closing, so the
+/// Register history. There is no closing, so the
 /// history is a list of calendar days (Addis). Wide screens show the day list
 /// on the left and the selected day on the right; phones push the day.
 ///

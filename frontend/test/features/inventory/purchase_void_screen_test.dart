@@ -7,7 +7,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_screen.dart';
 
-/// Round 6 M13 (mockups 07, 35, 37, 38) on the real database: the cashier
+/// on the real database: the cashier
 /// asks, the owner answers in the Register, sold goods block it by name.
 void main() {
   late Database db;

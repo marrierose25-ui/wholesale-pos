@@ -15,7 +15,7 @@ import 'package:wholesale_pos_app/core/theme/app_theme.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/main.dart';
 
-import '../test/core/sync/round6_offline_week_test.dart' show playOfflineWeek;
+import '../test/core/sync/offline_week_test.dart' show playOfflineWeek;
 
 /// The whole app on a real Android or Windows system: its own SQLite, keyboard,
 /// fonts and screen. A shop with a week of work is opened, every page is visited, a sale

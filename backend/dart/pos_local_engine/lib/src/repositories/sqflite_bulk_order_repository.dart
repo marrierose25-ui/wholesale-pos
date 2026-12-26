@@ -9,7 +9,7 @@ import 'feature_gate.dart';
 import 'rows_by_parent.dart';
 import 'stock_posting.dart';
 
-/// SQLite [BulkOrderRepository] (F2): large sales paid later.
+/// SQLite [BulkOrderRepository]: large sales paid later.
 ///
 /// Orders and lines are mutable; takes and payments are append-only
 /// ledgers guarded by triggers. Stock leaves the store only through a
@@ -240,7 +240,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     );
   }
 
-  /// Round 5 C4 (M2/M4): post the stock difference between [before] and the
+  /// Post the stock difference between [before] and the
   /// current reserved quantities of [orderId] as one ADJUSTMENT operation,
   /// and enqueue it as a `bulk_order_reserve` outbox row. Caller must invoke
   /// this AFTER `_enqueueOrder` in the same transaction, so a rejected stock
@@ -356,7 +356,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       limit: 1,
     );
     if (takeRows.isEmpty) return;
-    // Round 5 C4 (M3): takes move no stock, so no stock operation rides
+    // Takes move no stock, so no stock operation rides
     // along. Stock left at create through the bulk_order_reserve entity.
     await SyncOutbox.upsert(
       txn,
@@ -505,7 +505,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         var lineNo = 1;
         for (final line in order.lines) {
           if (line.isDeleted) continue;
-          // M10/C5: nobody types a price at create — every line gets the
+          // Nobody types a price at create — every line gets the
           // customer's fixed price or the product's selling price.
           final price = await _bulkLinePrice(
             txn,
@@ -524,7 +524,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
             unitPriceOverride: price,
           );
         }
-        // M2: stamp checked_at == created_at and every line's cost snapshot,
+        // Stamp checked_at == created_at and every line's cost snapshot,
         // then reserve the whole quantity out of stock at create.
         final saved = await _hydrate(txn, await _orderRow(txn, order.id));
         for (final line in saved.lines) {
@@ -568,7 +568,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         throw Exception('The store cannot change after the faktur is created.');
       }
       final owner = await _isOwner(txn, userId);
-      // M10/C5: an unreleased faktur may be edited by the owner or a
+      // An unreleased faktur may be edited by the owner or a
       // cashier with 'bulk_orders'; once released, only the owner may edit.
       if (row['released_at'] != null) await _requireOwner(txn, userId);
       final customerId = row['customer_id'] as String;
@@ -728,7 +728,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     });
   }
 
-  /// J1 audit helpers: the human faktur label (`F-00012`, or `F-<6 of id>`)
+  /// audit helpers: the human faktur label (`F-00012`, or `F-<6 of id>`)
   /// and the customer's name instead of raw ids.
   String _provisionalLabel(String id) =>
       'F-${(id.length <= 6 ? id : id.substring(0, 6)).toUpperCase()}';
@@ -832,7 +832,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     return id;
   }
 
-  /// Round 4 I1: the price a NON-owner's bulk line gets at save time.
+  /// The price a NON-owner's bulk line gets at save time.
   /// Base = the customer's fixed price per biggest unit when one is set,
   /// else the product's selling price for the line's unit. An owner keeps
   /// the price they sent (the override).
@@ -873,7 +873,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   }
 
   // -------------------------------------------------------------------
-  // Bulk-order customer list + fixed prices (I1)
+  // Bulk-order customer list + fixed prices
   // -------------------------------------------------------------------
 
   Future<String> _liveBulkCustomerId(
@@ -919,7 +919,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       WHERE bc.deleted_at IS NULL AND c.deleted_at IS NULL
       ORDER BY c.name COLLATE NOCASE ASC, c.id COLLATE BINARY ASC
     ''');
-    // Round 5 C10 (M5): openOrders = fakturs that are neither cancelled nor
+    // OpenOrders = fakturs that are neither cancelled nor
     // archived.
     final openByCustomer = {
       for (final r in await _db.rawQuery(
@@ -940,7 +940,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   }
 
   // -------------------------------------------------------------------
-  // Faktur cities (Round 5 C3)
+  // Faktur cities
   // -------------------------------------------------------------------
 
   Future<void> _enqueueFakturCity(
@@ -1148,8 +1148,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     });
   }
 
-  /// Round 5 C3/C10: true when the customer owes on any faktur or has a
-  /// faktur that is not Finished (M8).
+  /// True when the customer owes on any faktur or has a
+  /// faktur that is not Finished.
   Future<bool> _customerHasOpenOrOwingFakturs(
     DatabaseExecutor txn,
     String customerId,
@@ -1360,7 +1360,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String userId,
   }) async {
     await _db.transaction((txn) async {
-      // M9: owner or 'bulk_orders_take'; the order must be released.
+      // Owner or 'bulk_orders_take'; the order must be released.
       await requireFeature(txn, userId, feature: 'bulk_orders_take', aliases: ['bulk_orders']);
       final order = await _hydrate(txn, await _orderRow(txn, orderId));
       if (order.archivedAt != null) throw Exception('This faktur is in history.');
@@ -1414,7 +1414,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
 
   @override
   Future<void> release(String orderId, {required String userId}) =>
-      // Round 5 C6 (M8): release does not need payment.
+      // Release does not need payment.
       _setStamp(
       orderId,
       userId,
@@ -1506,7 +1506,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     if (!isReturn) {
       final lineLater = BulkOrderMath.isLeftForPickup(line, order.takes);
       await requireFeature(txn, userId, feature: 'bulk_orders_take', aliases: lineLater ? ['pickups'] : const []);
-      // C4/C9: a TAKE is allowed when the order is released, OR when the
+      // A TAKE is allowed when the order is released, OR when the
       // line has a LATER row (Pickups hand over what was left for pickup).
       final lineTakes = [
         for (final t in order.takes)
@@ -1533,7 +1533,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     );
     if (smallestQty <= 0) throw Exception('Quantity must be positive.');
 
-    // M3/C4: takes and returns move NO stock — stock left at create through
+    // Takes and returns move NO stock — stock left at create through
     // the reserve operation. Only record the handover and workers' pay.
     await txn.insert('bulk_order_takes', {
       'id': takeId,
@@ -1557,11 +1557,11 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
         : '${MoneyUtils.milliunitsToString(quantityMilliunits)} '
               '${line.unitLabel ?? ''}'
                   .trim();
-    // Round 5 A7: a readable workers' pay note instead of a raw order id.
+    // A readable workers' pay note instead of a raw order id.
     final fakturLabel = order.orderNo != null
         ? 'F-${order.orderNo!.toString().padLeft(5, '0')}'
         : 'F-${(order.id.length <= 6 ? order.id : order.id.substring(0, 6)).toUpperCase()}';
-    // H1: one BULK_LOAD / BULK_RETURN entry per take, deterministic id, in
+    // One BULK_LOAD / BULK_RETURN entry per take, deterministic id, in
     // the same transaction. Amount = the workers' price of the taken
     // quantity (round half up); negative on a return.
     final workersAmount = CostMath.scaleByRatio(
@@ -1645,7 +1645,7 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   // Payments
   // -------------------------------------------------------------------
 
-  /// Round 5 C7: one payment row with its allocation, outbox entry and
+  /// One payment row with its allocation, outbox entry and
   /// caller-owned shift. Used by [payFaktur].
   Future<String> _insertPaymentRow(
     DatabaseExecutor txn, {

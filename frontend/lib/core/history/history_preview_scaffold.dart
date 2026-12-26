@@ -23,7 +23,7 @@ class HistoryTab {
   const HistoryTab(this.label, this.builder);
 }
 
-/// Shared preview scaffold (mockup 02): top bar with doc number, status
+/// Shared preview scaffold: top bar with doc number, status
 /// chips, print round button and ⋮ menu; a details card laid out as a
 /// 4-column key/value grid (2 columns on phone); a segmented tab control and
 /// the selected tab body.
@@ -216,7 +216,7 @@ class HistoryItemRow {
   });
 }
 
-/// Items table used inside previews (mockup 02): No. | Item + SKU | Qty |
+/// Items table used inside previews: No. | Item + SKU | Qty |
 /// Unit price | Total with a green total footer. On phone (< 600 px) the
 /// rows become stacked cards.
 class HistoryItemsTable extends StatelessWidget {

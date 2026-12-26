@@ -176,7 +176,7 @@ DELETE FROM public.void_requests
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 DELETE FROM public.pos_audit_logs
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
--- Round 4: E2 - cash_movement_reconciliations table was removed.
+-- cash_movement_reconciliations table was removed.
 DELETE FROM public.cash_movements
 WHERE customer_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 DELETE FROM public.sale_items

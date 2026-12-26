@@ -53,7 +53,7 @@ class SqfliteProductRepository implements ProductRepository {
       'Finish or cancel the open stocktake for this product before changing '
       'its unit sizes.';
 
-  /// Owner decision 2026-12-13 (replaces the MU-02 lock): the unit sizes of
+  /// Owner decision 2026-12-13 (replaces an older lock): the unit sizes of
   /// a stocked product may change, and the count in the BIGGEST unit stays
   /// the same. Stock is stored in smallest-unit milliunits, so when the
   /// biggest unit's total factor changes (12 to 24 Piece per Carton) every

@@ -424,7 +424,7 @@ class SyncService {
     // retryable and still-stored rows stay queued, and permanent refusals
     // move to durable quarantine with their payload and server reason —
     // a rejected business record is never acked, never pruned, never lost
-    // (Request 3 acceptance).
+    //.
     final outcome = await _backend.push(batch);
     await _outbox.markSynced(outcome.acked.toList());
     // SYNC-06: back deferred rows off so they stop holding the front of the

@@ -5,7 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../sync/sync_outbox.dart';
 
-/// SQLite [SalesmanRepository] (schema v54). Every write checks the user's
+/// SQLite [SalesmanRepository]. Every write checks the user's
 /// rights and the rules inside its transaction and queues its outbox rows and
 /// audit line there too. The bought price never enters an audit text.
 class SqfliteSalesmanRepository implements SalesmanRepository {

@@ -11,7 +11,7 @@ import 'package:wholesale_pos_app/features/register/register_screen.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
-// Round 4 H2: the "Workers' pay" pill in the Register top bar, the ledger
+// The "Workers' pay" pill in the Register top bar, the ledger
 // dialog behind it and the owner's pay action. The drawer card row and the
 // register-day debits exclusion are covered by the repository tests
 // (workers_pay_test.dart); here the pill, the dialog and the pay flow are.

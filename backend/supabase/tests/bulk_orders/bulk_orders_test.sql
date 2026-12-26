@@ -1,6 +1,4 @@
--- Bulk orders (Phase 5 / F2) proofs on the REAL replayed schema.
---
--- Covers the server surface of migration 20270118000000_bulk_orders.sql:
+-- Bulk orders proofs on the REAL replayed schema.
 --
 --   SAVE   feature gate, creator edits while unchecked, owner-only edits
 --          after CHECK, order_no serial, line guards.
@@ -246,7 +244,7 @@ INSERT INTO public.pos_customers (id, customer_id, name, created_at, updated_at)
 VALUES ('bo-cust', '99999999-9999-9999-9999-999999999999', 'BO Customer',
         now() - interval '2 days', now() - interval '2 days');
 
--- Round 4: I1 - bulk orders need the customer on the bulk-order list.
+-- bulk orders need the customer on the bulk-order list.
 INSERT INTO public.bulk_customers
   (id, customer_id, pos_customer_id, added_by, created_at, updated_at)
 VALUES ('bo-bc-cust', '99999999-9999-9999-9999-999999999999', 'bo-cust',
@@ -295,7 +293,7 @@ LANGUAGE sql AS $$
       'updated_at', '2026-01-10T08:00:00Z',
       'checked_at', CASE WHEN p_checked THEN '2026-01-10T09:00:00Z'
                          ELSE '2026-01-10T08:00:00Z' END,
-      'checked_by', CASE WHEN p_checked THEN 'bo-owner' ELSE 'bo-entry' END, -- Round 5: C5 M2
+      'checked_by', CASE WHEN p_checked THEN 'bo-owner' ELSE 'bo-entry' END,
       'released_at', CASE WHEN p_released THEN '2026-01-10T09:30:00Z' END,
       'released_by', CASE WHEN p_released THEN 'bo-owner' END,
       'cancelled_at', NULL,
@@ -345,16 +343,16 @@ SELECT pg_temp.expect_true('save: order created OPEN checked at create',
           AND checked_by = 'bo-entry' AND released_at IS NULL
      FROM public.bulk_orders
     WHERE customer_id = '99999999-9999-9999-9999-999999999999'
-      AND id = 'bo-1') -- Round 5: C5 M2
+      AND id = 'bo-1')
   AND (SELECT count(*) FROM public.bulk_order_lines
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
           AND order_id = 'bo-1' AND deleted_at IS NULL) = 2);
-SELECT pg_temp.expect_true('save: faktur line cost is stamped at create', -- Round 6: C1
+SELECT pg_temp.expect_true('save: faktur line cost is stamped at create',
   (SELECT unit_cost_mm = 300000 FROM public.bulk_order_lines
     WHERE customer_id = '99999999-9999-9999-9999-999999999999'
       AND order_id = 'bo-1' AND deleted_at IS NULL LIMIT 1));
 SELECT pg_temp.expect_true('save: create reserves stock at once',
-  pg_temp.stock() = 85000, pg_temp.stock()::text); -- Round 5: C4
+  pg_temp.stock() = 85000, pg_temp.stock()::text);
 
 SELECT pg_temp.expect_true('save: order_no serial assigned',
   (SELECT order_no FROM public.bulk_orders
@@ -362,7 +360,7 @@ SELECT pg_temp.expect_true('save: order_no serial assigned',
       AND id = 'bo-1') = 1,
   'B-00001');
 
--- Round 4: I1 - the cashier's sent prices are forced to the product's
+-- the cashier's sent prices are forced to the product's
 -- selling price (500 per Piece), so items total is 7500, not 7000.
 SELECT pg_temp.expect_true('save: totals items 7500 workers 1000',
   (SELECT (public.pos_bulk_order_totals(
@@ -382,15 +380,15 @@ BEGIN
       pg_temp.bo_line('bo-l1', 1, 12000, 500, 100),
       pg_temp.bo_line('bo-l2', 2, 5000, 400, 0, 450))),
     false);
-  RAISE NOTICE 'PASS creator edits while unreleased'; -- Round 5: C5
+  RAISE NOTICE 'PASS creator edits while unreleased';
 EXCEPTION WHEN OTHERS THEN
   RAISE EXCEPTION 'FAIL creator edit while unreleased: %', SQLERRM;
 END $$;
 SELECT pg_temp.expect_true('edit: reserve delta moves stock',
-  pg_temp.stock() = 83000, pg_temp.stock()::text); -- Round 5: C4
+  pg_temp.stock() = 83000, pg_temp.stock()::text);
 
 -- =========================================================== CHECK ========
--- Round 6: E4 - pos_bulk_order_mark_paid_step was removed.
+-- pos_bulk_order_mark_paid_step was removed.
 DO $$
 BEGIN
   PERFORM public.pos_bulk_order_save_core(
@@ -402,7 +400,7 @@ BEGIN
   RAISE NOTICE 'PASS non-owner edit allowed while unreleased';
 EXCEPTION WHEN OTHERS THEN
   RAISE EXCEPTION 'FAIL non-owner edit while unreleased: %', SQLERRM;
-END $$; -- Round 5: C5
+END $$;
 
 -- ========================================================== RELEASE/TAKE ==
 SELECT pg_temp.expect_error('take refused while unreleased',
@@ -415,8 +413,8 @@ SELECT pg_temp.expect_error('take refused while unreleased',
          'created_at', now())))$q$,
   'not released');
 
--- R3-B: the Release guard requires the Paid step first (bo-1 was stamped
--- in the check section above; Round 4: I2 removed the separate Check).
+-- the Release guard requires the Paid step first (bo-1 was stamped
+-- in the check section above; I2 removed the separate Check).
 SELECT public.pos_bulk_order_release(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1');
 
@@ -429,7 +427,7 @@ SELECT public.pos_bulk_order_take_core(
     'created_at', '2026-01-11T10:00:00Z')));
 
 SELECT pg_temp.expect_true('take: moves no stock, actor verified',
-  pg_temp.stock() = 83000 -- Round 5: C4 M3
+  pg_temp.stock() = 83000
   AND (SELECT created_by FROM public.bulk_order_takes
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
           AND id = 'bo-tk-1') = 'bo-take',
@@ -438,7 +436,7 @@ SELECT pg_temp.expect_true('take: moves no stock, actor verified',
 SELECT pg_temp.expect_true('take: writes no stock operation',
   (SELECT count(*) FROM public.stock_movements
     WHERE customer_id = '99999999-9999-9999-9999-999999999999'
-      AND operation_id = 'bo-op-tk1') = 0); -- Round 5: C4 M3
+      AND operation_id = 'bo-op-tk1') = 0);
 
 SELECT public.pos_bulk_order_take_core(
   '99999999-9999-9999-9999-999999999999', 'bo-take',
@@ -451,7 +449,7 @@ SELECT pg_temp.expect_true('take replay is a no-op',
   (SELECT count(*) FROM public.bulk_order_takes
     WHERE customer_id = '99999999-9999-9999-9999-999999999999'
       AND id = 'bo-tk-1') = 1
-  AND pg_temp.stock() = 83000, pg_temp.stock()::text); -- Round 5: C4
+  AND pg_temp.stock() = 83000, pg_temp.stock()::text);
 
 SELECT pg_temp.expect_error('take over untaken refused',
   $q$SELECT public.pos_bulk_order_take_core(
@@ -480,7 +478,7 @@ SELECT pg_temp.expect_true('take succeeds when stock is short and moves no stock
   AND (SELECT count(*) FROM public.bulk_order_takes
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
           AND id = 'bo-tk-short') = 1,
-  pg_temp.stock()::text); -- Round 5: C4 M3
+  pg_temp.stock()::text);
 ALTER TABLE public.store_inventory DISABLE TRIGGER store_inventory_movement_guard;
 UPDATE public.store_inventory SET on_hand_milliunits = 83000
  WHERE customer_id = '99999999-9999-9999-9999-999999999999'
@@ -514,7 +512,7 @@ SELECT pg_temp.expect_true('untake moves no stock',
     SELECT 1 FROM public.stock_movements
      WHERE customer_id = '99999999-9999-9999-9999-999999999999'
        AND operation_id = 'bo-op-rt1')
-  , pg_temp.stock()::text); -- Round 5: C4 M3
+  , pg_temp.stock()::text);
 
 -- Worker without the take tick cannot take.
 SELECT pg_temp.expect_error('take needs bulk_orders_take for non-owners',
@@ -528,14 +526,14 @@ SELECT pg_temp.expect_error('take needs bulk_orders_take for non-owners',
   'bulk_orders_take');
 
 -- =============================================================== PAY ======
--- Round 6: E4 - pos_bulk_order_pay replaced by pos_faktur_pay (8-arg).
+-- pos_bulk_order_pay replaced by pos_faktur_pay (8-arg).
 SELECT pg_temp.expect_error('pay is owner-only',
   $q$SELECT public.pos_faktur_pay(
        '99999999-9999-9999-9999-999999999999', 'bo-entry', 'bo-1',
        1000, 0, false, NULL, NULL)$q$,
   'owner');
 
--- Round 4: I1 - items total 8500 (l1 12000*500/1000=6000 + l2 5000*500/1000=2500,
+-- items total 8500 (l1 12000*500/1000=6000 + l2 5000*500/1000=2500,
 -- sent prices forced), workers balance 1200 (12000*100/1000). Cash first, then bank.
 SELECT public.pos_faktur_pay(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1',
@@ -566,9 +564,9 @@ SELECT pg_temp.expect_true('pay: balances after split tender',
   public.pos_bulk_order_totals(
     '99999999-9999-9999-9999-999999999999', 'bo-1')::text);
 
--- Round 6: E1 - allocation mismatch check was removed (only sum check remains).
+-- allocation mismatch check was removed (only sum check remains).
 
--- Round 6: E4 - pos_bulk_order_pay replaced by pos_faktur_pay (8-arg).
+-- pos_bulk_order_pay replaced by pos_faktur_pay (8-arg).
 SELECT pg_temp.expect_error('pay refuses more than the balance',
   $q$SELECT public.pos_faktur_pay(
        '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1',
@@ -583,8 +581,8 @@ SELECT pg_temp.expect_error('cancel is owner-only',
   'owner');
 
 -- Cancel l2's whole 5000 billed units: items_total 8500 -> 6000 while
--- items_paid stays 7000, so a 2500 items refund is forced (Round 6: E4,
--- M9: min(2500, 7000) = 2500). l1 keeps its taken 3000, so the order
+-- items_paid stays 7000, so a 2500 items refund is forced (E4,
+-- min(2500, 7000) = 2500). l1 keeps its taken 3000, so the order
 -- stays OPEN.
 SELECT public.pos_bulk_order_cancel_lines(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1',
@@ -603,7 +601,7 @@ SELECT pg_temp.expect_true('cancel: refund row written, order stays OPEN',
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
           AND id = 'bo-1') = 'OPEN');
 SELECT pg_temp.expect_true('cancel: reserve delta returns stock',
-  pg_temp.stock() = 88000, pg_temp.stock()::text); -- Round 5: C4
+  pg_temp.stock() = 88000, pg_temp.stock()::text);
 
 SELECT pg_temp.expect_error('refund cannot exceed refundNeeded',
   $q$SELECT public.pos_bulk_order_pay_core(
@@ -615,7 +613,7 @@ SELECT pg_temp.expect_error('refund cannot exceed refundNeeded',
          'created_by', 'bo-owner', 'created_at', now())))$q$,
   'efund exceeds');
 
--- Round 6: E4 - paid step removed; cost is stamped at create instead.
+-- paid step removed; cost is stamped at create instead.
 
 -- ===================================================== MONEY: drawer =====
 -- Cash payments items part 6000, cash refunds 0 -> expected cash 6000.
@@ -632,17 +630,17 @@ SELECT public.pos_bulk_order_save_core(
     pg_temp.bo_line('bo-l9', 1, 6000, 500))),
   false);
 SELECT pg_temp.expect_true('credit: faktur debt is not customer credit',
-  pg_temp.outstanding() = 0, pg_temp.outstanding()::text); -- Round 5: C10 M5
+  pg_temp.outstanding() = 0, pg_temp.outstanding()::text);
 
 SELECT pg_temp.expect_true('credit: workers balance is never debt',
   (SELECT (public.pos_bulk_order_totals(
      '99999999-9999-9999-9999-999999999999', 'bo-2')->>'workers_total')::bigint
      = 0));
 
--- Round 4: I2 - uncheck removed; the Paid-stamped order's debt and cost
+-- uncheck removed; the Paid-stamped order's debt and cost
 -- stamp stay until it is paid.
 SELECT pg_temp.expect_true('paid step keeps cost stamp; credit stays separate',
-  pg_temp.outstanding() = 0 -- Round 5: C10 M5
+  pg_temp.outstanding() = 0
   AND (SELECT unit_cost_mm FROM public.bulk_order_lines
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
           AND id = 'bo-l9') IS NOT NULL);
@@ -684,8 +682,8 @@ SELECT pg_temp.expect_true('sync: bulk_order entity applies',
   pg_temp.verdict('bulk_order', 'bo-sync-1'));
 
 -- Takes need a released order; release it the way the owner button does.
--- R3-B: the Release guard requires Check + Paid first.
--- Round 6: E4 - mark_paid_step removed; release does not need it.
+-- the Release guard requires Check + Paid first.
+-- mark_paid_step removed; release does not need it.
 SELECT public.pos_bulk_order_release(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-sync-1');
 
@@ -716,7 +714,7 @@ SELECT pg_temp.stage(
 SELECT pg_temp.apply();
 SELECT pg_temp.expect_true('sync: take applies and moves no stock',
   pg_temp.verdict('bulk_order_take', 'bo-stk-1') = 'APPLIED:'
-  AND pg_temp.stock() = 82000, -- Round 5: C4 M3
+  AND pg_temp.stock() = 82000,
   pg_temp.verdict('bulk_order_take', 'bo-stk-1') || ' stock=' || pg_temp.stock());
 
 SELECT pg_temp.stage(
@@ -743,7 +741,7 @@ SELECT pg_temp.stage(
   pg_temp.grant('take'));
 SELECT pg_temp.apply();
 SELECT pg_temp.expect_true('sync: take replay does not move stock again',
-  pg_temp.stock() = 82000 -- Round 5: C4 M3
+  pg_temp.stock() = 82000
   AND (SELECT count(*) FROM public.stock_movements
         WHERE customer_id = '99999999-9999-9999-9999-999999999999'
           AND operation_id = 'bo-sop-1') = 0,
@@ -783,6 +781,59 @@ SELECT pg_temp.expect_true('sync: payment entity applies',
           AND id = 'bo-spay-1') = 'bo-owner',
   pg_temp.verdict('bulk_order_payment', 'bo-spay-1'));
 
--- Round 6: E1 - allocation mismatch check removed; only sum check remains.
+-- allocation mismatch check removed; only sum check remains.
+
+-- Two devices give the same goods while apart: 1000 of 3000 is given already.
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_take', 'bo-twice',
+  jsonb_build_object('bulk_order_take', jsonb_build_object(
+    'id', 'bo-twice', 'order_id', 'bo-sync-1', 'line_id', 'bo-sl1',
+    'kind', 'TAKE', 'quantity_milliunits', 3000, 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('sync: goods are not given twice',
+  pg_temp.verdict('bulk_order_take', 'bo-twice') LIKE 'REJECTED:%'
+  AND public.pos_bulk_order_line_taken('99999999-9999-9999-9999-999999999999', 'bo-sl1') = 1000
+  AND NOT EXISTS (SELECT 1 FROM public.workers_pay_entries
+    WHERE customer_id = '99999999-9999-9999-9999-999999999999' AND id = 'wp:load:bo-twice'),
+  pg_temp.verdict('bulk_order_take', 'bo-twice'));
+
+-- What was given too much and taken back at once is one thing.
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_take', 'bo-more',
+  jsonb_build_object('bulk_order_take', jsonb_build_object(
+    'id', 'bo-more', 'order_id', 'bo-sync-1', 'line_id', 'bo-sl1',
+    'kind', 'TAKE', 'quantity_milliunits', 2500, 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_take', 'bo-back',
+  jsonb_build_object('bulk_order_take', jsonb_build_object(
+    'id', 'bo-back', 'order_id', 'bo-sync-1', 'line_id', 'bo-sl1',
+    'kind', 'RETURN', 'quantity_milliunits', 500, 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('sync: given and taken back arrive together',
+  pg_temp.verdict('bulk_order_take', 'bo-more') = 'APPLIED:'
+  AND pg_temp.verdict('bulk_order_take', 'bo-back') = 'APPLIED:'
+  AND public.pos_bulk_order_line_taken('99999999-9999-9999-9999-999999999999', 'bo-sl1') = 3000);
+
+SELECT pg_temp.stage('99999999-9999-9999-9999-999999999999', 'bulk_order_take', 'bo-back-2',
+  jsonb_build_object('bulk_order_take', jsonb_build_object(
+    'id', 'bo-back-2', 'order_id', 'bo-sync-1', 'line_id', 'bo-sl1',
+    'kind', 'RETURN', 'quantity_milliunits', 4000, 'created_at', now())),
+  pg_temp.grant('owner'));
+SELECT pg_temp.apply();
+SELECT pg_temp.expect_true('sync: no more comes back than was given',
+  pg_temp.verdict('bulk_order_take', 'bo-back-2') LIKE 'REJECTED:%'
+  AND public.pos_bulk_order_line_taken('99999999-9999-9999-9999-999999999999', 'bo-sl1') = 3000);
+
+-- A cancel and a smaller amount made elsewhere come after the goods went out.
+SELECT pg_temp.expect_true('sync: given goods stay on the faktur',
+  (SELECT (l->>'quantity_milliunits')::bigint = 3000
+      AND (l->>'cancelled_milliunits')::bigint = 0 AND l->>'deleted_at' IS NULL
+     FROM (SELECT m->'lines'->0 AS l FROM public.pos_faktur_merge('99999999-9999-9999-9999-999999999999',
+       pg_temp.bo_payload('bo-sync-1', jsonb_build_array(
+         pg_temp.bo_line('bo-sl1', 1, 2000, 700, 50)
+           || jsonb_build_object('cancelled_milliunits', 1000, 'deleted_at', now())))
+       || jsonb_build_object('change_id', 'late', 'base_order', '{}'::jsonb,
+         'base_lines', jsonb_build_array(pg_temp.bo_line('bo-sl1', 1, 3000, 700, 50)
+           || jsonb_build_object('cancelled_milliunits', 0)))) AS m) x));
 
 COMMIT;

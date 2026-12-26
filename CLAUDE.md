@@ -22,19 +22,21 @@ Do not rely on memory or this file alone. Read the relevant document first:
 | Cloud sync protocol and guarantees | `docs/CLOUD_SYNC.md` |
 | Licensing model | `docs/LICENSING.md` |
 | Server schema authority | `backend/supabase/migrations/` (the only server schema source) |
-| Past verification evidence | `docs/architecture/verification-history.md` |
+| Latest test results | `docs/architecture/verification-history.md` |
 
 Focused rule files live in `.claude/rules/` — they summarize and point back to
 these documents; the documents win on any conflict.
 
-## Implementing a task spec
+## Working files only
 
-Task specs are one file each in `docs/tasks/TASK-XX-slug.md` (template and loop
-in `docs/tasks/README.md`). When told to implement a task, follow
-`.workbuddy-ai/skills/implementation-agent/SKILL.md`: production Supabase is off
-limits, the red test comes before the fix, the diff stays minimal, no git
-operations, verification is local-only, and the report uses its fixed format.
-If a spec is ambiguous, stop and ask the architect — do not choose.
+The repository holds the app, its tests, and the documents that describe how it
+works today. Plans, task specs, audits, reports, mockups and screenshots do not
+belong in it: git history keeps the past. Name files and code after what they
+do, never after a round, a phase, "new" or "v2".
+
+When told to implement a written task, follow
+`.workbuddy-ai/skills/implementation-agent/SKILL.md`. If the task is ambiguous,
+stop and ask — do not choose.
 
 ## Non-negotiables (summary — details in the docs above)
 
@@ -45,9 +47,9 @@ If a spec is ambiguous, stop and ask the architect — do not choose.
   shared packages, never let the web graph reach `sqflite`/`dart:io`.
 - **Contract-first:** depend on `pos_contracts` interfaces; construct concrete
   implementations (`Sqflite*Repository`, cloud repos) only at composition roots.
-- **Database safety:** `schemaVersion = 54` has exactly one definition; schema
-  changes go through `_onUpgrade` migrations only; migrations must be atomic and
-  preserve data; never edit applied SQL migrations.
+- **Database safety:** `schemaVersion` (1) has exactly one definition. A change
+  after the first release is a new numbered `_onUpgrade` step: atomic, keeping
+  every row. Never edit an applied SQL migration.
 - **Offline-first:** every business write works without connectivity via the
   transactional outbox; sync is eventually consistent and must never lose or
   duplicate business data.
@@ -61,8 +63,7 @@ If a spec is ambiguous, stop and ask the architect — do not choose.
 - **Release/deploy safety:** no deploy, push, or release without explicit human
   authorization. Edge Functions deploy manually; migrations are never applied
   to production without approval.
-- **Git preservation:** the working tree may contain large amounts of
-  uncommitted migration work. Never run `git reset`, `git clean`, `git checkout`
+- **Git preservation:** the working tree may hold uncommitted work. Never run `git reset`, `git clean`, `git checkout`
   to discard changes, or mass deletions. Do not commit, stage, push, or deploy
   unless explicitly asked.
 

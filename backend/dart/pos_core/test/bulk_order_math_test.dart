@@ -52,7 +52,7 @@ void main() {
         createdAt: t0,
       );
 
-  test('Round 6 E1: paid parts are derived from this faktur', () {
+  test('paid parts are derived from this faktur', () {
     BulkOrder make(int paid, {bool moved = false, bool cancelled = false}) =>
         BulkOrder(
           id: 'O1', customerId: 'C1', storeId: 'S1', createdBy: 'u1',
@@ -167,7 +167,7 @@ void main() {
     expect(paid.id, 'O1');
     final totals = BulkOrderMath.totals(edited);
     final refund = BulkOrderMath.refundNeeded(totals);
-    // Round 6: E1. Paid parts are derived from the current totals.
+    // E1. Paid parts are derived from the current totals.
     expect(totals.overpaid, 20000);
     expect(refund, 20000);
   });
@@ -234,7 +234,7 @@ void main() {
       updatedAt: t0,
       lines: [line()],
     );
-    expect(o.numberLabel, 'F-ABCDEF'); // Round 5: C1 M1
+    expect(o.numberLabel, 'F-ABCDEF'); // C1 M1
     expect(BulkOrderMath.paymentStatus(o.totals), 'UNPAID');
     final numbered = BulkOrder(
       id: 'x',
@@ -245,7 +245,7 @@ void main() {
       createdAt: t0,
       updatedAt: t0,
     );
-    expect(numbered.numberLabel, 'F-00012'); // Round 5: C1
+    expect(numbered.numberLabel, 'F-00012');
   });
 
   test('lineCost uses smallest-unit qty at cost_mm', () {

@@ -12,7 +12,7 @@ import 'history_day_layout.dart';
 import 'history_models.dart';
 import '../feedback/feedback.dart';
 
-/// Shared history screen (mockups 01/02): top bar with the period button and
+/// Shared history screen: top bar with the period button and
 /// ⋮ menu, search box + filter pills with counts, summary line, entries
 /// grouped by day newest first in a 2-column grid on wide screens and 1
 /// column below 900 px. Search and pill filters work locally with no reload.

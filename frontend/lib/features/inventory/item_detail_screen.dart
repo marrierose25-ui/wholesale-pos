@@ -18,7 +18,7 @@ import '../../core/printing/print_actions.dart';
 import '../../core/printing/print_document.dart';
 import '../../core/printing/print_table.dart';
 import '../../core/feedback/feedback.dart';
-import 'product_wizard_v2.dart';
+import 'product_wizard.dart';
 import 'stock_operations_screen.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
@@ -270,7 +270,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   }
 
   /// Last purchase price = the most recent purchase line's cost per
-  /// smallest unit (Task 1.1's `lastUnitCostPerSmallestUnitMm`), displayed
+  /// smallest unit (`lastUnitCostPerSmallestUnitMm`), displayed
   /// per the biggest unit like every other catalog price.
   Future<void> _loadLastPurchaseCost() async {
     final repo = widget.directPurchaseRepository;
@@ -412,7 +412,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
       // ledger calls need store rows; without them edit is catalog-only
     }
     if (!wizardContext.mounted) return;
-    final changed = await ProductWizardV2.show(
+    final changed = await ProductWizard.show(
       wizardContext,
       repository: widget.repository,
       stores: stores,

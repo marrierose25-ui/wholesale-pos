@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// Static guard for the production deploy workflow (Request 3 §6).
+/// Static guard for the production deploy workflow.
 ///
 /// `.github/workflows/deploy-web.yml` builds the SELECTED ref and publishes it
 /// with `wrangler pages deploy --branch=main` — i.e. whatever a manual

@@ -38,7 +38,7 @@ export async function saveProduct(db: any, ctx: Ctx, body: any) {
     is_active: 1,
     created_at: p.created_at ?? new Date().toISOString(),
   });
-  // F1: bought price is a cost field — without cost_profit the caller's
+  // Bought price is a cost field — without cost_profit the caller's
   // value is ignored and the column default (0) is stored.
   if (!ctx.canSeeCosts) delete row.bought_price_minor_units;
   await ensureCategory(db, ctx, p.category);
@@ -66,7 +66,7 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
   }
   const pack = parsePackUnits(p);
   if (pack.error) return json({ ok: false, error: pack.error }, 400);
-  // MU-01: only touch pack units when the caller sent the key. An older
+  // Only touch pack units when the caller sent the key. An older
   // cached web bundle (or any caller) that omits it must not wipe them.
   const patch: Record<string, unknown> = {
     name: p.name,
@@ -85,7 +85,7 @@ export async function updateProduct(db: any, ctx: Ctx, body: any) {
   // product) nothing else was saved, so the edit is all-or-nothing.
   let adjustedStores: number | null = null;
   if (pack.present) {
-    // Owner decision 2026-12-13 (replaces the MU-02 lock): unit sizes may
+    // Owner decision 2026-12-13 (replaces an older lock): unit sizes may
     // change on a stocked product. The RPC stores the new units and, when
     // the biggest unit's size changed, keeps the biggest-unit count by
     // posting ledger adjustments, in one transaction.

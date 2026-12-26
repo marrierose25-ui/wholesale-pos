@@ -68,7 +68,7 @@ class CloudBackend extends AppBackend {
     : _api = CloudApiClient(activationCode: webRead(_activationKey) ?? '') {
     // Every authenticated pos-api call now carries this device id (auto-stamped
     // in CloudApiClient) so the server scopes the open drawer + receipt stream
-    // per device under a shared, live-synced tenant (audit D1).
+    // per device under a shared, live-synced tenant.
     _api.deviceId = _deviceId;
     _api.onSessionInvalid = () => _sessionInvalidated.value++;
     printHeaderLoader = () async =>

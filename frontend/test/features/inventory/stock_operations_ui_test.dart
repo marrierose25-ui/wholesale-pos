@@ -484,7 +484,7 @@ void main() {
     await _pickDropdown(tester, 0, 'Main');
     await _pickDropdown(tester, 1, 'Cooking Oil');
 
-    // Round 6: Carton is selected by default.
+    // Carton is selected by default.
     expect(find.text('Carton'), findsWidgets);
 
     await tester.enterText(find.widgetWithText(TextField, 'e.g. 2.5'), '2');

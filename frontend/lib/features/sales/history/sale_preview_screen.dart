@@ -15,7 +15,7 @@ import 'sale_edit_flows.dart';
 import 'sale_edit_items_screen.dart';
 import 'sale_history_source.dart';
 
-/// Opens the sale preview (Round 3, C4, mockup 02).
+/// Opens the sale preview.
 Future<void> openSalePreview(
   BuildContext context, {
   required Sale sale,

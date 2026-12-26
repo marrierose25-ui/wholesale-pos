@@ -8,7 +8,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../helpers/sale_fixtures.dart';
 
-/// PK-01 (assumption A5): an auto-picklist line names the unit the cashier
+/// An auto-picklist line names the unit the cashier
 /// sold, and a fraction is picked in whole smallest units rounded up.
 void main() {
   late Database db;
@@ -237,10 +237,6 @@ void main() {
       );
       await expectLater(lists.deletePicklist(listId), refused);
       await expectLater(lists.deletePicklistItem(listId, item.id), refused);
-      await expectLater(
-        lists.updatePicklistItem(item.copyWith(requestedQty: 5)),
-        refused,
-      );
       expect(await lists.getItems(listId), hasLength(1));
     });
 

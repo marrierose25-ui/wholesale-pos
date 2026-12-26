@@ -113,7 +113,7 @@ SalePaymentSplit adjustSplit(SalePaymentSplit old, int newTotal) {
   return SalePaymentSplit(cash: cash, bank: bank, loan: loan < 0 ? 0 : loan);
 }
 
-/// Edit payments dialog (mockup 12 left). With [newLines] it finishes an
+/// Edit payments dialog. With [newLines] it finishes an
 /// Edit items change (kind ITEMS) as ONE editSale call; without, it only
 /// moves money between cash / bank / credit (kind PAYMENTS).
 /// Returns true when the sale was saved.
@@ -276,7 +276,7 @@ Future<List<SaleEditLine>?> _currentLinesOrNull(
   }
 }
 
-/// Return items dialog (mockup 12 right): per line − / + (0..bought), the
+/// Return items dialog: per line − / + (0..bought), the
 /// refund amount and where it comes from. Saves ONE editSale(kind RETURN).
 Future<bool> showReturnItemsDialog(
   BuildContext context, {
@@ -480,7 +480,7 @@ Future<bool> showReturnItemsDialog(
   return saved == true;
 }
 
-/// Void dialog (mockup 12 middle). Cashier → request to the owner; owner →
+/// Void dialog. Cashier → request to the owner; owner →
 /// immediate void (with the refund confirmation when credit was repaid).
 Future<bool> showVoidSaleDialog(
   BuildContext context, {

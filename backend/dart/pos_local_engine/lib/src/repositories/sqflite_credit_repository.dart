@@ -37,7 +37,7 @@ class SqfliteCreditRepository implements CreditRepository {
     if (name.isEmpty) throw Exception('Customer name is required.');
     final now = DateTime.now();
     final id = customer.id.isEmpty ? _uuid.v4() : customer.id;
-    // Round 5 B1: Berari has a fixed name, no phone, and is never deleted.
+    // Berari has a fixed name, no phone, and is never deleted.
     final isBerari = id == 'walk-in' || id == 'giveaway';
     if (isBerari && name != (id == 'walk-in' ? 'Berari' : 'Home/Giveaway')) {
       throw Exception(
@@ -57,7 +57,7 @@ class SqfliteCreditRepository implements CreditRepository {
       );
       var customerNo = customer.customerNo ??
           (existing.isEmpty ? null : existing.first['customer_no'] as int?);
-      // Round 5 A10: a new customer gets the next local number when the
+      // A new customer gets the next local number when the
       // caller did not supply one.
       if (customerNo == null && existing.isEmpty) {
         final rows = await txn.rawQuery(
@@ -98,7 +98,7 @@ class SqfliteCreditRepository implements CreditRepository {
       );
     }
     await _db.transaction((txn) async {
-      // CR-04: removing a customer is an owner action. A cashier who could
+      // Removing a customer is an owner action. A cashier who could
       // delete would hide the debtor whose money the owner is chasing.
       final actors = await txn.query(
         'users',

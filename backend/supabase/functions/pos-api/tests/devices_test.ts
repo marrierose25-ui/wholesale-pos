@@ -1,4 +1,4 @@
-// Device-management authorization tests (Request 2).
+// Device-management authorization tests.
 //
 // Proves the pos-api list_devices / deactivate_device actions are
 // owner-only, tenant-scoped, fingerprint-masked, and self-deactivation
@@ -374,7 +374,7 @@ Deno.test("deactivate_device: copied license is bearer proof, not hardware-bound
   // presenting FP_OTHER's license while targeting reg-self (FP_SELF)
   // deactivates the caller's own device — the check sees "device FP_OTHER
   // is acting", which is not the target. This pins the documented
-  // limitation for the Request 3 threat-model review; it is NOT a claim
+  // limitation; it is NOT a claim
   // that hardware-bound proof-of-possession exists.
   const res = await authed(db, "deactivate_device", {
     registration_id: "reg-self",
@@ -448,9 +448,9 @@ Deno.test("durable rate limit: login failures throttle across instances", async 
   assertEquals(res2.status, 429);
 });
 
-// --- SEC-01 (A): sticky revocation, owner reactivation ---------------------
+// --- Sticky revocation, owner reactivation ---------------------
 
-/// In-memory pos_reactivate_device mirroring migration 20270105.
+/// In-memory pos_reactivate_device mirroring the server schema.
 function reactivateRpc() {
   return {
     pos_reactivate_device: (p: any, d: any) => {

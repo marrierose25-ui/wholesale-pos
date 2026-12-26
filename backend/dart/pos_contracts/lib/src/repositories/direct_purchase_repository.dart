@@ -80,7 +80,7 @@ abstract class DirectPurchaseRepository {
   /// no purchase history. Used to pre-fill purchase prices.
   Future<int?> lastUnitCostPerSmallestUnitMm(String productId);
 
-  /// Round 4 G1: corrects a mis-entered purchase. Owner rules: an edit that
+  /// Corrects a mis-entered purchase. Owner rules: an edit that
   /// would make stock negative is BLOCKED; the whole edit commits in one
   /// transaction (stock deltas, average cost, replaced lines, revision row,
   /// workers' pay adjustment, outbox entry — all or nothing).
@@ -107,7 +107,7 @@ abstract class DirectPurchaseRepository {
   /// "Changes" tab of the purchase preview.
   Future<List<PurchaseRevision>> getPurchaseRevisions(String purchaseId);
 
-  /// Round 6 M13: what a void of this purchase would take back, and who
+  /// What a void of this purchase would take back, and who
   /// already took the goods when its store is short.
   Future<PurchaseVoidCheck> purchaseVoidCheck(String purchaseId);
 

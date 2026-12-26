@@ -99,7 +99,7 @@ BEGIN
     v_cust, 'py-owner', 'fp-proc2', 3600)->>'grant');
   INSERT INTO r4_grants VALUES (v_grant);
 
-  -- P1: supplier + order + lines upload and apply.
+  -- supplier + order + lines upload and apply.
   PERFORM pg_temp.stage_proc('supplier', 'sup-1', jsonb_build_object(
     'supplier', jsonb_build_object(
       'id', 'sup-1', 'name', 'Acme Mills', 'contact_person', null,
@@ -132,7 +132,7 @@ BEGIN
           WHERE customer_id = v_cust AND order_id = 'po-1') = 2,
     'both order lines landed';
 
-  -- P2: partial receipt 4000 of pol-1 applies: stock + projection + status.
+  -- partial receipt 4000 of pol-1 applies: stock + projection + status.
   PERFORM pg_temp.stage_proc('purchase_receipt', 'rcpt-1',
     pg_temp.receipt_payload('rcpt-1', 'po-1', 'py-a',
       jsonb_build_array(jsonb_build_object(
@@ -160,7 +160,7 @@ BEGIN
             AND kind = 'PURCHASE_RECEIPT') = 1,
     'deterministic movement exists';
 
-  -- P3: replay of the same receipt is a no-op (no double stock/projection).
+  -- replay of the same receipt is a no-op (no double stock/projection).
   PERFORM pg_temp.stage_proc('purchase_receipt', 'rcpt-1',
     pg_temp.receipt_payload('rcpt-1', 'po-1', 'py-a',
       jsonb_build_array(jsonb_build_object(
@@ -173,7 +173,7 @@ BEGIN
      AND product_id = 'py-prod';
   ASSERT v_onhand = 4000, 'receipt replay must not double-apply';
 
-  -- P4: same receipt id with DIFFERENT content is rejected.
+  -- same receipt id with DIFFERENT content is rejected.
   PERFORM pg_temp.stage_proc('purchase_receipt', 'rcpt-1',
     pg_temp.receipt_payload('rcpt-1', 'po-1', 'py-a',
       jsonb_build_array(jsonb_build_object(
@@ -189,7 +189,7 @@ BEGIN
     ASSERT v_count = 1, 'identity conflict must reject the row';
   END;
 
-  -- P5: over-receive beyond outstanding is rejected.
+  -- over-receive beyond outstanding is rejected.
   PERFORM pg_temp.stage_proc('purchase_receipt', 'rcpt-over',
     pg_temp.receipt_payload('rcpt-over', 'po-1', 'py-a',
       jsonb_build_array(jsonb_build_object(
@@ -205,7 +205,7 @@ BEGIN
    WHERE customer_id = v_cust AND id = 'rcpt-over';
   ASSERT v_count = 0, 'no orphan receipt row';
 
-  -- P6: second partial receipt on pol-2 + final on pol-1 -> FULLY_RECEIVED.
+  -- second partial receipt on pol-2 + final on pol-1 -> FULLY_RECEIVED.
   PERFORM pg_temp.stage_proc('purchase_receipt', 'rcpt-2',
     pg_temp.receipt_payload('rcpt-2', 'po-1', 'py-a',
       jsonb_build_array(
@@ -227,7 +227,7 @@ BEGIN
      AND product_id = 'py-prod2';
   ASSERT v_onhand = 5000, 'second product stocked via receipt';
 
-  -- P7: deferred receipt — order has not landed yet stays PENDING.
+  -- deferred receipt — order has not landed yet stays PENDING.
   PERFORM pg_temp.stage_proc('purchase_receipt', 'rcpt-defer',
     pg_temp.receipt_payload('rcpt-defer', 'po-missing', 'py-a',
       jsonb_build_array(jsonb_build_object(
@@ -240,7 +240,7 @@ BEGIN
      AND entity_id = 'rcpt-defer';
   ASSERT v_status = 'PENDING', 'missing order must defer, not reject';
 
-  -- P8: tenant isolation — other tenant cannot see or reference rows.
+  -- tenant isolation — other tenant cannot see or reference rows.
   SELECT count(*) INTO v_count FROM public.purchase_orders
    WHERE customer_id = v_other;
   ASSERT v_count = 0, 'other tenant sees nothing';
@@ -248,7 +248,7 @@ BEGIN
    WHERE customer_id = v_other;
   ASSERT v_count = 0, 'other tenant sees no receipts';
 
-  -- P9: pull feed exposes procurement rows for a second device.
+  -- pull feed exposes procurement rows for a second device.
   SELECT count(*) INTO v_count FROM public.suppliers
    WHERE customer_id = v_cust;
   ASSERT v_count = 1;

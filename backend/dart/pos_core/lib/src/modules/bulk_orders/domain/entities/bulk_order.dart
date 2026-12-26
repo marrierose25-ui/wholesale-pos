@@ -83,7 +83,7 @@ class BulkOrder {
   bool get isCancelled => status == 'CANCELLED';
 
   /// Created → Released → Loading → Finished. Cancelled wins over
-  /// every other step; Finished is derived from the take ledger (M8/M9).
+  /// every other step; Finished is derived from the take ledger.
   BulkOrderStep get step {
     if (isCancelled) return BulkOrderStep.cancelled;
     if (isReleased &&
@@ -95,7 +95,7 @@ class BulkOrder {
     return BulkOrderStep.created;
   }
 
-  /// Any live line whose rest was left for pickup (M9).
+  /// Any live line whose rest was left for pickup.
   bool get hasPickupLeft => lines.any((line) =>
       !line.isDeleted && BulkOrderMath.leftForPickup(line, takes) > 0);
 
@@ -391,7 +391,7 @@ class BulkOrderPayment {
       );
 }
 
-/// One customer on the owner's bulk-order list (I1), with the derived
+/// One customer on the owner's bulk-order list, with the derived
 /// figures the list screen shows: open orders and what the customer owes.
 class BulkCustomer {
   final PosCustomer customer;
@@ -405,7 +405,7 @@ class BulkCustomer {
   });
 }
 
-/// A city on the faktur list (Round 5 C3): like product categories, the
+/// A city on the faktur list: like product categories, the
 /// owner adds, renames and deletes them; each faktur customer belongs to one.
 class FakturCity {
   final String id;

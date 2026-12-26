@@ -4,7 +4,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../api/cloud_api_client.dart';
 
-/// Web/PWA [WorkersPayRepository] over the `pos-api` Edge Function (H1).
+/// Web/PWA [WorkersPayRepository] over the `pos-api` Edge Function.
 ///
 /// `get_workers_pay` reads the balance + ledger (plain scoped selects);
 /// `pay_workers` forwards to `pos_pay_workers`, which is owner-only inside

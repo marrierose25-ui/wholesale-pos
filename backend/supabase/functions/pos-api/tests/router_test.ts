@@ -335,7 +335,7 @@ Deno.test("feature gate allows cashier holding the tick", async () => {
   assertEquals(r.json.ok, true);
 });
 
-// F4 reporting (Task 2.1): the five profit reports are the ONE place where a
+// Reporting: the five profit reports are the ONE place where a
 // single tick is not enough — `reports` reaches the screen and `cost_profit`
 // unlocks cost, so a cashier holding only one of them must be refused.
 Deno.test("profit reports need reports AND cost_profit", async () => {
@@ -475,7 +475,7 @@ Deno.test("save_product validates and rejects duplicate names", async () => {
   assert(typeof ok.json.id === "string");
 });
 
-// MU-01: an update that omits pack_units_json keeps the stored units; a
+// An update that omits pack_units_json keeps the stored units; a
 // malformed value is refused; a valid array is stored canonically.
 Deno.test("update_product only touches pack units when sent", async () => {
   const stored = JSON.stringify([{ unit: "Piece", factor_milliunits: 12000 }]);
@@ -679,7 +679,7 @@ Deno.test("insert_sale validates items and payment method", async () => {
       payment_method: "cash",
       shift_id: "shift-1",
     },
-    // Round 6: only Home/Giveaway may have no price.
+    // Only Home/Giveaway may have no price.
     items: [{
       product_name: "Flour",
       quantity: 2,
@@ -698,7 +698,7 @@ Deno.test("insert_sale validates items and payment method", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Credit: CR-04 deleting a debtor
+// Credit: deleting a debtor
 // ---------------------------------------------------------------------------
 
 // pos_credit_customer_balances has no default handler: the shape mirrors the
@@ -739,7 +739,7 @@ function creditDb(
         pos_customer_id: "c1",
         outstanding_minor_units: outstanding,
       }],
-      // Round 5 C10: deleting also checks the customer's open fakturs.
+      // Deleting also checks the customer's open fakturs.
       pos_list_bulk_orders: () => ({ orders }),
     },
   );
@@ -831,7 +831,7 @@ Deno.test("an open faktur blocks deletion even when paid", async () => {
 });
 
 Deno.test("fixed customers cannot be renamed or removed", async () => {
-  // Round 5 B1: the walk-in customer is fixed, for the owner too.
+  // The walk-in customer is fixed, for the owner too.
   const db = creditDb(0);
   const removed = await ownerCall(db, "delete_credit_customer", {
     id: "walk-in",
@@ -998,8 +998,6 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "update_picklist_items",
   "get_customers",
   "add_customer",
-  "toggle_picklist_item",
-  "update_picklist_item",
   "delete_picklist_item",
   "delete_picklist",
   "list_stores",
@@ -1053,7 +1051,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "dashboard_summary",
   "revenue_trend",
   "report_summary",
-  // F4 reporting (Task 2.1): profit, per-day, per-item, inventory value and
+  // Reporting: profit, per-day, per-item, inventory value and
   // stock losses — the `cost_profit` reports.
   "report_profit_summary",
   "report_profit_by_day",
@@ -1064,7 +1062,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "list_devices",
   "deactivate_device",
   "reactivate_device",
-  // F1 collect later (Task 4.2/4.3): pickups board, record, owner cancel,
+  // Collect later: pickups board, record, owner cancel,
   // swap and per-line history.
   "list_waiting_pickups",
   "list_done_pickups",
@@ -1074,7 +1072,7 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "cancel_pickup_remainder",
   "swap_collect_later",
   "pickup_history",
-  // F2 bulk orders: entry/edit, worker take tick, owner money actions.
+  // Bulk orders: entry/edit, worker take tick, owner money actions.
   "list_bulk_orders",
   "get_bulk_order",
   "save_bulk_order",
@@ -1086,11 +1084,11 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "untake_bulk_order_line",
   "cancel_bulk_order_lines",
   "bulk_orders_report",
-  // Round 4 I1: bulk-order customer list and fixed prices.
+  // Bulk-order customer list and fixed prices.
   "list_bulk_customers",
   "save_bulk_customer",
   "remove_bulk_customer",
-  // Round 5: faktur cities, oldest-first payment, left for pickup, and the
+  // Faktur cities, oldest-first payment, left for pickup, and the
   // cancel credits behind the customer tiles.
   "list_faktur_cities",
   "save_faktur_city",
@@ -1098,17 +1096,17 @@ const EXPECTED_AUTHENTICATED_ACTIONS = [
   "move_bulk_customer",
   "faktur_pay",
   "bulk_order_leave_for_pickup",
-  // F3 shop profile
+  // Shop profile
   "get_shop_profile",
   "save_shop_profile",
-  // R3-B: sale edits, cash voids and register days.
+  // Sale edits, cash voids and register days.
   "edit_sale",
   "request_cash_void",
   "approve_cash_void",
   "reject_cash_void",
   "register_day",
   "register_days",
-  // Round 4 H1: the workers' pay ledger (pill + owner payout).
+  // The workers' pay ledger (pill + owner payout).
   "get_workers_pay",
   "pay_workers",
   // Registered monolith actions from earlier rounds that were missing from
@@ -1164,7 +1162,7 @@ Deno.test("every registered action is reachable (never 'Unknown action')", async
   }
 });
 
-// SEC-04: guessing the current password in change_password is charged to the
+// Guessing the current password in change_password is charged to the
 // same failure bucket as login, so it is throttled the same way.
 Deno.test("change_password wrong guesses share the login throttle", async () => {
   resetMockRateLimits();
@@ -1222,7 +1220,7 @@ Deno.test("get_sale answers whether a timed-out sale was recorded", async () => 
 });
 
 // ---------------------------------------------------------------------------
-// Voids of part-repaid credit sales (owner decision 2026-12-13, 20270109)
+// Voids of part-repaid credit sales (owner decision 2026-12-13)
 // ---------------------------------------------------------------------------
 
 function refundDb(refund: number) {

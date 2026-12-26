@@ -71,7 +71,7 @@ class AppDesign {
   static Color get chipText => _p.chipText;
   static Color get selectedFill => _p.selectedFill;
 
-  // ---- Round 3 tokens (shared UI kit look) -----------------------------
+  // ---- tokens (shared UI kit look) -----------------------------
   static Color get screenBg => _p.screenBg;
   static Color get cardBorder => _p.cardBorder;
   static Color get fieldBorder => _p.fieldBorder;
@@ -151,7 +151,7 @@ class AppDesign {
   static const double radiusPill = 999;
   static const double radiusButton = 100;
 
-  // Round 3 metrics.
+  // metrics.
   static const double cardRadius = 14;
   static const double fieldHeight = 46;
   static const double fieldRadius = 12;
@@ -159,7 +159,7 @@ class AppDesign {
   static const double pillRadius = 19;
   static const double roundIconButtonSize = 40;
 
-  /// Round 3 card elevation: `0 1 3 rgba(16,24,40,.06)`.
+  /// card elevation: `0 1 3 rgba(16,24,40,.06)`.
   static List<BoxShadow> get softCardShadow => [
     BoxShadow(
       color: const Color(0xFF101828).withValues(alpha: isDark ? 0.30 : 0.06),
@@ -220,7 +220,7 @@ class AppDesign {
   );
 
   // ---- Direction B typography -------------------------------------------
-  // Outfit for everything — body and data/money alike (owner decision D4:
+  // Outfit for everything — body and data/money alike (owner decision:
   // the previous families are removed entirely). The family ships as TTF assets
   // declared in pubspec.yaml, so it resolves offline on every platform
   // (Windows, Android, web) with no runtime fetch and no google_fonts

@@ -120,7 +120,6 @@ flutter:
   assets:
     - assets/sounds/warehouse_alert.wav
     - assets/print_fonts/
-    - integration_test/fixtures/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

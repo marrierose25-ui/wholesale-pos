@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/app_design.dart';
 import '../theme/ui_kit/busy_button.dart';
 
-/// Shows the shared result card (mockup 08).
+/// Shows the shared result card.
 ///
 /// ✓ — green circle with a self-drawing check, title and detail; closes
 /// itself after 1.6 s or on tap. ✗ — red circle with an X, the plain reason

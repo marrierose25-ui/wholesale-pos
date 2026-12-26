@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
-import 'package:pos_core/pos_core.dart';
-import 'package:uuid/uuid.dart';
 
 import 'core/auth/features.dart';
 import 'core/backend/app_backend.dart';
@@ -17,14 +15,13 @@ import 'core/theme/app_theme.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/dashboard/sales_by_day_screen.dart';
 import 'core/theme/data_kit/period.dart';
-import 'features/inventory/inventory_screen_new.dart' as inventory_ui;
+import 'features/inventory/inventory_screen.dart' as inventory_ui;
 import 'features/inventory/purchased_screen.dart' as purchased_ui;
 import 'features/salesman/salesman_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/customers/customers_screen.dart' as customers_screen;
 import 'features/register/register_screen.dart';
 import 'features/reports/reports_screen.dart';
-import 'features/sales/new_sale_screen.dart';
 import 'features/sales/sales_screen.dart';
 import 'features/warehouse/warehouse_screen.dart';
 import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
@@ -46,14 +43,6 @@ import 'core/printing/templates/day_report_print.dart';
 /// handing it a [NativeBackend]; the web entry (`main_web.dart`) hands it a
 /// [CloudBackend] directly (its activation code is captured by the seam's
 /// [AppBackend.buildActivationGate]).
-/// Dev-only sample-data seeder. When the app is launched with
-/// `--dart-define=SEED_SALES=<n>`, the signed-in shell creates `n` one-item
-/// sales through the normal [AppBackend.sales] save path (cloud `insert_sale`
-/// on web, SQLite on native) so the dashboard / register / history can be
-/// eyeballed with real rows. Default 0 => completely inert in normal builds.
-const int _devSeedSales = int.fromEnvironment('SEED_SALES', defaultValue: 0);
-bool _devSeedStarted = false;
-
 class PosRoot extends StatefulWidget {
   final AppBackend backend;
   final bool initialDarkMode;
@@ -272,13 +261,16 @@ class _AuthGateState extends State<AuthGate> {
 
 /// The signed-in navigation shell: an adaptive sidebar (wide) / drawer + pill
 /// (phone) hosting every screen. Screens take repositories from the seam, so
-/// this widget is identical for SQLite and cloud data.
+/// this widget is the same for SQLite and cloud data.
 class MainScaffold extends StatefulWidget {
   final AppBackend backend;
   final User currentUser;
   final VoidCallback onLogout;
   final bool isDarkMode;
   final VoidCallback onToggleTheme;
+
+  /// Called after every change made here. A till uses it to wake its sync.
+  final VoidCallback? onLocalChange;
 
   const MainScaffold({
     super.key,
@@ -287,14 +279,14 @@ class MainScaffold extends StatefulWidget {
     required this.onLogout,
     required this.isDarkMode,
     required this.onToggleTheme,
+    this.onLocalChange,
   });
 
   @override
-  State<MainScaffold> createState() => _MainScaffoldState();
+  State<MainScaffold> createState() => MainScaffoldState();
 }
 
-class _MainScaffoldState extends State<MainScaffold>
-    with SingleTickerProviderStateMixin {
+class MainScaffoldState extends State<MainScaffold> {
   int _selectedIndex = 0;
 
   /// Feature key at each nav position, rebuilt every frame from the account's
@@ -317,7 +309,7 @@ class _MainScaffoldState extends State<MainScaffold>
   final GlobalKey<WarehouseScreenState> _warehouseKey =
       GlobalKey<WarehouseScreenState>();
 
-  /// To give count reported by the Warehouse screen (Round 4 F1); shown as
+  /// To give count reported by the Warehouse screen; shown as
   /// the Warehouse nav entry's badge.
   int _warehouseBadge = 0;
 
@@ -334,149 +326,39 @@ class _MainScaffoldState extends State<MainScaffold>
       GlobalKey<purchased_ui.PurchasedScreenState>();
   final GlobalKey<SalesmanScreenState> _salesmanKey =
       GlobalKey<SalesmanScreenState>();
-  // Round 4 J3: untyped keys for the screens with private state classes.
+  // Untyped keys for the screens with private state classes.
   final GlobalKey _customersKey = GlobalKey();
   final GlobalKey _bulkOrdersKey = GlobalKey();
 
-  /// Drives the quick fade-in that plays whenever a tab becomes visible.
-  late final AnimationController _tabFadeController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 150),
-  );
-  final Curve _tabFadeCurve = Curves.easeOut;
-
-  @override
-  void dispose() {
-    _tabFadeController.dispose();
-    super.dispose();
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _maybeRunDevSeed();
-  }
-
-  void _maybeRunDevSeed() {
-    if (_devSeedSales <= 0 || _devSeedStarted) return;
-    _devSeedStarted = true;
-    unawaited(_runDevSeed(_devSeedSales));
-  }
-
-  /// Creates [count] one-item sales via the backend's normal save path so the
-  /// redesigned screens can be tested with real data. Sales must come from
-  /// inventory now, so the seed sells real stocked products from the first
-  /// POS-enabled store. Best-effort: any failure (offline, unauthenticated,
-  /// no sellable stock) is logged and swallowed, never crash the shell.
-  Future<void> _runDevSeed(int count) async {
-    const uid = Uuid();
-    try {
-      final posInventory = widget.backend.posInventory;
-      if (posInventory == null) {
-        AppLogger.warn('[dev-seed] skipped: no POS inventory repository');
-        return;
-      }
-      final stores = await posInventory.getSellableStores();
-      if (stores.isEmpty) {
-        AppLogger.warn('[dev-seed] skipped: no POS-enabled store');
-        return;
-      }
-      final store = stores.first;
-      final matches = await posInventory.searchProducts(
-        storeId: store.id,
-        query: '',
-        limit: 50,
-      );
-      final sellable = matches.where((m) => m.onHandMilliunits > 0).toList();
-      if (sellable.isEmpty) {
-        AppLogger.warn('[dev-seed] skipped: no stocked products');
-        return;
-      }
-      final shift = await widget.backend.shifts.ensureActiveShift(
-        widget.currentUser.id,
-        userId: widget.currentUser.id,
-      );
-      var done = 0;
-      // Remaining stock per product across the seed run — matches are a
-      // snapshot, so each posted sale decrements the local tally to keep
-      // later lines inside what the store actually holds.
-      final remaining = {
-        for (final m in sellable) m.product.id: m.onHandMilliunits,
-      };
-      for (var i = 0; i < count; i++) {
-        final match = sellable[i % sellable.length];
-        final product = match.product;
-        // Never seed more than the store holds: cap each line at the
-        // remaining on-hand so the conditional deduction cannot fail.
-        final available = remaining[product.id] ?? 0;
-        if (available < 1000) continue;
-        final qtyMilli = ((1 + (i % 4)) * 1000).clamp(1000, available);
-        remaining[product.id] = available - qtyMilli;
-        // Demo lines bill in the smallest stock unit: the quantity stays
-        // 1:1 with stored milliunits and the catalogue price (quoted per
-        // the biggest unit) is scaled down to match.
-        final factor0 = product.unitFactorMilliunitsAt(0);
-        final unitPrice =
-            (product.sellingPriceMinorUnits * 1000 + factor0 ~/ 2) ~/ factor0;
-        final lineTotal =
-            MoneyUtils.tryLineTotalMinorUnits(unitPrice, qtyMilli) ?? 0;
-        if (lineTotal <= 0) continue;
-        final saleId = uid.v4();
-        final receipt = await widget.backend.sales.nextReceiptNumber(
-          userId: widget.currentUser.id,
-        );
-        final item = SaleItem(
-          id: uid.v4(),
-          saleId: saleId,
-          productId: product.id,
-          stockStoreId: store.id,
-          productNameSnapshot: product.name,
-          unitPriceSnapshotMinorUnits: unitPrice,
-          quantityText:
-              '${MoneyUtils.milliunitsToString(qtyMilli)} ${product.stockUnit}',
-          billingQuantityMilliunits: qtyMilli,
-          lineDiscountMinorUnits: 0,
-          lineTotalMinorUnits: lineTotal,
-        );
-        final sale = Sale(
-          id: saleId,
-          receiptNumber: receipt,
-          cashierId: widget.currentUser.id,
-          deviceId: widget.backend.deviceId,
-          shiftId: shift.id,
-          paymentMethod: i % 3 == 0 ? 'BANK' : 'CASH',
-          subtotalMinorUnits: lineTotal,
-          discountMinorUnits: 0,
-          totalMinorUnits: lineTotal,
-          amountPaidMinorUnits: lineTotal,
-          changeMinorUnits: 0,
-          createdAt: DateTime.now(),
-          items: [item],
-        );
-        await widget.backend.sales.saveSale(sale);
-        done++;
-      }
-      AppLogger.info('[dev-seed] created $done/$count sample sales');
-      if (mounted) _refreshDataScreens();
-    } catch (e) {
-      AppLogger.warn('[dev-seed] aborted: $e');
+  /// Reloads the screen in view, and the Warehouse count in the menu. The
+  /// others load when they are opened ([_selectTab]); in the browser every
+  /// load is a counted server call.
+  void refreshCurrent() {
+    _loadScreen(_selectedIndex);
+    if (_navFeatureKeys[_selectedIndex] != FeatureDef.warehouse) {
+      _warehouseKey.currentState?.refresh(silent: true);
     }
   }
 
-  /// After a change: the screen in view, and the Warehouse count in the menu.
-  /// The others load when they are opened ([_selectTab]); in the browser every
-  /// load is a counted server call.
-  void _refreshDataScreens() {
-    _loadScreen(_selectedIndex, silent: true);
-    _warehouseKey.currentState?.refresh(silent: true);
+  void _onDataChanged() {
+    widget.onLocalChange?.call();
+    refreshCurrent();
   }
 
-  /// Reloads the screen at a nav position, resolved through the current
-  /// feature-key mapping. Unknown / unmounted positions are ignored.
-  /// Round 4 J3: ask the selected tab's state to reload its own data.
-  void _refreshTab(int index) {
+  /// Asks the screen at a nav position to reload its own data. A position the
+  /// account can not see is ignored.
+  void _loadScreen(int index) {
     if (index < 0 || index >= _navFeatureKeys.length) return;
-    final State? state = switch (_navFeatureKeys[index]) {
+    final key = _navFeatureKeys[index];
+    if (key == 'pos') {
+      _salesKey.currentState?.refresh();
+      return;
+    }
+    if (key == 'reports') {
+      _reportsKey.currentState?.loadReports(silent: true);
+      return;
+    }
+    final State? state = switch (key) {
       'dashboard' => _dashboardKey.currentState,
       'register' => _registerKey.currentState,
       'warehouse' => _warehouseKey.currentState,
@@ -488,27 +370,6 @@ class _MainScaffoldState extends State<MainScaffold>
       _ => null,
     };
     if (state is RefreshableTab) state.refreshTab();
-  }
-
-  void _loadScreen(int index, {bool silent = false}) {
-    if (index < 0 || index >= _navFeatureKeys.length) return;
-    _refreshTab(index);
-    switch (_navFeatureKeys[index]) {
-      case 'dashboard':
-        _dashboardKey.currentState?.loadDashboard(silent: silent);
-      case 'pos':
-        _salesKey.currentState?.refresh();
-      case 'register':
-        _registerKey.currentState?.loadData(silent: silent);
-      case 'warehouse':
-        _warehouseKey.currentState?.refresh(silent: silent);
-      case 'inventory':
-        _inventoryKey.currentState?.refresh(silent: silent);
-      case 'purchased':
-        _purchasedKey.currentState?.refresh(silent: silent);
-      case 'reports':
-        _reportsKey.currentState?.loadReports(silent: silent);
-    }
   }
 
   /// The Pickups screen's owner-only swap entry: opens the sale checkout in
@@ -538,7 +399,7 @@ class _MainScaffoldState extends State<MainScaffold>
       }
       final result = await Navigator.of(ctx).push<(String, String?)>(
         MaterialPageRoute<(String, String?)>(
-          builder: (_) => NewSaleScreen(
+          builder: (_) => SalesScreen(
             saleRepository: backend.sales,
             shiftRepository: backend.shifts,
             inventoryRepository: inventory,
@@ -556,7 +417,7 @@ class _MainScaffoldState extends State<MainScaffold>
           ),
         ),
       );
-      if (result != null) _refreshDataScreens();
+      if (result != null) _onDataChanged();
     };
   }
 
@@ -564,7 +425,7 @@ class _MainScaffoldState extends State<MainScaffold>
   /// screen's data so it is never stale when landed on.
   void _selectTab(int index) {
     setState(() => _selectedIndex = index);
-    _loadScreen(index, silent: true);
+    _loadScreen(index);
   }
 
   /// Android's system back used to close the app from any tab. Treat it as
@@ -589,9 +450,6 @@ class _MainScaffoldState extends State<MainScaffold>
     final backend = widget.backend;
     final user = widget.currentUser;
 
-    // Completing a sale refreshes every data screen; the POS tab itself
-    // resets its cart for the next customer (Round 3: no jump to Register).
-    void onSaleCompleted() => _refreshDataScreens();
 
     VoidCallback? openTab(String key) {
       if (!_navFeatureKeys.contains(key)) return null;
@@ -609,7 +467,7 @@ class _MainScaffoldState extends State<MainScaffold>
       creditRepository: backend.credit,
       deviceId: backend.deviceId,
       currentUser: user,
-      onSaleCompleted: onSaleCompleted,
+      onSaleCompleted: _onDataChanged,
       onOpenSalesHistory: user.can('history')
           ? () => Navigator.of(context).push(
               MaterialPageRoute<void>(
@@ -620,7 +478,7 @@ class _MainScaffoldState extends State<MainScaffold>
                   creditRepository: backend.credit,
                   inventoryRepository: backend.posInventory,
                   bulkOrders: backend.bulkOrders,
-                  onSaleVoided: _refreshDataScreens,
+                  onSaleVoided: _onDataChanged,
                   initialPeriod: DataPeriodPreset.today,
                 ),
               ),
@@ -630,7 +488,7 @@ class _MainScaffoldState extends State<MainScaffold>
     );
     final registerScreen = RegisterScreen(
       key: _registerKey,
-      onShiftUpdated: _refreshDataScreens,
+      onShiftUpdated: _onDataChanged,
       currentUser: user,
       shiftRepository: backend.shifts,
       saleRepository: backend.sales,
@@ -710,14 +568,14 @@ class _MainScaffoldState extends State<MainScaffold>
             posInventory: backend.posInventory,
             saleRepository: backend.sales,
             productRepository: backend.products,
-            onDataChanged: _refreshDataScreens,
+            onDataChanged: _onDataChanged,
           ),
         ),
       );
     }
     // Warehouse Picklists. Only rendered when the backend seam exposes a
     // repository. The tab is shown for the warehouse tick, the warehouse-fill
-    // tick OR bulk_orders_take (Round 4 F1), so workers who only load bulk
+    // tick OR bulk_orders_take, so workers who only load bulk
     // orders still see the To give list; picklists arrive automatically from
     // POS sales.
     final picklists = backend.picklists;
@@ -746,7 +604,7 @@ class _MainScaffoldState extends State<MainScaffold>
             sales: backend.sales,
             swapLauncher: _pickupSwapLauncher(backend, user),
             onToGiveCountChanged: _onWarehouseToGiveCount,
-            onDataChanged: _refreshDataScreens,
+            onDataChanged: _onDataChanged,
           ),
         ),
       );
@@ -772,6 +630,9 @@ class _MainScaffoldState extends State<MainScaffold>
             purchaseOrderRepository: backend.purchaseOrders,
             directPurchaseRepository: backend.directPurchases,
             reporting: backend.reporting,
+            // The page reloads itself after its own change.
+            onDataChanged: widget.onLocalChange,
+            onOpenPurchased: openTab('purchased'),
           ),
         ),
       );
@@ -790,7 +651,7 @@ class _MainScaffoldState extends State<MainScaffold>
             directPurchaseRepository: directPurchases,
             productRepository: backend.products,
             inventoryRepository: backend.inventory,
-            onDataChanged: _refreshDataScreens,
+            onDataChanged: _onDataChanged,
             embedded: true,
             currentUser: user,
           ),
@@ -805,7 +666,7 @@ class _MainScaffoldState extends State<MainScaffold>
           key: _salesmanKey,
           repository: salesman,
           currentUser: user,
-          onDataChanged: _refreshDataScreens,
+          onDataChanged: _onDataChanged,
         ),
       );
     }
@@ -824,7 +685,7 @@ class _MainScaffoldState extends State<MainScaffold>
             key: _customersKey,
             creditRepository: credit,
             currentUser: user,
-            onDataChanged: _refreshDataScreens,
+            onDataChanged: _onDataChanged,
           ),
         ),
       );
@@ -890,12 +751,12 @@ class _MainScaffoldState extends State<MainScaffold>
               context,
               backend: backend,
               user: user,
-              onDataChanged: _refreshDataScreens,
+              onDataChanged: _onDataChanged,
             ),
             selectedIndex: _selectedIndex,
             onSelect: _selectTab,
             username: user.username,
-            child: _backGuard(_tabSwitcher(screens)),
+            child: _backGuard(IndexedStack(index: _selectedIndex, children: screens)),
           );
         }
 
@@ -1033,27 +894,11 @@ class _MainScaffoldState extends State<MainScaffold>
                 ),
                 ),
               ),
-              Expanded(child: _backGuard(_tabSwitcher(screens))),
+              Expanded(child: _backGuard(IndexedStack(index: _selectedIndex, children: screens))),
             ],
           ),
         );
       },
-    );
-  }
-
-  /// Fades each tab in as it becomes visible. Deliberately NOT an
-  /// AnimatedSwitcher: that keeps the old and new subtree alive at once, and
-  /// both would mount the same GlobalKeys ("Multiple widgets used the same
-  /// GlobalKey"). A single IndexedStack + fade keeps every screen mounted
-  /// exactly once while still feeling smooth.
-  Widget _tabSwitcher(List<Widget> screens) {
-    return _TabFadeTransition(
-      controller: _tabFadeController,
-      curve: _tabFadeCurve,
-      child: KeyedSubtree(
-        key: ValueKey(_selectedIndex),
-        child: IndexedStack(index: _selectedIndex, children: screens),
-      ),
     );
   }
 
@@ -1082,7 +927,7 @@ class _NavItem {
   const _NavItem(this.index, this.icon, this.label, {this.badge = 0});
 }
 
-/// Round 3 shell sidebar item: selected item is a green pill with white text,
+/// shell sidebar item: selected item is a green pill with white text,
 /// hover grey, same icons.
 class _SidebarNavButton extends StatefulWidget {
   final IconData icon;
@@ -1188,7 +1033,7 @@ class _NavBadge extends StatelessWidget {
 }
 
 /// A feature-tab destination built per-account in [MainScaffold.build]: the
-/// feature key (for tab-refresh + register-landing resolution), its nav label /
+/// feature key (finds the screen to reload), its nav label /
 /// icon, and the already-constructed screen widget for the IndexedStack.
 class _ShellDestination {
   final String key;
@@ -1197,60 +1042,4 @@ class _ShellDestination {
   final Widget screen;
 
   const _ShellDestination(this.key, this.label, this.icon, this.screen);
-}
-
-/// Fades [child] in whenever its key changes (i.e. a different tab is shown),
-/// driven by a shared controller owned by the shell. Only ever mounts one
-/// subtree at a time, so screen GlobalKeys stay unique.
-class _TabFadeTransition extends StatefulWidget {
-  final AnimationController controller;
-  final Curve curve;
-  final Widget child;
-
-  const _TabFadeTransition({
-    required this.controller,
-    required this.curve,
-    required this.child,
-  });
-
-  @override
-  State<_TabFadeTransition> createState() => _TabFadeTransitionState();
-}
-
-class _TabFadeTransitionState extends State<_TabFadeTransition> {
-  late Object? _lastKey = widget.child.key;
-  late final CurvedAnimation _animation = CurvedAnimation(
-    parent: widget.controller,
-    curve: widget.curve,
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    widget.controller
-      ..value = 0
-      ..forward();
-  }
-
-  @override
-  void dispose() {
-    _animation.dispose();
-    super.dispose();
-  }
-
-  @override
-  void didUpdateWidget(_TabFadeTransition oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.child.key != _lastKey) {
-      _lastKey = widget.child.key;
-      widget.controller
-        ..value = 0
-        ..forward();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FadeTransition(opacity: _animation, child: widget.child);
-  }
 }

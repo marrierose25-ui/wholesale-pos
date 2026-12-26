@@ -31,7 +31,7 @@ void main() {
       'password_hash': 'x',
       'salt': 'x',
       'role': 'CASHIER',
-      'permissions': '["pickups"]', // Round 6: D5
+      'permissions': '["pickups"]',
       'created_at': now,
     });
     await db.insert('shifts', {
@@ -165,7 +165,7 @@ void main() {
       whereArgs: ['stock-1'],
     );
     expect(stock.single['on_hand_milliunits'], 1200);
-    // D-REFUND/D-LOAN: the refund lives on the CANCEL row itself — share ==
+    // The refund lives on the CANCEL row itself — share ==
     // refunded, no credit_repayments mirror row.
     final cancels = await db.query(
       'sale_pickups',
@@ -355,7 +355,7 @@ void main() {
     expect(await pickups.listWaiting(), isEmpty);
   });
 
-  test('a LOAN cancel is not limited by the customer balance (Round 6: D5)',
+  test('a LOAN cancel is not limited by the customer balance',
       () async {
     await sales.saveSale(Sale(
       id: 'sale-1',
@@ -407,7 +407,7 @@ void main() {
       'created_by': 'owner-1',
       'created_at': DateTime.now().toIso8601String(),
     });
-    // Round 6: D5 — the customer balance no longer blocks a LOAN refund.
+    // The customer balance no longer blocks a LOAN refund.
     final refund = await pickups.cancelRemainder(
       saleId: 'sale-1',
       cancelMilliunits: {'item-1': 500},
@@ -423,7 +423,7 @@ void main() {
     expect(stock.single['on_hand_milliunits'], 1500);
   });
 
-  test('a LOAN cancel above the sale loan headroom is refused (Round 6: D5)',
+  test('a LOAN cancel above the sale loan headroom is refused',
       () async {
     await saveMixedCollectLaterSale(); // 4000 loan headroom
     await expectLater(
@@ -530,7 +530,7 @@ void main() {
       status: 'OPEN',
       openedAt: DateTime.now(),
     ));
-    // D-SWAP: the drawer nets out — -30.00 refund + 45.00 replacement cash
+    // The drawer nets out — -30.00 refund + 45.00 replacement cash
     // = +15.00 versus before the swap, measured on expected cash.
     expect(
       (after['expected_cash'] as int) - (before['expected_cash'] as int),
@@ -805,7 +805,7 @@ void main() {
   });
 
   test('waiting order reports its stock store and warehouse flag', () async {
-    // Round 4 F3: the sale's stock store decides the detail's default
+    // The sale's stock store decides the detail's default
     // action. store-1 is a plain sellable store here, so the order starts
     // non-warehouse; flipping auto_picklist flips the flag.
     await saveCollectLaterSale();

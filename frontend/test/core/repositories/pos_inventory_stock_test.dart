@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pos_core/pos_core.dart';
@@ -28,7 +27,7 @@ void main() {
     tempDir = await Directory.systemTemp.createTemp('pos_stock_test_');
     PathProviderPlatform.instance = _FakePathProvider(tempDir.path);
     db = await LocalDatabase.openInMemory();
-    // Round 5 B1: a new database queues its Berari row; start empty.
+    // A new database queues its Berari row; start empty.
     await db.delete('sync_outbox');
     repository = SqfliteSaleRepository(db);
 
@@ -124,7 +123,7 @@ void main() {
     }
   });
 
-  test('Round 6: stock creation queues the Others category once', () async {
+  test('stock creation queues the Others category once', () async {
     final now = DateTime.now();
     final inventory = SqfliteInventoryRepository(db);
     for (final id in ['new-1', 'new-2']) {
@@ -600,68 +599,6 @@ void main() {
       expect(await db.query('stock_movements'), hasLength(1));
     },
   );
-
-  test('v27 upgrades add the movement ledger and cloud baseline without losing stock', () async {
-    final path = p.join(tempDir.path, 'v27.db');
-    var legacy = await LocalDatabase.openAt(path);
-    final now = DateTime.now().toIso8601String();
-    await legacy.insert('stores', {
-      'id': 'legacy-store',
-      'name': 'Legacy store',
-      'pos_direct_deduction': 1,
-      'created_at': now,
-      'updated_at': now,
-    });
-    await legacy.insert('products', {
-      'id': 'legacy-product',
-      'name': 'Legacy sugar',
-      'code': 'LEGACY-SUGAR',
-      'unit': 'kg',
-      'selling_price_minor_units': 1000,
-      'is_active': 1,
-      'created_at': now,
-      'updated_at': now,
-    });
-    await legacy.insert('store_inventory', {
-      'id': 'legacy-stock',
-      'store_id': 'legacy-store',
-      'product_id': 'legacy-product',
-      'on_hand_milliunits': 7000,
-      'reorder_milliunits': 1000,
-      'created_at': now,
-      'updated_at': now,
-    });
-    await legacy.execute('DROP TABLE stock_movements');
-    await legacy.execute(
-      'ALTER TABLE store_inventory DROP COLUMN movement_sync_seq',
-    );
-    await legacy.execute('PRAGMA user_version = 27');
-    await legacy.close();
-
-    legacy = await LocalDatabase.openAt(path);
-    try {
-      expect(await legacy.getVersion(), LocalDatabase.schemaVersion);
-      final stock = (await legacy.query(
-        'store_inventory',
-        where: 'id = ?',
-        whereArgs: ['legacy-stock'],
-      )).single;
-      expect(stock['on_hand_milliunits'], 7000);
-      expect(stock['movement_sync_seq'], 0);
-      expect(stock['cloud_on_hand_milliunits'], 7000);
-      expect(await legacy.query('stock_movements'), isEmpty);
-      expect(await legacy.query('inventory_stock_adjustments'), isEmpty);
-      final triggers = await legacy.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type = 'trigger'",
-      );
-      expect(
-        triggers.map((row) => row['name']),
-        contains('stock_movements_restore_requires_deduction'),
-      );
-    } finally {
-      await legacy.close();
-    }
-  });
 
   test(
     'durable movement identity blocks a second deduction for one line',

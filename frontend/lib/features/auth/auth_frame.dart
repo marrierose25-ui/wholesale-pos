@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 
-/// Round 3 auth frame (mockup 33): the shared layout of the sign-in and
+/// auth frame: the shared layout of the sign-in and
 /// activation screens. Wide (>= 900 px): a green brand panel on the left and
 /// the white form card centred on the right, max 400 px wide. Phone: a 140 px
 /// brand header on top with the card below.

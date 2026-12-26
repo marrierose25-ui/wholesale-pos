@@ -7,7 +7,9 @@ import 'package:pos_core/inventory.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../backup/drive_backup.dart';
 import '../sync/owner_action_reconciler.dart';
+import '../sync/sync_runtime.dart';
 import '../sync/native_inventory_conflict_repository.dart';
 import 'app_backend.dart';
 import '../../features/settings/settings_screen.dart';
@@ -57,7 +59,7 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
   /// remember-login flag AND the pending owner-action status in a SINGLE
   /// query. Two separate sqflite calls in initState serialize on the ffi
   /// isolate and the second routinely outlives a widget test's teardown,
-  /// leaking its timeout timer (Stage 4.1.4).
+  /// leaking its timeout timer.
   Future<
     ({
       String? remember,
@@ -150,9 +152,15 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
     );
   }
 
+  /// Shown in Settings; null in a build or test without sync or Drive backup.
+  final SyncRuntime? syncRuntime;
+  final DriveBackup? driveBackup;
+
   NativeBackend({
     required Database db,
     required this.deviceId,
+    this.syncRuntime,
+    this.driveBackup,
     ProductRepository? products,
     SaleRepository? sales,
     PickupRepository? pickups,
@@ -280,7 +288,8 @@ class NativeBackend extends AppBackend implements LocalDataOpsProvider {
       onLogout: onLogout,
       isDarkMode: isDarkMode,
       onToggleTheme: onToggleTheme,
-      syncRuntime: null,
+      syncRuntime: syncRuntime,
+      driveBackup: driveBackup,
     );
   }
 }

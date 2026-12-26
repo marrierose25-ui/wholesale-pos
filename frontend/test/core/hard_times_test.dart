@@ -10,7 +10,7 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:wholesale_pos_app/core/feedback/friendly_error.dart';
 
-import 'sync/round6_offline_week_test.dart' show playOfflineWeek;
+import 'sync/offline_week_test.dart' show playOfflineWeek;
 
 class _Paths extends PathProviderPlatform {
   _Paths(this.path);

@@ -1,6 +1,6 @@
 import 'package:pos_core/salesman.dart';
 
-/// Salesman (schema v54). Rights and rules are checked by the implementation:
+/// Salesman. Rights and rules are checked by the implementation:
 /// the 'salesman' tick reads the book and adds a sale, a warehouse user gives,
 /// everything else is the owner's.
 abstract interface class SalesmanRepository {

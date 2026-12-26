@@ -17,7 +17,7 @@ class SyncOutboxEntry {
   final DateTime? syncedAt;
 
   /// 'pending' while queued for push; 'quarantined' after the server
-  /// permanently refused it. Null on rows written before schema v24.
+  /// permanently refused it.
   final String? status;
 
   /// The server's refusal reason while quarantined.
@@ -102,34 +102,34 @@ abstract final class SyncEntities {
   static const String posCustomer = 'pos_customer';
   static const String creditRepayment = 'credit_repayment';
 
-  /// F1 append-only collect-later ledger. Never mutable: a correction is a
+  /// append-only collect-later ledger. Never mutable: a correction is a
   /// new PICKUP/CANCEL row, not an edit of the old one.
   static const String salePickup = 'sale_pickup';
 
-  /// Round 3: an immutable sale revision with its payment deltas and stock
+  /// An immutable sale revision with its payment deltas and stock
   /// operation payload. Never mutable — corrections are new revisions.
   static const String saleEdit = 'sale_edit';
 
-  /// Round 4 G1: an immutable purchase revision behind "Edit purchase".
+  /// An immutable purchase revision behind "Edit purchase".
   /// Never mutable — corrections are new revisions; the device-generated
   /// revision id is the idempotent-replay key.
   static const String purchaseEdit = 'purchase_edit';
 
-  /// Round 6 M13: a cashier's request to void a purchase. Immutable; the
+  /// A cashier's request to void a purchase. Immutable; the
   /// owner's decision goes through pos-api, never through the outbox.
   static const String purchaseVoidRequest = 'purchase_void_request';
 
-  /// Round 4 H1: the append-only workers' pay ledger. Earned = positive,
+  /// The append-only workers' pay ledger. Earned = positive,
   /// paid = negative; the balance is the SUM.
   static const String workersPayEntry = 'workers_pay_entry';
 
-  /// Round 4 I1: the owner's bulk-order customer list and their fixed
+  /// The owner's bulk-order customer list and their fixed
   /// per-product prices. Mutable master data, owner-only writes.
   static const String bulkCustomer = 'bulk_customer';
   static const String bulkCustomerPrice = 'bulk_customer_price';
   static const String fakturCity = 'faktur_city';
 
-  /// Salesman (v54). Items, bought prices and sales are edited in place;
+  /// Salesman. Items, bought prices and sales are edited in place;
   /// customers, payments and adjustments are written once.
   static const String salesmanItem = 'salesman_item';
   static const String salesmanItemCost = 'salesman_item_cost';
@@ -154,7 +154,7 @@ abstract final class SyncEntities {
     salesmanAdjustment,
   };
 
-  /// F2 bulk orders. The order itself is mutable (owner edits, check,
+  /// bulk orders. The order itself is mutable (owner edits, check,
   /// release, cancel re-stage newest-wins); takes and payments are
   /// append-only ledger rows like [salePickup].
   static const String bulkOrder = 'bulk_order';
@@ -162,7 +162,7 @@ abstract final class SyncEntities {
   static const String bulkOrderReserve = 'bulk_order_reserve';
   static const String bulkOrderPayment = 'bulk_order_payment';
 
-  /// F3 shop print header (schema v49). One mutable row, id `shop`.
+  /// Shop print header. One mutable row, id `shop`.
   static const String shopProfile = 'shop_profile';
 
   /// Master data: the newest payload wins, so a later edit of the same id must

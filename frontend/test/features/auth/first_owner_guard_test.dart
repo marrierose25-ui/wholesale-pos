@@ -5,7 +5,7 @@ import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:wholesale_pos_app/features/auth/login_screen.dart';
 
-/// WEB-02: a licensed till whose first download failed must not offer
+/// A licensed till whose first download failed must not offer
 /// "create the first owner" — it may belong to an existing shop.
 void main() {
   late Database db;

@@ -43,7 +43,7 @@ class Product {
   final String? imageData;
 
   /// Stable UUID assigned when the image is first saved to product_images.
-  /// Matches the composite PK (product_id, image_id) in the v34 schema.
+  /// Matches the composite PK (product_id, image_id).
   final String? imageId;
   final bool isActive;
   final DateTime createdAt;
@@ -213,7 +213,7 @@ class Product {
     // of it fit inside the unit above (factorMilliunits / 1000).
     var factor = 1000;
     for (var k = count - 1; k > clamped; k--) {
-      // MU-06: a tiny factor (0.0001) would round a level to 0 and make
+      // A tiny factor (0.0001) would round a level to 0 and make
       // every bigger unit worth nothing; clamp each level to at least 1.
       factor = (factor * packUnits[k - 1].factorMilliunits + 500) ~/ 1000;
       if (factor < 1) factor = 1;

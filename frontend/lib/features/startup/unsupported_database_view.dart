@@ -79,7 +79,9 @@ class UnsupportedDatabaseVersionView extends StatelessWidget {
                     '2. Do NOT uninstall the app, delete app data, or replace '
                     'database files manually — that is the only way to lose '
                     'this data.\n'
-                    '3. If you need help, send support the details below.',
+                    '3. If this device only had the trial (demo) app, ask '
+                    'support to remove its data.\n'
+                    '4. If you need help, send support the details below.',
                   ),
                   const SizedBox(height: 16),
                   FutureBuilder<String?>(

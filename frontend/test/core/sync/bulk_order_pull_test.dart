@@ -3,7 +3,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// Phase 5: the four bulk-order tables pull like every other ledger —
+/// The four bulk-order tables pull like every other ledger —
 /// orders/lines newest-wins, takes/payments insert-or-ignore, and a pulled
 /// take never moves local stock (the movement arrives via stock_movements).
 void main() {

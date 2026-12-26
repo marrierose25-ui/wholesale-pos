@@ -28,6 +28,7 @@ import 'warehouse_alerts.dart';
 import 'warehouse_history_screen.dart';
 import '../pickups/pickups_screen.dart' as pickups_ui;
 import '../sales/history/sale_edit_flows.dart';
+import '../sales/history/sale_edit_items_screen.dart';
 import '../sales/history/sale_history_source.dart';
 
 String _stepLabel(BulkOrder o) {
@@ -43,7 +44,7 @@ String _stepLabel(BulkOrder o) {
   return 'Released';
 }
 
-/// Warehouse (Round 4, F1): the To give list. Picklists and released bulk
+/// Warehouse: the To give list. Picklists and released bulk
 /// orders with untaken lines sit side by side as history-style cards —
 /// customer + phone, doc no, date, the first two "item · left qty" lines and
 /// a green "n items left" chip. Tap opens the detail; Give ticks quantity off
@@ -379,43 +380,70 @@ class WarehouseScreenState extends State<WarehouseScreen>
     }
   }
 
+  /// The live sale a list belongs to; null when it is not theirs to see.
+  Future<Sale?> _saleOf(Picklist list) async {
+    try {
+      // A list has the sale's own time; goods sent from ቀሪ እቃ come later, so
+      // look further back when the sale is not there.
+      for (final days in const [1, 60, 3650]) {
+        final found = await widget.sales?.getSales(
+          userId: widget.currentUser.id,
+          period: DateRange(
+            start: list.createdAt.subtract(Duration(days: days)),
+            end: list.createdAt.add(const Duration(days: 1)),
+          ),
+        );
+        final sale = found?.where((s) => s.id == list.saleId).firstOrNull;
+        if (sale != null) return sale.status == 'VOIDED' ? null : sale;
+      }
+    } catch (_) {
+      // Not theirs to see.
+    }
+    return null;
+  }
+
+  SaleScreensDeps get _saleDeps => SaleScreensDeps(
+    sales: widget.sales!,
+    currentUser: widget.currentUser,
+    pickups: widget.pickupRepository,
+    credit: widget.credit,
+    bulkOrders: widget.bulkOrders,
+    inventory: widget.posInventory,
+    onChanged: widget.onDataChanged,
+  );
+
   Future<bool?> _takeOffSale(
     BuildContext context,
     Picklist list, {
     required bool wholeList,
   }) async {
-    final repository = widget.sales;
-    if (repository == null) return null;
-    final Sale sale;
-    try {
-      // A list the sale made has the sale's own time.
-      final found = await repository.getSales(
-        userId: widget.currentUser.id,
-        period: DateRange(
-          start: list.createdAt.subtract(const Duration(days: 1)),
-          end: list.createdAt.add(const Duration(days: 1)),
-        ),
-      );
-      sale = found.firstWhere((s) => s.id == list.saleId);
-    } catch (_) {
-      // Not theirs to see: the repository then explains what to do.
-      return null;
-    }
-    if (sale.collectLater || sale.status == 'VOIDED' || !context.mounted) {
-      return null;
-    }
-    final deps = SaleScreensDeps(
-      sales: repository,
-      currentUser: widget.currentUser,
-      pickups: widget.pickupRepository,
-      credit: widget.credit,
-      bulkOrders: widget.bulkOrders,
-      inventory: widget.posInventory,
-      onChanged: widget.onDataChanged,
-    );
+    final sale = await _saleOf(list);
+    // Not theirs to see: the repository then explains what to do.
+    if (sale == null || sale.collectLater || !context.mounted) return null;
     return wholeList
-        ? showVoidSaleDialog(context, deps: deps, sale: sale)
-        : showReturnItemsDialog(context, deps: deps, sale: sale);
+        ? showVoidSaleDialog(context, deps: _saleDeps, sale: sale)
+        : showReturnItemsDialog(context, deps: _saleDeps, sale: sale);
+  }
+
+  Future<bool> _editSale(BuildContext context, Picklist list) async {
+    final sale = await _saleOf(list);
+    if (!context.mounted) return false;
+    final problem = switch (sale) {
+      null => 'You can not open this sale. Ask the owner.',
+      Sale(customerId: 'giveaway') => 'Goods given away can not be edited.',
+      Sale(hasPendingVoidRequest: true) => 'This sale waits for a void.',
+      _ => null,
+    };
+    if (problem != null) {
+      await showResult(context, ok: false, title: 'Not opened', detail: problem);
+      return false;
+    }
+    return await Navigator.of(context).push<bool>(
+          MaterialPageRoute<bool>(
+            builder: (_) => SaleEditItemsScreen(sale: sale!, deps: _saleDeps),
+          ),
+        ) ??
+        false;
   }
 
   Future<void> _openList(_FillList entry) async {
@@ -425,10 +453,19 @@ class WarehouseScreenState extends State<WarehouseScreen>
         builder: (_) => PicklistDetailScreen(
           repository: widget.repository,
           picklist: entry.picklist,
+          userId: widget.currentUser.id,
           canEdit: _canCreate || _isOwner,
           canTake: _canTake,
           onTakeOffSale: (context, {required wholeList}) =>
               _takeOffSale(context, entry.picklist, wholeList: wholeList),
+          onEditSale:
+              entry.picklist.saleId != null &&
+                  widget.sales != null &&
+                  widget.posInventory != null &&
+                  widget.currentUser.can('pos') &&
+                  widget.currentUser.can('history')
+              ? (context) => _editSale(context, entry.picklist)
+              : null,
         ),
       ),
     );
@@ -1009,7 +1046,7 @@ class _WarehouseGiveCard extends StatelessWidget {
   }
 }
 
-/// Detail of a released bulk order on the To give list (Round 4, F1): header
+/// Detail of a released bulk order on the To give list: header
 /// card (customer, order no, store, date), then Item | Ordered | Given | Left
 /// | [Give]. Give opens the quantity sheet starting at 0 and moves stock
 /// through [BulkOrderRepository.take]. The ⋮ has Give all and Print list;

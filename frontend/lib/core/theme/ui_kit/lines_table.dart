@@ -19,7 +19,7 @@ class LinesTableColumn {
   });
 }
 
-/// The editor items table every Round 3 editor shares (POS cart look):
+/// The editor items table every editor shares (POS cart look):
 /// tinted header row, numbered rows separated by hairlines, and an optional
 /// last row (usually the item search). Below [phoneBreakpoint] each row is
 /// rendered by [phoneRow] instead, stacked. Without a [phoneRow] the table

@@ -6,7 +6,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:wholesale_pos_app/core/sync/actor_grant_store.dart';
 
-/// Request 3 P0 regression: a queued row must never borrow another user's
+/// regression: a queued row must never borrow another user's
 /// grant. A creates a sale offline; B signs in later; only B holds a grant.
 /// The sale's primary actor must resolve to NOTHING (deferred server-side),
 /// never to B.

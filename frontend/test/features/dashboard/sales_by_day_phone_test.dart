@@ -115,18 +115,18 @@ void main() {
         await tester.pump(const Duration(milliseconds: 40));
       }
 
-      // Round 3: one shared history screen — day headers group the cards,
+      // One shared history screen — day headers group the cards,
       // and the summary line counts only completed sales (the voided one is
       // listed but adds no money).
       expect(
-        find.textContaining('${today.day} Dec'), // Round 5: G0
+        find.textContaining('${today.day} Dec'),
         findsOneWidget,
       );
       expect(
         find.textContaining('${yesterday.day} Dec'),
         findsOneWidget,
       );
-      // Round 5: G0
+
       // Phone redesign (Dec 2026): the amount stands alone on the right.
       expect(find.textContaining('2 sales'), findsOneWidget);
       expect(find.text('100'), findsWidgets);

@@ -1,4 +1,4 @@
--- reporting_pnl (20270115000000) proof on the cold-replayed schema.
+-- reporting_pnl proof on the cold-replayed schema.
 --
 -- The same hand-computed fixture runs in
 -- frontend/test/core/repositories/reporting_pnl_test.dart against the SQLite
@@ -65,9 +65,9 @@ BEGIN
     ('p3', v_cust, 'Salt', 'RP3', 'Piece', NULL, 9000, 0, NULL,
      1, now(), now());
 
-  -- S1: day 1, cashier sale with a 1001 header discount over lines 120000 and
+  -- day 1, cashier sale with a 1001 header discount over lines 120000 and
   -- 35000. S2: day 2, no discount, one costed line and one missing-cost line.
-  -- S3: voided on day 2 (excluded entirely). S4: before profit tracking.
+  -- voided on day 2 (excluded entirely). S4: before profit tracking.
   INSERT INTO public.sales
     (id, customer_id, receipt_number, cashier_id, device_id, shift_id,
      payment_method, subtotal_minor_units, discount_minor_units,
@@ -111,7 +111,7 @@ BEGIN
      1000, 1000, 0, 7000, 2500000);
 
   -- Stock loss sources: a real adjustment and a real stocktake, plus a
-  -- transfer (never a loss) and a sourced adjustment (Phase 4 provenance).
+  -- transfer (never a loss) and a sourced adjustment (provenance).
   INSERT INTO public.stock_operations
     (id, customer_id, kind, status, store_id, to_store_id, created_by,
      created_at, posted_at, source_kind, source_id)
@@ -347,7 +347,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 
-  -- SEC-04: every pos_report_* function takes the tenant as an argument and
+  -- Every pos_report_* function takes the tenant as an argument and
   -- is SECURITY DEFINER, so a client-held key must not reach it. EXECUTE is
   -- revoked from PUBLIC, anon AND authenticated; only service_role (what
   -- pos-api uses after it verifies the JWT) may call them.
@@ -359,10 +359,10 @@ BEGIN
     'EXECUTE'), 'authenticated must not execute the profit summary';
   ASSERT NOT has_function_privilege(
     'authenticated', 'public.pos_report_profit_by_day(uuid, text, timestamptz, timestamptz, text)',
-    'EXECUTE'), 'authenticated must not execute profit by day'; -- Round 4: A10
+    'EXECUTE'), 'authenticated must not execute profit by day';
   ASSERT NOT has_function_privilege(
     'authenticated', 'public.pos_report_item_profit(uuid, text, timestamptz, timestamptz, integer, text, text)',
-    'EXECUTE'), 'authenticated must not execute item profit'; -- Round 4: A10
+    'EXECUTE'), 'authenticated must not execute item profit';
   ASSERT NOT has_function_privilege(
     'authenticated', 'public.pos_report_inventory_value(uuid, text, text)',
     'EXECUTE'), 'authenticated must not execute inventory value';
@@ -381,7 +381,7 @@ BEGIN
     'EXECUTE'), 'authenticated must not execute the cost helper';
   ASSERT NOT has_function_privilege(
     'anon', 'public.pos_report_item_profit(uuid, text, timestamptz, timestamptz, integer, text, text)',
-    'EXECUTE'), 'anon must not execute item profit'; -- Round 4: A10
+    'EXECUTE'), 'anon must not execute item profit';
 
   -- service_role, which pos-api uses after verifying the JWT, still may.
   ASSERT has_function_privilege(

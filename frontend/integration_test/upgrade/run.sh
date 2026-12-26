@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# The client's old version is updated on a real Android system, and the app is
+# An installed app is updated on a real Android system, and the app is
 # killed in the middle of selling. Nothing may be lost. See phone_shop.dart.
 #   build.sh makes the four apps in $APKS first; a device must be connected.
 set -euo pipefail
-APKS=${APKS:?folder with old.apk check.apk sell.apk real.apk}
+APKS=${APKS:?folder with fill.apk check.apk sell.apk real.apk}
 APP=com.umer.wholesale_pos_app
 
 start() {
@@ -32,8 +32,8 @@ alive() {
 }
 
 adb uninstall $APP >/dev/null 2>&1 || true
-echo '== the old version makes a shop'
-adb install "$APKS/old.apk"
+echo '== a shop is made'
+adb install "$APKS/fill.apk"
 # Android may start a new program twice right after it was put on.
 for _ in 1 2 3; do
   start
@@ -43,7 +43,7 @@ done
 adb logcat -d -s flutter | grep -q 'SHOP FILLED'
 alive 10
 
-echo '== the new version over it'
+echo '== an update over it'
 adb install -r "$APKS/check.apk"
 start; heard KEPT; alive 15
 adb exec-out screencap -p > "$APKS/updated.png"

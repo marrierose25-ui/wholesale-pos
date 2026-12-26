@@ -47,7 +47,7 @@ const List<String> _monthShort = [
   'Dec',
 ];
 
-/// History entry card (mockup 01): tinted header with the party initial,
+/// History entry card: tinted header with the party initial,
 /// name, sub line, doc number and time; up to two item lines; chips and the
 /// total in the footer. Voided entries show a grey struck total and a red
 /// void note.

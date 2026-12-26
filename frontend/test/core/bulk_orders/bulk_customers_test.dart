@@ -1,0 +1,217 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pos_contracts/pos_contracts.dart';
+import 'package:pos_core/pos_core.dart';
+import 'package:pos_local_engine/pos_local_engine.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+/// Bulk-order customer list, forced prices, Paid step,
+/// repayment clearing the order, and the workers' pay BULK_LOAD entry.
+void main() {
+  late Database db;
+  late BulkOrderRepository bulk;
+  late String cityId;
+
+  setUp(() async {
+    db = await LocalDatabase.openInMemory();
+    bulk = SqfliteBulkOrderRepository(db);
+    final now = DateTime.now().toIso8601String();
+    Future<void> user(String id, String role,
+        {List<String> permissions = const []}) =>
+        db.insert('users', {
+          'id': id,
+          'username': id,
+          'password_hash': 'x',
+          'salt': 'x',
+          'role': role,
+          'permissions': jsonEncode(permissions),
+          'created_at': now,
+        });
+    await user('owner-1', 'OWNER');
+    await user('cashier-1', 'CASHIER', permissions: ['bulk_orders']);
+    await db.insert('devices', {'id': 'd-1', 'name': 'PC', 'platform': 'Windows'});
+    await db.insert('shifts', {
+      'id': 'shift-1',
+      'cashier_id': 'owner-1',
+      'opening_cash_minor_units': 0,
+      'status': 'OPEN',
+      'opened_at': now,
+    });
+    await db.insert('stores', {
+      'id': 'store-1',
+      'name': 'Store',
+      'pos_direct_deduction': 1,
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('products', {
+      'id': 'prod-1',
+      'name': 'Flour',
+      'code': 'FL',
+      'unit': 'carton',
+      'selling_price_minor_units': 10000,
+      'bought_price_minor_units': 5000,
+      'workers_price_minor_units': 500,
+      'avg_cost_mm': 4000,
+      'is_active': 1,
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('products', {
+      'id': 'prod-2',
+      'name': 'Sugar',
+      'code': 'SG',
+      'unit': 'carton',
+      'selling_price_minor_units': 8000,
+      'bought_price_minor_units': 4000,
+      'workers_price_minor_units': 300,
+      'avg_cost_mm': 3000,
+      'is_active': 1,
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('pos_customers', {
+      'id': 'c-1',
+      'name': 'Almaz',
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('pos_customers', {
+      'id': 'c-2',
+      'name': 'Not Listed',
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('store_inventory', {
+      'id': 'stock-1',
+      'store_id': 'store-1',
+      'product_id': 'prod-1',
+      'on_hand_milliunits': 100000,
+      'reorder_milliunits': 0,
+      'created_at': now,
+      'updated_at': now,
+    });
+    await db.insert('store_inventory', {
+      'id': 'stock-2',
+      'store_id': 'store-1',
+      'product_id': 'prod-2',
+      'on_hand_milliunits': 100000,
+      'reorder_milliunits': 0,
+      'created_at': now,
+      'updated_at': now,
+    });
+    cityId = (await bulk.saveCity(
+      name: 'Jigjiga',
+      userId: 'owner-1',
+    )).id;
+    await bulk.addBulkCustomer('c-1', cityId: cityId, userId: 'owner-1');
+  });
+
+  tearDown(() async => db.close());
+
+  test('removing and adding a customer reuses the id and queues one row', () async {
+    // The earlier add and removal have been delivered before the new add.
+    await db.update('sync_outbox', {'status': 'synced'},
+        where: 'entity_type = ?', whereArgs: ['bulk_customer']);
+    await bulk.removeBulkCustomer('c-1', userId: 'owner-1');
+    await db.update('sync_outbox', {'status': 'synced'},
+        where: 'entity_type = ?', whereArgs: ['bulk_customer']);
+    await bulk.addBulkCustomer('c-1', cityId: cityId, userId: 'owner-1');
+    final rows = await db.query('bulk_customers', where: 'deleted_at IS NULL');
+    expect(rows.single['id'], 'bc:c-1');
+    final queued = await db.query('sync_outbox',
+        where: "entity_type = ? AND status = 'pending'", whereArgs: ['bulk_customer']);
+    expect(queued, hasLength(1));
+  });
+
+  BulkOrder order({
+    String id = 'bo-1',
+    String customerId = 'c-1',
+    int price = 12000,
+    String lineId = 'line-1',
+    String productId = 'prod-1',
+  }) {
+    final now = DateTime.now();
+    return BulkOrder(
+      id: id,
+      customerId: customerId,
+      storeId: 'store-1',
+      createdBy: 'cashier-1',
+      createdAt: now,
+      updatedAt: now,
+      lines: [
+        BulkOrderLine(
+          id: lineId,
+          orderId: id,
+          lineNo: 1,
+          productId: productId,
+          productNameSnapshot:
+              productId == 'prod-1' ? 'Flour' : 'Sugar',
+          quantityMilliunits: 2000,
+          listPriceMinorUnits: price,
+          unitPriceMinorUnits: price,
+          workersPriceMinorUnits: 500,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      ],
+    );
+  }
+
+  test('create uses product selling price', () async {
+    await bulk.save(order: order(price: 12000), userId: 'cashier-1');
+    expect((await bulk.get('bo-1')).lines.single.unitPriceMinorUnits, 10000);
+  });
+
+  test('customer not on the bulk-order list is refused', () async {
+    await expectLater(
+      bulk.save(
+        order: order(customerId: 'c-2'),
+        userId: 'cashier-1',
+      ),
+      throwsA(isA<Exception>()),
+    );
+  });
+
+  test('creation checks the faktur; release before payment is allowed',
+      () async {
+    await bulk.save(order: order(), userId: 'cashier-1');
+    // Release no longer needs the Paid step.
+    await bulk.release('bo-1', userId: 'owner-1');
+    final paid = await bulk.get('bo-1');
+    expect(paid.checkedAt, isNotNull);
+    expect(paid.lines.single.unitCostMm, 4000);
+  });
+
+  test('faktur payment clears the order remaining; take writes BULK_LOAD',
+      () async {
+    await bulk.save(order: order(price: 10000), userId: 'cashier-1');
+    final paid = await bulk.get('bo-1');
+    final owed = paid.balance; // items 20000 + workers 1000
+    expect(owed, 21000);
+
+    // Faktur debt is settled through Faktur, not through
+    // Customers credit repayments.
+    await bulk.payFaktur(orderId: 'bo-1',
+      cashMinor: owed,
+      bankMinor: 0,
+      userId: 'owner-1',
+      full: false,
+    );
+    expect((await bulk.get('bo-1')).balance, 0);
+    await bulk.release('bo-1', userId: 'owner-1');
+    await bulk.take(
+      lineId: 'line-1',
+      quantityMilliunits: 1000,
+      userId: 'owner-1',
+    );
+    final entries = await db.query(
+      'workers_pay_entries',
+      where: "kind = 'BULK_LOAD'",
+    );
+    expect(entries, hasLength(1));
+    expect((entries.single['amount_minor_units'] as num).toInt() > 0, isTrue);
+  });
+}
+

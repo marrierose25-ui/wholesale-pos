@@ -11,8 +11,8 @@ import 'package:pos_core/inventory.dart';
 
 import 'package:wholesale_pos_app/core/theme/app_design.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
-import 'package:wholesale_pos_app/features/inventory/inventory_screen_new.dart';
-import 'package:wholesale_pos_app/features/inventory/product_wizard_v2.dart';
+import 'package:wholesale_pos_app/features/inventory/inventory_screen.dart';
+import 'package:wholesale_pos_app/features/inventory/product_wizard.dart';
 import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
 
 /// In-memory [InventoryRepository] for widget tests: same contract the
@@ -541,7 +541,7 @@ void main() {
     });
   });
 
-  group('ProductWizardV2', () {
+  group('ProductWizard', () {
     Future<void> openWizard(
       WidgetTester tester,
       FakeInventoryRepository repo,
@@ -784,7 +784,7 @@ void main() {
         final products = _RecordingProductRepository();
         await tester.pumpWidget(
           _wrap(
-            ProductWizardV2(
+            ProductWizard(
               repository: repo,
               stores: repo.stores,
               existingProduct: product,
@@ -868,7 +868,7 @@ void main() {
         );
         await tester.pumpWidget(
           _wrap(
-            ProductWizardV2(
+            ProductWizard(
               repository: repo,
               stores: repo.stores,
               existingProduct: product,

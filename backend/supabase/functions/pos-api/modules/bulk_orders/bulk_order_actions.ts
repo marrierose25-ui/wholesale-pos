@@ -1,9 +1,9 @@
 import type { Ctx } from "../../shared/types.ts";
 import { json, rpcFailure, str } from "../../shared/helpers.ts";
 
-// F2 bulk orders: every action is a thin RPC call. The money, quantity,
+// Bulk orders: every action is a thin RPC call. The money, quantity,
 // stock, allocation and refund math lives in the SECURITY DEFINER functions
-// in migration 20270118000000_bulk_orders.sql — one transaction per call,
+// in the server schema — one transaction per call,
 // with the owner and feature gates repeated inside the function. These
 // handlers only check the envelope shape and forward the verified tenant
 // and actor; they never compute a total or an allocation themselves.
@@ -49,7 +49,7 @@ async function pickupOrderIds(db: any, ctx: Ctx): Promise<Set<string>> {
   }
 }
 
-// take/untake arrive as (line_id, quantity). Round 5 C4 (M3): takes move no
+// take/untake arrive as (line_id, quantity). Takes move no
 // stock — stock left at create through the reserve operation — so pos-api
 // hands take_core a payload with no stock operation.
 async function postTake(
@@ -263,7 +263,7 @@ export async function cancelBulkOrderLines(db: any, ctx: Ctx, body: any) {
   return json({ ok: true });
 }
 
-// Round 5 C9 (M9): "Customer takes the rest later" writes one LATER take row
+// "Customer takes the rest later" writes one LATER take row
 // per chosen live line with its untaken quantity. take_core owns the released
 // and permission gates, inserts the row and writes no stock or workers' pay.
 export async function leaveBulkOrderForPickup(

@@ -3,7 +3,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// R3-B: a sale edited on another device reaches this one through the pulled
+/// A sale edited on another device reaches this one through the pulled
 /// sale_revisions feed. Device B's copy of the sale is rewritten from the
 /// revision's after_json — new lines, new payments, recomputed totals, the
 /// Edited stamp — while the stock difference is NOT posted again here (it

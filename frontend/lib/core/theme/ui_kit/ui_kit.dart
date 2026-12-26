@@ -1,4 +1,4 @@
-/// Shared UI kit (Round 3): the one import every screen uses for the shared
+/// Shared UI kit: the one import every screen uses for the shared
 /// top bar, pills, menus, buttons and feedback-adjacent controls.
 library;
 

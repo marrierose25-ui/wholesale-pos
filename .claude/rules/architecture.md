@@ -12,7 +12,7 @@ summary — the document wins on conflict.
   (repositories, `AppBackend`, sync contracts, `LocalDataOps`, licensing
   contracts). Depends only on `pos_core` + `meta`.
 - `backend/dart/pos_local_engine` — SQLite/native persistence: `Sqflite*`
-  repositories, `LocalDatabase` (single `schemaVersion = 54`), outbox, backup/
+  repositories, `LocalDatabase` (single `schemaVersion`), outbox, backup/
   restore, licensing implementations.
 - `backend/dart/pos_cloud_engine` — cloud transport and cloud repositories
   (`SupabaseSyncBackend`, `SyncGatewayBackend`, `Cloud*Repository`). No
@@ -29,10 +29,5 @@ summary — the document wins on conflict.
 - `pos_contracts` must stay platform-independent — no Flutter widgets, no
   screen factories (those live on the frontend `AppBackend` seam).
 - `backend/supabase/migrations/` is the single source of truth for server
-  schema. The old `docs/*.sql` scripts were removed (2026-12-13).
+  schema.
 - No new compatibility shims; converge on the package structure.
-
-## Known accepted debt (do not "fix" silently)
-
-- Pre-v6 upgrade gap is fixed: every database from v2 upward upgrades to the
-  current schema (see `docs/DATABASE.md`).

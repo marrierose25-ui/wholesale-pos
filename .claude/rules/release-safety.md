@@ -22,8 +22,7 @@ Authoritative sources: `docs/DEVELOPMENT.md`, `.github/workflows/`,
 
 ## Git preservation
 
-The working tree holds large amounts of uncommitted migration work. Never
-run `git reset`, `git clean`, `git checkout`/`git restore` to discard
+The working tree may hold uncommitted work. Never run `git reset`, `git clean`, `git checkout`/`git restore` to discard
 changes, or mass deletions of untracked files. Stage and commit only when
 explicitly asked, in logical units.
 
@@ -31,5 +30,5 @@ explicitly asked, in logical units.
 
 - Live sync/licensing E2E (`sync_matrix_live_test`) requires dedicated
   `MATRIX_*` credentials — unverified against a live tenant.
-- Server migrations 20270101 onward are
-  unapplied anywhere live; they need a staging run before production.
+- `backend/supabase/migrations/20261226000000_schema.sql` is not applied anywhere
+  live. It is for a new, empty database; try it on staging before production.

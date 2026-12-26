@@ -58,7 +58,7 @@ abstract final class CollectLaterMath {
   static int _roundHalfUp(BigInt n, BigInt d) =>
       ((n * BigInt.two + d) ~/ (d * BigInt.two)).toInt();
 
-  /// D-REFUND: the cancelled quantity's share of each selected line's
+  /// The cancelled quantity's share of each selected line's
   /// revenue (line revenue after its header-discount share). The exact
   /// share of line i is `revenue_i * qty_i / ordered_i`; every fraction is
   /// put over the least common denominator and the total is split by

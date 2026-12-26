@@ -158,7 +158,7 @@ void main() {
         await tester.tap(find.text('Done'));
         await pumpFrames(tester, 10);
 
-        // Pick Walk-in customer (Round 4: no default).
+        // Pick Walk-in customer (no default).
         await tester.ensureVisible(
           find.byKey(const Key('customer_search_field')),
         );

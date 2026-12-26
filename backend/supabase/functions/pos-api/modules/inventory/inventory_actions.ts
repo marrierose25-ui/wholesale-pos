@@ -815,7 +815,7 @@ export async function createInventoryProduct(db: any, ctx: Ctx, body: any) {
       unit: str(p.unit),
       selling_price_minor_units: sell,
       discount_price_minor_units: p.discount_price_minor_units ?? null,
-      // F1: cost field — the RPC also enforces this; send 0 without the tick.
+      // Cost field — the RPC also enforces this; send 0 without the tick.
       bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
       pack_units_json: typeof p.pack_units_json === "string"
         ? p.pack_units_json
@@ -906,7 +906,7 @@ export async function createInventoryProductMulti(
       unit: str(p.unit),
       selling_price_minor_units: sell,
       discount_price_minor_units: p.discount_price_minor_units ?? null,
-      // F1: cost field — the RPC also enforces this; send 0 without the tick.
+      // Cost field — the RPC also enforces this; send 0 without the tick.
       bought_price_minor_units: ctx.canSeeCosts ? buy : 0,
       weight_text: str(p.weight_text) || undefined,
       description_text: str(p.description_text) || undefined,

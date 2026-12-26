@@ -132,9 +132,10 @@ A session for ten minutes that can only void and decide voids, for a device that
 
 Changing a password bumps the `token_version`. All existing JWTs for that user become invalid on next use (the server checks `tv` against the stored version). No explicit logout needed.
 
-### Throttle tracking
+### Too many tries
 
-Attempt counts reset after 1 minute of inactivity. Lockout duration is 5 minutes from the 10th failed attempt.
+10 tries a minute for one username of a shop; then 429 with
+`retry_after_seconds`. Counted in the database, so a restart does not reset it.
 
 ---
 
@@ -145,7 +146,7 @@ Attempt counts reset after 1 minute of inactivity. Lockout duration is 5 minutes
 | Owner | 12 characters |
 | All others | 8 characters |
 
-Passwords are hashed with PBKDF2-HMAC-SHA256 at 210,000 iterations with a per-user random 16-byte salt. Legacy hashes (pre-migration) are upgraded automatically on next login.
+Passwords are hashed with PBKDF2-HMAC-SHA256 at 210,000 iterations with a per-user random 16-byte salt. A hash with fewer iterations is made again at the next sign-in.
 
 ---
 
@@ -155,9 +156,5 @@ Ethiopian numbers are accepted in these forms and stored in canonical form:
 
 - `09XXXXXXXX` or `07XXXXXXXX`
 - `+2519XXXXXXXX` or `+2517XXXXXXXX` (converted to 09/07 prefix)
-
-Somali numbers:
-
-- `+252XXXXXXXX` stored as-is.
 
 Invalid formats return `"Invalid phone number format."` (400).

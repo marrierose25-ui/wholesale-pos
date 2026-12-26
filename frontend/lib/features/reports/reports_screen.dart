@@ -21,7 +21,7 @@ import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 
-/// Reports (Round 3, mockup 07): pill tabs over the reporting contract —
+/// Reports: pill tabs over the reporting contract —
 /// Sales, Purchases, Inventory, Profit & Loss (cost_profit only), Credit,
 /// Expenses, Bulk orders and Pickups. Every tab shows a row of KPI tiles
 /// against the same-length previous period, a by-day chart next to a ranked
@@ -37,13 +37,13 @@ class ReportsScreen extends StatefulWidget {
   final CreditRepository? credit;
   final ProductRepository? products;
 
-  /// Phase 5: bulk-orders report tab; visible when the backend exposes it.
+  /// Bulk-orders report tab; visible when the backend exposes it.
   final BulkOrderRepository? bulkOrders;
 
   /// Register shifts for the monthly report and the Expenses tab.
   final ShiftRepository? shiftRepository;
 
-  /// R3: the Pickups tab; visible when the backend exposes it.
+  /// The Pickups tab; visible when the backend exposes it.
   final PickupRepository? pickups;
 
   const ReportsScreen({

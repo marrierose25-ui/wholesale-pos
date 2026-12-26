@@ -38,7 +38,7 @@ class CloudSaleRepository implements SaleRepository {
         'sale': sale.toMap(),
         'items': sale.items.map((item) => item.toMap()).toList(),
         'payments': sale.payments.map((p) => p.toMap()).toList(),
-        // F1: initial take-now quantities ride with create_sale so the sale,
+        // Initial take-now quantities ride with create_sale so the sale,
         // stock deduction and pickup ledger commit in one server transaction.
         'initial_pickups': sale.collectLater
             ? [
@@ -141,7 +141,7 @@ class CloudSaleRepository implements SaleRepository {
     return json['receipt_number'] as String;
   }
 
-  /// R3: needs the pos-api `get_sale_revisions` action (tenant-scoped read
+  /// Needs the pos-api `get_sale_revisions` action (tenant-scoped read
   /// of `sale_revisions` joined to `users.username AS edited_by_name`).
   @override
   Future<List<SaleRevision>> getSaleRevisions(
@@ -173,7 +173,7 @@ class CloudSaleRepository implements SaleRepository {
     );
   }
 
-  /// Maps pos-api's 409 REFUND_REQUIRED (migration 20270109) onto the
+  /// Maps pos-api's 409 REFUND_REQUIRED onto the
   /// contract's [VoidRefundRequiredException] so the UI asks the owner the
   /// same way on the web as on a till.
   static Future<void> _refundAware(Future<Object?> Function() send) async {
@@ -338,7 +338,7 @@ class CloudSaleRepository implements SaleRepository {
       deviceId: (row['device_id'] as String?) ?? '',
       shiftId: (row['shift_id'] as String?) ?? '',
       customerName: row['customer_name'] as String?,
-      // CR-02: `customer_id` on the server row is the TENANT id. The debtor of
+      // `customer_id` on the server row is the TENANT id. The debtor of
       // a loan sale is `credit_customer_id`.
       customerId: row['credit_customer_id'] as String?,
       paymentMethod: row['payment_method'] as String? ?? 'CASH',

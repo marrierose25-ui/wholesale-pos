@@ -67,7 +67,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (widget.backend is NativeBackend) {
       // ONE sqflite round-trip for both values — two initState queries
       // serialize on the ffi isolate and the second leaks a pending timer
-      // during widget-test teardown (Stage 4.1.4).
+      // during widget-test teardown.
       _loadBootstrap();
     } else {
       _loadRememberPreference();
@@ -87,7 +87,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
-  /// Stage 4.1.4: persistent owner recovery entry point. Loads the durable
+  /// Persistent owner recovery entry point. Loads the durable
   /// pending-transition count (and corruption state) so the owner can retry
   /// authorization any time — after restart, deferral, or a missing cloud
   /// target that has since synced.
@@ -395,7 +395,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  /// Operator surface for quarantined sync records (Request 3): the cloud
+  /// Operator surface for quarantined sync records: the cloud
   /// permanently refused these rows, so they are kept — payload, identity,
   /// error and timestamps intact — until the operator retries or discards
   /// each one deliberately. Nothing here ever deletes automatically.
@@ -688,7 +688,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               // A build without cloud can never send them: no row there.
               if (const bool.hasEnvironment('WHOLESALE_POS_API_URL') ||
                   _pendingStoreCorrupt) ...[
-              // Stage 4.1.4: persistent owner recovery for voids
+              // Persistent owner recovery for voids
               // recorded offline. Owner-gated by the enclosing
               // `_isOwner` block; the server re-verifies anyway.
               ListTile(

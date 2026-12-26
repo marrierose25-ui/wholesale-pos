@@ -8,7 +8,7 @@ import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_order_editor_screen.dart';
 import 'package:wholesale_pos_app/features/bulk_orders/bulk_orders_screen.dart';
 
-/// Phase 5 bulk orders UI: owner bar only for the owner, the ✓ tick stays
+/// Bulk orders UI: owner bar only for the owner, the ✓ tick stays
 /// locked until the order is released, and a taker gets the qty sheet.
 class _FakeBulk implements BulkOrderRepository {
   List<BulkOrder> orders = [];
@@ -204,7 +204,7 @@ Future<void> _pump(WidgetTester tester, Widget home) async {
 }
 
 void main() {
-  testWidgets('D1 city cards show owner city action only for the owner', (
+  testWidgets('city cards show owner city action only for the owner', (
     tester,
   ) async {
     final customer = BulkCustomer(
@@ -272,7 +272,7 @@ void main() {
     expect(find.text('Uncheck'), findsNothing);
   });
 
-  testWidgets('D6 Edit quantity is only offered before release', (
+  testWidgets('Edit quantity is only offered before release', (
     tester,
   ) async {
     final cashier = _user(
@@ -317,7 +317,7 @@ void main() {
     tester,
   ) async {
     // Stored 2,000 milliunits with 500 already cancelled: the editor shows
-    // only the live 1.5, but saving must not shrink the order line (G10).
+    // only the live 1.5, but saving must not shrink the order line.
     final repo = _FakeBulk()
       ..detail = _order(lines: [
         _line(qty: 2000, cancelled: 500),
@@ -343,7 +343,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 300));
-    // Editing a stored order is required before Save is enabled (G10).
+    // Editing a stored order is required before Save is enabled.
     final rowMenu = find.byWidgetPredicate((w) =>
       w is MoreMenu && w.items.any((item) => item.label == 'Edit quantity'));
     await tester.ensureVisible(rowMenu);

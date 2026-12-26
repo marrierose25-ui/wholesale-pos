@@ -6,7 +6,7 @@ import '../../core/feedback/feedback.dart';
 import '../../core/theme/app_design.dart';
 import '../../core/theme/ui_kit/ui_kit.dart';
 
-/// Round 6 M13: voiding a purchase, shared by Purchased and the Register.
+/// Voiding a purchase, shared by Purchased and the Register.
 
 /// Short reference shown on cards, previews and prints.
 String purchaseReference(DirectPurchase p) =>

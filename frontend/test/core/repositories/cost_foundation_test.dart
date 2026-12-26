@@ -2,10 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart'
-    show sqfliteFfiInit;
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:pos_contracts/pos_contracts.dart';
@@ -25,9 +22,9 @@ class _FakePathProvider extends PathProviderPlatform {
   Future<String?> getApplicationDocumentsPath() async => documentsPath;
 }
 
-/// Task 1.2 cost foundation: weighted-average cost maintenance across
+/// Cost foundation: weighted-average cost maintenance across
 /// every stock posting path, the sale cost snapshot, unit-chain rescale,
-/// the v44→v45 seed, backup round-trip and server-wins pull.
+/// backup round-trip and server-wins pull.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -508,159 +505,6 @@ void main() {
       expect(await onHand('store-a', 'prod-carton'), 120000);
       expect(await avgCost('prod-carton'), 20000000);
       expect(240000 * 10000000, 120000 * 20000000);
-    });
-  });
-
-  group('v44 → v45 upgrade seed', () {
-    late Directory tempDir;
-    late String dbPath;
-
-    setUp(() async {
-      sqfliteFfiInit();
-      tempDir = await Directory.systemTemp.createTemp('pos_v44_test');
-      dbPath = p.join(tempDir.path, LocalDatabase.databaseName);
-    });
-
-    tearDown(() async {
-      try {
-        await tempDir.delete(recursive: true);
-      } catch (_) {
-        // Windows can hold the SQLite handle for a moment.
-      }
-    });
-
-    test('seeds avg_cost_mm from purchases, then bought price, then NULL',
-        () async {
-      final v45 = await LocalDatabase.openAt(dbPath);
-      final now = DateTime.now().toIso8601String();
-      await v45.insert('users', {
-        'id': ownerId,
-        'username': 'o',
-        'password_hash': 'x',
-        'salt': 'y',
-        'role': 'OWNER',
-        'is_active': 1,
-        'created_at': now,
-      });
-      await v45.insert('stores', {
-        'id': 'store-a',
-        'name': 'Main',
-        'pos_direct_deduction': 1,
-        'created_at': now,
-        'updated_at': now,
-        'deleted_at': null,
-      });
-      Future<void> insertProduct(Map<String, Object?> row) =>
-          v45.insert('products', row);
-      Future<void> baseProduct(String id, Map<String, Object?> extra) =>
-          insertProduct({
-            'id': id,
-            'name': id,
-            'code': id.toUpperCase(),
-            'unit': 'Pc',
-            'selling_price_minor_units': 10000,
-            'bought_price_minor_units': 0,
-            'is_active': 1,
-            'created_at': now,
-            'updated_at': now,
-            ...extra,
-          });
-
-      // Bought-price fallback: 60.00/Pc → 6,000,000.
-      await baseProduct('prod-buy', {'bought_price_minor_units': 6000});
-      // Pack chain: 2400.00/Carton of 24 → 10,000,000 per Pc.
-      await baseProduct('prod-pack', {
-        'unit': 'Carton',
-        'pack_units_json': jsonEncode([
-          {'unit': 'Piece', 'factor_milliunits': 24000},
-        ]),
-        'bought_price_minor_units': 240000,
-      });
-      // Purchase history wins over a token bought price of 1.
-      await baseProduct('prod-cp', {
-        'unit': 'Carton',
-        'pack_units_json': jsonEncode([
-          {'unit': 'Piece', 'factor_milliunits': 24000},
-        ]),
-        'bought_price_minor_units': 1,
-      });
-      // Nothing known → NULL.
-      await baseProduct('prod-none', {});
-
-      await SqfliteDirectPurchaseRepository(v45).createPurchase(
-        storeId: 'store-a',
-        paymentMethod: 'cash',
-        lines: const [
-          DirectPurchaseLineInput(
-            productId: 'prod-cp',
-            quantityMilliunits: 24000,
-            unitCostMinorUnits: 240000,
-          ),
-        ],
-        userId: ownerId,
-      );
-
-      // Simulate a v44 database: drop every v45 column and marker.
-      await v45.execute('ALTER TABLE products DROP COLUMN avg_cost_mm');
-      await v45.execute('ALTER TABLE sale_items DROP COLUMN unit_cost_mm');
-      await v45.execute('ALTER TABLE stock_movements DROP COLUMN unit_cost_mm');
-      await v45.execute('ALTER TABLE stock_operations DROP COLUMN source_kind');
-      await v45.execute('ALTER TABLE stock_operations DROP COLUMN source_id');
-      await v45.delete(
-        'settings',
-        where: 'key = ?',
-        whereArgs: ['profit_tracking_started_at'],
-      );
-      await v45.execute('PRAGMA user_version = 44');
-      await v45.close();
-
-      final upgraded = await LocalDatabase.openAt(dbPath);
-      try {
-        expect(await upgraded.getVersion(), LocalDatabase.schemaVersion);
-        for (final check in [
-          ('products', 'avg_cost_mm'),
-          ('sale_items', 'unit_cost_mm'),
-          ('stock_movements', 'unit_cost_mm'),
-          ('stock_operations', 'source_kind'),
-          ('stock_operations', 'source_id'),
-        ]) {
-          final cols = await upgraded.rawQuery(
-            'PRAGMA table_info(${check.$1})',
-          );
-          expect(
-            cols.map((c) => c['name']),
-            contains(check.$2),
-            reason: '${check.$1}.${check.$2} must be re-added',
-          );
-        }
-        expect(
-          await upgraded.query(
-            'settings',
-            where: 'key = ?',
-            whereArgs: ['profit_tracking_started_at'],
-          ),
-          hasLength(1),
-        );
-
-        Future<int?> avg(String id) async {
-          final rows = await upgraded.query(
-            'products',
-            columns: ['avg_cost_mm'],
-            where: 'id = ?',
-            whereArgs: [id],
-          );
-          return (rows.single['avg_cost_mm'] as num?)?.toInt();
-        }
-
-        expect(await avg('prod-buy'), 6000000);
-        expect(await avg('prod-pack'), 10000000);
-        // The purchase line (2400.00/Carton → 10,000,000/Pc) beats the
-        // bought price of 1 minor unit.
-        expect(await avg('prod-cp'), 10000000);
-        expect(await avg('prod-none'), isNull);
-      } finally {
-        await upgraded.close();
-      }
     });
   });
 

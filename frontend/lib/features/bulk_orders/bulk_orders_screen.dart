@@ -27,7 +27,7 @@ String fakturStepLabel(BulkOrder o) {
   return anyTaken ? 'Loading' : 'Released';
 }
 
-/// Faktur sale (Round 5 D1): level 0 = cities, each with its customers and
+/// Faktur sale: level 0 = cities, each with its customers and
 /// faktur debt. Owed amounts and counts come from BulkOrderMath on the
 /// faktur list, never from Customers credit.
 class BulkOrdersScreen extends StatefulWidget {
@@ -646,7 +646,7 @@ class _BulkOrdersScreenState extends State<BulkOrdersScreen>
   }
 }
 
-/// D2: customers of one city.
+/// Customers of one city.
 class _CityCustomersScreen extends StatefulWidget {
   final BulkOrderRepository repository;
   final User currentUser;
@@ -1227,7 +1227,7 @@ class _CityCustomersScreenState extends State<_CityCustomersScreen> {
   }
 }
 
-/// D4: one customer's faktur page.
+/// One customer's faktur page.
 class _CustomerFakturScreen extends StatefulWidget {
   final BulkOrderRepository repository;
   final User currentUser;
@@ -1733,7 +1733,7 @@ Future<bool?> showFakturPayDialog({
   return done;
 }
 
-/// Owner price list for one bulk-order customer (I1/I3).
+/// Owner price list for one bulk-order customer.
 /// History entry builder for bulk orders (shared with the customer page).
 class BulkOrderHistorySource {
   static HistoryEntry entryFor(

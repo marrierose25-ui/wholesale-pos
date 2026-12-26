@@ -4,7 +4,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:wholesale_pos_app/core/sync/sync_service.dart';
 
-/// Request 3 P1: an operator retry on a quarantined record must go through
+/// An operator retry on a quarantined record must go through
 /// the server-side recovery path — never a bare local requeue that the
 /// still-REJECTED staged row would refuse identically forever.
 class _RecoveryBackend implements SyncBackend, SyncRecoveryBackend {
@@ -55,7 +55,7 @@ void main() {
   setUp(() async {
     sqfliteFfiInit();
     db = await LocalDatabase.openInMemory();
-    // Round 5 B1: a new database queues its Berari row; start empty.
+    // A new database queues its Berari row; start empty.
     await db.delete('sync_outbox');
     outbox = SqfliteSyncOutboxRepository(db);
     await db.insert('sync_outbox', {

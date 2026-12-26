@@ -6,7 +6,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 
-import '../core/sync/round6_offline_week_test.dart' show playOfflineWeek;
+import '../core/sync/offline_week_test.dart' show playOfflineWeek;
 import 'local_shop.dart';
 
 /// Two devices of one shop and one real (local) server. Run it with

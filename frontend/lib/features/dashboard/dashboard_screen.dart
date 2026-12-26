@@ -16,9 +16,9 @@ import 'sales_by_day_screen.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 import '../../core/feedback/feedback.dart';
 
-/// Dashboard (Task 3.2) — the data-screen kit from Task 3.1 over the
+/// Dashboard — the data-screen kit over the
 /// reporting contract: KPI grid, a compact revenue/profit bar chart and the
-/// top-items list. Every number comes from [ReportingRepository] (Task 2.1)
+/// top-items list. Every number comes from [ReportingRepository]
 /// and the existing dashboard stats; the screen runs no SQL.
 class DashboardScreen extends StatefulWidget {
   final SaleRepository saleRepository;
@@ -41,7 +41,7 @@ class DashboardScreen extends StatefulWidget {
   /// is tapped.
   final VoidCallback? onOpenInventory;
 
-  /// Phase 4: enables the "ቀሪ እቃ" tile when the backend exposes the
+  /// Enables the "ቀሪ እቃ" tile when the backend exposes the
   /// collect-later ledger and the account holds the `pickups` tick.
   final PickupRepository? pickupRepository;
   final VoidCallback? onOpenPickups;
@@ -49,7 +49,7 @@ class DashboardScreen extends StatefulWidget {
   /// Lets the sale preview offer Edit items / Return items.
   final PosInventoryRepository? posInventoryRepository;
 
-  /// Round 5 C11: fakturs appear in Sales history.
+  /// Fakturs appear in Sales history.
   final BulkOrderRepository? bulkOrders;
 
   const DashboardScreen({

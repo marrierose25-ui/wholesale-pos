@@ -91,7 +91,7 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
       }
     }
   }
-  // F1 collect-later checkout. The RPC recomputes and validates every line;
+  // Collect-later checkout. The RPC recomputes and validates every line;
   // the API only checks the envelope shape, as it does for payments.
   const collectLater = sale.collect_later === true || sale.collect_later === 1;
   if (sale.customer_id === "giveaway") {
@@ -138,7 +138,7 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
       return json({ ok: false, error: "Invalid initial ቀሪ እቃ quantity." }, 400);
     }
   }
-  // Round 5 B1: Berari (walk-in) pays in full; never on credit.
+  // Berari (walk-in) pays in full; never on credit.
   const customerId = sale.customer_id == null ? "" : str(sale.customer_id);
   let loanMinor = 0;
   if (payments !== null && payments.length > 0) {
@@ -214,7 +214,7 @@ export async function insertSale(db: any, ctx: Ctx, body: any) {
 }
 
 /**
- * WEB-01: after a timed-out insert_sale the till cannot tell whether the
+ * After a timed-out insert_sale the till cannot tell whether the
  * server committed. It asks once by the sale id it sent; the answer says only
  * whether that sale exists (id, receipt, status), so a till with just the
  * `pos` tick learns nothing beyond the sale it just tried to record.
@@ -256,7 +256,7 @@ export async function getSale(db: any, ctx: Ctx, body: any) {
 }
 
 /**
- * R3: the immutable edit history of one sale for the Changes tab. Only the
+ * The immutable edit history of one sale for the Changes tab. Only the
  * owner or the sale's own cashier may read it; the tenant always comes from
  * the JWT. `edited_by_name` mirrors the local query's join on users.username.
  */
@@ -296,7 +296,7 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
     }).order("id");
   if (body.status && body.status !== "ALL") q = q.eq("status", body.status);
   // Exact-id lookup for the sync reconciler's authoritative-state checks
-  // (Stage 4.1.1): tenant-scoped like every other read here.
+  //: tenant-scoped like every other read here.
   const saleId = str(body.sale_id);
   if (saleId) q = q.eq("id", saleId);
   if (body.period_start) q = q.gte("created_at", body.period_start);
@@ -381,7 +381,7 @@ export async function searchSales(db: any, ctx: Ctx, body: any) {
   });
 }
 
-// Owner decision 2026-12-13 (migration 20270109): voiding a credit sale the
+// Owner decision 2026-12-13: voiding a credit sale the
 // customer already partly repaid refunds the excess. The server refunds only
 // after the caller confirmed: without `refund_confirmed: true` it answers 409
 // REFUND_REQUIRED with the amount, so the UI can ask the owner first.
@@ -476,14 +476,14 @@ export async function requestVoid(db: any, ctx: Ctx, body: any) {
 
 export async function listVoidRequests(db: any, ctx: Ctx, body: any) {
   const limit = pageLimit(body, MAX_PAGE);
-  // Stage 4.1.1: the sync reconciler verifies authoritative decisions, so a
+  // The sync reconciler verifies authoritative decisions, so a
   // decided request must be readable too. Defaults to PENDING — the approval
   // queue contract is unchanged for existing callers.
   const status = str(body.status).toUpperCase() || "PENDING";
   let q = db.from("void_requests").select("*")
     .eq("customer_id", ctx.customerId).eq("status", status)
     .order("created_at", { ascending: false });
-  // Stage 4.1.2: exact-id lookup for reconciliation verdicts. Bypasses the
+  // Exact-id lookup for reconciliation verdicts. Bypasses the
   // page limit because it is a single-row probe, not a list — and it is
   // still tenant-scoped by the customer_id filter above, so a request id can
   // never select another shop's row.

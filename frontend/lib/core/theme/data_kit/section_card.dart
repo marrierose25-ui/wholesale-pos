@@ -6,7 +6,7 @@ import '../ui_kit/phone_kit.dart';
 import 'typography.dart';
 
 /// Rounded card with a title and a body. Deliberately has **no** subtitle
-/// parameter so helper/subtitle text cannot creep back in (Task 3.1).
+/// parameter so helper/subtitle text cannot creep back in.
 class SectionCard extends StatelessWidget {
   final String title;
   final Widget child;

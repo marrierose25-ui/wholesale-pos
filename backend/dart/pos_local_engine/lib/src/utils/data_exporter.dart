@@ -79,19 +79,13 @@ class DataExporter {
   /// Every table of the backup, a few hundred rows at a time: three years of
   /// sales in memory at once are over a gigabyte, more than a phone gives.
   static Future<void> _write(String path, Database db) async {
-    final existing = {
-      for (final r in await db.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type = 'table'",
-      ))
-        r['name'],
-    };
     final out = File(path).openWrite();
     try {
       out.write(
         '{"exported_at":${jsonEncode(DateTime.now().toIso8601String())},'
         '"version":${LocalDatabase.schemaVersion}',
       );
-      for (final table in _tables) {
+      for (final table in tables) {
         out.write(',"$table":[');
         var first = true;
         // Photos are big: fewer rows at a time.
@@ -99,7 +93,7 @@ class DataExporter {
             ? 50
             : 500;
         var last = -1;
-        while (existing.contains(table)) {
+        while (true) {
           final rows = await db.rawQuery(
             'SELECT $table.rowid AS row_no, ${_from[table] ?? '* FROM $table'} '
             'WHERE $table.rowid > ? ORDER BY $table.rowid LIMIT $size',
@@ -143,7 +137,7 @@ class DataExporter {
     'users':
         'id, username, role, is_active, permissions, deleted_at, '
         'created_at FROM users',
-    // Schema 16 keeps proof photos in their own table. They travel on the
+    // Proof photos sit in their own table. They travel on the
     // movement they belong to, where the importer looks for them.
     'cash_movements':
         'cash_movements.*, cash_movement_photos.jpeg_bytes AS new_photo '
@@ -183,57 +177,57 @@ class DataExporter {
       // The server-issued sign-in grants, one per person.
       key.startsWith('actor_grant:');
 
-  /// Not in it on purpose: `sync_outbox` (a restored till starts with an empty
-  /// queue).
-  static const _tables = [
+  /// Every table of the backup, in the order a restore fills them: a row comes
+  /// after the rows it points at. Not in it on purpose: `sync_outbox` (a
+  /// restored till starts with an empty queue) and `cash_movement_photos` (they
+  /// travel on their movement).
+  static const tables = [
     'users',
+    'devices',
+    'settings',
+    'counters',
+    'audit_logs',
+    'shop_profile',
+    'product_categories',
     'products',
+    'product_images',
+    'stores',
+    'store_inventory',
+    'pos_customers',
+    'shifts',
+    'credit_repayments',
+    'cash_movements',
     'sales',
     'sale_items',
     'sale_payments',
     'sale_revisions',
     'sale_payment_changes',
     'sale_pickups',
-    'bulk_orders',
-    'bulk_order_lines',
-    'bulk_order_takes',
-    'bulk_order_payments',
-    'shop_profile',
     'void_requests',
-    'shifts',
-    'cash_movements',
-    'audit_logs',
-    'devices',
-    'counters',
-    'settings',
-    'picklists',
-    'picklist_items',
-    'picklist_customers',
-    'stores',
-    'store_inventory',
-    // The append-only ledger travels with the balances it produced, so
-    // restoring never replays a sale into stock.
+    'stock_operations',
+    'stocktake_lines',
     'stock_movements',
     'inventory_sync_conflicts',
     'inventory_stock_adjustments',
-    'stock_operations',
-    'stocktake_lines',
     'direct_purchases',
     'direct_purchase_lines',
     'purchase_revisions',
-    'workers_pay_entries',
-    'bulk_customers',
-    'bulk_customer_prices',
-    'faktur_cities',
-    ...LocalDatabase.salesmanTables,
-    'product_images',
-    'product_categories',
-    'pos_customers',
-    'credit_repayments',
     'suppliers',
     'purchase_orders',
     'purchase_order_lines',
     'purchase_receipts',
     'purchase_receipt_lines',
+    'workers_pay_entries',
+    'faktur_cities',
+    'bulk_customers',
+    'bulk_customer_prices',
+    'bulk_orders',
+    'bulk_order_lines',
+    'bulk_order_takes',
+    'bulk_order_payments',
+    'picklists',
+    'picklist_items',
+    'picklist_customers',
+    ...LocalDatabase.salesmanTables,
   ];
 }

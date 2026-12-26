@@ -1,5 +1,5 @@
 -- Credit pull columns proof on the cold-replayed scratch schema
--- (migration 20270101000000_credit_pull_columns).
+--.
 --
 -- Runs against the replayed schema in CI. Never run against production.
 --
@@ -23,7 +23,7 @@ DO $$
 DECLARE
   v_cust uuid := '5f0c2a1e-9d4b-4c7a-b8e2-1a3f5c7d9e0b';
 BEGIN
-  -- C1: column + trigger on pos_customers.
+  -- column + trigger on pos_customers.
   ASSERT EXISTS (
     SELECT 1 FROM information_schema.columns
      WHERE table_schema = 'public' AND table_name = 'pos_customers'
@@ -56,7 +56,7 @@ DECLARE
   v_before timestamptz;
   v_after  timestamptz;
 BEGIN
-  -- C2: UPDATE moves received_at forward (new transaction -> new now()).
+  -- UPDATE moves received_at forward (new transaction -> new now()).
   SELECT v INTO v_before FROM pull_probe WHERE k = 'received_at';
   UPDATE public.pos_customers SET notes = 'called back'
    WHERE customer_id = v_cust AND id = 'cp-1';
@@ -68,7 +68,7 @@ END $$;
 
 DO $$
 BEGIN
-  -- C3: sale_payments / credit_repayments already carry the pull columns.
+  -- sale_payments / credit_repayments already carry the pull columns.
   ASSERT EXISTS (
     SELECT 1 FROM information_schema.columns
      WHERE table_schema = 'public' AND table_name = 'sale_payments'
@@ -95,7 +95,7 @@ BEGIN
        AND NOT t.tgisinternal
   ), 'credit_repayments must have its touch_received_at trigger';
 
-  -- C4: pull-order indexes on all three tables.
+  -- pull-order indexes on all three tables.
   ASSERT EXISTS (
     SELECT 1 FROM pg_indexes
      WHERE schemaname = 'public' AND tablename = 'pos_customers'

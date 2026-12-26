@@ -35,7 +35,7 @@ class SyncPullResult {
   bool get isEmpty => rowCount == 0;
 }
 
-/// The actor grants to attach to one outbox entry (Request 3 acceptance).
+/// The actor grants to attach to one outbox entry.
 ///
 /// [primary] is the single grant sent as `actorGrant` — the entry's main
 /// actor. [byActor] maps every actor id the payload references (a money
@@ -72,7 +72,7 @@ class SyncPushRejection {
   });
 }
 
-/// Per-entry verdicts from one push batch (Request 3 acceptance).
+/// Per-entry verdicts from one push batch.
 ///
 /// Only [acked] rows may be marked synced: the server confirmed the record
 /// landed. [rejected] rows are PERMANENT refusals — they must be quarantined
@@ -104,7 +104,7 @@ class SyncPushOutcome {
   static const SyncPushOutcome empty = SyncPushOutcome();
 }
 
-/// Per-entry verdicts from a quarantine-recovery pass (Request 3 P1).
+/// Per-entry verdicts from a quarantine-recovery pass.
 ///
 /// [applied] rows are confirmed landed — mark the outbox row synced.
 /// [rejected] rows were refused AGAIN — they stay quarantined with the new

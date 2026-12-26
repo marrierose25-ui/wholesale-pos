@@ -1,6 +1,6 @@
 import '../../shared/cost_math.dart';
 
-/// Salesman (schema v54): loads that are sold outside the shop's own stock.
+/// Salesman: loads that are sold outside the shop's own stock.
 /// Nothing here touches products, stores, sales, shifts or the drawer.
 int _int(Object? v) => (v as num?)?.toInt() ?? 0;
 DateTime? _date(Object? v) =>

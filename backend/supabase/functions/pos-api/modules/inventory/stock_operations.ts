@@ -13,7 +13,7 @@ import {
 // lines, movements with ids `<op>:mv:<seq>` — and posts it through
 // pos_apply_stock_operation, the single server ledger writer, in one
 // statement. Confirming a stocktake goes through pos_confirm_stocktake
-// (migration 20270111) so the stale-count guard holds the stock rows while
+// so the stale-count guard holds the stock rows while
 // the movements post. Rules and messages mirror the native repository.
 
 const MAX_MOVEMENTS = 500;

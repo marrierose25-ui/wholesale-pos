@@ -290,7 +290,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  // Round 3: the history screen stores every purchase under the party name
+  // The history screen stores every purchase under the party name
   // "Into Store" (the harness has no inventory repo, so the store falls back
   // to its generic name) and carries the DP- reference on the card.
   Future<void> openCard(WidgetTester tester) async {
@@ -371,13 +371,13 @@ void main() {
     await pump(tester, h);
 
     expect(find.text('Flour'), findsOneWidget);
-    // Round 5: G0
+
     await tester.tap(find.byType(HistoryDayCard).last);
     await tester.pumpAndSettle();
     expect(find.text('Sugar'), findsOneWidget);
 
     await tester.enterText(
-      find.byType(TextField), // Round 5: G0
+      find.byType(TextField),
       'sugar',
     );
     await tester.pumpAndSettle();
@@ -401,7 +401,7 @@ void main() {
 
     final yesterdayInMonth = _testYesterday.month == _testNow.month;
     expect(find.text('Flour'), findsOneWidget);
-    // Round 5: G0
+
     if (yesterdayInMonth) {
       await tester.tap(find.byType(HistoryDayCard).last);
       await tester.pumpAndSettle();
@@ -430,7 +430,7 @@ void main() {
 
     // This week includes today and Monday, but not last month.
     expect(find.text('DP-DP1'), findsOneWidget);
-    // Round 5: G0
+
     await tester.tap(find.byType(HistoryDayCard).last);
     await tester.pumpAndSettle();
     expect(find.text('DP-DP2'), findsOneWidget);
@@ -806,7 +806,7 @@ void main() {
     await pump(tester, h);
 
     await tester.enterText(
-      find.byType(TextField), // Round 5: G0
+      find.byType(TextField),
       'sugar',
     );
     await tester.pumpAndSettle();

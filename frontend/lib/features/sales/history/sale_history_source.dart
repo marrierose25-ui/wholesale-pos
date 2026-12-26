@@ -19,7 +19,7 @@ class SaleScreensDeps {
   final PickupRepository? pickups;
   final CreditRepository? credit;
 
-  /// Round 5 C11: fakturs appear in Sales history. When null, no fakturs are
+  /// Fakturs appear in Sales history. When null, no fakturs are
   /// loaded.
   final BulkOrderRepository? bulkOrders;
 
@@ -80,7 +80,7 @@ int salePaidBy(Sale sale, String method) {
       .fold<int>(0, (s, p) => s + p.amountMinorUnits);
 }
 
-/// Round 6 D6: what was paid by [method] after collect-later refunds. Used
+/// What was paid by [method] after collect-later refunds. Used
 /// only for display and summing; edit dialogs use [salePaidBy] (the amounts
 /// really paid).
 int salePaidByAfterRefunds(Sale sale, String method) {
@@ -89,7 +89,7 @@ int salePaidByAfterRefunds(Sale sale, String method) {
   return net;
 }
 
-/// Round 5 B2: the customer name shown for a sale follows the customer's
+/// The customer name shown for a sale follows the customer's
 /// CURRENT directory name; the stored snapshot is the fallback and Berari
 /// is the final fallback.
 String saleCustomerName(Sale sale, PosCustomer? customer) {
@@ -106,7 +106,7 @@ String saleCustomerName(Sale sale, PosCustomer? customer) {
   return snapshot.isEmpty ? 'Berari' : snapshot;
 }
 
-/// Sales history over the shared history engine (Round 3, C3, mockup 01).
+/// Sales history over the shared history engine.
 /// [day] pins the list to one Addis day (register day Sales tab); otherwise
 /// the period button decides.
 class SaleHistorySource implements HistorySource {
@@ -158,7 +158,7 @@ class SaleHistorySource implements HistorySource {
     return entries;
   }
 
-  /// Round 5 C11: one Sales-history card for a faktur (M8 payment chip,
+  /// One Sales-history card for a faktur (M8 payment chip,
   /// workers' price as a final line, own grand total, 'faktur' filter key).
   static HistoryEntry fakturEntry(BulkOrder o, PosCustomer? customer) {
     final name = (customer?.name ?? o.customerName ?? '').trim().isEmpty
@@ -316,7 +316,7 @@ class SaleHistorySource implements HistorySource {
     for (final e in visible) {
       final order = _byOrder[e.id];
       if (order != null) {
-        // Round 5 C11: a faktur counts as one sale; Paid adds what was paid
+        // A faktur counts as one sale; Paid adds what was paid
         // on it, Owed its balance.
         count++;
         total += order.itemsTotal + order.workersTotal;

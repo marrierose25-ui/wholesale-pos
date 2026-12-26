@@ -244,7 +244,8 @@ const aimed = (table: string, n: number) => {
 
 // Long words of the shop that an answer to somebody else must not hold. An id
 // that was sent along may come back in an error text, so only names count.
-const everyId = new Set(Object.values(ids).flat());
+// The username "owner" is part of the id "owner-1", so it does not count either.
+const everyId = Object.values(ids).flat();
 for (const rows of Object.values(before)) {
   for (const row of rows) {
     for (const [k, v] of Object.entries(row)) {
@@ -252,7 +253,7 @@ for (const rows of Object.values(before)) {
         typeof v === "string" && v.length >= 5 &&
         /name|phone|notes|reason|details|username|code/.test(k) &&
         !/^(sale|walk|cash|open)|berari|giveaway/i.test(v) &&
-        v !== "0912345678" && !everyId.has(v)
+        v !== "0912345678" && !everyId.some((id) => id.includes(v))
       ) words.add(v);
     }
   }

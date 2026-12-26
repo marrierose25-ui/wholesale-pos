@@ -122,7 +122,7 @@ export const ACTIONS: Record<string, Handler> = {
   edit_sale: sales.editSale,
   get_sale_revisions: sales.getSaleRevisions,
 
-  // F1 collect-later pickups
+  // Collect-later pickups
   list_waiting_pickups: pickups.listWaitingPickups,
   list_done_pickups: pickups.listDonePickups,
   record_pickup: pickups.recordPickup,
@@ -132,7 +132,7 @@ export const ACTIONS: Record<string, Handler> = {
   pickup_history: pickups.pickupHistory,
   swap_collect_later: pickups.swapCollectLater,
 
-  // F2 bulk orders
+  // Bulk orders
   list_bulk_orders: bulkOrders.listBulkOrders,
   get_bulk_order: bulkOrders.getBulkOrder,
   save_bulk_order: bulkOrders.saveBulkOrder,
@@ -146,7 +146,7 @@ export const ACTIONS: Record<string, Handler> = {
   cancel_bulk_order_lines: bulkOrders.cancelBulkOrderLines,
   bulk_order_leave_for_pickup: bulkOrders.leaveBulkOrderForPickup,
   bulk_orders_report: bulkOrders.bulkOrdersReport,
-  // Round 4 I1: the owner's bulk-order customer list and fixed prices.
+  // The owner's bulk-order customer list and fixed prices.
   list_bulk_customers: bulkCustomers.listBulkCustomers,
   save_bulk_customer: bulkCustomers.saveBulkCustomer,
   remove_bulk_customer: bulkCustomers.removeBulkCustomer,
@@ -168,7 +168,7 @@ export const ACTIONS: Record<string, Handler> = {
   cancel_salesman_sale: salesman.salesmanWrite("cancel_salesman_sale"),
   archive_salesman_sale: salesman.salesmanWrite("archive_salesman_sale"),
 
-  // F3 shop profile (owner-only save; read for every signed-in user)
+  // Shop profile (owner-only save; read for every signed-in user)
   get_shop_profile: shopProfile.getShopProfile,
   save_shop_profile: shopProfile.saveShopProfile,
 
@@ -211,8 +211,6 @@ export const ACTIONS: Record<string, Handler> = {
   update_picklist_items: warehouse.updatePicklistItems,
   get_customers: warehouse.getCustomers,
   add_customer: warehouse.addCustomer,
-  toggle_picklist_item: warehouse.togglePicklistItem,
-  update_picklist_item: warehouse.updatePicklistItem,
   delete_picklist_item: warehouse.deletePicklistItem,
   delete_picklist: warehouse.deletePicklist,
 
@@ -280,7 +278,7 @@ export const ACTIONS: Record<string, Handler> = {
   dashboard_summary: reporting.dashboardSummary,
   revenue_trend: reporting.revenueTrend,
   report_summary: reporting.reportSummary,
-  // F4 reporting (Task 2.1): cost-aware profit, per day, per item, inventory
+  // Reporting: cost-aware profit, per day, per item, inventory
   // value and stock losses. Both `reports` and `cost_profit` are required
   // (COST_REPORTS in shared/authorization.ts).
   report_profit_summary: reporting.profitSummary,
@@ -340,7 +338,7 @@ export async function handleRequest(
     if (auth.error) {
       return json({ ok: false, error: auth.error }, auth.status ?? 403);
     }
-    // Per-device identity for shift/receipt operations (audit D1). Optional:
+    // Per-device identity for shift/receipt operations. Optional:
     // empty -> NULL so the shared perpetual shift still matches.
     const ctx: Ctx = {
       ...auth.ctx!,

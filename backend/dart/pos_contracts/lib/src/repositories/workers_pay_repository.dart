@@ -1,6 +1,6 @@
 import 'package:pos_core/register.dart';
 
-/// Round 4 H1: the workers' pay ledger. One ledger per shop: workers earn
+/// The workers' pay ledger. One ledger per shop: workers earn
 /// when purchases land (PURCHASE / PURCHASE_EDIT) and when they load bulk
 /// orders (BULK_LOAD / BULK_RETURN); the owner pays from the register
 /// (PAYOUT), which brings the balance down. The balance is the SUM of the

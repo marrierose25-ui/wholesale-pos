@@ -62,7 +62,7 @@ abstract class BulkOrderRepository {
   /// Customers on the owner's bulk-order list, with open orders and owed.
   Future<List<BulkCustomer>> listBulkCustomers();
 
-  /// All live faktur cities (Round 5 C3).
+  /// All live faktur cities.
   Future<List<FakturCity>> listCities();
 
   /// Owner: creates or renames a faktur city.

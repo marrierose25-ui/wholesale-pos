@@ -261,6 +261,10 @@ const Map<String, String> _exactMessages = {
   'Quantity exceeds what is left to take.':
       'That is more than what is left to take.',
   'Quantity exceeds what was taken.': 'That is more than what was taken.',
+  // The server says it so, when another device was first.
+  'Take exceeds the untaken quantity.':
+      'That is more than what is left to take.',
+  'Return exceeds the taken quantity.': 'That is more than what was taken.',
   'Quantity must be positive.': 'Quantity must be more than zero.',
   'Enter a payment amount greater than zero.':
       'Enter a payment amount more than zero.',

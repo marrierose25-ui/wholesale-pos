@@ -6,7 +6,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// Fakturs (Round 5 M1-M10): the local repository enforces every rule the
+/// Fakturs: the local repository enforces every rule the
 /// server mirrors — create records the sale and takes the stock, only the
 /// owner edits after release, takes move no stock, payments allocate
 /// items-first, refunds are required when money exceeds the new totals, and
@@ -165,7 +165,7 @@ void main() {
   test('creator edits before release; others without the right cannot', () async {
     await bulk.save(order: order(), userId: 'worker-1');
     var o = await fresh('bo-1');
-    // Round 5 M2: a faktur is a recorded sale from the moment it exists.
+    // A faktur is a recorded sale from the moment it exists.
     expect(o.isOpen && o.isChecked && !o.isReleased, isTrue);
     expect(o.itemsTotal, 20000); // 2 units x 10000
     expect(o.workersTotal, 1000); // 2 units x 500
@@ -189,7 +189,7 @@ void main() {
   });
 
   test('create stamps line cost; after release only the owner edits', () async {
-    // Round 5 M2/M10: create stamps checked_at and the line cost.
+    // Create stamps checked_at and the line cost.
     await bulk.save(order: order(), userId: 'worker-1');
     final checked = await fresh('bo-1');
     expect(checked.isChecked, isTrue);
@@ -215,7 +215,7 @@ void main() {
   });
 
   test('release needs no payment; entry users release and only owners pay', () async {
-    // Round 5 C6 (M8): payment and release are independent.
+    // Payment and release are independent.
     await bulk.save(order: order(), userId: 'worker-1');
     await expectLater(
       bulk.payFaktur(orderId: 'bo-1', cashMinor: 0, bankMinor: 100, full: false, userId: 'worker-1'),
@@ -252,7 +252,7 @@ void main() {
       final start = await stockOnHand();
       await bulk.save(order: order(), userId: 'worker-1');
       await bulk.release('bo-1', userId: 'owner-1');
-      // Round 5 M2/M3: the whole 2000 left at create, nothing leaves twice.
+      // The whole 2000 left at create, nothing leaves twice.
       expect(await stockOnHand(), start - 2000);
 
       await bulk.take(
@@ -302,7 +302,7 @@ void main() {
       await bulk.release('bo-1', userId: 'owner-1');
 
       // Free stock below the take size: the goods were reserved at create,
-      // so the take still works and moves nothing (Round 5 M3).
+      // so the take still works and moves nothing.
       await db.update(
         'store_inventory',
         {'on_hand_milliunits': 100},
@@ -450,7 +450,7 @@ void main() {
   });
 
   test(
-    // Round 4: H2 bulk-order CASH payments count IN FULL in the drawer
+    // Bulk-order CASH payments count IN FULL in the drawer
     // (items part + workers part); the round-2 items-only rule is gone.
     'drawer expected cash counts the full CASH payment (items + workers)',
     () async {
@@ -484,7 +484,7 @@ void main() {
   test(
     'faktur debt stays in Faktur, never in customer credit; delete guard',
     () async {
-      // Round 5 M5/C10: the debt lives only in Faktur.
+      // The debt lives only in Faktur.
       await bulk.save(order: order(), userId: 'worker-1');
 
       expect((await fresh('bo-1')).balance, 21000);

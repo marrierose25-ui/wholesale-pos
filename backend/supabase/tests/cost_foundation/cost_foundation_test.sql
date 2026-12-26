@@ -1,4 +1,4 @@
--- cost_foundation (20270113000000) proof on the cold-replayed schema.
+-- cost_foundation proof on the cold-replayed schema.
 --
 --   1. pos_cost_new_average matches every pos_core CostMath.newAverage
 --      vector, including Umer's 8@100 + 10@120 -> 111.11 example.
@@ -94,7 +94,7 @@ BEGIN
     ('cf-lpc4', v_cust, 'LPC None', 'L4', 'Carton',
      '[{"unit":"Piece","factor_milliunits":24000}]',
      300000, 0, 1, now(), now()),
-    -- F2: no purchase history but a bought price -> fallback cost_mm.
+    -- no purchase history but a bought price -> fallback cost_mm.
     -- 480000 minor per Carton(24) -> 480000 * 1e6 / 24000 = 20,000,000.
     ('cf-lpc5', v_cust, 'LPC Bought', 'L5', 'Carton',
      '[{"unit":"Piece","factor_milliunits":24000}]',
@@ -111,7 +111,7 @@ BEGIN
     ('cf-chain', v_cust, 'Chain Prod', 'C1', 'Carton',
      '[{"unit":"Piece","factor_milliunits":24000}]',
      300000, 0, 1, now(), now()),
-    -- F3: direct-purchase average proof.
+    -- direct-purchase average proof.
     ('cf-dp', v_cust, 'DP Prod', 'D1', 'Pc', NULL,
      10000, 0, 1, now(), now());
 
@@ -215,7 +215,7 @@ BEGIN
   ASSERT public.pos_last_purchase_cost_mm(v_cust, 'cf-lpc4') IS NULL,
     'no history returns null';
 
-  -- cf-lpc5 (F2): no purchase history -> bought price fallback.
+  -- cf-lpc5: no purchase history -> bought price fallback.
   -- 480000 * 1e6 / 24000 = 20,000,000.
   v_cost := public.pos_last_purchase_cost_mm(v_cust, 'cf-lpc5');
   ASSERT v_cost = 20000000, format('bought fallback: got %s', v_cost);
@@ -346,7 +346,7 @@ BEGIN
     'return movement stamped with snapshot cost';
 
   -- =====================================================================
-  -- 3b2. pos_apply_direct_purchase end to end (F3): the purchase delegates
+  -- 3b2. pos_apply_direct_purchase end to end: the purchase delegates
   --      its stock effect to pos_apply_stock_operation, so the average
   --      updates and the movement is stamped — 5000 milli @ 20,000,000
   --      cost_mm on empty stock -> average 20,000,000.

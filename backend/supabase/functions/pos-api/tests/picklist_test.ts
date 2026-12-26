@@ -67,7 +67,11 @@ async function call(
   return { status: res.status, json: await res.json() };
 }
 
-function picklistDb(header: Row, items: Row[]): MockDb {
+function picklistDb(
+  header: Row,
+  items: Row[],
+  rpc?: Parameters<typeof createMockDb>[1],
+): MockDb {
   return createMockDb({
     pos_users: [{
       id: OWNER_ID,
@@ -82,7 +86,7 @@ function picklistDb(header: Row, items: Row[]): MockDb {
     }],
     picklists: [header],
     picklist_items: items,
-  });
+  }, rpc);
 }
 
 Deno.test("delete_picklist_item re-derives status and stamps header", async () => {
@@ -186,20 +190,20 @@ Deno.test("delete_picklist_item on a missing picklist returns 404", async () => 
   assertEquals(r.json.error, "Picklist not found.");
 });
 
-Deno.test("toggle_picklist_item re-derives header status", async () => {
-  const db = picklistDb(seedPicklist(), [
-    seedItem({ id: "it-1", requested_qty: 4, taken_qty: 0 }),
-  ]);
-  const r = await call(db, "toggle_picklist_item", {
+Deno.test("update_picklist_items gives through the SQL function", async () => {
+  const db = picklistDb(seedPicklist(), [seedItem({ id: "it-1" })], {
+    pos_give_picklist_items: () => ({ ok: true, status: "COMPLETED" }),
+  });
+  const items = [{ id: "it-1", taken_qty: 4 }];
+  const r = await call(db, "update_picklist_items", {
     picklist_id: "pl-1",
-    item_id: "it-1",
-    is_taken: true,
+    items,
   });
   assertEquals(r.status, 200);
   assertEquals(r.json.status, "COMPLETED");
-  const header = db.table("picklists")[0];
-  assertEquals(header.status, "COMPLETED");
-  assert(header.updated_at !== "2000-01-01T00:00:00Z");
+  const sent = db.rpcCalls.find((c) => c.name === "pos_give_picklist_items")!;
+  assertEquals(sent.params.p_customer, CID);
+  assertEquals(sent.params.p_items, items);
 });
 
 Deno.test("get_picklist_items strips price columns without money permission", async () => {
@@ -260,11 +264,6 @@ Deno.test("the list of a sale keeps its goods; an edit of the sale changes it", 
     const [action, body] of [
       ["delete_picklist", {}],
       ["delete_picklist_item", { item_id: "auto:l-1" }],
-      ["update_picklist_item", {
-        item_id: "auto:l-1",
-        product_name: "flour",
-        requested_qty: 5,
-      }],
     ] as const
   ) {
     const r = await call(db, action, { picklist_id: "pl-1", ...body });

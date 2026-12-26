@@ -18,7 +18,7 @@ import '../sales/history/sale_history_source.dart';
 import 'register_history_screen.dart';
 import 'register_kit.dart';
 
-/// The register (Round 3, C6, mockup 16). There is no closing: the day
+/// The register. There is no closing: the day
 /// resets at midnight and the drawer cash carries over. KPI row, today's
 /// credits/debits, the "Drawer today" breakdown and, for the owner, the
 /// "Waiting for you" approvals (sale voids and credit/debit voids).
@@ -30,15 +30,15 @@ class RegisterScreen extends StatefulWidget {
   final CreditRepository? creditRepository;
   final PosInventoryRepository? inventoryRepository;
 
-  /// Round 4 H2: the workers' pay ledger. Null on backends without the
+  /// The workers' pay ledger. Null on backends without the
   /// feature — the pill then never shows.
   final WorkersPayRepository? workersPayRepository;
 
-  /// Round 6 M13: purchase voids wait for the owner next to the sale voids.
+  /// Purchase voids wait for the owner next to the sale voids.
   final DirectPurchaseRepository? directPurchaseRepository;
   final VoidCallback onShiftUpdated;
 
-  /// Opens the day report print (R3-E). The ⋮ item is hidden when null.
+  /// Opens the day report print. The ⋮ item is hidden when null.
   final void Function(BuildContext context, DateTime day)? onPrintDayReport;
 
   const RegisterScreen({
@@ -74,7 +74,7 @@ class RegisterScreenState extends State<RegisterScreen>
   List<CashMovement> _cashVoids = const [];
   List<DirectPurchase> _purchaseVoids = const [];
 
-  // Round 4 H2: the workers' pay pill state (balance + the last 30 days of
+  // The workers' pay pill state (balance + the last 30 days of
   // ledger rows for the since-last-zero window). Null when the backend has
   // no workers'-pay feature or the reads fail.
   int? _workersBalance;
@@ -215,7 +215,7 @@ class RegisterScreenState extends State<RegisterScreen>
     await loadData(silent: true);
   }
 
-  /// Round 4 H2: the workers'-pay pill tap — the ledger dialog, and the
+  /// The workers'-pay pill tap — the ledger dialog, and the
   /// owner's "Pay workers" action. The ledger write itself (WITHDRAWAL +
   /// PAYOUT, one transaction, balance + drawer checks) lives in the
   /// repository; this only shows the result and reloads.
@@ -370,7 +370,7 @@ class RegisterScreenState extends State<RegisterScreen>
         actions: [
           if (MediaQuery.sizeOf(context).width >= 1000)
             const TopBarPill(icon: CupertinoIcons.calendar, label: 'Today'),
-          // H2: the workers'-pay pill — hidden only when the balance is 0
+          // The workers'-pay pill — hidden only when the balance is 0
           // AND nothing was earned or paid in the last 30 days.
           if (_showWorkersPay && !phone)
             TopBarPill(
@@ -889,7 +889,7 @@ class _DrawerTile extends StatelessWidget {
   }
 }
 
-/// White KPI tile with a letter badge (mockups 16/17).
+/// White KPI tile with a letter badge.
 class _SmallKpi extends StatelessWidget {
   final String letter;
   final String label;

@@ -558,7 +558,7 @@ Deno.test("preserved sale with rejected stock returns an explicit conflict", asy
       id: "sale-line-conflict",
       product_id: "sugar",
       stock_store_id: "direct",
-      // Round 6: only Home/Giveaway may have no price.
+      // Only Home/Giveaway may have no price.
       unit_price_snapshot_minor_units: 100,
     }],
   });
@@ -589,7 +589,7 @@ Deno.test("unreconciled preserved sale is not reported as synchronized", async (
       id: "sale-line-unreconciled",
       product_id: "sugar",
       stock_store_id: "direct",
-      // Round 6: only Home/Giveaway may have no price.
+      // Only Home/Giveaway may have no price.
       unit_price_snapshot_minor_units: 100,
     }],
   });

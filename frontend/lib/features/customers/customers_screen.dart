@@ -17,7 +17,7 @@ import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/plural.dart';
 import 'customer_editor.dart';
 
-/// Customers (Round 3, E1, mockup 26): the POS customer directory. Every
+/// Customers: the POS customer directory. Every
 /// sale is booked against a record from this list, so names and phones are
 /// kept here once. Balances come from [CreditRepository], so this list and
 /// the customer credit page can never disagree. Tap a row → the customer's
@@ -93,7 +93,7 @@ class _CustomersScreenState extends State<CustomersScreen>
           c,
     ];
     list.sort((a, b) {
-      // Round 5 B1 / Round 6 G2: Berari (walk-in) first, Home/Giveaway second.
+      // Berari (walk-in) first, Home/Giveaway second.
       int rank(String id) => id == 'walk-in' ? 0 : id == 'giveaway' ? 1 : 2;
       final byRank = rank(a.id).compareTo(rank(b.id));
       if (byRank != 0) return byRank;

@@ -11,7 +11,7 @@ import '../../core/utils/plural.dart';
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
-/// Audit history on the shared day layout (Round 5 G1): the days on the left,
+/// Audit history on the shared day layout: the days on the left,
 /// the chosen day's entries on the right, category pills and search inside it.
 class AuditLogScreen extends StatefulWidget {
   final SaleRepository saleRepository;
@@ -77,7 +77,7 @@ _AuditCategory _categoryFor(String action) {
   return _AuditCategory.settings;
 }
 
-/// J1: old rows carry raw ids; show `#` + the first 6 characters upper-case.
+/// old rows carry raw ids; show `#` + the first 6 characters upper-case.
 final _auditUuid = RegExp(
   '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}',
   caseSensitive: false,

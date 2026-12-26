@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Credit concurrency proof (CR-11) — two tills collect the whole balance at
+# Credit concurrency proof — two tills collect the whole balance at
 # the same instant, run as TWO real psql sessions against the replayed
 # database.
 #

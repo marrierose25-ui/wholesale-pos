@@ -10,7 +10,7 @@ import 'phone_band.dart';
 import 'phone_kit.dart';
 import 'status_chip.dart';
 
-/// Round 3 form kit: the card, field, stepper, select and summary rows every
+/// form kit: the card, field, stepper, select and summary rows every
 /// editor screen (POS, bulk order, purchase, stock ops, edit sale) shares.
 
 /// "37,000.00" — money without the currency (U8: "Br" only on big totals).
@@ -760,7 +760,7 @@ class TopBarPill extends StatelessWidget {
 /// "17 Dec 2026".
 String formatDayShort(DateTime day) => formatDayShortCore(day);
 
-/// Two-pane editor layout (Round 3): the main column on the left and the
+/// Two-pane editor layout: the main column on the left and the
 /// summary panel (totals + main buttons) on the right at ≥ 900 px; below
 /// that the panel stacks under the content, and on phones (< 600 px) the
 /// [bottomBar] replaces it (U10).
@@ -1074,7 +1074,7 @@ class KitDialog extends StatelessWidget {
 }
 
 /// White KPI tile with a coloured letter badge, label, big value and an
-/// optional caption (mockups 16, 17, 31).
+/// optional caption.
 class KpiLetterTile extends StatelessWidget {
   final String letter;
   final String label;

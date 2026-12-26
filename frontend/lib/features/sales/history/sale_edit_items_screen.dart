@@ -64,7 +64,7 @@ class _EditRow {
   }
 }
 
-/// Edit items (Round 3, C5, mockup 11): the POS table for an existing sale.
+/// Edit items: the POS table for an existing sale.
 /// Changed cells get an amber border and "was X" under the total. Save opens
 /// Edit payments prefilled when the total changed, and both are saved as ONE
 /// editSale call (kind ITEMS). Pops true when saved.

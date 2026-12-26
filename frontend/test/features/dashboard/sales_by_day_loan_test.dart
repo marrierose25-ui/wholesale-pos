@@ -132,13 +132,13 @@ void main() {
 
       // One history screen: the loan sale is listed with its own Credit
       // figure, so the cash takings stay 100.00 and the credit stays 50.00.
-      // Round 5: G0, the day card carries the figures.
+      // G0, the day card carries the figures.
       // Phone redesign (Dec 2026): the amount stands alone on the right.
       expect(find.textContaining('2 sales'), findsOneWidget);
       expect(find.text('150'), findsOneWidget);
       expect(find.textContaining('Cash 100'), findsOneWidget);
       expect(find.textContaining('Loan 50'), findsOneWidget);
-      await tester.tap(find.textContaining('Today ·').first); // Round 5: G0
+      await tester.tap(find.textContaining('Today ·').first);
       await tester.pumpAndSettle();
       expect(find.textContaining('2 sales'), findsWidgets);
       expect(find.textContaining('100'), findsWidgets);

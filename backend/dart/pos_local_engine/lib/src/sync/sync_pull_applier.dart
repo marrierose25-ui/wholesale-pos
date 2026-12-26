@@ -41,7 +41,7 @@ class SyncApplyReport {
   /// sales. Counted with the sale children, not the ledger headers.
   final int salePayments;
 
-  /// F1 append-only collect-later rows (PICKUP/CANCEL) applied from cloud.
+  /// append-only collect-later rows (PICKUP/CANCEL) applied from cloud.
   final int salePickups;
   final int shifts;
   final int cashMovements;
@@ -100,10 +100,10 @@ class SyncApplyReport {
   final int posCustomers;
   final int creditRepayments;
 
-  /// F2 bulk orders applied from the cloud: orders and lines upserted
+  /// bulk orders applied from the cloud: orders and lines upserted
   /// cloud-wins, takes and payments appended. Pulled takes never move
   /// local stock — that arrives through stock_movements.
-  /// Round 3 sale-edit ledger: the immutable revisions and the signed
+  /// sale-edit ledger: the immutable revisions and the signed
   /// payment deltas pulled from the cloud.
   final int saleRevisions;
   final int bulkOrders;
@@ -339,8 +339,6 @@ class SyncPullApplier {
         users = 0,
         devices = 0,
         products = 0,
-        persons = 0,
-        entries = 0,
         picklists = 0,
         picklistItems = 0,
         stores = 0,
@@ -445,7 +443,7 @@ class SyncPullApplier {
       );
       salePayments = tenders.$1;
       skipped += tenders.$2;
-      // Round 3 sale-edit ledger: immutable revisions and the signed payment
+      // sale-edit ledger: immutable revisions and the signed payment
       // deltas land after the sale and its payments.
       saleRevisions += await _applySaleRevisions(
         txn,
@@ -459,18 +457,18 @@ class SyncPullApplier {
       );
       salePickups = collected.$1;
       skipped += collected.$2;
-      // Round 5 C3: cities land before the customers that point at them.
+      // Cities land before the customers that point at them.
       fakturCities += await _applyFakturCities(
         txn,
         page.changes['faktur_cities'] ?? const [],
       );
-      // Round 4 I1: the bulk-order customer list and its price list land
+      // The bulk-order customer list and its price list land
       // before the orders that point at them (cloud-wins mutable rows).
       bulkCustomers += await _applyBulkCustomers(
         txn,
         page.changes['bulk_customers'] ?? const [],
       );
-      // F2 bulk orders land with the other sale children: orders and lines
+      // bulk orders land with the other sale children: orders and lines
       // upsert cloud-wins, takes and payments append. A pulled take never
       // moves local stock — the movements arrive through stock_movements.
       bulkOrders += await _applyBulkOrders(
@@ -495,7 +493,7 @@ class SyncPullApplier {
       );
       bulkOrders += payments.$1;
       skipped += payments.$2;
-      // F3 shop profile: one mutable row, cloud-wins like bulk orders.
+      // shop profile: one mutable row, cloud-wins like bulk orders.
       shopProfile += await _applyShopProfile(
         txn,
         page.changes['shop_profile'] ?? const [],
@@ -541,7 +539,7 @@ class SyncPullApplier {
         page.changes['direct_purchases'] ?? const [],
         page.changes['direct_purchase_lines'] ?? const [],
       );
-      // Round 4 G1/H1: append-only purchase-edit revisions and workers' pay
+      // Append-only purchase-edit revisions and workers' pay
       // entries land with their purchase/ledger rows, inserted by id — a
       // replay is a no-op, never an overwrite.
       await _applyPurchaseRevisions(
@@ -1234,7 +1232,7 @@ class SyncPullApplier {
         'device_id': deviceId,
         'shift_id': shiftId,
         'customer_name': _str(row['customer_name']),
-        // CR-02: the server's `sales.customer_id` is the TENANT id; the debtor
+        // The server's `sales.customer_id` is the TENANT id; the debtor
         // is `credit_customer_id`. Copying customer_id here named the shop as
         // the debtor of every pulled loan sale.
         'customer_id': _str(row['credit_customer_id']),
@@ -1249,11 +1247,11 @@ class SyncPullApplier {
         'voided_at': _localIso(row['voided_at']),
         'voided_by': _str(row['voided_by']),
         'voided_shift_id': _str(row['voided_shift_id']),
-        // R3-B: finished-sale edit metadata rides with the pulled sale. The
+        // Finished-sale edit metadata rides with the pulled sale. The
         // lines, payments and totals themselves land through the pulled
         // sale_revisions rewrite below.
         'edited_at': _localIso(row['edited_at']),
-        'edit_count': _int(row['edit_count']) ?? 0,
+        'edit_count': _int(row['edit_count']),
         'collect_later': row['collect_later'] == true ? 1 : 0,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),
         // It came from the cloud, so it is by definition already synced.
@@ -1386,20 +1384,13 @@ class SyncPullApplier {
 
   /// Payment allocation rows for mixed-payment sales. Same contract as
   /// [_applySaleItems]: additive only, skipped (never guessed) when the
-  /// parent sale has not landed on this device yet. `sale_payments` exists
-  /// from schema v35; a database that has not reached it simply records
-  /// nothing rather than failing the whole page.
+  /// parent sale has not landed on this device yet.
   Future<(int, int)> _applySalePayments(
     Transaction txn,
     List<Map<String, dynamic>> rows,
     String table,
   ) async {
     if (rows.isEmpty) return (0, 0);
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'sale_payments'",
-    );
-    if (tables.isEmpty) return (0, rows.length);
     var created = 0;
     var skipped = 0;
     for (var i = 0; i < rows.length; i++) {
@@ -1416,8 +1407,7 @@ class SyncPullApplier {
         break;
       }
       // A sale holds one row per method, and the cloud gives the rows of an
-      // edited sale ids of its own: take its row over the one kept here. A
-      // version before v54 kept both.
+      // edited sale ids of its own: take its row over the one kept here.
       final known = await _exists(txn, 'sale_payments', id);
       if (await _hasPendingSaleEdit(txn, saleId)) {
         if (known) continue;
@@ -1441,7 +1431,7 @@ class SyncPullApplier {
     return (created, skipped);
   }
 
-  /// F1 collect-later ledger rows. Append-only and additive: an existing id
+  /// collect-later ledger rows. Append-only and additive: an existing id
   /// is a replay and is ignored. Both parents (sale + sale_item) and the
   /// actor must already be local before a row is inserted.
   Future<(int, int)> _applySalePickups(
@@ -1450,11 +1440,6 @@ class SyncPullApplier {
     String table,
   ) async {
     if (rows.isEmpty) return (0, 0);
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'sale_pickups'",
-    );
-    if (tables.isEmpty) return (0, rows.length);
     var created = 0;
     var skipped = 0;
     for (var i = 0; i < rows.length; i++) {
@@ -1496,18 +1481,13 @@ class SyncPullApplier {
     return (created, skipped);
   }
 
-  /// F3 shop profile: one mutable row, cloud-wins, gated by pending outbox
+  /// shop profile: one mutable row, cloud-wins, gated by pending outbox
   /// so an un-acked local edit is never clobbered.
   Future<int> _applyShopProfile(
     Transaction txn,
     List<Map<String, dynamic>> rows,
   ) async {
     if (rows.isEmpty) return 0;
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'shop_profile'",
-    );
-    if (tables.isEmpty) return 0;
     var count = 0;
     for (final row in rows) {
       final values = <String, Object?>{
@@ -1534,18 +1514,13 @@ class SyncPullApplier {
     return count;
   }
 
-  /// Round 5 C3: faktur cities, cloud-wins mutable rows guarded by a
+  /// Faktur cities, cloud-wins mutable rows guarded by a
   /// pending outbox entry.
   Future<int> _applyFakturCities(
     Transaction txn,
     List<Map<String, dynamic>> rows,
   ) async {
     if (rows.isEmpty) return 0;
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'faktur_cities'",
-    );
-    if (tables.isEmpty) return 0;
     var count = 0;
     for (final row in rows) {
       final id = _str(row['id']);
@@ -1655,18 +1630,13 @@ class SyncPullApplier {
     return count;
   }
 
-  /// Round 4 I1: customers on the owner's bulk-order list. Mutable rows
+  /// Customers on the owner's bulk-order list. Mutable rows
   /// guarded by a pending outbox entry, newest updated_at wins.
   Future<int> _applyBulkCustomers(
     Transaction txn,
     List<Map<String, dynamic>> rows,
   ) async {
     if (rows.isEmpty) return 0;
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'bulk_customers'",
-    );
-    if (tables.isEmpty) return 0;
     var count = 0;
     for (final row in rows) {
       final id = _str(row['id']);
@@ -1711,21 +1681,15 @@ class SyncPullApplier {
     return count;
   }
 
-  /// F2 bulk orders are mutable master data: the server row wins when it is
+  /// bulk orders are mutable master data: the server row wins when it is
   /// newer, gated by [_hasPending] on the order entity so an un-acked local
   /// edit is never clobbered. `order_no` and `unit_cost_mm` come from the
-  /// server. `bulk_orders` exists from schema v48; an older database
-  /// records nothing rather than failing the page.
+  /// server.
   Future<int> _applyBulkOrders(
     Transaction txn,
     List<Map<String, dynamic>> rows,
   ) async {
     if (rows.isEmpty) return 0;
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'bulk_orders'",
-    );
-    if (tables.isEmpty) return 0;
     var count = 0;
     for (final row in rows) {
       final id = _str(row['id']);
@@ -1754,7 +1718,7 @@ class SyncPullApplier {
         'checked_by': _str(row['checked_by']),
         'released_at': _localIso(row['released_at']),
         'released_by': _str(row['released_by']),
-        // R3-B: the one-way Paid step travels with the order like every
+        // The one-way Paid step travels with the order like every
         // other state stamp.
         'paid_step_at': _localIso(row['paid_step_at']),
         'paid_step_by': _str(row['paid_step_by']),
@@ -1795,11 +1759,6 @@ class SyncPullApplier {
     List<Map<String, dynamic>> rows,
   ) async {
     if (rows.isEmpty) return 0;
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'bulk_order_lines'",
-    );
-    if (tables.isEmpty) return 0;
     var count = 0;
     for (final row in rows) {
       final id = _str(row['id']);
@@ -1859,11 +1818,6 @@ class SyncPullApplier {
     String table,
   ) async {
     if (rows.isEmpty) return (0, 0);
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'bulk_order_takes'",
-    );
-    if (tables.isEmpty) return (0, rows.length);
     var created = 0;
     var skipped = 0;
     for (var i = 0; i < rows.length; i++) {
@@ -1910,11 +1864,6 @@ class SyncPullApplier {
     String table,
   ) async {
     if (rows.isEmpty) return (0, 0);
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'bulk_order_payments'",
-    );
-    if (tables.isEmpty) return (0, rows.length);
     var created = 0;
     var skipped = 0;
     for (var i = 0; i < rows.length; i++) {
@@ -1957,18 +1906,12 @@ class SyncPullApplier {
 
   /// Credit customers are mutable master data: a rename or a soft-delete
   /// rides the upsert channel cloud-wins, like the
-  /// Saved names. `pos_customers` exists from schema v36; an older
-  /// database records nothing rather than failing the page.
+  /// Saved names.
   Future<int> _applyPosCustomers(
     Transaction txn,
     List<Map<String, dynamic>> rows,
   ) async {
     if (rows.isEmpty) return 0;
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'pos_customers'",
-    );
-    if (tables.isEmpty) return 0;
     var count = 0;
     for (final row in rows) {
       final id = _str(row['id']);
@@ -2006,19 +1949,13 @@ class SyncPullApplier {
 
   /// Repayments are append-only ledger rows: additive like
   /// [_applySalePayments], skipped when the customer has not landed on this
-  /// device yet (a later page brings both). `credit_repayments` exists from
-  /// schema v36.
+  /// device yet (a later page brings both).
   Future<(int, int)> _applyCreditRepayments(
     Transaction txn,
     List<Map<String, dynamic>> rows,
     String table,
   ) async {
     if (rows.isEmpty) return (0, 0);
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'credit_repayments'",
-    );
-    if (tables.isEmpty) return (0, rows.length);
     var created = 0;
     var skipped = 0;
     for (var i = 0; i < rows.length; i++) {
@@ -2026,7 +1963,7 @@ class SyncPullApplier {
       final id = _str(row['id']);
       if (id == null || id.isEmpty) continue;
       if (await _exists(txn, 'credit_repayments', id)) {
-        // A void refund ('refund:<sale id>', migration 20270109) is written
+        // A void refund ('refund:<sale id>') is written
         // by the till AND by the cloud when it applies the void; the cloud's
         // amount is authoritative (it sees every device's collections).
         if (id.startsWith('refund:')) {
@@ -2075,7 +2012,7 @@ class SyncPullApplier {
     return (created, skipped);
   }
 
-  /// Round 3: the immutable sale-edit ledger. Revisions and payment deltas
+  /// The immutable sale-edit ledger. Revisions and payment deltas
   /// are append-only — a row that already exists locally is never rewritten,
   /// because the local copy may carry an edit the cloud has not seen yet.
   Future<int> _applySaleRevisions(
@@ -2084,11 +2021,6 @@ class SyncPullApplier {
     List<Map<String, dynamic>> changeRows,
   ) async {
     if (revisionRows.isEmpty && changeRows.isEmpty) return 0;
-    final tables = await txn.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND "
-      "name IN ('sale_revisions', 'sale_payment_changes')",
-    );
-    if (tables.isEmpty) return 0;
     var created = 0;
     for (var i = 0; i < revisionRows.length; i++) {
       final row = revisionRows[i];
@@ -2097,7 +2029,7 @@ class SyncPullApplier {
       final known = await _exists(txn, 'sale_revisions', id);
       final saleId = _str(row['sale_id']);
       if (saleId == null || saleId.isEmpty) continue;
-      final revisionNo = _int(row['revision_no']) ?? 0;
+      final revisionNo = _int(row['revision_no']);
       final localSale = await txn.query(
         'sales',
         columns: const ['edit_count'],
@@ -2132,7 +2064,7 @@ class SyncPullApplier {
       // A sale that was pulled after its edit already holds the new lines;
       // only the revision itself was missing.
       if (revisionNo <= localCount) continue;
-      // R3-B: a revision newer than the local edit_count IS the edit. The
+      // A revision newer than the local edit_count IS the edit. The
       // lines and payments land from after_json; the stock difference does
       // not post here — it arrives through the pulled stock movements (the
       // server posted it once under the revision's stock operation), so
@@ -2209,17 +2141,15 @@ class SyncPullApplier {
         await _dropOwnMovements(txn, id);
         await txn.delete('stock_operations', where: 'id = ?', whereArgs: [id]);
       case SyncEntities.salePickup:
-        // The ledger has a guard against deleting; it is put back at once.
-        const guard = 'sale_pickups_no_delete';
-        final sql = (await txn.query(
-          'sqlite_master',
-          columns: ['sql'],
-          where: "type = 'trigger' AND name = ?",
-          whereArgs: [guard],
-        )).firstOrNull?['sql'] as String?;
-        if (sql != null) await txn.execute('DROP TRIGGER $guard');
-        await txn.delete('sale_pickups', where: 'id = ?', whereArgs: [id]);
-        if (sql != null) await txn.execute(sql);
+        await _deleteFromLedger(txn, 'sale_pickups', id);
+      case SyncEntities.bulkOrderTake:
+        // Another device had given these goods already.
+        await _deleteFromLedger(txn, 'bulk_order_takes', id);
+        await txn.delete(
+          'workers_pay_entries',
+          where: 'id IN (?, ?)',
+          whereArgs: ['wp:load:$id', 'wp:return:$id'],
+        );
       case SyncEntities.picklistItem:
         // Goods of a line that is not in the sale any more: the cloud never
         // had this row. One it does have comes back with its next answer.
@@ -2234,6 +2164,20 @@ class SyncPullApplier {
           await txn.delete('picklist_items', where: 'id = ?', whereArgs: [id]);
         }
     }
+  }
+
+  /// The ledger has a guard against deleting; it is put back at once.
+  Future<void> _deleteFromLedger(Transaction txn, String table, String id) async {
+    final guard = '${table}_no_delete';
+    final sql = (await txn.query(
+      'sqlite_master',
+      columns: ['sql'],
+      where: "type = 'trigger' AND name = ?",
+      whereArgs: [guard],
+    )).firstOrNull?['sql'] as String?;
+    if (sql != null) await txn.execute('DROP TRIGGER $guard');
+    await txn.delete(table, where: 'id = ?', whereArgs: [id]);
+    if (sql != null) await txn.execute(sql);
   }
 
   /// Takes back what this device guessed for [operationId].
@@ -2482,7 +2426,7 @@ class SyncPullApplier {
         'stock_store_id': item['stock_store_id'],
         'product_name_snapshot': item['product_name_snapshot'],
         'unit_price_snapshot_minor_units':
-            _int(item['unit_price_snapshot_minor_units']) ?? 0,
+            _int(item['unit_price_snapshot_minor_units']),
         'quantity_text': _str(item['quantity_text']) ?? '0',
         'billing_quantity_milliunits': _int(
           item['billing_quantity_milliunits'],
@@ -2492,8 +2436,8 @@ class SyncPullApplier {
           item['unit_factor_milliunits'],
         ),
         'line_discount_minor_units':
-            _int(item['line_discount_minor_units']) ?? 0,
-        'line_total_minor_units': _int(item['line_total_minor_units']) ?? 0,
+            _int(item['line_discount_minor_units']),
+        'line_total_minor_units': _int(item['line_total_minor_units']),
         'notes': item['notes'],
         'unit_cost_mm': _nullableInt(item['unit_cost_mm']),
       };
@@ -2532,7 +2476,7 @@ class SyncPullApplier {
       if (entry is! Map) continue;
       final payment = Map<String, dynamic>.from(entry);
       final method = (_str(payment['method']) ?? '').toUpperCase();
-      final amount = _int(payment['amount_minor_units']) ?? 0;
+      final amount = _int(payment['amount_minor_units']);
       if (amount <= 0) continue;
       if (method == 'CASH') {
         cash += amount;
@@ -2559,9 +2503,9 @@ class SyncPullApplier {
         ? 'BANK'
         : 'CASH';
 
-    final subtotal = _int(totals['subtotal']) ?? 0;
+    final subtotal = _int(totals['subtotal']);
     final total =
-        _int(totals['total']) ?? (subtotal - (_int(totals['discount']) ?? 0));
+        _int(totals['total']);
     await txn.update(
       'sales',
       {
@@ -2785,7 +2729,7 @@ class SyncPullApplier {
         // the row loses the updated_at race (see below).
         'avg_cost_mm': _nullableInt(row['avg_cost_mm']),
         'is_active': row['is_active'] == 0 ? 0 : 1,
-        // v34 reference fields. A cloud row that does not carry a photo or
+        // Reference fields. A cloud row that does not carry a photo or
         // text fields is authoritative for them (the server is the newest
         // copy when the update passes the _outdated gate), so absent keys
         // write NULL rather than freezing the local value.
@@ -3439,7 +3383,7 @@ class SyncPullApplier {
         // cloud took the edited goods out, so this device's guess goes.
         if (row['status'] == 'VOIDED') await _dropOwnMovements(txn, 'pv-$id');
       }
-      // Round 4 G1: an edited purchase pulls its replacement wholesale.
+      // An edited purchase pulls its replacement wholesale.
       // When the pulled header's edit_count is greater than the local one,
       // another device's edit landed: drop the local lines (their ids are
       // obsolete — the replacement lines below carry device-generated ids)
@@ -3604,7 +3548,7 @@ class SyncPullApplier {
     }
   }
 
-  /// Round 4 G1: append-only purchase-edit revisions, one row per id. The
+  /// Append-only purchase-edit revisions, one row per id. The
   /// cloud's lines replace this device's guess. The
   /// revision foreign-keys its purchase header; an orphan stops the page
   /// so the row is retried, never skipped past the cursor.
@@ -3671,7 +3615,7 @@ class SyncPullApplier {
     return count;
   }
 
-  /// Round 4 H1: the append-only workers' pay ledger. INSERT OR IGNORE by
+  /// The append-only workers' pay ledger. INSERT OR IGNORE by
   /// id; the deterministic entry ids mean the device row and its server
   /// copy are the same row, so a replay never double-counts.
   /// True while this device's own void request or owner decision on the
@@ -4667,11 +4611,8 @@ class SyncPullApplier {
         _noteOrphan(table, i, row);
         break;
       }
-      // v34 composite PK: the image identity comes from the payload when
-      // present; legacy one-image-per-product rows (and the server's 'primary'
-      // backfill) fall back to 'primary', the same constant the migration and
-      // local v34 rebuild use, so a pulled legacy row converges onto the
-      // backfilled row instead of forking a duplicate.
+      // The image identity comes from the payload; a row without one is the
+      // item's only image, 'primary'.
       final imageId = _str(row['image_id']) ?? 'primary';
       final sortOrder = _int(row['sort_order']);
 
@@ -4742,8 +4683,7 @@ class SyncPullApplier {
           _nowIso();
       final createdAt = _localIso(row['created_at']) ?? _nowIso();
 
-      // A queued local write of this image (keyed by product id for legacy
-      // payloads, by image id for v34 multi-image) wins over the cloud copy.
+      // A queued local write of this image (by product id or by image id) wins over the cloud copy.
       if (await _hasPending(txn, 'product_image', productId) ||
           await _hasPending(txn, 'product_image', imageEntityId) ||
           (imageId != productId &&
@@ -4971,15 +4911,15 @@ class CloudSyncPuller {
     'pos_customers',
     'sales',
     'sale_items',
-    // F1 ledger rows point at both sale and sale_item, so they land after
+    // ledger rows point at both sale and sale_item, so they land after
     // both parents. Payment allocations are sale children too.
     'sale_pickups',
     'sale_payments',
-    // Round 3 sale-edit ledger: revisions and payment deltas come after the
+    // sale-edit ledger: revisions and payment deltas come after the
     // sale and its payments.
     'sale_revisions',
     'sale_payment_changes',
-    // F2 bulk orders: parents before children, right after the sale
+    // bulk orders: parents before children, right after the sale
     // children they mirror.
     'bulk_orders',
     'bulk_order_lines',
@@ -4991,8 +4931,8 @@ class CloudSyncPuller {
     // PURCHASE_RECEIPT movements always find operation headers and stock.
     'direct_purchases',
     'direct_purchase_lines',
-    // Round 4: edits of a purchase and the workers' pay ledger. Both were
-    // served and applied but never asked for until Round 7.
+    // Edits of a purchase and the workers' pay ledger. Both were
+    // served and applied like the rest.
     'purchase_revisions',
     'workers_pay_entries',
     'stock_movements',
@@ -5014,11 +4954,6 @@ class CloudSyncPuller {
 
   /// Prefix of the settings key holding one table's last committed cursor.
   static const String cursorSettingKey = 'sync_cursor';
-
-  /// One-time flag for the picklist-pricing repair below. Bump the suffix if a
-  /// future column needs the same re-read.
-  static const String _picklistPriceBackfillKey =
-      'sync_backfill.picklist_item_prices.v1';
 
   /// Ceiling per run, per table, so one enormous backlog cannot pin the till on
   /// the network. The next tick continues from the stored cursor.
@@ -5042,7 +4977,6 @@ class CloudSyncPuller {
   Future<SyncApplyReport> pullNow({int pageSize = 1000}) async {
     if (!backend.isConfigured) return SyncApplyReport.empty;
 
-    await _backfillPicklistPrices();
 
     // One cursor per table. A keyset cursor only orders rows within a single
     // table, so paging them together would let a busy table push the cursor
@@ -5275,32 +5209,6 @@ class CloudSyncPuller {
       where: 'key = ?',
       whereArgs: ['${orphanStrikesKeyPrefix}$table'],
     );
-  }
-
-  /// Older builds pulled `picklist_items` without copying the schema-21 price
-  /// columns, so lines created in the PWA landed here with 0.00 Br. The cursor
-  /// has already moved past those rows, so the corrected applier would never
-  /// see them again. Clear that one cursor once: the next pull re-reads every
-  /// picklist line, and the newest-wins update backfills the price in place.
-  /// A fresh install has no cursor, so this is a no-op beyond setting the flag.
-  Future<void> _backfillPicklistPrices() async {
-    final seen = await db.query(
-      'settings',
-      columns: const ['key'],
-      where: 'key = ?',
-      whereArgs: const [_picklistPriceBackfillKey],
-      limit: 1,
-    );
-    if (seen.isNotEmpty) return;
-    await db.delete(
-      'settings',
-      where: 'key = ?',
-      whereArgs: [cursorKeyFor('picklist_items')],
-    );
-    await db.insert('settings', {
-      'key': _picklistPriceBackfillKey,
-      'value': '1',
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<Map<String, dynamic>?> _readCursor(String table) async {

@@ -8,7 +8,7 @@ const SESSION_TTL_SECONDS = 3650 * 24 * 3600; // ~10 years; matches SessionStore
 
 // Verification accepts only these cost factors. A malformed or hostile stored
 // value can no longer force an unbounded PBKDF2 run (CPU denial of service) or
-// silently downgrade below the 10k floor. Legacy 210k hashes keep working.
+// silently downgrade below the 10k floor.
 const PBKDF2_SUPPORTED_ITERATIONS = new Set([10000, 210000, 300000]);
 
 // Request/credential input bounds. These cap the work a single public request
@@ -26,10 +26,8 @@ const ACTOR_GRANT_TTL_SECONDS = 30 * 24 * 3600;
 const OWNER = "OWNER";
 const CASHIER = "CASHIER";
 
-// --- Durable login throttle (audit #14, Request 2) -------------------------
-// The old limiter was an in-memory Map: every cold start (and every extra
-// function instance) reset it, so it never actually bounded a distributed
-// attacker. Limits now live in `rate_limit_buckets` behind the atomic
+// --- Durable login throttle -------------------------
+// Limits live in `rate_limit_buckets` behind the atomic
 // `rate_limit_hit` / `rate_limit_reset` RPCs — they survive restarts,
 // concurrent hits cannot bypass them, and bucket keys are HMAC-SHA256
 // digests so no raw username, activation code, or IP is stored.
@@ -1043,7 +1041,7 @@ async function changePassword(db: any, ctx: Ctx, body: any): Promise<Response> {
   ) {
     return json({ ok: false, error: "Password is too long." }, 400);
   }
-  // SEC-04: guessing the current password here is the same attack as
+  // Guessing the current password here is the same attack as
   // guessing it at login, so it shares the login failure bucket (same key:
   // tenant + lower-cased username) and the same ceiling.
   const tkey = `${ctx.customerId}|${String(user.username ?? "").toLowerCase()}`;

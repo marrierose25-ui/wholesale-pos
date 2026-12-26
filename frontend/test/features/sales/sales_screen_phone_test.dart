@@ -100,7 +100,7 @@ void main() {
       // The screen kicks off an async DB load (ensureActiveShift) in initState.
       await pumpFrames();
 
-      // Round 3: the POS tab IS the single-screen New sale cart directly.
+      // The POS tab IS the single-screen New sale cart directly.
       expect(find.text('New sale'), findsOneWidget);
       expect(tester.takeException(), isNull); // main screen alone must fit
 
@@ -137,7 +137,7 @@ void main() {
       await tester.tap(find.text('Done'));
       await pumpFrames(10);
 
-      // Pick Walk-in customer (Round 4: no default).
+      // Pick Walk-in customer (no default).
       await tester.enterText(
         find.byKey(const Key('customer_search_field')),
         'Berari',

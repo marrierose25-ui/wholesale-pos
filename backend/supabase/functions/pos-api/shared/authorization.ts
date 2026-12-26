@@ -19,9 +19,9 @@ const FEATURE_KEYS = new Set([
   // Cost/profit visibility inside inventory surfaces — a data-visibility
   // tick, never an action gate and never a nav destination.
   "cost_profit",
-  // F1 collect-later ledger and Pickups screen.
+  // Collect-later ledger and Pickups screen.
   "pickups",
-  // F2 bulk orders: entry/edit vs the worker take tick.
+  // Bulk orders: entry/edit vs the worker take tick.
   "bulk_orders",
   "bulk_orders_take",
   // Loads sold outside the shop's own stock.
@@ -81,21 +81,21 @@ const OWNER_ONLY = new Set([
   "deactivate_device",
   "reactivate_device",
   "swap_collect_later",
-  // F2: check/release/paid/cancel move revenue, stock release and money.
+  // Check/release/paid/cancel move revenue, stock release and money.
   "unrelease_bulk_order",
   "set_bulk_order_rest_moved",
   "untake_bulk_order_line",
   "faktur_pay",
-  // Round 4 I1: only the owner edits the bulk-order customer list/prices.
+  // Only the owner edits the bulk-order customer list/prices.
   "save_bulk_customer",
   "remove_bulk_customer",
-  // Round 5 C3/C7: faktur cities and faktur payments are owner-only.
+  // Faktur cities and faktur payments are owner-only.
   "save_faktur_city",
   "delete_faktur_city",
   "move_bulk_customer",
-  // F3: the shop print header is an owner setting.
+  // The shop print header is an owner setting.
   "save_shop_profile",
-  // R3-B: only the owner decides cash-movement void requests.
+  // Only the owner decides cash-movement void requests.
   "approve_cash_void",
   "reject_cash_void",
   // Salesman: a seller only adds sales; the SQL repeats every check.
@@ -139,16 +139,16 @@ const ACTION_FEATURES: Record<string, string[]> = {
   next_receipt_number: ["pos"],
   insert_sale: ["pos"],
   get_sale: ["pos"],
-  // R3-B: editing a finished sale is a POS action (no owner approval).
+  // Editing a finished sale is a POS action (no owner approval).
   edit_sale: ["pos"],
-  // R3: the sale's own cashier or the owner (checked in the handler).
+  // The sale's own cashier or the owner (checked in the handler).
   get_sale_revisions: ["pos"],
   request_cash_void: ["register"],
-  // R3: the Register screen reads these with the `register` tick, so it is
+  // The Register screen reads these with the `register` tick, so it is
   // accepted alongside the dedicated Register History tick.
   register_day: ["register_history", "register"],
   register_days: ["register_history", "register"],
-  // F1 collect-later ledger: the Pickups tick can record collection and refunds.
+  // Collect-later ledger: the Pickups tick can record collection and refunds.
   list_waiting_pickups: ["pickups", "dashboard", "reports"],
   list_done_pickups: ["pickups"],
   record_pickup: ["pickups"],
@@ -156,7 +156,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   cancel_pickup_remainder: ["pickups"],
   send_pickup_to_warehouse: ["pickups"],
   pickup_history: ["pickups"],
-  // F2 bulk orders: readers see the list/detail with either tick; the entry
+  // Bulk orders: readers see the list/detail with either tick; the entry
   // tick edits, the take tick only ticks released rows. The owner-only money
   // and lifecycle actions sit in OWNER_ONLY above.
   list_bulk_orders: [
@@ -202,7 +202,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
     "warehouse_fill",
     "dashboard",
   ],
-  // F3 shop profile: readable by any signed-in user (printed on documents);
+  // Shop profile: readable by any signed-in user (printed on documents);
   // an empty feature list means "no feature tick needed". Saving is OWNER_ONLY.
   get_shop_profile: [],
   // Customer credit: the directory and the repayment ledger ride the same
@@ -234,7 +234,7 @@ const ACTION_FEATURES: Record<string, string[]> = {
   open_shift: ["register"],
   close_shift: ["register"],
   add_cash_movement: ["register"],
-  // H1: the workers' pay pill is visible to register users; paying is
+  // The workers' pay pill is visible to register users; paying is
   // owner-only, enforced inside pos_pay_workers itself.
   get_workers_pay: ["register"],
   pay_workers: ["register"],
@@ -253,12 +253,10 @@ const ACTION_FEATURES: Record<string, string[]> = {
   // Correcting or removing a line is a warehouse-floor action: both ticks may
   // do it (the owner asked fill workers to fix a wrong entry without waiting
   // for the shop). Creating a list and its customer directory stay shop-only.
-  update_picklist_item: ["warehouse", "warehouse_fill"],
   delete_picklist_item: ["warehouse", "warehouse_fill"],
   delete_picklist: ["warehouse", "warehouse_fill"],
   get_customers: ["warehouse", "warehouse_fill", "bulk_orders_take"],
   add_customer: ["warehouse"],
-  toggle_picklist_item: ["warehouse", "warehouse_fill"],
   // History. search_sales is also needed by the Register History day drill-down
   // (which sales brought cash in that day), so register_history unlocks it too.
   search_sales: ["history", "register_history", "dashboard", "reports"],

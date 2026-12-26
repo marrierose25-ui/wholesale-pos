@@ -5,7 +5,7 @@ import 'package:sqflite/sqflite.dart';
 /// A locally-authorized owner transition that still needs authoritative
 /// cloud authorization through `pos-api`.
 ///
-/// Stage 4.1 / audit H1: the sync gateway no longer applies VOIDED sales or
+/// The sync gateway no longer applies VOIDED sales or
 /// decided void requests from pushed payloads — a license proves the device,
 /// never which user acted. So when an owner voids a sale (or decides a void
 /// request) while this till is offline, the local row changes immediately
@@ -62,7 +62,7 @@ class PendingOwnerAction {
       final userId = json['local_user_id'];
       final created = json['created_at'];
       final reason = json['reason'];
-      // Strict validation (Stage 4.1.4): every field must have the exact
+      // Strict validation: every field must have the exact
       // expected type — a wrong type is corruption, never a TypeError and
       // never a silent repair.
       if (kind is! String ||
@@ -99,7 +99,7 @@ class PendingOwnerAction {
 /// void it describes; a crash can therefore never produce a voided sale
 /// with no pending record (or a pending record for a rolled-back void).
 /// Thrown when the persisted pending-action record cannot be decoded or
-/// validated (Stage 4.1.3). The raw `settings` value is NEVER overwritten or
+/// validated. The raw `settings` value is NEVER overwritten or
 /// deleted on this path — [PendingOwnerActions.corruptRaw] exposes it for
 /// recovery — because silently treating corruption as an empty queue would
 /// lose owner-authorized voids that still owe the cloud a transition.
@@ -119,7 +119,7 @@ class PendingOwnerActions {
   static const String approveVoid = 'approve_void';
   static const String rejectVoid = 'reject_void';
 
-  /// Round 6 M13. Target: the purchase id for [voidPurchase], the void
+  /// Target: the purchase id for [voidPurchase], the void
   /// request id for the two decisions.
   static const String voidPurchase = 'void_purchase';
   static const String approvePurchaseVoid = 'approve_purchase_void';
@@ -225,7 +225,7 @@ class PendingOwnerActions {
   /// Drops every entry the server has now confirmed (or that no longer
   /// needs authorizing). Entries not named here stay pending.
   ///
-  /// The read/filter/write runs inside ONE transaction (Stage 4.1.4): a
+  /// The read/filter/write runs inside ONE transaction: a
   /// concurrent [record] cannot be lost between the load and the write,
   /// because sqflite serializes transactions on the same database.
   static Future<void> removeConfirmed(

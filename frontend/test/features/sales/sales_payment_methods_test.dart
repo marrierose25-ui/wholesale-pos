@@ -143,7 +143,7 @@ void main() {
       await tester.tap(find.text('Done'));
       await pumpFrames(tester, 10);
     }
-    // Pick Walk-in customer so the form is complete (Round 4: no default).
+    // Pick Walk-in customer so the form is complete (no default).
     await tester.enterText(
       find.byKey(const Key('customer_search_field')),
       'Berari',
@@ -242,7 +242,7 @@ void main() {
       await openFilledForm(tester);
       await nextStep(tester);
 
-      // Round 3: Note is optional, so posting is blocked when leaving money
+      // Note is optional, so posting is blocked when leaving money
       // on credit for a walk-in customer (no saved customer selected).
       await tester.enterText(find.byKey(const Key('pos_cash')), '0');
       await tester.pump();

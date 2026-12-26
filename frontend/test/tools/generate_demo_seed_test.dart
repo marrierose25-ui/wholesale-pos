@@ -655,7 +655,7 @@ Future<String> _seed(Database db) async {
     );
   }
 
-  // CR-06: a loan is money owed by a named customer, so the demo's credit
+  // A loan is money owed by a named customer, so the demo's credit
   // sale needs a real pos_customers row to point at.
   const loanCustomerId = 'demo-customer-chowdeck';
   await db.insert('pos_customers', {

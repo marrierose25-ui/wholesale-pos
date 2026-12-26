@@ -26,10 +26,6 @@ class SqfliteReportingRepository implements ReportingRepository {
       'CASE WHEN sales.payment_method = \'$method\' '
       'THEN sales.total_minor_units ELSE 0 END)';
 
-  /// Cash + bank collected on one sale row — the revenue figure.
-  static final String _collectedSql =
-      '(${_tenderSql('CASH')} + ${_tenderSql('BANK')})';
-
   @override
   Future<List<Map<String, dynamic>>> getRevenueTrend(
     DateRange period, {
@@ -54,7 +50,7 @@ class SqfliteReportingRepository implements ReportingRepository {
     ''',
       args,
     );
-    // Round 5 A14: faktur items totals per day on checked_at, +1 count each.
+    // Faktur items totals per day on checked_at, +1 count each.
     final fakturRows = await _db.rawQuery('''
       SELECT substr(o.checked_at, 1, 10) AS day,
         COUNT(DISTINCT o.id) AS count,
@@ -110,7 +106,7 @@ class SqfliteReportingRepository implements ReportingRepository {
 
     // Count every completed sale (loans included); sum money only from the
     // tenders that actually collected it (cash + bank rows, with the header
-    // fallback for pre-v35 sales).
+    // fallback for sales without payment rows).
     final revenueRow = await _db.rawQuery('''
       SELECT COUNT(*) AS count,
              COALESCE(SUM(sales.total_minor_units - COALESCE((SELECT SUM(pk.refund_minor_units) FROM sale_pickups pk WHERE pk.sale_id = sales.id AND pk.kind = 'CANCEL'), 0)), 0) AS total
@@ -130,7 +126,7 @@ class SqfliteReportingRepository implements ReportingRepository {
     final cashRefundRow = await _db.rawQuery("SELECT COALESCE(SUM(pk.refund_minor_units),0) AS total FROM sale_pickups pk JOIN sales s ON s.id=pk.sale_id WHERE pk.kind='CANCEL' AND pk.refund_method='CASH' AND s.status='COMPLETED' AND ${notDemoOperator('s.cashier_id')} AND pk.created_at >= ? AND pk.created_at < ?", rangeArgs);
     final bankRefundRow = await _db.rawQuery("SELECT COALESCE(SUM(pk.refund_minor_units),0) AS total FROM sale_pickups pk JOIN sales s ON s.id=pk.sale_id WHERE pk.kind='CANCEL' AND pk.refund_method='BANK' AND s.status='COMPLETED' AND ${notDemoOperator('s.cashier_id')} AND pk.created_at >= ? AND pk.created_at < ?", rangeArgs);
 
-    // Round 5 A14: faktur payments (cash / bank) made in the range add to
+    // Faktur payments (cash / bank) made in the range add to
     // the collected tiles; refunds subtract.
     Future<int> fakturPayments(String method) async {
       final rows = await _db.rawQuery('''
@@ -182,7 +178,7 @@ class SqfliteReportingRepository implements ReportingRepository {
       }
     }
 
-    // F2 bulk orders checked in the range: their items total is revenue and
+    // bulk orders checked in the range: their items total is revenue and
     // each order counts as one sale. Workers' price is excluded.
     final bulkRow = await _db.rawQuery('''
       SELECT COUNT(DISTINCT o.id) AS count,
@@ -265,10 +261,10 @@ class SqfliteReportingRepository implements ReportingRepository {
     final rangeClause = period == null
         ? ''
         : ' AND sales.created_at >= ? AND sales.created_at < ?';
-    // MU-03: lines billed in different units of one product (2 Carton +
+    // Lines billed in different units of one product (2 Carton +
     // 5 Piece) are summed in smallest-unit milliunits, never as raw billed
     // quantities, and the total is labelled with the smallest unit.
-    // Round 5 A14: credit sales count like the dashboard revenue, and live
+    // Credit sales count like the dashboard revenue, and live
     // faktur lines are unioned in (smallest-unit qty, line total rounded
     // half up per line).
     final rows = await _db.rawQuery('''
@@ -349,7 +345,7 @@ class SqfliteReportingRepository implements ReportingRepository {
   }
 
   // -------------------------------------------------------------------
-  // Task 2.1 — F4 reporting.
+  // reporting.
   //
   // Every figure below follows the reporting contract exactly:
   //  * revenue is the line total minus the line's share of the header
@@ -607,7 +603,7 @@ class SqfliteReportingRepository implements ReportingRepository {
       args,
     );
 
-    // F1 (D-REPORT): a collect-later CANCEL reduces its sale line's revenue
+    // A collect-later CANCEL reduces its sale line's revenue
     // by the refund actually credited and its cost by the cancelled quantity
     // at the line's frozen cost — on the SALE's day, because the reduction
     // rides inside the sale's own line rather than appearing on the cancel
@@ -690,7 +686,7 @@ class SqfliteReportingRepository implements ReportingRepository {
         );
       }
     }
-    // F2 bulk orders: a checked order's live lines are revenue on the day it
+    // bulk orders: a checked order's live lines are revenue on the day it
     // was checked, and the order counts as one sale. Workers' price never
     // enters revenue. The filter mirrors pos_report_sale_revenue_lines.
     final bulkRows = await _db.rawQuery(
@@ -916,7 +912,7 @@ class _RevenueLine {
   final int qtyMilli;
 
   /// Line total minus this line's share of the header discount, minus the
-  /// collect-later CANCEL refunds credited against the line (F1 D-REPORT).
+  /// collect-later CANCEL refunds credited against the line.
   final int revenueMinor;
 
   /// Cost at the line's `unit_cost_mm` snapshot, or null when unknown.

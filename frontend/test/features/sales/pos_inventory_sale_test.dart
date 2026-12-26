@@ -415,7 +415,7 @@ void main() {
         expect(find.text('Sugar 5kg'), findsNothing);
         // Stock and price are shown; never the cost price.
         expect(find.textContaining('12.5 kg'), findsOneWidget);
-        // Round 6: B1, whole amounts omit cents.
+        // B1, whole amounts omit cents.
         expect(find.textContaining('1,200'), findsOneWidget);
         expect(find.textContaining('900'), findsNothing);
       });
@@ -649,7 +649,7 @@ void main() {
           await pickStore(tester, 'Main Store');
           await pickProduct(tester, 'Cooking Oil');
 
-          // Round 6: a multi-unit item requires an explicit unit.
+          // A multi-unit item requires an explicit unit.
           final unitSelect = tester.widget<KitSelect<int>>(
             find.byType(KitSelect<int>),
           );
@@ -664,7 +664,7 @@ void main() {
           unitSelect.onChanged?.call(1);
           await pumpFrames(tester, 5);
 
-          // Round 6: whole prices have no decimal fraction.
+          // Whole prices have no decimal fraction.
           expect(
             tester
                 .widget<KitTextField>(lineFields().at(1))
@@ -804,7 +804,7 @@ void main() {
         await enterReason(tester, 'Walk-in');
         await pumpFrames(tester, 5);
         expect(completeEnabled(), isTrue);
-        expect(find.text('2,300 Br'), findsWidgets); // Round 6: B1
+        expect(find.text('2,300 Br'), findsWidgets);
       });
       expect(tester.takeException(), isNull);
     });
@@ -906,7 +906,7 @@ void main() {
     );
   });
 
-  testWidgets('Round 6 G1: Home/Giveaway needs a reason and costs nothing', (
+  testWidgets('Home/Giveaway needs a reason and costs nothing', (
     tester,
   ) async {
     final sales = _FakeSales();
@@ -969,7 +969,7 @@ void main() {
     expect(sale.items.single.notes, 'home');
   });
 
-  testWidgets('Round 6 R7: leaving Home/Giveaway empties the money boxes', (
+  testWidgets('leaving Home/Giveaway empties the money boxes', (
     tester,
   ) async {
     final inventory = FakePosInventoryRepository()

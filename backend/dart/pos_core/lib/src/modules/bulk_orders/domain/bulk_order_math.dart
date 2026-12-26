@@ -77,7 +77,7 @@ abstract final class BulkOrderMath {
         unitFactorMilli: line.unitFactorMilliunits,
       );
 
-  /// Smallest-unit milliunits reserved by a faktur (M4). For each live line
+  /// Smallest-unit milliunits reserved by a faktur. For each live line
   /// sum `smallest-unit(quantity − cancelled)` per product; a cancelled order
   /// reserves nothing. Used to compute the reserve delta on create/edit/cancel.
   static Map<String, int> reservedByProduct(BulkOrder order) {
@@ -92,7 +92,7 @@ abstract final class BulkOrderMath {
   }
 
   /// Net quantity taken of a line: Σ TAKE − Σ RETURN, in billed milliunits.
-  /// LATER rows are not takes (M9) and are ignored.
+  /// LATER rows are not takes and are ignored.
   static int taken(BulkOrderLine line, List<BulkOrderTake> takes) {
     var sum = 0;
     for (final t in takes) {
@@ -110,7 +110,7 @@ abstract final class BulkOrderMath {
   static int untaken(BulkOrderLine line, List<BulkOrderTake> takes) =>
       activeQty(line) - taken(line, takes);
 
-  /// True when the customer chose to take the rest of this line later (M9).
+  /// True when the customer chose to take the rest of this line later.
   static bool isLeftForPickup(BulkOrderLine line, List<BulkOrderTake> takes) {
     for (final t in takes) {
       if (t.isLater && t.lineId == line.id && t.orderId == line.orderId) {
@@ -120,7 +120,7 @@ abstract final class BulkOrderMath {
     return false;
   }
 
-  /// Quantity left for pickup on this line, else 0 (M9).
+  /// Quantity left for pickup on this line, else 0.
   static int leftForPickup(BulkOrderLine line, List<BulkOrderTake> takes) =>
       isLeftForPickup(line, takes) ? untaken(line, takes) : 0;
 
@@ -193,7 +193,7 @@ abstract final class BulkOrderMath {
   static int refundNeeded(BulkOrderTotals totals) => totals.overpaid;
 
   /// NONE / PARTIAL / TAKEN across the order's live lines. A line whose rest
-  /// is left for pickup (M9) counts as fulfilled in step terms.
+  /// is left for pickup counts as fulfilled in step terms.
   static String fulfilment(BulkOrder order) {
     var any = false;
     var allFulfilled = true;

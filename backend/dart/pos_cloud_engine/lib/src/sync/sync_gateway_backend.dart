@@ -7,7 +7,7 @@ import 'package:pos_contracts/pos_contracts.dart';
 import 'supabase_sync_backend.dart';
 
 /// Pushes the local outbox through the `sync` Edge Function gateway
-/// (Phase 18) instead of talking to PostgREST with a secret key.
+/// instead of talking to PostgREST with a secret key.
 ///
 /// Why this exists: an APK or a buyer's desktop build can never contain a
 /// key that bypasses row-level security — anything shipped inside a
@@ -312,7 +312,7 @@ class SyncGatewayBackend implements SyncBackend, SyncRecoveryBackend, SyncBatchP
     return text.isEmpty ? 'waiting on the cloud' : text;
   }
 
-  /// Quarantine recovery (Request 3 P1): asks the gateway to re-queue each
+  /// Quarantine recovery: asks the gateway to re-queue each
   /// entry's still-REJECTED staged row and re-run it through pos_sync_apply.
   /// The payload is NOT re-sent — the server already holds it; only the
   /// entity identity is needed to find the staged row.

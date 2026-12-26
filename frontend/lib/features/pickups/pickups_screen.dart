@@ -32,7 +32,7 @@ typedef PickupSwapLauncher = Future<void> Function(
 
 String _q(int milli) => MoneyUtils.milliunitsToString(milli);
 
-/// ቀሪ እቃ (Round 3, D6; Round 4, F2): a history list. Pills "Waiting (n)" /
+/// ቀሪ እቃ: a history list. Pills "Waiting (n)" /
 /// "Done" over history-style cards — customer + phone, receipt no on the
 /// right, sale date, the first two "item · qty waiting" lines and an amber
 /// "n items waiting" chip. Tap pushes the detail: the lines with "Hand over
@@ -1103,7 +1103,7 @@ class _PickupDetailScreenState extends State<PickupDetailScreen> {
 }
 
 /// The selected sale: header, items table with "Hand over now" steppers
-/// (start at 0, max = waiting here), the F3 default bottom button —
+/// (start at 0, max = waiting here), the default bottom button —
 /// "Send to warehouse" for sales from a warehouse store, else "Hand over"
 /// (the other action stays in the 3-dot menu) — and the history timeline.
 class PickupDetailPanel extends StatefulWidget {
@@ -1281,7 +1281,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
       for (final l in lines)
         l.saleItemId: TextEditingController(text: _q(start(l))),
     };
-    // F3: preselect the sale's own warehouse store when the directory
+    // Preselect the sale's own warehouse store when the directory
     // knows it — the primary action opens the dialog for exactly this sale.
     String? storeId = _warehouseStores.any((s) => s.id == _order.saleStoreId)
         ? _order.saleStoreId
@@ -1587,7 +1587,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
     final freeAny = _order.lines.any((l) => l.freeMilliunits > 0);
     final waitingAny = _order.lines.any((l) => l.waitingMilliunits > 0);
     final map = _handOverMap;
-    // F3: a sale from a warehouse (auto_picklist) store defaults to sending
+    // A sale from a warehouse (auto_picklist) store defaults to sending
     // its goods to that warehouse — "Send to warehouse" becomes the primary
     // bottom button and "Hand over now" moves into the 3-dot menu. Sellable
     // stores keep today's behaviour.
@@ -1782,7 +1782,7 @@ class _PickupDetailPanelState extends State<PickupDetailPanel> {
   }
 }
 
-/// Read-only detail of a fully collected/cancelled sale (Round 4, F2 "Done"):
+/// Read-only detail of a fully collected/cancelled sale:
 /// header card, the final Bought | Collected | Cancelled split and the
 /// pickup history. No steppers, no actions.
 class _DonePickupDetail extends StatefulWidget {

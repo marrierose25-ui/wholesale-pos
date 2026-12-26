@@ -1074,8 +1074,7 @@ class SqfliteInventoryRepository
   }
 
   /// Seeds `avg_cost_mm` on a freshly created product from its bought
-  /// price, converted to a per-smallest-unit cost through the unit chain —
-  /// the same rule the v45 schema seed applies to existing products. A
+  /// price, converted to a per-smallest-unit cost through the unit chain. A
   /// bought price of 0 means unknown, so the column stays NULL.
   static Future<void> _seedProductAverageCost(
     DatabaseExecutor txn,

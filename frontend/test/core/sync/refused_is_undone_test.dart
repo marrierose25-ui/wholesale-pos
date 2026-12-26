@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_contracts/pos_contracts.dart';
 import 'package:pos_core/inventory.dart';
-import 'package:pos_core/sales.dart';
+import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -530,6 +530,58 @@ void main() {
     // The ledger is guarded again.
     expect(
       await db.query('sqlite_master', where: "name = 'sale_pickups_no_delete'"),
+      hasLength(1),
+    );
+  });
+
+  test('faktur goods another device had given', () async {
+    final now = DateTime.now();
+    await db.insert('pos_customers', {
+      'id': 'c-1',
+      'name': 'Omer',
+      'created_at': at,
+      'updated_at': at,
+    });
+    final repo = SqfliteBulkOrderRepository(db);
+    final city = await repo.saveCity(name: 'Jigjiga', userId: owner);
+    await repo.addBulkCustomer('c-1', cityId: city.id, userId: owner);
+    await repo.save(
+      order: BulkOrder(
+        id: 'f-1',
+        customerId: 'c-1',
+        storeId: 'main',
+        createdBy: owner,
+        createdAt: now,
+        updatedAt: now,
+        lines: [
+          BulkOrderLine(
+            id: 'l-1',
+            orderId: 'f-1',
+            lineNo: 1,
+            productId: 'rice',
+            productNameSnapshot: 'Rice',
+            unitFactorMilliunits: 1000,
+            quantityMilliunits: 5000,
+            listPriceMinorUnits: 50000,
+            unitPriceMinorUnits: 50000,
+            workersPriceMinorUnits: 1000,
+            createdAt: now,
+            updatedAt: now,
+          ),
+        ],
+      ),
+      userId: owner,
+    );
+    await repo.release('f-1', userId: owner);
+    await sent();
+    final before = await shown();
+    await repo.take(lineId: 'l-1', quantityMilliunits: 5000, userId: owner);
+    expect(await shown(), isNot(before));
+    await refuse(SyncEntities.bulkOrderTake);
+    expect(await shown(), before);
+    expect(await db.query('bulk_order_takes'), isEmpty);
+    expect(
+      await db.query('sqlite_master', where: "name = 'bulk_order_takes_no_delete'"),
       hasLength(1),
     );
   });

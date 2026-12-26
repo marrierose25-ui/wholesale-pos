@@ -1,4 +1,4 @@
--- BIZ-01 (20270108000000_sync_business_time.sql), on the REAL replayed
+-- On the REAL replayed
 -- schema: a sale or cash movement synced from a till keeps the time the till
 -- recorded it, clamped to [received - 7 days, received + 10 minutes]. Tender
 -- rows follow the sale; a replayed push never restamps.

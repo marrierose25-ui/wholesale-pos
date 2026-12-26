@@ -768,7 +768,7 @@ void main() {
       expect(sales.map((s) => s.id), [for (var i = 0; i < 1500; i++) 's$i']);
     });
 
-    // CR-02 (web half): the server's `customer_id` is the TENANT; the debtor
+    // The server's `customer_id` is the TENANT; the debtor
     // of a loan sale is `credit_customer_id`.
     test('getSales maps the debtor from credit_customer_id', () async {
       final row = saleRow()

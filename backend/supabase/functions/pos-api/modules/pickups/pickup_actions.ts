@@ -1,9 +1,9 @@
 import type { Ctx } from "../../shared/types.ts";
 import { allRows, json, rpcFailure, str } from "../../shared/helpers.ts";
 
-// F1 Task 4.2 (round 2): every pickup action is a thin RPC call. The money,
+// Every pickup action is a thin RPC call. The money,
 // quantity, stock and debt math lives in the SECURITY DEFINER functions in
-// migration 20270116000000_collect_later.sql — one transaction per call,
+// the server schema — one transaction per call,
 // integer/NUMERIC math mirroring CollectLaterMath and DiscountAllocation,
 // with the owner and feature gates repeated inside the function. These
 // handlers only check the envelope shape and forward the verified tenant
@@ -45,7 +45,7 @@ function cancelLines(
     );
 }
 
-// Round 4 F3: a sale's stock store (first non-null stock_store_id across its
+// A sale's stock store (first non-null stock_store_id across its
 // lines) decides the detail screen's default action. Warehouse stores
 // (auto_picklist) get "Send to warehouse" first; sellable stores keep
 // "Hand over". A read-only lookup — no money or quantity math here — so it
@@ -125,7 +125,7 @@ export async function listWaitingPickups(db: any, ctx: Ctx, body: any) {
   return json({ ok: true, orders });
 }
 
-// Round 4 F2 "Done" pill: collect-later sales with nothing left waiting in
+// "Done" pill: collect-later sales with nothing left waiting in
 // the last 30 days. Read-only display aggregation — the same lineOut /
 // waiting formulas CollectLaterMath and pos_list_waiting_pickups use, with
 // no money math (the read-only detail never computes a refund).

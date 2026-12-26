@@ -1,4 +1,4 @@
-/// Round 4 H1: the workers' pay ledger. Workers unload every purchase into
+/// The workers' pay ledger. Workers unload every purchase into
 /// every store and load bulk-order goods; each product carries a workers'
 /// price and the ledger adds up what they have earned. Earned = positive,
 /// paid = negative; the balance is the SUM of [amountMinorUnits].

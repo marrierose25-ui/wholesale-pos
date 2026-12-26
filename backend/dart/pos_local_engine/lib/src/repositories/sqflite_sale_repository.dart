@@ -190,7 +190,7 @@ class SqfliteSaleRepository implements SaleRepository {
           }
         }
         if (oldId != null) consumedOldIds.add(oldId);
-        // R3-G3: quantity_text carries the billed unit, the same
+        // Quantity_text carries the billed unit, the same
         // "12 kuntal" text a normal sale stores.
         final packUnits = Product.packUnitsFromJson(
           productRow['pack_units_json'],
@@ -841,7 +841,7 @@ class SqfliteSaleRepository implements SaleRepository {
     if (sale.payments.isNotEmpty) {
       _validatePayments(sale);
     } else if (sale.paymentMethod == 'MIXED') {
-      // CR-06: a mixed sale is defined by its split. Without payment rows
+      // A mixed sale is defined by its split. Without payment rows
       // there is nothing allocating the total across cash/bank/loan.
       throw Exception('A mixed sale needs at least one payment row.');
     } else if ((sale.paymentMethod == 'CASH' &&
@@ -856,7 +856,7 @@ class SqfliteSaleRepository implements SaleRepository {
                 sale.changeMinorUnits != 0))) {
       throw Exception('Sale totals do not match the line items or payment.');
     }
-    // CR-06: any loan amount — a whole LOAN sale or the loan part of a MIXED
+    // Any loan amount — a whole LOAN sale or the loan part of a MIXED
     // one — is money owed by a named debtor, so it needs a live customer row
     // in this same transaction.
     final loanMinorUnits = sale.payments.isNotEmpty
@@ -914,7 +914,7 @@ class SqfliteSaleRepository implements SaleRepository {
 
     if (sale.collectLater) {
       // The full line already left stock above. PICKUP rows only record how
-      // much the customer took at the counter; the rest waits in the F1
+      // much the customer took at the counter; the rest waits in the
       // ledger and is written by the Pickups screens.
       for (final item in sale.items) {
         // Warehouse (auto-picklist) lines never write a PICKUP at sale:
@@ -1003,8 +1003,8 @@ class SqfliteSaleRepository implements SaleRepository {
     if (autoRows.isEmpty) return;
     final autoStoreIds = autoRows.map((r) => r['id'] as String).toSet();
 
-    // PK-01: build every qualifying line first, in the unit the cashier sold
-    // (assumption A5), so a sale with nothing to pick writes no empty header.
+    // Build every qualifying line first, in the unit the cashier sold
+    //, so a sale with nothing to pick writes no empty header.
     final lines =
         <
           ({
@@ -1120,7 +1120,7 @@ class SqfliteSaleRepository implements SaleRepository {
     }
   }
 
-  /// PK-02: a voided sale must not still be picked and shipped. Every
+  /// A voided sale must not still be picked and shipped. Every
   /// open picklist generated for it (PENDING or PARTIAL) is cancelled the way
   /// the warehouse cancels any list — header and lines tombstoned with
   /// `deleted_at` and queued for sync — because picklists have no separate
@@ -1189,7 +1189,7 @@ class SqfliteSaleRepository implements SaleRepository {
     }
   }
 
-  /// PK-01 (assumption A5): what the warehouse picks for one sale line.
+  /// What the warehouse picks for one sale line.
   ///
   /// The label is the unit the line was billed in — found by matching the
   /// line's `unit_factor_milliunits` against the product's unit chain — so
@@ -1279,8 +1279,8 @@ class SqfliteSaleRepository implements SaleRepository {
   /// amount-paid/change fields keep their per-method contract: CASH records
   /// the tendered amount with change, MIXED records the collected cash+bank
   /// with no change, BANK/LOAN settle for the total as before.
-  /// F1 Task 4.2 (D-VOID): what voiding [sale] would refund
-  /// (owner decision 2026-12-13, replacing the CR-08 refusal): the money the
+  /// What voiding [sale] would refund
+  /// (owner decision 2026-12-13): the money the
   /// customer already repaid beyond the debt that survives the void. 0 when
   /// there is nothing to refund. The cash/bank leg of a collect-later void
   /// needs no row here — the shift summary nets it from the sale's tenders
@@ -1393,7 +1393,7 @@ class SqfliteSaleRepository implements SaleRepository {
         : 0;
   }
 
-  /// What the customer still owes (F1 D-LOAN): the loan parts of their
+  /// What the customer still owes: the loan parts of their
   /// COMPLETED sales, minus the debt their LOAN collect-later cancellations
   /// already credited, minus everything collected. Voided sales and their
   /// CANCEL rows drop out of both sides automatically.
@@ -1650,7 +1650,7 @@ class SqfliteSaleRepository implements SaleRepository {
       if (restored.isNotEmpty) continue;
 
       final deductedQuantity = deduction['quantity_milliunits'] as int;
-      // F1 Task 4.2: the remainder already cancelled from a collect-later line
+      // The remainder already cancelled from a collect-later line
       // came back through PICKUP_CANCEL, so the void only restores what was
       // still out of the shop. Never restore more than was deducted.
       final canceledRows = await txn.rawQuery(
@@ -1671,7 +1671,7 @@ class SqfliteSaleRepository implements SaleRepository {
       final returning = quantity - skipped;
 
       // Restocked units come back at the cost snapshot frozen on the sale
-      // line. A NULL snapshot (pre-v45 rows, unknown cost) leaves the
+      // line. A NULL snapshot (unknown cost) leaves the
       // average untouched; the movement still records the current average.
       final lineRows = await txn.query(
         'sale_items',
@@ -1975,7 +1975,7 @@ class SqfliteSaleRepository implements SaleRepository {
         'created_at': DateTime.now().toIso8601String(),
       });
       // The void is authoritative locally but the cloud must re-verify the
-      // owner through pos-api (Stage 4.1): record the pending transition in
+      // owner through pos-api: record the pending transition in
       // the same transaction so it survives restarts until authorized.
       await _cancelSaleLinkedPicklists(txn, saleId);
       await PendingOwnerActions.record(
@@ -2499,15 +2499,6 @@ class SqfliteSaleRepository implements SaleRepository {
     final itemsBySale = <String, List<SaleItem>>{};
     final paymentsBySale = <String, List<SalePayment>>{};
     final refundsBySale = <String, Map<String, int>>{};
-    // sale_payments only exists from schema v35; guard for databases that
-    // were opened before the upgrade finished (tests build minimal schemas).
-    final hasPaymentsTable = (await _db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'sale_payments'",
-    )).isNotEmpty;
-    final hasPickupTable = (await _db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sale_pickups'",
-    )).isNotEmpty;
     const chunkSize = 400;
     for (var start = 0; start < ids.length; start += chunkSize) {
       final end = start + chunkSize > ids.length
@@ -2522,34 +2513,29 @@ class SqfliteSaleRepository implements SaleRepository {
         orderBy: 'rowid ASC',
       );
       final cancellations = <String, Map<String, Object?>>{};
-      if (hasPickupTable) {
-        final rows = await _db.rawQuery(
-          "SELECT sale_item_id, SUM(quantity_milliunits) AS cancelled_quantity_milliunits, "
-          "SUM(refund_minor_units) AS refund_minor_units FROM sale_pickups "
-          "WHERE kind = 'CANCEL' AND sale_id IN ($placeholders) GROUP BY sale_item_id",
-          chunk,
-        );
-        for (final row in rows) {
-          cancellations[row['sale_item_id'] as String] = row;
-        }
+      final rows = await _db.rawQuery(
+        "SELECT sale_item_id, SUM(quantity_milliunits) AS cancelled_quantity_milliunits, "
+        "SUM(refund_minor_units) AS refund_minor_units FROM sale_pickups "
+        "WHERE kind = 'CANCEL' AND sale_id IN ($placeholders) GROUP BY sale_item_id",
+        chunk,
+      );
+      for (final row in rows) {
+        cancellations[row['sale_item_id'] as String] = row;
       }
       for (final row in itemMaps) {
         final item = SaleItem.fromMap({...row, ...?cancellations[row['id']]});
         itemsBySale.putIfAbsent(item.saleId, () => []).add(item);
       }
-      if (hasPaymentsTable) {
-        final paymentMaps = await _db.query(
-          'sale_payments',
-          where: 'sale_id IN ($placeholders)',
-          whereArgs: chunk,
-          orderBy: 'rowid ASC',
-        );
-        for (final row in paymentMaps) {
-          final payment = SalePayment.fromMap(row);
-          paymentsBySale.putIfAbsent(payment.saleId, () => []).add(payment);
-        }
+      final paymentMaps = await _db.query(
+        'sale_payments',
+        where: 'sale_id IN ($placeholders)',
+        whereArgs: chunk,
+        orderBy: 'rowid ASC',
+      );
+      for (final row in paymentMaps) {
+        final payment = SalePayment.fromMap(row);
+        paymentsBySale.putIfAbsent(payment.saleId, () => []).add(payment);
       }
-      if (!hasPickupTable) continue;
       final refundMaps = await _db.rawQuery(
         "SELECT sale_id, refund_method, SUM(refund_minor_units) AS amount "
         "FROM sale_pickups WHERE kind = 'CANCEL' AND sale_id IN ($placeholders) "

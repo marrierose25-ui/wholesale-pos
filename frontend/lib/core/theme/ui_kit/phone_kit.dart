@@ -6,7 +6,7 @@ import 'phone_band.dart';
 import 'status_chip.dart';
 
 /// Phone layouts (Dec 2026 redesign) apply below 600 px only. Tablets and
-/// computers keep the round 3 look.
+/// computers keep their own look.
 bool isPhone(BuildContext context) => MediaQuery.sizeOf(context).width < 600;
 
 /// The page's main buttons, fixed at the bottom in reach of the thumb. Null

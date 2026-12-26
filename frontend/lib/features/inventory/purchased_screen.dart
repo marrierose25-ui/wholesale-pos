@@ -19,7 +19,7 @@ import '../purchasing/new_purchase_screen.dart';
 import 'purchase_void_flow.dart';
 import 'package:wholesale_pos_app/core/theme/ui_kit/ui_kit.dart';
 
-/// Purchased (Round 3, D11, mockup 23): direct purchases on the shared
+/// Purchased: direct purchases on the shared
 /// history engine. The owner's old purchase card lives on as the history
 /// card with the pale blue-grey header tint; tap opens the preview with the
 /// items table, details and ⋮ Print / Save as PDF.
@@ -110,7 +110,7 @@ class PurchasedScreenState extends State<PurchasedScreen>
     );
   }
 
-  /// Round 4 G1: the purchase preview's "Edit purchase" entry — opens the
+  /// The purchase preview's "Edit purchase" entry — opens the
   /// purchase form in edit mode for [purchase].
   Future<bool?> _openEditorPurchase(
     BuildContext context,
@@ -153,7 +153,7 @@ class PurchaseHistorySource implements HistorySource {
   final InventoryRepository? inventoryRepository;
   final User currentUser;
 
-  /// Round 4 G1: pushes NewPurchaseScreen in edit mode for one purchase.
+  /// Pushes NewPurchaseScreen in edit mode for one purchase.
   final Future<bool?> Function(BuildContext context, DirectPurchase purchase)?
       onEditPurchase;
 
@@ -199,7 +199,7 @@ class PurchaseHistorySource implements HistorySource {
     final out = <HistoryEntry>[];
     var offset = 0;
     // Newest first: page through every page (purchased_at is stored in two
-    // text formats, so text order is not time order — Round 5 A9) and
+    // text formats, so text order is not time order) and
     // filter each purchase by its parsed time.
     while (true) {
       final page = await repo.getPurchases(limit: _pageSize, offset: offset);
@@ -240,7 +240,7 @@ class PurchaseHistorySource implements HistorySource {
       ],
       chips: [
         ...purchaseVoidChips(p),
-        // Round 4 G1: a corrected purchase carries the grey "Edited" tag.
+        // A corrected purchase carries the grey "Edited" tag.
         if (p.editCount > 0) const StatusChipData('Edited', tone: StatusTone.grey),
         if ((p.notes ?? '').trim().isNotEmpty)
           const StatusChipData('Note', tone: StatusTone.grey),
@@ -303,7 +303,7 @@ class PurchaseHistorySource implements HistorySource {
         ),
       ),
     );
-    // Round 4 G1: an edit may have landed while the preview was open —
+    // An edit may have landed while the preview was open —
     // re-read the purchase so the card (and its "Edited" tag) is current.
     final fresh = repository == null
         ? null
@@ -313,25 +313,25 @@ class PurchaseHistorySource implements HistorySource {
   }
 }
 
-/// Purchase preview (mockup 02 layout): details card, Items tab, print and
-/// ⋮ Edit purchase / Print / Save as PDF. Round 4 G1 adds the "Changes"
+/// Purchase preview: details card, Items tab, print and
+/// ⋮ Edit purchase / Print / Save as PDF. adds the "Changes"
 /// tab listing the purchase's edit revisions.
 class PurchasePreviewScreen extends StatefulWidget {
   final DirectPurchase purchase;
   final String storeName;
   final String? byName;
 
-  /// Round 4 G1: when given, the ⋮ menu carries "Edit purchase" and the
+  /// When given, the ⋮ menu carries "Edit purchase" and the
   /// "Changes" tab lists the purchase's revisions.
   final DirectPurchaseRepository? repository;
 
-  /// Round 4 G1: pushes the purchase editor (NewPurchaseScreen in edit
+  /// Pushes the purchase editor (NewPurchaseScreen in edit
   /// mode) with the product/inventory repositories it needs; returns
   /// whether it saved.
   final Future<bool?> Function(BuildContext context, DirectPurchase purchase)?
       onEditPurchase;
 
-  /// Round 6 M13: who may void (owner) or ask to void ('inventory').
+  /// Who may void (owner) or ask to void ('inventory').
   final User? currentUser;
 
   const PurchasePreviewScreen({
@@ -484,7 +484,7 @@ class _PurchasePreviewScreenState extends State<PurchasePreviewScreen> {
   }
 }
 
-/// Round 4 G1 "Changes" tab: the purchase's edit revisions, oldest first —
+/// "Changes" tab: the purchase's edit revisions, oldest first —
 /// date, who, and old -> new per line.
 class _ChangesTab extends StatefulWidget {
   final DirectPurchaseRepository repository;

@@ -161,7 +161,9 @@ void main() {
     expect(waiting.atWarehouseMilliunits, 5000);
     expect(waiting.freeMilliunits, 7000);
 
-    await picklists.toggleItemTaken(list.id, item.id, true);
+    await picklists.updateItemQuantities(list.id, [
+      item.copyWith(takenQty: item.requestedQty),
+    ]);
     waiting = (await pickups.listWaiting()).single.lines.single;
     expect(waiting.collectedMilliunits, 5000);
     expect(waiting.waitingMilliunits, 7000);
@@ -189,7 +191,9 @@ void main() {
     final sent = (await picklists.getPicklists())
         .firstWhere((p) => p.id != list.id);
     final sentItem = (await picklists.getItems(sent.id)).single;
-    await picklists.toggleItemTaken(sent.id, sentItem.id, true);
+    await picklists.updateItemQuantities(sent.id, [
+      sentItem.copyWith(takenQty: sentItem.requestedQty),
+    ]);
     waiting = (await pickups.listWaiting()).single.lines.single;
     expect(waiting.collectedMilliunits, 9000);
     expect(waiting.waitingMilliunits, 3000);
@@ -220,7 +224,9 @@ void main() {
     expect(sentItem.pickupMilliunits, 4000);
     expect(sentItem.pickupStoreId, 'wh');
 
-    await picklists.toggleItemTaken(sent.id, sentItem.id, true);
+    await picklists.updateItemQuantities(sent.id, [
+      sentItem.copyWith(takenQty: sentItem.requestedQty),
+    ]);
 
     final lines = (await pickups.listWaiting());
     expect(lines, isEmpty);
@@ -270,7 +276,7 @@ void main() {
     expect(line.freeMilliunits, 10000);
   });
 
-  test('collect later off at warehouse store keeps old auto list behaviour',
+  test('a sale without ቀሪ እቃ gets a list of the whole sale',
       () async {
     await saveSale(
       id: 'old-sale',
@@ -282,8 +288,40 @@ void main() {
     final list = (await picklists.getPicklists()).single;
     final item = (await picklists.getItems(list.id)).single;
     expect(item.pickupMilliunits, isNull);
-    await picklists.toggleItemTaken(list.id, item.id, true);
-    final rows = await db.query('sale_pickups');
-    expect(rows.single['quantity_milliunits'], 3000);
+    await picklists.updateItemQuantities(list.id, [
+      item.copyWith(takenQty: item.requestedQty),
+    ]);
+    // Everything was sold and taken: nothing of it was ever waiting.
+    expect(await db.query('sale_pickups'), isEmpty);
+    expect(
+      (await picklists.getPicklists()).single.status,
+      Picklist.statusCompleted,
+    );
+  });
+
+  test('more goods in the sale leave the stock and wait in ቀሪ እቃ', () async {
+    await saveSale(id: 's-more', storeId: 'wh', qtyBilling: 5, takeNowBilling: 5000);
+    await sales.editSale(
+      const SaleEdit(
+        saleId: 's-more',
+        expectedRevision: 0,
+        newLines: [
+          SaleEditLine(
+            productId: 'prod-1',
+            unitIndex: 0,
+            quantityMilliunits: 8000,
+            unitPriceMinorUnits: 1000,
+          ),
+        ],
+        newPayments: SalePaymentSplit(cash: 8000, bank: 0, loan: 0),
+        kind: 'ITEMS',
+      ),
+      userId: 'owner-1',
+    );
+    final stock = await db.query('store_inventory', where: "store_id = 'wh'");
+    expect(stock.single['on_hand_milliunits'], 42000);
+    final waiting = (await SqflitePickupRepository(db).listWaiting()).single;
+    expect(waiting.lines.single.waitingMilliunits, 8000);
+    expect(waiting.lines.single.atWarehouseMilliunits, 5000);
   });
 }

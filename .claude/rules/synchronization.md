@@ -1,8 +1,6 @@
 # Synchronization
 
-Authoritative sources: `docs/CLOUD_SYNC.md`,
-`docs/architecture/synchronization-integrity-report.md`,
-`docs/architecture/synchronization-migration-report.md`, and the sync rules
+Authoritative sources: `docs/CLOUD_SYNC.md` and the sync rules
 (S1–S5) in `docs/architecture/architecture-rules.md`.
 
 ## Ownership

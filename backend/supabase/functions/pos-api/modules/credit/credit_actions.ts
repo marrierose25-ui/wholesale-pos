@@ -50,7 +50,7 @@ export async function saveCreditCustomer(
   if (!name) {
     return json({ ok: false, error: "A customer name is required." }, 400);
   }
-  // Round 5 B1: Berari has a fixed name and never carries a phone number.
+  // Berari has a fixed name and never carries a phone number.
   if (
     (id === "walk-in" && name !== "Berari") ||
     (id === "giveaway" && name !== "Home/Giveaway")
@@ -131,5 +131,5 @@ export async function deleteCreditCustomer(
   return json({ ok: true });
 }
 
-// Round 5 A6: LOAN collect-later cancel credits per sale for one customer,
+// LOAN collect-later cancel credits per sale for one customer,
 // so the customer page can show each credit sale's true remainder.

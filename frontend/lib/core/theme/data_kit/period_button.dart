@@ -13,7 +13,7 @@ typedef CustomRangePicker = Future<DateTimeRange?> Function(
   DateTime lastDate,
 );
 
-/// Compact calendar-icon button for the app bar's right side (Task 3.1).
+/// Compact calendar-icon button for the app bar's right side.
 ///
 /// Opens a sheet with Today, Yesterday, This week, This month, Last month and
 /// Custom range, and writes the chosen business-day range into [controller].

@@ -11,7 +11,7 @@
 /// (CASH / BANK / LOAN, the same vocabulary sales use) and the stock lands
 /// in one atomic commit.
 ///
-/// Round 4 G1: a posted purchase CAN be edited once (an owner correction of
+/// A posted purchase CAN be edited once (an owner correction of
 /// a mis-entered purchase) through `editPurchase` — the correction is a new
 /// [PurchaseRevision] plus an ADJUSTMENT stock operation, never a rewrite
 /// of history.
@@ -33,13 +33,13 @@ class DirectPurchase {
   final DateTime purchasedAt;
   final DateTime createdAt;
 
-  /// Round 4 G1: when the purchase was last corrected through
+  /// When the purchase was last corrected through
   /// `editPurchase` (null = never edited) and how many edits it has.
   /// Old rows read as never-edited / 0.
   final DateTime? editedAt;
   final int editCount;
 
-  /// Round 6 M13: the void request and its decision. [voidStatus] is null,
+  /// The void request and its decision. [voidStatus] is null,
   /// 'PENDING', 'APPROVED' or 'REJECTED'; [status] turns 'VOIDED' with an
   /// approval and the purchase then counts nowhere.
   final String? voidStatus;
@@ -120,7 +120,7 @@ class DirectPurchase {
       );
 }
 
-/// Round 6 M13: can this purchase be taken back? Blocked only when its store
+/// Can this purchase be taken back? Blocked only when its store
 /// holds less of a product than the purchase brought.
 class PurchaseVoidCheck {
   final List<PurchaseVoidLine> lines;
@@ -251,7 +251,7 @@ class DirectPurchaseLine {
   /// always billed in the product's biggest unit.
   final int? unitFactorMilliunits;
 
-  /// Round 4 H1: the workers' price per BILLED unit of this line,
+  /// The workers' price per BILLED unit of this line,
   /// snapshotted at post/edit time. Null on old rows — treated as 0.
   final int? workersPriceMinorUnits;
 
@@ -308,7 +308,7 @@ class DirectPurchaseLineInput {
 
   /// Optional workers' price per billed unit. When null the repository
   /// snapshots the product's CURRENT workers' price scaled to the billed
-  /// unit at post/edit time (Round 4 H1).
+  /// unit at post/edit time.
   final int? workersPriceMinorUnits;
 
   const DirectPurchaseLineInput({
@@ -449,7 +449,7 @@ class DirectPurchaseRecovery {
   });
 }
 
-/// Round 4 G1: one immutable purchase-edit revision. The old and new line
+/// One immutable purchase-edit revision. The old and new line
 /// sets are stored as JSON row maps (the same shape `direct_purchase_lines`
 /// rows serialize to), so the "Changes" tab can render old -> new per line
 /// even after the product has been renamed. [revisionNo] counts edits of

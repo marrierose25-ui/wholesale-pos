@@ -4,7 +4,7 @@ import '../app_design.dart';
 import 'typography.dart';
 import '../ui_kit/phone_kit.dart';
 
-/// Rounded KPI tile (Task 3.1, restyled in Round 3 to mockups 16/29): tinted
+/// Rounded KPI tile: tinted
 /// rounded-square icon, label, bold tabular value, and an optional caption
 /// (e.g. "▲ 12% vs last week" in green/red). [captionWidget] overrides the
 /// plain caption when a caller needs custom styling.

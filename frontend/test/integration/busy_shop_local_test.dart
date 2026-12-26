@@ -345,7 +345,6 @@ class _BusyShop {
     'refund ቀሪ እቃ': (3, _refundRest),
     'swap': (3, _swap),
     'give list': (7, _giveList),
-    'edit list entry': (2, _editEntry),
     'delete list entry': (2, _deleteEntry),
     'delete list': (2, _deleteList),
     'new faktur': (9, _newFaktur),
@@ -847,18 +846,8 @@ class _BusyShop {
           takenQty: one.takenQty + 1 + n(one.requestedQty - one.takenQty),
           updatedAt: now,
         ),
-    ]);
+    ], userId: t.user);
     return '${list.id} all=$all';
-  }
-
-  Future<Object?> _editEntry(_Till t) async {
-    final found = await _list(t);
-    final i = found == null ? null : any(found.$2);
-    if (i == null) return null;
-    await t.app.picklists!.updatePicklistItem(
-      i.copyWith(requestedQty: 1 + n(6), updatedAt: DateTime.now()),
-    );
-    return i.id;
   }
 
   Future<Object?> _deleteEntry(_Till t) async {
@@ -2112,6 +2101,110 @@ class _BusyShop {
               (SELECT on_hand_milliunits FROM store_inventory i
                 WHERE i.store_id = o.store_id AND i.product_id = x.product_id
                   AND i.deleted_at IS NULL) > 0''');
+    // What a page lets people change must change everything that follows it.
+    await none('a warehouse list asks for other goods than its sale', '''
+      SELECT s.receipt_number, i.product_name_snapshot,
+             i.billing_quantity_milliunits / 1000 AS sold,
+             SUM(p.requested_qty) AS asked, SUM(p.taken_qty) AS given
+        FROM picklist_items p
+        JOIN picklists l ON l.id = p.picklist_id
+        JOIN sales s ON s.id = l.sale_id
+        JOIN sale_items i ON i.sale_id = s.id
+             AND i.id IN (p.sale_item_id, REPLACE(p.id, 'auto:', ''))
+       WHERE p.deleted_at IS NULL AND l.deleted_at IS NULL
+         AND s.status <> 'VOIDED' AND s.collect_later = 0
+         AND i.billing_quantity_milliunits % 1000 = 0
+       GROUP BY i.id
+       HAVING asked <> sold AND NOT (asked > sold AND given = asked)''');
+    await none('goods given from a list still wait in ቀሪ እቃ', '''
+      SELECT s.receipt_number, p.sale_item_id,
+             SUM(p.pickup_milliunits * p.taken_qty / p.requested_qty) AS given,
+             (SELECT COALESCE(SUM(quantity_milliunits), 0) FROM sale_pickups k
+               WHERE k.sale_item_id = p.sale_item_id AND k.kind = 'PICKUP')
+             AS handed_over
+        FROM picklist_items p
+        JOIN picklists l ON l.id = p.picklist_id
+        JOIN sales s ON s.id = l.sale_id
+       WHERE p.deleted_at IS NULL AND p.pickup_milliunits > 0
+         AND s.collect_later = 1
+       GROUP BY p.sale_item_id HAVING given > handed_over''');
+    await none('more was handed over or refunded than was sold', '''
+      SELECT s.receipt_number, i.id, i.billing_quantity_milliunits,
+             SUM(k.quantity_milliunits) AS out
+        FROM sale_items i JOIN sales s ON s.id = i.sale_id
+        JOIN sale_pickups k ON k.sale_item_id = i.id
+       GROUP BY i.id
+       HAVING out > (i.billing_quantity_milliunits
+                     * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000''');
+    await none('more of a faktur was given than it holds', '''
+      SELECT l.order_id, l.id, l.quantity_milliunits - l.cancelled_milliunits
+             AS bought,
+             SUM(CASE t.kind WHEN 'TAKE' THEN 1 WHEN 'RETURN' THEN -1 ELSE 0 END
+                 * t.quantity_milliunits) AS given
+        FROM bulk_order_lines l JOIN bulk_order_takes t ON t.line_id = l.id
+       GROUP BY l.id HAVING given > bought''');
+    await none('a sale took other goods from the stock than it sold', '''
+      SELECT x.sale_id, x.product_id, SUM(x.qty) AS too_many
+        FROM (SELECT i.sale_id, i.product_id,
+                     -(i.billing_quantity_milliunits
+                       * COALESCE(i.unit_factor_milliunits, 1000) + 500) / 1000
+                     AS qty
+                FROM sale_items i JOIN sales s ON s.id = i.sale_id
+               WHERE s.status <> 'VOIDED'
+              UNION ALL
+              SELECT k.sale_id, i.product_id, k.quantity_milliunits
+                FROM sale_pickups k JOIN sale_items i ON i.id = k.sale_item_id
+                JOIN sales s ON s.id = k.sale_id
+               WHERE k.kind = 'CANCEL' AND s.status <> 'VOIDED'
+              UNION ALL
+              SELECT m.sale_id, m.product_id,
+                     CASE WHEN m.kind IN ('ADJUSTMENT_OUT', 'SALE_DEDUCTION')
+                          THEN 1 ELSE -1 END * m.quantity_milliunits
+                FROM stock_movements m
+               WHERE m.sale_id IS NOT NULL AND m.status <> 'REJECTED'
+              UNION ALL
+              SELECT f.sale_id, m.product_id,
+                     CASE WHEN m.kind IN ('ADJUSTMENT_OUT', 'SALE_DEDUCTION')
+                          THEN 1 ELSE -1 END * m.quantity_milliunits
+                FROM (SELECT id, sale_id FROM sale_pickups
+                      UNION SELECT id, sale_id FROM sale_revisions
+                      UNION SELECT 'void-edit:' || id, id FROM sales) f
+                JOIN stock_operations o ON o.source_id = f.id
+                JOIN stock_movements m ON m.operation_id = o.id
+               WHERE m.sale_id IS NULL AND m.status <> 'REJECTED') x
+       WHERE x.sale_id NOT IN (SELECT sale_id FROM inventory_sync_conflicts)
+       GROUP BY x.sale_id, x.product_id
+       HAVING too_many > 1 OR too_many < -1''');
+    await none('a purchase brought other goods than its lines say', '''
+      SELECT x.id, x.product_id, SUM(x.qty) AS too_many
+        FROM (SELECT p.id, l.product_id,
+                     -(l.quantity_milliunits
+                       * COALESCE(l.unit_factor_milliunits, 1000) + 500) / 1000
+                     AS qty
+                FROM direct_purchase_lines l
+                JOIN direct_purchases p ON p.id = l.purchase_id
+               WHERE p.status <> 'VOIDED'
+              UNION ALL
+              SELECT CASE WHEN o.id LIKE 'dp-%' THEN SUBSTR(o.id, 4)
+                     ELSE COALESCE((SELECT purchase_id FROM purchase_revisions
+                                     WHERE id = o.source_id), o.source_id)
+                     END, m.product_id,
+                     CASE WHEN m.kind IN ('PURCHASE_RECEIPT', 'ADJUSTMENT_IN')
+                          THEN 1 ELSE -1 END * m.quantity_milliunits
+                FROM stock_operations o
+                JOIN stock_movements m ON m.operation_id = o.id
+               WHERE m.status <> 'REJECTED' AND (o.id LIKE 'dp-%'
+                     OR o.source_kind IN ('PURCHASE_EDIT', 'PURCHASE_VOID'))) x
+       GROUP BY x.id, x.product_id
+       HAVING too_many > 1 OR too_many < -1''');
+    await none('more of a load was sold than came', '''
+      SELECT i.name, i.quantity_milliunits, SUM(s.quantity_milliunits) AS sold
+        FROM salesman_items i JOIN salesman_sales s ON s.item_id = i.id
+       WHERE s.cancelled_at IS NULL
+       GROUP BY i.id
+       HAVING sold > i.quantity_milliunits + (
+         SELECT COALESCE(SUM(a.delta_milliunits), 0)
+           FROM salesman_adjustments a WHERE a.item_id = i.id)''');
     return wrong;
   }
 

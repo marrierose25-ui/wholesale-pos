@@ -4,7 +4,7 @@ import { chainFactor } from "../sales/auto_picklist.ts";
 
 // Web procurement (owner decision 2026-12-13: the browser build does what a
 // native till does). Suppliers and purchase orders go through the
-// pos_web_* functions (migration 20270112), which hold the native
+// pos_web_* functions, which hold the native
 // repository rules in one transaction. Receipts and direct purchases build
 // the same aggregate a native till pushes and call pos_apply_purchase_receipt
 // / pos_apply_direct_purchase, the functions sync uses, so stock moves
@@ -706,7 +706,7 @@ export async function lastPurchaseCost(db: any, ctx: Ctx, body: any) {
 
 // --------------------------------------------------------- purchase edit --
 
-// Round 4 G1: correct a mis-entered purchase. The whole request body IS the
+// Correct a mis-entered purchase. The whole request body IS the
 // device-computed payload (revision id generated on the device, the new
 // lines with their new ids, the target store, the revision the device
 // computed) and public.pos_purchase_edit_core owns every check and write —
@@ -734,7 +734,7 @@ export async function editPurchase(db: any, ctx: Ctx, body: any) {
 
 // --------------------------------------------------------- purchase void --
 
-// Round 6 M13. The SQL functions own every check, the stock, the average
+// The SQL functions own every check, the stock, the average
 // cost and the workers' pay; the owner comes from the verified session.
 async function voidCheck(db: any, ctx: Ctx, purchaseId: string) {
   const { data, error } = await db.rpc("pos_purchase_void_check", {
@@ -837,7 +837,7 @@ export const approvePurchaseVoid = (db: any, ctx: Ctx, body: any) =>
 export const rejectPurchaseVoid = (db: any, ctx: Ctx, body: any) =>
   decideVoid(db, ctx, body, false);
 
-// Round 4 G1 "Changes" tab: the purchase-edit revisions of one purchase,
+// "Changes" tab: the purchase-edit revisions of one purchase,
 // oldest first. Read-only display rows — a plain scoped select, no money
 // or quantity math here.
 export async function listPurchaseRevisions(db: any, ctx: Ctx, body: any) {

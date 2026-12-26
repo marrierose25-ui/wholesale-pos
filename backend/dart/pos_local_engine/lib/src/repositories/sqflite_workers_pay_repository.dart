@@ -8,7 +8,7 @@ import '../sync/sync_outbox.dart';
 import 'sql_time.dart';
 import 'sqflite_shift_repository.dart';
 
-/// SQLite [WorkersPayRepository] (Round 4 H1).
+/// SQLite [WorkersPayRepository].
 ///
 /// The balance is `SUM(amount_minor_units)` over the whole ledger; the
 /// [payWorkers] payout mirrors the server `pos_pay_workers` core exactly:

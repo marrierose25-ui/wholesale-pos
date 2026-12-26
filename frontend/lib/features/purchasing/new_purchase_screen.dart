@@ -32,7 +32,7 @@ class NewPurchaseScreen extends StatefulWidget {
   /// nudge sync. The screen pops `true` on success regardless.
   final VoidCallback? onDataChanged;
 
-  /// Round 4 G1: when given, the form edits THIS purchase instead of
+  /// When given, the form edits THIS purchase instead of
   /// posting a new one — title "Edit purchase", save button "Save
   /// changes", lines prefilled, save through [DirectPurchaseRepository
   /// .editPurchase] (expectedEditCount rides on [editing.editCount]).
@@ -434,7 +434,7 @@ class _NewPurchaseScreenState extends State<NewPurchaseScreen> {
     });
     try {
       if (_editing) {
-        // Round 4 G1: the correction commits in one transaction on the
+        // The correction commits in one transaction on the
         // repository — stock deltas, average cost, replaced lines, the
         // revision and the workers' pay adjustment.
         await widget.repository.editPurchase(

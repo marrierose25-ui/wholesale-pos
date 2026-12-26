@@ -1,4 +1,4 @@
-// F4 core reporting (Task 2.1): the `cost_profit` reports.
+// Core reporting: the `cost_profit` reports.
 //
 // Every handler calls one SECURITY DEFINER function whose tenant comes from
 // the verified session, never from the request body, and whose permission

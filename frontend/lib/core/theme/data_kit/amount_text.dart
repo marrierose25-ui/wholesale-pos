@@ -16,7 +16,7 @@ enum AmountTone {
 
 /// Money formatted with [MoneyUtils.formatBr], tabular figures, negative
 /// amounts in the theme's error colour ([AppDesign.danger]). Optional [tone]
-/// picks a Round 3 money colour; [strike] renders a struck-through voided
+/// picks a money colour; [strike] renders a struck-through voided
 /// total.
 class AmountText extends StatelessWidget {
   final int minorUnits;

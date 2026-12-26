@@ -1,4 +1,4 @@
--- Collect-later (Phase 4 / F1) proofs on the REAL replayed schema.
+-- Collect-later proofs on the REAL replayed schema.
 --
 -- Covers the round-2 server surface of tasks 4.1-4.3:
 --
@@ -266,7 +266,7 @@ LANGUAGE sql AS $$
     'line_total_minor_units', (p_price * p_bq + 500) / 1000)
 $$;
 
--- ================================================================= G1 ====
+-- ================================================================= ====
 -- Sale A: collect-later, MIXED 600 CASH + 400 LOAN on cl-debtor, one line
 -- of 2 units @ 500 = 1000, no take-now rows.
 DO $$
@@ -298,7 +298,7 @@ SELECT pg_temp.expect_true('setup: debtor outstanding is the 400 loan',
 SELECT pg_temp.expect_true('setup: drawer holds the 600 cash tender',
   pg_temp.expected_cash() = 600, pg_temp.expected_cash()::text);
 
--- G1: a pushed sale_pickup row applies under the 'sale_pickup' payload key
+-- a pushed sale_pickup row applies under the 'sale_pickup' payload key
 -- and records the VERIFIED actor, not the payload's created_by claim.
 SELECT pg_temp.stage(
   '99999999-9999-9999-9999-999999999999', 'sale_pickup', 'cl-sync-pk-1',
@@ -380,7 +380,7 @@ SELECT pg_temp.expect_true('waiting board reports line revenue 1000',
   'revenue share before any cancel');
 
 -- ================================================== 4.2 owner gates ====
--- Round 6: D5 — a cashier with pickups may refund; one without is refused.
+-- — a cashier with pickups may refund; one without is refused.
 SELECT pg_temp.expect_error('cashier without pickups cannot cancel the remainder',
   $q$SELECT public.pos_cancel_pickup_remainder(
        '99999999-9999-9999-9999-999999999999', 'cl-nopick', 'cl-sale-a',
@@ -564,7 +564,7 @@ SELECT (public.pos_record_credit_repayment(
 SELECT pg_temp.expect_true('setup: repayment leaves 50 outstanding',
   pg_temp.outstanding() = 50, pg_temp.outstanding()::text);
 
--- Round 6: D5 — a LOAN cancel is limited by the sale's loan, not by the
+-- — a LOAN cancel is limited by the sale's loan, not by the
 -- customer's outstanding balance. Cancel half as LOAN, the rest as BANK.
 SELECT public.pos_cancel_pickup_remainder(
   '99999999-9999-9999-9999-999999999999', 'cl-owner', 'cl-sale-e',

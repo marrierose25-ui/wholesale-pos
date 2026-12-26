@@ -5,7 +5,7 @@ import 'package:pos_core/pos_core.dart';
 import 'package:pos_local_engine/pos_local_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// Round 4 G1: editing a purchase that was entered wrong. Real SQLite: the
+/// Editing a purchase that was entered wrong. Real SQLite: the
 /// edit replaces the lines, moves stock exactly by the delta, recomputes the
 /// average cost explicitly, writes the revision and the outbox entries and
 /// adjusts the workers' pay ledger. An edit that would make stock negative
@@ -210,9 +210,9 @@ void main() {
     );
     expect(outbox, hasLength(1));
 
-    // Workers' pay (Round 4: H1). The purchase itself earned 500.00
+    // Workers' pay. The purchase itself earned 500.00
     // (10 x 50.00 snapshot), so the edit adjusts -(100.00) instead of the
-    // pre-H1 +400.00: new 8 x 50 - old 10 x 50.
+    // before +400.00: new 8 x 50 - old 10 x 50.
     final pay = await db.query('workers_pay_entries');
     expect(pay, hasLength(2));
     final purchaseEntry = pay.singleWhere((e) => e['kind'] == 'PURCHASE');

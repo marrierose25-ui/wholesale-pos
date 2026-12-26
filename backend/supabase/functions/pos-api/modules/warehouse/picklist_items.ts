@@ -220,80 +220,29 @@ export async function createPicklist(
   return json({ ok: true, id });
 }
 
+// Saves how much of each line is given. The SQL function also hands over the
+// goods of a collect-later sale, so ቀሪ እቃ and the stock follow the list.
 export async function updatePicklistItems(
   db: any,
   ctx: Ctx,
   body: any,
 ): Promise<Response> {
-  const picklistId = String(body.picklist_id ?? "");
-  const updates = Array.isArray(body.items) ? body.items : [];
-  if (!picklistId) {
-    return json({ ok: false, error: "Picklist not found." }, 404);
-  }
-
-  const { data: header, error: headErr } = await db.from("picklists")
-    .select("id, status").eq("customer_id", ctx.customerId).eq("id", picklistId)
-    .is("deleted_at", null).maybeSingle();
-  if (headErr) throw new Error(headErr.message);
-  if (!header) return json({ ok: false, error: "Picklist not found." }, 404);
-  if (header.status === "COMPLETED") {
-    return json({
-      ok: false,
-      error: "A completed picklist can no longer be edited.",
-    }, 409);
-  }
-
-  const now = new Date().toISOString();
-  for (const raw of updates) {
-    const itemId = str(raw.id);
-    if (!itemId) continue;
-    const taken = Number(raw.taken_qty ?? 0);
-    if (!Number.isInteger(taken) || taken < 0) {
-      return json({
-        ok: false,
-        error: "Taken quantity must be a non-negative whole number.",
-      }, 400);
-    }
-    // Scoped by tenant AND parent picklist so an id from another list/tenant is
-    // a no-op rather than a cross-list write. A tombstoned line is skipped.
-    const up = await db.from("picklist_items").update({
-      taken_qty: taken,
-      updated_at: now,
-    })
-      .eq("customer_id", ctx.customerId).eq("picklist_id", picklistId).eq(
-        "id",
-        itemId,
-      )
-      .is("deleted_at", null);
-    if (up.error) throw new Error(up.error.message);
-  }
-
-  // Re-read the whole active line set (not just the edited subset) to re-derive
-  // status, exactly like the native repository's progress pass.
-  const { data: itemRows, error: itemsErr } = await db.from("picklist_items")
-    .select("requested_qty, taken_qty, deleted_at").eq(
-      "customer_id",
-      ctx.customerId,
-    )
-    .eq("picklist_id", picklistId).is("deleted_at", null);
-  if (itemsErr) throw new Error(itemsErr.message);
-  const status = derivePicklistStatus(itemRows ?? []);
-
-  const upHeader = await db.from("picklists").update({
-    status,
-    updated_at: now,
-  })
-    .eq("customer_id", ctx.customerId).eq("id", picklistId);
-  if (upHeader.error) throw new Error(upHeader.error.message);
-
+  const picklistId = str(body.picklist_id);
+  const { data, error } = await db.rpc("pos_give_picklist_items", {
+    p_customer: ctx.customerId,
+    p_user: ctx.userId,
+    p_picklist_id: picklistId,
+    p_items: Array.isArray(body.items) ? body.items : [],
+  });
+  if (error) return rpcFailure(error.message);
   await audit(
     db,
     ctx.customerId,
     ctx.userId,
     "PICKLIST_UPDATED",
-    `Picklist ${picklistId} progress saved (status ${status}).`,
+    `Picklist ${picklistId} progress saved (status ${data.status}).`,
   );
-  return json({ ok: true, status });
+  return json({ ok: true, status: data.status });
 }
 
 export async function getCustomers(
@@ -337,236 +286,6 @@ export async function addCustomer(
     throw new Error(error.message);
   }
   return json({ ok: true, id });
-}
-
-// One-tap fulfillment: set a line's taken qty to its requested qty (or 0), then
-// re-derive the parent status. Mirrors the native toggleItemTaken transaction
-// and its COMPLETED freeze, so the PWA checkbox behaves exactly like the till.
-export async function togglePicklistItem(
-  db: any,
-  ctx: Ctx,
-  body: any,
-): Promise<Response> {
-  const picklistId = str(body.picklist_id);
-  const itemId = str(body.item_id);
-  const isTaken = body.is_taken === true;
-  if (!picklistId || !itemId) {
-    return json({ ok: false, error: "Picklist not found." }, 404);
-  }
-
-  const { data: header, error: headErr } = await db.from("picklists")
-    .select("id, status").eq("customer_id", ctx.customerId).eq("id", picklistId)
-    .is("deleted_at", null).maybeSingle();
-  if (headErr) throw new Error(headErr.message);
-  if (!header) return json({ ok: false, error: "Picklist not found." }, 404);
-  if (header.status === "COMPLETED") {
-    return json({
-      ok: false,
-      error: "A completed picklist can no longer be edited.",
-    }, 409);
-  }
-
-  const { data: item, error: itemErr } = await db.from("picklist_items")
-    .select(
-      "id, requested_qty, sale_item_id, pickup_milliunits, pickup_store_id",
-    )
-    .eq("customer_id", ctx.customerId)
-    .eq("picklist_id", picklistId).eq("id", itemId).is("deleted_at", null)
-    .maybeSingle();
-  if (itemErr) throw new Error(itemErr.message);
-  if (!item) return json({ ok: false, error: "Item not found." }, 404);
-
-  // Collect-later pickup lines tick through the atomic SQL engine so the
-  // PICKUP row and the warehouse-to-counter transfer land together.
-  if (item.pickup_milliunits != null && item.sale_item_id != null) {
-    const { data: rpcData, error: rpcErr } = await db.rpc(
-      "pos_toggle_picklist_pickup_item",
-      {
-        p_customer: ctx.customerId,
-        p_user: ctx.userId,
-        p_picklist_id: picklistId,
-        p_item_id: itemId,
-        p_is_taken: isTaken,
-      },
-    );
-    if (rpcErr) return rpcFailure(rpcErr.message);
-    const res = typeof rpcData === "string"
-      ? JSON.parse(rpcData)
-      : (rpcData ?? {});
-    if (res.handled !== false) {
-      return json({ ok: true, status: res.status ?? "PENDING" });
-    }
-  }
-
-  const now = new Date().toISOString();
-  const taken = isTaken ? Number(item.requested_qty ?? 0) : 0;
-  const up = await db.from("picklist_items").update({
-    taken_qty: taken,
-    updated_at: now,
-  })
-    .eq("customer_id", ctx.customerId).eq("picklist_id", picklistId).eq(
-      "id",
-      itemId,
-    )
-    .is("deleted_at", null);
-  if (up.error) throw new Error(up.error.message);
-
-  const { data: itemRows, error: itemsErr } = await db.from("picklist_items")
-    .select("requested_qty, taken_qty, deleted_at").eq(
-      "customer_id",
-      ctx.customerId,
-    )
-    .eq("picklist_id", picklistId).is("deleted_at", null);
-  if (itemsErr) throw new Error(itemsErr.message);
-  const status = derivePicklistStatus(itemRows ?? []);
-
-  const upHeader = await db.from("picklists").update({
-    status,
-    updated_at: now,
-  })
-    .eq("customer_id", ctx.customerId).eq("id", picklistId);
-  if (upHeader.error) throw new Error(upHeader.error.message);
-
-  await audit(
-    db,
-    ctx.customerId,
-    ctx.userId,
-    "PICKLIST_UPDATED",
-    `Picklist ${picklistId} item ${itemId} toggled (status ${status}).`,
-  );
-  return json({ ok: true, status });
-}
-
-// Corrects one line (name, requested quantity, unit, unit price). Price is a
-// display hint, so the line total is recomputed here from price * requested
-// instead of trusting the body. Mirrors the native updatePicklistItem.
-export async function updatePicklistItem(
-  db: any,
-  ctx: Ctx,
-  body: any,
-): Promise<Response> {
-  const picklistId = str(body.picklist_id);
-  const itemId = str(body.item_id);
-  if (!picklistId || !itemId) {
-    return json({ ok: false, error: "Item not found." }, 404);
-  }
-
-  const { data: header, error: headErr } = await db.from("picklists")
-    .select("id, status, sale_id").eq("customer_id", ctx.customerId).eq(
-      "id",
-      picklistId,
-    )
-    .is("deleted_at", null).maybeSingle();
-  if (headErr) throw new Error(headErr.message);
-  if (!header) return json({ ok: false, error: "Picklist not found." }, 404);
-  if (header.status === "COMPLETED") {
-    return json({
-      ok: false,
-      error: "A completed picklist can no longer be edited.",
-    }, 409);
-  }
-
-  // The line must still exist and be active: an UPDATE that matches nothing
-  // would otherwise report success and then re-derive the header from a set
-  // that never contained this id.
-  const { data: existing, error: itemErr } = await db.from("picklist_items")
-    .select("id, taken_qty, requested_qty").eq("customer_id", ctx.customerId)
-    .eq("picklist_id", picklistId).eq("id", itemId)
-    .is("deleted_at", null).maybeSingle();
-  if (itemErr) throw new Error(itemErr.message);
-  if (!existing) return json({ ok: false, error: "Item not found." }, 404);
-
-  const productName = str(body.product_name);
-  const requested = Number(body.requested_qty ?? 0);
-  if (requested !== Number(existing.requested_qty)) {
-    const refused = await refuseSaleGoods(db, ctx, header.sale_id);
-    if (refused) return refused;
-  }
-  if (!productName) {
-    return json({ ok: false, error: "Every item needs a product name." }, 400);
-  }
-  if (!Number.isInteger(requested) || requested <= 0) {
-    return json({
-      ok: false,
-      error: "Requested quantity must be a positive whole number.",
-    }, 400);
-  }
-  const unit = str(body.unit) || null;
-  const rawPrice = Number(body.unit_price_minor_units ?? 0);
-  if (!Number.isInteger(rawPrice) || rawPrice < 0) {
-    return json({
-      ok: false,
-      error: "Price must be a whole, non-negative number of cents.",
-    }, 400);
-  }
-  const unitPrice = rawPrice;
-  // Keep the value (and the computed total) inside what the Postgres `int`
-  // columns can hold, so a huge price is a clear 400 rather than a 500.
-  if (
-    unitPrice > PICKLIST_MAX_MINOR_UNITS ||
-    (unitPrice > 0 &&
-      requested > Math.floor(PICKLIST_MAX_MINOR_UNITS / unitPrice))
-  ) {
-    return json(
-      { ok: false, error: "Price is too large for that quantity." },
-      400,
-    );
-  }
-  const lineTotal = unitPrice * requested;
-
-  // Lowering the requested quantity must never leave the line "more taken than
-  // requested": clamp the stored progress to the new ceiling.
-  const storedTaken = Number(existing.taken_qty ?? 0);
-  const takenQty = Math.min(
-    Math.max(Number.isInteger(storedTaken) ? storedTaken : 0, 0),
-    requested,
-  );
-
-  const now = new Date().toISOString();
-  const up = await db.from("picklist_items").update({
-    product_name: productName,
-    requested_qty: requested,
-    taken_qty: takenQty,
-    unit,
-    unit_price_minor_units: unitPrice,
-    line_total_minor_units: lineTotal,
-    updated_at: now,
-  }).eq("customer_id", ctx.customerId).eq("picklist_id", picklistId).eq(
-    "id",
-    itemId,
-  )
-    .is("deleted_at", null).select("id");
-  if (up.error) throw new Error(up.error.message);
-  // Belt and braces: if the row vanished between the read and the write, fail
-  // loudly instead of reporting a phantom edit.
-  if (!Array.isArray(up.data) || up.data.length === 0) {
-    return json({ ok: false, error: "Item not found." }, 404);
-  }
-
-  const { data: itemRows, error: itemsErr } = await db.from("picklist_items")
-    .select("requested_qty, taken_qty, deleted_at").eq(
-      "customer_id",
-      ctx.customerId,
-    )
-    .eq("picklist_id", picklistId).is("deleted_at", null);
-  if (itemsErr) throw new Error(itemsErr.message);
-  const status = derivePicklistStatus(itemRows ?? []);
-
-  const upHeader = await db.from("picklists").update({
-    status,
-    updated_at: now,
-  })
-    .eq("customer_id", ctx.customerId).eq("id", picklistId);
-  if (upHeader.error) throw new Error(upHeader.error.message);
-
-  await audit(
-    db,
-    ctx.customerId,
-    ctx.userId,
-    "PICKLIST_UPDATED",
-    `Picklist ${picklistId} item ${itemId} edited (status ${status}).`,
-  );
-  return json({ ok: true, status });
 }
 
 // The stock of a normal sale left when it was sold, so taking goods off its

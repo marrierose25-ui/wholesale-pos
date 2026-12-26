@@ -20,7 +20,7 @@ class DataListRow {
   });
 }
 
-/// Tabular list for data screens (Task 3.1).
+/// Tabular list for data screens.
 ///
 /// The header row stays pinned above the scrollable rows (hairline dividers
 /// between rows), rows are built lazily with `ListView.builder`, and tapping a

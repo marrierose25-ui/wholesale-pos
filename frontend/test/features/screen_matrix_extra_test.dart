@@ -25,16 +25,15 @@ import 'package:wholesale_pos_app/features/sales/sales_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/warehouse_history_screen.dart';
 import 'package:wholesale_pos_app/features/customers/customers_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/inventory_conflicts_screen.dart';
-import 'package:wholesale_pos_app/features/inventory/inventory_screen_new.dart';
+import 'package:wholesale_pos_app/features/inventory/inventory_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/item_detail_screen.dart';
-import 'package:wholesale_pos_app/features/inventory/product_wizard_v2.dart';
+import 'package:wholesale_pos_app/features/inventory/product_wizard.dart';
 import 'package:wholesale_pos_app/features/inventory/purchased_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/stock_operations_screen.dart';
 import 'package:wholesale_pos_app/features/inventory/stores_screen.dart';
 import 'package:wholesale_pos_app/features/pickups/pickups_screen.dart';
 import 'package:wholesale_pos_app/features/purchasing/new_purchase_screen.dart';
 import 'package:wholesale_pos_app/features/register/register_history_screen.dart';
-import 'package:wholesale_pos_app/features/sales/new_sale_screen.dart';
 import 'package:wholesale_pos_app/features/warehouse/picklist_detail_screen.dart';
 
 // Companion to theme_device_matrix_test.dart: the screens that matrix does
@@ -277,7 +276,7 @@ void main() {
     // rows at every matrix size.
     final bulk = SqfliteBulkOrderRepository(db);
     final orderNow = DateTime.now();
-    // Round 4: I1 - bulk orders need a customer on the bulk-order list.
+    // Bulk orders need a customer on the bulk-order list.
     await db.insert('bulk_customers', {
       'id': 'bc-1',
       'customer_id': 'cust-1',
@@ -313,7 +312,7 @@ void main() {
     );
     await bulk.release('bo-1', userId: 'u-owner');
     bulkOrder = await bulk.get('bo-1');
-    // R3: a credit with a photo and a debit so the register screens show
+    // A credit with a photo and a debit so the register screens show
     // populated movement cards.
     final shifts = SqfliteShiftRepository(db);
     await shifts.addCashMovement(
@@ -370,14 +369,14 @@ void main() {
       directPurchaseRepository: SqfliteDirectPurchaseRepository(db),
       currentUser: owner,
     ),
-    'Product wizard (edit)': () => ProductWizardV2(
+    'Product wizard (edit)': () => ProductWizard(
       repository: SqfliteInventoryRepository(db),
       stores: stores,
       onFinished: (_) {},
       existingProduct: product,
       productRepository: SqfliteProductRepository(db),
     ),
-    'Product wizard (new)': () => ProductWizardV2(
+    'Product wizard (new)': () => ProductWizard(
       repository: SqfliteInventoryRepository(db),
       stores: stores,
       onFinished: (_) {},
@@ -425,7 +424,7 @@ void main() {
       currentUser: owner,
       creditRepository: SqfliteCreditRepository(db),
     ),
-    'New sale': () => NewSaleScreen(
+    'New sale': () => SalesScreen(
       saleRepository: SqfliteSaleRepository(db),
       shiftRepository: SqfliteShiftRepository(db),
       inventoryRepository: SqfliteInventoryRepository(db),
@@ -536,11 +535,11 @@ void main() {
       saleRepository: SqfliteSaleRepository(db),
       currentUser: owner,
     ),
-    // Round 3 S1/S2: auth frame and the eight-tab reports screen.
+    // Auth frame and the eight-tab reports screen.
     'Login': () => LoginScreen(
       userRepository: SqfliteUserRepository(db),
       onLoginSuccess: (_) {},
-      shopNameLoader: () async => 'Round 3 Shop',
+      shopNameLoader: () async => 'Test Shop',
     ),
     'Activation': () => ActivationScreen(
       onActivated: () {},

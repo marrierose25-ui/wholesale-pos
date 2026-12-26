@@ -173,7 +173,7 @@ void main() {
       userId: 'u-owner',
     );
     final bulk = SqfliteBulkOrderRepository(db);
-    // Round 4: I1 - bulk orders need a customer on the bulk-order list.
+    // Bulk orders need a customer on the bulk-order list.
     await db.insert('bulk_customers', {
       'id': 'bc-1',
       'customer_id': 'cust-1',

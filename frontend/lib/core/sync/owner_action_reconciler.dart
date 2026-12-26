@@ -37,10 +37,10 @@ class OwnerActionReconcileResult {
 /// Releases locally-recorded owner transitions (offline voids / void-request
 /// decisions) through the authenticated `pos-api` surface.
 ///
-/// Stage 4.1 / audit H1: the sync gateway stages DATA only — it can no longer
+/// The sync gateway stages DATA only — it can no longer
 /// turn a pushed `VOIDED`/`APPROVED`/`REJECTED` payload into an authoritative
 /// transition, because a license proves the device, not which user acted.
-/// Stage 4.1.1 hardens the release path:
+/// The release path:
 ///
 ///   * **Prerequisite ordering** — an action is only attempted after its
 ///     target is verified present in the cloud (a staged-but-unapplied sync
@@ -207,7 +207,7 @@ class OwnerActionReconciler {
     var stop = false;
     for (final action in pending) {
       if (stop) break;
-      // Stage 4.1.2 ordering: assess authoritative state BEFORE executing.
+      // Assess authoritative state BEFORE executing.
       // A target that already reflects this exact action is confirmed
       // without a second privileged call; a conflicting decision is kept
       // pending and surfaced; a missing target waits for the sync pipeline.
@@ -328,7 +328,7 @@ class OwnerActionReconciler {
       case PendingOwnerActions.voidSale:
         // The owner already confirmed any refund on the till before the
         // void was recorded (SqfliteSaleRepository.voidSale refuses
-        // otherwise), so the server may settle it (migration 20270109).
+        // otherwise), so the server may settle it.
         return api.call('void_sale', {
           'sale_id': action.targetId,
           'reason': action.reason ?? '',
@@ -378,7 +378,7 @@ class OwnerActionReconciler {
         ? SyncEntities.sale
         : SyncEntities.voidRequest;
     // Check-and-insert in one transaction so two concurrent reconciles
-    // cannot both observe "missing" and double-enqueue (Stage 4.1.3).
+    // cannot both observe "missing" and double-enqueue.
     await db.transaction((txn) async {
       final queued = await txn.query(
         'sync_outbox',
@@ -546,7 +546,7 @@ class OwnerActionReconciler {
     return null;
   }
 
-  /// Authoritative-state assessment for [action] (Stage 4.1.2 verdict
+  /// Authoritative-state assessment for [action] (verdict
   /// model). Reads only through pos-api's tenant-scoped, JWT-authenticated
   /// endpoints — never trusts local rows or payload claims.
   Future<Verdict> _assess(PendingOwnerAction action) async {
@@ -607,7 +607,7 @@ class OwnerActionReconciler {
       v == null ? '' : v.toString().trim().toLowerCase();
 }
 
-/// Explicit reconciliation verdicts (Stage 4.1.2).
+/// Explicit reconciliation verdicts.
 enum Verdict {
   /// Authoritative cloud state already reflects exactly this action by this
   /// verified actor — safe to drop the pending record.

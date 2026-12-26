@@ -470,24 +470,11 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
   /// Attaches read-time sale context (counterparty name, billed quantity and
   /// line pricing) to movements that reference a sale. The ledger stays
   /// append-only — this only decorates the read model, never the rows.
-  /// `pos_customers` exists from schema v36, so it is joined only when the
-  /// table is present (older test/minimal schemas may lack it).
   Future<List<StockMovementEntry>> _hydrateSaleContext(
     List<StockMovementEntry> entries,
   ) async {
     final saleLinked = entries.where((e) => e.saleId != null).toList();
     if (saleLinked.isEmpty) return entries;
-
-    final hasCustomers = (await _db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type = 'table' "
-      "AND name = 'pos_customers'",
-    )).isNotEmpty;
-    final customerJoin = hasCustomers
-        ? 'LEFT JOIN pos_customers pc ON pc.id = s.customer_id'
-        : '';
-    final partnerExpr = hasCustomers
-        ? "COALESCE(pc.name, s.customer_name)"
-        : 's.customer_name';
 
     final byId =
         <String, ({String? partner, String? qtyText, int? price, int? total})>{};
@@ -500,14 +487,14 @@ class SqfliteStockOperationsRepository implements StockOperationsRepository {
       final placeholders = List.filled(chunk.length, '?').join(',');
       final contextRows = await _db.rawQuery('''
         SELECT sm.id AS movement_id,
-               $partnerExpr AS partner_name,
+               COALESCE(pc.name, s.customer_name) AS partner_name,
                si.quantity_text AS quantity_text,
                si.unit_price_snapshot_minor_units AS unit_price_minor_units,
                si.line_total_minor_units AS line_total_minor_units
         FROM stock_movements sm
         JOIN sales s ON s.id = sm.sale_id
         LEFT JOIN sale_items si ON si.id = sm.sale_item_id
-        $customerJoin
+        LEFT JOIN pos_customers pc ON pc.id = s.customer_id
         WHERE sm.id IN ($placeholders)
       ''', [for (final e in chunk) e.id]);
       for (final row in contextRows) {

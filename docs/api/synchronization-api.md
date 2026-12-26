@@ -11,7 +11,7 @@ POST /functions/v1/sync
 Content-Type: application/json
 ```
 
-The request body contains `license`, a signed device license. There is no sync JWT or Supabase service key in the client. The gateway verifies the license signature, expiry, revocation state, tenant, and active device seat before every operation.
+The request body contains `license`, a signed device license. There is no sync JWT or Supabase service key in the client. The gateway verifies the license signature, expiry, revocation state, tenant, and registered device before every operation.
 
 A license authenticates a device, not a human operator. Entries that create actor-attributed records carry an opaque `actorGrant` obtained from `pos-api`'s `issue_actor_grant` action. The gateway stores only its SHA-256 digest and resolves the live user server-side. Actor IDs supplied in a payload are not trusted.
 
@@ -21,7 +21,7 @@ Supported actions:
 - `pull_many` — read every table's news with one request (what the app uses).
 - `pull` — read one table's delta page.
 - `recover` — re-run selected quarantined entries through normal validation.
-- `ping` — verify connectivity, license, tenant, and active-seat count.
+- `ping` — verify connectivity, license, tenant, and the number of active devices.
 
 ## Push protocol
 
@@ -148,7 +148,7 @@ A table that is missing from `pages` has nothing new. The answer stops after a t
 
 ### One table
 
-`pull` takes exactly one table per call. Older apps use only this form.
+`pull` takes exactly one table per call. The app uses it to finish a long table.
 
 ### Pull request
 
@@ -194,26 +194,10 @@ The client applies each page in one local transaction and persists `next_cursor`
 
 ### Dependency order
 
-The native puller requests tables in this order:
-
-1. `users`
-2. `product_categories`
-3. `products`
-4. `product_images`
-5. `stores`
-6. `store_inventory`
-7. `picklists`
-8. `picklist_items`
-9. `shifts`
-10. `sales`
-11. `sale_items`
-12. `stock_movements`
-13. `cash_movements`
-14. `void_requests`
-15. `finance_categories`
-16. `finance_entries`
-17. `direct_purchases`
-18. `direct_purchase_lines`
+Parents come before children. The list is `CloudSyncPuller.tableOrder` in
+`pos_local_engine`; what each table sends is `PULL_TABLES` in
+`functions/sync/index.ts`. `salesman_item_costs` is answered only with an
+owner's live grant.
 
 ### Stock movement feed
 

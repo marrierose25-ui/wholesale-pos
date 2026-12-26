@@ -164,7 +164,7 @@ class SyncOutbox {
   /// Applies [timestampsToUtc] to every row inside an outbox payload: a row
   /// map directly under a key, or each row map in a list (sale items,
   /// payments, stock movements). Every entity therefore reaches the cloud with
-  /// real instants, whichever enqueue helper built it (BIZ-05).
+  /// real instants, whichever enqueue helper built it.
   static Map<String, Object?> payloadTimestampsToUtc(
     Map<String, Object?> payload,
   ) {

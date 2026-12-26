@@ -33,7 +33,7 @@ String _qty(int milli, String unit) {
   return unit.isEmpty ? text : '$text $unit';
 }
 
-/// Give card (Round 3, D4/D5, mockups 04 and 15): customer (or store refill)
+/// Give card: customer (or store refill)
 /// on top with the source line and document number, one row per item with
 /// "6 of 10 kuntal left to give" or "Done ✓" and a green Give button, an
 /// optional footer (warehouse "Finish list") and an optional ⋮ menu.

@@ -100,8 +100,8 @@ class ActorGrantStore {
     return actor == null ? null : grantFor(actor);
   }
 
-  /// Every grant [entry] needs, as the sync gateway expects them (Request 3
-  /// acceptance): [SyncActorGrantSet.primary] for the row's main actor plus
+  /// Every grant [entry] needs, as the sync gateway expects them:
+  /// [SyncActorGrantSet.primary] for the row's main actor plus
   /// [SyncActorGrantSet.byActor] for EACH actor id the payload references.
   ///
   /// The payload's actor ids each get their own grant so the server resolves

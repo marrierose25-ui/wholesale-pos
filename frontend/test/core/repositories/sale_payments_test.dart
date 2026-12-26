@@ -12,7 +12,7 @@ void main() {
 
   setUp(() async {
     db = await LocalDatabase.openInMemory();
-    // Round 5 B1: a new database queues its Berari row; start empty.
+    // A new database queues its Berari row; start empty.
     await db.delete('sync_outbox');
     repository = SqfliteSaleRepository(db);
 
@@ -37,7 +37,7 @@ void main() {
       'opened_at': DateTime.now().toIso8601String(),
     });
     await seedSellableStock(db, storeId: 'store-1', productId: 'prod-1');
-    // CR-06: a loan needs a live debtor, so the shared fixture carries one.
+    // A loan needs a live debtor, so the shared fixture carries one.
     await db.insert('pos_customers', {
       'id': 'cust-1',
       'name': 'Abebe',
@@ -291,13 +291,13 @@ void main() {
     final reporting = SqfliteReportingRepository(db);
     final stats = await reporting.getDashboardStats();
     // Cash collected = 2000 (mixed) + 5000 (legacy) = 7000.
-    // Round 4: A11 revenue includes credit; collected cash stays 7000.
+    // revenue includes credit; collected cash stays 7000.
     expect(stats['cash_revenue'], 7000);
     expect(stats['revenue'], 10000);
     expect(stats['sales_count'], 2);
   });
 
-  // CR-06: a mixed sale must carry its split, and any loan needs a debtor.
+  // A mixed sale must carry its split, and any loan needs a debtor.
   test('rejects a MIXED sale with no payment rows', () async {
     final sale = buildSale(
       id: 'sale-mixed-empty',

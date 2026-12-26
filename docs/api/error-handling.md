@@ -1,68 +1,36 @@
-# Error Handling Reference
+# Errors
 
-## Response envelope
-
-Every `pos-api` response places result fields directly alongside `ok`:
-
-```json
-{
-  "ok": true,
-  "id": "uuid"
-}
-```
+Read `ok` first. `error` is a sentence for people; the app shows it through
+`friendlyError`.
 
 ```json
-{
-  "ok": false,
-  "error": "Human-readable message.",
-  "code": "OPTIONAL_ERROR_CODE"
-}
+{ "ok": false, "error": "Human-readable message.", "code": "ONLY_SOMETIMES" }
 ```
 
-Client code should branch on `ok` first. Action-specific fields such as `inventory_status` and `conflict_ids` carry structured recovery information. The sync gateway uses the same top-level convention but is authenticated by a signed license rather than a JWT.
+## Codes
 
-## Business-error codes
+| Code | From | Meaning |
+| --- | --- | --- |
+| `REFUND_REQUIRED` | `pos-api` | The edit makes the sale cheaper than what was paid: ask how the money goes back and send again. |
+| `DEVICE_REVOKED` | `licensing` | The owner deactivated this device. |
 
-Returned with HTTP 400–403:
+## Status
 
-| Code | Meaning | Retry? |
-| ------ | --------- | -------- |
-| `NOT_FOUND` | Entity doesn't exist | No — fix input |
-| `CONFLICT` | Unique constraint violated | No — resolve collision |
-| `FORBIDDEN` | Insufficient role (non-owner accessing OWNER_ONLY action) | No |
-| `UNAUTHORIZED` | Invalid or expired JWT | Retry after re-login |
-| `THROTTLED` | Too many login attempts | Wait (lockout duration) |
-| `INVALID_INPUT` | Field validation failed | No — fix input |
-| `LICENSE_EXPIRED` | License past expiry | Renew license |
-| `LICENSE_REVOKED` | License deactivated by admin | Contact support |
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| 400 | Something in the request is wrong | Show it. Do not repeat. |
+| 401 | No session, or it ended | Sign in again. |
+| 403 | Not allowed | Show it. Do not repeat. |
+| 404 | Not there | Show it. |
+| 405 | Not a `POST` | |
+| 409 | It clashes with what is saved, or a sale was kept without its stock | See below. |
+| 429 | Too many tries | Wait `retry_after_seconds`. |
+| 500 | `"Internal error."`; the details are only in the server log | Try again. The same `request_key` never counts twice. |
 
-## HTTP status mapping
+## A sale kept without its stock
 
-| Status | Meaning | Typical cause |
-| -------- | --------- | --------------- |
-| 200 | OK | Success |
-| 400 | Bad Request | Malformed JSON, missing field |
-| 401 | Unauthorized | Missing or invalid JWT |
-| 403 | Forbidden | Wrong role, owner-only action, demo-user restriction |
-| 405 | Method Not Allowed | Used GET on POST-only action |
-| 409 | Conflict | Duplicate unique key, or sale preserved with conflicted/unreconciled inventory |
-| 423 | Locked | Login throttle lockout |
-| 500 | Internal Server Error | Unexpected exception in Edge Function |
-
-## Retry guidance
-
-| Scenario | Strategy |
-| ---------- | ---------- |
-| Network timeout / 500 | Exponential backoff, max 3 retries |
-| 401 / 403 | Invalidate cached credentials; prompt re-login |
-| 423 (throttle) | Back off for the stated lockout window (usually 5 min) |
-| 409 (ordinary conflict) | Refresh the entity and resolve the collision before retrying |
-| 409 (`inventory_status: CONFLICT` / `UNRECONCILED`) | Keep the recorded sale visible; do not treat inventory as synchronized; route durable `conflict_ids` to an owner |
-| `LICENSE_EXPIRED` | Block write path; show renewal UI |
-
-## Preserved POS inventory conflicts
-
-`insert_sale` may return HTTP 409 while still successfully recording the sale. This occurs when a synchronized offline sale lacks cloud stock, or when its inventory synchronization remains incomplete:
+A sale made offline is never refused because the goods are gone. `insert_sale`
+then answers 409 with the sale saved:
 
 ```json
 {
@@ -74,22 +42,9 @@ Returned with HTTP 400–403:
 }
 ```
 
-Inventory status values are `MANUAL`, `APPLIED`, `CONFLICT`, and `UNRECONCILED`. Only `MANUAL` and `APPLIED` mean no inventory deduction is pending. The client must retain the sale ID and conflict IDs, surface the unresolved state, and avoid a generic retry loop that assumes the sale was refused. Owner resolution records a reconciliation decision; it does not create stock.
+`inventory_status` is `MANUAL`, `APPLIED`, `CONFLICT` or `UNRECONCILED`; the last
+two wait for the owner under **Inventory conflicts**. Do not send the sale again.
 
-Ordinary validation failures such as `INVENTORY_STORE_REQUIRED`, `INVENTORY_PRODUCT_INACTIVE`, and `INVENTORY_INSUFFICIENT_STOCK` reject a new direct sale transaction. The preserved-conflict response applies specifically to synchronization of an already-recorded offline sale.
-
-Never retry 4xx errors blindly — most indicate invalid input or authorization. The preserved inventory conflict is an explicit exception requiring reconciliation rather than blind mutation replay.
-
-## Null-safety convention
-
-Fields omitted from the response are null, never absent. Client code must treat missing values as `null`, not as "no data". This avoids optional-chaining bugs in the Dart layer.
-
-## Edge Function crash handling
-
-If an unhandled exception escapes the handler, the edge function returns:
-
-```json
-{ "ok": false, "error": "Internal error." }
-```
-
-with HTTP 500. The message is intentionally generic to avoid leaking internal details. Retry with backoff; if it persists beyond 3 attempts, surface a warning to the user and continue operating offline.
+A new sale with too little stock is refused as a whole
+(`INVENTORY_INSUFFICIENT_STOCK`, `INVENTORY_STORE_REQUIRED`,
+`INVENTORY_PRODUCT_INACTIVE` in the message).

@@ -1,7 +1,7 @@
 import type { Ctx } from "../../shared/types.ts";
 import { allRows, deSnake, json, rpcFailure } from "../../shared/helpers.ts";
 
-// Round 4 H1: the workers' pay ledger. Workers earn when purchases land
+// The workers' pay ledger. Workers earn when purchases land
 // and when they load bulk orders; the owner pays from the register. The
 // balance is SUM(amount_minor_units) over the whole ledger.
 

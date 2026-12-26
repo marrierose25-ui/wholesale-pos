@@ -16,7 +16,7 @@ import '../../core/theme/ui_kit/ui_kit.dart';
 import '../../core/utils/date_formatter.dart';
 import 'bulk_orders_screen.dart';
 
-/// Faktur editor / detail (Round 5 D5/D6, mockups 05/06).
+/// Faktur editor / detail.
 ///
 /// Create: fixed customer, a required store, empty quantities, read-only
 /// prices, and the totals card with the workers' price and previous balance.
@@ -31,7 +31,7 @@ class BulkOrderEditorScreen extends StatefulWidget {
   /// Null creates a new order; otherwise loads [order] by id.
   final BulkOrder? order;
 
-  /// Round 4 I4: the bulk-order customer the new order is for (fixed).
+  /// The bulk-order customer the new order is for (fixed).
   final PosCustomer? customer;
   final VoidCallback? onOpenCustomer;
 
@@ -135,7 +135,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     );
   }
 
-  /// M10: create and edit before release = owner or cashier with
+  /// Create and edit before release = owner or cashier with
   /// 'bulk_orders'; edit after release = owner.
   bool get _canEdit {
     final o = _order;
@@ -232,7 +232,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     }
   }
 
-  /// Round 4 I1/I4: the base price for a line's unit. The customer's fixed
+  /// The base price for a line's unit. The customer's fixed
   /// price per biggest unit when set (scaled down the unit chain), else the
   /// product's selling price for that unit.
   int _basePriceFor(Product product, int unitIndex) {
@@ -471,8 +471,8 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
     }
     final order = _draftOrder();
     final isNew = _order == null;
-    // D5: prices are fixed on create; the below-cost confirm only applies
-    // when the owner changes a price on an existing faktur (D6).
+    // Prices are fixed on create; the below-cost confirm only applies
+    // when the owner changes a price on an existing faktur.
     if (!isNew && _isOwner && refundMethod == null) {
       final belowCost = <String>[];
       for (final e in _lines) {

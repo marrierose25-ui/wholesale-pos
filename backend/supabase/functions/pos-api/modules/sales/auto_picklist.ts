@@ -43,7 +43,7 @@ export function chainFactor(index: number, packUnits: PackUnit[]): number {
 
 /**
  * What the warehouse picks for one sale line, the same rule as the native
- * SqfliteSaleRepository._pickQuantityFor (PK-01, assumption A5): a whole
+ * SqfliteSaleRepository._pickQuantityFor (PK-01): a whole
  * number of billed units keeps the billed unit's label; a fraction is turned
  * into the smallest unit with the stock deduction's half-up rounding, then
  * rounded up so the picker never under-picks.

@@ -178,7 +178,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         'amount_minor_units': amount,
         'reason': reason.trim(),
         'created_at': createdAt,
-        // The legacy TEXT column stays empty (schema 16): the JPEG lives as a
+        // The TEXT column stays empty: the JPEG lives as a
         // BLOB in cash_movement_photos so ledger reads and backups stop
         // carrying a base64 copy of every proof.
       });
@@ -206,7 +206,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     String? shiftId,
     DateRange? period,
   }) async {
-    // R3: the Register tab lists TODAY's credits/debits, so 'register' is
+    // The Register tab lists TODAY's credits/debits, so 'register' is
     // enough for a period that starts today; older days need history.
     await requireFeature(
       _db,
@@ -243,8 +243,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       final bytes = map.remove('photo_bytes');
       if (bytes is List<int> && bytes.isNotEmpty) {
         // Re-encoded at the boundary so CashMovement keeps its transport shape
-        // (a base64 string the ledger view decodes for MemoryImage). A row that
-        // an older backup restored into the legacy TEXT column still reads.
+        // (a base64 string the ledger view decodes for MemoryImage).
         map['photo'] = base64Encode(bytes);
       }
       return CashMovement.fromMap(map);
@@ -329,7 +328,7 @@ class SqfliteShiftRepository implements ShiftRepository {
           'details': 'Approved cash movement void $movementId.',
           'created_at': now,
         });
-        // H1: an owner's request voids at once — apply the payout-void
+        // An owner's request voids at once — apply the payout-void
         // bookkeeping in the same transaction, like approveCashMovementVoid.
         await _applyPayoutVoid(txn, movementId, userId, now);
       }
@@ -363,7 +362,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         'created_at': now,
       });
 
-      // H1: voiding a workers' pay payout gives the money back to the
+      // Voiding a workers' pay payout gives the money back to the
       // ledger (PAYOUT_VOID, positive) and writes the WORKERS_PAY_VOIDED
       // audit row, in the same transaction — mirroring the server core.
       await _applyPayoutVoid(txn, movementId, userId, now);
@@ -372,7 +371,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     });
   }
 
-  /// H1: when an APPROVED void lands on a workers'-pay payout, insert the
+  /// When an APPROVED void lands on a workers'-pay payout, insert the
   /// positive PAYOUT_VOID ledger entry (deterministic
   /// 'wp:payvoid:<movementId>'), enqueue it and write the audit row.
   Future<void> _applyPayoutVoid(
@@ -467,7 +466,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       "CASE WHEN $col LIKE '%Z' OR $col LIKE '%+00:00' "
       "THEN date(datetime($col, '+3 hours')) ELSE substr($col, 1, 10) END";
 
-  /// Round 4 H1: public so the workers' pay payout can check the drawer
+  /// Public so the workers' pay payout can check the drawer
   /// inside its own transaction; [executor] defaults to the repository
   /// database.
   Future<int> drawerBalanceAt(
@@ -581,7 +580,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     DateRange range, {
     String? userId,
   }) async {
-    // R3: today's drawer (Register tab) needs 'register'; older days need
+    // Today's drawer (Register tab) needs 'register'; older days need
     // 'register_history'.
     await requireFeature(
       _db,
@@ -640,7 +639,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     final movements = await grouped(
       'SELECT ${_dayExpr('created_at')} AS day, '
       "COALESCE(SUM(CASE WHEN type = 'DEPOSIT' THEN amount_minor_units ELSE 0 END), 0) AS credits_in, "
-      // H2: the register-day debits figures EXCLUDE workers'-pay payouts
+      // The register-day debits figures EXCLUDE workers'-pay payouts
       // (they are not an expense; the drawer total still subtracts every
       // withdrawal) and surface them separately as workers_paid.
       "COALESCE(SUM(CASE WHEN type IN ('WITHDRAWAL', 'EXPENSE') AND "
@@ -735,7 +734,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     // Drawer takings are the tenders actually collected: a mixed sale adds
     // only its cash portion to the drawer and its bank portion to bank
     // takings; the loan portion is credit, never money received. Sales
-    // without sale_payments rows (pre-v35) fall back to the header, where
+    // without sale_payments rows fall back to the header, where
     // CASH/BANK collected the full total.
     String tender(String method) =>
         'COALESCE('
@@ -799,10 +798,10 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
-    // F1 collect-later cancellations: the CANCEL row's refund_minor_units is
+    // collect-later cancellations: the CANCEL row's refund_minor_units is
     // the money that actually left (CASH out of this drawer, BANK out of the
     // account). Rows of a since-voided sale no longer subtract — the void
-    // already took the whole tender back out (D-VOID).
+    // already took the whole tender back out.
     final pickupRefunds = await _db.rawQuery(
       '''
       SELECT COALESCE(SUM(CASE WHEN pk.refund_method = 'CASH'
@@ -818,7 +817,7 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
-    // Round 4: H2 bulk-order CASH and BANK payments count IN FULL (items
+    // H2 bulk-order CASH and BANK payments count IN FULL (items
     // part + workers part) in the takings and the drawer — the round-2
     // rule "the workers' price never touches expected cash" is gone.
     final bulkPayments = await _db.rawQuery(
@@ -934,7 +933,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     ''',
       [shift.id, start, end],
     );
-    // F1: collect-later cancel refunds taken today come out of the same
+    // Collect-later cancel refunds taken today come out of the same
     // takings the tenders went into (see getShiftSummary).
     final pickupRefunds = await _db.rawQuery(
       '''
@@ -981,7 +980,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     final db = executor ?? _db;
     // Only the cash tender leaves the drawer; a voided mixed sale refunds
     // its cash portion here while the bank/loan portions were never cash.
-    // F1 (D-VOID): a collect-later sale already refunded part of that cash
+    // A collect-later sale already refunded part of that cash
     // through its CANCEL rows, so the voiding shift only pays what is left —
     // the cash tender minus the CASH cancel credits, never below zero.
     final rows = await db.rawQuery(
@@ -1043,7 +1042,7 @@ class SqfliteShiftRepository implements ShiftRepository {
         [shift.id],
       );
       // Only cross-shift cash refunds reduce this drawer; see
-      // [_cashRefundsForShift] for the same-shift netting rule. F1 (D-VOID):
+      // [_cashRefundsForShift] for the same-shift netting rule.
       // a collect-later sale's CASH cancel credits already left their own
       // drawers, so only the untendered remainder comes out of this one.
       final cashVoids = await txn.rawQuery(
@@ -1073,9 +1072,9 @@ class SqfliteShiftRepository implements ShiftRepository {
         'AND ${notDemoOperator('created_by')}',
         [shift.id],
       );
-      // F1: the same pickup-refund netting getShiftSummary applies — a CASH
+      // The same pickup-refund netting getShiftSummary applies — a CASH
       // cancel refund already left this drawer, so the counted figure must
-      // not expect it back (D-SWAP/D-VOID drawer parity).
+      // not expect it back (same as the drawer).
       final pickupCash = await txn.rawQuery(
         '''
         SELECT COALESCE(SUM(pk.refund_minor_units), 0) AS total
@@ -1168,7 +1167,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     );
     if (rows.isEmpty) return;
     final movement = Map<String, Object?>.from(rows.first);
-    // The legacy TEXT column is empty under schema 16 — the proof lives as a
+    // The TEXT column is empty: the proof lives as a
     // BLOB in cash_movement_photos. Re-attach it here (base64, the shape the
     // cloud row and the PWA expect) so an app-captured proof reaches the
     // browser instead of being stranded on the till that recorded it.

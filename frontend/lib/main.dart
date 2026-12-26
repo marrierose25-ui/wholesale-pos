@@ -9,13 +9,11 @@ import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_local_engine/pos_local_engine.dart';
 
-import 'core/auth/features.dart';
-
 import 'package:pos_contracts/pos_contracts.dart' hide AppBackend;
-import 'package:pos_core/pos_core.dart';
 import 'package:pos_cloud_engine/pos_cloud_engine.dart'
     show CloudApiClient, SyncGatewayBackend;
 
+import 'app_shell.dart';
 import 'core/backend/native_backend.dart';
 import 'core/backup/drive_backup.dart';
 
@@ -26,38 +24,17 @@ import 'core/sync/owner_action_reconciler.dart';
 import 'core/sync/owner_bootstrap_service.dart';
 import 'core/sync/sync_runtime.dart';
 import 'core/sync/sync_service.dart';
-import 'core/shell/phone_frame.dart';
 import 'core/shell/typing_room.dart';
 import 'core/shell/refresh.dart';
-import 'core/shell/refreshable_tab.dart';
-import 'phone_shortcuts.dart';
 import 'core/sync/sync_status.dart';
 import 'core/theme/app_design.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/app_logger_io.dart';
 import 'features/auth/login_screen.dart';
-import 'features/dashboard/dashboard_screen.dart';
-import 'features/dashboard/sales_by_day_screen.dart';
-import 'core/theme/data_kit/period.dart';
-import 'features/inventory/inventory_screen_new.dart' as inventory;
-import 'features/inventory/purchased_screen.dart';
-import 'features/salesman/salesman_screen.dart';
 import 'features/licensing/activation_screen.dart';
-import 'features/register/register_screen.dart';
-import 'features/customers/customers_screen.dart' as customers_screen;
-import 'features/reports/reports_screen.dart';
 import 'features/startup/unsupported_database_view.dart';
-import 'features/sales/new_sale_screen.dart';
-import 'features/sales/sales_screen.dart';
-import 'features/settings/settings_screen.dart';
-import 'features/warehouse/warehouse_screen.dart';
-import 'features/bulk_orders/bulk_orders_screen.dart' as bulk_ui;
 
 import 'package:wholesale_pos_app/core/feedback/feedback.dart';
-
-import 'core/printing/print_actions.dart';
-import 'core/printing/print_document.dart';
-import 'core/printing/templates/day_report_print.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -115,14 +92,14 @@ Future<void> _startup() async {
     await userRepository.ensureDemoUser();
   }
 
-  // Cloud sync (Phase 18). Priority: legacy baked secret on the owner's own
+  // Cloud sync. Priority: legacy baked secret on the owner's own
   // desktop (locked back-office PC, direct PostgREST) → license-gated sync
   // gateway (every buyer build and every phone; carries only the signed
   // license, never a key) → Noop. The gateway URL is either baked via
   // --dart-define=WHOLESALE_POS_SYNC_FN_URL or derived from the licensing
   // function URL, so the release script's defines enable it automatically.
   // Rows queued before activation stay put and flow on the first drain after.
-  // Actor grants (Request 3): the licence authenticates the DEVICE, never the
+  // Actor grants: the licence authenticates the DEVICE, never the
   // person. After a password sign-in the client asks pos-api for an opaque,
   // device-bound grant and the sync gateway attaches it to each staged row so
   // pos_sync_apply can resolve the real actor. The store also answers "which
@@ -573,7 +550,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
   Timer? _ownerActionTimer;
   late final SessionStore _sessions = SettingsSessionStore(widget.db);
 
-  /// First-owner cloud reconciliation (Request 3 P0): a native install can
+  /// First-owner cloud reconciliation: a native install can
   /// create its OWNER fully offline, but the cloud only learns that owner
   /// through the secure `setup_owner` bootstrap — never through device sync.
   late final OwnerBootstrapService _ownerBootstrap = OwnerBootstrapService(
@@ -669,7 +646,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
     unawaited(_ownerBootstrap.reconcile());
   }
 
-  /// Grant recovery after offline login / session restore (Request 3 P1):
+  /// Grant recovery after offline login / session restore:
   /// a user who signed in while offline holds no server-issued actor grant,
   /// so their queued rows would defer forever. When connectivity is back the
   /// only missing piece is proof of identity — ask for the password ONCE per
@@ -811,7 +788,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
     setState(() => _currentUser = null);
   }
 
-  /// WEB-02: a till with sync configured must reach the cloud once before it
+  /// A till with sync configured must reach the cloud once before it
   /// may offer first-owner setup, so a second till of an existing shop never
   /// creates a duplicate owner while offline. Builds without sync (or with no
   /// cloud target) set up locally as before.
@@ -867,6 +844,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
   }
 }
 
+/// The signed-in shell of a till: [MainScaffold] on the device's own database,
+/// woken by and waking the sync.
 class MainLayout extends StatefulWidget {
   final Database db;
   final ProductRepository productRepository;
@@ -905,7 +884,18 @@ class MainLayout extends StatefulWidget {
 }
 
 class _MainLayoutState extends State<MainLayout> {
-  int _selectedIndex = 0;
+  final _shell = GlobalKey<MainScaffoldState>();
+
+  late final _backend = NativeBackend(
+    db: widget.db,
+    deviceId: widget.deviceId,
+    products: widget.productRepository,
+    sales: widget.saleRepository,
+    users: widget.userRepository,
+    shifts: widget.shiftRepository,
+    syncRuntime: widget.syncRuntime,
+    driveBackup: widget.driveBackup,
+  );
 
   ValueNotifier<SyncStatus>? _syncStatus;
 
@@ -943,816 +933,25 @@ class _MainLayoutState extends State<MainLayout> {
     }
   }
 
-  /// A pull that wrote rows means another till rang up sales that no screen here
-  /// has ever shown. Refresh in place instead of waiting for the operator to
-  /// switch tabs — "sign in and see the whole shop" has to be visible, not just
-  /// true in the database.
+  /// A pull that wrote rows means another till made sales no screen here has
+  /// shown. Show them now instead of when the page is next opened.
   void _onSyncStatusChanged() {
     if ((_syncStatus?.value.applied ?? 0) <= 0) return;
-    _loadScreen(_selectedIndex, silent: true);
+    _shell.currentState?.refreshCurrent();
   }
 
-  /// Feature key at each nav position, rebuilt every frame from the account's
-  /// ticks so tab-change / sale-complete handlers resolve the current screen
-  /// without hard-coded indexes (the visible set differs per account).
-  List<String> _navFeatureKeys = const [];
-
-  final GlobalKey<PhoneFrameState> _phoneKey = GlobalKey<PhoneFrameState>();
-  final GlobalKey<RegisterScreenState> _registerKey =
-      GlobalKey<RegisterScreenState>();
-  final GlobalKey<DashboardScreenState> _dashboardKey =
-      GlobalKey<DashboardScreenState>();
-  final GlobalKey<ReportsScreenState> _reportsKey =
-      GlobalKey<ReportsScreenState>();
-  final GlobalKey<SalesScreenState> _salesKey = GlobalKey<SalesScreenState>();
-
-  /// Warehouse tab handle + its SQLite repository. Constructed lazily from the
-  /// shared [widget.db]; the feature is independent, so it only ever touches the
-  /// picklist tables and the sync outbox.
-  final GlobalKey<WarehouseScreenState> _warehouseKey =
-      GlobalKey<WarehouseScreenState>();
-
-  /// To give count reported by the Warehouse screen (Round 4 F1); shown as
-  /// the Warehouse nav entry's badge.
-  int _warehouseBadge = 0;
-
-  void _onWarehouseToGiveCount(int count) {
-    if (count == _warehouseBadge) return;
-    setState(() => _warehouseBadge = count);
-  }
-
-  final GlobalKey<inventory.InventoryScreenState> _inventoryKey =
-      GlobalKey<inventory.InventoryScreenState>();
-  final GlobalKey<PurchasedScreenState> _purchasedKey =
-      GlobalKey<PurchasedScreenState>();
-  final GlobalKey<SalesmanScreenState> _salesmanKey =
-      GlobalKey<SalesmanScreenState>();
-  // Round 4 J3: untyped keys for the screens with private state classes.
-  final GlobalKey _customersKey = GlobalKey();
-  final GlobalKey _bulkOrdersKey = GlobalKey();
-  late final PicklistRepository _picklistRepository = SqflitePicklistRepository(
-    widget.db,
+  @override
+  Widget build(BuildContext context) => MainScaffold(
+    key: _shell,
+    backend: _backend,
+    currentUser: widget.currentUser,
+    onLogout: widget.onLogout,
+    isDarkMode: widget.isDarkMode,
+    onToggleTheme: widget.onToggleTheme,
+    // The sync loop may idle for a minute between rounds; a sale must not
+    // wait for that.
+    onLocalChange: widget.syncRuntime?.service.notifyLocalActivity,
   );
-
-  /// Inventory tab handle + its SQLite repository, constructed lazily from
-  /// the shared [widget.db] exactly like the picklist repository above.
-  late final InventoryRepository _inventoryRepository =
-      SqfliteInventoryRepository(widget.db);
-
-  /// POS direct-deduction inventory lookup for the New Sale dialog. The
-  /// inventory repository implements [PosInventoryRepository]; the cast keeps
-  /// manual-only behaviour if a backend ever supplies one that does not.
-  PosInventoryRepository? get _posInventory =>
-      _inventoryRepository is PosInventoryRepository
-      ? _inventoryRepository as PosInventoryRepository
-      : null;
-
-  /// Customer credit directory for loan sales and the Credit tab.
-  late final CreditRepository _creditRepository = SqfliteCreditRepository(
-    widget.db,
-  );
-
-  /// Silent background refreshes so every data screen shows the latest
-  /// figures. Each loader is guarded by its GlobalKey, so a screen the account
-  /// can't open (null currentState) is simply skipped.
-  void _refreshDataScreens() {
-    _registerKey.currentState?.loadData(silent: true);
-    _dashboardKey.currentState?.loadDashboard(silent: true);
-    _reportsKey.currentState?.loadReports(silent: true);
-    _salesKey.currentState?.refresh();
-    _warehouseKey.currentState?.refresh(silent: true);
-    _inventoryKey.currentState?.refresh(silent: true);
-    _purchasedKey.currentState?.refresh(silent: true);
-    _salesmanKey.currentState?.refresh();
-  }
-
-  /// This till just wrote something the rest of the shop has to hear about.
-  ///
-  /// The adaptive loop is allowed to idle at a minute between cycles, and a
-  /// sale must not wait for that. One call drops the cadence back to the floor
-  /// and re-arms the timer for right now (see [SyncService.notifyLocalActivity]).
-  void _wakeSync() => widget.syncRuntime?.service.notifyLocalActivity();
-
-  /// A purchase or receipt changes the stock projection on the inventory
-  /// tab. The Purchased screen refreshes itself when its hub route returns.
-  void _onPurchasedDataChanged() {
-    _wakeSync();
-    _inventoryKey.currentState?.refresh(silent: true);
-  }
-
-  /// Inventory writes are followed by a local list refresh in InventoryScreen.
-  /// Wake sync and refresh purchase history without starting a second
-  /// competing inventory load.
-  void _onInventoryDataChanged() {
-    _wakeSync();
-    _purchasedKey.currentState?.refresh(silent: true);
-  }
-
-  /// Releasing or giving a Salesman sale changes the Warehouse list.
-  void _onSalesmanDataChanged() {
-    _wakeSync();
-    _warehouseKey.currentState?.refresh(silent: true);
-  }
-
-  /// Round 4 J3: ask the selected tab's state to reload its own data.
-  void _refreshTab(int index) {
-    if (index < 0 || index >= _navFeatureKeys.length) return;
-    final State? state = switch (_navFeatureKeys[index]) {
-      'dashboard' => _dashboardKey.currentState,
-      'register' => _registerKey.currentState,
-      'warehouse' => _warehouseKey.currentState,
-      'inventory' => _inventoryKey.currentState,
-      'purchased' => _purchasedKey.currentState,
-      'salesman' => _salesmanKey.currentState,
-      'customers' => _customersKey.currentState,
-      'bulk_orders' => _bulkOrdersKey.currentState,
-      _ => null,
-    };
-    if (state is RefreshableTab) state.refreshTab();
-  }
-
-  void _loadScreen(int index, {bool silent = false}) {
-    if (index < 0 || index >= _navFeatureKeys.length) return;
-    _refreshTab(index);
-    switch (_navFeatureKeys[index]) {
-      case 'dashboard':
-        _dashboardKey.currentState?.loadDashboard(silent: silent);
-      case 'pos':
-        _salesKey.currentState?.refresh();
-      case 'register':
-        _registerKey.currentState?.loadData(silent: silent);
-      case 'warehouse':
-        _warehouseKey.currentState?.refresh(silent: silent);
-      case 'inventory':
-        _inventoryKey.currentState?.refresh(silent: silent);
-      case 'purchased':
-        _purchasedKey.currentState?.refresh(silent: silent);
-      case 'reports':
-        _reportsKey.currentState?.loadReports(silent: silent);
-    }
-  }
-
-  void _selectTab(int index) {
-    setState(() => _selectedIndex = index);
-    _loadScreen(index, silent: true);
-  }
-
-  /// Android's system back used to close the app from any tab. Treat it as
-  /// "return to the first tab" instead, and only let the system exit from
-  /// there. Wrapped around the tab content so a pushed route or an open sheet
-  /// keeps its own, normal back behaviour.
-  Widget _backGuard(Widget child) {
-    return PopScope(
-      canPop: _selectedIndex == 0 && !(_navFeatureKeys[_selectedIndex] == 'warehouse' && (_warehouseKey.currentState?.hasOpenCity ?? false)),
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        if (_phoneKey.currentState?.handleBack() ?? false) return;
-        if (_navFeatureKeys[_selectedIndex] == 'warehouse' && (_warehouseKey.currentState?.closeCity() ?? false)) return;
-        _selectTab(0);
-      },
-      child: child,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final user = widget.currentUser;
-
-    // Completing a sale refreshes every data screen; the POS tab itself
-    // resets its cart for the next customer (Round 3: no jump to Register).
-    void onSaleCompleted() {
-      _wakeSync();
-      _refreshDataScreens();
-    }
-
-    VoidCallback? openTab(String key) {
-      if (!_navFeatureKeys.contains(key)) return null;
-      return () {
-        final index = _navFeatureKeys.indexOf(key);
-        if (index >= 0) {
-          _selectTab(index);
-        }
-      };
-    }
-
-    final nativeBackend = NativeBackend(
-      db: widget.db,
-      deviceId: widget.deviceId,
-      users: widget.userRepository,
-      sales: widget.saleRepository,
-    );
-    final salesScreen = SalesScreen(
-      key: _salesKey,
-      saleRepository: widget.saleRepository,
-      shiftRepository: widget.shiftRepository,
-      inventoryRepository: _posInventory,
-      creditRepository: _creditRepository,
-      deviceId: widget.deviceId,
-      currentUser: user,
-      onSaleCompleted: onSaleCompleted,
-      onOpenSalesHistory: user.can('history')
-          ? () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => SalesByDayScreen(
-                  saleRepository: widget.saleRepository,
-                  currentUser: user,
-                  pickupRepository: nativeBackend.pickups,
-                  creditRepository: _creditRepository,
-                  inventoryRepository: _posInventory,
-                  bulkOrders: nativeBackend.bulkOrders,
-                  onSaleVoided: _refreshDataScreens,
-                  initialPeriod: DataPeriodPreset.today,
-                ),
-              ),
-            )
-          : null,
-      onOpenPickups: () { _warehouseKey.currentState?.openPickups(); openTab('warehouse')?.call(); },
-    );
-    final registerScreen = RegisterScreen(
-      key: _registerKey,
-      onShiftUpdated: () {
-        // Shift opens, closes and cash movements are ledger writes like any
-        // other: the drawer balance on another till should not wait out a
-        // backoff to learn about them.
-        _wakeSync();
-        _refreshDataScreens();
-      },
-      currentUser: user,
-      shiftRepository: widget.shiftRepository,
-      saleRepository: widget.saleRepository,
-      pickupRepository: nativeBackend.pickups,
-      creditRepository: _creditRepository,
-      inventoryRepository: _posInventory,
-      workersPayRepository: nativeBackend.workersPay,
-      directPurchaseRepository: nativeBackend.directPurchases,
-      onPrintDayReport: (context, day) => printDocument(
-        context,
-        () async => loadAndBuildDayReport(
-          shifts: widget.shiftRepository,
-          sales: widget.saleRepository,
-          userId: user.id,
-          day: day,
-          header: await loadPrintHeader(),
-        ),
-        printFileName('DayReport', '', date: day),
-      ),
-    );
-    final settingsScreen = SettingsScreen(
-      currentUser: user,
-      backend: nativeBackend,
-      onLogout: widget.onLogout,
-      isDarkMode: widget.isDarkMode,
-      onToggleTheme: widget.onToggleTheme,
-      syncRuntime: widget.syncRuntime,
-      driveBackup: widget.driveBackup,
-    );
-
-    // One destination per feature the account is ticked for, in registry order.
-    // Owner bypasses the ticks (User.can returns true for everything). Settings
-    // is always appended last so every account can log out / change theme.
-    final entries = <_ShellDestination>[];
-    void add(String key, Widget screen) {
-      if (!user.can(key)) return;
-      final def = kFeatures.firstWhere((f) => f.key == key);
-      entries.add(_ShellDestination(key, def.label, def.icon, screen));
-    }
-
-    add(
-      'dashboard',
-      DashboardScreen(
-        key: _dashboardKey,
-        saleRepository: widget.saleRepository,
-        reporting: nativeBackend.reporting,
-        creditRepository: _creditRepository,
-        stockOperationsRepository: nativeBackend.stockOperations,
-        pickupRepository: nativeBackend.pickups,
-        posInventoryRepository: _posInventory,
-        bulkOrders: nativeBackend.bulkOrders,
-        currentUser: user,
-        onOpenInventory: () {
-          final idx = _navFeatureKeys.indexOf('inventory');
-          if (idx >= 0) _selectTab(idx);
-        },
-        onOpenPickups: () {
-          _warehouseKey.currentState?.openPickups();
-          final idx = _navFeatureKeys.indexOf('warehouse');
-          if (idx >= 0) _selectTab(idx);
-        },
-      ),
-    );
-    add('pos', salesScreen);
-    add('register', registerScreen);
-    if (user.can('bulk_orders') || user.can('bulk_orders_take')) {
-      final def = kFeatures.firstWhere((f) => f.key == 'bulk_orders');
-      entries.add(
-        _ShellDestination(
-          'bulk_orders',
-          def.label,
-          def.icon,
-          bulk_ui.BulkOrdersScreen(
-            key: _bulkOrdersKey,
-            repository: nativeBackend.bulkOrders,
-            currentUser: user,
-            creditRepository: _creditRepository,
-            posInventory: _posInventory,
-            onDataChanged: _wakeSync,
-            saleRepository: widget.saleRepository,
-            productRepository: widget.productRepository,
-          ),
-        ),
-      );
-    }
-    // Warehouse Picklists: independent of Sales/Register. Picklists
-    // arrive automatically from POS sales; released bulk orders with
-    // untaken lines join the same To give list (Round 4 F1). Shown for the
-    // warehouse tick, the warehouse-fill tick OR bulk_orders_take, so
-    // workers who only load bulk orders still see it.
-    if (user.can(FeatureDef.warehouse) ||
-        user.can(FeatureDef.warehouseFill) ||
-        user.can('bulk_orders_take') ||
-        user.can('pickups')) {
-      final def = kFeatures.firstWhere((f) => f.key == FeatureDef.warehouse);
-      entries.add(
-        _ShellDestination(
-          FeatureDef.warehouse,
-          def.label,
-          def.icon,
-          WarehouseScreen(
-            embedded: true,
-            onCityChanged: () { if (mounted) setState(() {}); },
-            key: _warehouseKey,
-            repository: _picklistRepository,
-            currentUser: user,
-            bulkOrders: nativeBackend.bulkOrders,
-            salesman: nativeBackend.salesman,
-            credit: _creditRepository,
-            posInventory: _posInventory,
-            pickupRepository: nativeBackend.pickups,
-            sales: widget.saleRepository,
-            swapLauncher:
-                (
-                  ctx, {
-                  required order,
-                  required cancelMilliunits,
-                  required refundMinor,
-                }) async {
-                  final inventory = _posInventory;
-                  if (inventory == null) {
-                    await showResult(
-                      ctx,
-                      ok: false,
-                      title: 'Swap checkout unavailable',
-                      detail: 'Swap checkout is unavailable on this device.',
-                    );
-                    return;
-                  }
-                  final result = await Navigator.of(ctx)
-                      .push<(String, String?)>(
-                        MaterialPageRoute<(String, String?)>(
-                          builder: (_) => NewSaleScreen(
-                            saleRepository: widget.saleRepository,
-                            shiftRepository: widget.shiftRepository,
-                            inventoryRepository: inventory,
-                            creditRepository: _creditRepository,
-                            deviceId: widget.deviceId,
-                            currentUser: user,
-                            swap: SaleSwapRequest(
-                              saleId: order.saleId,
-                              cancelMilliunits: cancelMilliunits,
-                              refundMinor: refundMinor,
-                              customerId: order.customerId ?? '',
-                              customerName: order.customerName,
-                              pickups: nativeBackend.pickups,
-                            ),
-                          ),
-                        ),
-                      );
-                  if (result != null) _wakeSync();
-                },
-            onToGiveCountChanged: _onWarehouseToGiveCount,
-            onDataChanged: _wakeSync,
-          ),
-        ),
-      );
-    }
-    add(
-      'inventory',
-      inventory.InventoryScreen(
-        key: _inventoryKey,
-        repository: _inventoryRepository,
-        currentUser: user,
-        conflictRepository: nativeBackend.inventoryConflicts,
-        reporting: nativeBackend.reporting,
-        stockOperationsRepository: nativeBackend.stockOperations,
-        productRepository: nativeBackend.products,
-        productImageRepository: nativeBackend.productImages,
-        purchaseOrderRepository: nativeBackend.purchaseOrders,
-        directPurchaseRepository: nativeBackend.directPurchases,
-        onDataChanged: _onInventoryDataChanged,
-        onOpenPurchased: openTab('purchased'),
-      ),
-    );
-    add(
-      'purchased',
-      PurchasedScreen(
-        key: _purchasedKey,
-        directPurchaseRepository: nativeBackend.directPurchases,
-        productRepository: nativeBackend.products,
-        inventoryRepository: _inventoryRepository,
-        onDataChanged: _onPurchasedDataChanged,
-        embedded: true,
-        currentUser: user,
-      ),
-    );
-    add(
-      'salesman',
-      SalesmanScreen(
-        key: _salesmanKey,
-        repository: nativeBackend.salesman,
-        currentUser: user,
-        onDataChanged: _onSalesmanDataChanged,
-      ),
-    );
-    // Customers rides the same till permission as the loan sales that create the debt.
-    if (user.can('pos')) {
-      // The customer directory feeds the checkout picker and the Credit
-      // desk — same till permission, same repository.
-      entries.add(
-        _ShellDestination(
-          'customers',
-          'Customers',
-          CupertinoIcons.person_2,
-          customers_screen.CustomersScreen(
-            key: _customersKey,
-            creditRepository: _creditRepository,
-            currentUser: user,
-            onDataChanged: _wakeSync,
-          ),
-        ),
-      );
-    }
-    add(
-      'reports',
-      ReportsScreen(
-        key: _reportsKey,
-        saleRepository: widget.saleRepository,
-        reporting: nativeBackend.reporting,
-        directPurchases: nativeBackend.directPurchases,
-        purchaseReceipts: nativeBackend.purchaseReceipts,
-        inventory: _inventoryRepository,
-        stockOperations: nativeBackend.stockOperations,
-        credit: _creditRepository,
-        products: nativeBackend.products,
-        bulkOrders: nativeBackend.bulkOrders,
-        pickups: nativeBackend.pickups,
-        shiftRepository: widget.shiftRepository,
-        currentUser: user,
-      ),
-    );
-    // Settings is always visible regardless of ticks (logout / theme).
-    entries.add(
-      _ShellDestination(
-        'settings',
-        'Settings',
-        CupertinoIcons.gear,
-        settingsScreen,
-      ),
-    );
-
-    _navFeatureKeys = [for (final e in entries) e.key];
-    final screens = [for (final e in entries) e.screen];
-    if (_selectedIndex >= screens.length) _selectedIndex = 0;
-    final settingsIndex = screens.length - 1;
-
-    final allNavItems = [
-      for (var i = 0; i < entries.length; i++)
-        _NavItem(
-          i,
-          entries[i].icon,
-          entries[i].label,
-          badge: entries[i].key == FeatureDef.warehouse ? _warehouseBadge : 0,
-        ),
-    ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isCompact = constraints.maxWidth < 600;
-        if (isCompact) {
-          return PhoneFrame(
-            key: _phoneKey,
-            destinations: [
-              for (final e in entries)
-                PhoneDestination(
-                  e.key,
-                  e.icon,
-                  e.label,
-                  badge: e.key == FeatureDef.warehouse ? _warehouseBadge : 0,
-                ),
-            ],
-            shortcuts: phoneShortcuts(
-              context,
-              backend: nativeBackend,
-              user: user,
-              onDataChanged: _refreshDataScreens,
-            ),
-            selectedIndex: _selectedIndex,
-            onSelect: (index) {
-              _selectTab(index);
-            },
-            username: user.username,
-            child: _backGuard(IndexedStack(index: _selectedIndex, children: screens)),
-          );
-        }
-
-        // Linear sidebar: 220–240px, elevated surface, hairline divider.
-        final sidebarWidth = constraints.maxWidth < 900 ? 220.0 : 240.0;
-        return Scaffold(
-          body: Row(
-            children: [
-              Container(
-                width: sidebarWidth,
-                decoration: BoxDecoration(
-                  color: AppDesign.card,
-                  border: Border(
-                    right: BorderSide(color: AppDesign.cardBorder),
-                  ),
-                ),
-                child: SafeArea(
-                  right: false,
-                  child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(20.0),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: AppDesign.primary,
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                            child: const Center(
-                              child: Text(
-                                'W',
-                                style: TextStyle(
-                                  color: AppDesign.onPrimary,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 15,
-                                  fontFamily: AppDesign.fontBody,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Flexible(
-                            child: Text(
-                              'Wholesale POS',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 15,
-                                letterSpacing: -0.3,
-                                color: AppDesign.textHi,
-                                fontFamily: AppDesign.fontBody,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: ListView(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        children: [
-                          for (final it in allNavItems)
-                            _buildNavItem(
-                              it.index,
-                              it.icon,
-                              it.label,
-                              it.badge,
-                            ),
-                        ],
-                      ),
-                    ),
-                    Divider(color: AppDesign.stroke, height: 1),
-                    InkWell(
-                      onTap: () {
-                        _selectTab(settingsIndex);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 32,
-                              height: 32,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: AppDesign.primary,
-                              ),
-                              child: Center(
-                                child: IdentityAvatar(
-                                  identity: widget.currentUser.username,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    widget.currentUser.username,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 12.5,
-                                      color: AppDesign.textHi,
-                                      fontFamily: AppDesign.fontBody,
-                                    ),
-                                  ),
-                                  Text(
-                                    widget.currentUser.role,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      color: AppDesign.textLo,
-                                      fontFamily: AppDesign.fontData,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Icon(
-                              CupertinoIcons.gear,
-                              size: 16,
-                              color: AppDesign.textLo,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                ),
-              ),
-              Expanded(
-                child: _backGuard(
-                  IndexedStack(index: _selectedIndex, children: screens),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildNavItem(int index, IconData icon, String label, int badge) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: _SidebarNavButton(
-        icon: icon,
-        label: label,
-        badge: badge,
-        selected: _selectedIndex == index,
-        onTap: () {
-          _selectTab(index);
-        },
-      ),
-    );
-  }
-}
-
-/// A navigation destination of the desktop sidebar.
-class _NavItem {
-  final int index;
-  final IconData icon;
-  final String label;
-  final int badge;
-
-  // ignore: unused_element_parameter
-  const _NavItem(this.index, this.icon, this.label, {this.badge = 0});
-}
-
-/// Round 3 shell sidebar item: selected item is a green pill with white text,
-/// hover grey, same icons.
-class _SidebarNavButton extends StatefulWidget {
-  final IconData icon;
-  final String label;
-  final int badge;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _SidebarNavButton({
-    required this.icon,
-    required this.label,
-    required this.badge,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  State<_SidebarNavButton> createState() => _SidebarNavButtonState();
-}
-
-class _SidebarNavButtonState extends State<_SidebarNavButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final selected = widget.selected;
-    final fg = selected ? Colors.white : AppDesign.textStrong;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            color: selected
-                ? AppDesign.primary
-                : _hover
-                ? AppDesign.tertiaryFill
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppDesign.pillRadius),
-          ),
-          child: Row(
-            children: [
-              Icon(widget.icon, size: 19, color: fg),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  widget.label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: fg,
-                    fontFamily: AppDesign.fontBody,
-                  ),
-                ),
-              ),
-              if (widget.badge > 0) ...[
-                const SizedBox(width: 6),
-                _NavBadge(count: widget.badge, onPill: selected),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Small round count badge on a nav entry.
-class _NavBadge extends StatelessWidget {
-  final int count;
-  final bool onPill;
-
-  const _NavBadge({required this.count, this.onPill = false});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minWidth: 18),
-      height: 18,
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      decoration: BoxDecoration(
-        color: onPill ? Colors.white : AppDesign.amountRed,
-        borderRadius: BorderRadius.circular(9),
-      ),
-      child: Center(widthFactor: 1, child: Text(
-        count > 99 ? '99+' : '$count',
-        style: TextStyle(
-          color: onPill ? AppDesign.amountRed : Colors.white,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-          fontFamily: AppDesign.fontBody,
-          height: 1.1,
-        ),
-      )),
-    );
-  }
-}
-
-/// A feature-tab destination built per-account in [MainLayout.build]: the
-/// feature key (for sale-complete register-landing resolution), its nav label /
-/// icon, and the already-constructed screen widget for the IndexedStack.
-class _ShellDestination {
-  final String key;
-  final String label;
-  final IconData icon;
-  final Widget screen;
-
-  const _ShellDestination(this.key, this.label, this.icon, this.screen);
 }
 
 /// Shown instead of a blank window if startup fails.

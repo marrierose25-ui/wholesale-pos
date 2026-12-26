@@ -22,7 +22,7 @@ class ItemSearchResult<T> {
   });
 }
 
-/// The POS-style last row of every item table (Round 3, D1): a search field
+/// The POS-style last row of every item table: a search field
 /// ("Scan barcode or type item name, code or SKU") with a dropdown of
 /// matches. Tapping a match, or pressing Enter (a barcode scanner sends
 /// Enter), picks the best match; the field then clears and keeps focus so

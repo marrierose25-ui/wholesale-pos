@@ -302,7 +302,7 @@ void main() {
     expect(model.frontBalance, 3000);
     expect(model.grandTotal, MoneyUtils.formatBr(8000));
     final totals = {for (final e in model.totals) e.key: e.value};
-    // Round 6 F2: these lines in this order, no "Items total".
+    // These lines in this order, no "Items total".
     expect(totals.keys, [
       "Workers' price",
       'የፊት ቀሪ',
@@ -318,7 +318,7 @@ void main() {
     expect(unpaid.totals.first.value, MoneyUtils.formatBr(0));
   });
 
-  test('Round 6 G3: a free receipt names the reason and no payment', () {
+  test('a free receipt names the reason and no payment', () {
     final sale = Sale(
       id: 'g',
       receiptNumber: 'R-2',
@@ -397,7 +397,7 @@ void main() {
     expect(doc.document.pdfPageList.pages.length, greaterThan(1));
   });
 
-  test('Round 6 C2: the receipt lists what is still to be collected', () async {
+  test('the receipt lists what is still to be collected', () async {
     SaleItem item(String id, String name, int cartons) => SaleItem(
       id: id,
       saleId: 's',

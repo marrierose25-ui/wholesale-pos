@@ -34,7 +34,7 @@ String customerSubline(PosCustomer customer) {
   return parts.join(' · ');
 }
 
-/// Shared customer picker (Round 3, D1). Shows the chosen customer as a chip
+/// Shared customer picker. Shows the chosen customer as a chip
 /// (avatar, name, phone · number, "Change"); "Change" turns it into a
 /// type-ahead over saved customers with "+ New customer" as the last option.
 /// Used by POS, bulk orders and anywhere a customer is chosen.

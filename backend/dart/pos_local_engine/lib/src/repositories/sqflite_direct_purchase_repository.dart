@@ -185,7 +185,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       });
 
       var seq = 0;
-      // H1: the workers' pay ledger accumulates per line — snapshot the
+      // The workers' pay ledger accumulates per line — snapshot the
       // product's biggest-unit workers' price scaled to the billed unit,
       // store it on the line and total one PURCHASE entry for the whole
       // purchase.
@@ -253,7 +253,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
         );
       }
 
-      // H1: one PURCHASE entry per purchase (deterministic id so the
+      // One PURCHASE entry per purchase (deterministic id so the
       // device row and the server row converge); none when the sum is 0.
       if (workersSum > 0) {
         final payEntry = {
@@ -289,10 +289,10 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
     });
   }
 
-  /// Round 4 G1: corrects a mis-entered purchase. One transaction: stock
+  /// Corrects a mis-entered purchase. One transaction: stock
   /// deltas (H-d), explicit average-cost recompute, replaced lines, the
   /// revision row, the workers' pay adjustment and the outbox entry — all
-  /// or nothing. Hardenings H-a..H-f per the Round 4 spec.
+  /// or nothing. Hardenings H-a..H-f.
   @override
   Future<DirectPurchase> editPurchase({
     required String purchaseId,
@@ -515,7 +515,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
             (productRows.firstOrNull?['avg_cost_mm'] as num?)?.toInt();
       }
 
-      // Steps 3 + old/new aggregates for the step-4 formula and H1.
+      // Steps 3 + old/new aggregates for the step-4 formula and the workers pay.
       final revisionId = _uuid.v4();
       final now = DateTime.now().toUtc();
       final nowIso = now.toIso8601String();
@@ -534,7 +534,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       });
       var seq = 0;
       final appliedKeys = <String>[];
-      // Round 5 A4: read every touched store+product's on-hand before the
+      // Read every touched store+product's on-hand before the
       // edit posts, so the self-check only verifies what this edit did.
       final onHandBeforeByKey = <String, int>{};
       for (final k in deltas.keys) {
@@ -648,7 +648,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       for (var i = 0; i < newRows.length; i++) {
         final newR = newRows[i];
         final biggestFactor = biggestFactorOf(newR.input.productId) ?? 1000;
-        // H1: workers' price per billed unit, scaled from the product's
+        // Workers' price per billed unit, scaled from the product's
         // CURRENT biggest-unit price — the product's current price wins
         // over the caller's hint only when the hint is absent.
         final workersSnapshot = newR.input.workersPriceMinorUnits ??
@@ -702,7 +702,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
         whereArgs: [purchaseId],
       );
 
-      // H1 (via G1): the workers' pay adjustment. New lines take the
+      // The workers' pay adjustment. New lines take the
       // product's CURRENT workers' price (snapshotted above); old lines
       // keep their snapshot (NULL = 0). amount = newSum - oldSum.
       final newSum = [
@@ -738,7 +738,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
         );
       }
 
-      // H-e self-check (Round 5 A4): only verify what this edit did —
+      // H-e self-check: only verify what this edit did —
       // on-hand after must equal on-hand before + delta and stay >= 0.
       // Older drift in stock_movements no longer fails a valid edit.
       for (final k in appliedKeys) {
@@ -838,7 +838,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
   }
 
   // ------------------------------------------------------------------
-  // Round 6 M13: void
+  // Void
   // ------------------------------------------------------------------
 
   @override
@@ -1554,7 +1554,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
       entityType: SyncEntities.directPurchase,
       entityId: purchaseId,
       payload: {
-        // A void never travels as purchase data (Round 6 M13): the server only
+        // A void never travels as purchase data: the server only
         // takes it from the owner through pos-api.
         'direct_purchase': {
           ...purchases.first,
@@ -1664,7 +1664,7 @@ class SqfliteDirectPurchaseRepository implements DirectPurchaseRepository {
   static int _toSmallest(int qtyMilli, int factorMilli) =>
       (qtyMilli * factorMilli + 500) ~/ 1000;
 
-  /// Round 5 A7: the readable purchase reference used in notes and audits.
+  /// The readable purchase reference used in notes and audits.
   static String _purchaseRef(String id) =>
       'DP-${(id.length <= 8 ? id : id.substring(0, 8)).toUpperCase()}';
 

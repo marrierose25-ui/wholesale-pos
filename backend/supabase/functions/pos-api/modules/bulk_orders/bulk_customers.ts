@@ -1,7 +1,7 @@
 import type { Ctx } from "../../shared/types.ts";
 import { allRows, json, rpcFailure, str } from "../../shared/helpers.ts";
 
-// Round 4 I1: the owner's bulk-order customer list and their fixed prices.
+// The owner's bulk-order customer list and their fixed prices.
 // Owner-only writes (authorization.ts gates the actions) and every row is
 // scoped to the tenant from the verified JWT. Rows written here reach the
 // tills through the sync pull tables, same as every other master row.
@@ -157,7 +157,7 @@ export async function removeBulkCustomer(
   return json({ ok: true });
 }
 
-// Round 5 C3: faktur cities (owner adds, renames and deletes; one city per
+// Faktur cities (owner adds, renames and deletes; one city per
 // faktur customer).
 export async function listFakturCities(
   db: any,
