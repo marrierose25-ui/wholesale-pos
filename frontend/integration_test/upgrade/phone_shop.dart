@@ -377,6 +377,14 @@ Future<void> _fillShop(Database db) async {
   // Selling: an edited sale and a sale that waits for a void.
   await shifts.openShift(owner, 0);
   final shiftId = (await shifts.ensureActiveShift(owner)).id;
+  // The cash refund of faktur A leaves the drawer; the workers are paid later.
+  await shifts.addCashMovement(
+    shiftId,
+    'DEPOSIT',
+    br(101000),
+    'for the refund',
+    userId: owner,
+  );
   Future<void> sell(String id, int qty) => sales.saveSale(
     Sale(
       id: id,
