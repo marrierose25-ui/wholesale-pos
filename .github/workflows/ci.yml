@@ -147,7 +147,7 @@ jobs:
   android-database:
     name: android-database (Android ${{ matrix.api == 24 && '7' || '14' }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -180,7 +180,9 @@ jobs:
           target: google_apis
           arch: x86_64
           working-directory: ./frontend
-          script: flutter test integration_test -d emulator-5554
+          # Android 7's emulator sometimes hangs for good in `adb install`. Only
+          # then (124, out of time) it starts once more; a failed test fails.
+          script: timeout -k 10 16m flutter test integration_test -d emulator-5554; code=$?; if [ $code -ne 124 ]; then exit $code; fi; adb kill-server; adb -s emulator-5554 wait-for-device; flutter test integration_test -d emulator-5554
 
   # An app with a week of work in it is updated on a real Android system, then
   # killed again and again while it sells.
