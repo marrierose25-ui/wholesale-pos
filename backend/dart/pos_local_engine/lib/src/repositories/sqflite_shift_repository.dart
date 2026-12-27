@@ -502,13 +502,6 @@ class SqfliteShiftRepository implements ShiftRepository {
       'WHERE shift_id = ? AND created_at < ? AND ${notDemoOperator('created_by')}',
       [shiftId, atIso],
     );
-    final bulkCash = await scalar(
-      "SELECT COALESCE(SUM(CASE WHEN method = 'CASH' AND kind = 'PAYMENT' "
-      "THEN amount_minor_units WHEN method = 'CASH' "
-      'THEN -amount_minor_units ELSE 0 END), 0) AS v '
-      'FROM bulk_order_payments WHERE shift_id = ? AND created_at < ?',
-      [shiftId, atIso],
-    );
     final pickupRefunds = await scalar(
       "SELECT COALESCE(SUM(pk.refund_minor_units), 0) AS v FROM sale_pickups pk "
       "JOIN sales cs ON cs.id = pk.sale_id WHERE pk.kind = 'CANCEL' "
@@ -533,8 +526,7 @@ class SqfliteShiftRepository implements ShiftRepository {
     final withdrawals = (movements.first['withdrawals'] as num?)?.toInt() ?? 0;
     return opening +
         cashSales +
-        creditCash +
-        bulkCash -
+        creditCash -
         pickupRefunds -
         voidRefunds +
         deposits -
@@ -627,15 +619,6 @@ class SqfliteShiftRepository implements ShiftRepository {
       'AND created_at < ? AND ${notDemoOperator('created_by')} GROUP BY day',
       [shift.id, start, end],
     );
-    final bulkPayments = await grouped(
-      'SELECT ${_dayExpr('created_at')} AS day, '
-      "COALESCE(SUM(CASE WHEN method = 'CASH' AND kind = 'PAYMENT' "
-      "THEN amount_minor_units WHEN method = 'CASH' "
-      'THEN -amount_minor_units ELSE 0 END), 0) AS bulk_order_cash '
-      'FROM bulk_order_payments WHERE shift_id = ? '
-      'AND created_at >= ? AND created_at < ? GROUP BY day',
-      [shift.id, start, end],
-    );
     final movements = await grouped(
       'SELECT ${_dayExpr('created_at')} AS day, '
       "COALESCE(SUM(CASE WHEN type = 'DEPOSIT' THEN amount_minor_units ELSE 0 END), 0) AS credits_in, "
@@ -675,7 +658,6 @@ class SqfliteShiftRepository implements ShiftRepository {
     final keySet = <String>{
       ...sales.keys,
       ...credits.keys,
-      ...bulkPayments.keys,
       ...movements.keys,
       ...refunds.keys,
       ...voids.keys,
@@ -711,7 +693,6 @@ class SqfliteShiftRepository implements ShiftRepository {
           debitsCount: pick(movements, 'debits_count'),
           voidedCount: pick(voids, 'voided_count'),
           voidRefundsCash: pick(credits, 'void_refunds_cash'),
-          bulkOrderCash: pick(bulkPayments, 'bulk_order_cash'),
           workersPaid: pick(movements, 'workers_paid'),
         ),
       );
@@ -817,37 +798,14 @@ class SqfliteShiftRepository implements ShiftRepository {
       [shift.id],
     );
 
-    // H2 bulk-order CASH and BANK payments count IN FULL (items
-    // part + workers part) in the takings and the drawer — the round-2
-    // rule "the workers' price never touches expected cash" is gone.
-    final bulkPayments = await _db.rawQuery(
-      '''
-      SELECT COALESCE(SUM(CASE
-               WHEN method = 'CASH' AND kind = 'PAYMENT'
-                 THEN amount_minor_units
-               WHEN method = 'CASH' THEN -amount_minor_units
-               ELSE 0 END), 0) AS cash_total,
-             COALESCE(SUM(CASE
-               WHEN method = 'BANK' AND kind = 'PAYMENT'
-                 THEN amount_minor_units
-               WHEN method = 'BANK' THEN -amount_minor_units
-               ELSE 0 END), 0) AS bank_total
-      FROM bulk_order_payments
-      WHERE shift_id = ?
-    ''',
-      [shift.id],
-    );
-
     final cashTotal =
         ((cashSales.first['total'] as int?) ?? 0) +
         ((creditCollections.first['cash_total'] as num?)?.toInt() ?? 0) -
-        ((pickupRefunds.first['cash_total'] as num?)?.toInt() ?? 0) +
-        ((bulkPayments.first['cash_total'] as num?)?.toInt() ?? 0);
+        ((pickupRefunds.first['cash_total'] as num?)?.toInt() ?? 0);
     final bankTotal =
         ((bankSales.first['total'] as int?) ?? 0) +
         ((creditCollections.first['bank_total'] as num?)?.toInt() ?? 0) -
-        ((pickupRefunds.first['bank_total'] as num?)?.toInt() ?? 0) +
-        ((bulkPayments.first['bank_total'] as num?)?.toInt() ?? 0);
+        ((pickupRefunds.first['bank_total'] as num?)?.toInt() ?? 0);
     final voidTotal = (voids.first['total'] as int?) ?? 0;
 
     final deposits = (cashMovements.first['deposits'] as int?) ?? 0;

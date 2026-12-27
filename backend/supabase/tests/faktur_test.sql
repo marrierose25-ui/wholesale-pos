@@ -644,7 +644,7 @@ SELECT public.pos_bulk_order_pay_core(
     'id', 'r5-pay-a1', 'order_id', 'r5-pay-a', 'kind', 'PAYMENT',
     'method', 'CASH', 'amount_minor_units', 400000,
     'items_part_minor_units', 400000, 'workers_part_minor_units', 0,
-    'shift_id', 'r5-shift', 'group_id', null,
+    'group_id', null,
     'created_by', 'r5-owner', 'created_at', now())));
 
 -- F-B total 937,600 (187520 * 5000 / 1000), workers 0.
@@ -671,7 +671,7 @@ DECLARE
 BEGIN
   v_group := public.pos_faktur_pay(
     tenant, 'r5-owner', 'r5-pay-b',
-    300000, 600000, false, 'r5-shift', 'r5-group-1');
+    300000, 600000, false, 'r5-group-1');
   PERFORM pg_temp.expect_true('C7 payFaktur returns the group id',
     v_group = 'r5-group-1');
 
@@ -703,13 +703,13 @@ END $$;
 SELECT pg_temp.expect_error('C7 overpay refused',
   $q$SELECT public.pos_faktur_pay(
        '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner',
-       'r5-pay-b', 100000, 0, false, 'r5-shift', 'r5-group-over')$q$,
+       'r5-pay-b', 100000, 0, false, 'r5-group-over')$q$,
   'balance');
 
 SELECT pg_temp.expect_error('C7 full with wrong amount refused',
   $q$SELECT public.pos_faktur_pay(
        '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b', 'r5-owner',
-       'r5-pay-b', 1000, 0, true, 'r5-shift', 'r5-group-wrong')$q$,
+       'r5-pay-b', 1000, 0, true, 'r5-group-wrong')$q$,
   'balance');
 
 SELECT pg_temp.expect_true('C7 refused payments wrote no rows',
@@ -875,7 +875,7 @@ END $$;
 
 -- ========================================================= REPORTING ====
 -- Tenant B: one cash sale 1,000 + one faktur items 5,000 workers 200 paid
--- cash 5,200 -> revenue 6,000, count 2, cash_revenue 6,200.
+-- cash 5,200 -> revenue 6,000, count 2, cash_revenue 1,000 (the sale only).
 SELECT public.pos_create_sale(
   '5c5c5c5c-5c5c-4c5c-8c5c-5c5c5c5c5c5c', 'r5r-owner', 'fp-r5b',
   'r5r-shift', 'R5R-R-1',
@@ -906,13 +906,13 @@ SELECT public.pos_bulk_order_pay_core(
     'id', 'r5r-fp-1', 'order_id', 'r5r-bo-1', 'kind', 'PAYMENT',
     'method', 'CASH', 'amount_minor_units', 5200,
     'items_part_minor_units', 5000, 'workers_part_minor_units', 200,
-    'shift_id', 'r5r-shift', 'group_id', null,
+    'group_id', null,
     'created_by', 'r5r-owner', 'created_at', now())));
 
 SELECT pg_temp.expect_true('A14 sales totals add faktur exactly once',
   (SELECT (t->>'revenue')::bigint = 6000
           AND (t->>'sales_count')::bigint = 2
-          AND (t->>'cash_revenue')::bigint = 6200
+          AND (t->>'cash_revenue')::bigint = 1000
           AND (t->>'bank_revenue')::bigint = 0
      FROM (SELECT public.pos_sales_totals(
        '5c5c5c5c-5c5c-4c5c-8c5c-5c5c5c5c5c5c',
@@ -1035,7 +1035,7 @@ BEGIN
         pg_temp.bo_line5('r5i-f1-1', 'r5i-f1', 1, 'r5i-sugar', 'sugar',
           20000, 850000, 3000))), false);
   PERFORM public.pos_faktur_pay(tenant, 'r5i-owner', 'r5i-f1',
-    15000000, 0, false, 'r5i-shift', 'r5i-g1');
+    15000000, 0, false, 'r5i-g1');
   PERFORM public.pos_bulk_order_save_core(tenant, 'r5i-owner',
     pg_temp.bo_payload5('r5i-f2', 'r5i-cust', 'r5i-store',
       '2027-02-20T09:00:00Z', jsonb_build_array(
@@ -1046,7 +1046,7 @@ BEGIN
         pg_temp.bo_line5('r5i-f2-3', 'r5i-f2', 3, 'r5i-zeyt', 'zeyt',
           100000, 210000, 500))), false);
   PERFORM public.pos_faktur_pay(tenant, 'r5i-owner', 'r5i-f2',
-    30000000, 60000000, false, 'r5i-shift', 'r5i-g2');
+    30000000, 60000000, false, 'r5i-g2');
 
   v_f1 := public.pos_bulk_order_totals(tenant, 'r5i-f1');
   v_f2 := public.pos_bulk_order_totals(tenant, 'r5i-f2');
@@ -1063,11 +1063,11 @@ BEGIN
 
   v_totals := public.pos_sales_totals(tenant,
     '2020-01-01T00:00:00Z'::timestamptz, '2030-01-01T00:00:00Z'::timestamptz);
-  PERFORM pg_temp.expect_true('I2 revenue 1,105,000 cash 450,000 bank 600,000',
+  PERFORM pg_temp.expect_true('I2 revenue 1,105,000, paid notes are not collected money',
     (v_totals->>'revenue')::bigint = 110500000
     AND (v_totals->>'sales_count')::bigint = 2
-    AND (v_totals->>'cash_revenue')::bigint = 45000000
-    AND (v_totals->>'bank_revenue')::bigint = 60000000, v_totals::text);
+    AND (v_totals->>'cash_revenue')::bigint = 0
+    AND (v_totals->>'bank_revenue')::bigint = 0, v_totals::text);
   PERFORM pg_temp.expect_true('I2 faktur debt is not customer credit',
     NOT EXISTS (SELECT 1 FROM public.pos_credit_customer_balances(tenant)
                  WHERE outstanding_minor_units <> 0));

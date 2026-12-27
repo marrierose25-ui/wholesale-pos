@@ -1452,12 +1452,13 @@ DECLARE
   v_any_taken  boolean;
   v_totals     jsonb;
   v_items_ref  bigint;
-  v_workers_ref bigint;
   v_refund     bigint;
-  v_shift_id   text;
   v_before     jsonb;
   v_old_totals jsonb;
   v_value bigint;
+  -- Only ቀሪ እቃ goods: they are sold already, so their whole value goes back
+  -- whether or not the payment was marked.
+  v_rest boolean := NOT v_cancel_all;
 BEGIN
   IF v_cancel_all THEN
     IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN RAISE EXCEPTION 'Only an active owner can do this.'; END IF;
@@ -1514,6 +1515,7 @@ BEGIN
         RAISE EXCEPTION 'Faktur line not found.';
       END IF;
       IF NOT EXISTS (SELECT 1 FROM public.bulk_order_takes t WHERE t.customer_id=p_customer AND t.line_id=v_lid AND t.kind='LATER') THEN
+        v_rest := false;
         IF v_order.archived_at IS NOT NULL THEN RAISE EXCEPTION 'This faktur is in history.'; END IF;
         IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN RAISE EXCEPTION 'Only an active owner can do this.'; END IF;
       END IF;
@@ -1553,7 +1555,8 @@ BEGIN
 
   v_totals := public.pos_bulk_order_totals(p_customer, p_order_id);
   v_value := (v_old_totals->>'grand_total')::bigint - (v_totals->>'grand_total')::bigint;
-  v_refund := LEAST(v_value, (v_old_totals->>'paid')::bigint);
+  v_items_ref := LEAST(v_value, (v_old_totals->>'paid')::bigint);
+  v_refund := CASE WHEN v_rest THEN v_value ELSE v_items_ref END;
   IF v_refund > 0 AND upper(COALESCE(p_refund_method,'')) = 'REST' THEN
     IF v_value > (v_old_totals->>'balance')::bigint THEN
       RAISE EXCEPTION 'Only % is unpaid. Give the money back by cash or bank.', v_old_totals->>'balance';
@@ -1562,26 +1565,14 @@ BEGIN
     IF p_refund_method IS NULL OR upper(p_refund_method) NOT IN ('CASH','BANK') THEN
       RAISE EXCEPTION 'Choose how to give the money back.';
     END IF;
-    v_items_ref := v_refund;
-    v_workers_ref := 0;
-    v_shift_id := NULL;
-    IF upper(p_refund_method) = 'CASH' THEN
-      SELECT sh.id INTO v_shift_id FROM public.shifts sh
-      WHERE sh.customer_id = p_customer
-        AND sh.status = 'OPEN'
-      LIMIT 1;
-      IF v_shift_id IS NULL THEN
-        RAISE EXCEPTION 'Open a shift first: the refund leaves the drawer.';
-      END IF;
-    END IF;
     INSERT INTO public.bulk_order_payments (
       customer_id, id, order_id, kind, method, amount_minor_units,
-      items_part_minor_units, workers_part_minor_units, shift_id,
+      items_part_minor_units, workers_part_minor_units,
       created_by, created_at, received_at, bank_name)
     VALUES (
       p_customer, gen_random_uuid()::text, p_order_id, 'REFUND',
-      upper(p_refund_method), v_refund, v_items_ref, v_workers_ref,
-      v_shift_id, p_actor, now(), now(),
+      upper(p_refund_method), v_refund, v_items_ref, 0,
+      p_actor, now(), now(),
       public.pos_bank_name(p_refund_method, p_refund_bank));
   END IF;
   PERFORM public.pos_bulk_order_reserve_web(
@@ -1634,7 +1625,6 @@ DECLARE
   v_amount     bigint;
   v_items_part bigint;
   v_workers_part bigint;
-  v_shift_id   text;
   v_created_at timestamptz;
   v_order      public.bulk_orders%ROWTYPE;
   v_totals     jsonb;
@@ -1658,7 +1648,6 @@ BEGIN
     IF v_kind <> 'REFUND' THEN RAISE EXCEPTION 'Only an active owner can do this.'; END IF;
     PERFORM public.pos_require_any_feature(p_customer,p_actor,ARRAY['bulk_orders','pickups']);
   END IF;
-  v_shift_id := NULLIF(v_pay->>'shift_id', '');
   IF v_id IS NULL OR v_order_id IS NULL OR v_amount <= 0 THEN
     RAISE EXCEPTION 'Faktur payment payload is incomplete.';
   END IF;
@@ -1666,7 +1655,9 @@ BEGIN
      OR v_method NOT IN ('CASH', 'BANK') THEN
     RAISE EXCEPTION 'Faktur payment kind or method is invalid.';
   END IF;
-  IF v_items_part + v_workers_part <> v_amount THEN
+  IF v_items_part + v_workers_part <> v_amount
+     AND NOT (v_kind = 'REFUND' AND v_items_part >= 0 AND v_workers_part >= 0
+       AND v_items_part + v_workers_part < v_amount) THEN
     RAISE EXCEPTION 'Faktur payment parts do not add up to the amount.';
   END IF;
   v_created_at := COALESCE(
@@ -1702,38 +1693,30 @@ BEGIN
            FROM public.bulk_order_lines l WHERE l.customer_id=p_customer AND l.order_id=v_order_id AND l.deleted_at IS NULL),0)
       THEN RAISE EXCEPTION 'Refund exceeds cancelled goods value.'; END IF;
     END IF;
-    IF v_amount > (v_totals->>'paid')::bigint THEN
+    IF v_items_part + v_workers_part > (v_totals->>'paid')::bigint THEN
       RAISE EXCEPTION 'Refund exceeds the amount paid on the faktur.';
     END IF;
-  END IF;
-
-  -- A device's shift id never exists here: re-home the cash onto the
-  -- shop's open server shift, as sales, repayments and cash movements already are.
-  IF p_from_sync THEN
-    IF v_method = 'BANK' THEN
-      v_shift_id := NULL;
-    ELSIF v_shift_id IS NULL OR NOT EXISTS (
-      SELECT 1 FROM public.shifts sh WHERE sh.customer_id = p_customer
-        AND sh.id = v_shift_id) THEN
-      v_shift_id := public.pos_ensure_shift(p_customer, p_actor, NULL);
-    END IF;
-  END IF;
-  IF v_method = 'CASH' THEN
-    IF v_shift_id IS NULL OR NOT EXISTS (
-      SELECT 1 FROM public.shifts sh
-      WHERE sh.customer_id = p_customer AND sh.id = v_shift_id
-        AND (p_from_sync OR sh.status = 'OPEN')) THEN
-      RAISE EXCEPTION 'Cash faktur payments need an open shift.';
-    END IF;
+    -- What was never marked as paid goes back only for cancelled goods.
+    IF v_items_part + v_workers_part < v_amount
+       AND v_amount - v_items_part - v_workers_part + COALESCE((
+         SELECT SUM(bp.amount_minor_units - bp.items_part_minor_units - bp.workers_part_minor_units)
+         FROM public.bulk_order_payments bp
+         WHERE bp.customer_id=p_customer AND bp.order_id=v_order_id AND bp.kind='REFUND'),0) >
+       COALESCE((SELECT SUM((l.quantity_milliunits * l.unit_price_minor_units + 500)/1000 +
+           (l.quantity_milliunits * l.workers_price_minor_units + 500)/1000 -
+           ((l.quantity_milliunits - l.cancelled_milliunits) * l.unit_price_minor_units + 500)/1000 -
+           ((l.quantity_milliunits - l.cancelled_milliunits) * l.workers_price_minor_units + 500)/1000)
+         FROM public.bulk_order_lines l WHERE l.customer_id=p_customer AND l.order_id=v_order_id AND l.deleted_at IS NULL),0)
+    THEN RAISE EXCEPTION 'Refund exceeds cancelled goods value.'; END IF;
   END IF;
 
   INSERT INTO public.bulk_order_payments (
     customer_id, id, order_id, kind, method, amount_minor_units,
-    items_part_minor_units, workers_part_minor_units, shift_id,
+    items_part_minor_units, workers_part_minor_units,
     group_id, created_by, created_at, received_at, bank_name)
   VALUES (
     p_customer, v_id, v_order_id, v_kind, v_method, v_amount,
-    v_items_part, v_workers_part, v_shift_id,
+    v_items_part, v_workers_part,
     NULLIF(v_pay->>'group_id', ''),
     p_actor, v_created_at, now(),
     public.pos_bank_name(v_method, v_pay->>'bank_name'))
@@ -2401,25 +2384,15 @@ BEGIN
       IF v_refund_method NOT IN ('CASH', 'BANK') THEN
         RAISE EXCEPTION 'Refund needed: %', v_refund;
       END IF;
-      v_shift_id := NULL;
-      IF v_refund_method = 'CASH' THEN
-        SELECT sh.id INTO v_shift_id FROM public.shifts sh
-        WHERE sh.customer_id = p_customer
-          AND sh.status = 'OPEN'
-        LIMIT 1;
-        IF v_shift_id IS NULL THEN
-          RAISE EXCEPTION 'Open a shift first: the refund leaves the drawer.';
-        END IF;
-      END IF;
       INSERT INTO public.bulk_order_payments (
         customer_id, id, order_id, kind, method, amount_minor_units,
-        items_part_minor_units, workers_part_minor_units, shift_id,
+        items_part_minor_units, workers_part_minor_units,
         created_by, created_at, received_at, bank_name)
       VALUES (
         p_customer, gen_random_uuid()::text, v_id, 'REFUND', v_refund_method,
         v_refund,
         v_refund, 0,
-        v_shift_id, p_actor, now(), now(),
+        p_actor, now(), now(),
         public.pos_bank_name(v_refund_method, p_payload->>'bank_name'));
     END IF;
     PERFORM public.pos_bulk_order_reserve_web(
@@ -2866,7 +2839,6 @@ DECLARE
   refund      bigint := 0;
   credit      bigint := 0;
   pickup      bigint := 0;
-  bulk        bigint := 0;
   expected    bigint;
   updated     int;
 BEGIN
@@ -2938,18 +2910,8 @@ BEGIN
       AND cs.status = 'COMPLETED'
       AND NOT public.pos_is_demo(p_customer, pk.created_by);
 
-  -- Bulk-order CASH payments on this shift count IN FULL — the same
-  -- netting pos_expected_cash applies.
-  SELECT COALESCE(sum(CASE WHEN bp.kind = 'PAYMENT'
-                      THEN bp.amount_minor_units
-                      ELSE -bp.amount_minor_units END), 0) INTO bulk
-    FROM public.bulk_order_payments bp
-    WHERE bp.customer_id = p_customer AND bp.shift_id = p_shift_id
-      AND bp.method = 'CASH'
-      AND NOT public.pos_is_demo(p_customer, bp.created_by);
-
   expected := shift_row.opening_cash_minor_units + cash_total + credit
-              + dep - wdr - refund - pickup + bulk;
+              + dep - wdr - refund - pickup;
 
   UPDATE public.shifts
   SET closing_cash_minor_units = p_closing, expected_cash_minor_units = expected,
@@ -4121,7 +4083,7 @@ CREATE FUNCTION public.pos_expected_cash(p_customer uuid, p_shift_id text) RETUR
 DECLARE
   opening bigint := 0; cash bigint := 0; dep bigint := 0;
   wdr bigint := 0; refund bigint := 0; credit bigint := 0;
-  pickup bigint := 0; bulk bigint := 0;
+  pickup bigint := 0;
 BEGIN
   SELECT COALESCE(opening_cash_minor_units, 0) INTO opening
     FROM public.shifts WHERE customer_id = p_customer AND id = p_shift_id;
@@ -4176,15 +4138,7 @@ BEGIN
       AND pk.refund_method = 'CASH' AND pk.shift_id = p_shift_id
       AND cs.status = 'COMPLETED'
       AND NOT public.pos_is_demo(p_customer, pk.created_by);
-  -- Bulk-order CASH payments on this shift count IN FULL.
-  SELECT COALESCE(sum(CASE WHEN bp.kind = 'PAYMENT'
-                      THEN bp.amount_minor_units
-                      ELSE -bp.amount_minor_units END), 0) INTO bulk
-    FROM public.bulk_order_payments bp
-    WHERE bp.customer_id = p_customer AND bp.shift_id = p_shift_id
-      AND bp.method = 'CASH'
-      AND NOT public.pos_is_demo(p_customer, bp.created_by);
-  RETURN opening + cash + credit + dep - wdr - refund - pickup + bulk;
+  RETURN opening + cash + credit + dep - wdr - refund - pickup;
 END;
 $$;
 
@@ -4273,12 +4227,12 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION public.pos_faktur_pay(p_customer uuid, p_actor text, p_order_id text, p_cash bigint, p_bank bigint, p_full boolean, p_shift_id text, p_group_id text, p_bank_name text DEFAULT NULL::text) RETURNS text
+CREATE FUNCTION public.pos_faktur_pay(p_customer uuid, p_actor text, p_order_id text, p_cash bigint, p_bank bigint, p_full boolean, p_group_id text, p_bank_name text DEFAULT NULL::text) RETURNS text
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO ''
     AS $$
 DECLARE t jsonb; due bigint; amount bigint := COALESCE(p_cash,0)+COALESCE(p_bank,0);
- g text := COALESCE(NULLIF(p_group_id,''),gen_random_uuid()::text); sh text; a bigint; w bigint; leg record;
+ g text := COALESCE(NULLIF(p_group_id,''),gen_random_uuid()::text); a bigint; w bigint; leg record;
 BEGIN
   IF NOT public.pos_bulk_order_is_owner(p_customer,p_actor) THEN RAISE EXCEPTION 'Only an active owner can do this.'; END IF;
   PERFORM 1 FROM public.bulk_orders WHERE customer_id=p_customer AND id=p_order_id
@@ -4288,8 +4242,6 @@ BEGIN
   due := (t->>'balance')::bigint;
   IF COALESCE(p_cash,0)<0 OR COALESCE(p_bank,0)<0 OR amount<=0 OR amount>due OR (p_full AND amount<>due)
   THEN RAISE EXCEPTION 'Enter an amount within this faktur’s balance.'; END IF;
-  SELECT id INTO sh FROM public.shifts WHERE customer_id=p_customer AND status='OPEN' LIMIT 1;
-  IF COALESCE(p_cash,0)>0 AND sh IS NULL THEN RAISE EXCEPTION 'Cash faktur payments need an open shift.'; END IF;
   FOR leg IN SELECT * FROM (VALUES ('CASH',COALESCE(p_cash,0)), ('BANK',COALESCE(p_bank,0))) AS x(method,amount) LOOP
     a := leg.amount;
     IF a>0 THEN
@@ -4300,7 +4252,7 @@ BEGIN
         jsonb_build_object('id',gen_random_uuid()::text,'order_id',p_order_id,'kind','PAYMENT',
           'method',leg.method,'bank_name',p_bank_name,
           'amount_minor_units',a,'items_part_minor_units',a-w,'workers_part_minor_units',w,
-          'shift_id',sh,'group_id',g,'created_at',now())));
+          'group_id',g,'created_at',now())));
     END IF;
   END LOOP;
   RETURN g;
@@ -6994,14 +6946,6 @@ BEGIN
         WHERE u.customer_id = cr.customer_id AND u.id = cr.created_by AND u.is_demo)
       AND cr.created_at >= v_from AND cr.created_at < v_to
     GROUP BY 1
-  ), faktur AS (
-    SELECT (bp.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
-      SUM(CASE WHEN bp.kind = 'PAYMENT' THEN bp.amount_minor_units
-        ELSE -bp.amount_minor_units END) AS cash
-    FROM public.bulk_order_payments bp
-    WHERE bp.customer_id = p_customer AND bp.method = 'CASH'
-      AND bp.created_at >= v_from AND bp.created_at < v_to
-    GROUP BY 1
   ), cancelled AS (
     SELECT (pk.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date AS day,
       SUM(pk.refund_minor_units) AS cash
@@ -7043,7 +6987,6 @@ BEGIN
     -- their own line.
     'credit_repayments_cash', COALESCE(repaid.cash, 0),
     'void_refunds_cash', COALESCE(repaid.refunds, 0),
-    'bulk_order_cash', COALESCE(faktur.cash, 0),
     'workers_paid', COALESCE(drawer.workers, 0),
     'credits_in', COALESCE(drawer.credits, 0),
     'debits_out', COALESCE(drawer.debits, 0),
@@ -7055,7 +6998,7 @@ BEGIN
     'voided_count', COALESCE(voided.n, 0)) ORDER BY x.day), '[]'::jsonb)
   FROM balance x
   LEFT JOIN sold USING (day) LEFT JOIN voided USING (day)
-  LEFT JOIN repaid USING (day) LEFT JOIN faktur USING (day)
+  LEFT JOIN repaid USING (day)
   LEFT JOIN cancelled USING (day) LEFT JOIN drawer USING (day));
 END;
 $$;
@@ -8792,8 +8735,6 @@ CREATE FUNCTION public.pos_sales_totals(p_customer uuid, p_start timestamp with 
 DECLARE res jsonb;
   v_bulk_revenue bigint := 0;
   v_bulk_count   bigint := 0;
-  v_bulk_cash    bigint := 0;
-  v_bulk_bank    bigint := 0;
 BEGIN
   SELECT jsonb_build_object(
     -- The header total is the revenue, whatever tender mix it
@@ -8854,38 +8795,10 @@ BEGIN
     AND (p_start IS NULL OR o.checked_at >= p_start)
     AND (p_end IS NULL OR o.checked_at < p_end);
 
-  -- Faktur payments made in the range add to the cash/bank collected tiles.
-  SELECT COALESCE(SUM(CASE WHEN p.kind = 'PAYMENT'
-                           THEN p.amount_minor_units
-                           ELSE -p.amount_minor_units END), 0)
-    INTO v_bulk_cash
-  FROM public.bulk_order_payments p
-  JOIN public.bulk_orders o
-    ON o.customer_id = p.customer_id AND o.id = p.order_id
-  WHERE p.customer_id = p_customer AND p.method = 'CASH'
-    AND NOT public.pos_is_demo(p_customer, o.created_by)
-    AND (p_start IS NULL OR p.created_at >= p_start)
-    AND (p_end IS NULL OR p.created_at < p_end);
-  SELECT COALESCE(SUM(CASE WHEN p.kind = 'PAYMENT'
-                           THEN p.amount_minor_units
-                           ELSE -p.amount_minor_units END), 0)
-    INTO v_bulk_bank
-  FROM public.bulk_order_payments p
-  JOIN public.bulk_orders o
-    ON o.customer_id = p.customer_id AND o.id = p.order_id
-  WHERE p.customer_id = p_customer AND p.method = 'BANK'
-    AND NOT public.pos_is_demo(p_customer, o.created_by)
-    AND (p_start IS NULL OR p.created_at >= p_start)
-    AND (p_end IS NULL OR p.created_at < p_end);
-
-  res := jsonb_set(jsonb_set(jsonb_set(jsonb_set(res, '{revenue}',
+  res := jsonb_set(jsonb_set(res, '{revenue}',
            to_jsonb((res->>'revenue')::bigint + v_bulk_revenue)),
          '{sales_count}',
-           to_jsonb((res->>'sales_count')::bigint + v_bulk_count)),
-         '{cash_revenue}',
-           to_jsonb((res->>'cash_revenue')::bigint + v_bulk_cash)),
-         '{bank_revenue}',
-           to_jsonb((res->>'bank_revenue')::bigint + v_bulk_bank));
+           to_jsonb((res->>'sales_count')::bigint + v_bulk_count));
   RETURN res;
 END;
 $$;
@@ -10022,8 +9935,6 @@ DECLARE
   v_credit_bank bigint := 0;
   v_pickup_cash bigint := 0;
   v_pickup_bank bigint := 0;
-  v_bulk_cash bigint := 0;
-  v_bulk_bank bigint := 0;
 BEGIN
   SELECT COALESCE(sum(cash_minor_units), 0), COALESCE(sum(bank_minor_units), 0)
     INTO v_credit_cash, v_credit_bank
@@ -10050,23 +9961,6 @@ BEGIN
     AND (p_start IS NULL OR pk.created_at >= p_start)
     AND (p_end IS NULL OR pk.created_at < p_end);
 
-  -- The interval view nets bulk-order payments IN FULL, exactly like
-  -- pos_shift_summary — the payment's own created_at decides the window.
-  SELECT COALESCE(sum(CASE WHEN bp.kind = 'PAYMENT'
-                      THEN bp.amount_minor_units
-                      ELSE -bp.amount_minor_units END)
-             FILTER (WHERE bp.method = 'CASH'), 0),
-         COALESCE(sum(CASE WHEN bp.kind = 'PAYMENT'
-                      THEN bp.amount_minor_units
-                      ELSE -bp.amount_minor_units END)
-             FILTER (WHERE bp.method = 'BANK'), 0)
-    INTO v_bulk_cash, v_bulk_bank
-  FROM public.bulk_order_payments bp
-  WHERE bp.customer_id = p_customer AND bp.shift_id = p_shift_id
-    AND NOT public.pos_is_demo(p_customer, bp.created_by)
-    AND (p_start IS NULL OR bp.created_at >= p_start)
-    AND (p_end IS NULL OR bp.created_at < p_end);
-
   SELECT jsonb_build_object(
     'cash_sales', COALESCE(sum(CASE WHEN status = 'COMPLETED' THEN
       COALESCE(
@@ -10075,7 +9969,7 @@ BEGIN
            AND sp.method = 'CASH'),
         CASE WHEN payment_method = 'CASH'
              THEN total_minor_units ELSE 0 END)
-      ELSE 0 END), 0) + v_credit_cash - v_pickup_cash + v_bulk_cash,
+      ELSE 0 END), 0) + v_credit_cash - v_pickup_cash,
     'bank_sales', COALESCE(sum(CASE WHEN status = 'COMPLETED' THEN
       COALESCE(
         (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
@@ -10083,7 +9977,7 @@ BEGIN
            AND sp.method = 'BANK'),
         CASE WHEN payment_method = 'BANK'
              THEN total_minor_units ELSE 0 END)
-      ELSE 0 END), 0) + v_credit_bank - v_pickup_bank + v_bulk_bank,
+      ELSE 0 END), 0) + v_credit_bank - v_pickup_bank,
     'deposits', (SELECT COALESCE(sum(amount_minor_units), 0) FROM public.cash_movements
         WHERE customer_id = p_customer AND shift_id = p_shift_id AND type = 'DEPOSIT'
           AND NOT public.pos_is_demo(p_customer, user_id)
@@ -10117,8 +10011,6 @@ DECLARE
   v_credit_bank bigint := 0;
   v_pickup_cash bigint := 0;
   v_pickup_bank bigint := 0;
-  v_bulk_cash bigint := 0;
-  v_bulk_bank bigint := 0;
 BEGIN
   -- A debt collection is a tender. The cash portion is money in the
   -- drawer, the bank portion is money in the account, and both belong in the
@@ -10145,20 +10037,6 @@ BEGIN
     AND cs.status = 'COMPLETED'
     AND NOT public.pos_is_demo(p_customer, pk.created_by);
 
-  -- Bulk-order money on this shift counts IN FULL (items + workers).
-  SELECT COALESCE(sum(CASE WHEN bp.kind = 'PAYMENT'
-                      THEN bp.amount_minor_units
-                      ELSE -bp.amount_minor_units END)
-             FILTER (WHERE bp.method = 'CASH'), 0),
-         COALESCE(sum(CASE WHEN bp.kind = 'PAYMENT'
-                      THEN bp.amount_minor_units
-                      ELSE -bp.amount_minor_units END)
-             FILTER (WHERE bp.method = 'BANK'), 0)
-    INTO v_bulk_cash, v_bulk_bank
-  FROM public.bulk_order_payments bp
-  WHERE bp.customer_id = p_customer AND bp.shift_id = p_shift_id
-    AND NOT public.pos_is_demo(p_customer, bp.created_by);
-
   SELECT jsonb_build_object(
     'cash_sales', (SELECT COALESCE(sum(
       COALESCE(
@@ -10171,7 +10049,7 @@ BEGIN
       WHERE customer_id = p_customer AND shift_id = p_shift_id
         AND status = 'COMPLETED' AND sales.payment_method <> 'LOAN'
         AND NOT public.pos_is_demo(p_customer, sales.cashier_id))
-      + v_credit_cash - v_pickup_cash + v_bulk_cash,
+      + v_credit_cash - v_pickup_cash,
     'bank_sales', (SELECT COALESCE(sum(
       COALESCE(
         (SELECT SUM(sp.amount_minor_units) FROM public.sale_payments sp
@@ -10183,7 +10061,7 @@ BEGIN
       WHERE customer_id = p_customer AND shift_id = p_shift_id
         AND status = 'COMPLETED' AND sales.payment_method <> 'LOAN'
         AND NOT public.pos_is_demo(p_customer, sales.cashier_id))
-      + v_credit_bank - v_pickup_bank + v_bulk_bank,
+      + v_credit_bank - v_pickup_bank,
     'voids', (SELECT COALESCE(sum(total_minor_units), 0) FROM public.sales
         WHERE customer_id = p_customer AND status = 'VOIDED'
           AND NOT public.pos_is_demo(p_customer, cashier_id)
@@ -14163,7 +14041,6 @@ CREATE TABLE public.bulk_order_payments (
     amount_minor_units bigint NOT NULL,
     items_part_minor_units bigint NOT NULL,
     workers_part_minor_units bigint NOT NULL,
-    shift_id text,
     created_by text NOT NULL,
     created_at timestamp with time zone NOT NULL,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -14173,7 +14050,7 @@ CREATE TABLE public.bulk_order_payments (
     CONSTRAINT bulk_order_payments_items_part_minor_units_check CHECK ((items_part_minor_units >= 0)),
     CONSTRAINT bulk_order_payments_kind_check CHECK ((kind = ANY (ARRAY['PAYMENT'::text, 'REFUND'::text]))),
     CONSTRAINT bulk_order_payments_method_check CHECK ((method = ANY (ARRAY['CASH'::text, 'BANK'::text]))),
-    CONSTRAINT bulk_order_payments_parts_check CHECK (((items_part_minor_units + workers_part_minor_units) = amount_minor_units)),
+    CONSTRAINT bulk_order_payments_parts_check CHECK ((((items_part_minor_units + workers_part_minor_units) = amount_minor_units) OR ((kind = 'REFUND'::text) AND ((items_part_minor_units + workers_part_minor_units) < amount_minor_units)))),
     CONSTRAINT bulk_order_payments_workers_part_minor_units_check CHECK ((workers_part_minor_units >= 0))
 );
 
@@ -14535,7 +14412,7 @@ CREATE VIEW public.pos_bulk_orders_full WITH (security_invoker='true') AS
                    FROM public.pos_users u
                   WHERE ((u.customer_id = t.customer_id) AND (u.id = t.created_by))), 'created_by', t.created_by, 'created_at', t.created_at) ORDER BY t.created_at, t.id) AS jsonb_agg
            FROM public.bulk_order_takes t
-          WHERE ((t.customer_id = o.customer_id) AND (t.order_id = o.id))), '[]'::jsonb), 'payments', COALESCE(( SELECT jsonb_agg(jsonb_build_object('id', p.id, 'order_id', p.order_id, 'kind', p.kind, 'method', p.method, 'bank_name', p.bank_name, 'amount_minor_units', p.amount_minor_units, 'items_part_minor_units', p.items_part_minor_units, 'workers_part_minor_units', p.workers_part_minor_units, 'shift_id', p.shift_id, 'group_id', p.group_id, 'created_by', p.created_by, 'created_at', p.created_at) ORDER BY p.created_at, p.id) AS jsonb_agg
+          WHERE ((t.customer_id = o.customer_id) AND (t.order_id = o.id))), '[]'::jsonb), 'payments', COALESCE(( SELECT jsonb_agg(jsonb_build_object('id', p.id, 'order_id', p.order_id, 'kind', p.kind, 'method', p.method, 'bank_name', p.bank_name, 'amount_minor_units', p.amount_minor_units, 'items_part_minor_units', p.items_part_minor_units, 'workers_part_minor_units', p.workers_part_minor_units, 'group_id', p.group_id, 'created_by', p.created_by, 'created_at', p.created_at) ORDER BY p.created_at, p.id) AS jsonb_agg
            FROM public.bulk_order_payments p
           WHERE ((p.customer_id = o.customer_id) AND (p.order_id = o.id))), '[]'::jsonb)) AS body
    FROM ((public.bulk_orders o
@@ -14545,7 +14422,7 @@ CREATE VIEW public.pos_bulk_orders_full WITH (security_invoker='true') AS
             COALESCE(( SELECT sum(
                         CASE
                             WHEN (bp.kind = 'PAYMENT'::text) THEN bp.amount_minor_units
-                            ELSE (- bp.amount_minor_units)
+                            ELSE (- (bp.items_part_minor_units + bp.workers_part_minor_units))
                         END) AS sum
                    FROM public.bulk_order_payments bp
                   WHERE ((bp.customer_id = o.customer_id) AND (bp.order_id = o.id))), (0)::numeric) AS paid,
@@ -14653,15 +14530,6 @@ UNION ALL
   WHERE (NOT (EXISTS ( SELECT 1
            FROM public.pos_users u
           WHERE ((u.customer_id = cr.customer_id) AND (u.id = cr.created_by) AND u.is_demo))))
-UNION ALL
- SELECT bp.customer_id,
-    bp.created_at,
-        CASE
-            WHEN (bp.kind = 'PAYMENT'::text) THEN bp.amount_minor_units
-            ELSE (- bp.amount_minor_units)
-        END AS amount
-   FROM public.bulk_order_payments bp
-  WHERE (bp.method = 'CASH'::text)
 UNION ALL
  SELECT pk.customer_id,
     pk.created_at,
@@ -15414,8 +15282,6 @@ CREATE INDEX bulk_order_lines_order ON public.bulk_order_lines USING btree (cust
 CREATE INDEX bulk_order_payments_order ON public.bulk_order_payments USING btree (customer_id, order_id);
 
 CREATE INDEX bulk_order_payments_received ON public.bulk_order_payments USING btree (customer_id, received_at, id);
-
-CREATE INDEX bulk_order_payments_shift ON public.bulk_order_payments USING btree (customer_id, shift_id);
 
 CREATE INDEX bulk_order_takes_line ON public.bulk_order_takes USING btree (customer_id, line_id);
 

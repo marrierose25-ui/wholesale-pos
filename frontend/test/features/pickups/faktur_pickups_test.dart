@@ -410,7 +410,7 @@ void main() {
     });
   }
 
-  testWidgets('Refund of an unpaid faktur gives goods back and no money', (
+  testWidgets('Refund of an unpaid faktur: all the money, or none when chosen', (
     tester,
   ) async {
     await tester.runAsync(() async {
@@ -418,18 +418,36 @@ void main() {
       await openAlmaz(tester);
       await tester.tap(find.byKey(const Key('faktur_refund')));
       await frames(tester);
-      expect(find.byKey(const ValueKey('pickup_refund_CASH')), findsNothing);
+      await tester.enterText(
+        find.byKey(const ValueKey('faktur_refund_line')),
+        '5',
+      );
+      await frames(tester);
       await tester.tap(find.byKey(const Key('faktur_refund_confirm')));
       await frames(tester, 40);
-      final order = await bulk.get('order');
-      expect(order.payments, isEmpty);
+      var order = await bulk.get('order');
+      expect(order.payments.single.amountMinorUnits, 5 * 5000);
+      expect(order.payments.single.method, 'CASH');
+      expect((order.totals.paid, order.balance), (0, 45 * 5000));
+      // The drawer never hears of it; no shift is open at all.
+      expect(await db.query('shifts'), isEmpty);
+      // The result card closes by itself.
+      await frames(tester, 60);
+      await tester.tap(find.byKey(const Key('faktur_refund')));
+      await frames(tester);
+      await tester.tap(find.byKey(const ValueKey('pickup_refund_REST')));
+      await frames(tester);
+      await tester.tap(find.byKey(const Key('faktur_refund_confirm')));
+      await frames(tester, 40);
+      order = await bulk.get('order');
+      expect(order.payments, hasLength(1));
       expect(order.hasPickupLeft, isFalse);
       expect(order.balance, 30 * 5000);
       expect(await stock(), before + 20000);
     });
   });
 
-  testWidgets('Refund of a partly paid faktur gives back only what was paid', (
+  testWidgets('Refund of a partly paid faktur gives back the full value', (
     tester,
   ) async {
     await tester.runAsync(() async {
@@ -444,15 +462,16 @@ void main() {
       await openAlmaz(tester);
       await tester.tap(find.byKey(const Key('faktur_refund')));
       await frames(tester);
-      // 20 left are worth 1,000 and only 500 came in.
-      expect(find.text('1,000'), findsOneWidget);
-      expect(find.text('500'), findsOneWidget);
+      // 20 left are worth 1,000. All of it goes back, though only 500 is
+      // marked as paid.
+      expect(find.text('1,000'), findsNWidgets(2));
       expect(find.byKey(const ValueKey('pickup_refund_REST')), findsOneWidget);
       await tester.tap(find.byKey(const Key('faktur_refund_confirm')));
       await frames(tester, 40);
       final order = await bulk.get('order');
       final back = order.payments.where((p) => p.kind == 'REFUND').single;
-      expect((back.method, back.amountMinorUnits), ('CASH', 50000));
+      expect((back.method, back.amountMinorUnits), ('CASH', 100000));
+      expect(order.totals.paid, 0);
       expect(order.balance, 30 * 5000);
     });
   });
@@ -507,6 +526,7 @@ void main() {
       await bulk.cancelLines(
         orderId: 'order',
         quantitiesMilliunits: {'line': 5000},
+        refundMethod: 'REST',
         userId: 'owner',
       );
       await showHistory();

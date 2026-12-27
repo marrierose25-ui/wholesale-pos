@@ -388,7 +388,7 @@ void main() {
     expect(takeRows.where((t) => t['kind'] == 'RETURN'), hasLength(1));
   });
 
-  test('pay allocates cash then bank; cash needs an open shift', () async {
+  test('pay allocates cash then bank; it needs no open shift', () async {
     await bulk.save(order: order(), userId: 'worker-1');
 
     // itemsTotal 20000, workersTotal 1000, grand 21000.
@@ -409,7 +409,6 @@ void main() {
     final cash = payments.firstWhere((p) => p['method'] == 'CASH');
     expect(cash['items_part_minor_units'], 20000);
     expect(cash['workers_part_minor_units'], 0);
-    expect(cash['shift_id'], 'shift-1');
     final bank = payments.firstWhere((p) => p['method'] == 'BANK');
     expect(bank['items_part_minor_units'], 0);
     expect(bank['workers_part_minor_units'], 500);
@@ -425,34 +424,20 @@ void main() {
       throwsA(isA<Exception>()),
     );
 
-    // Cash with no open shift is refused; bank alone still works.
-    await db.update(
-      'shifts',
-      {'status': 'CLOSED'},
-      where: 'id = ?',
-      whereArgs: ['shift-1'],
+    // Paid is a note on the faktur: cash needs no open shift.
+    await db.update('shifts', {'status': 'CLOSED'});
+    await bulk.payFaktur(orderId: 'bo-1',
+      cashMinor: 100,
+      bankMinor: 0,
+      userId: 'owner-1',
+      full: false,
     );
-    await expectLater(
-      bulk.payFaktur(orderId: 'bo-1',
-        cashMinor: 100,
-        bankMinor: 0,
-        userId: 'owner-1',
-        full: false,
-      ),
-      throwsA(isA<Exception>()),
-    );
-    await db.update(
-      'shifts',
-      {'status': 'OPEN'},
-      where: 'id = ?',
-      whereArgs: ['shift-1'],
-    );
+    expect((await fresh('bo-1')).workersPaid, 600);
   });
 
   test(
-    // Bulk-order CASH payments count IN FULL in the drawer
-    // (items part + workers part); the round-2 items-only rule is gone.
-    'drawer expected cash counts the full CASH payment (items + workers)',
+    // Faktur money is only a note for the print and the sales history.
+    'the drawer does not count a CASH faktur payment',
     () async {
       await bulk.save(order: order(), userId: 'worker-1');
       // Pay the whole grand total: 20000 items + 1000 workers.
@@ -475,9 +460,9 @@ void main() {
         )).single,
       );
       final summary = await shifts.getShiftSummary(shift, userId: 'owner-1');
-      expect(summary['cash_sales'], 21000); // items + workers in full
+      expect(summary['cash_sales'], 0);
       expect(summary['bank_sales'], 0);
-      expect(summary['expected_cash'], 21000);
+      expect(summary['expected_cash'], 0);
     },
   );
 
@@ -534,7 +519,7 @@ void main() {
     );
     expect(refunds, hasLength(1));
     expect(refunds.single['method'], 'CASH');
-    expect(refunds.single['shift_id'], 'shift-1');
+    expect(refunds.single['amount_minor_units'], 15000);
   });
 
   test('revenue lands on the check day and excludes workers price', () async {

@@ -586,11 +586,7 @@ class _RegisterDayPanelState extends State<RegisterDayPanel> {
                   letter: '+',
                   label: 'Money in',
                   value: moneyIn == 0 ? '0' : '+${formatMoney(moneyIn)}',
-                  caption: [
-                    if (d.bulkOrderCash != 0)
-                      'Faktur payments ${formatMoney(d.bulkOrderCash)}',
-                    'Bank sales ${formatMoney(d.bankSales)}',
-                  ].join(' · '),
+                  caption: 'Bank sales ${formatMoney(d.bankSales)}',
                   tone: StatusTone.green,
                   valueColor: AppDesign.amountGreen,
                 ),

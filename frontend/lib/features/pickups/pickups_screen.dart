@@ -840,17 +840,16 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
       for (final l in lines)
         l.id: TextEditingController(text: _q(chosen ? _value(l) : _left(l))),
     };
-    final paid = _order.totals.paid;
     final bankChoice = BankChoice();
     var method = 'CASH';
     var quantities = <String, int>{};
-    var back = 0;
+    var worth = 0;
     final go = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           quantities = {};
-          var worth = 0;
+          worth = 0;
           for (final l in lines) {
             final milli =
                 (MoneyUtils.stringToMilliunits(boxes[l.id]!.text.trim()) ?? 0)
@@ -859,9 +858,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
             quantities[l.id] = milli;
             worth += _worth(l, milli);
           }
-          back = worth < paid ? worth : paid;
-          // Money is owed on this faktur still: the goods can come off that.
-          final restFits = back > 0 && worth <= _order.balance;
+          final restFits = worth <= _order.balance;
           if (method == 'REST' && !restFits) method = 'CASH';
           return KitDialog(
             title: 'Refund ቀሪ እቃ',
@@ -903,10 +900,10 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
               SummaryRow('Value of the items', formatMoney(worth)),
               SummaryRow(
                 'Money back',
-                formatMoney(method == 'REST' ? 0 : back),
+                formatMoney(method == 'REST' ? 0 : worth),
                 bold: true,
               ),
-              if (back > 0) ...[
+              if (worth > 0) ...[
                 const SizedBox(height: 6),
                 const KitLabel('How?'),
                 ..._moneyBackWays(
@@ -914,27 +911,17 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                   onSelect: (m) => setLocal(() => method = m),
                   bankChoice: bankChoice,
                   onBank: () => setLocal(() {}),
+                  cashSub: 'A note on the faktur; the Register stays the same',
                 ),
                 if (restFits)
                   _RefundWay(
                     value: 'REST',
                     selected: method == 'REST',
-                    label: 'Off what remains',
-                    sub:
-                        '${formatMoney(_order.balance)} is not paid yet. '
-                        'No money goes back.',
+                    label: 'No money back',
+                    sub: 'When the customer has not paid for them yet',
                     onTap: () => setLocal(() => method = 'REST'),
                   ),
-              ] else if (quantities.isNotEmpty)
-                Text(
-                  paid == 0
-                      ? 'Nothing is paid yet, so no money goes back.'
-                      : 'No money goes back.',
-                  style: AppDesign.body(
-                    color: AppDesign.textMuted,
-                    fontSize: 12.5,
-                  ),
-                ),
+              ],
             ],
             actions: [
               BusyButton(
@@ -947,7 +934,7 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
                 label: 'Refund',
                 onPressed:
                     quantities.isEmpty ||
-                        (back > 0 && method == 'BANK' && bankChoice.missing)
+                        (worth > 0 && method == 'BANK' && bankChoice.missing)
                     ? null
                     : () async => Navigator.of(ctx).pop(true),
               ),
@@ -964,15 +951,15 @@ class FakturPickupDetailState extends State<FakturPickupDetail> {
         await widget.repository.cancelLines(
           orderId: _order.id,
           quantitiesMilliunits: quantities,
-          refundMethod: back > 0 ? method : null,
+          refundMethod: worth > 0 ? method : null,
           bankName: bankChoice.name,
           userId: widget.currentUser.id,
         );
         return true;
       },
       successTitle: 'Refunded',
-      successDetail: (_) => back > 0 && method != 'REST'
-          ? 'Refund ${MoneyUtils.formatBr(back)}'
+      successDetail: (_) => worth > 0 && method != 'REST'
+          ? 'Refund ${MoneyUtils.formatBr(worth)}'
           : 'Stock is back on the shelf',
       failTitle: 'Not refunded',
     );
@@ -1159,12 +1146,13 @@ List<Widget> _moneyBackWays({
   required ValueChanged<String> onSelect,
   required BankChoice bankChoice,
   required VoidCallback onBank,
+  String cashSub = 'Money goes back from the drawer',
 }) => [
   _RefundWay(
     value: 'CASH',
     selected: method == 'CASH',
     label: 'Cash',
-    sub: 'Money goes back from the drawer',
+    sub: cashSub,
     onTap: () => onSelect('CASH'),
   ),
   _RefundWay(

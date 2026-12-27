@@ -222,7 +222,6 @@ export async function fakturPay(db: any, ctx: Ctx, body: any) {
     p_cash: cash,
     p_bank: bank,
     p_full: Boolean(body?.full),
-    p_shift_id: null,
     p_group_id: crypto.randomUUID(),
     p_bank_name: str(body?.bank_name) || null,
   });

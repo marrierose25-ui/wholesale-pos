@@ -582,7 +582,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          const KitLabel('Pay the refund from'),
+          const KitLabel('Give the money back by'),
           BankPicker(choice: bankChoice, onChanged: () => setLocal(() {})),
         ],
         actions: [
@@ -593,7 +593,7 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           ),
           if (allowRest)
             BusyButton(
-              label: 'Off what remains',
+              label: 'No money back',
               onPressed: () async => Navigator.of(ctx).pop((method: 'REST', bankName: null)),
             ),
           BusyButton(
@@ -1755,9 +1755,11 @@ class _BulkOrderEditorScreenState extends State<BulkOrderEditorScreen> {
           if (order != null && totals != null) ...[
             SummaryRow('Paid', formatMoney(totals.paid)),
             for (final p in order.payments)
-              if (p.bankName != null)
+              if (p.isRefund || p.bankName != null)
                 SummaryRow(
-                  '${p.isRefund ? 'Refund from' : 'Into'} ${p.bankName}',
+                  p.isRefund
+                      ? 'Money back, ${p.bankName ?? (p.isCash ? 'cash' : 'bank')}'
+                      : 'Into ${p.bankName}',
                   formatMoney(p.amountMinorUnits),
                 ),
             SummaryRow(

@@ -180,7 +180,6 @@ void main() {
       'amount_minor_units': 1200,
       'items_part_minor_units': 1000,
       'workers_part_minor_units': 200,
-      'shift_id': 'shift-1',
       'created_by': ownerId,
       'created_at': bulkAt,
     });
@@ -212,12 +211,12 @@ void main() {
     expect(day.bankSales, 0);
     expect(day.creditRepaymentsCash, 2000);
     expect(day.voidRefundsCash, 5000);
-    expect(day.bulkOrderCash, 1200);
     expect(day.creditsIn, 3000);
     expect(day.debitsOut, 700);
     expect(day.cashRefunds, 0);
     expect(day.cashPaymentChanges, 0);
-    expect(day.drawerEnd, 10500);
+    // The faktur payment is a note: the drawer does not count it.
+    expect(day.drawerEnd, 9300);
     expect(day.reconciles, isTrue);
   });
 

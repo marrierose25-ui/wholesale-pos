@@ -69,9 +69,9 @@ void main() {
     await a.sync();
     await b.sync();
     await same(a, b, 'after both sold');
-    // 52,200 + 500 + 1,000 sold, 100 on the faktur, less 50 to the workers
-    // and 500 given back on the edited sale.
-    expect((await _numbers(a.db))['drawer'], 5325000);
+    // 2,200 + 500 + 1,000 sold, less 50 to the workers and 500 given back on
+    // the edited sale. The 100 marked on the faktur stays out.
+    expect((await _numbers(a.db))['drawer'], 315000);
     expect(await shopRows(b.db, 'sales'), hasLength(5));
 
     // The bought prices of the Salesman leave with the owner.
@@ -106,7 +106,6 @@ Future<Map<String, Object?>> _numbers(Database db) async {
     'drawer': day.drawerEnd,
     'reconciles': day.reconciles,
     'cash sales': day.cashSales,
-    'faktur cash': day.bulkOrderCash,
     'workers paid': day.workersPaid,
     'workers': await SqfliteWorkersPayRepository(db).balance(),
     'dashboard': '${await SqfliteReportingRepository(db).getDashboardStats()}',

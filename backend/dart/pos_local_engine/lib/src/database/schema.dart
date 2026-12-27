@@ -924,23 +924,20 @@ CREATE TABLE bulk_order_payments (
     CHECK (items_part_minor_units >= 0),
   workers_part_minor_units INTEGER NOT NULL
     CHECK (workers_part_minor_units >= 0),
-  shift_id TEXT,
   group_id TEXT,
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
   CHECK (
     items_part_minor_units + workers_part_minor_units
       = amount_minor_units
+    OR (kind = 'REFUND' AND items_part_minor_units
+      + workers_part_minor_units < amount_minor_units)
   )
 )
 ''',
   '''
 CREATE INDEX bulk_order_payments_order_id
   ON bulk_order_payments(order_id)
-''',
-  '''
-CREATE INDEX bulk_order_payments_shift_id
-  ON bulk_order_payments(shift_id)
 ''',
   '''
 CREATE TRIGGER bulk_order_payments_no_update

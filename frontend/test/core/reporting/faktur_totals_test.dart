@@ -187,7 +187,8 @@ void main() {
     );
     expect(stats['revenue'], 6000);
     expect(stats['sales_count'], 2);
-    expect(stats['cash_revenue'], 6200);
+    // The faktur's 5,200 is a note: collected cash matches the Register.
+    expect(stats['cash_revenue'], 1000);
 
     final trend = await reporting.getRevenueTrend(range, userId: 'owner-1');
     final total = trend.fold<int>(

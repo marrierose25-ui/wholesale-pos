@@ -627,8 +627,6 @@ class RegisterScreenState extends State<RegisterScreen>
           const SizedBox(height: 8),
           SummaryRow('From yesterday', formatMoney(day.drawerStart)),
           SummaryRow('Cash sales', money(day.cashSales)),
-          if (day.bulkOrderCash != 0)
-            SummaryRow('Faktur payments (cash)', money(day.bulkOrderCash)),
           SummaryRow('Cash in', money(day.creditsIn)),
           SummaryRow('Cash out', money(-day.debitsOut)),
           if (day.workersPaid != 0)

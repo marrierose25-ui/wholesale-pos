@@ -7,12 +7,11 @@
 --   TAKE   owner or bulk_orders_take, released-only, untaken bound, stock
 --          bound, replay no-op, RETURN is cost-bearing.
 --   PAY    owner-only, cash-first allocation, allocation mismatch refused,
---          over-payment refused, CASH needs an OPEN shift, shift resolved
---          for the caller when none is passed.
+--          over-payment refused; the drawer never moves.
 --   CANCEL owner-only, refund rows forced in the same call, refund limit.
 --   MONEY  revenue on the check day via pos_report_sale_revenue_lines,
---          checked items balance is customer debt, drawer expected cash
---          counts items parts only.
+--          checked items balance is customer debt, the drawer counts no
+--          faktur money.
 --   SYNC   bulk_order / bulk_order_take / bulk_order_payment entities apply
 --          through pos_sync_apply with the Dart payload keys, replay is a
 --          no-op, and a take whose order has not landed DEFERS.
@@ -526,23 +525,18 @@ SELECT pg_temp.expect_error('take needs bulk_orders_take for non-owners',
   'bulk_orders_take');
 
 -- =============================================================== PAY ======
--- pos_bulk_order_pay replaced by pos_faktur_pay (8-arg).
+-- pos_bulk_order_pay replaced by pos_faktur_pay.
 SELECT pg_temp.expect_error('pay is owner-only',
   $q$SELECT public.pos_faktur_pay(
        '99999999-9999-9999-9999-999999999999', 'bo-entry', 'bo-1',
-       1000, 0, false, NULL, NULL)$q$,
+       1000, 0, false, NULL)$q$,
   'owner');
 
 -- items total 8500 (l1 12000*500/1000=6000 + l2 5000*500/1000=2500,
 -- sent prices forced), workers balance 1200 (12000*100/1000). Cash first, then bank.
 SELECT public.pos_faktur_pay(
   '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1',
-  6000, 1000, false, NULL, NULL);
-
-SELECT pg_temp.expect_true('pay: cash goes in the open drawer, whoever opened it',
-  (SELECT shift_id FROM public.bulk_order_payments
-    WHERE customer_id = '99999999-9999-9999-9999-999999999999'
-      AND order_id = 'bo-1' AND method = 'CASH') = 'bo-shift');
+  6000, 1000, false, NULL);
 
 SELECT pg_temp.expect_true('pay: allocation items first then workers',
   (SELECT items_part_minor_units = 6000 AND workers_part_minor_units = 0
@@ -566,11 +560,11 @@ SELECT pg_temp.expect_true('pay: balances after split tender',
 
 -- allocation mismatch check was removed (only sum check remains).
 
--- pos_bulk_order_pay replaced by pos_faktur_pay (8-arg).
+-- pos_bulk_order_pay replaced by pos_faktur_pay.
 SELECT pg_temp.expect_error('pay refuses more than the balance',
   $q$SELECT public.pos_faktur_pay(
        '99999999-9999-9999-9999-999999999999', 'bo-owner', 'bo-1',
-       0, 5000, false, NULL, NULL)$q$,
+       0, 5000, false, NULL)$q$,
   'balance');
 
 -- ============================================================ CANCEL ======
@@ -616,10 +610,9 @@ SELECT pg_temp.expect_error('refund cannot exceed refundNeeded',
 -- paid step removed; cost is stamped at create instead.
 
 -- ===================================================== MONEY: drawer =====
--- Cash payments items part 6000, cash refunds 0 -> expected cash 6000.
--- The BANK rows never touch the drawer.
-SELECT pg_temp.expect_true('drawer expected cash counts items parts only',
-  pg_temp.expected_cash() = 6000, pg_temp.expected_cash()::text);
+-- What was marked as paid is a note on the faktur.
+SELECT pg_temp.expect_true('drawer expected cash counts no faktur money',
+  pg_temp.expected_cash() = 0, pg_temp.expected_cash()::text);
 
 -- ==================================================== MONEY: credit ========
 -- bo-1 items_balance is 0 after the refund; a second checked order carries
@@ -770,7 +763,7 @@ SELECT pg_temp.stage(
       'id', 'bo-spay-1', 'order_id', 'bo-sync-1', 'kind', 'PAYMENT',
       'method', 'BANK', 'amount_minor_units', 1000,
       'items_part_minor_units', 1000, 'workers_part_minor_units', 0,
-      'shift_id', NULL, 'created_by', 'mallory',
+      'created_by', 'mallory',
       'created_at', '2026-01-14T08:00:00Z')),
   pg_temp.grant('owner'));
 SELECT pg_temp.apply();

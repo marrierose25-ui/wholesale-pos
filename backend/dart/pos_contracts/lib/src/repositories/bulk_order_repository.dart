@@ -36,9 +36,8 @@ class BulkOrderReport {
 
 /// Bulk orders: large sales paid later. The owner CHECKs an order (it then
 /// counts as revenue on the check day), RELEASEs it (workers may tick rows
-/// taken, stock leaving the store only on a tick) and records PAID
-/// collections. Workers' price is collected outside the app — never
-/// revenue, never drawer cash, never customer credit.
+/// taken) and notes what was paid. Payments and refunds never move the
+/// drawer, and workers' price is never revenue or customer credit.
 abstract class BulkOrderRepository {
   /// Orders, optionally filtered by status and searched by customer name,
   /// phone or order number.
@@ -140,8 +139,9 @@ abstract class BulkOrderRepository {
 
   /// Owner: cancels [quantitiesMilliunits] (billed unit, per line id) of
   /// untaken quantity; null/empty cancels every line's untaken part.
-  /// [refundMethod] ('CASH' or 'BANK') is required when the cancel leaves
-  /// money collected beyond the new totals.
+  /// [refundMethod] is required when something was paid, and always for ቀሪ እቃ
+  /// goods: 'CASH' and 'BANK' give back the value of ቀሪ እቃ goods, and at most
+  /// what was paid for other goods; 'REST' gives no money back.
   Future<void> cancelLines({
     required String orderId,
     Map<String, int>? quantitiesMilliunits,

@@ -1129,7 +1129,7 @@ class _BusyShop {
     try {
       await go(null);
     } catch (e) {
-      if (!'$e'.contains('Refund needed')) rethrow;
+      if (!'$e'.contains('Choose how to give the money back')) rethrow;
       await go(any(['CASH', 'BANK', 'REST']));
     }
     return '${o.id} ${whole ? 'all' : what}';

@@ -47,8 +47,9 @@ For big orders that are paid over time.
    total but is not a sale.
 3. **Release** sends it to the warehouse, where the goods are given out. What is
    not taken can be sent to **ቀሪ እቃ**.
-4. **Mark paid** records cash or bank, in one or more parts. What is paid is a
-   note for the print; nothing has to be paid.
+4. **Mark paid** notes cash or bank, in one or more parts, for the faktur and the
+   print. Nothing has to be paid, and the Register does not change. A faktur
+   counts in **Sales history** and the totals from the moment it is saved.
 5. **Save to history** when all is given or waits in **ቀሪ እቃ**. A faktur in
    history takes no more payments.
 
@@ -63,6 +64,8 @@ If the unpaid rest goes on a new faktur, the owner closes the old one with
 - **ቀሪ እቃ** lists goods that are paid but not taken. Hand them over, send them
   to a warehouse, refund them or swap them. **Refund** gives the money back and
   puts the goods in stock again, for all that is left or only what you choose.
+  On a faktur the full value of the goods goes back, or nothing with **No money
+  back**; its sale gets smaller and the Register does not change.
 - **Warehouse** shows what must be given: sales, fakturs and Salesman. Tick what
   leaves. To change an amount press **⋮ > Edit the sale**: the stock, the money
   and the list change together.

@@ -126,22 +126,6 @@ class SqfliteReportingRepository implements ReportingRepository {
     final cashRefundRow = await _db.rawQuery("SELECT COALESCE(SUM(pk.refund_minor_units),0) AS total FROM sale_pickups pk JOIN sales s ON s.id=pk.sale_id WHERE pk.kind='CANCEL' AND pk.refund_method='CASH' AND s.status='COMPLETED' AND ${notDemoOperator('s.cashier_id')} AND pk.created_at >= ? AND pk.created_at < ?", rangeArgs);
     final bankRefundRow = await _db.rawQuery("SELECT COALESCE(SUM(pk.refund_minor_units),0) AS total FROM sale_pickups pk JOIN sales s ON s.id=pk.sale_id WHERE pk.kind='CANCEL' AND pk.refund_method='BANK' AND s.status='COMPLETED' AND ${notDemoOperator('s.cashier_id')} AND pk.created_at >= ? AND pk.created_at < ?", rangeArgs);
 
-    // Faktur payments (cash / bank) made in the range add to
-    // the collected tiles; refunds subtract.
-    Future<int> fakturPayments(String method) async {
-      final rows = await _db.rawQuery('''
-        SELECT COALESCE(SUM(CASE WHEN p.kind = 'PAYMENT'
-                                 THEN p.amount_minor_units
-                                 ELSE -p.amount_minor_units END), 0) AS total
-        FROM bulk_order_payments p
-        JOIN bulk_orders o ON o.id = p.order_id
-        WHERE p.method = ?
-          AND p.created_at >= ? AND p.created_at < ?
-          AND ${notDemoOperator('o.created_by')}
-      ''', [method, ...rangeArgs]);
-      return (rows.first['total'] as num?)?.toInt() ?? 0;
-    }
-
     // Sales rung up in the period that were later voided.
     final voidRow = await _db.rawQuery('''
       SELECT COUNT(*) AS count FROM sales
@@ -207,9 +191,9 @@ class SqfliteReportingRepository implements ReportingRepository {
       'revenue': revenue + bulkRevenue,
       'sales_count': salesCount + bulkCount,
       'cash_revenue':
-          (cashRow.first['total'] as int) - (cashRefundRow.first['total'] as int) + await fakturPayments('CASH'),
+          (cashRow.first['total'] as int) - (cashRefundRow.first['total'] as int),
       'bank_revenue':
-          (bankRow.first['total'] as int) - (bankRefundRow.first['total'] as int) + await fakturPayments('BANK'),
+          (bankRow.first['total'] as int) - (bankRefundRow.first['total'] as int),
       'average_sale': salesCount + bulkCount == 0
           ? 0
           : (revenue + bulkRevenue) ~/ (salesCount + bulkCount),

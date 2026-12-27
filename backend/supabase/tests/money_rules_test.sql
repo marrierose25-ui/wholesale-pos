@@ -439,7 +439,7 @@ BEGIN
     SELECT t,'bulk_order_payment',id,'UPSERT','e-device',
       jsonb_build_object('bulk_order_payment',jsonb_build_object('id',id,'order_id',ord,
         'kind',kind,'method',method,'amount_minor_units',amount,'items_part_minor_units',amount,
-        'workers_part_minor_units',0,'shift_id',CASE WHEN method='CASH' THEN 'e-shift' END,'created_at',now())),
+        'workers_part_minor_units',0,'created_at',now())),
       owner_grant,'PENDING'
     FROM (VALUES ('e-pa','e-a','PAYMENT','BANK',10000::bigint),
       ('e-ra','e-a','REFUND','CASH',400::bigint),('e-pb','e-b','PAYMENT','BANK',3000::bigint)) x(id,ord,kind,method,amount);
@@ -482,7 +482,7 @@ BEGIN
   PERFORM public.pos_bulk_order_set_rest_moved(t,'e-owner','e-b',true);
   PERFORM public.pos_bulk_order_set_rest_moved(t,'e-owner','e-b',true);
   PERFORM public.pos_bulk_order_set_rest_moved(t,'e-owner','e-b',false);
-  PERFORM public.pos_faktur_pay(t,'e-owner','e-b',2050,4950,true,'e-shift','e-web-pay');
+  PERFORM public.pos_faktur_pay(t,'e-owner','e-b',2050,4950,true,'e-web-pay');
   INSERT INTO public.bulk_order_takes(customer_id,id,order_id,line_id,kind,quantity_milliunits,created_by,created_at)
     VALUES(t,'e-web-take','e-b','e-line-b','TAKE',100000,'e-owner',now());
   PERFORM public.pos_bulk_order_archive(t,'e-owner','e-b');
@@ -1115,8 +1115,8 @@ BEGIN
     END IF;
     tot := public.pos_sales_totals(t, a, z);
     IF (tot->>'revenue')::bigint <> 126960000 OR (tot->>'sales_count')::int <> 6
-       OR (tot->>'cash_revenue')::bigint <> 63678000
-       OR (tot->>'bank_revenue')::bigint <> 60000000 THEN
+       OR (tot->>'cash_revenue')::bigint <> 16200000
+       OR (tot->>'bank_revenue')::bigint <> 0 THEN
       RAISE EXCEPTION 'I3: sales totals %', tot;
     END IF;
     pnl := public.pos_report_profit_summary(t, 'owner-1', a, z);
@@ -1149,7 +1149,7 @@ BEGIN
     -- Closing a register stays on the tablet; the cloud keeps its
     -- own shift open and must expect the same cash in it.
     IF (SELECT array_agg(public.pos_expected_cash(t, id)) FROM public.shifts
-        WHERE customer_id = t) <> ARRAY[63528000]::bigint[] THEN
+        WHERE customer_id = t) <> ARRAY[16050000]::bigint[] THEN
       RAISE EXCEPTION 'I3: drawer %', (SELECT jsonb_agg(jsonb_build_array(cashier_id, status,
         public.pos_expected_cash(t, id))) FROM public.shifts WHERE customer_id = t);
     END IF;
@@ -1264,6 +1264,30 @@ BEGIN
     UPDATE public.sync_mirror SET apply_status = 'PENDING'
       WHERE customer_id = t AND entity_type <> 'direct_purchase';
   END LOOP;
+  -- In the browser: faktur D is not marked as paid and waits in ቀሪ እቃ. Its
+  -- goods give back their full value, and the drawer stays the same.
+  INSERT INTO public.bulk_order_takes
+    (customer_id, id, order_id, line_id, kind, quantity_milliunits, created_by, created_at)
+    VALUES (t, 'fd-later', 'fd', 'fd-l', 'LATER', 10000, 'owner-1', now());
+  BEGIN
+    PERFORM public.pos_bulk_order_cancel_lines(t, 'helper-1', 'fd',
+      '[{"line_id":"fd-l","quantity_milliunits":2000}]');
+    RAISE EXCEPTION 'week: a refund without a way was taken';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM NOT LIKE 'Choose how%' THEN RAISE; END IF;
+  END;
+  PERFORM public.pos_bulk_order_cancel_lines(t, 'helper-1', 'fd',
+    '[{"line_id":"fd-l","quantity_milliunits":2000}]', 'CASH');
+  PERFORM public.pos_bulk_order_cancel_lines(t, 'helper-1', 'fd',
+    '[{"line_id":"fd-l","quantity_milliunits":1000}]', 'REST');
+  IF (SELECT array_agg(amount_minor_units) FROM public.bulk_order_payments
+      WHERE customer_id = t AND order_id = 'fd') <> ARRAY[202000]::bigint[]
+     OR (public.pos_bulk_order_totals(t, 'fd')->>'paid')::bigint <> 0
+     OR (public.pos_bulk_order_totals(t, 'fd')->>'balance')::bigint <> 707000
+     OR (SELECT SUM(public.pos_expected_cash(t, id)) FROM public.shifts
+         WHERE customer_id = t) <> (want->>'drawer')::bigint THEN
+    RAISE EXCEPTION 'week: unpaid refund %', public.pos_bulk_order_totals(t, 'fd');
+  END IF;
   RAISE NOTICE 'week replay ok';
 END $test$;
 

@@ -134,7 +134,7 @@ abstract final class BulkOrderMath {
     }
     var paid = 0;
     for (final p in order.payments) {
-      paid += (p.isPayment ? 1 : -1) * p.amountMinorUnits;
+      paid += p.paidEffect;
     }
     final front = order.isCancelled ? 0 : order.frontBalance;
     final grand = items + workers + front;
@@ -165,7 +165,7 @@ abstract final class BulkOrderMath {
     final t = totals(order);
     var bank = 0;
     for (final p in order.payments) {
-      if (!p.isCash) bank += (p.isPayment ? 1 : -1) * p.amountMinorUnits;
+      if (!p.isCash) bank += p.paidEffect;
     }
     if (t.paid > t.itemsPaid) {
       bank = CostMath.scaleByRatio(bank, t.itemsPaid, t.paid);

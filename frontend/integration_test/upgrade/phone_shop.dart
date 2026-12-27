@@ -70,7 +70,6 @@ Future<Map<String, Object?>> readShop(Database db) async {
       'drawer': day.drawerEnd,
       'reconciles': day.reconciles,
       'cash sales': day.cashSales,
-      'faktur cash': day.bulkOrderCash,
       'workers': await SqfliteWorkersPayRepository(db).balance(),
       'fakturs': {
         for (final o in await SqfliteBulkOrderRepository(db).list())

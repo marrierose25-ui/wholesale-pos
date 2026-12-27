@@ -323,11 +323,10 @@ class SaleHistorySource implements HistorySource {
         count++;
         total += order.itemsTotal + order.workersTotal;
         for (final p in order.payments) {
-          final sign = p.isPayment ? 1 : -1;
           if (p.isCash) {
-            cash += sign * p.amountMinorUnits;
+            cash += p.paidEffect;
           } else {
-            bank += sign * p.amountMinorUnits;
+            bank += p.paidEffect;
           }
         }
         // Unpaid faktur balances are not loan tenders.

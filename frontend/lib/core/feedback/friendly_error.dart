@@ -235,8 +235,6 @@ const Map<String, String> _exactMessages = {
       'That purchase reference is already in use.',
 
   // ---- Bulk orders ------------------------------------------------------
-  'Open a shift first: the cash moves through the drawer.':
-      'Open the register first so the cash goes through the drawer.',
   'Faktur not found.': 'That faktur could not be found.',
   'Customer not found.': 'That customer could not be found.',
   'A faktur needs at least one item.':

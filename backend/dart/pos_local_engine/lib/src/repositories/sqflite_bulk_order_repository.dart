@@ -37,31 +37,6 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     }
   }
 
-  /// The shop's one open drawer, whoever opened it, as for a sale.
-  Future<Map<String, Object?>> _openShift(DatabaseExecutor txn) async {
-    final rows = await txn.query(
-      'shifts',
-      where: "status = 'OPEN'",
-      limit: 1,
-    );
-    if (rows.isEmpty) {
-      throw Exception('Open a shift first: the cash moves through the drawer.');
-    }
-    return rows.first;
-  }
-
-  /// The open drawer's id when there is one, else null — for BANK
-  /// rows that attribute to a drawer when there is one but never require it.
-  Future<String?> _openShiftIdOrNull(DatabaseExecutor txn) async {
-    final rows = await txn.query(
-      'shifts',
-      columns: ['id'],
-      where: "status = 'OPEN'",
-      limit: 1,
-    );
-    return rows.isEmpty ? null : rows.first['id'] as String;
-  }
-
   int _int(Object? value) => (value as num?)?.toInt() ?? 0;
 
   // -------------------------------------------------------------------
@@ -1226,29 +1201,23 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       order: order,
       method: refundMethod!,
       bankName: bankName,
-      itemsPart: amount,
-      workersPart: 0,
+      amount: amount,
+      fromPaid: amount,
       userId: userId,
     );
   }
 
+  /// [fromPaid] is the part of [amount] that comes off the paid money.
   Future<void> _writeRefund(
     DatabaseExecutor txn, {
     required BulkOrder order,
     required String method,
     required String? bankName,
-    required int itemsPart,
-    required int workersPart,
+    required int amount,
+    required int fromPaid,
     required String userId,
   }) async {
-    final amount = itemsPart + workersPart;
     if (amount <= 0) return;
-    String? shiftId;
-    if (method == 'CASH') {
-      shiftId = (await _openShift(txn))['id'] as String;
-    } else {
-      shiftId = await _openShiftIdOrNull(txn);
-    }
     final now = DateTime.now();
     final paymentId = _uuid.v4();
     await txn.insert('bulk_order_payments', {
@@ -1258,9 +1227,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       'method': method,
       'bank_name': method == 'BANK' ? bankName : null,
       'amount_minor_units': amount,
-      'items_part_minor_units': itemsPart,
-      'workers_part_minor_units': workersPart,
-      'shift_id': shiftId,
+      'items_part_minor_units': fromPaid,
+      'workers_part_minor_units': 0,
       'created_by': userId,
       'created_at': now.toIso8601String(),
     });
@@ -1643,8 +1611,8 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
   // Payments
   // -------------------------------------------------------------------
 
-  /// One payment row with its allocation, outbox entry and
-  /// caller-owned shift. Used by [payFaktur].
+  /// One payment row with its allocation and outbox entry. A note on the
+  /// faktur: it never moves the drawer. Used by [payFaktur].
   Future<String> _insertPaymentRow(
     DatabaseExecutor txn, {
     required BulkOrder order,
@@ -1655,12 +1623,6 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
     required String userId,
   }) async {
     final alloc = BulkOrderMath.allocate(amount, order.totals);
-    String? shiftId;
-    if (method == 'CASH') {
-      shiftId = (await _openShift(txn))['id'] as String;
-    } else {
-      shiftId = await _openShiftIdOrNull(txn);
-    }
     final paymentId = _uuid.v4();
     await txn.insert('bulk_order_payments', {
       'id': paymentId,
@@ -1671,7 +1633,6 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       'amount_minor_units': amount,
       'items_part_minor_units': alloc.itemsPart,
       'workers_part_minor_units': alloc.workersPart,
-      'shift_id': shiftId,
       'group_id': groupId,
       'created_by': userId,
       'created_at': DateTime.now().toIso8601String(),
@@ -1776,15 +1737,21 @@ class SqfliteBulkOrderRepository implements BulkOrderRepository {
       final after = await _hydrate(txn, await _orderRow(txn, orderId));
       final value = order.grandTotal - after.grandTotal;
       final paid = order.totals.paid;
-      if (paid > 0 && value > 0) {
+      // ቀሪ እቃ goods are sold already, whether or not the payment was marked:
+      // their whole value goes back. Other goods give back what was paid.
+      final rest = quantitiesMilliunits != null &&
+          order.lines.every((l) => (quantitiesMilliunits[l.id] ?? 0) <= 0 ||
+              BulkOrderMath.isLeftForPickup(l, order.takes));
+      if ((paid > 0 || rest) && value > 0) {
         if (refundMethod == null) throw Exception('Choose how to give the money back.');
         if (refundMethod == 'REST' && value > order.balance) {
           throw Exception('Only ${MoneyUtils.formatBr(order.balance)} is unpaid. Give the money back by cash or bank.');
         }
         if (refundMethod != 'REST') {
           if (refundMethod != 'CASH' && refundMethod != 'BANK') throw Exception('Choose how to give the money back.');
+          final fromPaid = value < paid ? value : paid;
           await _writeRefund(txn, order: after, method: refundMethod, bankName: bankName,
-              itemsPart: value < paid ? value : paid, workersPart: 0, userId: userId);
+              amount: rest ? value : fromPaid, fromPaid: fromPaid, userId: userId);
         }
       }
       final cancelInfo = await _labelInfo(txn, orderId);

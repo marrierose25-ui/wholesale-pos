@@ -416,7 +416,7 @@ void main() {
     );
   });
 
-  test('8. cash payment without an open shift is refused', () async {
+  test('8. a cash payment needs no open shift', () async {
     await bulk.save(
       order: paymentOrder(
         id: 'fa',
@@ -432,20 +432,17 @@ void main() {
       where: 'id = ?',
       whereArgs: ['shift-1'],
     );
-    await expectLater(
-      bulk.payFaktur(
-        orderId: 'fa',
-        cashMinor: 10000,
-        bankMinor: 0,
-        full: false,
-        userId: 'owner-1',
-      ),
-      throwsA(isA<Exception>()),
+    await bulk.payFaktur(
+      orderId: 'fa',
+      cashMinor: 10000,
+      bankMinor: 0,
+      full: false,
+      userId: 'owner-1',
     );
+    expect((await bulk.get('fa')).totals.paid, 10000);
   });
 
-  test('the owner pays cash into a drawer that a worker opened', () async {
-    await db.update('shifts', {'cashier_id': 'worker-1'});
+  test('faktur cash stays out of the drawer of an open shift', () async {
     await bulk.save(
       order: paymentOrder(
         id: 'fa',
@@ -462,8 +459,10 @@ void main() {
       full: false,
       userId: 'owner-1',
     );
-    final paid = await db.query('bulk_order_payments');
-    expect(paid.single['shift_id'], 'shift-1');
+    final repo = SqfliteShiftRepository(db);
+    final shift = await repo.getActiveShift();
+    final before = await repo.getShiftSummary(shift!, userId: 'owner-1');
+    expect(before['expected_cash'], shift.openingCashMinorUnits);
   });
 
   test('6. cancel whole order with nothing taken restores start stock',

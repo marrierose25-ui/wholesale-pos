@@ -325,7 +325,9 @@ class BulkOrderTake {
 }
 
 /// One append-only payment or refund row. A split cash+bank payment is two
-/// rows written in one transaction; `itemsPart + workersPart = amount`.
+/// rows written in one transaction; `itemsPart + workersPart = amount`. A
+/// refund may give back more than was marked as paid: its parts are then only
+/// what comes off the paid money.
 class BulkOrderPayment {
   final String id;
   final String orderId;
@@ -341,7 +343,6 @@ class BulkOrderPayment {
   final int amountMinorUnits;
   final int itemsPartMinorUnits;
   final int workersPartMinorUnits;
-  final String? shiftId;
   final String? groupId;
   final String createdBy;
   final DateTime createdAt;
@@ -355,7 +356,6 @@ class BulkOrderPayment {
     required this.amountMinorUnits,
     required this.itemsPartMinorUnits,
     required this.workersPartMinorUnits,
-    this.shiftId,
     this.groupId,
     required this.createdBy,
     required this.createdAt,
@@ -364,6 +364,10 @@ class BulkOrderPayment {
   bool get isPayment => kind == 'PAYMENT';
   bool get isRefund => kind == 'REFUND';
   bool get isCash => method == 'CASH';
+
+  /// What this row adds to the paid money; below zero for a refund.
+  int get paidEffect =>
+      (isPayment ? 1 : -1) * (itemsPartMinorUnits + workersPartMinorUnits);
 
   Map<String, dynamic> toMap() => {
     'id': id,
@@ -374,7 +378,6 @@ class BulkOrderPayment {
     'amount_minor_units': amountMinorUnits,
     'items_part_minor_units': itemsPartMinorUnits,
     'workers_part_minor_units': workersPartMinorUnits,
-    'shift_id': shiftId,
     'group_id': groupId,
     'created_by': createdBy,
     'created_at': createdAt.toIso8601String(),
@@ -390,7 +393,6 @@ class BulkOrderPayment {
         amountMinorUnits: (map['amount_minor_units'] as num).toInt(),
         itemsPartMinorUnits: (map['items_part_minor_units'] as num).toInt(),
         workersPartMinorUnits: (map['workers_part_minor_units'] as num).toInt(),
-        shiftId: map['shift_id'] as String?,
         groupId: map['group_id'] as String?,
         createdBy: map['created_by'] as String,
         createdAt: DateTime.parse(map['created_at'] as String),

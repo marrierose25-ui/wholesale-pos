@@ -51,9 +51,10 @@ next to it.
 
 ## Drawer money
 
-Expected cash = opening + cash sales + cash in + faktur and loan money paid in
-cash − cash out (workers' pay too) − refunds in cash. A cash sale that is made and voided in the
-same shift counts for nothing: it was never in the cash sales, so it is not
+Expected cash = opening + cash sales + cash in + loan money paid in cash − cash
+out (workers' pay too) − refunds in cash. Faktur payments and refunds are notes
+on the faktur and never move the drawer. A cash sale that is made and voided in
+the same shift counts for nothing: it was never in the cash sales, so it is not
 taken off either. `getShiftSummary`, `closeShift` and the server
 (`pos_expected_cash`) use the same rule.
 

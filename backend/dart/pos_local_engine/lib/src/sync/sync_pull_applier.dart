@@ -1026,14 +1026,14 @@ class SyncPullApplier {
             ..['status'] = 'CLOSED';
           _closeOut(closedValues);
           await txn.insert('shifts', closedValues);
-          // Two of these are append-only. Only the drawer's id changes here,
-          // so their guard steps aside and comes back in the same transaction.
+          // Pickups are append-only. Only the drawer's id changes here, so their
+          // guard steps aside and comes back in the same transaction.
           final guards = await txn.query(
             'sqlite_master',
             columns: const ['name', 'sql'],
             where:
                 "type = 'trigger' AND sql LIKE '%BEFORE UPDATE ON%' "
-                "AND tbl_name IN ('bulk_order_payments', 'sale_pickups')",
+                "AND tbl_name = 'sale_pickups'",
           );
           for (final guard in guards) {
             await txn.execute('DROP TRIGGER ${guard['name']}');
@@ -1043,7 +1043,6 @@ class SyncPullApplier {
             ('sales', 'voided_shift_id'),
             ('cash_movements', 'shift_id'),
             ('credit_repayments', 'shift_id'),
-            ('bulk_order_payments', 'shift_id'),
             ('sale_pickups', 'shift_id'),
           ]) {
             await txn.update(
@@ -1899,7 +1898,6 @@ class SyncPullApplier {
         'amount_minor_units': _int(row['amount_minor_units']),
         'items_part_minor_units': _int(row['items_part_minor_units']),
         'workers_part_minor_units': _int(row['workers_part_minor_units']),
-        'shift_id': _str(row['shift_id']),
         'group_id': _str(row['group_id']),
         'created_by': createdBy,
         'created_at': _localIso(row['created_at']) ?? _nowIso(),

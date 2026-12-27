@@ -179,13 +179,21 @@ void main() {
     expect((await db.query('cash_movements')).single['purpose'], 'WORKERS_PAY');
   });
 
-  test('the shop has one drawer: faktur cash moves to it', () async {
+  test('the shop has one drawer: its cash moves to it', () async {
     await db.insert('shifts', {
       'id': 'mine',
       'cashier_id': 'owner-1',
       'opening_cash_minor_units': 0,
       'status': 'OPEN',
       'opened_at': at,
+    });
+    await db.insert('cash_movements', {
+      'id': 'm1',
+      'shift_id': 'mine',
+      'type': 'DEPOSIT',
+      'amount_minor_units': 700,
+      'user_id': 'owner-1',
+      'created_at': at,
     });
     await db.insert('bulk_orders', {
       'id': 'f1',
@@ -203,7 +211,6 @@ void main() {
       'amount_minor_units': 700,
       'items_part_minor_units': 700,
       'workers_part_minor_units': 0,
-      'shift_id': 'mine',
       'created_by': 'owner-1',
       'created_at': at,
     });
@@ -220,8 +227,8 @@ void main() {
       ],
     });
     expect((await db.query('shifts')).single['id'], 'cloud');
-    expect((await db.query('bulk_order_payments')).single['shift_id'], 'cloud');
-    // Payments are still never rewritten.
+    expect((await db.query('cash_movements')).single['shift_id'], 'cloud');
+    // Faktur payments are never rewritten.
     await expectLater(
       db.update('bulk_order_payments', {'amount_minor_units': 1}),
       throwsA(isA<DatabaseException>()),

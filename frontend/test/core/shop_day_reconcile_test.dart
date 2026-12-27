@@ -388,8 +388,8 @@ void main() {
     );
     expect(stats['revenue'], br(1269600));
     expect(stats['sales_count'], 6);
-    expect(stats['cash_revenue'], br(636780));
-    expect(stats['bank_revenue'], br(600000));
+    expect(stats['cash_revenue'], br(162000));
+    expect(stats['bank_revenue'], 0);
     expect(await reporting.getTodayRevenue(userId: owner), br(1269600));
     final trend = await reporting.getRevenueTrend(today, userId: owner);
     expect(
@@ -424,9 +424,8 @@ void main() {
     // Register.
     final day = await shifts.getRegisterDay(today.start, userId: owner);
     expect(day.cashSales, br(162000));
-    expect(day.bulkOrderCash, br(474780));
     expect(day.workersPaid, br(1500));
-    expect(day.drawerEnd, br(635280));
+    expect(day.drawerEnd, br(160500));
     expect(day.reconciles, isTrue);
 
     // Sales history.

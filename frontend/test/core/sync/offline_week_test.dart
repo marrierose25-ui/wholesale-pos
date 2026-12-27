@@ -429,6 +429,19 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
   await bulk.release('fe', userId: seller);
   await bulk.take(lineId: 'fe-l', quantityMilliunits: 4000, userId: seller);
   await bulk.archive('fe', userId: seller);
+  // G: nothing marked as paid. The pickups cashier refunds 3 of ቀሪ እቃ in
+  // cash; what is marked later counts in full.
+  await faktur('fg', 10, seller);
+  await bulk.release('fg', userId: seller);
+  await bulk.take(lineId: 'fg-l', quantityMilliunits: 7000, userId: seller);
+  await bulk.leaveForPickup(orderId: 'fg', userId: seller);
+  await bulk.cancelLines(
+    orderId: 'fg',
+    quantitiesMilliunits: {'fg-l': 3000},
+    refundMethod: 'CASH',
+    userId: helper,
+  );
+  await pay('fg', cash: 1000);
   await workers.payWorkers(amountMinor: br(300), userId: owner);
 
   // Salesman: sold by the seller, released by the owner, given by the
@@ -472,7 +485,7 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     DateTime(now.year, now.month, now.day),
     userId: owner,
   );
-  expect(register.drawerEnd, br(52200));
+  expect(register.drawerEnd, br(2200));
   expect(register.reconciles, isTrue);
   final day = await shifts.getShiftSummary(
     await shifts.ensureActiveShift(owner),
@@ -486,12 +499,12 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     );
   }
 
-  // 1,500 + 1,000 sold (one sale edited from 2,000), 50,000 on fakturs, 300
-  // to the workers. The edit is counted once.
-  expect(day['expected_cash'], br(52200));
+  // 1,500 + 1,000 sold (one sale edited from 2,000), 300 to the workers. The
+  // edit is counted once, and faktur money not at all.
+  expect(day['expected_cash'], br(2200));
   // The tablet's own numbers.
   final balances = {
-    for (final id in ['fa', 'fb', 'fc', 'fd', 'fe'])
+    for (final id in ['fa', 'fb', 'fc', 'fd', 'fe', 'fg'])
       id: (await bulk.get(id)).totals.balance,
   };
   expect(balances, {
@@ -500,16 +513,17 @@ Future<void> playOfflineWeek(Database db, {bool closeDay = true}) async {
     'fc': 0,
     'fd': br(10100),
     'fe': br(2040),
+    'fg': br(6070),
   });
   final stock = {
     for (final r in await db.query('store_inventory'))
       '${r['product_id']}/${r['store_id'] == main ? 'Main' : 'Second'}':
           r['on_hand_milliunits'],
   };
-  // sugar 500 + 80 + 5 bought, less 80 + 46 + 10 + 4 on fakturs.
+  // sugar 500 + 80 + 5 bought, less 80 + 46 + 10 + 4 + 7 on fakturs.
   // rice 100 - 10 moved, less 3 + 2 sold and 1 taken home.
   expect(stock, {
-    'sugar/Main': 445000,
+    'sugar/Main': 438000,
     'rice/Main': 84000,
     'rice/Second': 10000,
   });
