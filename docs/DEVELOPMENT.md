@@ -106,10 +106,10 @@ One Google client serves Windows and Android. Make it once:
 2. "Google Auth Platform": app name, support e-mail, audience External. Under
    Data access add the scope `.../auth/drive.file`. Then Audience > **Publish
    app** (In production). In "Testing" every connection dies after 7 days.
-3. Clients > Create client > type **TVs and Limited Input devices**. Copy the
-   client id and secret.
-4. Build with `--dart-define=DRIVE_CLIENT_ID=...` and
-   `--dart-define=DRIVE_CLIENT_SECRET=...`. Keep both out of the repository.
+3. Clients > Create client > type **TVs and Limited Input devices**. Press
+   Download JSON.
+4. Save that file as `frontend/drive_client.json`. The build scripts read it for
+   Windows and Android; git ignores it. Never commit or send it.
 
 ## Code map
 

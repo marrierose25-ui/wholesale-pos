@@ -57,6 +57,11 @@ $defines = @(
     "--dart-define=WHOLESALE_POS_API_URL=$PosApiUrl"
     "--dart-define=WHOLESALE_POS_SYNC_FN_URL=$SyncFnUrl"
 )
+# A browser build is public and makes no backups.
+if ($Platform -ne 'web') {
+    . (Join-Path $PSScriptRoot 'drive_defines.ps1')
+    $defines += Get-DriveDefines $AppDir
+}
 if ($DevUnlicensed) {
     Write-Warning 'DevUnlicensed is ON — this build bypasses license checks. NEVER distribute it.'
     $defines += '--dart-define=WHOLESALE_POS_DEV_UNLICENSED=true'

@@ -38,6 +38,9 @@ frontend/.flutter-plugins-dependencies
 
 # Local licensing artifacts and private signing material
 frontend/license.key
+# The Google client of the Drive backup
+drive_client.json
+client_secret*.json
 frontend/**/license.key
 *.private-key
 *.signing-key

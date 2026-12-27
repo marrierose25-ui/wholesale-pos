@@ -45,6 +45,8 @@ $settingsBackup = "$settingsFile.demo-bak"
 $defines = @(
     '--dart-define=WHOLESALE_POS_DEV_UNLICENSED=true'
 )
+. (Join-Path $PSScriptRoot 'drive_defines.ps1')
+$defines += Get-DriveDefines $AppDir
 
 function Restore-DemoPatch {
     if (Test-Path $gradleBackup) {
